@@ -17,10 +17,14 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     parent_id: "repo",
   },
 
+  // Who did each thing the rows below point at, and with what access (acts.ts).
+  acts: { account_id: "account", owner_id: "account", role_from: "account" },
+
   // Refs: the refs, their attributed log, kept tips (undo), and each commit's provenance.
   refs: {},
   ref_log: { agent_id: "account", agent_owner_id: "account" },
   kept_tips: {},
+  kept_removals: { account_id: "account", owner_id: "account" },
   commit_pushes: { agent_id: "account", owner_id: "account" },
 
   // Events: the repository's own log, read by GET /events. Nothing prunes it, so it's history, not an
@@ -111,6 +115,16 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   decision_hops: { from_id: "account", to_id: "account" },
   decisions_versions: { actor: "account" },
 
+  // Answers: what followed a decision file's answer. The answer itself is in the file; who was told of
+  // it and what each said back is only here.
+  answers: { by_id: "account" },
+  answer_told: { account_id: "account", by_id: "account" },
+  answer_replies: { account_id: "account" },
+  // What agents said they were on about the issues here: read as comments on them are, so carried as
+  // they are, and renumbered by the restore (restore-remap.ts). One that was removed has no words left
+  // to carry.
+  said: { home_id: "account", agent_id: "account", removed_by: "account" },
+
   // CI: workflows, runs, suites, check runs and jobs, statuses (history; logs travel as R2 objects).
   ci_workflows: {},
   // The repository's log retention, in days: a setting.
@@ -171,6 +185,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   record_comment_ids: {},
   record_renames: {},
   record_assigned: { assigned_by: "account" },
+  record_workers: { account_id: "account" },
 
   // Packs: the pack index. The objects travel as R2 objects.
   // ? Exported (as main did) rather than rebuilt by listing the restored objects: its counts and cuts
@@ -194,7 +209,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   push_hook_registering:
     "push hooks' registrations per day: a rate limit's count, started afresh on the target",
   push_hook_pushed:
-    "which `pushed` hooks have acted on which of the source's ref updates: delivery bookkeeping for updates the target never saw",
+    "which hooks have acted on which of the source's events: delivery bookkeeping for events the target never saw",
+  push_hook_spent:
+    "what each hook has done about one cause lately: a limit's count, started afresh on the target",
+  push_hook_starts:
+    "the agents hooks asked to start lately: a limit's count, and answers awaited from the source's auth",
 
   // Repository state that is the source's alone: its delete, restore and transfer sagas.
   repo_deletion: "a deletion in progress",
@@ -203,6 +222,17 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   stored:
     "stored-bytes accounting with the payer: the restore reserves and counts its own",
 
+  // The audit log: who could reach the source, and who changed it. It stays with the source and its
+  // owner's Tenant, where nobody can alter it; a file somebody holds isn't a record of that.
+  audit_log: "the audit log of the source's access: kept there",
+  audit_names: "what the accounts in the source's audit log were called",
+  audit_act: "the audit log's act in force: empty between changes",
+  audit_out: "audit entries in flight to the source's Tenant",
+  // Objects made through the API that no ref reaches yet.
+  made_objects:
+    "objects nothing points at, which go after 7 days: an export carries what its refs reach",
+  made_expiry: "when those go: the target has none to expire",
+
   // Refs: derived and in flight.
   ref_facts:
     "derived: kept by triggers on refs and ref_log as the rows are restored",
@@ -210,6 +240,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "the expiry pass's mark: restore arms it again for the kept tips it restores",
 
   // Events: delivery.
+  repo_retention:
+    "when the source's next retention step is due, and the size last warned about: the target's own events arm its own",
   repo_event_cursor:
     "how far the source's Tenant acked the stream: the target's starts its own",
 
@@ -223,6 +255,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   forks: "a fork network's members: a restore is a repository of its own",
   fork_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
+  fork_held:
+    "packs borrowed for a deleted fork's pulls: a restore is a repository of its own, with every object its pulls reach in its own packs",
   pull_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
 
@@ -290,10 +324,19 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   ci_dispatch_armed: "CI work in flight: the dispatcher's mark",
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",
-  ci_placeholders:
-    "CI work in flight: a dispatch's queued runs before a runner takes it",
-  ci_dispatch_watch:
-    "CI work in flight: when each sent dispatch's runner was last heard from",
+  ci_plans:
+    "CI work in flight: what an unfinished run goes on with; a restore must not start its jobs",
+  ci_job_plans:
+    "CI work in flight: where each job of an unfinished run is, its container included",
+  ci_pump: "CI work in flight: the one queued pump's mark",
+  ci_listeners:
+    "derived: read again from the default branch's workflows at the next push or issue",
+  ci_schedules:
+    "CI work in flight: a restore must not start runs; read again at the next push or issue",
+  ci_default_state:
+    "derived: what the two tables above were read at, and the queued schedule's mark",
+  ci_job_rates:
+    "CI work in flight: what running jobs' tokens have used of the API this hour",
   ci_concurrency:
     "CI work in flight: who holds and who waits on a concurrency group",
   ci_caches:
@@ -344,11 +387,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
 
 /** Columns holding JSON that names ids (account/repo/network) inside it: restore must rewrite them. */
 const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  said: {
+    answered:
+      "array of {n, belief: {status, n}, at, path, byId}: byId an account, or null",
+  },
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
-  },
-  commit_pushes: {
-    chain: "array of account ids (an agent's chain, creator first), or null",
   },
   // ? Payloads differ by type and are untyped (Events.Def payload). Known: {askedBy, holder, from}
   //   on decisions.*, {assignee, handedFrom: {accountId, ownerId}} on *.assigned, {reviewer, team}
@@ -358,13 +402,13 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   //   A test should walk every emit site.
   repo_events: {
     payload:
-      "per type: account ids (askedBy, holder, from, assignee, reviewer, handedFrom.{accountId, ownerId}, ownerId, other.{agentId, ownerId}, accountId), repo ids (sourceRepoId, parentId, forkId)",
+      "per type: account ids (askedBy, holder, from, assignee, reviewer, handedFrom.{accountId, ownerId}, stopped.{accountId, ownerId}, tell[].accountId, ownerId, other.{agentId, ownerId}, accountId), repo ids (sourceRepoId, parentId, forkId)",
     mentions: "array of account ids, or null",
   },
   // ? sourceRepoId names the source's repository (this one, or another the target may not have):
   //   this one maps to the target's id, others can't be resolved. `team` is a team id.
   issue_events: {
-    data: "per event: assignee (account) and handedFrom {accountId, ownerId} on assigned/unassigned; reviewer (account), team (team id) and handedFrom on review_requested/review_request_removed; handedFrom on auto_merge_disabled; holder and from (accounts) on decision; sourceRepoId (repo) on cross-referenced",
+    data: "per event: assignee (account) and handedFrom {accountId, ownerId} on assigned/unassigned; reviewer (account), team (team id) and handedFrom on review_requested/review_request_removed; handedFrom on auto_merge_disabled; stopped {accountId, ownerId} on auto_merge_disabled/removed_from_merge_queue; holder and from (accounts) on decision; sourceRepoId (repo) on cross-referenced",
   },
   issue_comments: {
     reach:

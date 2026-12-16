@@ -4,8 +4,8 @@
 // (@githost/repo/imports-client); RepoService and the Repo object do the rest, and a part's bytes
 // stream through without api holding them.
 //
-//   POST /api/repos/:owner/:repo/imports                 → 201 {id, partSize, direct}
-//   GET  /api/repos/:owner/:repo/imports/:id/parts/:n    → {partNumber, method, url, expires}
+//   POST /api/repos/:owner/:repo/imports                 {size} → 201 {id, size, partSize, parts, direct}
+//   GET  /api/repos/:owner/:repo/imports/:id/parts/:n    → {partNumber, method, bytes, url, expires}
 //   PUT  /api/repos/:owner/:repo/imports/:id/parts/:n    the part → {partNumber, etag}
 //   POST /api/repos/:owner/:repo/imports/:id/complete    {parts, updates?} → {results}
 //
@@ -18,6 +18,9 @@ import { callerOf, WRITE_METER, type RestCall } from "./rest-ops.ts";
 
 /** A part's most bytes (repo's imports.ts PART): checked here too, before anything is sent. */
 const PART = 64 << 20;
+
+/** start's body at most: {size}. */
+const MAX_START = 1024;
 
 /** complete's body at most: 10,000 parts' {partNumber, etag} and 5,000 updates fit well under it. */
 const MAX_COMPLETE = 2 << 20;
@@ -94,10 +97,27 @@ async function importsRoute(
   const [id, what, n] = rest;
   if (id === undefined) {
     if (method !== "POST") throw notAllowed();
-    return json(
-      await ImportsClient.start(await access(call), owner, name),
-      201,
-    );
+    // The caller first (401 before anything else). Then the upload's size, declared up front: it's
+    // reserved against the owner's storage now, and the parts must make exactly it.
+    const a = await access(call);
+    const text = await textAtMost(call.request.body, MAX_START);
+    let size: unknown;
+    try {
+      const body: unknown = JSON.parse(text ?? "");
+      size =
+        typeof body === "object" && body !== null && "size" in body
+          ? body.size
+          : undefined;
+    } catch {
+      size = undefined;
+    }
+    if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 1)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: "size: the upload's bytes, a positive integer",
+      });
+    return json(await ImportsClient.start(a, owner, name, size), 201);
   }
   if (what === "parts" && n !== undefined && rest.length === 3) {
     const part = Number(n);

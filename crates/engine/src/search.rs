@@ -607,6 +607,7 @@ fn commit_tree(db: &gix::odb::Handle, id: ObjectId, buf: &mut Vec<u8>) -> Res<Ob
 
 /// Paths added or changed (with their blob ids) and deleted from commit `base` (`None`:
 /// nothing) to `target`, each sorted. Only tree objects are read.
+#[allow(clippy::type_complexity)]
 pub fn changes(db: &gix::odb::Handle, base: Option<ObjectId>, target: ObjectId) -> Res<(Vec<(String, ObjectId)>, Vec<String>)> {
     let mut buf = Vec::new();
     let a = base.map(|b| commit_tree(db, b, &mut buf)).transpose()?;
@@ -966,8 +967,8 @@ fn commits(cfg: &Cfg, r: CommitsReq) -> Res<Value> {
         if !crate::code::valid_repo(&x.repo) {
             return Err(format!("bad repository {}", x.repo).into());
         }
-        let _using = ensure_packs(cfg, &x.repo, &x.packs)?;
-        let g = crate::api::open(cfg, &x.repo)?;
+        let view = crate::View::of(cfg, &x.repo, &x.packs)?;
+        let g = crate::api::open(view.dir())?;
         let list = crate::api::commits(&g, &json!({"oids": x.oids}))?;
         out.insert(x.repo.clone(), list);
     }
@@ -1347,7 +1348,7 @@ pub(crate) mod tests {
         let db = r.odb();
         let (s1, skipped) = build_seg(&db, None, c1);
         assert_eq!(skipped, 2);
-        assert_eq!(live_paths(&[s1.clone()]), vec!["README.md", "big.txt", "bin/blob.dat", "dir2file/a.txt", "src/main.rs", "src/util/mod.rs"]);
+        assert_eq!(live_paths(std::slice::from_ref(&s1)), vec!["README.md", "big.txt", "bin/blob.dat", "dir2file/a.txt", "src/main.rs", "src/util/mod.rs"]);
         let i = s1.docs.iter().position(|d| d.path == "bin/blob.dat").unwrap();
         assert!(!s1.docs[i].text);
 

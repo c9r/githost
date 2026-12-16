@@ -5,7 +5,8 @@
 // As in issues-ops (see its header for the reason), each op is one transactionSync and takes the
 // route's can() answer as `Issues.Acting`. A pull request's issue part is edited through
 // IssuesOps.applyIssueEdit and IssuesOps.setState inside the same transaction.
-import { excerptOf } from "../events/excerpt.ts";
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import {
   readVersion,
   recordVersion,
@@ -16,6 +17,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
+import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -23,14 +25,20 @@ import * as IssuesXref from "../issues/issues-xref.ts";
 import { MENTIONS_MAX } from "../issues/issues-parse.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { recorded } from "../repo/acting.ts";
+import { matchesAny } from "../repo/patterns.ts";
+import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
+import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as PullsSql from "./pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as Reach from "../tenant/reach/reach.ts";
 
 /** Rows a sweep step purges per table: a bounded page. */
 const SWEEP_PAGE = 100;
@@ -92,7 +100,7 @@ function keep(
   prior: unknown,
   reason: string,
   now: number,
-): void {
+): number {
   const kept = recordVersion(access.context.sql, PullsSql.VERSIONS_TABLE, {
     thingId,
     prior: JSON.stringify(prior),
@@ -110,6 +118,7 @@ function keep(
       { type: "pulls/sweep" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
     );
+  return kept.version;
 }
 
 /** A timeline event on the pull's issue part, and its Repo event. */
@@ -297,7 +306,7 @@ interface PullOpen {
   readonly create: Pulls.Create;
   readonly mentions: readonly Repo.AccountId[];
   /** The members of the teams the body mentions (NotifyTeams.expand). */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
 /**
@@ -403,7 +412,7 @@ function insertOpened(
   acting: Issues.Acting,
   pull: PullOpened,
   mentions: readonly Repo.AccountId[],
-  teamMentions: readonly Repo.AccountId[] | undefined,
+  teamMentions: Notify.TeamMentions | undefined,
   now: number,
 ): number {
   const { context } = access;
@@ -422,7 +431,13 @@ function insertOpened(
     createdAt: now,
   });
   IssuesSql.insertMentions(sql, number, mentions);
-  IssuesXref.outgoing(context, { number, title, isPull: true }, body, now);
+  IssuesXref.outgoing(
+    context,
+    acting,
+    { number, title, isPull: true },
+    body,
+    now,
+  );
   PullsSql.insert(sql, {
     number,
     head,
@@ -435,15 +450,7 @@ function insertOpened(
       ? { kind: "author", accounts: [acting.actor.accountId] }
       : { kind: "reviewers", accounts: [] },
   });
-  PullsSql.insertRevision(
-    sql,
-    number,
-    1,
-    head.oid,
-    base.oid,
-    acting.actor,
-    now,
-  );
+  PullsSql.insertRevision(sql, number, 1, head.oid, base.oid, acting.act, now);
   IssuesOps.emit(
     access,
     acting,
@@ -517,6 +524,84 @@ interface PullEdit {
   readonly number: number;
   readonly patch: Pulls.Patch;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: Notify.TeamMentions | undefined;
+}
+
+/**
+ * Whether `acting` may act on branch `base`, by the branches they're held to: a verdict there, or a
+ * push whose auto-merge lands there.
+ */
+function mayJudge(acting: Issues.Acting, base: string): boolean {
+  return acting.act.credential.refs.every((list) =>
+    matchesAny("refs/heads/" + base, list),
+  );
+}
+
+/** A new base: what was approved was another change, so each approval is dismissed, kept as a version. */
+function dismissApprovals(
+  access: Repo.ContextAccess,
+  row: PullsSql.PullRow,
+  now: number,
+): void {
+  const { sql } = access.context;
+  for (const r of PullsSql.selectStaleApprovals(
+    sql,
+    row.number,
+    row.revision + 1,
+  )) {
+    keep(
+      access,
+      null,
+      "review/" + String(r.reviewId),
+      { state: r.state, body: r.body },
+      "base",
+      now,
+    );
+    PullsSql.updateReview(sql, r.reviewId, "DISMISSED", r.body, now);
+  }
+  decide(access, row.number);
+}
+
+/** 422 for a new base the pull couldn't have been opened into (openPull's rules). */
+function mayMoveTo(
+  sql: SqlStorage,
+  here: number,
+  row: PullsSql.PullRow,
+  authorId: Repo.AccountId,
+  base: Pulls.Branch,
+): void {
+  if (row.topic === null && row.headRepoId === here && row.headRef === base.ref)
+    invalid("head and base are the same branch");
+  if (row.headOid === base.oid)
+    invalid("no commits between " + base.ref + " and the pull request's head");
+  if (row.topic !== null) {
+    // A push to refs/for updates its author's newest one with this base and topic: one of two would
+    // take the other's commits.
+    const open = PullsSql.selectOpenProposal(
+      sql,
+      authorId,
+      base.ref,
+      row.topic,
+    );
+    if (open !== undefined)
+      invalid(
+        "#" +
+          String(open) +
+          " is already its author's open proposal into " +
+          base.ref +
+          (row.topic === "" ? "" : " with the topic " + row.topic),
+      );
+    return;
+  }
+  for (const n of PullsSql.selectOpenPullsWithHead(
+    sql,
+    row.headRepoId,
+    row.headRef,
+    Pulls.MAX_TRACKING + 1,
+  ))
+    if (n !== row.number && PullsSql.selectRow(sql, n)?.baseRef === base.ref)
+      invalid("a pull request already exists for " + row.headRef);
 }
 
 /**
@@ -535,8 +620,14 @@ function editPull(
     const row = mustPullRow(access, edit.number);
     const issue = mustIssueRow(access, edit.number);
     const own = acting.actor.accountId === issue.authorId;
+    const here = context.entity.repoId;
+    // gh sends the base with every edit: the one the pull has already asks for nothing.
+    const asked =
+      patch.base?.repoId === here && patch.base.ref === row.baseRef
+        ? undefined
+        : patch.base;
     if (
-      (patch.base !== undefined ||
+      (asked !== undefined ||
         patch.draft !== undefined ||
         patch.maintainerCanModify !== undefined) &&
       !own &&
@@ -545,27 +636,24 @@ function editPull(
       forbidden("only the author or someone with write access can change this");
     if (
       row.mergedAt !== null &&
-      (patch.base !== undefined || patch.state !== undefined)
+      (asked !== undefined || patch.state !== undefined)
     )
       invalid("this pull request is merged");
     // A closed pull keeps its base and its draft state until it's reopened, as main kept them.
     if (
       issue.state !== "open" &&
-      (patch.base !== undefined || patch.draft !== undefined)
+      (asked !== undefined || patch.draft !== undefined)
     )
       invalid("this pull request is closed: reopen it first");
     // A new base is a branch of this repository, at its tip now (main read it from the refs).
     const base =
-      patch.base === undefined
+      asked === undefined
         ? undefined
-        : patch.base.repoId !== context.entity.repoId
+        : asked.repoId !== here
           ? invalid("base must be a branch of this repository")
-          : tipOf(
-              context.sql,
-              context.entity.repoId,
-              { ref: patch.base.ref, repoId: patch.base.repoId },
-              "base",
-            );
+          : tipOf(context.sql, here, { ref: asked.ref, repoId: here }, "base");
+    if (base !== undefined)
+      mayMoveTo(context.sql, here, row, issue.authorId, base);
     // Reopening's merged and MAX_TRACKING checks are applyIssueEdit's, for every route.
     IssuesOps.applyIssueEdit(
       access,
@@ -574,10 +662,11 @@ function editPull(
         number: edit.number,
         patch: { title: patch.title, body: patch.body, state: patch.state },
         mentions: edit.mentions,
+        teamMentions: edit.teamMentions,
       },
       now,
     );
-    if (base !== undefined && base.ref !== row.baseRef) {
+    if (base !== undefined) {
       keep(
         access,
         acting,
@@ -587,6 +676,7 @@ function editPull(
         now,
       );
       PullsSql.update(context.sql, { number: edit.number, base });
+      dismissApprovals(access, row, now);
       happened(
         access,
         acting,
@@ -615,12 +705,21 @@ function editPull(
         now,
       );
     }
-    if (patch.maintainerCanModify !== undefined)
+    const maintainers =
+      patch.maintainerCanModify !== undefined &&
+      patch.maintainerCanModify !== (row.maintainerCanModify !== 0);
+    if (maintainers)
       PullsSql.update(context.sql, {
         number: edit.number,
         maintainerCanModify: patch.maintainerCanModify,
       });
-    touch(access, edit.number, now);
+    // The issue part's edits touch it themselves; an edit that changes nothing doesn't.
+    if (
+      base !== undefined ||
+      maintainers ||
+      (patch.draft !== undefined && patch.draft !== (row.draft !== 0))
+    )
+      touch(access, edit.number, now);
     refreshWaiting(access, edit.number);
     return mustPull(access, edit.number);
   });
@@ -633,6 +732,13 @@ interface HeadMove {
   readonly base: Repo.Oid;
   /** The head was rewritten, not fast-forwarded. */
   readonly forced: boolean;
+  /** The act that moved it: a CI job's too, which `by` isn't. */
+  readonly act: Acts.Def;
+  /**
+   * It changes files its pusher's credential or grant leaves out, or whose paths weren't read. A
+   * proposal's alone: a branch's push of any is refused.
+   */
+  readonly pastPaths: boolean;
   /**
    * Files whose comments go stale now. A push passes none: it can't read the engine in its
    * transaction, so pulls/outdate reads the pushed paths after it (PullsActor).
@@ -665,7 +771,7 @@ function moveHead(
       revision,
       move.head,
       move.base,
-      by?.actor ?? null,
+      move.act,
       now,
     );
     PullsSql.update(sql, {
@@ -726,6 +832,21 @@ function moveHead(
     touch(access, move.number, now);
     refreshWaiting(access, move.number);
   });
+}
+
+/**
+ * The head gained a commit that changes no code (Refs.Write.standsFor): the pull follows it at the
+ * same revision, so its reviews and its decision stand. No event: the issue's own says what happened.
+ */
+function followHead(
+  access: Repo.ContextAccess,
+  number: number,
+  head: Repo.Oid,
+  now: number,
+): void {
+  PullsSql.followHead(access.context.sql, number, head);
+  if (!refreshWaiting(access, number))
+    ReplicationOps.recordReview(access.context, number, now);
 }
 
 /**
@@ -791,6 +912,7 @@ function recordMerged(
   if (row.mergedAt !== null)
     conflict("pull request " + String(number) + " is already merged");
   PullsSql.update(access.context.sql, { number, merged });
+  OverlapOps.pullMerged(access, row, merged);
   IssuesOps.setState(
     access,
     acting,
@@ -978,21 +1100,53 @@ function swapReviewer(
 
 // ---- reviews ----
 
+/** An account a required review counts as `countsAs`; null or absent, as itself. */
+interface Counted {
+  readonly accountId: Repo.AccountId;
+  readonly countsAs?: Reach.CountsAs | null | undefined;
+}
+
+/** A pull's author, as required reviews count it. */
+function authorOf(
+  sql: SqlStorage,
+  issue: IssuesSql.IssueRow,
+  row: PullsSql.PullRow,
+): Counted {
+  return {
+    accountId: issue.authorId,
+    countsAs: ActsSql.select(sql, row.act).roleFrom,
+  };
+}
+
 /**
  * The pull's author, or an agent acting for them: one the author owns, or whose chain holds the
- * author. None of them may approve or request changes, as main refused it (isAuthorish); the gate
- * doesn't count their approvals either (merge-gate.ts).
+ * author. Each may resolve the pull's threads as the author may; the gate doesn't count their
+ * approvals (merge-gate.ts). An agent given a role of its own here isn't acting for the agent above
+ * it: its approval of what that one wrote counts.
  */
-function authorish(acting: Issues.Acting, author: Repo.AccountId): boolean {
+function authorish(acting: Issues.Acting, author: Counted): boolean {
   return (
-    acting.actor.accountId === author ||
-    acting.actor.ownerId === author ||
-    (acting.chain ?? []).includes(author)
+    acting.actor.accountId === author.accountId ||
+    acting.actor.ownerId === author.accountId ||
+    (acting.act.chain.includes(author.accountId) &&
+      (!isAgentId(author.accountId) ||
+        Reach.countedAs(acting.actor.accountId, acting.act.roleFrom) ===
+          Reach.countedAs(author.accountId, author.countsAs)))
   );
 }
 
+const OUTSIDE_VERDICT =
+  "approving or requesting changes is limited to the branches you may push to, and this pull request's base isn't one";
 const OWN_VERDICT =
-  "you can't approve or request changes on your own pull request, nor as an agent acting for its author";
+  "you can't approve or request changes on your own pull request";
+
+/**
+ * Whether `acting` wrote the pull: the one verdict refused, as GitHub refuses it. Anyone else's,
+ * an agent acting for the author included, is recorded as theirs; the gate decides whether it
+ * counts toward a required approval, and says why when it doesn't (merge-gate.ts).
+ */
+const isAuthor = (acting: Issues.Acting, author: Counted): boolean =>
+  acting.actor.accountId === author.accountId;
 
 function stateOfVerdict(
   v: Pulls.ReviewVerdict,
@@ -1075,6 +1229,8 @@ function writeComments(
   now: number,
   /** Whom this review tells (reviewTell): each account once. */
   tell: ReviewTell = reviewTell(comments),
+  /** The members of the teams a lone comment mentions; a review's are its own to tell. */
+  teamMentions?: Notify.TeamMentions,
 ): void {
   const { sql } = access.context;
   comments.forEach((c, i) => {
@@ -1143,12 +1299,12 @@ function writeComments(
         path: at.path,
         line: at.line,
         inReplyTo,
-        excerpt: excerptOf(c.body),
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
         ...(told === undefined ? {} : { reach: told }),
       },
       now,
       mentions,
+      teamMentions,
     );
   });
 }
@@ -1167,6 +1323,11 @@ function settleReview(
   asked: {
     readonly mentions: readonly Repo.AccountId[];
     readonly reach: Issues.ReachChoices;
+    /**
+     * The members of the teams it mentions, in its summary or its comments: told by the review, in
+     * one event, since each hears of the thread once either way.
+     */
+    readonly teamMentions?: Notify.TeamMentions | undefined;
     /** Whom its review tells, its comments' told already (reviewTell). */
     readonly tell?: ReviewTell;
   },
@@ -1191,13 +1352,12 @@ function settleReview(
     body,
     // A review of an older head counts at that head's revision, so it never decides the current one
     // (0 for a head no revision recorded).
-    revision:
-      commitOid === row.headOid
-        ? row.revision
-        : (PullsSql.selectRevisionOf(sql, row.number, commitOid) ?? 0),
+    revision: ProvenanceSql.sameCode(sql, commitOid, row.headOid)
+      ? row.revision
+      : (PullsSql.selectRevisionOf(sql, row.number, commitOid) ?? 0),
     commitOid,
     teams,
-    chain: acting.chain ?? [],
+    act: acting.act,
     delegatedBy,
     at: now,
     reach: IssuesReach.storedReach(reach),
@@ -1223,11 +1383,11 @@ function settleReview(
       pull: row.number,
       state,
       commitOid,
-      excerpt: excerptOf(body),
       ...(told === undefined ? {} : { reach: told }),
     },
     now,
     mentions,
+    asked.teamMentions,
   );
   touch(access, row.number, now);
   refreshWaiting(access, row.number);
@@ -1246,6 +1406,8 @@ function submitReview(
   clock: number,
   /** Given through a decision: the accounts that handed it on (the decisions aspect). */
   delegatedBy: readonly Repo.AccountId[] = [],
+  /** The members of the teams it mentions anywhere (NotifyTeams.expand). */
+  teamMentions?: Notify.TeamMentions,
 ): Pulls.ReviewVal {
   const comments = create.comments ?? [];
   if (comments.length > Pulls.MAX_REVIEW_COMMENTS)
@@ -1264,6 +1426,12 @@ function submitReview(
     if (row.mergedAt !== null || issue.state === "closed")
       if (create.event !== undefined && create.event !== "COMMENT")
         invalid("this pull request is closed");
+    if (
+      create.event !== undefined &&
+      create.event !== "COMMENT" &&
+      !mayJudge(acting, row.baseRef)
+    )
+      forbidden(OUTSIDE_VERDICT);
     const commitOid = create.commitOid ?? row.headOid;
     if (
       comments.some(
@@ -1307,7 +1475,7 @@ function submitReview(
       return pendingVal(access, acting, number, reviewId);
     }
     const state = stateOfVerdict(create.event);
-    if (state !== "COMMENTED" && authorish(acting, issue.authorId))
+    if (state !== "COMMENTED" && isAuthor(acting, authorOf(sql, issue, row)))
       invalid(OWN_VERDICT);
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
@@ -1353,6 +1521,7 @@ function submitReview(
         mentions: create.mentions ?? [],
         reach: create.reach ?? new Map(),
         tell,
+        teamMentions,
       },
       now,
       delegatedBy,
@@ -1430,11 +1599,28 @@ function addPendingComment(
   comment: Pulls.ReviewCommentCreate,
   now: number,
 ): void {
-  if ((comment.mentions ?? []).length > 0 || (comment.reach?.size ?? 0) > 0)
-    invalid(
-      "a pending review's mentions and reach are given when it's submitted",
-    );
-  IssuesOps.checkBody(comment.body);
+  addPendingComments(access, acting, number, [comment], undefined, now);
+}
+
+/**
+ * Draft comments added to the caller's pending review together: all of them, or none. With
+ * `reviewId`, only to that review: one submitted since, and another begun, is a 404.
+ */
+function addPendingComments(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  number: number,
+  comments: readonly Pulls.ReviewCommentCreate[],
+  reviewId: number | undefined,
+  now: number,
+): void {
+  for (const comment of comments) {
+    if ((comment.mentions ?? []).length > 0 || (comment.reach?.size ?? 0) > 0)
+      invalid(
+        "a pending review's mentions and reach are given when it's submitted",
+      );
+    IssuesOps.checkBody(comment.body);
+  }
   const { context } = access;
   context.storage.transactionSync(() => {
     const p =
@@ -1443,16 +1629,24 @@ function addPendingComment(
         number,
         acting.actor.accountId,
       ) ?? notFound("you have no pending review on this pull request");
-    if (
-      comment.inReplyTo === undefined &&
-      comment.commitOid !== undefined &&
-      comment.commitOid !== p.commitOid
-    )
-      invalid(
-        "a review's comments are on its own commit: leave commitOid out, or give the review's",
+    if (reviewId !== undefined && p.reviewId !== reviewId)
+      notFound(
+        "review " +
+          String(reviewId) +
+          " isn't your pending review on this pull request",
       );
+    for (const comment of comments)
+      if (
+        comment.inReplyTo === undefined &&
+        comment.commitOid !== undefined &&
+        comment.commitOid !== p.commitOid
+      )
+        invalid(
+          "a review's comments are on its own commit: leave commitOid out, or give the review's",
+        );
     if (
-      PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length >=
+      PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length +
+        comments.length >
       Pulls.MAX_REVIEW_COMMENTS
     )
       invalid(
@@ -1460,13 +1654,14 @@ function addPendingComment(
           String(Pulls.MAX_REVIEW_COMMENTS) +
           " comments",
       );
-    PullsSql.insertPendingComment(
-      context.sql,
-      p.reviewId,
-      comment,
-      p.commitOid,
-      now,
-    );
+    for (const comment of comments)
+      PullsSql.insertPendingComment(
+        context.sql,
+        p.reviewId,
+        comment,
+        p.commitOid,
+        now,
+      );
     PullsSql.updatePendingBody(context.sql, p.reviewId, p.body, now);
   });
 }
@@ -1529,6 +1724,7 @@ function submitPending(
   asked: {
     readonly mentions: readonly Repo.AccountId[];
     readonly reach: Issues.ReachChoices;
+    readonly teamMentions?: Notify.TeamMentions | undefined;
   } = { mentions: [], reach: new Map() },
 ): Pulls.ReviewVal {
   const { context } = access;
@@ -1543,7 +1739,9 @@ function submitPending(
     const state = stateOfVerdict(event);
     const text = IssuesOps.checkBody(body ?? p.body);
     const comments = PullsSql.selectPendingComments(sql, p.reviewId);
-    if (state !== "COMMENTED" && authorish(acting, issue.authorId))
+    if (state !== "COMMENTED" && !mayJudge(acting, row.baseRef))
+      forbidden(OUTSIDE_VERDICT);
+    if (state !== "COMMENTED" && isAuthor(acting, authorOf(sql, issue, row)))
       invalid(OWN_VERDICT);
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
@@ -1632,13 +1830,21 @@ function editReview(
   const text = IssuesOps.checkBody(body);
   const { context } = access;
   return context.storage.transactionSync(() => {
+    // The caller's own pending one: a draft, so nothing is kept or told.
+    if (
+      PullsSql.selectPendingReview(context.sql, number, acting.actor.accountId)
+        ?.reviewId === reviewId
+    ) {
+      PullsSql.updatePendingBody(context.sql, reviewId, text, now);
+      return pendingVal(access, acting, number, reviewId);
+    }
     const r =
       PullsSql.selectReviewRow(context.sql, number, reviewId) ??
       notFound("review " + String(reviewId) + " not found");
     if (r.authorId !== acting.actor.accountId)
       forbidden("only the review's author can edit it");
     if (r.body !== text) {
-      keep(
+      const version = keep(
         access,
         acting,
         "review/" + String(reviewId),
@@ -1647,12 +1853,13 @@ function editReview(
         now,
       );
       PullsSql.updateReview(context.sql, reviewId, r.state, text, now);
+      DecisionsSql.renote(context.sql, number, r, text);
       IssuesOps.emit(
         access,
         acting,
         "pulls.review_edited",
         { kind: "review", id: String(reviewId) },
-        { pull: number, changes: { body: { from: r.body } } },
+        { pull: number, changes: { body: { version } } },
         now,
       );
     }
@@ -1714,6 +1921,8 @@ function commentOnLine(
   number: number,
   comment: Pulls.ReviewCommentCreate,
   clock: number,
+  /** The members of the teams it mentions (NotifyTeams.expand). */
+  teamMentions?: Notify.TeamMentions,
 ): Pulls.ReviewCommentVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -1725,7 +1934,7 @@ function commentOnLine(
     if (
       comment.inReplyTo === undefined &&
       comment.commitOid !== undefined &&
-      comment.commitOid !== row.headOid
+      !ProvenanceSql.sameCode(context.sql, comment.commitOid, row.headOid)
     )
       conflict(
         "the head has moved since this diff was read: reload it and comment on the new head",
@@ -1740,6 +1949,8 @@ function commentOnLine(
       [comment],
       [commentId],
       now,
+      undefined,
+      teamMentions,
     );
     touch(access, number, now);
     refreshWaiting(access, number);
@@ -1804,7 +2015,46 @@ function unreactOnLine(
   );
 }
 
-/** PATCH /pulls/comments/:id: the author or triage; the prior body is kept. */
+/** The caller's own draft comment with this id, or undefined: a pending review is its author's. */
+function draft(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  commentId: number,
+): Pulls.ReviewCommentVal | undefined {
+  const { context } = access;
+  return acting === null
+    ? undefined
+    : PullsSql.selectDrafts(context.sql, context.entity.repoId, acting, {
+        commentId,
+      })[0];
+}
+
+/**
+ * The line comments of the caller's own pending review with this id, or undefined when it isn't
+ * one: GET /pulls/:n/reviews/:id/comments reads a submitted review's otherwise.
+ */
+function draftsOf(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  reviewId: number,
+): readonly Pulls.ReviewCommentVal[] | undefined {
+  const { context } = access;
+  if (
+    acting === null ||
+    PullsSql.selectPendingReview(context.sql, number, acting.actor.accountId)
+      ?.reviewId !== reviewId
+  )
+    return undefined;
+  return PullsSql.selectDrafts(context.sql, context.entity.repoId, acting, {
+    reviewId,
+  });
+}
+
+/**
+ * PATCH /pulls/comments/:id: the author or triage; the prior body is kept. The caller's own draft
+ * takes its new body as changePendingComment writes it.
+ */
 function editLineComment(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
@@ -1816,6 +2066,18 @@ function editLineComment(
   if (text.trim() === "") invalid("body cannot be blank");
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const mine = draft(access, acting, commentId);
+    if (mine !== undefined) {
+      changePendingComment(
+        access,
+        acting,
+        mine.pull,
+        commentId,
+        { body: text, mentions: [], reach: new Map() },
+        now,
+      );
+      return draft(access, acting, commentId) ?? mine;
+    }
     const row = mustReviewComment(access, commentId);
     if (
       row.authorId !== acting.actor.accountId &&
@@ -1823,7 +2085,7 @@ function editLineComment(
     )
       forbidden("only the comment's author or someone with triage access");
     if (row.body !== text) {
-      keep(
+      const version = keep(
         access,
         acting,
         "review-comment/" + String(commentId),
@@ -1843,7 +2105,7 @@ function editLineComment(
         acting,
         "pulls.review_comment_edited",
         { kind: "review-comment", id: String(commentId) },
-        { pull: row.number, changes: { body: { from: row.body } } },
+        { pull: row.number, changes: { body: { version } } },
         now,
       );
       touch(access, row.number, now);
@@ -1858,7 +2120,10 @@ function editLineComment(
   });
 }
 
-/** DELETE /pulls/comments/:id: the author or triage. A tombstone, restorable for the window. */
+/**
+ * DELETE /pulls/comments/:id: the author or triage. A tombstone, restorable for the window; the
+ * caller's own draft is removed.
+ */
 function deleteLineComment(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
@@ -1867,6 +2132,11 @@ function deleteLineComment(
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
+    const mine = draft(access, acting, commentId);
+    if (mine !== undefined) {
+      changePendingComment(access, acting, mine.pull, commentId, null, now);
+      return;
+    }
     const row = mustReviewComment(access, commentId);
     if (
       row.authorId !== acting.actor.accountId &&
@@ -1960,6 +2230,7 @@ function threads(
   number: number,
   after: number,
   limit: number,
+  order: Pulls.PageOrder = "asc",
 ): Repo.Page<Pulls.ReviewThreadVal> {
   mustPullRow(access, number);
   return PullsSql.selectThreads(
@@ -1970,6 +2241,7 @@ function threads(
     limit,
     THREAD_COMMENTS,
     Pulls.MAX_THREAD_BYTES,
+    order,
   );
 }
 
@@ -2124,6 +2396,17 @@ function restoreVersion(
       const restoresVerdict = state !== r.state;
       if (restoresVerdict && !IssuesOps.atLeast(acting, "write"))
         forbidden("this needs write access");
+      // Only a person's dismissal is undone: an approval a push or a new base ended was of another
+      // change, and one given before the base changed was never weighed against this one.
+      if (
+        restoresVerdict &&
+        state === "APPROVED" &&
+        (PullsSql.wasDismissedByGithost(sql, id) ||
+          PullsSql.baseChangedSince(sql, number, version.at))
+      )
+        invalid(
+          "the pull request changed since this approval: ask for a new review",
+        );
       if (!restoresVerdict && r.authorId !== acting.actor.accountId)
         forbidden("only the review's author can edit it");
       keep(
@@ -2141,6 +2424,7 @@ function restoreVersion(
         typeof body === "string" ? body : r.body,
         now,
       );
+      if (typeof body === "string") DecisionsSql.renote(sql, number, r, body);
       decide(access, number);
       IssuesOps.emit(
         access,
@@ -2323,33 +2607,16 @@ function restoreVersion(
             acting.actor.accountId,
             now,
           );
-      } else if (part === "base" || part === "draft") {
+      } else if (part === "base")
+        // Not a plain undo: approvals, auto-merge and the queue follow a base (editPull's callers).
+        invalid("change the pull request's base instead of restoring it");
+      else if (part === "draft") {
         if (!own && !IssuesOps.atLeast(acting, "write"))
           forbidden(
             "only the author or someone with write access can change this",
           );
-        if (part === "base") {
-          if (row.mergedAt !== null) invalid("this pull request is merged");
-          const ref = fieldOf(prior, "ref");
-          const oid = fieldOf(prior, "oid");
-          if (typeof ref !== "string" || typeof oid !== "string")
-            invalid("version holds no base");
-          keep(
-            access,
-            acting,
-            restore.thingId,
-            { ref: row.baseRef, oid: row.baseOid },
-            reason,
-            now,
-          );
-          PullsSql.update(sql, {
-            number: id,
-            base: { ref, oid, repoId: context.entity.repoId },
-          });
-        } else {
-          keep(access, acting, restore.thingId, row.draft !== 0, reason, now);
-          PullsSql.update(sql, { number: id, draft: prior === true });
-        }
+        keep(access, acting, restore.thingId, row.draft !== 0, reason, now);
+        PullsSql.update(sql, { number: id, draft: prior === true });
       } else notFound("no such thing " + restore.thingId);
       IssuesSql.insertEvent(
         sql,
@@ -2424,6 +2691,7 @@ function pullAllowances(
   sql: SqlStorage,
   acting: Issues.Acting | null,
   issue: IssuesSql.IssueRow,
+  row: PullsSql.PullRow,
   base: Issues.Viewer,
 ): Readonly<Record<Pulls.ViewerAction, Issues.Allowance>> {
   if (acting === null) {
@@ -2439,14 +2707,15 @@ function pullAllowances(
     issue.state !== "open"
       ? refused("This pull request is closed.", null)
       : base.can.comment;
-  const own = authorish(acting, issue.authorId);
+  const author = authorOf(sql, issue, row);
+  const own = authorish(acting, author);
   const write = IssuesOps.atLeast(acting, "write");
   return {
     review,
     // A verdict (approve or request changes) is pulls:review's, which asks write (actions.ts).
     approve: !review.allowed
       ? review
-      : own
+      : isAuthor(acting, author)
         ? refused("You can't approve your own pull request.", null)
         : !write
           ? refused(
@@ -2556,7 +2825,13 @@ function readPullPage(
     pull,
     viewer: {
       ...page.viewer,
-      pull: pullAllowances(acting, issueRow, page.viewer),
+      pull: pullAllowances(
+        access.context.sql,
+        acting,
+        issueRow,
+        mustPullRow(access, number),
+        page.viewer,
+      ),
     },
     timeline: page.timeline,
     reviews: windowReviews(access, number, page.timeline),
@@ -2590,6 +2865,8 @@ export type {
   WaitingFacts,
 };
 export {
+  draft,
+  draftsOf,
   readPullPage,
   readIssuePage,
   mayReadHistory,
@@ -2603,7 +2880,9 @@ export {
   openPull,
   openProposal,
   editPull,
+  mayJudge,
   moveHead,
+  followHead,
   recordFacts,
   turnAt,
   markHeadGone,
@@ -2613,6 +2892,7 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  addPendingComments,
   changePendingComment,
   submitPending,
   discardPending,

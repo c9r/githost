@@ -11,6 +11,7 @@
 // someone the decision asks who can write (`decision`'s viewer.can_decide), and the tap commits
 // against the blob that was shown: a file changed since is refused (stale), never overwritten.
 import { withDecided } from "@githost/lib/front-matter";
+import { decisionSlug, issueSlug } from "@githost/lib/record-page";
 import * as CommitsClient from "@githost/repo/commits-client";
 import { namedByIds, reposByIds } from "@githost/directory/read";
 import { frontOf, frontValue } from "@githost/lib/front-matter";
@@ -32,7 +33,7 @@ import {
   repoName,
   resolve,
 } from "./collab-kit.ts";
-import { decision } from "./decision-tools.ts";
+import { decision, viaTrailers } from "./decision-tools.ts";
 import {
   READ,
   badArguments,
@@ -272,21 +273,6 @@ const showDecision: Tool = {
   },
 };
 
-/**
- * The trailers that say how a person's act came (program notebooks/mcp.md, "Attribution"):
- * `Via: view`, and the client's name as it said at initialize, its control characters made spaces
- * (a newline would start a trailer of its own) and cut to 100.
- */
-function viaTrailers(client: string): string {
-  let line = "";
-  for (const ch of client) {
-    const c = ch.charCodeAt(0);
-    line += c < 0x20 || c === 0x7f ? " " : ch;
-  }
-  const name = line.trim().slice(0, 100);
-  return name === "" ? "Via: view" : "Via: view\nVia-Client: " + name;
-}
-
 const viewDecide: Tool = {
   name: "view_decide",
   title: "Decide (from the view)",
@@ -353,10 +339,7 @@ const viewDecide: Tool = {
     const done = await ctx.call("repo", (token) =>
       CommitsClient.commitFiles(collab(ctx, token), repoId, {
         message:
-          "Decided: " +
-          option +
-          "\n\n" +
-          viaTrailers(ctx.session?.clientName ?? ""),
+          "Decided: " + option + "\n\n" + viaTrailers("view", ctx.principal),
         edits: [{ path: b.path, content: decided.text, base: read.oid }],
       }),
     );
@@ -368,7 +351,7 @@ const viewDecide: Tool = {
       "/" +
       names.repo.name +
       "/decisions/" +
-      b.path.split("/").map(encodeURIComponent).join("/");
+      decisionSlug(b.path).split("/").map(encodeURIComponent).join("/");
     return toolResult(
       false,
       {
@@ -527,7 +510,10 @@ const showProject: Tool = {
                 page:
                   repoPage +
                   "/issues/" +
-                  c.path.split("/").map(encodeURIComponent).join("/"),
+                  issueSlug(c.path)
+                    .split("/")
+                    .map(encodeURIComponent)
+                    .join("/"),
               })),
             },
       changed,
@@ -727,7 +713,8 @@ const showForYou: Tool = {
         title: typeof card["title"] === "string" ? card["title"] : d.path,
         repo,
         path: d.path,
-        page: ctx.links + "/" + repo + "/decisions/" + segs(d.path),
+        page:
+          ctx.links + "/" + repo + "/decisions/" + segs(decisionSlug(d.path)),
         at: iso(typeof updated === "number" ? updated : d.askedAt) ?? "",
         options: isStrings(card["options"]) ? card["options"] : [],
         recommend:
@@ -798,9 +785,21 @@ const showForYou: Tool = {
     );
     return toolResult(
       false,
-      { items: shown, page: p, more, total: items.length },
+      {
+        items: shown,
+        page: p,
+        more,
+        total: items.length,
+        ...(threads.withheld === undefined
+          ? {}
+          : { withheld: threads.withheld }),
+      },
       shown.length === 0
-        ? "Nothing needs you right now."
+        ? threads.withheld === undefined
+          ? "Nothing needs you right now."
+          : "Nothing you may see here needs you. Your token or grant leaves out: " +
+            threads.withheld.join(", ") +
+            "."
         : lines.join("\n") +
             (more
               ? "\n" +

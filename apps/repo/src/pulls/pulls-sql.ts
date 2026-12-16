@@ -20,10 +20,13 @@ import migration0007 from "../../migrations/pulls/0007-thread-count.sql";
 import migration0008 from "../../migrations/pulls/0008-proposals.sql";
 import migration0009 from "../../migrations/pulls/0009-review-comments-review.sql";
 import migration0010 from "../../migrations/pulls/0010-counts-unknown.sql";
+import migration0011 from "../../migrations/pulls/0011-code-oid.sql";
+import migration0012 from "../../migrations/pulls/0012-merged-into.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
 import * as Pulls from "./pulls.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 
@@ -43,6 +46,8 @@ const pullsMigrations: readonly Migration[] = [
     sql: migration0009,
   },
   { aspect: "pulls", version: 10, name: "counts-unknown", sql: migration0010 },
+  { aspect: "pulls", version: 11, name: "code-oid", sql: migration0011 },
+  { aspect: "pulls", version: 12, name: "merged-into", sql: migration0012 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -78,6 +83,8 @@ type PullRow = {
   readonly version: number;
   /** A proposal's topic (a refs/for push opened it; head_ref is ''); null for a branch's pull. */
   readonly topic: string | null;
+  /** The act that opened it (acts). */
+  readonly act: Acts.Id;
 };
 
 const PULL_COLUMNS =
@@ -86,7 +93,8 @@ const PULL_COLUMNS =
   "p.maintainer_can_modify AS maintainerCanModify, p.revision, p.decision, p.merged_at AS mergedAt, " +
   "p.merged_by_id AS mergedById, p.merged_by_owner_id AS mergedByOwnerId, p.merged_oid AS mergedOid, " +
   "p.merge_method AS mergeMethod, p.facts_head AS factsHead, p.mergeable, p.rebaseable, p.commits, " +
-  "p.additions, p.deletions, p.changed_files AS changedFiles, p.waiting_on AS waitingOn, p.version, p.topic";
+  "p.additions, p.deletions, p.changed_files AS changedFiles, p.waiting_on AS waitingOn, p.version, p.topic, " +
+  "p.act";
 
 type ReviewRow = {
   readonly reviewId: number;
@@ -124,6 +132,8 @@ type ReviewCommentRow = {
   readonly startLine: number | null;
   readonly startSide: string | null;
   readonly commitOid: string;
+  /** The pull's head, where it holds the code of `commitOid` (only issue commits apart); else null. */
+  readonly headNow: string | null;
   readonly originalCommitOid: string;
   readonly originalLine: number;
   readonly originalStartLine: number | null;
@@ -140,6 +150,9 @@ const COMMENT_COLUMNS =
   "comment_id AS commentId, number, review_id AS reviewId, author_id AS authorId, " +
   "author_owner_id AS authorOwnerId, author_relation AS authorRelation, body, path, line, side, " +
   "start_line AS startLine, start_side AS startSide, commit_oid AS commitOid, " +
+  "(SELECT p.head_oid FROM pulls p WHERE p.number = review_comments.number AND p.code_oid = " +
+  ProvenanceSql.codeSql("review_comments.commit_oid") +
+  ") AS headNow, " +
   "original_commit_oid AS originalCommitOid, original_line AS originalLine, " +
   "original_start_line AS originalStartLine, diff_hunk AS diffHunk, in_reply_to AS inReplyTo, " +
   "created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt, version, reach";
@@ -289,7 +302,10 @@ function fromCommentRow(
     side: side(row.side),
     startLine: row.startLine,
     startSide: sideOrNull(row.startSide),
-    commitOid: row.commitOid,
+    // The latest commit its line applies to (GitHub's commit_id): a comment on an issue since moved
+    // the head and not the line. One whose line a push outdated stays where it was.
+    commitOid:
+      row.line === null ? row.commitOid : (row.headNow ?? row.commitOid),
     originalCommitOid: row.originalCommitOid,
     originalLine: row.originalLine,
     originalStartLine: row.originalStartLine,
@@ -338,12 +354,13 @@ type PullInsert = {
 function insertPull(sql: SqlStorage, pull: PullInsert): void {
   sql
     .exec(
-      "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, draft, " +
+      "INSERT INTO pulls (number, head_ref, head_oid, code_oid, head_repo_id, base_ref, base_oid, draft, " +
         "maintainer_can_modify, waiting_on, act, topic) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
       pull.number,
       pull.head.ref,
       pull.head.oid,
+      ProvenanceSql.codeOf(sql, pull.head.oid),
       pull.head.repoId,
       pull.base.ref,
       pull.base.oid,
@@ -408,8 +425,8 @@ function updatePull(sql: SqlStorage, update: PullUpdate): void {
   const columns: string[] = [];
   const values: (string | number | null)[] = [];
   if (update.headOid !== undefined) {
-    columns.push("head_oid = ?");
-    values.push(update.headOid);
+    columns.push("head_oid = ?", "code_oid = ?");
+    values.push(update.headOid, ProvenanceSql.codeOf(sql, update.headOid));
   }
   if (update.headGoneAt !== undefined) {
     columns.push("head_gone_at = ?");
@@ -493,6 +510,19 @@ function updatePull(sql: SqlStorage, update: PullUpdate): void {
       update.number,
     )
     .toArray();
+}
+
+/**
+ * The head follows a commit that stands for the same code (Refs.Write.standsFor): no new revision, so
+ * what was decided at this one stands. Its size and mergeability are the new head's to compute.
+ */
+function followHead(sql: SqlStorage, number: number, head: Repo.Oid): void {
+  sql.exec(
+    "UPDATE pulls SET head_oid = ?, commits = NULL, additions = NULL, deletions = NULL, " +
+      "changed_files = NULL, version = version + 1 WHERE number = ?",
+    head,
+    number,
+  );
 }
 
 function selectPullRow(sql: SqlStorage, number: number): PullRow | undefined {
@@ -606,6 +636,7 @@ function selectPulls(
   repoId: number,
   query: Pulls.Query,
   limit: number,
+  skip = 0,
 ): Issues.List<Pulls.Stored> {
   const where: string[] = [];
   const values: (string | number)[] = [];
@@ -661,9 +692,10 @@ function selectPulls(
         order +
         ", p.number" +
         order +
-        " LIMIT ?",
+        " LIMIT ? OFFSET ?",
       ...values,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -765,6 +797,94 @@ function selectOpenPullsForHeads(
   });
 }
 
+/** A pull that merged as one of the commits asked about (pulls_merged_oid). */
+interface MergedAs {
+  readonly number: number;
+  readonly mergedOid: Repo.Oid;
+  readonly headOid: Repo.Oid;
+  readonly headRepoId: number | null;
+  readonly authorId: Repo.AccountId;
+  readonly authorOwnerId: Repo.AccountId | null;
+}
+
+/** The pulls that merged as one of `oids`, with their own heads and who opened them. */
+function selectMergedAs(
+  sql: SqlStorage,
+  oids: readonly Repo.Oid[],
+): MergedAs[] {
+  return sql
+    .exec<{
+      number: number;
+      mergedOid: string;
+      headOid: string;
+      headRepoId: number | null;
+      authorId: number;
+      authorOwnerId: number | null;
+    }>(
+      "SELECT p.number, p.merged_oid AS mergedOid, p.head_oid AS headOid, p.head_repo_id AS headRepoId, " +
+        "i.author_id AS authorId, i.author_owner_id AS authorOwnerId " +
+        "FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.merged_oid IN (SELECT value FROM json_each(?)) ORDER BY p.number",
+      JSON.stringify(oids),
+    )
+    .toArray();
+}
+
+/** A merged pull request's opener. */
+interface Brought {
+  readonly number: number;
+  readonly opener: Repo.Actor;
+}
+
+type BroughtRow = {
+  readonly number: number;
+  readonly authorId: number;
+  readonly authorOwnerId: number | null;
+};
+
+const broughtOf = (r: BroughtRow): Brought => ({
+  number: r.number,
+  opener: { accountId: r.authorId, ownerId: r.authorOwnerId },
+});
+
+const BROUGHT =
+  "SELECT p.number, i.author_id AS authorId, i.author_owner_id AS authorOwnerId " +
+  "FROM pulls p JOIN issues i ON i.number = p.number ";
+
+/** The pulls merged into `branch` from `since` on, the newest `limit`. */
+function selectMergedInto(
+  sql: SqlStorage,
+  branch: string,
+  since: number,
+  limit: number,
+): Brought[] {
+  return sql
+    .exec<BroughtRow>(
+      BROUGHT +
+        "WHERE p.base_ref = ? AND p.merged_at >= ? ORDER BY p.merged_at DESC, p.number DESC LIMIT ?",
+      branch,
+      since,
+      limit,
+    )
+    .toArray()
+    .map(broughtOf);
+}
+
+/** The merged pull that had `oid` as a head, the first of them. */
+function selectMergedWithHead(
+  sql: SqlStorage,
+  oid: Repo.Oid,
+): Brought | undefined {
+  return sql
+    .exec<BroughtRow>(
+      BROUGHT +
+        "WHERE p.merged_at IS NOT NULL AND p.number IN (SELECT number FROM pull_revisions WHERE head_oid = ?) ORDER BY p.number LIMIT 1",
+      oid,
+    )
+    .toArray()
+    .map(broughtOf)[0];
+}
+
 /** The pulls that had `oid` as a head or merged as it: the commit page's pulls. */
 function selectCommitPulls(
   sql: SqlStorage,
@@ -808,20 +928,22 @@ function insertRevision(
   revision: number,
   head: Repo.Oid,
   base: Repo.Oid,
-  by: Repo.Actor | null,
+  /** The act that brought the head. */
+  act: Acts.Def,
   at: Repo.Millis,
 ): void {
   const by = Acts.actorOf(act);
   sql
     .exec(
-      "INSERT INTO pull_revisions (number, revision, head_oid, base_oid, by_id, by_owner_id, at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING number",
+      "INSERT INTO pull_revisions (number, revision, head_oid, base_oid, by_id, by_owner_id, act, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
       number,
       revision,
       head,
       base,
       by?.accountId ?? null,
       by?.ownerId ?? null,
+      ActsSql.put(sql, act),
       at,
     )
     .toArray();
@@ -943,8 +1065,8 @@ type ReviewInsert = {
   readonly revision: number;
   readonly commitOid: Repo.Oid;
   readonly teams: readonly number[];
-  /** The reviewer's agent chain (can()'s), [] for a person. */
-  readonly chain: readonly Repo.AccountId[];
+  /** The act that gives it: whose side it's on, and what its giver could do. */
+  readonly act: Acts.Def;
   /** Who delegated it, when it was given through a decision. */
   readonly delegatedBy: readonly Repo.AccountId[];
   readonly at: Repo.Millis;
@@ -969,6 +1091,7 @@ function insertReview(sql: SqlStorage, review: ReviewInsert): void {
       review.commitOid,
       JSON.stringify(review.teams),
       JSON.stringify(review.delegatedBy),
+      ActsSql.put(sql, review.act),
       review.at,
       review.at,
       review.reach,
@@ -1056,6 +1179,18 @@ function selectReview(
   return row === undefined ? undefined : fromReviewRow(repoId, row);
 }
 
+/** How a page walks its ids: which are past its cursor, and the way it sorts them. */
+const ORDERED: Readonly<
+  Record<Pulls.PageOrder, { readonly past: string; readonly by: string }>
+> = {
+  asc: { past: ">", by: "ASC" },
+  desc: { past: "<", by: "DESC" },
+};
+
+/** The id a page starts past; 0, a first page's, is every id newest first too. */
+const pastOf = (order: Pulls.PageOrder, after: number): number =>
+  order === "desc" && after === 0 ? Number.MAX_SAFE_INTEGER : after;
+
 /** One page of a pull's submitted reviews, oldest first, after review `after`. */
 function selectReviews(
   sql: SqlStorage,
@@ -1063,15 +1198,22 @@ function selectReviews(
   number: number,
   after: number,
   limit: number,
+  order: Pulls.PageOrder = "asc",
+  skip = 0,
 ): Repo.Page<Pulls.ReviewVal> {
   const rows = sql
     .exec<ReviewRow>(
       "SELECT " +
         REVIEW_COLUMNS +
-        " FROM reviews WHERE number = ? AND review_id > ? ORDER BY review_id LIMIT ?",
+        " FROM reviews WHERE number = ? AND review_id " +
+        ORDERED[order].past +
+        " ? ORDER BY review_id " +
+        ORDERED[order].by +
+        " LIMIT ? OFFSET ?",
       number,
-      after,
+      pastOf(order, after),
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1176,6 +1318,7 @@ function selectVerdicts(
   readonly authorId: number;
   readonly authorOwnerId: number | null;
   readonly authorChain: readonly number[];
+  readonly countsAs: Reach.CountsAs | null;
   readonly state: string;
   readonly revision: number;
   readonly teams: readonly number[];
@@ -1185,6 +1328,8 @@ function selectVerdicts(
       authorId: number;
       authorOwnerId: number | null;
       authorChain: string;
+      roleFrom: number | null;
+      roleFromLogin: string | null;
       state: string;
       revision: number;
       teams: string;
@@ -1201,6 +1346,10 @@ function selectVerdicts(
     .map(({ roleFrom, roleFromLogin, ...r }) => ({
       ...r,
       authorChain: numbersIn(r.authorChain),
+      countsAs:
+        roleFrom === null
+          ? null
+          : { accountId: roleFrom, login: roleFromLogin ?? "" },
       teams: numbersIn(r.teams),
     }));
 }
@@ -1210,16 +1359,26 @@ function selectPusher(
   sql: SqlStorage,
   number: number,
   revision: number,
-): Repo.AccountId | null {
-  return (
-    sql
-      .exec<{ by: number | null }>(
-        "SELECT by_id AS by FROM pull_revisions WHERE number = ? AND revision = ?",
-        number,
-        revision,
-      )
-      .toArray()[0]?.by ?? null
-  );
+): {
+  readonly accountId: Repo.AccountId | null;
+  readonly countsAs: Reach.CountsAs | null;
+  readonly runPeople: readonly Repo.AccountId[];
+} | null {
+  const row = sql
+    .exec<{ act: number }>(
+      "SELECT act FROM pull_revisions WHERE number = ? AND revision = ?",
+      number,
+      revision,
+    )
+    .toArray()[0];
+  if (row === undefined) return null;
+  const act = ActsSql.select(sql, row.act);
+  // A CI job's push is no account's: its run's people stand for it.
+  const accountId = act.accountId === JOB_ID ? null : act.accountId;
+  const runPeople = ActsSql.runPeopleOf(sql, act);
+  return accountId === null && runPeople.length === 0
+    ? null
+    : { accountId, countsAs: act.roleFrom, runPeople };
 }
 
 /** How many of a pull's threads are unresolved (outdated ones too, as GitHub counts). */
@@ -1248,6 +1407,35 @@ function selectStaleApprovals(
       revision,
     )
     .toArray();
+}
+
+/** Whether githost itself ever dismissed review `reviewId` (a push or a new base; no actor). */
+function wasDismissedByGithost(sql: SqlStorage, reviewId: number): boolean {
+  return (
+    sql
+      .exec(
+        `SELECT version FROM ${VERSIONS_TABLE} WHERE thing_id = ? AND actor IS NULL LIMIT 1`,
+        "review/" + String(reviewId),
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Whether pull `number` took another base at or after `since`. */
+function baseChangedSince(
+  sql: SqlStorage,
+  number: number,
+  since: Repo.Millis,
+): boolean {
+  return (
+    sql
+      .exec(
+        `SELECT version FROM ${VERSIONS_TABLE} WHERE thing_id = ? AND at >= ? LIMIT 1`,
+        "pull/" + String(number) + "/base",
+        since,
+      )
+      .toArray().length > 0
+  );
 }
 
 function updateReview(
@@ -1448,16 +1636,18 @@ function selectReviewComments(
   number: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
   const rows = sql
     .exec<ReviewCommentRow>(
       "SELECT " +
         COMMENT_COLUMNS +
         " FROM review_comments WHERE number = ? AND deleted_at IS NULL AND comment_id > ? " +
-        "ORDER BY comment_id LIMIT ?",
+        "ORDER BY comment_id LIMIT ? OFFSET ?",
       number,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1481,6 +1671,7 @@ function selectCommentPage(
   bindings: readonly number[],
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
   const rows = sql
     .exec<ReviewCommentRow>(
@@ -1488,10 +1679,11 @@ function selectCommentPage(
         COMMENT_COLUMNS +
         " FROM review_comments WHERE " +
         where +
-        " AND deleted_at IS NULL AND comment_id > ? ORDER BY comment_id LIMIT ?",
+        " AND deleted_at IS NULL AND comment_id > ? ORDER BY comment_id LIMIT ? OFFSET ?",
       ...bindings,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1512,6 +1704,7 @@ function selectReviewCommentsOf(
   reviewId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
   return selectCommentPage(
     sql,
@@ -1520,6 +1713,7 @@ function selectReviewCommentsOf(
     [reviewId, number],
     after,
     limit,
+    skip,
   );
 }
 
@@ -1529,8 +1723,9 @@ function selectRepoReviewComments(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
-  return selectCommentPage(sql, repoId, "1 = 1", [], after, limit);
+  return selectCommentPage(sql, repoId, "1 = 1", [], after, limit, skip);
 }
 
 function updateReviewCommentBody(
@@ -1686,13 +1881,18 @@ function selectThreads(
   limit: number,
   perThread: number,
   maxBytes: number,
+  order: Pulls.PageOrder = "asc",
 ): Repo.Page<Pulls.ReviewThreadVal> {
   const threads = sql
     .exec<ThreadRow>(
       "SELECT root_id AS rootId, number, resolved_at AS resolvedAt, resolved_by_id AS resolvedById, " +
-        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE number = ? AND root_id > ? ORDER BY root_id LIMIT ?",
+        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE number = ? AND root_id " +
+        ORDERED[order].past +
+        " ? ORDER BY root_id " +
+        ORDERED[order].by +
+        " LIMIT ?",
       number,
-      after,
+      pastOf(order, after),
       limit + 1,
     )
     .toArray();
@@ -1857,6 +2057,62 @@ function selectPendingComments(
       startSide: sideOrNull(r.startSide) ?? undefined,
       diffHunk: r.diffHunk,
       inReplyTo: r.inReplyTo ?? undefined,
+    }));
+}
+
+/**
+ * `author`'s draft comments, by the comment's id or the pending review's, oldest first: as the
+ * comments they'll be once submitted, for their author to read by id. Nobody else's is found.
+ */
+function selectDrafts(
+  sql: SqlStorage,
+  repoId: number,
+  author: Pick<Issues.Acting, "actor" | "relation">,
+  by: { readonly commentId: number } | { readonly reviewId: number },
+): Pulls.ReviewCommentVal[] {
+  const one = "commentId" in by;
+  return sql
+    .exec<
+      PendingCommentRow & {
+        readonly number: number;
+        readonly createdAt: number;
+        readonly updatedAt: number;
+      }
+    >(
+      "SELECT c.comment_id AS commentId, c.review_id AS reviewId, c.body AS body, c.path AS path, c.line AS line, " +
+        "c.side AS side, c.start_line AS startLine, c.start_side AS startSide, c.commit_oid AS commitOid, " +
+        "c.in_reply_to AS inReplyTo, c.diff_hunk AS diffHunk, c.created_at AS createdAt, " +
+        "c.updated_at AS updatedAt, r.number AS number " +
+        "FROM pending_comments c JOIN pending_reviews r ON r.review_id = c.review_id WHERE " +
+        (one ? "c.comment_id = ?" : "c.review_id = ?") +
+        " AND r.author_id = ? ORDER BY c.comment_id",
+      one ? by.commentId : by.reviewId,
+      author.actor.accountId,
+    )
+    .toArray()
+    .map((r) => ({
+      repoId,
+      commentId: r.commentId,
+      pull: r.number,
+      reviewId: r.reviewId,
+      author: author.actor,
+      authorRelation: author.relation,
+      body: r.body,
+      path: r.path,
+      line: r.line,
+      side: side(r.side),
+      startLine: r.startLine,
+      startSide: sideOrNull(r.startSide),
+      commitOid: r.commitOid,
+      originalCommitOid: r.commitOid,
+      originalLine: r.line,
+      originalStartLine: r.startLine,
+      diffHunk: r.diffHunk,
+      inReplyTo: r.inReplyTo,
+      reactions: IssuesSql.noReactions(),
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      version: String(r.updatedAt),
     }));
 }
 
@@ -2053,6 +2309,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  MergedAs,
   PullRow,
   ReviewRow,
   ReviewCommentRow,
@@ -2064,6 +2321,19 @@ export type {
   ReviewCommentInsert,
   Reviewers,
 };
+/** Whether a pull request's head or merge is `oid`: what its page shows (pulls_head_oid, pulls_merged_oid). */
+function selectShows(sql: SqlStorage, oid: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM pulls WHERE head_oid = ? UNION ALL SELECT 1 FROM pulls WHERE merged_oid = ? LIMIT 1",
+        oid,
+        oid,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** A pull merged by one of `oids`: its number, merger and body (pulls_merged_oid). */
 type MergedByRow = {
   readonly number: number;
@@ -2098,7 +2368,18 @@ const ROOTS: readonly string[] = [
   "SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
 ];
 
-/** The open pulls whose head is at `oid`, by number, at most `limit` (the pulls_head_oid index). */
+/** The newest pulls' heads, at most `limit`. */
+function selectHeads(sql: SqlStorage, limit: number): Repo.Oid[] {
+  return sql
+    .exec<{ oid: string }>(
+      "SELECT head_oid AS oid FROM pulls ORDER BY number DESC LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
+}
+
+/** The open pulls whose head has `oid`'s code, by number, at most `limit` (the pulls_code_oid index). */
 function selectOpenAtHead(
   sql: SqlStorage,
   oid: Repo.Oid,
@@ -2107,17 +2388,33 @@ function selectOpenAtHead(
   return sql
     .exec<{ number: number }>(
       "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
-        "WHERE p.head_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY p.number LIMIT ?",
-      oid,
+        "WHERE p.code_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY p.number LIMIT ?",
+      ProvenanceSql.codeOf(sql, oid),
       limit,
     )
     .toArray()
     .map((r) => r.number);
 }
 
+/**
+ * Each reviewer's standing review, built again from the reviews a restore brought (pulls/0006's own
+ * query): an export leaves review_verdicts out as derived. Into an empty table.
+ */
+function rebuildVerdicts(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT INTO review_verdicts (number, author_id, review_id) SELECT number, author_id, " +
+      "COALESCE(MAX(CASE WHEN state <> 'COMMENTED' THEN review_id END), MAX(review_id)) " +
+      "FROM reviews GROUP BY number, author_id",
+  );
+}
+
 export {
+  rebuildVerdicts,
+  selectShows,
   countReviewComments,
   ROOTS,
+  selectHeads,
+  selectDrafts,
   selectOpenAtHead,
   selectMergedBy,
   selectLatestVerdicts,
@@ -2129,6 +2426,7 @@ export {
   VERSIONS_TABLE,
   nextId,
   insertPull as insert,
+  followHead,
   selectOpenProposal,
   selectAct,
   updatePull as update,
@@ -2140,6 +2438,9 @@ export {
   selectGoneHeadedIn,
   selectOpenPullsForHeads,
   selectCommitPulls,
+  selectMergedAs,
+  selectMergedInto,
+  selectMergedWithHead,
   insertRevision,
   selectLastPushAt,
   selectReviewers,
@@ -2159,6 +2460,9 @@ export {
   countUnresolvedThreads,
   selectStanding,
   selectStaleApprovals,
+  wasDismissedByGithost,
+  baseChangedSince,
+  selectHeadAct,
   selectRevisionOf,
   updateReview,
   selectLastSpoke,

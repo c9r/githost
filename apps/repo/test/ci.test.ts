@@ -5,6 +5,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
+  SqlStorage,
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
@@ -140,6 +141,7 @@ describe("ci checks and statuses", () => {
         actor: { accountId: 33, ownerId: null },
         role: "write",
         relation: "collaborator",
+        act: actOf(33),
       });
       expect(() =>
         CiOps.updateCheck(
@@ -677,6 +679,55 @@ describe("ci checks and statuses", () => {
         ]);
       },
     );
+    // A comment's commit has the checks of the code under it. A job run there by hand counts as the
+    // newest, and still does once someone posts a check by its name.
+    const said = "5".repeat(40);
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        sql.exec(
+          "INSERT INTO commit_pushes (oid, seq, act, at, stands_for, stands_since) VALUES (?, 1, 0, 0, ?, 1)",
+          said,
+          HEAD,
+        );
+        expect(CiSql.checkStates(sql, said, ["docs"], [])).toEqual(
+          CiSql.checkStates(sql, HEAD, ["docs"], []),
+        );
+        const job = (runId: number, oid: string, conclusion: string) => {
+          sql.exec(
+            "INSERT INTO ci_runs (run_id, workflow_id, run_number, event, head_oid, actor_id, triggering_actor_id, act, " +
+              "status, conclusion, suite_id, created_at, updated_at, started_at) " +
+              "VALUES (?1, 1, ?1, 'workflow_dispatch', ?2, 1, 1, 0, 'completed', ?3, 1, 0, 0, 0)",
+            runId,
+            oid,
+            conclusion,
+          );
+          sql.exec(
+            "INSERT INTO ci_checks (kind, run_id, attempt, suite_id, head_oid, name, status, conclusion, creator_id, created_at, updated_at) " +
+              "VALUES ('job', ?, 1, 1, ?, 'e2e', 'completed', ?, 1, 0, 0)",
+            runId,
+            oid,
+            conclusion,
+          );
+        };
+        job(900, HEAD, "success");
+        job(901, said, "failure");
+      },
+    );
+    await post(stub, "/ci/checks", {
+      name: "e2e",
+      headOid: said,
+      conclusion: "success",
+    });
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        expect(
+          CiSql.checkStates(state.storage.sql, said, ["e2e"], ["e2e"])[0],
+        ).toEqual({ context: "e2e", state: "failure" });
+      },
+    );
   });
 });
 
@@ -923,6 +974,148 @@ describe("ci check-run annotations", () => {
     ).json<Ci.CommitAnnotations>();
     expect(all.items).toHaveLength(CiSql.MAX_FOR_SHA);
     expect(all).toMatchObject({ total: CiSql.MAX_PER_CHECK, dropped: 3 });
+  });
+
+  it("expire with the log, and go a page at a time with the count kept", async () => {
+    const stub = await fresh("ci-annotations-expired");
+    const check = async (name: string, headOid: string) =>
+      (
+        await post(stub, "/ci/checks", {
+          name,
+          headOid,
+          status: "completed",
+          conclusion: "failure",
+          output: output([note("src/a.ts", 1), note("src/a.ts", 2)]),
+        })
+      ).json<Ci.CheckVal>();
+    const old = await check("lint", HEAD);
+    const recent = await check("types", HEAD);
+    expect(old.annotationsExpiredAt).toBeNull();
+    const day = 86_400_000;
+    const sql = <T>(fn: (sql: SqlStorage) => T): Promise<T> =>
+      runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
+        fn(state.storage.sql),
+      );
+    const left = () =>
+      sql((db) =>
+        db
+          .exec<{ id: number }>("SELECT check_id AS id FROM ci_annotations")
+          .toArray()
+          .map((r) => r.id),
+      );
+    const path = "https://repo/ci/checks/" + String(old.checkId);
+    const now = Date.now();
+    await sql((db) => {
+      db.exec(
+        "UPDATE ci_checks SET annotations_at = ? WHERE check_id = ?",
+        now - 10 * day,
+        old.checkId,
+      );
+      // When the caller says it completed doesn't count, long ago or far ahead.
+      db.exec(
+        "UPDATE ci_checks SET completed_at = ? WHERE check_id = ?",
+        now - 1000 * day,
+        recent.checkId,
+      );
+      db.exec(
+        "UPDATE ci_checks SET completed_at = ? WHERE check_id = ?",
+        now + 36_500 * day,
+        old.checkId,
+      );
+      expect(CiSql.pruneAnnotations(db, now, 10)).toBe(0);
+      CiSql.setRetentionDays(db, 7);
+    });
+    // Expired by the setting as it is now, before anything has deleted them.
+    expect((await stub.fetch(path + "/annotations")).status).toBe(410);
+    expect(
+      await (
+        await stub.fetch("https://repo/ci/commits/" + HEAD + "/annotations")
+      ).json(),
+    ).toMatchObject({ total: 2, items: [{ checkId: recent.checkId }, {}] });
+    await sql((db) => {
+      expect(CiSql.pruneAnnotations(db, now, 1)).toBe(1);
+      expect(CiSql.pruneAnnotations(db, now, 10)).toBe(1);
+      expect(CiSql.pruneAnnotations(db, now, 10)).toBe(0);
+      // What went isn't promised again by a longer setting.
+      CiSql.setRetentionDays(db, 90);
+    });
+    expect(await left()).toEqual([recent.checkId, recent.checkId]);
+    expect(await (await stub.fetch(path)).json()).toMatchObject({
+      output: { annotations: 2 },
+      annotationsExpiredAt: now,
+    });
+    expect((await stub.fetch(path + "/annotations")).status).toBe(410);
+    // Annotations added after that are read again, and counted alone.
+    await sql((db) =>
+      CiSql.appendAnnotations(
+        db,
+        old.checkId,
+        [
+          {
+            path: "src/a.ts",
+            startLine: 3,
+            endLine: 3,
+            level: "notice",
+            message: "again",
+          },
+        ],
+        now,
+      ),
+    );
+    expect(await (await stub.fetch(path)).json()).toMatchObject({
+      output: { annotations: 1 },
+      annotationsExpiredAt: null,
+    });
+    const again = await (await stub.fetch(path + "/annotations")).json();
+    expect(again).toMatchObject({ items: [{ message: "again" }] });
+    expect(again).toHaveProperty("items.length", 1);
+  });
+
+  it("read alone when added partway through their expiry", async () => {
+    const stub = await fresh("ci-annotations-partway");
+    const made = await (
+      await post(stub, "/ci/checks", {
+        name: "lint",
+        headOid: HEAD,
+        output: output([note("src/a.ts", 1), note("src/a.ts", 2)]),
+      })
+    ).json<Ci.CheckVal>();
+    const path = "https://repo/ci/checks/" + String(made.checkId);
+    const now = Date.now();
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const db = state.storage.sql;
+        db.exec(
+          "UPDATE ci_checks SET annotations_at = ? WHERE check_id = ?",
+          now - 100 * 86_400_000,
+          made.checkId,
+        );
+        // A page of one: the check run's first is gone, its second still stored.
+        expect(CiSql.pruneAnnotations(db, now, 1)).toBe(1);
+        CiSql.appendAnnotations(
+          db,
+          made.checkId,
+          [
+            {
+              path: "src/a.ts",
+              startLine: 3,
+              endLine: 3,
+              level: "notice",
+              message: "again",
+            },
+          ],
+          now,
+        );
+      },
+    );
+    expect(await (await stub.fetch(path)).json()).toMatchObject({
+      output: { annotations: 1 },
+      annotationsExpiredAt: null,
+    });
+    const read = await (await stub.fetch(path + "/annotations")).json();
+    expect(read).toMatchObject({ items: [{ message: "again" }] });
+    expect(read).toHaveProperty("items.length", 1);
   });
 
   it("isn't read by a caller without checks:read", async () => {

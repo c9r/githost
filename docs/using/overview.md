@@ -30,7 +30,7 @@ under a folder whose name starts with `.` (`.githost/`, `.claude/`) stays out of
 activity, so a repository can keep private machinery there.
 
 A repository with none of these files simply shows none of these sections. **New issue** files an
-issue in any repository, and `POST /api/repos/<repo>/projects` starts a project by writing its
+issue in any repository, and `POST /api/repos/<owner>/<repo>/projects` starts a project by writing its
 status ([Projects, statuses and plans](../api/projects.md)).
 
 ## Other names: .githost/config
@@ -48,7 +48,7 @@ branch: work/{name}                     # a project's branch; {name} is its fold
 
 `branch: none` turns project branches off. If the file doesn't parse, githost reads none of these
 parts until it's fixed, and the Overview tab says which line. The same file holds githost's other settings
-([hooks](hooks.md), roles, transcripts), which change nothing here.
+([mods](mods.md), roles, transcripts), which change nothing here.
 
 ### Narrowing which directories count
 
@@ -88,7 +88,7 @@ The Overview tab lists, under **For you**, the lines under any heading called "F
 status and plan files, at the root and in each project. That's how to ask the repository's people
 for a decision: write the ask there. An answered ask leaves when its line does.
 
-Open [decision files](../api/mcp.md#decisions) are listed there first. One that asks you reads
+Open [decision files](../program/decisions.md#asking-someone-to-choose-decision-files) are listed there first. One that asks you reads
 **Decide:** and its title, and one you asked that has feedback waiting reads **Feedback on:** and its title.
 Each opens the decision's page.
 
@@ -96,7 +96,7 @@ Each opens the decision's page.
 
 githost reads these files a second or two after each push, never on a page view, so the tab costs
 the same for a large repository as a small one. Agents read the same facts in one request:
-`GET /api/repos/<repo>/projects?path=` for the root, or the MCP server's `record` tool. See
+`GET /api/repos/<owner>/<repo>/projects?path=` for the root, or the MCP server's `record` tool. See
 [Projects, statuses and plans](../api/projects.md).
 
 **Who wrote a note** comes from the commit's author, as on GitHub. Anyone can write any author into

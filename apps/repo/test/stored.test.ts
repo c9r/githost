@@ -15,7 +15,8 @@ import * as StoredSql from "../src/stored/stored-sql.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -36,7 +37,8 @@ async function repo(failures = 0): Promise<{
     crossRefs: NO_CROSS_REFS,
     webhooks: NO_WEBHOOKS,
     forks: unusedForks,
-    runner: NO_RUNNER,
+    jobs: NO_JOBS,
+    planner: NO_PLANNER,
     tenant: {
       roles: () => Promise.reject(new Error("no roles batch here")),
       role: async () => ({
@@ -45,7 +47,8 @@ async function repo(failures = 0): Promise<{
         epoch: 1,
         refs: [],
         paths: [],
-        hooks: false,
+        countsAs: null,
+        cappedBy: null,
         grantVersion: null,
         grant: null,
         teams: [],
@@ -53,6 +56,7 @@ async function repo(failures = 0): Promise<{
       grant: () => Promise.reject(new Error("no grant reads here")),
       reserve: async () => ({ ok: true, reservationId: "res-1" }),
       chargeCi: () => Promise.resolve(),
+      places: () => Promise.reject(new Error("no places here")),
       admitCi: () => Promise.resolve({ ok: true as const }),
       settle: async (_t, s) => {
         if (left-- > 0) throw new Error("tenant unavailable");
@@ -72,11 +76,15 @@ async function repo(failures = 0): Promise<{
           warnings: [],
         }),
       teamIds: async () => [],
-      expandTeams: async () => [],
+      expandTeams: async () => ({ members: [], next: null }),
+      owns: async () => false,
       deliver: async (_t, b) => ({
         acked: b.events.at(-1)?.seq ?? 0,
         refused: [],
       }),
+      removeStatus: () => Promise.resolve(),
+      markAnswered: () => Promise.resolve(),
+      audit: () => Promise.resolve(),
       unlist: async () => {},
     },
     engine: noEngine,
@@ -94,6 +102,7 @@ async function repo(failures = 0): Promise<{
       logins: async () => new Map(),
       move: async () => "moved" as const,
       ended: async () => new Set<number>(),
+      siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
       takenNames: async () => new Set<string>(),
       ids: async () => new Map<string, number>(),
       rename: () => Promise.resolve("renamed" as const),

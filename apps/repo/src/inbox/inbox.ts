@@ -4,6 +4,8 @@
 // gateway's (apps/gateway/src/events/inbox.ts, slots.ts, emit.ts), keyed by account and
 // repository ids instead of logins. A front shows names by resolving the ids in one directory read.
 
+import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
+import type { StandIn } from "@githost/directory/read";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import type { Role } from "../repo/actions.ts";
 
@@ -14,6 +16,8 @@ interface InboxRef {
 
 interface InboxVal extends InboxRef {
   readonly createdAt: number;
+  /** When its agent was retired: what's addressed to it goes to who stands in for it (heir-ops.ts). */
+  readonly retiredAt: number | null;
 }
 
 function inboxObjectName(ref: InboxRef): string {
@@ -36,6 +40,11 @@ interface ActorRef {
   readonly kind: "User" | "Bot";
   /** An agent's owner; null for a person, and for an agent whose owner its sender didn't know. */
   readonly ownerId: number | null;
+  /**
+   * Who answered for an agent that sent a message, as its credential said then (its creator first):
+   * they may ask whether it was read. Absent for anyone else's line.
+   */
+  readonly above?: readonly number[];
 }
 
 type SubjectType =
@@ -83,9 +92,15 @@ type Reason =
   | "next"
   | "goal_closed"
   | "decision"
+  // A question you asked was answered, or an answer may reach your work (answers-ops.ts).
+  | "answer"
+  // Someone said something back about an answer you gave (answers-ops.ts reply).
+  | "reply"
   | "goal"
   | "message"
-  | "budget";
+  | "budget"
+  /** A watch on one thing, answered: the recipient asked to be told (watches-once-ops.ts). */
+  | "watch_done";
 
 /** What a watch's notification covers. */
 interface WatchMatch {
@@ -104,6 +119,18 @@ interface SlotState {
   readonly v: number;
   readonly now: Facets;
   readonly was: Facets;
+}
+
+/**
+ * A watch's answer, which is gone with it: what happened in githost's words, and what its watcher
+ * had asked, in theirs. Carried as JSON in the slot's one facet, `done`.
+ */
+interface DoneFacet {
+  readonly what: string;
+  /** What the line's actor did where it isn't `what` itself ("started" a build); else "". */
+  readonly how: string;
+  readonly askedAt: number;
+  readonly why: string;
 }
 
 type Change =
@@ -128,6 +155,49 @@ type Change =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  // The answer to a question you asked, in its giver's own words; `choice` null: taken back.
+  | {
+      readonly kind: "answered";
+      readonly choice: string | null;
+      /** The answer the agent last heard, when this one replaces it. */
+      readonly was: string | null;
+      readonly words: string | null;
+      readonly byId: number | null;
+      /** It answers something the agent was assuming, not a question it asked. */
+      readonly belief: boolean;
+    }
+  // An answer that may reach your work: the same, and why, in the words of whoever passed it on.
+  | {
+      readonly kind: "told";
+      readonly choice: string;
+      readonly words: string | null;
+      readonly byId: number | null;
+      readonly belief: boolean;
+      readonly number: number | null;
+      /** The repository `number` is in, when it isn't the answer's. */
+      readonly repo: string | null;
+      readonly why: string;
+    }
+  /**
+   * Said back about an answer you gave; `question`: what it asks you, apart from the report. `text`
+   * null: it may be about work you can't read, so it's on the decision's page, shown if you may.
+   */
+  | {
+      readonly kind: "replied";
+      readonly byId: number;
+      readonly text: string | null;
+      readonly question: string | null;
+    }
+  /** A merge the agent had arranged here was put down when `by` stopped it. */
+  | {
+      readonly kind: "merge_off";
+      readonly what: "auto_merge" | "queue";
+      readonly by: string;
+    }
+  /** A connected app recorded this answer as you. */
+  | { readonly kind: "recorded"; readonly to: string }
+  /** The app it was done through. */
+  | { readonly kind: "through"; readonly app: string }
   | {
       readonly kind: "head";
       readonly from: string;
@@ -143,7 +213,14 @@ type Change =
       readonly globs?: readonly string[] | undefined;
     }
   | { readonly kind: "next"; readonly on: boolean }
-  | { readonly kind: "said"; readonly hook: string; readonly text: string }
+  /** A register.ts's hook; `on`: what set it off ("when ines labeled #12"), null when not said. */
+  | {
+      readonly kind: "said";
+      readonly hook: string;
+      readonly on: string | null;
+      readonly text: string;
+    }
+  | ({ readonly kind: "done" } & DoneFacet)
   | { readonly kind: "event"; readonly reason: string };
 
 /** What changed since the principal last saw a subject, as its slot settled it. */
@@ -160,7 +237,6 @@ interface Involved {
   readonly kind: "issue" | "pull" | "commit" | "file" | "session";
   readonly key: string;
   readonly title: string;
-  readonly body: string;
   readonly authorId: number | null;
   readonly updatedAt: number;
 }
@@ -176,7 +252,7 @@ interface Delivery {
   readonly reason: Reason | null;
   readonly involved: Involved | null;
   readonly actor: ActorRef | null;
-  /** A mention of this retired agent, delivered to its nearest active ancestor. */
+  /** Meant for this retired agent, and delivered to its nearest active ancestor. */
   readonly retiredMentionId: number | null;
   readonly watch: WatchMatch | null;
   readonly state: SlotState | null;
@@ -184,6 +260,11 @@ interface Delivery {
   readonly look: boolean;
   /** The recipient reads the repository as a site administrator. */
   readonly admin: boolean;
+  /**
+   * A message's sender may wake the recipient; false for one who may write only because they share a
+   * repository: waking spends the recipient's owner's money, and that's for its own side to do.
+   */
+  readonly wakes?: boolean | undefined;
   /** How the comment that mentions the recipient asked to be heard; absent or null: no choice. */
   readonly reach?: ReachChoice | null | undefined;
   readonly at: number;
@@ -203,16 +284,15 @@ type ReachChoice = "now" | "send";
 type Relation = "person" | "tree" | "teammate" | "reader";
 
 /**
- * An agent's upward chain, as its Account says it (`PUT /chain`, auth `chain`): its person, and the
- * agents above it, nearest first (at most MAX_CHAIN). The newest version wins.
+ * An agent's upward chain, as its own credential last said it: its owner, and who made it, up to the
+ * person it starts from, nearest first. `version` is the grant's it came with; an older one changes
+ * nothing.
  */
 interface Chain {
   readonly owner: number;
   readonly chain: readonly number[];
   readonly version: number;
 }
-
-const MAX_CHAIN = 16;
 
 interface Thread {
   readonly threadId: number;
@@ -251,20 +331,24 @@ interface ThreadsQuery {
    * (account notices and messages: GET /api/v3/user/notices); both when not given.
    */
   readonly place?: ThreadPlace | undefined;
+  /** Only threads there for this reason. */
+  readonly reason?: Reason | undefined;
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** Threads to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** Where a thread is: in a repository, or the account's own (no repository). */
 type ThreadPlace = "repository" | "account";
 
-interface ThreadsAnswer {
+interface ThreadsAnswer extends Withheld {
   readonly threads: readonly Thread[];
   readonly next: string | null;
 }
 
-interface CountAnswer {
+interface CountAnswer extends Withheld {
   readonly unread: number;
 }
 
@@ -300,22 +384,37 @@ interface Taken {
   readonly leaseUntil: number;
 }
 
-/** A frame on `GET /channel`'s WebSocket. Taking stays idempotent and leased in `slots`. */
 /**
- * The repositories a narrowed token sees (lib's claims, `token.repos`); null: every one. A line
- * with no repository (a goal, a message, an account notice) is outside any narrowed scope: a token
- * limited to some repositories sees only their notifications (design/inbox.md).
+ * What a narrowed credential sees (inbox-scope.ts): a fine-grained token's, an agent's grant's, or
+ * both. Null in its place: nothing narrows the caller.
  */
-type RepoScope = readonly number[] | null;
+interface Scope {
+  /** The token's repositories; null: every one. */
+  readonly repos: readonly number[] | null;
+  /** The grant's, which a public repository needn't be among; null: every one. */
+  readonly granted: readonly number[] | null;
+  /** The permissions it leaves out, of those a line may ask for. */
+  readonly lacks: readonly string[];
+  /** Whether it sees lines with no repository: notices, messages and goals. */
+  readonly own: boolean;
+}
+
+/**
+ * What an answer left out of what the caller may have waiting: permissions by GitHub's names, and
+ * "account" for lines with no repository. Absent when nothing is.
+ */
+interface Withheld {
+  readonly withheld?: readonly string[];
+}
 
 /** `POST /deliveries/take`: what was ready, leased to the taker; null when nothing is. */
-interface TakeAnswer {
+interface TakeAnswer extends Withheld {
   readonly delivery: Taken | null;
 }
 
 type ChannelFrame =
   | { readonly kind: "ready"; readonly delivery: Taken }
-  | { readonly kind: "hello"; readonly pending: number };
+  | ({ readonly kind: "hello"; readonly pending: number } & Withheld);
 
 interface AsleepBody {
   readonly sessionId: string;
@@ -328,6 +427,13 @@ interface WatchCopyRef {
   readonly watchId: string;
 }
 
+/** What a watch that answers once waits on (`run/41`), why, and when it ends unanswered. */
+interface WatchOnceCopy {
+  readonly thing: string;
+  readonly why: string;
+  readonly expiresAt: number;
+}
+
 /**
  * The principal's copy of a watch, as the repository's stream puts it (`inbox/watch-put`, the
  * Repo's watches-ops.ts): ref null is the default branch; paths are the globs.
@@ -335,6 +441,8 @@ interface WatchCopyRef {
 interface WatchCopy extends WatchCopyRef {
   readonly ref: string | null;
   readonly paths: readonly string[];
+  /** Set on a watch that answers once: what it waits on, in place of paths. */
+  readonly once?: WatchOnceCopy | undefined;
 }
 
 interface Watch extends WatchCopy {
@@ -357,7 +465,7 @@ interface FeedBody {
   readonly decisions: readonly DecisionEntry[];
 }
 
-interface DecisionsAnswer {
+interface DecisionsAnswer extends Withheld {
   readonly decisions: readonly DecisionEntry[];
   readonly total: number;
 }
@@ -374,14 +482,7 @@ interface InvolvedQuery {
 }
 
 interface InvolvedAnswer {
-  /**
-   * `body` is an excerpt, its first 1,024 characters, and `truncated` says whether there was more;
-   * search finds words in the whole.
-   */
-  readonly items: readonly (Involved & {
-    readonly repoId: number;
-    readonly truncated: boolean;
-  })[];
+  readonly items: readonly (Involved & { readonly repoId: number })[];
   readonly next: string | null;
 }
 
@@ -529,6 +630,8 @@ interface PageQuery {
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** Items to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 interface DecisionsQuery extends PageQuery {
@@ -572,6 +675,45 @@ interface MessageBody {
 
 interface MessageAnswer {
   readonly messageId: string;
+  /** Who has it, where the recipient is a retired agent; absent when the recipient does. */
+  readonly to?: StandIn;
+}
+
+/**
+ * `GET /messages/:messageId`, asked by its sender, this Inbox's owner, or whoever answers for either:
+ * when it was sent, and when it was read, which for an agent is when its session took it in
+ * (ack_delivery). Null until then. Absent where a person read it and the message isn't from one of
+ * their own agents: when a person reads is theirs.
+ */
+interface MessageState {
+  readonly messageId: string;
+  readonly sentAt: number;
+  readonly readAt?: number | null;
+}
+
+/** Who sends a message, as their credential says. */
+type Sender = Pick<
+  ClaimsPrincipal,
+  "kind" | "id" | "login" | "owner" | "chain"
+>;
+
+/** `POST /forwarded/deliveries`: what was addressed to a retired agent, for who stands in for it. */
+interface ForwardedDeliveries {
+  readonly deliveries: readonly Delivery[];
+}
+
+/** `POST /forwarded/message`: a message sent to `meantFor`, a retired agent. */
+interface ForwardedMessage {
+  readonly sender: Sender;
+  readonly message: MessageBody;
+  readonly meantFor: number;
+  /** Its id, when it was already delivered to `meantFor`: heard once, however often it's sent. */
+  readonly id: string | null;
+}
+
+/** `PUT /retired`. */
+interface RetiredBody {
+  readonly at: number;
 }
 
 export type {
@@ -581,6 +723,11 @@ export type {
   MarkAnswer,
   MessageBody,
   MessageAnswer,
+  MessageState,
+  Sender,
+  ForwardedDeliveries,
+  ForwardedMessage,
+  RetiredBody,
   InboxDomainAccess as DomainAccess,
   PageQuery,
   DecisionsQuery,
@@ -615,10 +762,13 @@ export type {
   SubjectsReadBody,
   Taken,
   ChannelFrame,
-  RepoScope,
+  Scope,
+  Withheld,
   TakeAnswer,
   AsleepBody,
   WatchCopy,
+  WatchOnceCopy,
+  DoneFacet,
   WatchCopyRef,
   Watch,
   DecisionEntry,
@@ -638,7 +788,6 @@ export type {
 };
 export {
   DEVICES_FULL_MESSAGE,
-  MAX_CHAIN,
   MAX_DEVICES,
   PUSH_SERVICE_MESSAGE,
   inboxObjectName as objectName,

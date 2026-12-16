@@ -37,12 +37,21 @@ export type CiConclusion =
   | "stale"
   | "startup_failure";
 
+/** A workflow on, or why it is off: by hand, its repository idle for 60 days, or brought by a fork (GitHub's). */
+export type WorkflowState =
+  | "active"
+  | "disabled_manually"
+  | "disabled_inactivity"
+  | "disabled_fork";
+
 /** The parts of Repo's WorkflowVal the workflow shape reads. */
 export interface WorkflowFacts {
   readonly workflowId: number;
   readonly path: string;
   readonly name: string;
-  readonly state: "active" | "disabled_manually";
+  readonly state: WorkflowState;
+  readonly canStart: boolean;
+  readonly unsupportedEvents: readonly string[];
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -131,6 +140,8 @@ export interface CheckRunFacts {
     readonly annotations: number;
     readonly annotationsDropped: number;
   };
+  /** When its annotations expired with the log; null while they haven't, or when it has none. */
+  readonly annotationsExpiredAt: number | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly createdAt: number;
@@ -248,6 +259,9 @@ export function workflowShape(s: Shaping, w: WorkflowFacts) {
     name: w.name,
     path: w.path,
     state: w.state,
+    // Ours: GitHub starts every event it accepts.
+    can_start: w.canStart,
+    unsupported_events: w.unsupportedEvents,
     created_at: iso(w.createdAt),
     updated_at: iso(w.updatedAt),
     url: apiOf(s) + "/actions/workflows/" + w.workflowId,
@@ -405,8 +419,8 @@ export function checkRunShape(s: Shaping, c: CheckRunFacts) {
       annotations_url: api + "/check-runs/" + c.checkId + "/annotations",
       // Ours: how many of them weren't stored.
       annotations_dropped: c.output.annotationsDropped,
-      // Ours: when the annotations expired with the log. Repo doesn't say.
-      annotations_expired_at: null,
+      // Ours: when the annotations expired with the log.
+      annotations_expired_at: iso(c.annotationsExpiredAt),
     },
     name: c.name,
     // Ours: when output.text moved to the archive. Repo doesn't say.

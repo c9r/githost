@@ -2,19 +2,18 @@
 // who made whom. An owned agent has no directory row: its name is UNIQUE among the owner's live
 // agents, and its id comes from a block the owner takes from the directory (design/directory.md).
 
+import { tokenMakesRepos } from "@githost/lib/grant";
 import { utf8Length } from "@githost/lib/bytes";
 import {
   MAX_GRANT_PATHS,
   MAX_GRANT_REFS,
   MAX_GRANT_REPOS,
+  GRANT_PERMISSIONS,
   TOKEN_PERMISSIONS,
 } from "@githost/lib/claims";
 import type * as Budget from "../budget/budget.ts";
 import type * as Credential from "../credential/credential.ts";
 import type * as Session from "../session/session.ts";
-
-/** Most agents one owner may have: a guard against a runaway, kept as a count, never counted. */
-const MAX_AGENTS = 10_000;
 
 /** GET /agents/:name's answer: the live agent `owner/name` names. */
 interface AgentsKey {
@@ -39,6 +38,12 @@ interface AgentsGrant {
   readonly paths: readonly string[] | null;
   /** When the grant ends; verify refuses an agent whose grant has (401 `grant-expired`). */
   readonly expiresAt: number | null;
+  /**
+   * May it make repositories under its owner, where its chain may, and reach each it makes besides
+   * `repos` (the home records them). Left out of a body: true only with every repository and
+   * administration: write, as such a grant always could.
+   */
+  readonly makesRepos: boolean;
 }
 
 /**
@@ -125,6 +130,7 @@ const EMPTY_GRANT: AgentsGrant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 
 /** Whether `grant` is EMPTY_GRANT's: no access, as a restore leaves it until it's set once. */
@@ -144,11 +150,29 @@ interface AgentsListed {
   readonly createdAt: number;
   /** Who made it: a person, or another of this owner's agents. */
   readonly creatorId: number | null;
-  /** An org's agent whose creator is no longer a member (whichMembers). */
+  /** An org's agent that's stopped, as TreeStopped: the person its chain starts from is no longer a member. */
   readonly creatorLeft: boolean;
   readonly session: Session.Compact;
   readonly usage: Session.Listed | null;
   readonly budget: Budget.State | null;
+}
+
+/**
+ * An agent in a tree (GET /agents?tree=1): how far below its root, how many it made, and what its
+ * live session is on (`owner/name#12`, `owner/name:path`; null for nothing). The goal names a
+ * repository the viewer may not read: whoever shows it drops those first (mcp's agents does).
+ */
+interface AgentsInTree extends AgentsListed {
+  readonly depth: number;
+  readonly children: number;
+  readonly goal: string | null;
+}
+
+/** GET /agents?tree=1: a page of a tree, depth first by name. */
+interface AgentsTreePage {
+  readonly agents: readonly AgentsInTree[];
+  /** The cursor to pass as `after` for the next page; null: the last. */
+  readonly next: string | null;
 }
 
 /** GET /agents?after=&limit=&creator=: a page by name. */
@@ -188,11 +212,15 @@ type TreeCascade =
       readonly revoked: number;
     };
 
-/** Why an agent is stopped: an organization's agent whose creator left it, until it's adopted. */
-interface TreeStopped {
-  readonly reason: "creator_left";
-  readonly orgId: number;
-}
+/**
+ * Why an agent is stopped. Someone stopped it: it may read and save its work until it's started
+ * again (src/stop/). Or its creator left: an organization's agent does at most what each of its
+ * chain may there, so when the person its chain starts from leaves, it can do nothing, until an owner
+ * adopts it or they rejoin. That one is asked of the organization's Tenant each time, never kept.
+ */
+type TreeStopped =
+  | { readonly reason: "stopped"; readonly at: number; readonly by: string }
+  | { readonly reason: "creator_left"; readonly orgId: number };
 
 /** Most narrowings one tree answer lists; `narrowedMore` says there are more. */
 const MAX_NARROWED_SHOWN = 50;
@@ -247,10 +275,7 @@ interface TreeChildBody {
   readonly childId: number;
   /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
   readonly tokenId: string | null;
-  /** One moving up from the agent that made it, which retired: that agent, and what it allotted it. */
-  readonly moved?:
-    | { readonly from: number; readonly allotted: number }
-    | undefined;
+        readonly from: number;
   /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
   readonly grantVersion?: number | undefined;
   /** It moved here and now answers to this account, which tells it its grant; nothing else is recorded. */
@@ -315,7 +340,8 @@ const MAX_GRANT_ENTRY = 256;
 /** A path entry, in UTF-8 bytes, at most (lib's MAX_PATH; main's paths.ts). */
 const MAX_PATH = 400;
 
-const PERMISSIONS: ReadonlySet<string> = new Set(TOKEN_PERMISSIONS);
+const TOKEN_NAMES: ReadonlySet<string> = new Set(TOKEN_PERMISSIONS);
+const GRANT_NAMES: ReadonlySet<string> = new Set(GRANT_PERMISSIONS);
 
 /** Why `text` can't ride in a seal (a control character, half a surrogate pair), or null. */
 function unsealable(text: string): string | null {
@@ -388,10 +414,11 @@ function pathWhy(e: string): string | null {
   return null;
 }
 
-/** Permission names (TOKEN_PERMISSIONS) to read or write, or the refusal's words. */
+/** Permission names (a token's unless `names` says others) to read or write, or the refusal's words. */
 function readScopes(
   value: unknown,
   field: string,
+  names: ReadonlySet<string> = TOKEN_NAMES,
 ): Record<string, "read" | "write"> | string {
   const bad = field + ": permission names to read or write";
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -399,15 +426,14 @@ function readScopes(
   const levels: Record<string, "read" | "write"> = {};
   const entries: [string, unknown][] = Object.entries(value);
   for (const [name, level] of entries) {
-    if (!PERMISSIONS.has(name) || (level !== "read" && level !== "write"))
-      return bad;
+    if (!names.has(name) || (level !== "read" && level !== "write")) return bad;
     levels[name] = level;
   }
   return levels;
 }
 
 /**
- * A grant in its shape and within a token's caps (lib's MAX_GRANT_*, TOKEN_PERMISSIONS' names), or
+ * A grant in its shape and within a token's caps (lib's MAX_GRANT_*, GRANT_PERMISSIONS' names), or
  * the field that isn't; expiry in the future is the caller's to check.
  */
 function readGrant(value: unknown): AgentsGrant | string {
@@ -418,8 +444,11 @@ function readGrant(value: unknown): AgentsGrant | string {
   const refs: unknown = Reflect.get(value, "refs");
   const paths: unknown = Reflect.get(value, "paths");
   const expiresAt: unknown = Reflect.get(value, "expiresAt");
-  const levels = readScopes(scopes, "grant.scopes");
+  const makesRepos: unknown = Reflect.get(value, "makesRepos");
+  const levels = readScopes(scopes, "grant.scopes", GRANT_NAMES);
   if (typeof levels === "string") return levels;
+  if (levels["agents"] === "read")
+    return 'grant.scopes: agents is "write" (it makes agents and starts them), or left out';
   let repositories: readonly number[] | "all";
   const ids: readonly unknown[] = Array.isArray(repos) ? repos : [];
   const numbers = ids.filter(
@@ -446,12 +475,18 @@ function readGrant(value: unknown): AgentsGrant | string {
     (typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt))
   )
     return "grant.expiresAt: null or a time in ms";
+  if (makesRepos !== undefined && typeof makesRepos !== "boolean")
+    return "grant.makesRepos: true or false, or left out";
   return {
     scopes: levels,
     repos: repositories,
     refs: refList,
     paths: pathList,
     expiresAt,
+    // Left out, it's what such a grant could always do: make them with every repository and
+    // administration: write (a stored grant from before it was a choice says so too).
+    makesRepos:
+      makesRepos ?? tokenMakesRepos({ repos: repositories, scopes: levels }),
   };
 }
 
@@ -485,6 +520,8 @@ export type {
   AgentsRebuilt as Rebuilt,
   AgentsListed as Listed,
   AgentsPage as Page,
+  AgentsInTree as InTree,
+  AgentsTreePage as TreePage,
   TreeRetireBody as RetireBody,
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,
@@ -501,7 +538,6 @@ export type {
 };
 export {
   EMPTY_GRANT,
-  MAX_AGENTS,
   isEmptyGrant,
   MAX_NARROWED_SHOWN,
   decodeGrant,

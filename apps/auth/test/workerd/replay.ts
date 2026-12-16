@@ -43,7 +43,10 @@ declare module "vitest" {
       mcp: string;
       git: string;
       repo: string;
+      engine: string;
     };
+    /** The engine's private half of what auth seals a Claude key to. */
+    claudeKeys: string;
     /** The directory's migrations (vitest.config.ts). */
     directoryMigrations: D1Migration[];
     /** auth's signin migrations (vitest.config.ts). */
@@ -94,6 +97,7 @@ const WORLD: Readonly<Record<FixtureAccount, Account.CreateBody>> = {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     },
     creatorId: ACCOUNTS.person,
     chain: [ACCOUNTS.person],
@@ -118,7 +122,7 @@ function stubOf(account: FixtureAccount) {
 
 /** A service claim from `iss`, signed with this run's key for it. */
 async function serviceSeal(
-  iss: "auth" | "api" | "web" | "mcp" | "git" | "repo",
+  iss: "auth" | "api" | "web" | "mcp" | "git" | "repo" | "engine",
   purpose: string,
   acting:
     | { readonly for: number }
@@ -146,6 +150,8 @@ async function principalSeal(
   connector = false,
   // The agent's session the seal is bound to (a runner-held `a` token's), or none.
   session: string | null = null,
+  // When and by whom the agent was stopped, as verify states it of a stopped agent's seal.
+  stopped: { readonly at: number; readonly by: string } | null = null,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
@@ -168,13 +174,18 @@ async function principalSeal(
           }
         : null,
     credential: connector
-      ? { kind: "connector" }
+      ? { kind: "connector", app: "Example (client.example)" }
       : session !== null
         ? { kind: "session" }
         : token === "session"
           ? { kind: "signed-in" }
-          : { kind: "token", id: token === "full" ? "t-full" : "t-fine" },
+          : {
+              kind: "token",
+              id: token === "full" ? "t-full" : "t-fine",
+              expiresAt: null,
+            },
     session,
+    ...(stopped === null ? {} : { stopped }),
   };
   const key = await importSigningKey(inject("rings").principal, {
     iss: "auth",
@@ -237,6 +248,8 @@ async function storeToken(
       agentsOrg: null,
       expiresAt: kind === "s" ? now + Credential.SESSION_MS : null,
       openedBy: null,
+      madeBy: null,
+      madeWith: null,
       createdAt: now,
     });
     if (shape.revoked)
@@ -269,6 +282,7 @@ async function storeRunner(
       kind: "local",
       capacity: 4,
       hash,
+      agentId: null,
       createdBy: ACCOUNTS.person,
       createdAt: now,
       revokedAt: revoked ? now : null,
@@ -339,7 +353,7 @@ async function authorizationOf(
       return (
         "Bearer " +
         (await serviceSeal(
-          caller.iss === "engine" ? "repo" : caller.iss,
+          caller.iss,
           caller.purpose,
           caller.on !== undefined
             ? { on: await principalSeal(caller.on, "session") }

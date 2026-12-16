@@ -4,12 +4,14 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/watches-repo/0001-watches.sql";
+import migration0002 from "../../migrations/watches-repo/0002-once.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Watches from "./watches.ts";
 import { prefixOf as prefixOfGlob } from "./watches-glob.ts";
 
 const watchesMigrations: readonly Migration[] = [
   { aspect: "watches", version: 1, name: "watches", sql: migration0001 },
+  { aspect: "watches", version: 2, name: "once", sql: migration0002 },
 ];
 
 const VERSIONS_TABLE = "watches_versions";
@@ -21,11 +23,17 @@ type WatchRow = {
   readonly paths: string;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly thing: string | null;
+  readonly why: string | null;
+  readonly expiresAt: number | null;
 };
 
 const COLUMNS =
   "account_id AS accountId, watch_id AS watchId, ref, paths, created_at AS createdAt, " +
-  "updated_at AS updatedAt";
+  "updated_at AS updatedAt, thing, why, expires_at AS expiresAt";
+
+/** What an account waits on, and what a repository holds, with its paths: a list's bound. */
+const LIST_MAX = Watches.REPO_GLOBS + Watches.ONCE_EACH;
 
 /** A JSON list of strings this module wrote; [] if it doesn't read as one. */
 function strings(json: string): string[] {
@@ -33,7 +41,19 @@ function strings(json: string): string[] {
   return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
 }
 
+function onceOf(r: WatchRow): Watches.Once | undefined {
+  return r.thing === null || r.why === null || r.expiresAt === null
+    ? undefined
+    : {
+        // Written by putWatch from a typed Thing.
+        thing: r.thing as Watches.Thing,
+        why: r.why,
+        expiresAt: r.expiresAt,
+      };
+}
+
 function watchOf(r: WatchRow): Watches.Val {
+  const once = onceOf(r);
   return {
     accountId: r.accountId,
     watchId: r.watchId,
@@ -41,6 +61,7 @@ function watchOf(r: WatchRow): Watches.Val {
     paths: strings(r.paths),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
+    ...(once === undefined ? {} : { once }),
   };
 }
 
@@ -60,7 +81,7 @@ function selectWatch(
   return r === undefined ? undefined : watchOf(r);
 }
 
-/** One account's watches here, by id (≤ REPO_GLOBS: each has at least one glob). */
+/** One account's watches here, by id (≤ LIST_MAX). */
 function selectWatchesOf(
   sql: SqlStorage,
   accountId: Repo.AccountId,
@@ -71,18 +92,18 @@ function selectWatchesOf(
         COLUMNS +
         " FROM watches WHERE account_id = ? ORDER BY watch_id LIMIT ?",
       accountId,
-      Watches.REPO_GLOBS,
+      LIST_MAX,
     )
     .toArray()
     .map(watchOf);
 }
 
-/** Every watch here, as refs (≤ REPO_GLOBS: each has at least one glob): one read, for the purge. */
+/** Every watch here, as refs: one read, for the purge (≤ REPO_GLOBS on paths, ≤ ONCE_REPO on a thing). */
 function selectAllWatchRefs(sql: SqlStorage): Watches.Ref[] {
   return sql
     .exec<{ accountId: number; watchId: string }>(
       "SELECT account_id AS accountId, watch_id AS watchId FROM watches ORDER BY account_id, watch_id LIMIT ?",
-      Watches.REPO_GLOBS,
+      Watches.REPO_GLOBS + Watches.ONCE_REPO,
     )
     .toArray();
 }
@@ -93,9 +114,11 @@ function countGlobs(sql: SqlStorage): number {
     .n;
 }
 
-/** Write `w` as `ref`'s watch with its glob index, replacing what was there. */
-function putWatch(sql: SqlStorage, w: Watches.Val): Watches.Val {
-  deleteGlobs(sql, w);
+/** Index the globs of `w`, a watch on paths (none, for one on a thing). */
+function putGlobs(
+  sql: SqlStorage,
+  w: Pick<Watches.Val, "accountId" | "watchId" | "ref" | "paths">,
+): void {
   const indexRef = w.ref ?? "";
   for (const glob of w.paths)
     sql
@@ -109,12 +132,38 @@ function putWatch(sql: SqlStorage, w: Watches.Val): Watches.Val {
         glob,
       )
       .toArray();
+}
+
+/**
+ * The glob index, built again from the watches a restore brought, so they fire: an export leaves
+ * watch_globs out as derived. Into an empty table.
+ */
+function rebuildGlobs(sql: SqlStorage): void {
+  for (const r of sql
+    .exec<{
+      accountId: number;
+      watchId: string;
+      ref: string;
+      paths: string;
+    }>(
+      "SELECT account_id AS accountId, watch_id AS watchId, ref, paths FROM watches",
+    )
+    .toArray())
+    putGlobs(sql, { ...r, paths: strings(r.paths) });
+}
+
+/** Write `w` as `ref`'s watch with its glob index, replacing what was there. */
+function putWatch(sql: SqlStorage, w: Watches.Val): Watches.Val {
+  deleteGlobs(sql, w);
+  const indexRef = w.ref ?? "";
+  putGlobs(sql, w);
   return watchOf(
     sql
       .exec<WatchRow>(
-        "INSERT INTO watches (account_id, watch_id, ref, paths, created_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (account_id, watch_id) DO UPDATE SET " +
-          "ref = excluded.ref, paths = excluded.paths, updated_at = excluded.updated_at RETURNING " +
+        "INSERT INTO watches (account_id, watch_id, ref, paths, created_at, updated_at, thing, why, expires_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account_id, watch_id) DO UPDATE SET " +
+          "ref = excluded.ref, paths = excluded.paths, updated_at = excluded.updated_at, " +
+          "thing = excluded.thing, why = excluded.why, expires_at = excluded.expires_at RETURNING " +
           COLUMNS,
         w.accountId,
         w.watchId,
@@ -122,6 +171,9 @@ function putWatch(sql: SqlStorage, w: Watches.Val): Watches.Val {
         JSON.stringify(w.paths),
         w.createdAt,
         w.updatedAt,
+        w.once?.thing ?? null,
+        w.once?.why ?? null,
+        w.once?.expiresAt ?? null,
       )
       .one(),
   );
@@ -152,6 +204,71 @@ function deleteWatch(
     )
     .toArray()[0];
   return r === undefined ? undefined : watchOf(r);
+}
+
+// --- watches that answer once ---
+
+type OnceVal = Watches.Val & { readonly once: Watches.Once };
+const isOnce = (w: Watches.Val): w is OnceVal => w.once !== undefined;
+
+/** Whether anyone waits on `thing`. One point read. */
+function anyWaiting(sql: SqlStorage, thing: Watches.Thing): boolean {
+  return (
+    sql.exec("SELECT 1 FROM watches WHERE thing = ? LIMIT 1", thing).toArray()
+      .length > 0
+  );
+}
+
+/** Who waits on `thing`, at most `limit`. */
+function selectWaiting(
+  sql: SqlStorage,
+  thing: Watches.Thing,
+  limit: number,
+): OnceVal[] {
+  return sql
+    .exec<WatchRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM watches WHERE thing = ? ORDER BY account_id, watch_id LIMIT ?",
+      thing,
+      limit,
+    )
+    .toArray()
+    .map(watchOf)
+    .filter(isOnce);
+}
+
+/** The watches whose time is up at `now`, the longest over first, at most `limit`. */
+function selectExpired(sql: SqlStorage, now: number, limit: number): OnceVal[] {
+  return sql
+    .exec<WatchRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM watches WHERE expires_at <= ? ORDER BY expires_at LIMIT ?",
+      now,
+      limit,
+    )
+    .toArray()
+    .map(watchOf)
+    .filter(isOnce);
+}
+
+function selectNextExpiry(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ due: number | null }>(
+      "SELECT MIN(expires_at) AS due FROM watches WHERE expires_at IS NOT NULL",
+    )
+    .one().due;
+}
+
+/** How many things `accountId` waits on here, or (null) everyone does. */
+function countOnce(sql: SqlStorage, accountId: Repo.AccountId | null): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM watches WHERE thing IS NOT NULL AND (?1 IS NULL OR account_id = ?1)",
+      accountId,
+    )
+    .one().n;
 }
 
 /** Whether any glob watches index key `watchRef` ('' the default branch, or a full ref). One point read. */
@@ -338,6 +455,27 @@ function clearRing(sql: SqlStorage): void {
     .toArray();
 }
 
+/** Set the expiry mark; true when it was unset (the caller enqueues watches/expire). */
+function armExpire(sql: SqlStorage, due: number): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE watches_marks SET expire_due = ? WHERE one = 1 AND expire_due IS NULL RETURNING expire_due",
+        due,
+      )
+      .toArray().length > 0
+  );
+}
+
+function setExpireDue(sql: SqlStorage, due: number | null): void {
+  sql
+    .exec(
+      "UPDATE watches_marks SET expire_due = ? WHERE one = 1 RETURNING one",
+      due,
+    )
+    .toArray();
+}
+
 function armSweep(sql: SqlStorage, due: number): boolean {
   return (
     sql
@@ -368,6 +506,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 
 export type { PendingRow, PendingInsert, GlobRow };
 export {
+  rebuildGlobs,
   watchesMigrations as migrations,
   VERSIONS_TABLE,
   selectWatch as select,
@@ -376,6 +515,13 @@ export {
   countGlobs,
   putWatch as put,
   deleteWatch as delete,
+  anyWaiting,
+  selectWaiting,
+  selectExpired,
+  selectNextExpiry,
+  countOnce,
+  armExpire,
+  setExpireDue,
   anyOn,
   selectGlobsUnder,
   selectWatchesOn,

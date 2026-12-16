@@ -170,6 +170,54 @@ describe("the runner protocol's calls", () => {
     expect(kept).not.toContainEqual(expect.objectContaining({ repo: "o/r50" }));
   });
 
+  it("names the repository a kept branch went to, from the URL its runner pushed to", async () => {
+    const w = fakeWorld({
+      account: account(),
+      runnerQueue: (s) =>
+        s.path === `/jobs/${JOB}/ack`
+          ? {
+              status: 200,
+              body: { job: { id: JOB, kind: "stop", state: "done" } },
+            }
+          : undefined,
+    });
+    const r = await call(w, "POST", `/api/runner/jobs/${JOB}/ack`, {
+      auth: AUTH,
+      body: {
+        ok: true,
+        kept: [
+          {
+            repo: ".",
+            url: "https://githost.example/ann/site.git",
+            result: "kept",
+            ref: "ended/ann/20261216T052041Z",
+            sha: "a".repeat(40),
+          },
+          {
+            repo: "tools",
+            url: "https://githost.example/githost/ann/tools.git",
+            result: "nothing",
+          },
+          { repo: "plain", url: "not a url", result: "failed" },
+          { repo: "bare", url: "https://githost.example/", result: "failed" },
+        ],
+      },
+    });
+    expect(r.status).toBe(200);
+    const body = w.sent.find((s) => s.path === `/jobs/${JOB}/ack`)?.body;
+    expect(Reflect.get(Object(body), "kept")).toEqual([
+      {
+        repo: ".",
+        repository: "ann/site",
+        ref: "ended/ann/20261216T052041Z",
+        sha: "a".repeat(40),
+      },
+      { repo: "tools", repository: "githost/ann/tools", result: "nothing" },
+      { repo: "plain", result: "failed" },
+      { repo: "bare", result: "failed" },
+    ]);
+  });
+
   it("refuses a report past its caps before the queue, and a session's state but running or asleep", async () => {
     const w = fakeWorld({
       account: account(),
@@ -323,6 +371,92 @@ describe("the runner protocol's calls", () => {
     expect(closed.status).toBe(409);
     expect(closed.body).toMatchObject({ final: true });
     expect(w.sent.at(-1)?.path).toBe("/transcripts/s-1?start=7&final=true");
+  });
+
+  it("says where its sessions find MCP, a host apart from the API's", async () => {
+    const w = fakeWorld({
+      account: account(),
+      runnerQueue: () => ({
+        status: 200,
+        body: {
+          runner: {
+            runnerId: RUNNER,
+            ownerId: OWNER,
+            ownerType: "User",
+            name: "box",
+            kind: "local",
+            capacity: 2,
+            agentId: null,
+          },
+          sessions: [],
+          openJobs: 0,
+        },
+      }),
+    });
+    const r = await call(w, "GET", "/api/runner", { auth: AUTH });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      mcp_url: "http://mcp.localhost:7800/mcp",
+      open_jobs: 0,
+    });
+  });
+
+  it("says since when a container's agent shouldn't be running, asked at the agent with the runner's seal", async () => {
+    const ends = {
+      revokedAt: null,
+      retiredAt: null,
+      stoppedAt: 4,
+      spentAt: 5,
+    };
+    const w = fakeWorld({
+      account: account((s) =>
+        s.path === "/session/ends" ? { status: 200, body: ends } : undefined,
+      ),
+      runnerQueue: () => ({
+        status: 200,
+        body: {
+          runner: {
+            runnerId: RUNNER,
+            ownerId: OWNER,
+            ownerType: "User",
+            name: "ann",
+            kind: "container",
+            capacity: 1,
+            agentId: 2 ** 40 + 5,
+          },
+          sessions: [],
+          openJobs: 0,
+        },
+      }),
+    });
+    const r = await call(w, "GET", "/api/runner", { auth: AUTH });
+    expect(r.body).toMatchObject({
+      ends: { revoked_at: null, retired_at: null, stopped_at: 4, spent_at: 5 },
+    });
+    expect(past(w.sent).at(-1)).toEqual([
+      "account",
+      "GET",
+      "/session/ends",
+      "Bearer " + SEAL,
+    ]);
+  });
+
+  it("passes on why a session sleeps, and not why one runs", async () => {
+    const w = fakeWorld({
+      account: account(),
+      runnerQueue: () => ({ status: 204, body: null }),
+    });
+    for (const state of ["asleep", "running"])
+      await call(w, "POST", "/api/runner/sessions/s-1/state", {
+        auth: AUTH,
+        body: { state, why: "API Error: 400" },
+      });
+    expect(
+      w.sent.filter((s) => s.to === "runner-queue").map((s) => s.body),
+    ).toEqual([
+      { state: "asleep", why: "API Error: 400" },
+      { state: "running" },
+    ]);
   });
 
   it("answers 404 for a path or method the protocol doesn't serve", async () => {

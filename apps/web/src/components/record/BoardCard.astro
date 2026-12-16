@@ -10,18 +10,21 @@
  *
  * Steering: the Move menu (⋯) for someone who may reorder, the way every move can be made with one
  * press, a keyboard or a screen reader, and without JavaScript. With JavaScript the card also drags
- * (BoardDrag): `data-path` and `data-title` say what it is, and Space on its link picks it up.
+ * (BoardDrag): `data-path` and `data-title` say what it is, and Space on its link picks it up. A card
+ * they can't move, among others they can, has a lock there instead, which says why (`held`).
  *
  * @example <BoardCard repo="acme/plans" card={card} base="main" page="" me="ada" />
  */
 import IdentityMark from "../IdentityMark.astro";
 import Menu from "../Menu.astro";
+import BoardFirst from "./BoardFirst.astro";
 import Due from "./Due.astro";
 import Label from "../Label.astro";
-import { markOf, titleOf } from "../../lib/board-order";
+import { markOf, rankNumber, titleOf } from "../../lib/board-order";
 import { blobPath } from "../../lib/format";
-import { issueFilePath, shortRef, type Card } from "../../lib/record";
-import type { CardField } from "../../lib/board-page";
+import { issueFilePath, numberedOf, shortRef, type Card } from "../../lib/record";
+import type { CardField, NowFirst } from "../../lib/board-page";
+import TitleText from "../TitleText.astro";
 
 interface Props {
   repo: string;
@@ -54,12 +57,18 @@ interface Props {
     action: string;
     /** Just moved: its menu button takes focus, so the keyboard carries on from it. */
     focus: boolean;
+    /** The move put it first of every open card: says so, with Undo. */
+    first?: NowFirst | undefined;
     /** In an assignee's lane: whose lane it's in (null: nobody's) and whom it can go to instead. */
     lane?: { from: string | null; to: string[] } | undefined;
   } | undefined;
+  /** Why this card can't be moved, for someone who moves others here: said where its Move menu would be. */
+  held?: string | null;
 }
-const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, landed = false, steer, hide = new Set<CardField>() } = Astro.props;
+const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, landed = false, steer, held = null, hide = new Set<CardField>() } = Astro.props;
 const shows = (f: CardField) => !hide.has(f);
+// A numbered issue's card says its number, which a file's doesn't: the only difference (design-head).
+const numbered = numberedOf(card.path);
 const parent = shows("parent") ? card.parent : null;
 const progress = shows("progress") && card.children !== null && card.children.total > 0 ? card.children : null;
 const labels = shows("labels") ? card.labels : [];
@@ -71,16 +80,17 @@ const from = shows("project") && card.project !== page ? (page !== "" && card.pr
 const people = shows("assignees") ? card.assignees.map((a) => a.replace(/^@/, "")) : [];
 const facts = due !== null || progress !== null || labels.length > 0 || people.length > 0 || stateWord !== undefined;
 ---
-<li class:list={["board-card", { steer: steer !== undefined, next, landed }]} data-path={card.path} data-title={card.title} data-movable={steer !== undefined ? "" : undefined}>
+<li class:list={["board-card", { steer: steer !== undefined || held !== null, next, landed }]} data-path={card.path} data-title={card.title} data-rank={rankNumber(card.rank)} data-movable={steer !== undefined ? "" : undefined}>
   {(next || parent !== null) && (
     <p class="board-card-top small">
       {next && <span class="board-next-t">{nextWord}</span>}
       {parent !== null && <span class="board-parent muted">Part of {parent.title ?? <><code>{parent.path}</code> (not found)</>}</span>}
     </p>
   )}
-  <a class="board-card-t" href={issueFilePath(repo, card.path)} aria-describedby={steer !== undefined ? "board-drag-hint" : undefined}>{card.title}</a>
+  <a class="board-card-t" href={issueFilePath(repo, card.path)} aria-describedby={steer !== undefined ? "board-drag-hint" : undefined}><TitleText text={card.title} /></a>
   {mine && <span class="sr-only">(assigned to you)</span>}
   {from !== "" && <p class="board-card-m small muted"><span>{from.split("/").at(-1)}</span></p>}
+  {numbered !== null && <p class="board-card-m small muted"><span>#{numbered}</span></p>}
   {card.diverged && (
     <p class="board-card-m board-diverged small">
       {branch !== null ? (
@@ -112,6 +122,7 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
       )}
     </div>
   )}
+  {steer?.first !== undefined && <BoardFirst path={card.path} title={card.title} action={steer.action} first={steer.first} />}
   <p class="board-saving small muted" role="status" hidden>Saving…</p>
   {steer !== undefined && (
     <Menu label={`Move “${card.title}”`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible board-move-b" class="board-move" focus={steer.focus}>
@@ -134,12 +145,19 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
             {steer.lane.to.map((who) => <button type="submit" name="assignee" value={who}>Move to {who}</button>)}
           </>
         )}
-        <p class="board-move-note small muted">Saved as a commit by you. You can also drag a card, or press Space on it and use the arrow keys.</p>
+        <p class="board-move-note small muted">You can also drag a card, or press Space on it and use the arrow keys.</p>
       </form>
+    </Menu>
+  )}
+  {steer === undefined && held !== null && (
+    <Menu label={`Why “${card.title}” can't be moved`} icon="lock" align="end" summaryClass="btn btn-sm btn-invisible board-move-b" class="board-move">
+      <p class="board-held small">Can't be moved. {held}</p>
     </Menu>
   )}
 </li>
 <style>
+  /* It's about a mouse and a keyboard: on touch there may be neither. */
+  @media (pointer: coarse) { .board-move-note { display: none; } }
   .board-card { position: relative; display: grid; gap: var(--space-2); padding: var(--space-3) var(--sheet-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); }
   .board-card-top { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-2); margin: 0; min-width: 0; }
   .board-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: clip; }
@@ -176,6 +194,7 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
   .board-move-menu button:disabled { color: var(--fg-subtle); cursor: default; background: none; }
   .board-move-h { margin: var(--space-1) var(--space-3) 0; padding-top: var(--space-2); border-top: 1px solid var(--border-muted); }
   .board-move-h.first { margin-top: 0; padding-top: var(--space-1); border-top: 0; }
+  .board-held { margin: 0; padding: var(--space-2) var(--space-3); max-width: 16rem; }
   .board-move-note { margin: var(--space-1) var(--space-3) var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border-muted); max-width: 13rem; }
   /* A goal's children, done of all, with a thin bar: an outline track (readable at 0) and a solid fill. */
   .board-progress { display: inline-flex; align-items: center; gap: var(--space-1); }

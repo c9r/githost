@@ -20,11 +20,12 @@ import { makeWorld, principalSeal, serviceSeal } from "./replay.ts";
 const CHILD = ACCOUNTS.agent + 100;
 
 const OWN: Agents.Grant = {
-  scopes: { contents: "write", issues: "read" },
+  scopes: { contents: "write", issues: "read", agents: "write" },
   repos: [501, 502],
   refs: ["refs/heads/work/*"],
   paths: ["src/"],
   expiresAt: Date.UTC(2100, 0, 1),
+  makesRepos: false,
 };
 const NARROWER: Agents.Grant = {
   ...OWN,
@@ -203,19 +204,16 @@ describe("POST /tree/making", () => {
 
   it("gives a budget out of what its maker's has left, and never more; one with none spends from its maker's", async () => {
     await maker(OWN, 5_000_000);
-    const none = await making(NARROWER);
-    expect([none.status, message(none)]).toEqual([
-      422,
-      "budget: an agent with a budget gives each agent it makes one, at most what it has left ($5.00)",
-    ]);
+    expect((await making(NARROWER, null, CHILD + 2)).status).toBe(200);
     // Two at once can't spend the same dollar: one is made, the other told what's left.
     const both = await Promise.all([
       making(NARROWER, 3_000_000),
       making(NARROWER, 3_000_000, CHILD + 1),
     ]);
     expect(both.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 422]);
-    expect(both.map(message)).toContain(
-      "budget: more than this agent has left ($2.00)",
+    const [short] = both.filter((r) => r.status === 422);
+    expect(message({ body: short?.body })).toBe(
+      "budget: at most $2.00 now: it comes out of the budget mona/scout spends from, which has no more left",
     );
     // Which refusal it is, for a program to act on: more budget, or less asked.
     expect(Reflect.get(Object(short?.body), "code")).toBe("budget_limit");

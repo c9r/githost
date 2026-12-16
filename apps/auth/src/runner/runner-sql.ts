@@ -1,18 +1,23 @@
-// The runner aspect's DO SQL (migrations/runner/0001-initial.sql), at an owner's object: its
-// runners, each with its credential's hash, and where its agents' live sessions run. Every
-// statement reads by a key or an index and touches at most MAX_RUNNERS live runners.
+// The runner aspect's DO SQL (migrations/runner/), at an owner's object: its computers, each with its
+// credential's hash, its agents' containers, one each, and where its agents' live sessions run. Every
+// statement reads by a key or an index and touches at most MAX_RUNNERS live runners: the lists and
+// counts are of computers, since there's a container for every agent that has run in one.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/runner/0001-initial.sql";
+import migration0002 from "../../migrations/runner/0002-container.sql";
+import migration0003 from "../../migrations/runner/0003-allowed.sql";
 import * as Runner from "./runner.ts";
 
 /** The runner aspect's migrations, spread into the Domain's list. Append only. */
 const runnerMigrations: readonly Migration[] = [
   { aspect: "runner", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "runner", version: 2, name: "container", sql: migration0002 },
+  { aspect: "runner", version: 3, name: "allowed", sql: migration0003 },
 ];
 
 const RUNNER_COLUMNS =
-  "accountId, id, name, kind, capacity, hash, createdBy, createdAt, lastUsedAt, revokedAt";
+  "accountId, id, name, kind, capacity, hash, agentId, createdBy, createdAt, lastUsedAt, revokedAt";
 const PLACEMENT_COLUMNS = "accountId, agentId, runnerId, since";
 
 function selectRunner(
@@ -45,13 +50,31 @@ function selectRunnerByHash(
   return row === undefined ? undefined : Runner.fromRow(row);
 }
 
-/** The owner's runners not removed, by name. */
+/** An agent's container, if it has had one. */
+function selectRunnerByAgent(
+  sql: SqlStorage,
+  accountId: number,
+  agentId: number,
+): Runner.Val | undefined {
+  const row = sql
+    .exec<Runner.Row>(
+      "SELECT " +
+        RUNNER_COLUMNS +
+        " FROM Runner WHERE accountId = ? AND agentId = ?",
+      accountId,
+      agentId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Runner.fromRow(row);
+}
+
+/** The owner's computers not removed, by name. */
 function listLiveRunners(sql: SqlStorage, accountId: number): Runner.Val[] {
   return sql
     .exec<Runner.Row>(
       "SELECT " +
         RUNNER_COLUMNS +
-        " FROM Runner WHERE accountId = ? AND revokedAt IS NULL ORDER BY name, id LIMIT ?",
+        " FROM Runner WHERE accountId = ? AND kind = 'local' AND revokedAt IS NULL ORDER BY name, id LIMIT ?",
       accountId,
       Runner.MAX_RUNNERS,
     )
@@ -59,11 +82,11 @@ function listLiveRunners(sql: SqlStorage, accountId: number): Runner.Val[] {
     .map(Runner.fromRow);
 }
 
-/** How many runners the owner has not removed. */
+/** How many computers the owner has not removed. */
 function countLiveRunners(sql: SqlStorage, accountId: number): number {
   return sql
     .exec<{ n: number }>(
-      "SELECT count(*) AS n FROM Runner WHERE accountId = ? AND revokedAt IS NULL",
+      "SELECT count(*) AS n FROM Runner WHERE accountId = ? AND kind = 'local' AND revokedAt IS NULL",
       accountId,
     )
     .one().n;
@@ -77,7 +100,7 @@ function insertRunner(
     .exec<Runner.Row>(
       "INSERT INTO Runner (" +
         RUNNER_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         RUNNER_COLUMNS,
       params.accountId,
       params.id,
@@ -85,6 +108,7 @@ function insertRunner(
       params.kind,
       params.capacity,
       params.hash,
+      params.agentId,
       params.createdBy,
       params.createdAt ?? Date.now(),
       params.lastUsedAt ?? null,
@@ -148,14 +172,14 @@ function touchRunner(
   return row === undefined ? undefined : Runner.fromRow(row);
 }
 
-/** The owner's live runners, each with how many of its agents have a live session on it. */
+/** The owner's computers not removed, each with how many of its agents have a live session on it. */
 function selectRunnerLoads(sql: SqlStorage, accountId: number): Runner.Load[] {
   return sql
     .exec<Runner.Row & { live: number }>(
       "SELECT " +
         RUNNER_COLUMNS +
         ", (SELECT count(*) FROM RunnerPlacement p WHERE p.accountId = Runner.accountId " +
-        "AND p.runnerId = Runner.id) AS live FROM Runner WHERE accountId = ? AND revokedAt IS NULL " +
+        "AND p.runnerId = Runner.id) AS live FROM Runner WHERE accountId = ? AND kind = 'local' AND revokedAt IS NULL " +
         "LIMIT ?",
       accountId,
       Runner.MAX_RUNNERS,
@@ -184,6 +208,23 @@ function placeSession(
     .one();
 }
 
+/** The runner where the agent's live session runs, if it has one. */
+function selectPlacement(
+  sql: SqlStorage,
+  accountId: number,
+  agentId: number,
+): Runner.Placement | undefined {
+  return sql
+    .exec<Runner.Placement>(
+      "SELECT " +
+        PLACEMENT_COLUMNS +
+        " FROM RunnerPlacement WHERE accountId = ? AND agentId = ?",
+      accountId,
+      agentId,
+    )
+    .toArray()[0];
+}
+
 /** The agent's session ended: it runs nowhere. */
 function unplaceSession(
   sql: SqlStorage,
@@ -200,10 +241,114 @@ function unplaceSession(
     .toArray()[0];
 }
 
+/** Who may start agents on a computer besides whoever registered it, oldest first. */
+function selectAllowed(sql: SqlStorage, ref: Runner.Ref): Runner.Allowed[] {
+  return sql
+    .exec<Runner.Allowed>(
+      "SELECT allowedId, addedBy, addedAt FROM RunnerAllowed WHERE accountId = ? AND runnerId = ? " +
+        "ORDER BY addedAt, allowedId LIMIT ?",
+      ref.accountId,
+      ref.id,
+      Runner.MAX_ALLOWED,
+    )
+    .toArray();
+}
+
+/** Whether `allowedId` is on the computer's list. */
+function isAllowed(
+  sql: SqlStorage,
+  ref: Runner.Ref,
+  allowedId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM RunnerAllowed WHERE accountId = ? AND runnerId = ? AND allowedId = ?",
+        ref.accountId,
+        ref.id,
+        allowedId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The owner's computers that `allowedId` is on the list of. */
+function selectAllowedRunners(
+  sql: SqlStorage,
+  accountId: number,
+  allowedId: number,
+): Set<string> {
+  return new Set(
+    sql
+      .exec<{ runnerId: string }>(
+        "SELECT runnerId FROM RunnerAllowed WHERE accountId = ? AND allowedId = ? LIMIT ?",
+        accountId,
+        allowedId,
+        Runner.MAX_RUNNERS,
+      )
+      .toArray()
+      .map((row) => row.runnerId),
+  );
+}
+
+function countAllowed(sql: SqlStorage, ref: Runner.Ref): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM RunnerAllowed WHERE accountId = ? AND runnerId = ?",
+      ref.accountId,
+      ref.id,
+    )
+    .one().n;
+}
+
+/** A change to the list, and its record: false when it changed nothing. */
+function changeAllowed(
+  sql: SqlStorage,
+  ref: Runner.Ref,
+  change: Runner.AllowedChange,
+): boolean {
+  const changed =
+    change.change === "added"
+      ? sql.exec(
+          "INSERT INTO RunnerAllowed (accountId, runnerId, allowedId, addedBy, addedAt) VALUES (?, ?, ?, ?, ?) " +
+            "ON CONFLICT DO NOTHING",
+          ref.accountId,
+          ref.id,
+          change.allowedId,
+          change.changedBy,
+          change.at,
+        ).rowsWritten > 0
+      : sql.exec(
+          "DELETE FROM RunnerAllowed WHERE accountId = ? AND runnerId = ? AND allowedId = ?",
+          ref.accountId,
+          ref.id,
+          change.allowedId,
+        ).rowsWritten > 0;
+  if (changed)
+    sql.exec(
+      "INSERT INTO RunnerAllowedChange (accountId, runnerId, allowedId, change, changedBy, through, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ref.accountId,
+      ref.id,
+      change.allowedId,
+      change.change,
+      change.changedBy,
+      change.through,
+      change.at,
+    );
+  return changed;
+}
+
 export {
+  selectAllowed,
+  isAllowed,
+  selectAllowedRunners,
+  countAllowed,
+  changeAllowed,
   runnerMigrations as migrations,
   selectRunner as select,
   selectRunnerByHash as selectByHash,
+  selectRunnerByAgent as selectByAgent,
   listLiveRunners as listLive,
   countLiveRunners as countLive,
   insertRunner as insert,
@@ -212,5 +357,6 @@ export {
   touchRunner as touch,
   selectRunnerLoads as selectLoads,
   placeSession as place,
+  selectPlacement,
   unplaceSession as unplace,
 };

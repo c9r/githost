@@ -89,6 +89,8 @@ async function listAgents(
     readonly after: string | null;
     readonly limit: number | null;
     readonly creator: number | null;
+    /** Agents to pass over first. */
+    readonly skip?: number | null;
   },
 ): Promise<Agents.Page> {
   const response = await Client.callAccount(
@@ -99,6 +101,27 @@ async function listAgents(
     null,
   );
   return response.json<Agents.Page>();
+}
+
+/** `GET /agents?tree=1`: a page of the agents below `under` (or from the top), nested. */
+async function agentTree(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: {
+    readonly under: number | null;
+    readonly depth: number | null;
+    readonly after: string | null;
+    readonly limit: number | null;
+  },
+): Promise<Agents.TreePage> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/agents" + query({ tree: 1, ...q }),
+    null,
+  );
+  return response.json<Agents.TreePage>();
 }
 
 /** `POST /revoke`: revoke this account and the agents it made. */
@@ -298,6 +321,7 @@ export {
   setGrant,
   createAcceptanceAgent,
   createAgent,
+  agentTree,
   listAgents,
   revokeAccount,
   markAgentListed,

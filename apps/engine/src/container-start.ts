@@ -22,18 +22,72 @@ export interface Startable<Egress> {
 export interface StartPlan<Egress> {
   /** For errors: "Engine", "Runner". */
   name: string;
+  /** Its calls to `host`, answered by `egress`: its only way out, unless it has the internet. */
+  out: { host: string; egress: () => Egress };
   /**
-   * Its calls out: to `host`, answered by `egress` (the engine's, its only way out), or "internet",
-   * left as they are (the runner's, to the public origin's /api/runner).
+   * Whether it reaches the internet. The engine doesn't: it parses bytes anyone may have sent, and
+   * needs nothing there. A CI runner does, as GitHub's do (runner-start.ts).
    */
-  out: { host: string; egress: () => Egress } | "internet";
-  /** Its image, instance and environment. */
+  internet: boolean;
+  /** Its image, instance and environment; `internet` is said above, not here. */
   options: () => Promise<ContainerStartupOptions>;
   idleMs: number;
-  /** Whether it answers yet (its /health); a throw counts as not yet. */
-  healthy: () => Promise<boolean>;
+  /**
+   * Whether it answers yet (its /health); a throw counts as not yet. Null for one that listens on no
+   * port: an agent's, which asks githost for its work, is ready when it asks.
+   */
+  healthy: (() => Promise<boolean>) | null;
   /** What it waits after each ask that wasn't answered: as many asks as waits. */
   waitsMs: readonly number[];
+}
+
+/** What taking up a running Container again uses of it. */
+export interface Resumable {
+  readonly running: boolean;
+  setInactivityTimeout(durationMs: number): Promise<void>;
+  inspect(): Promise<{ image: string } | null>;
+}
+
+/** How long an object's constructor waits for its Container to be taken up again. */
+const RESUME_LIMIT_MS = 3_000;
+
+/**
+ * Take up a Container that outlived its object, in the object's constructor: a deploy restarts every
+ * object and leaves its Container running, without the timeout, which each object sets for itself
+ * (Cloudflare's docs), so it would be stopped soon after the next call. What's intercepted stays.
+ * With `image`, the one this deploy starts: whether the Container runs another, so the caller can
+ * replace it when its work allows. Nothing else ever would: it keeps the image it started with.
+ * Neither a failure here nor an answer that never comes stops the object, which can still serve:
+ * its constructor waits for this, and every call for its constructor.
+ */
+export async function resumeContainer(
+  c: Resumable | undefined,
+  idleMs: number,
+  image?: string,
+  limitMs: number = RESUME_LIMIT_MS,
+): Promise<{ stale: boolean }> {
+  if (c === undefined || !c.running) return { stale: false };
+  const resumed = async (): Promise<{ stale: boolean }> => {
+    await c.setInactivityTimeout(idleMs);
+    if (image === undefined) return { stale: false };
+    // "" while it starts, when it isn't known.
+    const runs = (await c.inspect())?.image ?? "";
+    return { stale: runs !== "" && runs !== image };
+  };
+  const late = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    late.reject(new Error(`no answer in ${String(limitMs)} ms`));
+  }, limitMs);
+  try {
+    return await Promise.race([resumed(), late.promise]);
+  } catch (e) {
+    console.error(
+      `container: not taken up again: ${e instanceof Error ? e.message : String(e)}`,
+    );
+    return { stale: false };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The platform's refusal of a second `start()`, which means the Container is already started. */
@@ -51,9 +105,9 @@ export async function startContainer<Egress>(
   // Read afresh each time: the Container's state moves while this awaits.
   const running = (): boolean => c.running;
   if (!running()) {
-    if (plan.out !== "internet")
-      await c.interceptOutboundHttp(plan.out.host, plan.out.egress());
+    await c.interceptOutboundHttp(plan.out.host, plan.out.egress());
     const options = await plan.options();
+    options.enableInternet = plan.internet;
     if (!running()) {
       try {
         c.start(options);
@@ -63,9 +117,11 @@ export async function startContainer<Egress>(
     }
     await c.setInactivityTimeout(plan.idleMs);
   }
+  const { healthy } = plan;
+  if (healthy === null) return;
   for (const wait of plan.waitsMs) {
     try {
-      if (await plan.healthy()) return;
+      if (await healthy()) return;
     } catch {
       // not listening yet
     }

@@ -16,7 +16,7 @@ use gix::bstr::ByteSlice;
 use serde_json::{Value, json};
 
 use super::api::{self, MAX_TREE, Out};
-use super::{Cfg, Res, ensure_packs, highlight, markdown};
+use super::{Cfg, Res, View, highlight, markdown};
 
 /// Most commits one history request walks before returning a continuation.
 const MAX_SCAN: usize = 20_000;
@@ -68,8 +68,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             let shas: Vec<&str> = o.get("shas").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(MAX_SHAS).collect();
             let mut commits = serde_json::Map::new();
             if !shas.is_empty() {
-                let _using = ensure_packs(cfg, repo, &packs)?;
-                let g = api::open(cfg, repo)?;
+                let view = View::of(cfg, repo, &packs)?;
+                let g = api::open(view.dir())?;
                 for s in shas {
                     let full = (s.len() >= 7 && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                         .then(|| g.rev_parse_single(s).ok())
@@ -96,8 +96,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             }
             return Ok(Out::Json(200, out));
         }
-        let _using = ensure_packs(cfg, repo, &packs)?;
-        let g = api::open(cfg, repo)?;
+        let view = View::of(cfg, repo, &packs)?;
+        let g = api::open(view.dir())?;
         let o = &o;
         Ok(match action {
             "tree" => api::tree(&g, o)?,
@@ -139,18 +139,22 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             "hunks" => api::hunks(&g, o)?,
             // Repo's own writes (commits, a fork's sync) judged by the repository's push hooks.
             "push-hooks" => api::push_hooks(&g, o)?,
-            "mergeability" => api::mergeability(cfg, repo, g, o, max_objects)?,
-            // The one action that writes: only with the `write` EngineDomain passes on a push grant
+            "mergeability" => api::mergeability(g, o, max_objects)?,
+            // The actions that write (a merge, and git's objects made one at a time): only with the `write` EngineDomain passes on a push grant
             // (and on no read), and a key under it.
-            "merge" => {
+            "merge" | "make" => {
                 let write = o.get("write").and_then(Value::as_str);
                 let key = o.get("key").and_then(Value::as_str);
-                if write == Some(repo) && key.is_some_and(|k| super::valid_key(k, repo)) {
-                    api::merge(cfg, repo, g, o, max_objects)?
+                if write != Some(repo) || !key.is_some_and(|k| super::valid_key(k, repo)) {
+                    Out::Json(403, json!({"error": format!("a {action} writes only under a grant's own repository")}))
+                } else if action == "make" {
+                    api::refused_for_tokens(super::make::make(cfg, repo, &g, fence.as_ref(), lent_reach, o))?
                 } else {
-                    Out::Json(403, json!({"error": "a merge writes only under a grant's own repository"}))
+                    api::refused_for_tokens(api::merge(cfg, repo, g, o, max_objects))?
                 }
             }
+            // What a ref may be pointed at over the API (make.rs).
+            "reach" => super::make::reach(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -233,7 +237,9 @@ fn entry_at(commit: &gix::Commit<'_>, path: &str) -> Res<EntryId> {
 
 /// History, optionally limited to a path, newest first by commit time.
 ///
-/// `{start: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// `{start: [oid], hide?: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// With `hide`, only commits those don't reach: what moving a branch from one to the other brought.
+/// More of them than `maxScan` answers none, with `next` "" (no cursor goes on from it).
 /// With a path, a commit is listed if the path's entry differs from every parent's; when it
 /// matches some parent's (TREESAME), only that parent is followed (git's default history
 /// simplification). At most `maxScan` commits are walked per request; `next` is an opaque
@@ -251,13 +257,28 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
         Some(_) => return Ok(json!({"commits": [], "next": null, "scanned": 0})),
         None => api::oids(o, "start")?,
     };
+    // `hide`: only commits these don't reach, so a landing's own (old..new).
+    let inside: Option<HashSet<ObjectId>> = match o.get("hide") {
+        None | Some(Value::Null) => None,
+        Some(_) => {
+            let mut s = HashSet::new();
+            for info in g.rev_walk(start.iter().copied()).with_hidden(api::oids(o, "hide")?).all()? {
+                if s.len() >= max_scan {
+                    return Ok(json!({"commits": [], "next": "", "scanned": s.len(), "skipped": skip}));
+                }
+                s.insert(info?.id);
+            }
+            Some(s)
+        }
+    };
+    let walks = |id: &ObjectId| inside.as_ref().is_none_or(|s| s.contains(id));
     // Newest first; equal times leave in the order they were queued (git's commit_list_insert_by_date).
     let mut queue: BinaryHeap<(i64, Reverse<u64>, ObjectId)> = BinaryHeap::new();
     let mut seq = 0u64;
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut entries: HashMap<ObjectId, EntryId> = HashMap::new();
     for id in start {
-        if seen.insert(id) {
+        if walks(&id) && seen.insert(id) {
             let c = g.find_commit(id)?;
             queue.push((commit_time(&c), Reverse(seq), id));
             seq += 1;
@@ -306,7 +327,7 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
         };
         for p in follow {
-            if seen.insert(p) {
+            if walks(&p) && seen.insert(p) {
                 let pc = g.find_commit(p)?;
                 queue.push((commit_time(&pc), Reverse(seq), p));
                 seq += 1;
@@ -662,6 +683,30 @@ pub(crate) fn merge_base_capped(g: &gix::Repository, base: ObjectId, head: Objec
     }
 }
 
+/// Whether one of `tips` reaches `id` (or is it), walking at most compare's caps; past one, `Err`
+/// holds the 422's body. They reach it exactly when it is its own merge base with them, as git's
+/// in_merge_bases_many: the walk stops at commits older than `id`.
+pub(crate) fn reached(g: &gix::Repository, id: ObjectId, tips: &[ObjectId]) -> Result<bool, Value> {
+    if tips.contains(&id) {
+        return Ok(true);
+    }
+    if tips.is_empty() {
+        return Ok(false);
+    }
+    let caps = Caps::new(g, COMPARE_TIME, COMPARE_COMMITS);
+    let mut graph = gix::revwalk::Graph::new(&caps, None);
+    let base = gix::revision::plumbing::merge_base(id, tips, &mut graph).ok().flatten().map(|b| *b.first());
+    match caps.timeout(&format!("looking for {id} in the repository's history"), "Push it with git instead.") {
+        Some(v) => Err(v),
+        None => Ok(base == Some(id)),
+    }
+}
+
+/// A tree's own entries as GitHub's git/trees body, URLs under `api`.
+pub(crate) fn shallow_tree(g: &gix::Repository, id: ObjectId, api: &str) -> Res<Vec<u8>> {
+    git_tree(g, id, false, api, MAX_TREE, MAX_TREE_BYTES)
+}
+
 /// The commits `head` has and `base` lacks, walking at most compare's caps and counting to
 /// MAX_COUNT. None past either: not known, rather than a number that's too small.
 pub(crate) fn commits_ahead(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Option<usize>> {
@@ -861,14 +906,26 @@ const MAX_WORKFLOWS: usize = 100;
 const MAX_WORKFLOW_BYTES: usize = 512 * 1024;
 const MAX_WORKFLOWS_BYTES: usize = 4 << 20;
 
-/// `{commit}` → `{files: [{path, content}], truncated}`: `.github/workflows/*.yml|*.yaml` at the
-/// commit (not subdirectories), sorted, as text. A file past MAX_WORKFLOW_BYTES, or past the total,
-/// is left out and `truncated` set. A commit without the directory has none.
+/// Changed paths an answer to `workflows` lists, at most: past it they're not known.
+const MAX_CHANGED_PATHS: usize = 20_000;
+
+/// `{commit, since?, fork_point?, changes?}` → `{files: [{path, content}], truncated, head, changed}`:
+/// `.github/workflows/*.yml|*.yaml` at the commit (not subdirectories), sorted, as text. A file past
+/// MAX_WORKFLOW_BYTES, or past the total, is left out and `truncated` set. A commit without the
+/// directory has none.
+///
+/// `head` is the commit as GitHub's `github.event.head_commit` has it. `changed` is what the event
+/// changed, for `paths:` filters, and is read only when some file says `paths` or `changes` asks: from `since`, or
+/// with `fork_point` from where the commit left `since` (a pull request's), or from the first
+/// parent without `since`. It's null when no file asks, and when it can't be known (`since` isn't
+/// stored, or the change is past a cap), which passes every filter, as on GitHub.
 fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
     let id = api::oid(o, "commit")?;
-    let tree = g.find_object(id)?.peel_to_commit()?.tree()?;
+    let commit = g.find_object(id)?.peel_to_commit()?;
+    let tree = commit.tree()?;
     let mut files = Vec::new();
     let mut truncated = false;
+    let mut asks = o["changes"].as_bool() == Some(true);
     let entry = tree.lookup_entry_by_path(".github/workflows")?;
     if let Some(e) = entry.filter(|e| e.mode().is_tree()) {
         let dir = g.find_tree(e.object_id())?;
@@ -894,10 +951,39 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
             let b = g.find_object(oid)?;
             total += b.data.len();
+            asks = asks || memchr::memmem::find(&b.data, b"paths").is_some();
             files.push(json!({"path": format!(".github/workflows/{n}"), "content": String::from_utf8_lossy(&b.data)}));
         }
     }
-    Ok(json!({"files": files, "truncated": truncated}))
+    let changed = if asks { event_paths(g, &commit, o) } else { None };
+    Ok(json!({"files": files, "truncated": truncated, "head": head_commit(&commit)?, "changed": changed}))
+}
+
+/// A commit as GitHub's push event has it.
+fn head_commit(c: &gix::Commit<'_>) -> Res<Value> {
+    let d = c.decode()?;
+    let who = |s: gix::actor::SignatureRef<'_>| json!({"name": s.name.to_str_lossy(), "email": s.email.to_str_lossy()});
+    Ok(json!({
+        "id": c.id.to_string(),
+        "tree_id": d.tree().to_string(),
+        "message": d.message.to_str_lossy(),
+        "author": who(d.author()?),
+        "committer": who(d.committer()?),
+    }))
+}
+
+/// What `workflows` answers as `changed`.
+fn event_paths(g: &gix::Repository, c: &gix::Commit<'_>, o: &Value) -> Option<Vec<String>> {
+    let from = match o["since"].as_str() {
+        Some(s) => {
+            let since = ObjectId::from_hex(s.as_bytes()).ok()?;
+            g.find_commit(since).ok()?;
+            if o["fork_point"].as_bool() == Some(true) { merge_base(g, since, c.id).ok()? } else { Some(since) }
+        }
+        None => c.parent_ids().next().map(gix::Id::detach),
+    };
+    let paths = super::owners::paths_between(g, from, c.id, MAX_CHANGED_PATHS).ok()?;
+    (paths.len() <= MAX_CHANGED_PATHS).then_some(paths)
 }
 
 /// Most bytes of entries a git/trees answer holds before it says `truncated` (GitHub's: 7 MB).
@@ -1136,6 +1222,8 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     if ranges.iter().any(|&(a, b)| a == 0 || b < a) {
         return Ok(Out::Json(400, json!({"error": "ranges are 1-based and inclusive: [[start, end], ...]"})));
     }
+    // Before the cache: what was kept for a commit since removed isn't served.
+    let root = g.find_commit(commit)?.tree()?;
     let what = format!("{path}\0{ranges:?}");
     let file = cache_dir(cfg, repo, "blame").join(commit.to_string()).join(format!("{:016x}.json", fnv(what.as_bytes())));
     if let Ok(data) = std::fs::read(&file)
@@ -1148,7 +1236,6 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
         v["cached"] = json!(true);
         return Ok(Out::Json(200, v));
     }
-    let root = g.find_commit(commit)?.tree()?;
     let size = match root.lookup_entry_by_path(&path)? {
         Some(e) if e.mode().is_blob() => g.find_header(e.object_id())?.size(),
         _ => return Ok(api::not_found("file")),
@@ -1423,6 +1510,35 @@ fn base64(data: &[u8]) -> String {
     s
 }
 
+/// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
+/// A pull request's page is its body, a page of 100 reviews and one of 100 review comments, each
+/// cut where it suggests a change (apps/gateway/src/bodies.ts): 512 leaves room for that.
+const MAX_DOCS: usize = 512;
+/// Most commit id prefixes one `markdown` call resolves.
+const MAX_SHAS: usize = 100;
+const MAX_DOC: usize = 128 * 1024;
+
+/// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
+/// extensions, sanitized), relative links left as written. At most MAX_DOCS, each cut at MAX_DOC.
+fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
+    let html: Vec<String> = o
+        .get("docs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_DOCS)
+        .map(|d| {
+            let s = d.as_str().unwrap_or("");
+            let mut end = s.len().min(MAX_DOC);
+            while !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            markdown::render_with(&s[..end], &|_, _| None, refs)
+        })
+        .collect();
+    json!({ "html": html })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1577,6 +1693,68 @@ mod tests {
         assert_eq!(rows["x.txt"], logged.trim());
         let logged_y = r.git(&["log", "-1", "--format=%H", "--", "y.txt"]);
         assert_eq!(rows["y.txt"], logged_y.trim());
+    }
+
+    /// `hide`: a landing's own commits, through a merge, without what the branch already had; and no
+    /// answer rather than a part of one when there are more than the walk's cap.
+    #[test]
+    fn history_hides_what_the_old_tip_reaches() {
+        let r = crate::merge::tests::Repo::new("history-hide");
+        r.commit("x.txt", "0", "base");
+        let old = r.commit("x.txt", "1", "main x");
+        r.git(&["checkout", "-q", "-b", "side", "HEAD~1"]);
+        r.commit("y.txt", "side", "side y");
+        let side_x = r.commit("x.txt", "1", "side x, the same");
+        let side_x2 = r.commit("x.txt", "2", "side x again");
+        r.git(&["checkout", "-q", "main"]);
+        // Both sides changed x.txt: the merge takes the side's.
+        r.git(&["merge", "-q", "--no-ff", "--no-edit", "-X", "theirs", "side"]);
+        let new = r.head();
+        let g = r.open();
+        let ask = |more: Value| {
+            let mut o = json!({"start": [new.to_string()], "path": "x.txt"});
+            o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let v = history(&g, &o).unwrap();
+            let oids: Vec<String> = v["commits"].as_array().unwrap().iter().map(|c| c["oid"].as_str().unwrap().to_owned()).collect();
+            (oids, v["next"].clone())
+        };
+        let hide = json!([old.to_string()]);
+        let (got, next) = ask(json!({"hide": hide}));
+        assert_eq!((got, next), (vec![side_x2.to_string(), side_x.to_string()], Value::Null));
+        let (all, _) = ask(json!({}));
+        assert!(all.len() > 2, "{all:?}");
+        let (none, next) = ask(json!({"hide": hide, "maxScan": 2}));
+        assert_eq!((none.len(), next), (0, json!("")));
+    }
+
+    #[test]
+    fn workflows_answer_the_head_commit_and_what_changed_when_a_file_asks() {
+        let r = crate::merge::tests::Repo::new("workflows-changed");
+        r.commit(".github/workflows/ci.yml", "on: push\n", "plain");
+        let g = r.open();
+        let plain = workflows(&g, &json!({"commit": r.head().to_string()})).unwrap();
+        assert_eq!(plain["files"][0]["path"], ".github/workflows/ci.yml");
+        assert_eq!(plain["head"]["message"].as_str().unwrap().trim(), "plain");
+        assert_eq!(plain["head"]["id"], r.head().to_string());
+        assert!(plain["changed"].is_null(), "no file says paths, so nothing is compared");
+
+        let base = r.commit(".github/workflows/ci.yml", "on: {push: {paths: [src/**]}}\n", "asks");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        let first = r.commit("src-a.txt", "a", "a");
+        r.commit("src-b.txt", "b", "b");
+        let side = r.head().to_string();
+        r.git(&["checkout", "-q", "main"]);
+        let moved = r.commit("other.txt", "o", "main moves");
+        let g = r.open();
+        let ask = |o: Value| workflows(&g, &o).unwrap()["changed"].clone();
+        // A push: from where the branch was, or from the parent when it's new.
+        assert_eq!(ask(json!({"commit": side, "since": base.to_string()})), json!(["src-a.txt", "src-b.txt"]));
+        assert_eq!(ask(json!({"commit": side, "since": first.to_string()})), json!(["src-b.txt"]));
+        assert_eq!(ask(json!({"commit": side})), json!(["src-b.txt"]));
+        // A pull request: what it changes, not what its base did since.
+        assert_eq!(ask(json!({"commit": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
+        // A base that isn't here: not known.
+        assert!(ask(json!({"commit": side, "since": "1".repeat(40)})).is_null());
     }
 
     #[test]
@@ -1880,7 +2058,9 @@ mod tests {
         let pr = json!({"base": main.to_string(), "head": side.to_string()});
         let (status, v) = json(api::diff(&cfg, &g, &pr).unwrap());
         assert_eq!((status, v["mergeBase"].as_str()), (200, Some(main.to_string().as_str())), "{v}");
-        let (status, v) = json(api::diff_with(&cfg, &g, &pr, &|b, h| merge_base_capped(&g, b, h, long, 10)).unwrap());
+        // Any walk reads the merge, the side's five and main's tip. Past those it varies with the second
+        // each commit was made in, so the cap is below them.
+        let (status, v) = json(api::diff_with(&cfg, &g, &pr, &|b, h| merge_base_capped(&g, b, h, long, 5)).unwrap());
         assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
         assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: finding the merge base of {main} and {side} took too long")), "{v}");
         assert_eq!(merge_base_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap_err()["cap"], "time");
@@ -1970,33 +2150,4 @@ mod tests {
         assert!(!valid_repo(""));
         assert!(!valid_repo("a/"));
     }
-}
-
-/// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
-/// A pull request's page is its body, a page of 100 reviews and one of 100 review comments, each
-/// cut where it suggests a change (apps/gateway/src/bodies.ts): 512 leaves room for that.
-const MAX_DOCS: usize = 512;
-/// Most commit id prefixes one `markdown` call resolves.
-const MAX_SHAS: usize = 100;
-const MAX_DOC: usize = 128 * 1024;
-
-/// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
-/// extensions, sanitized), relative links left as written. At most MAX_DOCS, each cut at MAX_DOC.
-fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
-    let html: Vec<String> = o
-        .get("docs")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .take(MAX_DOCS)
-        .map(|d| {
-            let s = d.as_str().unwrap_or("");
-            let mut end = s.len().min(MAX_DOC);
-            while !s.is_char_boundary(end) {
-                end -= 1;
-            }
-            markdown::render_with(&s[..end], &|_, _| None, refs)
-        })
-        .collect();
-    json!({ "html": html })
 }

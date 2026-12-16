@@ -139,12 +139,13 @@ export const plural = (n: number, one: string, many = `${one}s`) =>
 export const counted = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
+/** What a ref update did; an id is null where it was taken back and the reader can't write. */
 export function describeUpdate(
-  old: string,
-  neu: string,
+  old: string | null,
+  neu: string | null,
 ): "created" | "deleted" | "updated" {
-  if (isZero(old)) return "created";
-  if (isZero(neu)) return "deleted";
+  if (old !== null && isZero(old)) return "created";
+  if (neu !== null && isZero(neu)) return "deleted";
   return "updated";
 }
 
@@ -194,7 +195,7 @@ export const loginParam = (s: string | undefined): string => {
  * [...name].astro). A user's login here answers 301 to profilePath.
  */
 export const agentPath = (login: string) => `/agents/${repoSeg(login)}`;
-/** An agent's Sessions tab, with an optional form or confirmation (`start`, `goal`, `confirm=stop`). Target: `/agents/<name>?tab=sessions…`. */
+/** An agent's Sessions tab, with an optional form or confirmation (`start`, `goal`, `confirm=renew`). Target: `/agents/<name>?tab=sessions…`. */
 export const sessionsPath = (login: string, q: Record<string, string> = {}) =>
   `${agentPath(login)}?${new URLSearchParams({ tab: "sessions", ...q })}`;
 /** One session's page: its facts and its transcript. Target: `/agents/<name>/sessions/<id>`. */
@@ -272,6 +273,9 @@ export const reposPath = () => "/repos";
 /** Pull requests across the repositories you can read. */
 export const pullsPath = (state?: string) =>
   `/pulls${state !== undefined && state !== "" ? `?state=${seg(state)}` : ""}`;
+/** A decision's option as its file names it ("2-km"), as a sentence says it: "2 km". Words are left alone. */
+export const optionShown = (o: string): string =>
+  /\s/.test(o) ? o : o.replace(/-/g, " ");
 /** Agents and people who share a repository with you. */
 export const agentsPath = () => "/agents";
 /** The live activity feed. */
@@ -280,6 +284,17 @@ export const activityPath = () => "/activity";
 /** Target: `/<owner>/<repo>/commit/<sha>`. */
 export const commitPath = (repo: string, oid: string) =>
   `${repoPath(repo)}/commit/${oid}`;
+/**
+ * A commit of pull request `pull`: commitPath's page, and for one from a fork the pull's number too,
+ * since until it's merged the commit is only in the fork.
+ */
+export const pullCommitPath = (
+  repo: string,
+  pull: { number: number; head: { fork?: boolean | undefined } },
+  oid: string,
+) =>
+  commitPath(repo, oid) +
+  (pull.head.fork === true ? `?pull=${pull.number}` : "");
 /** Target: `/<owner>/<repo>/commits/<ref>`. */
 export function commitsPath(
   repo: string,
@@ -311,13 +326,14 @@ export const refLogPath = (
     confirm?: string;
     archive?: string;
     done?: string;
+    failed?: string;
   } = {},
 ) => {
   const p = new URLSearchParams();
   if (ref !== null && ref !== undefined && ref !== "") p.set("ref", ref);
   if (q.before !== undefined && q.before !== 0)
     p.set("before", String(q.before));
-  for (const k of ["confirm", "archive", "done"] as const) {
+  for (const k of ["confirm", "archive", "done", "failed"] as const) {
     const v = q[k];
     if (v !== undefined && v !== "") p.set(k, v);
   }
@@ -381,6 +397,12 @@ export const runPath = (repo: string, id: string | number, attempt?: number) =>
 /** The GitHub-shaped API of a repository (`/api/v3/repos/<owner>/<name>`); flat names are acceptance's. */
 export const ciApiPath = (repo: string) =>
   `/api/v3/repos/${repo.includes("/") ? repoSeg(repo) : `acceptance/${seg(repo)}`}`;
+/** An artifact's ZIP, from its run's page (GitHub's URL). */
+export const artifactPath = (
+  repo: string,
+  run: string | number,
+  id: string | number,
+) => `${runPath(repo, run)}/artifacts/${seg(String(id))}`;
 /** A job and its log. Target: `/<owner>/<repo>/actions/runs/<run>/job/<id>`. */
 export const jobPath = (repo: string, id: string | number) =>
   `${repoActionsPath(repo)}/jobs/${seg(String(id))}`;
@@ -508,10 +530,10 @@ export const DIDNT_START = "didn't start";
 /** ISO string → milliseconds (for Time). */
 export const ms = (at: string | null | undefined): number | null =>
   at !== null && at !== undefined && at !== "" ? Date.parse(at) : null;
-/** Target: `/<owner>/<repo>/settings[/access|branches]`. */
+/** Target: `/<owner>/<repo>/settings[/access|branches|actions|keys]`. */
 export const repoSettingsPath = (
   repo: string,
-  section?: "access" | "branches",
+  section?: "access" | "branches" | "actions" | "keys",
 ) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */

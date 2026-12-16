@@ -4,6 +4,8 @@
 // answers how far it has applied, or where to resend from when the batch doesn't follow on. The
 // sender's retention never prunes an event the Tenant hasn't acked.
 
+import type * as Audit from "@githost/lib/audit";
+import type { Excerpt } from "../../events/excerpt.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Reviews from "../reviews/reviews.ts";
@@ -66,13 +68,27 @@ interface AccountPlanEvent extends StreamEventBase {
   readonly limits: Usage.Limits;
 }
 
-/** An agent's credentials revoked. Applied as a no-op for now, never refused. */
+/**
+ * The most repositories the account may own on this instance, whatever its plan
+ * (docs/using/limits.md): the default, or what a site administrator raised it to. Account sends it
+ * when a raise changes it; a Tenant that never had one holds UsageOps.MAX_REPOSITORIES.
+ */
+interface AccountCapsEvent extends StreamEventBase {
+  readonly type: "account/caps";
+  readonly accountId: number;
+  readonly repositories: number;
+}
+
+/** An agent's credentials revoked. Applied as a no-op (a restore gives back what it held), never refused. */
 interface AccountRevokedEvent extends StreamEventBase {
   readonly type: "account/revoked";
   readonly accountId: number;
 }
 
-/** An agent retired (retire's hand-back follows). Applied as a no-op for now, never refused. */
+/**
+ * An agent retired (retire's hand-back follows). Its home's members, teams and lists of agents at work
+ * lose it, and no list names it as its maker's; never refused.
+ */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";
   readonly accountId: number;
@@ -95,6 +111,8 @@ interface AccountGrantEvent extends StreamEventBase {
    * left with the older, wider grant (fail closed).
    */
   readonly grant: Reach.AgentGrant | null | "unreadable";
+  /** The agent's stop, while one stands (auth's src/stop/). One off its shape makes the grant unreadable. */
+  readonly stopped: Reach.AgentStop | null;
 }
 
 /**
@@ -118,6 +136,7 @@ type AccountEvent =
   | AccountProfileEvent
   | AccountDeletedEvent
   | AccountPlanEvent
+  | AccountCapsEvent
   | AccountRevokedEvent
   | AccountRetiredEvent
   | AccountGrantEvent;
@@ -145,8 +164,10 @@ interface RepoCreatedEvent extends StreamEventBase {
 interface RepoMadeEvent extends StreamEventBase {
   readonly type: "repo/made";
   readonly repoId: number;
-  /** The agent that made it, then its chain's agents: at most 1 + MAX_CHAIN. */
+  /** The agent that made it, then its chain, creator first, up to the person: at most 1 + MAX_CHAIN. */
   readonly makers: readonly number[];
+  /** The act that made it, for the audit log's entries of the roles it gives here. */
+  readonly cause: Audit.Cause | null;
 }
 
 /**
@@ -206,6 +227,19 @@ interface RepoLabelEvent extends StreamEventBase {
 interface RepoRemovedEvent extends StreamEventBase {
   readonly type: "repo/removed";
   readonly repoId: number;
+  readonly why: "repository-purged" | "repository-transferred";
+  /** The act that did it, for the audit log's entries of the access it ends here. */
+  readonly cause: Audit.Cause | null;
+}
+
+/**
+ * A push took back tags of the repository (deleted, or forced elsewhere) that have no event of their
+ * own, since a push of many tags records none: the feed's earlier events about its tags leave out
+ * their ids for a reader who can't write there.
+ */
+interface RepoTagsReplacedEvent extends StreamEventBase {
+  readonly type: "repo/tags-replaced";
+  readonly repoId: number;
 }
 
 /** Something that happened in a repository, for the feed: its kind and payload are the Repo's. */
@@ -232,6 +266,20 @@ interface FeedEvent extends StreamEventBase {
 interface FeedSubject {
   readonly kind: string;
   readonly id: string;
+}
+
+/**
+ * A comment's or review's opening words as they stand, after an edit, a delete (then empty) or a
+ * restore: they replace those on the feed row that posted it, here and in its author's activity.
+ */
+interface FeedRewordedEvent extends StreamEventBase {
+  readonly type: "feed/reworded";
+  readonly repoId: number;
+  readonly subject: FeedSubject;
+  readonly authorId: number;
+  /** The authoring agent's home, where its activity is copied; null for a person. */
+  readonly authorHome: number | null;
+  readonly excerpt: Excerpt;
 }
 
 interface ReviewUpsertEvent extends StreamEventBase {
@@ -264,7 +312,9 @@ type RepoEvent =
   | RepoLabelEvent
   | RepoDeletedEvent
   | RepoRemovedEvent
+  | RepoTagsReplacedEvent
   | FeedEvent
+  | FeedRewordedEvent
   | ReviewUpsertEvent
   | ReviewRemovedEvent;
 
@@ -311,7 +361,9 @@ export type {
   RepoLabelEvent,
   RepoDeletedEvent,
   RepoRemovedEvent,
+  RepoTagsReplacedEvent,
   FeedEvent,
+  FeedRewordedEvent,
   FeedSubject as Subject,
   ReviewUpsertEvent,
   ReviewRemovedEvent,

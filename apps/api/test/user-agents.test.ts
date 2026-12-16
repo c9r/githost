@@ -31,7 +31,7 @@ describe("GET /api/v3/user/agents", () => {
         last_active_at: "2026-12-03T00:00:00Z",
       },
     ]);
-    expect(calls(w.sent, "account")).toContain("GET /agents?limit=30");
+    expect(calls(w.sent, "account")).toContain("GET /agents?limit=30&skip=0");
     expect(calls(w.sent, "tenant")).toEqual([
       "GET /feed/agents?ids=" + String(SCOUT),
     ]);

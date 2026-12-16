@@ -17,8 +17,10 @@ import type * as Issues from "../issues/issues.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
+import * as MergeSql from "../merge/merge-sql.ts";
 import type * as Merge from "../merge/merge.ts";
 import type * as Protection from "../protection/protection.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -246,6 +248,7 @@ function said(
   data: Issues.EventData,
   type: "merge_queue.added" | "merge_queue.removed",
   now: number,
+  stopped?: Issues.StoppedAgent,
 ): void {
   IssuesSql.insertEvent(
     access.context.sql,
@@ -255,7 +258,17 @@ function said(
     now,
   );
   IssuesSql.update(access.context.sql, { number, updatedAt: now });
-  MergeOps.emitFor(access, by, type, number, { ...data }, now);
+  MergeOps.emitFor(
+    access,
+    by,
+    type,
+    number,
+    {
+      ...data,
+      ...(stopped === undefined ? {} : { tell: MergeOps.tellStopped(stopped) }),
+    },
+    now,
+  );
 }
 
 // ---- entering and leaving ----
@@ -304,7 +317,10 @@ function enqueue(
       fail(422, "validation", "this pull request is already merged");
     if (issue?.state !== "open")
       fail(422, "validation", "this pull request is closed");
-    if (ask.expectedHead !== undefined && ask.expectedHead !== pull.headOid)
+    if (
+      ask.expectedHead !== undefined &&
+      !ProvenanceSql.sameCode(sql, ask.expectedHead, pull.headOid)
+    )
       fail(
         409,
         "conflict",
@@ -380,6 +396,8 @@ interface Removal {
   readonly by: Pick<Issues.Acting, "actor" | "act"> | null;
   /** Leave auto-merge on (a push, a base change, a merge outside the queue). */
   readonly keepAuto?: boolean | undefined;
+  /** It leaves because the agent that entered it was stopped, which is told (MergeOps.tellStopped). */
+  readonly stopped?: Issues.StoppedAgent | undefined;
 }
 
 /**
@@ -408,9 +426,11 @@ function remove(
         event: "removed_from_merge_queue",
         code: removal.code,
         detail: removal.detail,
+        ...(removal.stopped === undefined ? {} : { stopped: removal.stopped }),
       },
       "merge_queue.removed",
       now,
+      removal.stopped,
     );
     if (removal.keepAuto !== true)
       MergeOps.disableAutoMerge(
@@ -444,7 +464,7 @@ function invalidateFrom(
     const by = entries.find((e) => e.groupRef === d.ref)?.by;
     if (by !== undefined)
       path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by);
-    CiDispatchOps.groupGone(sql, d.ref, now);
+    CiDispatchOps.groupGone(access, d.ref, now);
   }
 }
 
@@ -1026,7 +1046,7 @@ function land(
         [{ ref: e.groupRef, old: ask.groupHead, new: null }],
         e.enqueuer,
       );
-      CiDispatchOps.groupGone(sql, e.groupRef, now);
+      CiDispatchOps.groupGone(access, e.groupRef, now);
     }
     schedule(access, e.base, now);
   });
@@ -1109,7 +1129,7 @@ function headMoved(
   access.context.storage.transactionSync(() => {
     MergeOps.headMoved(access, by, move, now);
     // A merge decision approved another head: it opens again for its holder.
-    DecisionsOps.headMoved(access, move.number, now);
+    DecisionsOps.changed(access, move.number, "the head moved", now);
     remove(
       access,
       path,
@@ -1122,6 +1142,30 @@ function headMoved(
       },
       now,
     );
+  });
+}
+
+/**
+ * Pull `number`'s head gained an issue or a comment and no code: its approvals, checks, auto-merge,
+ * merge decision and place in the queue stay. Its group, if it has one, is built again on the new
+ * head: landing the old one would leave the comment off the base.
+ */
+function headFollowed(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  number: number,
+  head: Repo.Oid,
+  now: number,
+): void {
+  access.context.storage.transactionSync(() => {
+    const { sql } = access.context;
+    PullsOps.followHead(access, number, head, now);
+    MergeOps.requestCompute(access, number, now);
+    const e = MergeQueueSql.selectEntry(sql, number);
+    if (e === undefined) return;
+    MergeQueueSql.setHead(sql, number, head);
+    invalidateFrom(access, path, e.base, e.seq, now);
+    schedule(access, e.base, now);
   });
 }
 
@@ -1153,6 +1197,11 @@ function pushedHead(
     if (follows !== null && !follows.has(number)) continue;
     const row = PullsSql.selectRow(sql, number);
     if (row === undefined || row.headOid === push.after) continue;
+    if (push.quiet === true && row.headOid === push.before) {
+      headFollowed(access, path, number, push.after, now);
+      moved.push(number);
+      continue;
+    }
     headMoved(
       access,
       path,
@@ -1162,6 +1211,8 @@ function pushedHead(
         head: push.after,
         base: row.baseOid,
         forced: push.forced,
+        act: push.act,
+        pastPaths: false,
         changedPaths: [],
         keepApprovals:
           MergeOps.ruleFor(sql, row.baseRef)?.rule.reviews?.dismissStale !==
@@ -1182,8 +1233,8 @@ function pushedHead(
 
 /**
  * A pull's edit, in its transaction (the PATCH routes): closing turns auto-merge off and takes it
- * out of the queue; turning it draft or moving its base takes it out (auto-merge stays for a new
- * base); reopening or a new base lists it for mergeability and computes it.
+ * out of the queue; turning it draft or moving its base takes it out; a new base reopens its
+ * approved merge decision, and keeps auto-merge only when its enabler moved it; reopening or a new base lists it for mergeability and computes it.
  */
 function pullEdited(
   access: Repo.ContextAccess,
@@ -1192,11 +1243,13 @@ function pullEdited(
   change: {
     readonly state?: "open" | "closed" | undefined;
     readonly draft?: boolean | undefined;
-    readonly baseChanged: boolean;
+    /** Who gave it another base, when it got one. */
+    readonly baseBy?: Repo.AccountId | undefined;
   },
   baseRef: string,
   now: number,
 ): void {
+  const { sql } = access.context;
   const leave = (detail: string, keepAuto: boolean): void => {
     remove(
       access,
@@ -1222,8 +1275,20 @@ function pullEdited(
       now,
     );
   }
-  if (change.baseChanged) leave("its base changed", true);
-  if (change.state === "open" || change.baseChanged)
+  if (change.baseBy !== undefined) {
+    leave("its base changed", true);
+    DecisionsOps.changed(access, number, "the base changed", now);
+    const auto = MergeSql.selectAutoMerge(sql, number);
+    if (auto !== null && auto.enabledBy.accountId !== change.baseBy)
+      MergeOps.disableAutoMerge(
+        access,
+        null,
+        number,
+        "the base was changed by someone other than its enabler",
+        now,
+      );
+  }
+  if (change.state === "open" || change.baseBy !== undefined)
     MergeOps.opened(access, number, baseRef, now);
 }
 

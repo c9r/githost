@@ -2,14 +2,31 @@
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf, readBody } from "../issues/issues-http.ts";
+import {
+  json,
+  openedOf,
+  readBody,
+  writerOrJob,
+} from "../issues/issues-http.ts";
+import * as MergeOps from "../merge/merge-ops.ts";
+import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import * as Parse from "../issues/issues-parse.ts";
-import { can } from "../repo/can.ts";
+import type * as Issues from "../issues/issues.ts";
+import * as IssuesOps from "../issues/issues-ops.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import { actingOf } from "../repo/acting.ts";
+import { rank } from "../repo/actions.ts";
+import { can, type Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import * as RecordAsk from "./record-ask.ts";
+import type * as RecordBoard from "./record-board.ts";
 import * as RecordCounts from "./record-counts.ts";
+import * as RecordGuide from "./record-guide.ts";
+import * as RecordNumbers from "./record-numbers.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordViews from "./record-views.ts";
 import * as ViewsFile from "./record-views-file.ts";
@@ -22,6 +39,24 @@ import { RECORD_ROUTES } from "./record-routes.ts";
 function issuePath(v: string | null | undefined): string | null {
   const p = (v ?? "").replace(/^\/+/, "");
   return p === "" ? null : p;
+}
+
+/**
+ * `column` (a state; "" the cards with none) and `offset`: one column's cards from there, a page of
+ * them (an agent reading a column past its first page). Null without `column`.
+ */
+function columnPage(url: URL): RecordBoard.Page | null {
+  const column = url.searchParams.get("column");
+  if (column === null) return null;
+  const raw = url.searchParams.get("offset") ?? "0";
+  const offset = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  if (!(offset <= Record_.BOARD_SCAN))
+    throw new HttpError({
+      status: 400,
+      type: "validation",
+      message: `offset: a whole number up to ${String(Record_.BOARD_SCAN)}`,
+    });
+  return { column: column === "" ? null : column, offset };
 }
 
 /** A project's path as the index keys it: no leading or trailing slash; "" the root. */
@@ -299,6 +334,114 @@ function parseIssueEdit(body: unknown): Record_.IssueEdit {
   };
 }
 
+/** One value of a move, as front matter holds it on its line; `form` is what it may be. */
+function placed(
+  v: unknown,
+  field: string,
+  form: RegExp,
+): string | null | undefined {
+  const s = Parse.nullableStr(v, field);
+  if (typeof s === "string" && !form.test(s))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `${field} isn't one a card can have: ${s.slice(0, 64)}`,
+    });
+  return s;
+}
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A board card's path for a numbered issue (`#12`, RecordBoard's BOARD_ITEMS): its number; else null. */
+function numberedOf(path: string): number | null {
+  return /^#\d+$/.test(path) ? Number(path.slice(1)) : null;
+}
+
+/**
+ * A move's numbered issues: each one's column, checked against the root board's columns (the issue
+ * folder's schema, else the default), and rank, through IssuesOps.placeOnBoard. Dates and assignees
+ * are an issue file's front matter: a numbered issue's assignees are set on the issue.
+ */
+function placeNumbered(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  cards: readonly Record_.CardMove[],
+  now: number,
+): void {
+  const schema = RecordSchema.effectiveSchema(
+    access.context.sql,
+    "",
+    RecordOps.issuesFolderOf(access.context.sql) ?? "issues",
+  );
+  IssuesOps.placeOnBoard(
+    access,
+    acting,
+    cards.map((c) => {
+      if (c.start !== undefined || c.due !== undefined)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: `${c.path} is a numbered issue, which has no dates`,
+        });
+      if (c.assignees !== undefined)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: `${c.path} is a numbered issue: assign it on the issue (update_issue)`,
+        });
+      if (
+        typeof c.column === "string" &&
+        !schema.state.values.includes(c.column)
+      )
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: `the board has no column ${c.column}: its columns are ${schema.state.values.join(", ")}`,
+        });
+      return {
+        number: numberedOf(c.path) ?? 0,
+        column: c.column,
+        rank: c.rank,
+      };
+    }),
+    {
+      closed: schema.state.closed,
+      first: schema.state.values.find((v) => v !== schema.state.closed) ?? null,
+    },
+    now,
+  );
+}
+
+/** PATCH /record/cards's body: only where a card stands, its dates and whom it's for. */
+function parseCardMoves(body: unknown): Record_.CardMoves {
+  const b = Parse.record(body);
+  const list = b["cards"];
+  if (
+    !Array.isArray(list) ||
+    list.length === 0 ||
+    list.length > Record_.CARD_MOVES
+  )
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `cards must be a list of 1 to ${String(Record_.CARD_MOVES)} cards`,
+    });
+  const said = Parse.within(Parse.str(b["said"], "said"), "said", 100);
+  return {
+    said: said.replace(/\s+/g, " ").trim(),
+    cards: list.map((item: unknown) => {
+      const c = Parse.record(item);
+      return {
+        path: Parse.str(c["path"], "path"),
+        column: placed(c["column"], "column", /^[^\p{C}]{1,64}$/u),
+        rank: placed(c["rank"], "rank", /^[\w.+-]{1,64}$/),
+        start: placed(c["start"], "start", DAY),
+        due: placed(c["due"], "due", DAY),
+        assignees: names(c["assignees"], "assignees"),
+      };
+    }),
+  };
+}
+
 function invalidProject(message: string): HttpError {
   return new HttpError({ status: 422, type: "validation", message });
 }
@@ -325,6 +468,51 @@ function parseNewProject(body: unknown): Record_.NewProject {
   return { name: name.trim(), parent };
 }
 
+/**
+ * A project where `base` takes only pull requests: its status file on a branch of its own, and the
+ * pull request proposing it, opened as the caller. That branch's push rules hold as any push's.
+ */
+async function proposeProject(
+  access: Repo.ContextAccess,
+  base: string,
+  req: Record_.NewProject,
+): Promise<Record_.ProjectMade> {
+  const branch = RecordProjects.proposalBranch(access, req.name);
+  const answer = await can(access, "contents:write", {
+    ref: "refs/heads/" + branch,
+  });
+  const acting = await writerOrJob(access, "pulls:write");
+  const made = await RecordProjects.createProject(access, answer, req, branch);
+  const here = access.context.entity.repoId;
+  const now = Date.now();
+  const pull = access.context.storage.transactionSync(() => {
+    const p = PullsOps.openPull(
+      access,
+      acting,
+      {
+        create: {
+          title: "Project: " + req.name,
+          body:
+            "Starts " +
+            req.name +
+            ": `" +
+            made.path +
+            "`, which says it's just started. " +
+            base +
+            " takes changes by pull request, so it's proposed here; merging it starts the project.",
+          head: { ref: branch, repoId: here },
+          base: { ref: base, repoId: here },
+        },
+        mentions: [],
+      },
+      now,
+    );
+    MergeOps.opened(access, p.number, p.base.ref, now);
+    return p;
+  });
+  return { ...made, pull: pull.number };
+}
+
 async function routeRecord(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -334,11 +522,18 @@ async function routeRecord(
   requireAccepted(route, openedOf(access));
   if (route.method === "POST" && route.path === "/record/projects") {
     // Making a project is a push: can()'s contents:write on the default branch, before the body.
+    const base = access.context.entity.defaultBranch;
     const answer = await can(access, "contents:write", {
-      ref: "refs/heads/" + access.context.entity.defaultBranch,
+      ref: "refs/heads/" + base,
+    }).catch((e: unknown) => {
+      // A branch that takes only pull requests: the project is proposed on one instead.
+      if (e instanceof HttpError && e.code === "branch_protected") return null;
+      throw e;
     });
     const req = parseNewProject(await readBody(request));
-    return json(await RecordProjects.createProject(access, answer, req), 201);
+    if (answer !== null)
+      return json(await RecordProjects.createProject(access, answer, req), 201);
+    return json(await proposeProject(access, base, req), 201);
   }
   if (route.method !== "GET")
     return routeWrite(access, routing, route.method + " " + route.path);
@@ -354,6 +549,14 @@ async function routeRecord(
           accountId: reader.subject.accountId,
           login: reader.subject.login,
         }),
+      );
+    case "GET /record/guide":
+      return json(
+        await RecordGuide.guide(
+          access,
+          reader,
+          url.searchParams.get("role") ?? "",
+        ),
       );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
@@ -374,37 +577,44 @@ async function routeRecord(
         (/@me\b/i.test(q) && id !== null
           ? (await access.context.ports.directory.logins([id])).get(id)
           : undefined);
-      // Whether the viewer can move cards and change columns: a refusal here only means it can't.
-      const ref = "refs/heads/" + access.context.entity.defaultBranch;
-      const answer = await can(access, "contents:write", { ref }).then(
+      // Whether the viewer can move cards (triage) and change columns (a push): a hint, so a refusal
+      // here only means they can't.
+      const answer = await can(access, "contents:write").then(
         (a) => a,
         (e: unknown) => {
           if (e instanceof HttpError) return null;
           throw e;
         },
       );
+      const writes =
+        answer !== null ||
+        (reader.inside && rank(reader.role) >= rank("triage"))
+          ? heldOn(access.context)
+          : null;
       if (url.searchParams.get("layout") === "list") {
-        const canWrite = answer !== null;
         return json(
           RecordOps.list(access, projectParam(url), Date.now(), {
             q,
             me: me ?? undefined,
             undated: url.searchParams.get("include") === "undated",
             after: url.searchParams.get("after"),
-            canWrite,
+            writes,
           }),
         );
       }
       return json(
-        RecordOps.board(
-          access,
-          projectParam(url),
-          due === null || due === "" ? null : due,
-          Date.now(),
-          q.trim() === "" ? null : { q, me: me ?? undefined },
-          answer === null
-            ? null
-            : (path) => answer.paths.check(ref, [path], true).ok,
+        await namedCards(
+          access.context,
+          RecordOps.board(
+            access,
+            projectParam(url),
+            due === null || due === "" ? null : due,
+            Date.now(),
+            q.trim() === "" ? null : { q, me: me ?? undefined },
+            writes,
+            answer === null ? null : pushesTo(access.context, answer),
+            columnPage(url),
+          ),
         ),
       );
     }
@@ -441,7 +651,9 @@ async function routeRecord(
           type: "validation",
           message: "path: the file's path",
         });
-      return json(RecordOps.conversation(access, path, reader.role));
+      return json(
+        RecordOps.conversation(access, path, reader.role, reader.inside),
+      );
     }
   }
   throw new HttpError({
@@ -451,16 +663,203 @@ async function routeRecord(
   });
 }
 
-/** The writes: can()'s contents:write on the default branch, then one commit (record-writes.ts). */
+/**
+ * Why someone with triage here can't move a card on a branch (null: the default one): they move it
+ * themselves where they can push, and githost commits it for them where they can't
+ * (RecordNumbers.writerOf), so only a branch that's gone or locked holds it. Each branch once.
+ */
+/**
+ * A board with its numbered issues' assignees named: their account ids (Card.accounts) to logins, in
+ * one directory read when any card has one, and none otherwise. An id the directory doesn't find is
+ * left out, as a deleted account is from an issue's own assignees.
+ */
+async function namedCards(
+  context: Repo.Context,
+  board: Record_.Board,
+): Promise<Record_.Board> {
+  const ids = [
+    ...new Set(
+      board.columns.flatMap((c) => c.cards.flatMap((k) => k.accounts ?? [])),
+    ),
+  ];
+  const logins =
+    ids.length === 0
+      ? new Map<number, string>()
+      : await context.ports.directory.logins(ids);
+  return {
+    ...board,
+    columns: board.columns.map((c) => ({
+      ...c,
+      cards: c.cards.map(({ accounts, ...card }) =>
+        accounts === undefined
+          ? card
+          : {
+              ...card,
+              assignees: accounts.flatMap((id) => logins.get(id) ?? []),
+            },
+      ),
+    })),
+  };
+}
+
+function heldOn(context: Repo.Context): RecordBoard.Writes {
+  const judged = new Map<string, string | null>();
+  return (_path, on) => {
+    const branch = on ?? context.entity.defaultBranch;
+    let held = judged.get(branch);
+    if (held === undefined) {
+      held =
+        RefsSql.select(context.sql, "refs/heads/" + branch) === undefined
+          ? `Its branch, ${branch}, is gone.`
+          : RecordWrites.isLocked(context, branch)
+            ? `${branch} is locked.`
+            : null;
+      judged.set(branch, held);
+    }
+    return held;
+  };
+}
+
+/** Whether a caller can() let write may push a path to the default branch, where a board's columns are. */
+function pushesTo(
+  context: Repo.Context,
+  answer: CanAnswer,
+): (path: string) => boolean {
+  const ref = "refs/heads/" + context.entity.defaultBranch;
+  return (path) => {
+    try {
+      answer.on(ref);
+    } catch (error) {
+      if (error instanceof HttpError) return false;
+      throw error;
+    }
+    return answer.paths.check([path], true).ok;
+  };
+}
+
+/** A question's parts, each of its type; what they may say is RecordAsk's to judge. */
+function questionOf(body: unknown): Record_.Question {
+  const b = Parse.record(body);
+  const means = b["means"] === undefined ? {} : Parse.record(b["means"]);
+  return {
+    path: Parse.str(b["path"], "path"),
+    title: Parse.str(b["title"], "title"),
+    question: Parse.str(b["question"], "question"),
+    options: Parse.strs(b["options"], "options"),
+    recommend: Parse.optStr(b["recommend"], "recommend") ?? null,
+    for: Parse.optStrs(b["for"], "for") ?? [],
+    means: new Map(
+      Object.entries(means).map(([k, v]) => [k, Parse.str(v, "means." + k)]),
+    ),
+    message: Parse.optStr(b["message"], "message") ?? null,
+  };
+}
+
+/** The writes: can()'s contents:write, then one commit on the branch it's to, judged there (record-writes.ts). */
 async function routeWrite(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
   key: string,
 ): Promise<Response> {
   const { request, url } = routing;
-  const answer = await can(access, "contents:write", {
-    ref: "refs/heads/" + access.context.entity.defaultBranch,
-  });
+  // An issue's comments and state: by one who may push, or by githost for someone with a role here.
+  switch (key) {
+    case "POST /record/comments": {
+      const b = Parse.record(await readBody(request));
+      const issue = Parse.str(b["issue"], "issue");
+      return json(
+        await RecordWrites.comment(
+          access,
+          await RecordNumbers.speakerOf(access, issue),
+          {
+            issue,
+            body: Parse.within(
+              Parse.str(b["body"], "body"),
+              "body",
+              Parse.MAX_TEXT,
+            ),
+            mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
+            reach: IssuesReach.parseReach(b["reach"]),
+          },
+          Date.now(),
+        ),
+        201,
+      );
+    }
+    case "POST /record/decisions":
+      return json(
+        await RecordAsk.ask(
+          access,
+          questionOf(await readBody(request)),
+          Date.now(),
+        ),
+        201,
+      );
+    case "PATCH /record/file": {
+      const edit = parseIssueEdit(await readBody(request));
+      return json(
+        await RecordWrites.editIssue(
+          access,
+          await RecordNumbers.editorOf(access, edit),
+          edit,
+          Date.now(),
+        ),
+      );
+    }
+    case "PATCH /record/cards": {
+      const asked = parseCardMoves(await readBody(request));
+      const now = Date.now();
+      // A card named by number (`#12`, as an agent's update_issue names it) that's an issue file
+      // moves as its file: one move, whichever kind the issue is.
+      const moves = {
+        ...asked,
+        cards: asked.cards.map((c) => {
+          const n = numberedOf(c.path);
+          const file =
+            n === null
+              ? undefined
+              : IssuesSql.selectFilePath(access.context.sql, n);
+          return file === undefined ? c : { ...c, path: file };
+        }),
+      };
+      // Issue files move in one commit; numbered issues (`#12`) where they're kept, on the issue.
+      const files = moves.cards.filter((c) => numberedOf(c.path) === null);
+      const numbered = moves.cards.filter((c) => numberedOf(c.path) !== null);
+      if (numbered.length > 0)
+        placeNumbered(
+          access,
+          actingOf(access, await can(access, "issues:write")),
+          numbered,
+          now,
+        );
+      const [file] = files;
+      if (file === undefined) {
+        const path = numbered[0]?.path ?? "";
+        return json({ path, commit: null, number: numberedOf(path) });
+      }
+      return json(
+        await RecordWrites.moveCards(
+          access,
+          await RecordNumbers.writerOf(access, file.path, "triage"),
+          { ...moves, cards: files },
+          now,
+        ),
+      );
+    }
+    case "DELETE /record/file": {
+      const path = url.searchParams.get("path") ?? "";
+      return json(
+        await RecordWrites.deleteComment(
+          access,
+          await RecordNumbers.writerOf(access, path, "own"),
+          path,
+          oid(url.searchParams.get("base"), "base"),
+          Date.now(),
+        ),
+      );
+    }
+  }
+  const answer = await can(access, "contents:write");
   const now = Date.now();
   switch (key) {
     case "POST /record/issues": {
@@ -495,27 +894,6 @@ async function routeWrite(
       }
       return json(
         await RecordWrites.openIssue(access, answer, newIssue(project, b), now),
-        201,
-      );
-    }
-    case "POST /record/comments": {
-      const b = Parse.record(await readBody(request));
-      return json(
-        await RecordWrites.comment(
-          access,
-          answer,
-          {
-            issue: Parse.str(b["issue"], "issue"),
-            body: Parse.within(
-              Parse.str(b["body"], "body"),
-              "body",
-              Parse.MAX_TEXT,
-            ),
-            mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
-            reach: IssuesReach.parseReach(b["reach"]),
-          },
-          now,
-        ),
         201,
       );
     }
@@ -611,25 +989,6 @@ async function routeWrite(
         201,
       );
     }
-    case "PATCH /record/file":
-      return json(
-        await RecordWrites.editIssue(
-          access,
-          answer,
-          parseIssueEdit(await readBody(request)),
-          now,
-        ),
-      );
-    case "DELETE /record/file":
-      return json(
-        await RecordWrites.deleteComment(
-          access,
-          answer,
-          url.searchParams.get("path") ?? "",
-          oid(url.searchParams.get("base"), "base"),
-          now,
-        ),
-      );
   }
   throw new HttpError({
     status: 404,

@@ -421,6 +421,9 @@ function commit(
       );
     have.set(t, new Set(cols));
   }
+  // Rows go in table by table, as the export lists them, so a row can come before the one it
+  // references (an asset before its release). References are checked once all are in: selectDangling.
+  sql.exec("PRAGMA defer_foreign_keys = ON");
   let n = 0;
   for (const r of sql
     .exec<{ tbl: string; cols: string; row: string }>(
@@ -466,16 +469,19 @@ function commit(
     const keep = Object.entries(identity).filter(
       ([c]) => cols.has(c) && !REPO_SETTINGS.includes(c),
     );
-    if (sql.exec("SELECT 1 FROM repo").toArray().length === 0)
-      sql.exec(
-        `INSERT INTO repo (${keep.map(([c]) => q(c)).join(", ")}) VALUES (${keep.map(() => "?").join(", ")})`,
-        ...keep.map(([, v]) => v),
-      );
-    else
-      sql.exec(
-        `UPDATE repo SET ${keep.map(([c]) => q(c) + " = ?").join(", ")}`,
-        ...keep.map(([, v]) => v),
-      );
+    // Put in whole, never by an update: the export's owner and visibility were never this
+    // repository's, and the audit log (repo/0002) would say they changed.
+    const row = Object.entries({
+      ...sql
+        .exec<Record<string, SqlStorageValue>>("SELECT * FROM repo")
+        .toArray()[0],
+      ...Object.fromEntries(keep),
+    });
+    sql.exec("DELETE FROM repo");
+    sql.exec(
+      `INSERT INTO repo (${row.map(([c]) => q(c)).join(", ")}) VALUES (${row.map(() => "?").join(", ")})`,
+      ...row.map(([, v]) => v),
+    );
   }
   // Event numbers climb past any this repository recorded already.
   sql.exec(
@@ -513,6 +519,16 @@ function commit(
   return n;
 }
 
+/**
+ * A table with a row that references one that isn't there, or undefined: asked in commit's
+ * transaction, since SQLite checks the deferred references only when the outermost one ends, which
+ * in a Durable Object is after our code has answered.
+ */
+function selectDangling(sql: SqlStorage): string | undefined {
+  return sql.exec<{ table: string }>("PRAGMA foreign_key_check").toArray().at(0)
+    ?.table;
+}
+
 /** The applied migrations, for a restore's refusal check. */
 const applied = (sql: SqlStorage): Set<string> => appliedMigrations(sql);
 
@@ -530,6 +546,7 @@ export {
   restorable,
   select,
   selectBytes,
+  selectDangling,
   selectOpenUploads,
   selectPeople,
   selectUpload,

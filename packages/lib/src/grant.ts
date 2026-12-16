@@ -14,6 +14,20 @@ interface GrantLimits {
   readonly paths: readonly string[] | null;
   /** ms since the epoch; null: it doesn't end. */
   readonly expiresAt: number | null;
+  /**
+   * Whether its holder may make repositories (under its owner, where its chain may), and reach each it
+   * makes besides `repos`. A token may when it reaches every repository with administration: write,
+   * GitHub's rule (tokenMakesRepos).
+   */
+  readonly makesRepos: boolean;
+}
+
+/** What a token may make repositories with: GitHub's rule, every repository and administration: write. */
+function tokenMakesRepos(token: {
+  readonly repos: readonly number[] | "all";
+  readonly scopes: Readonly<Record<string, "read" | "write">>;
+}): boolean {
+  return token.repos === "all" && token.scopes.administration === "write";
 }
 
 /** The lists that narrow by entry; null in them is "every". */
@@ -62,8 +76,32 @@ function excessOf(current: GrantLimits, next: GrantLimits): string[] {
     (next.expiresAt === null || next.expiresAt > current.expiresAt)
   )
     excess.push("expiresAt: later");
+  if (next.makesRepos && !current.makesRepos) excess.push("makesRepos: true");
   return excess;
 }
 
+/**
+ * What `grant` allows beyond what a person's token that gives it, or manages its agent, may give:
+ * - a token that manages an organization's agents gives `agents: "write"`, which it holds as that
+ *   organization (`agentsOrg`), not as a permission;
+ * - its end is its own, and the agent goes on after it. What ends with the token is what it could be
+ *   used for, and the tokens it gave (auth's credential-ops.ts, endGivenBy).
+ */
+function excessOfToken(
+  token: Omit<GrantLimits, "makesRepos"> & {
+    readonly agentsOrg: number | null;
+  },
+  grant: GrantLimits,
+): string[] {
+  const scopes: Readonly<Record<string, "read" | "write">> =
+    token.agentsOrg === null
+      ? token.scopes
+      : { ...token.scopes, agents: "write" };
+  return excessOf(
+    { ...token, scopes, expiresAt: null, makesRepos: tokenMakesRepos(token) },
+    grant,
+  );
+}
+
 export type { GrantLimits as Limits };
-export { excessOf, liesIn };
+export { excessOf, excessOfToken, liesIn, tokenMakesRepos };

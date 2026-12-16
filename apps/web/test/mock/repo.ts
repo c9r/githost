@@ -854,6 +854,7 @@ function legacyRepo(request: Request): Response {
       openPulls: 0,
       inside: true,
       record: false,
+      issueFiles: false,
       usage: null,
     });
   if (url.pathname === "/refs") {
@@ -902,6 +903,7 @@ function legacyRepo(request: Request): Response {
           branchesTruncated: false,
           projectActivity: [],
           activityMore: false,
+          workers: [],
           decisions: null,
           issues: null,
         });
@@ -909,9 +911,23 @@ function legacyRepo(request: Request): Response {
 }
 
 /** A streamed action's bytes: the blob, its oid and size in the headers. */
+/** Decision files whose text a page's form rewrites: pricing.md, answered from a connected chat. */
+const DECISION_FILES = new Map([
+  [
+    "decisions/pricing.md",
+    {
+      oid: oid(0xb2),
+      text: "---\noptions: [Ship, Wait]\ndecided: Wait\n---\n\n# Charge for seats?\n",
+      // What taking the answer back writes: open again, and a line saying what was taken back.
+      back: "---\noptions: [Ship, Wait]\n---\n\n# Charge for seats?\n\n## Feedback\n\nTook back the answer “Wait”, which a connected app had recorded.\n",
+    },
+  ],
+]);
+
 function blob(p: Record<string, unknown>): Response {
   // The board's cards, as files with front matter a move rewrites.
-  const card = BOARD_CARDS.get(String(p.path));
+  const card =
+    BOARD_CARDS.get(String(p.path)) ?? DECISION_FILES.get(String(p.path));
   if (p.path !== "README.md" && p.path !== "src/parse.ts" && card === undefined)
     return failed(404, "file not found");
   const bytes = new TextEncoder().encode(card?.text ?? README);
@@ -1660,6 +1676,7 @@ function notesRepo(request: Request): Response {
       openPulls: 0,
       inside: true,
       record: false,
+      issueFiles: false,
       usage: null,
     });
   if (url.pathname === "/" && request.method === "PATCH") return json(row);
@@ -1708,6 +1725,7 @@ function emptyRepo(request: Request): Response {
       openPulls: 0,
       inside: true,
       record: false,
+      issueFiles: false,
       usage: null,
     });
   if (url.pathname === "/issues" || url.pathname === "/pulls")
@@ -1729,6 +1747,8 @@ const ciWorkflow = {
   state: "active",
   createdAt: now - 72 * H,
   updatedAt: now - 72 * H,
+  canStart: true,
+  unsupportedEvents: [],
 };
 const ciRun = (runId: number, over: Record<string, unknown>) => ({
   repoId: 7,
@@ -1737,6 +1757,7 @@ const ciRun = (runId: number, over: Record<string, unknown>) => ({
   workflowId: 1,
   workflowPath: ciWorkflow.path,
   workflowName: "CI",
+  workflowState: "active",
   runNumber: runId - 7,
   attempt: 1,
   title: "Parse quoted fields",
@@ -1784,6 +1805,15 @@ const ciRuns = [
     startedAt: now - 8 * H,
   }),
 ];
+// A finished run from 31 days ago: past re-running. Not in the runs list.
+const ciOldRuns = [
+  ciRun(14, {
+    conclusion: "failure",
+    createdAt: now - 31 * 24 * H,
+    updatedAt: now - 31 * 24 * H,
+    startedAt: now - 31 * 24 * H,
+  }),
+];
 const ciCheck = (
   checkId: number,
   over: Record<string, unknown>,
@@ -1816,10 +1846,12 @@ const ciCheck = (
     annotationsDropped: 0,
   },
   log: "stored",
+  annotationsExpiredAt: null,
   logExpiresAt: null,
   workflowName: "CI",
   runEvent: "push",
   summaryBytes: null,
+  waitsFor: null,
   createdAt: now - 4 * H,
   updatedAt: now - 4 * H,
   ...over,
@@ -1859,6 +1891,45 @@ const ciJobs = [
   }),
 ];
 
+// Jobs whose logs are only live parts: 23's runner died four hours ago, its log never stored; 24
+// runs. Not in run 11's list.
+const ciLiveJobs = [
+  ciCheck(23, {
+    key: "deploy",
+    name: "deploy",
+    conclusion: "failure",
+    log: "live",
+    steps: [step(1, "Ship", "failure")],
+  }),
+  ciCheck(24, {
+    key: "soak",
+    name: "soak",
+    status: "in_progress",
+    conclusion: null,
+    completedAt: null,
+    log: "live",
+    steps: [
+      {
+        ...step(1, "Soak", "success"),
+        status: "in_progress",
+        conclusion: null,
+        completedAt: null,
+      },
+    ],
+  }),
+];
+/** Each one's parts, as many as its live log has: one line a part. */
+const CI_PARTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["23", ["##[group]Run ship\n", "pushing\n", "stopped mid"]],
+  [
+    "24",
+    [
+      "##[group]Run soak\n",
+      ...Array.from({ length: 8 }, (_, i) => `tick ${String(i)}\n`),
+    ],
+  ],
+]);
+
 /** repo's CI routes for atlas, or undefined for a path that isn't one. */
 function ciAnswer(url: URL): Response | undefined {
   const p = url.pathname;
@@ -1879,6 +1950,33 @@ function ciAnswer(url: URL): Response | undefined {
       items,
       next: null,
       total: filters > 1 ? null : items.length,
+    });
+  }
+  // Run 11 made two artifacts, one of them expired; no other run made any.
+  if (p === "/ci/artifacts") {
+    const made = url.searchParams.get("run") === "11";
+    const at = { runId: 11, attempt: 1, jobId: 21, digest: null };
+    const artifacts = [
+      { ...at, artifactId: 2, name: "report", bytes: 20_480, state: "ready" },
+      { ...at, artifactId: 1, name: "trace", bytes: 900, state: "expired" },
+    ].map((a) => ({ ...a, createdAt: now, updatedAt: now, expiresAt: now }));
+    return json(made ? { total: 2, artifacts } : { total: 0, artifacts: [] });
+  }
+  // A live log, six parts a read, as repo's.
+  const live = /^\/ci\/jobs\/(\d+)\/log\/live$/.exec(p);
+  if (live !== null) {
+    const parts = CI_PARTS.get(live[1] ?? "");
+    if (parts === undefined)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const after = Number(url.searchParams.get("after") ?? "0");
+    const next = Math.max(after, Math.min(parts.length, after + 6));
+    return json({
+      jobId: Number(live[1]),
+      status: live[1] === "24" ? "in_progress" : "completed",
+      complete: false,
+      parts: parts.length,
+      next,
+      text: parts.slice(after, next).join(""),
     });
   }
   // A job's stored log a range at a time: test's (22) in one range; build's (21) runs on past
@@ -1910,6 +2008,16 @@ function ciAnswer(url: URL): Response | undefined {
       });
     }
     return json({ type: "not-found", message: "no log yet" }, 404);
+  }
+  // One job again: a job of a finished run re-runs (24 is a stand-in for one the Repo refuses).
+  const jobRerun = /^\/ci\/jobs\/(\d+)\/rerun$/.exec(p);
+  if (jobRerun !== null) {
+    const id = Number(jobRerun[1]);
+    if (![...ciJobs, ...ciLiveJobs].some((j) => j.checkId === id))
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    return id === 24
+      ? json({ type: "conflict", message: "the run is still going" }, 409)
+      : json({ runId: 11, attempt: 2, dispatchId: "d4" }, 201);
   }
   // Run control: 11 is finished (re-run, not cancel), 12 is queued (cancel, not re-run), 13 waits
   // for approval (approve; a re-run is refused).
@@ -1946,7 +2054,7 @@ function ciAnswer(url: URL): Response | undefined {
   }
   const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
   if (run !== null) {
-    const r = ciRuns.find((x) => x.runId === Number(run[1]));
+    const r = [...ciRuns, ...ciOldRuns].find((x) => x.runId === Number(run[1]));
     if (r === undefined)
       return json({ type: "not-found", message: "Not Found" }, 404);
     return run[2] === undefined
@@ -2003,7 +2111,7 @@ function ciAnswer(url: URL): Response | undefined {
   if (job !== null) {
     const id = Number(job[2]);
     const found =
-      ciJobs.find((j) => j.checkId === id) ??
+      [...ciJobs, ...ciLiveJobs].find((j) => j.checkId === id) ??
       (job[1] === "checks" && id === 30
         ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
         : undefined);
@@ -2037,6 +2145,7 @@ const update = (
   chain: by === BUILDER ? [ADA] : [],
   at,
   kept,
+  replaced: kept,
 });
 
 /** How many of atlas's updates came before its newest six: past the ref log page's 50. */
@@ -2132,8 +2241,21 @@ export class RepoDomain {
     if (this.empty) return emptyRepo(request);
     if (this.notes) return notesRepo(request);
     if (this.legacy) return legacyRepo(request);
-    // A deleted repository answers only its restore: old-notes comes back; retired's delete is
-    // still settling.
+    // A deleted repository answers only its restore and its purge: old-notes comes back, or goes
+    // for good; retired's delete is still settling, and as an org's it's refused to an administrator
+    // who isn't an owner.
+    if (this.deleted !== null && new URL(request.url).pathname === "/purge")
+      return request.method !== "POST"
+        ? json({ type: "not-found", message: "Not Found" }, 404)
+        : this.deleted === "r11"
+          ? new Response(null, { status: 202 })
+          : json(
+              {
+                type: "forbidden",
+                message: "only an owner deletes it for good",
+              },
+              403,
+            );
     if (this.deleted !== null)
       return new URL(request.url).pathname === "/restore" &&
         request.method === "POST"
@@ -2256,6 +2378,7 @@ export class RepoDomain {
         inside: true,
         // atlas keeps a record: its issue files join the Issues list.
         record: true,
+        issueFiles: true,
         usage: null,
       });
     // #4's merge box: it conflicts in two of 102 paths kept and counted.
@@ -2454,6 +2577,7 @@ export class RepoDomain {
         projects: [csvProject],
         next: null,
         truncated: false,
+        workers: [],
         pending: false,
       });
     // An issue file filed: its path from its title, under the project's issue folder. Each
@@ -2478,7 +2602,15 @@ export class RepoDomain {
       );
     }
     if (request.method === "POST" && url.pathname === "/record/projects")
-      return json({ path: "parsers/status.md", commit: oid(0xe2) }, 201);
+      return json(
+        {
+          path: "parsers/status.md",
+          commit: oid(0xe2),
+          branch: null,
+          pull: null,
+        },
+        201,
+      );
     // A project's saved views: atlas has no views.yaml, so the page draws its built-in view.
     if (request.method === "GET" && url.pathname === "/record/views")
       return json({
@@ -2533,6 +2665,7 @@ export class RepoDomain {
         parent: null,
         children: null,
         movable: writes,
+        held: null,
         schema: null,
         ...extra,
       });
@@ -2732,6 +2865,7 @@ export class RepoDomain {
             ]
           : [],
         activityMore: false,
+        workers: [],
         decisions: null,
         issues: csv
           ? {
@@ -2766,6 +2900,20 @@ export class RepoDomain {
     // changed), a comment's removal and a checklist line promoted, each one commit.
     const written = (path: string) =>
       json({ path, commit: oid(0xe1), number: null }, 201);
+    // "Busy." is a comment that loses every race to the branch, as one can where push hooks judge it.
+    if (
+      request.method === "POST" &&
+      url.pathname === "/record/comments" &&
+      (await request.clone().text()).includes('"Busy."')
+    )
+      return json(
+        {
+          type: "conflict",
+          message:
+            "other pushes to main kept landing first, so nothing was committed; try again",
+        },
+        409,
+      );
     if (request.method === "POST" && url.pathname === "/record/comments")
       return written("issues/csv/quoting/2.md");
     // A commit of edits (CommitsClient.commitFiles): refused (409) unless each base is the card's blob.
@@ -2784,8 +2932,22 @@ export class RepoDomain {
           e === null ||
           !("path" in e) ||
           !("base" in e) ||
-          BOARD_CARDS.get(String(e.path))?.oid !== e.base,
+          (
+            BOARD_CARDS.get(String(e.path)) ??
+            DECISION_FILES.get(String(e.path))
+          )?.oid !== e.base,
       );
+      // A decision file is written only as the page should write it: a test reads a refusal.
+      const wrong = edits.some((e: unknown) => {
+        if (typeof e !== "object" || e === null || !("path" in e)) return false;
+        const d = DECISION_FILES.get(String(e.path));
+        return d !== undefined && (!("content" in e) || e.content !== d.back);
+      });
+      if (!stale && wrong)
+        return json(
+          { type: "validation", message: "not the file the test expects" },
+          422,
+        );
       return stale
         ? json(
             { type: "conflict", message: "a file changed since it was read" },
@@ -2796,6 +2958,8 @@ export class RepoDomain {
             201,
           );
     }
+    if (request.method === "PATCH" && url.pathname === "/record/cards")
+      return written("issues/csv/quoting/escapes.md");
     if (request.method === "POST" && url.pathname === "/record/promote")
       return written("issues/csv/escapes.md");
     if (
@@ -2820,10 +2984,12 @@ export class RepoDomain {
             409,
           );
     }
-    // The record: an issue file, open in "doing", with a comment, a parent and two children.
+    // The record: an issue file, open in "doing", with a comment, a parent and two children; and one
+    // at the root of issues/, whose address is one segment (/issues/roadmap.md), like it.
+    const roadmap = url.searchParams.get("path") === "issues/roadmap.md";
     if (
       url.pathname === "/record/file" &&
-      url.searchParams.get("path") === "issues/csv/quoting.md"
+      (url.searchParams.get("path") === "issues/csv/quoting.md" || roadmap)
     ) {
       const by = (who: number, name: string, at: number) => ({
         sha: oid(0xd2),
@@ -2867,9 +3033,9 @@ export class RepoDomain {
       });
       return json({
         file: file(
-          "issues/csv/quoting.md",
+          roadmap ? "issues/roadmap.md" : "issues/csv/quoting.md",
           "issue",
-          "Quote-aware fields",
+          roadmap ? "Plan the 0.3 roadmap" : "Quote-aware fields",
           "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
           by(ADA, "Ada", now - 4 * H),
           oid(0xc1),
@@ -2973,6 +3139,7 @@ export class RepoDomain {
           string,
           {
             pushedBy: { accountId: number; ownerId: number | null } | null;
+            app: string | null;
             title: string;
             value: string;
           }
@@ -2980,13 +3147,22 @@ export class RepoDomain {
       > = {
         "decisions/launch.md": {
           pushedBy: { accountId: BUILDER, ownerId: ADA },
+          app: null,
           title: "Launch on Monday?",
           value: "Ship",
         },
         "decisions/naming.md": {
           pushedBy: null,
+          app: null,
           title: "Call it atlas?",
           value: "atlas",
+        },
+        // Ada's, from a connected chat.
+        "decisions/pricing.md": {
+          pushedBy: { accountId: ADA, ownerId: null },
+          app: "Claude (claude.ai)",
+          title: "Charge for seats?",
+          value: "Wait",
         },
       };
       const settled = decidedIn[path];
@@ -3034,7 +3210,11 @@ export class RepoDomain {
           },
           decision: {
             oid: oid(0xb2),
-            decided: { ...deciding, pushedBy: settled.pushedBy },
+            decided: {
+              ...deciding,
+              pushedBy: settled.pushedBy,
+              app: settled.app,
+            },
             known: true,
             feedback: null,
           },
@@ -3630,6 +3810,17 @@ export class RepoDomain {
       });
     }
     if (url.pathname === "/refs") {
+      // The branches and tags a path starts with, whole segments only.
+      const leads = url.searchParams.get("leads");
+      if (leads !== null)
+        return json({
+          items: [...refs, ...topics].filter((r) =>
+            `${leads}/`.startsWith(
+              `${leads.startsWith("refs/") ? r.name : r.name.replace(/^refs\/(heads|tags)\//, "")}/`,
+            ),
+          ),
+          next: null,
+        });
       // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.
       const prefix = url.searchParams.get("prefix") ?? "";
       const limit = Number(url.searchParams.get("limit") ?? "100");
@@ -3644,7 +3835,12 @@ export class RepoDomain {
     }
     // Its releases: v0.1 published by ada with notes and one asset, and a draft v0.2 (ada may write).
     if (request.method === "GET" && url.pathname === "/releases")
-      return json({ items: [atlasRelease02, atlasRelease01], next: null });
+      // The latest is repo's to say (make_latest): v0.1, the newest published one.
+      return json({
+        items: [atlasRelease02, atlasRelease01],
+        next: null,
+        latest: atlasRelease01.releaseId,
+      });
     // A tags page's releases (releases-client releasesOfTags): published only.
     if (request.method === "GET" && url.pathname === "/releases/tags") {
       const asked = url.searchParams.getAll("tag");
@@ -3690,6 +3886,19 @@ export class RepoDomain {
           422,
         );
       return json({ ref: b.ref ?? kept.ref, oid: kept.old });
+    }
+    // One removed for good, by its seq and whole name, as repo checks both.
+    const removed = /^\/refs\/kept\/(\d+)$/.exec(url.pathname);
+    if (request.method === "DELETE" && removed !== null) {
+      const name = url.searchParams.get("name");
+      return atlasLog().some(
+        (u) =>
+          u.kept &&
+          u.seq === Number(removed[1]) &&
+          name?.endsWith(`-${removed[1]}`) === true,
+      )
+        ? json({ removed: 1 }, 202)
+        : json({ type: "not-found", message: "not kept" }, 404);
     }
     // Its kept tips (refs-client listKept, listDeleted): ada deleted old-idea two days ago, and
     // its tip is kept; with `ref`, that ref's kept tips. Newest first, one page.
@@ -3787,6 +3996,9 @@ const atlasRelease02 = {
 
 /** An agent of the acceptance org (directory id, past AGENT_IDS): acceptance/scout. */
 const SCOUT = 2 ** 40 + 2;
+/** Made by scout: lookout acts with its role on atlas, and courier is shut out of it. */
+const LOOKOUT = 2 ** 40 + 14;
+const COURIER = 2 ** 40 + 15;
 
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
@@ -4016,13 +4228,23 @@ const TENANTS: Record<
                 // A stand-in's cap, to show the line: an owner with no role here (hopper).
                 limitedBy: { accountId: 103, role: null },
               },
+              {
+                accountId: LOOKOUT,
+                role: "write",
+                sources: [{ kind: "maker", maker: SCOUT, role: "write" }],
+                refs: null,
+                paths: null,
+              },
             ]
               .map((p) => ({ limitedBy: null, ...p }))
               .filter(
                 (p) =>
                   url.searchParams.get("affiliation") !== "direct" ||
-                  p.sources.some((x) => x.kind === "direct"),
+                  p.sources.some(
+                    (x) => x.kind === "direct" || x.kind === "maker",
+                  ),
               ),
+            shutOut: [{ accountId: COURIER, maker: SCOUT }],
             next: null,
             trimmed: false,
           });
@@ -4035,11 +4257,16 @@ const TENANTS: Record<
         next: null,
       });
     // A repository admin's direct grants and invitations; nothing is kept.
-    if (
-      (method === "PUT" || method === "DELETE") &&
-      /^\/reach\/access\/7\/\d+$/.test(url.pathname)
-    )
-      return new Response(null, { status: 204 });
+    if (/^\/reach\/access\/7\/\d+$/.test(url.pathname)) {
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      // A PUT answers the grant as it now stands, with the limits it didn't name as they were.
+      if (method === "PUT")
+        return json({
+          refs: null,
+          paths: null,
+          ...(typeof body === "object" ? body : {}),
+        });
+    }
     if (method === "POST" && url.pathname === "/reach/invitations")
       return json({
         inviteId: 20,
@@ -4068,14 +4295,24 @@ const TENANTS: Record<
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
       return json({ accountIds: [101, 102], next: null });
     // An owner's changes, as the Tenant answers them; nothing is kept. A PUT on someone who
-    // isn't a member (anyone but ada, grace and scout) invites them.
+    // isn't a member (anyone but ada, grace and scout) invites them; an agent joins at once.
     const put = /^\/reach\/members\/(\d+)$/.exec(url.pathname)?.[1];
     if (method === "PUT" && put !== undefined) {
       const known = members.find((m) => m.accountId === Number(put));
+      const agent = Number(put) >= 2 ** 40;
+      if (agent && Reflect.get(Object(body), "role") === "owner")
+        return json(
+          {
+            type: "not-a-user",
+            message:
+              "Only a person can own an organization: add the agent as a member",
+          },
+          422,
+        );
       return json({
         accountId: Number(put),
         role: "member",
-        state: known?.state === "active" ? "active" : "pending",
+        state: agent || known?.state === "active" ? "active" : "pending",
       });
     }
     if (method === "POST" && url.pathname === "/reach/teams")
@@ -4193,6 +4430,19 @@ const TENANTS: Record<
       return json({
         repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
         next: null,
+      });
+    // What stopping builder-1 put down, at its home: a pull request in atlas, one in a repository
+    // nobody here can name, and a CI run (only asked while it's stopped).
+    if (method === "GET" && url.pathname === `/stops/${String(BUILDER)}`)
+      return json({
+        done: false,
+        merging: 2,
+        pulls: [
+          { repoId: 7, number: 3, title: "Fold diacritics in lookups" },
+          { repoId: 99_999, number: 8, title: "A title nobody here reads" },
+        ],
+        running: 1,
+        runs: [{ repoId: 7, runId: 23, name: "ship" }],
       });
     if (method === "GET" && url.pathname === "/views/repos")
       return url.searchParams.get("accountId") !== String(BUILDER)
@@ -4743,6 +4993,7 @@ export class RunnerQueueDomain {
           result: { ok: false, error: "claude: not logged in on this machine" },
         },
       ],
+      openJobs: 0,
       jobsPrunedBefore: null,
     });
   }

@@ -4,11 +4,12 @@
 //   requests don't drain it, so agents behind one NAT or CI box still verify), then verified at auth's
 //   `POST /service/credentials/verify` with S(api, verify), and its seal cached until 10 s before
 //   its exp (lib's claims-cache), keyed by the credential's sha256;
-// - a Domain's 401 `grant-stale` (once api calls Domains on the seal) forgets the cached seal and
-//   verifies once more; the acceptance and administrators' routes here call none on it.
+// - a cached seal auth answers 401 `grant-stale` (its agent's grant changed since) is forgotten, and
+//   the credential verified once more, so the request goes on with what the agent may do now.
 // The cache holds identity only. A revoked credential still works until its seal goes, within the
 // seal's 60 s, as system-design.md accepts.
 import type { Verified } from "@githost/auth/credential";
+import { endedAgentMessage } from "@githost/auth/credential";
 import { verifyCredential } from "@githost/auth/service-client";
 import {
   createCache,
@@ -23,6 +24,7 @@ import {
   importIssuerKeys,
   openClaims,
   sealExpiry,
+  sealKid,
   type Principal,
 } from "@githost/lib/claims";
 import { statusOf } from "@githost/lib/domain-fetch";
@@ -54,7 +56,8 @@ interface CallerRequest {
   readonly now: number;
 }
 
-const REFUSED: CallerOutcome = { kind: "refused" };
+const BAD_CREDENTIALS = "Bad credentials";
+const REFUSED: CallerOutcome = { kind: "refused", message: BAD_CREDENTIALS };
 
 /** `seal`'s principal, opened at api (its aud names api); undefined when it doesn't open as one. */
 async function principalOf(
@@ -62,6 +65,16 @@ async function principalOf(
   seal: string,
   now: number,
 ): Promise<Principal | undefined> {
+  const opened = await openedPrincipal(env, seal, now);
+  return typeof opened === "string" ? undefined : opened;
+}
+
+/** `seal` opened at api as a principal's, or why not: the refusal's type and message (a 401). */
+async function openedPrincipal(
+  env: Bindings,
+  seal: string,
+  now: number,
+): Promise<Principal | string> {
   const keys = await importIssuerKeys(
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
@@ -74,9 +87,10 @@ async function principalOf(
         claims.kind === "agent" ||
         claims.kind === "connector")
       ? claims
-      : undefined;
+      : claims.kind + " claims from " + opened.iss;
   } catch (error) {
-    if (statusOf(error) === 401) return undefined;
+    if (error instanceof HttpError && error.status === 401)
+      return (error.type ?? "refused") + ": " + error.message;
     throw error;
   }
 }
@@ -112,7 +126,11 @@ async function verify(
     );
   } catch (error) {
     const status = statusOf(error);
-    if (status === 401) return REFUSED;
+    if (status === 401)
+      return {
+        kind: "refused",
+        message: endedAgentMessage(error) ?? BAD_CREDENTIALS,
+      };
     if (status === 429) return { kind: "limited", retryAfter: ANON_PERIOD_S };
     throw error;
   }
@@ -120,13 +138,20 @@ async function verify(
     return verified.rate !== null && verified.rate.refused !== null
       ? { kind: "over", rate: verified.rate, principal: undefined }
       : { kind: "limited", retryAfter: retryOf(verified) };
-  const principal = await principalOf(env, verified.seal, req.now);
+  const principal = await openedPrincipal(env, verified.seal, req.now);
   const exp = sealExpiry(verified.seal);
-  if (principal === undefined || exp === undefined)
+  // Saying why (the refusal, and the seal's kid) is what tells a deploy's skew from a key missing
+  // from this Worker's list.
+  if (typeof principal === "string" || exp === undefined)
     throw new HttpError({
       status: 500,
       type: "claims-invalid",
-      message: "auth answered a seal api can't open",
+      message:
+        "auth answered a seal api can't open (" +
+        (typeof principal === "string" ? principal : "no exp") +
+        "; kid " +
+        String(sealKid(verified.seal)) +
+        ")",
     });
   putCached(sealCache, sealKey, { token: verified.seal, exp }, req.now);
   return {
@@ -193,6 +218,12 @@ async function chargeAfter(
   );
 }
 
+/** A 401 that says the seal's grant version is older than the agent's grant, not that the credential is bad. */
+const isGrantStale = (error: unknown): boolean =>
+  error instanceof HttpError &&
+  error.status === 401 &&
+  error.type === "grant-stale";
+
 /**
  * Who presents `credential`: from the seal cache, charged to the credential's bucket; or, charged
  * to the address first, from auth. Each await is a limiter, auth or crypto: none touches state but
@@ -218,6 +249,10 @@ async function authenticate(
       } catch (error) {
         if (statusOf(error) !== 401) throw error;
         await forget(sealCache, credential);
+        // Its agent's grant changed since it was sealed, and the credential may well stand: auth
+        // says, with a fresh seal. It verified within the minute, so no charge to the address.
+        if (isGrantStale(error))
+          return await verify(env, credential, sealKey, req);
         return REFUSED;
       }
       if (rate !== null && rate.refused !== null)

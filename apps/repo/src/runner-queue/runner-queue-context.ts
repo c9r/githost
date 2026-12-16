@@ -1,5 +1,9 @@
 // The RunnerQueue Domain's state for one invocation (backend-types), and its ports: what it reaches
 // outside its own storage. Kept apart from the contract (runner-queue.ts), which callers import.
+import type * as Places from "../tenant/places/places.ts";
+import type * as Usage from "../tenant/usage/usage.ts";
+import type { AgentSize } from "@githost/lib/agent-size";
+import type * as Inbound from "@githost/lib/inbound";
 import type {
   DurableObjectState,
   DurableObjectStorage,
@@ -9,17 +13,54 @@ import type { Env } from "../cloudflare.ts";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type * as RunnerQueue from "./runner-queue.ts";
 
+/** The runner whose container is wanted, and whose it is. */
+interface RunnerQueueBoot {
+  readonly runnerId: string;
+  readonly ownerId: number;
+  readonly agentId: number;
+  /** A boot's: the size the container starts at next; absent, the engine keeps what it has. */
+  readonly size?: AgentSize | undefined;
+}
+
+/**
+ * How asking went: it's up or starting; not now, so ask again; or never, so don't. An `error` is
+ * shown to the person whose agent it is.
+ */
+type RunnerQueueBooted =
+  /** `error`: how the container before this one failed, when it did: it may again. */
+  | { readonly kind: "up"; readonly error: string | null }
+  | { readonly kind: "retry"; readonly error: string }
+  | { readonly kind: "refused"; readonly error: string };
+
 /**
  * What the queue reaches outside itself, each one subrequest. The Worker wires them from env
  * (runner-queue-ports.ts); a test sets fakes before the first call.
  */
 interface RunnerQueuePorts {
+  /** Have this `container` runner's container up. It answers, and never throws. */
+  boot(runner: RunnerQueueBoot): Promise<RunnerQueueBooted>;
+  /** End its container for good and delete its saved folder; whether the engine took it. Never throws. */
+  forget(runner: RunnerQueueBoot): Promise<boolean>;
   /** One sendBatch to githost-session-moved (at most 100 messages). */
-  sendMoves(
-    messages: readonly RunnerQueue.SessionMovedMessage[],
-  ): Promise<void>;
+  sendMoves(messages: readonly Inbound.SessionMovedMessage[]): Promise<void>;
   /** Which of `ids` are owners of the organization `orgId` (its Tenant's members/which). */
   orgOwners(orgId: number, ids: readonly number[]): Promise<readonly number[]>;
+  /**
+   * Whether the payer `tenantId` may start an agent's container: null, or why not, in its words
+   * (its Tenant's usage/minutes/admit). No answer is no refusal: it never throws.
+   */
+  admitMinutes(tenantId: number): Promise<string | null>;
+  /**
+   * The container `holder`'s place among the payer's agents running at once (its Tenant's places, kind
+   * "session"): `holds` it already, `wants` one. undefined when the Tenant doesn't answer. Never throws.
+   */
+  askPlace(
+    tenantId: number,
+    holder: string,
+    ask: { readonly holds: boolean; readonly wants: boolean },
+  ): Promise<Places.Answer | undefined>;
+  /** Charge the payer `tenantId` minutes, once by the charge's key (its Tenant's usage/ci/charge). */
+  chargeMinutes(tenantId: number, body: Usage.CiChargeBody): Promise<void>;
 }
 
 interface RunnerQueueContext {
@@ -40,6 +81,8 @@ interface RunnerQueueContextAccess {
 }
 
 export type {
+  RunnerQueueBoot as Boot,
+  RunnerQueueBooted as Booted,
   RunnerQueueContext as Context,
   RunnerQueueContextAccess as ContextAccess,
   RunnerQueuePorts as Ports,

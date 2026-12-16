@@ -98,6 +98,12 @@ export function shots(s: Seed): Shot[] {
       path: "/changelog",
       auth: false,
     },
+    {
+      id: "pricing",
+      title: "Pricing and everything you get, signed out",
+      path: "/pricing",
+      auth: false,
+    },
     { id: "needs-you", title: "Home", path: "/" },
     {
       id: "needs-you-flash",
@@ -114,6 +120,11 @@ export function shots(s: Seed): Shot[] {
       id: "record",
       title: "Record home: a record repository (orbit, .githost/config)",
       path: "/geo/orbit",
+    },
+    {
+      id: "standing",
+      title: "Where the work stands, for someone who comes back (orbit)",
+      path: "/acceptance/orbit/standing",
     },
     {
       id: "decision",
@@ -243,6 +254,11 @@ export function shots(s: Seed): Shot[] {
       path: "/settings/tokens?new=1",
     },
     {
+      id: "settings-tokens-ending",
+      title: "Your settings: agents whose tokens end",
+      path: "/settings/tokens/ending",
+    },
+    {
       id: "settings-agents-new",
       title: "Your settings: the new-agent form",
       path: "/settings/agents?new=1",
@@ -291,6 +307,16 @@ export function shots(s: Seed): Shot[] {
       id: "repo-settings-access-add",
       title: "Repository settings: add people or agents",
       path: "/geo/atlas/settings/access?add=1",
+    },
+    {
+      id: "repo-settings-keys",
+      title: "Repository settings: Keys, with none saved",
+      path: "/acceptance/atlas/settings/keys",
+    },
+    {
+      id: "repo-settings-keys-new",
+      title: "Repository settings: saving a key",
+      path: "/acceptance/atlas/settings/keys/new",
     },
     {
       id: "repo-settings-branches",

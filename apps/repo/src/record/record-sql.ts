@@ -16,6 +16,8 @@ import migration0008 from "../../migrations/record/0008-renames.sql";
 import migration0009 from "../../migrations/record/0009-assigned-by.sql";
 import migration0010 from "../../migrations/record/0010-parent-from-top.sql";
 import migration0011 from "../../migrations/record/0011-changed-keys.sql";
+import migration0012 from "../../migrations/record/0012-workers.sql";
+import migration0013 from "../../migrations/record/0013-unfound.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -35,6 +37,8 @@ const migrations: readonly Migration[] = [
     sql: migration0010,
   },
   { aspect: "record", version: 11, name: "changed-keys", sql: migration0011 },
+  { aspect: "record", version: 12, name: "workers", sql: migration0012 },
+  { aspect: "record", version: 13, name: "unfound", sql: migration0013 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -102,7 +106,13 @@ type MetaKey =
   /** The decision feed's last version (record-feed.ts): each step's is past it. */
   | "feed_v"
   /** When the feed's step was queued: one at a time, replaced when it's older than a minute. */
-  | "feed_armed";
+  | "feed_armed"
+  /** The last file a pass sought the adding commit of (record-ops applyFound); absent: from the start. */
+  | "seek_after"
+  /** The sweep under way has found some. */
+  | "seek_found"
+  /** A whole sweep found none: passes seek no more until a rebuild. */
+  | "seek_idle";
 
 function metaGet(sql: SqlStorage, k: MetaKey): string | undefined {
   return sql
@@ -198,6 +208,32 @@ function replaceProjects(
       p.doc === null ? null : JSON.stringify(p.doc),
       JSON.stringify(p.activity),
     );
+}
+
+/** The agents whose commits a pass read, kept: seen again, each is the latest. */
+function putWorkers(
+  sql: SqlStorage,
+  accounts: readonly Repo.AccountId[],
+  now: number,
+): void {
+  if (accounts.length === 0) return;
+  sql.exec(
+    "INSERT INTO record_workers (account_id, seen_at) SELECT value, ? FROM json_each(?) WHERE true " +
+      "ON CONFLICT (account_id) DO UPDATE SET seen_at = excluded.seen_at",
+    now,
+    JSON.stringify(accounts),
+  );
+}
+
+/** The agents who have worked here, the latest first, at most Record.WORKERS. */
+function selectWorkers(sql: SqlStorage): Repo.AccountId[] {
+  return sql
+    .exec<{ account_id: number }>(
+      "SELECT account_id FROM record_workers ORDER BY seen_at DESC, account_id DESC LIMIT ?",
+      Record_.WORKERS,
+    )
+    .toArray()
+    .map((r) => r.account_id);
 }
 
 type ProjectRow = {
@@ -398,11 +434,63 @@ function selectFileRow(
     .toArray()[0];
 }
 
+/**
+ * Up to `limit` issue and comment files on the default branch with no adding commit, after `after`
+ * in path order (migration 13's index), each with its blob where its version's commit is missing too.
+ */
+function selectUnfound(
+  sql: SqlStorage,
+  after: string,
+  limit: number,
+): { path: string; oid: string | null }[] {
+  return sql
+    .exec<{ path: string; oid: string | null }>(
+      "SELECT path, CASE WHEN changed_at IS NULL THEN oid END AS oid FROM record_files INDEXED BY record_files_unfound " +
+        "WHERE added_at IS NULL AND kind IN ('issue', 'comment') AND branch IS NULL AND path > ? ORDER BY path LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray();
+}
+
+/** A file's adding commit, found later (applyFound): only where the row has none. */
+function fillAdded(
+  sql: SqlStorage,
+  path: string,
+  sha: string | null,
+  at: number | null,
+  by: string | null,
+): void {
+  sql.exec(
+    "UPDATE record_files SET added_sha = ?, added_at = ?, added_by = ? WHERE path = ? AND added_at IS NULL",
+    sha,
+    at,
+    by,
+    path,
+  );
+}
+
+/** The commit that made a file's version, found later: only where the row has none. */
+function fillChanged(
+  sql: SqlStorage,
+  path: string,
+  sha: string | null,
+  at: number | null,
+  by: string | null,
+): void {
+  sql.exec(
+    "UPDATE record_files SET changed_sha = ?, changed_at = ?, changed_by = ? WHERE path = ? AND changed_at IS NULL",
+    sha,
+    at,
+    by,
+    path,
+  );
+}
+
 function clearNext(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_files_next");
 }
 
-/** A rebuild's last page: the staged files replace the live ones. */
 /** The issue files among `paths` on the default branch, with what their last change touched. One read. */
 function selectIssueChanges(
   sql: SqlStorage,
@@ -416,14 +504,39 @@ function selectIssueChanges(
     .toArray();
 }
 
+/** Every decision file in an index, with its front matter. */
+function selectDecisionFronts(
+  sql: SqlStorage,
+  table: "record_files" | "record_files_next",
+): { readonly path: string; readonly front: string }[] {
+  return sql
+    .exec<{ path: string; front: string }>(
+      "SELECT path, front FROM " + table + " WHERE kind = 'decision'",
+    )
+    .toArray();
+}
+
+/**
+ * A rebuild's last page: the staged files replace the live ones, except where githost wrote a file
+ * (record_noted) after the tips the rebuild read: there the live row (or its absence, for a file it
+ * deleted) is newer, and stays noted for the next pass to read. A noted file the rebuild read as it
+ * is live (the same blob, or absent both) is settled, and no longer noted.
+ */
 function swapNext(sql: SqlStorage): void {
-  sql.exec("DELETE FROM record_files");
+  sql.exec(
+    "DELETE FROM record_noted WHERE path IN (SELECT n.path FROM record_noted n " +
+      "LEFT JOIN record_files f ON f.path = n.path LEFT JOIN record_files_next x ON x.path = n.path " +
+      "WHERE f.oid IS x.oid)",
+  );
+  sql.exec(
+    "DELETE FROM record_files WHERE path NOT IN (SELECT path FROM record_noted)",
+  );
   sql.exec(
     "INSERT INTO record_files (" +
       FILE_COLUMNS +
       ") SELECT " +
       FILE_COLUMNS +
-      " FROM record_files_next",
+      " FROM record_files_next WHERE path NOT IN (SELECT path FROM record_noted)",
   );
   sql.exec("DELETE FROM record_files_next");
 }
@@ -697,6 +810,24 @@ function deleteRenamesFrom(sql: SqlStorage, path: string): void {
     .toArray();
 }
 
+/** The issue files at `paths`, with what their schema reads their state from. One read. */
+function selectIssueTitles(
+  sql: SqlStorage,
+  paths: readonly string[],
+): {
+  readonly path: string;
+  readonly project: string;
+  readonly title: string;
+  readonly front: string;
+}[] {
+  return sql
+    .exec<{ path: string; project: string; title: string; front: string }>(
+      "SELECT path, project, title, front FROM record_files WHERE kind = 'issue' AND path IN (SELECT value FROM json_each(?))",
+      JSON.stringify(paths),
+    )
+    .toArray();
+}
+
 /** The issue files on the default branch holding `numbers`, by number: what "Closes #n" closes. */
 function selectNumberedIssues(
   sql: SqlStorage,
@@ -807,15 +938,20 @@ function selectNumbered(
     .toArray()[0];
 }
 
-/**
- * A page of the numbered issue files and their open and closed counts under the same filters but
- * state: keyset paging on (sort key, number), as issues-sql.ts pages the issues they're listed with.
- */
-function selectNumberedPage(
+/** What a filter matches, in its order, and the counts under it but for state. */
+interface NumberedMatch {
+  readonly key: string;
+  /** From `WHERE` on, ending in `LIMIT ?`. */
+  readonly rest: string;
+  readonly values: readonly (string | number | null)[];
+  readonly counts: Issues.Counts;
+}
+
+function matchNumbered(
   sql: SqlStorage,
   by: readonly ClosedBy[],
   q: NumberedFilter,
-): { readonly rows: NumberedRow[]; readonly counts: Issues.Counts } {
+): NumberedMatch {
   let where = " WHERE 1 = 1" + FILTERED;
   const values: (string | number | null)[] = [
     JSON.stringify(by),
@@ -860,17 +996,49 @@ function selectNumberedPage(
     values.push(q.after.key, q.after.key, q.after.number);
   }
   return {
+    key,
+    rest: where + ` ORDER BY ${key} ${order}, n.number ${order} LIMIT ?`,
+    values,
+    counts: { open: counts.open, closed: counts.closed },
+  };
+}
+
+/**
+ * A page of the numbered issue files and their open and closed counts under the same filters but
+ * state: keyset paging on (sort key, number), as issues-sql.ts pages the issues they're listed with.
+ */
+function selectNumberedPage(
+  sql: SqlStorage,
+  by: readonly ClosedBy[],
+  q: NumberedFilter,
+): { readonly rows: NumberedRow[]; readonly counts: Issues.Counts } {
+  const { rest, values, counts } = matchNumbered(sql, by, q);
+  return {
     rows: sql
       .exec<NumberedRow & Record<string, SqlStorageValue>>(
-        NUMBERED +
-          where +
-          ` ORDER BY ${key} ${order}, n.number ${order} LIMIT ?`,
+        NUMBERED + rest,
         ...values,
         q.limit,
       )
       .toArray(),
-    counts: { open: counts.open, closed: counts.closed },
+    counts,
   };
+}
+
+/** The first `limit` places in the same list: what its merge with the issues counts by. */
+function selectNumberedPlaces(
+  sql: SqlStorage,
+  by: readonly ClosedBy[],
+  q: NumberedFilter,
+): { readonly key: number; readonly number: number }[] {
+  const { key, rest, values } = matchNumbered(sql, by, q);
+  return sql
+    .exec<{ readonly key: number; readonly number: number }>(
+      `SELECT ${key} AS key, n.number AS number` + NUMBERED_FROM + rest,
+      ...values,
+      q.limit,
+    )
+    .toArray();
 }
 
 /** The comment file an id names, while the index holds it. */
@@ -1344,11 +1512,15 @@ function pruneAssignedBy(sql: SqlStorage): void {
 }
 
 export {
+  putWorkers,
+  selectWorkers,
   selectIssueChanges,
+  selectIssueTitles,
   selectNumberedIssues,
   selectIssueProjects,
   selectNumbered,
   selectNumberedPage,
+  selectNumberedPlaces,
   selectCommentById,
   settleParents,
   countComments,
@@ -1385,6 +1557,7 @@ export {
   deleteFile,
   selectFileRow,
   clearNext,
+  selectDecisionFronts,
   swapNext,
   clearFiles,
   pruneHistory,
@@ -1408,6 +1581,9 @@ export {
   selectCommentReach,
   noteWas,
   selectNotedWas,
+  selectUnfound,
+  fillAdded,
+  fillChanged,
   clearNoted,
   insertHistory,
   selectHistory,

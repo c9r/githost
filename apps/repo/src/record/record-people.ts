@@ -43,23 +43,34 @@ function claimOf(email: string, host: string): Claim {
   return id === undefined ? { login } : { id: Number(id) };
 }
 
+/** The most accounts one pass asks about: a push that answers more tells the rest as it does anyone. */
+const MAX_CHECKED = 1000;
+
 /** Authors as accounts, and the accounts @names name. */
 interface People {
   readonly who: (a: GitAuthor) => Record_.Who;
   /** A mentioned or assigned name's account: a bare name is the owner's agent of that name first, then the login. */
   readonly account: (name: string) => Repo.AccountId | null;
+  /** The repository's owner, when it was read (a name asked, or `owner` asked): an organization or not. */
+  readonly owner: { readonly organization: boolean } | null;
+  /** Of those asked about, the accounts revoked or retired: nobody is there to hear. */
+  readonly ended: ReadonlySet<Repo.AccountId>;
 }
 
 /**
  * Authors and names → accounts: the ids emails carry, then one directory batch for the logins emails
  * and names name (with the repository's owner, read in the same batch), then, when any name is bare,
  * one more for the owner's agents of those names. At most MAX_OWNER_NAMES names a batch; past them a
- * name is unknown (null), never guessed. 0 to 2 subrequests.
+ * name is unknown (null), never guessed. `owner`: read the owner even with no name to look up.
+ * `check` names accounts, once the rest are known, to ask about being at work still (one more). 0 to
+ * 3 subrequests.
  */
 async function people(
   context: Repo.Context,
   emails: readonly string[],
   names: readonly string[] = [],
+  owner = false,
+  check: (found: People) => readonly Repo.AccountId[] = () => [],
 ): Promise<People> {
   const host = hostOf(context.env.PUBLIC_ORIGIN);
   const claims = new Map<string, Claim>();
@@ -77,26 +88,26 @@ async function people(
     ]),
   ].slice(0, DirectoryPort.MAX_OWNER_NAMES);
   const first =
-    logins.length === 0
+    logins.length === 0 && !owner
       ? { owner: null, ids: new Map<string, number>() }
       : await context.ports.directory.codeOwners(
           context.entity.ownerId,
           logins,
         );
   const bare = named.filter((n) => !n.includes("/"));
-  const owner = first.owner?.login.toLowerCase();
+  const ownerLogin = first.owner?.login.toLowerCase();
   const agents =
-    bare.length === 0 || owner === undefined
+    bare.length === 0 || ownerLogin === undefined
       ? new Map<string, number>()
       : (
           await context.ports.directory.codeOwners(
             context.entity.ownerId,
             bare
-              .map((n) => owner + "/" + n)
+              .map((n) => ownerLogin + "/" + n)
               .slice(0, DirectoryPort.MAX_OWNER_NAMES),
           )
         ).ids;
-  return {
+  const found: People = {
     who: (a) => {
       const c = claims.get(a.email.trim().toLowerCase()) ?? null;
       const accountId =
@@ -105,13 +116,20 @@ async function people(
     },
     account: (name) => {
       const n = name.toLowerCase();
-      if (!n.includes("/") && owner !== undefined) {
-        const agent = agents.get(owner + "/" + n);
+      if (!n.includes("/") && ownerLogin !== undefined) {
+        const agent = agents.get(ownerLogin + "/" + n);
         if (agent !== undefined) return agent;
       }
       return first.ids.get(n) ?? null;
     },
+    ended: new Set(),
+    owner:
+      first.owner === null ? null : { organization: first.owner.organization },
   };
+  const ids = [...new Set(check(found))].slice(0, MAX_CHECKED);
+  return ids.length === 0
+    ? found
+    : { ...found, ended: await context.ports.directory.ended(ids) };
 }
 
 export type { GitAuthor, People };

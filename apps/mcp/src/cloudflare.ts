@@ -26,8 +26,6 @@ interface McpEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
-  /** web: the page cache's purge (not called by this piece). */
-  readonly WebService: Fetcher;
   /** D1, read only: names and listings (repo writes them). */
   readonly directory: D1Database;
   readonly facts: D1Database;
@@ -71,6 +69,7 @@ interface McpBindings {
   readonly AuthService: DomainStreamStub;
   readonly AccountDomain: { getByName(name: string): DomainStub };
   readonly RepoDomain: { getByName(name: string): DomainStub };
+  readonly TenantDomain: { getByName(name: string): DomainStub };
   readonly InboxDomain: InboxAccess["InboxDomain"];
   /** repo's service: the merged reads and the code surface (whose answers stream). */
   readonly RepoService: DomainStreamStub;

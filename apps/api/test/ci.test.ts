@@ -2,7 +2,7 @@
 // Repo call, and what only api adds (401 before any Domain, 201, 204, 405). What each answers is
 // @githost/rest's, tested there.
 import { describe, expect, it } from "vitest";
-import { dispatchSeal, fakeWorld } from "./fakes.ts";
+import { fakeWorld, jobSeal, reportSeal } from "./fakes.ts";
 import { handleApiRequest } from "../src/service.ts";
 import { ORIGIN, call, noLateCharge } from "./http.ts";
 
@@ -402,127 +402,100 @@ describe("a workflow_dispatch", () => {
   });
 });
 
-describe("the runner's asks of its dispatch", () => {
-  it("pass on to the Repo on the dispatch's claims, JSON both ways", async () => {
+describe("a workflow turned on or off", () => {
+  it("tells the Repo which, and answers 204", async () => {
     const w = fakeWorld();
-    const seal = await dispatchSeal(501, "d-1");
-    const auth = "Bearer " + seal;
-    const base = "/api/runner/ci/dispatches/d-1";
-    for (const [method, path, body, repoPath] of [
-      ["GET", "/workflows", undefined, "/ci/dispatches/d-1/workflows"],
-      [
-        "POST",
-        "/runs",
-        { workflowPath: ".github/workflows/ci.yml" },
-        "/ci/dispatches/d-1/runs",
-      ],
-      [
-        "POST",
-        "/jobs/7",
-        { status: "in_progress" },
-        "/ci/dispatches/d-1/jobs/7",
-      ],
-      [
-        "POST",
-        "/runs/3/concurrency",
-        {},
-        "/ci/dispatches/d-1/runs/3/concurrency",
-      ],
-      [
-        "POST",
-        "/jobs/7/concurrency",
-        { group: "deploy" },
-        "/ci/dispatches/d-1/jobs/7/concurrency",
-      ],
-    ] as const) {
-      const r = await call(w, method, base + path, {
-        auth,
-        ...(body === undefined ? {} : { body }),
-      });
-      expect(r.status, path).toBe(200);
-      expect(r.body).toEqual({ asked: method + " " + repoPath });
-      const sent = w.sent.at(-1);
-      expect([sent?.to, sent?.name, sent?.authorization, sent?.body]).toEqual([
-        "repo",
-        "r501",
-        auth,
-        body ?? null,
-      ]);
-    }
-  });
-
-  it("refuses at api, before any call: no claims, another dispatch's, a bad id, a wrong method", async () => {
-    const w = fakeWorld();
-    const path = "/api/runner/ci/dispatches/d-1/runs";
-    expect((await call(w, "POST", path, { body: {} })).status).toBe(401);
-    const other = await dispatchSeal(501, "d-2");
+    const auth = "Bearer " + w.accounts.person.token;
+    const at = PIN + "/actions/workflows/";
+    for (const path of ["ci.yml/disable", "7/enable"])
+      expect((await call(w, "PUT", at + path, { auth })).status).toBe(204);
     expect(
-      (await call(w, "POST", path, { auth: "Bearer " + other, body: {} }))
-        .status,
-    ).toBe(403);
-    const auth = "Bearer " + (await dispatchSeal(501, "d-1"));
-    expect(
-      (
-        await call(w, "POST", "/api/runner/ci/dispatches/d-1/jobs/x", {
-          auth,
-          body: {},
-        })
-      ).status,
-    ).toBe(404);
-    expect((await call(w, "GET", path, { auth })).status).toBe(405);
-    expect(w.sent.filter((s) => s.to === "repo")).toHaveLength(0);
+      w.sent
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.body]),
+    ).toEqual([
+      ["PUT", "/ci/workflows/enabled", { workflow: "ci.yml", enabled: false }],
+      ["PUT", "/ci/workflows/enabled", { workflow: "7", enabled: true }],
+    ]);
+    expect((await call(w, "PUT", at + "7/enable", {})).status).toBe(401);
+    expect((await call(w, "POST", at + "7/enable", { auth })).status).toBe(405);
   });
 });
 
-describe("the runner's job log", () => {
-  const path = "/api/runner/ci/dispatches/d-1/jobs/7/log";
+describe("a running job's calls about itself", () => {
+  const path = "/api/runner/ci/jobs/501/7";
 
-  it("streams on to repo's service on the dispatch's claims, for the repository they name", async () => {
+  it("pass its report on to the Repo, and its log to repo's service, on its own claims", async () => {
     const w = fakeWorld();
-    const seal = await dispatchSeal(501, "d-1");
-    const r = await call(w, "POST", path, {
-      auth: "Bearer " + seal,
+    const auth = "Bearer " + (await reportSeal(501, 7));
+    const body = { status: "in_progress" };
+    const report = await call(w, "POST", path, { auth, body });
+    expect(report.status).toBe(200);
+    expect(report.body).toEqual({ asked: "POST /ci/running/7" });
+    const log = await call(w, "POST", path + "/log", {
+      auth,
       headers: { "content-length": "4" },
       raw: "log\n",
     });
-    expect(r.status).toBe(200);
-    expect(r.body).toEqual({ id: 7, log: "stored" });
+    expect(log.status).toBe(200);
+    expect(log.body).toEqual({ id: 7, log: "stored" });
     expect(
       w.sent.map((s) => [s.to, s.method, s.path, s.authorization]),
     ).toEqual([
-      [
-        "repo-service",
-        "POST",
-        "/ci/501/dispatches/d-1/jobs/7/log",
-        "Bearer " + seal,
-      ],
+      ["repo", "POST", "/ci/running/7", auth],
+      ["repo-service", "POST", "/ci/501/running/7/log", auth],
     ]);
+    expect([w.sent[0]?.name, w.sent[0]?.body]).toEqual(["r501", body]);
   });
 
-  it("refuses at api, before any call: no claims, another dispatch's, a person's seal, no length", async () => {
+  it("are refused at api, before any call: no claims, another job's, another repository's, a person's, a job's token", async () => {
     const w = fakeWorld();
-    const body = { headers: { "content-length": "1" }, raw: "x" };
-    expect((await call(w, "POST", path, body)).status).toBe(401);
-    const other = await dispatchSeal(501, "d-2");
-    expect(
-      (await call(w, "POST", path, { ...body, auth: "Bearer " + other }))
-        .status,
-    ).toBe(403);
-    expect(
-      (
-        await call(w, "POST", path, {
-          ...body,
-          auth: "Bearer " + w.accounts.person.token,
-        })
-      ).status,
-    ).toBe(401);
-    const seal = await dispatchSeal(501, "d-1");
-    expect(
-      (await call(w, "POST", path, { auth: "Bearer " + seal })).status,
-    ).toBe(411);
-    expect(
-      (await call(w, "GET", path, { auth: "Bearer " + seal })).status,
-    ).toBe(405);
+    const auths: readonly (readonly [string | undefined, number])[] = [
+      [undefined, 401],
+      ["Bearer " + (await reportSeal(501, 8)), 403],
+      ["Bearer " + (await reportSeal(502, 7)), 403],
+      ["Bearer " + w.accounts.person.token, 401],
+      ["Bearer " + (await jobSeal()), 403],
+    ];
+    for (const [auth, status] of auths)
+      for (const [method, rest] of [
+        ["POST", ""],
+        ["POST", "/log"],
+        ["PUT", "/summary"],
+        ["POST", "/caches/lookup"],
+        ["POST", "/artifacts"],
+        ["GET", "/runs/8/artifacts"],
+      ] as const)
+        expect(
+          (
+            await call(w, method, path + rest, {
+              ...(auth === undefined ? {} : { auth }),
+              ...(method === "GET"
+                ? {}
+                : { headers: { "content-length": "2" }, raw: "{}" }),
+            })
+          ).status,
+          method + " " + rest,
+        ).toBe(status);
+    expect(w.sent).toEqual([]);
+  });
+
+  it("have no route to what decides which jobs run, nor to a whole dispatch", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + (await reportSeal(501, 7));
+    for (const at of [
+      path + "/concurrency",
+      path + "/workflows",
+      path + "/runs",
+      "/api/runner/ci/dispatches/d-1/runs",
+      "/api/runner/ci/dispatches/d-1/jobs/7",
+    ])
+      expect((await call(w, "POST", at, { auth, body: {} })).status, at).toBe(
+        404,
+      );
+    expect((await call(w, "GET", path, { auth })).status).toBe(405);
+    expect((await call(w, "GET", path + "/log", { auth })).status).toBe(405);
+    expect((await call(w, "POST", path + "/log", { auth })).status).toBe(411);
     expect(w.sent).toEqual([]);
   });
 });
@@ -716,9 +689,10 @@ describe("Actions secrets and variables", () => {
       (await call(w, "DELETE", PIN + "/actions/secrets/TOKEN", { auth }))
         .status,
     ).toBe(204);
-    // Secrets are for a signed-in writer only; a stranger is refused before the Repo is asked.
+    // Secrets are a signed-in writer's, variables a collaborator's; a stranger is refused before the Repo is asked.
     const before = w.sent.length;
-    expect((await call(w, "GET", PIN + "/actions/secrets")).status).toBe(401);
+    for (const path of ["secrets", "variables", "variables/REGION"])
+      expect((await call(w, "GET", PIN + "/actions/" + path)).status).toBe(401);
     expect(w.sent.length).toBe(before);
 
     const vars = await call(w, "GET", PIN + "/actions/variables?per_page=1", {

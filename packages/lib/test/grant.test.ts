@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { excessOf, type Limits } from "../src/grant.ts";
+import { excessOf, excessOfToken, type Limits } from "../src/grant.ts";
 
 const held: Limits = {
   scopes: { contents: "write", issues: "read" },
@@ -8,6 +8,7 @@ const held: Limits = {
   refs: ["refs/heads/main"],
   paths: ["docs/"],
   expiresAt: 1_000,
+  makesRepos: false,
 };
 
 void describe("what a grant allows beyond another", () => {
@@ -32,6 +33,7 @@ void describe("what a grant allows beyond another", () => {
         refs: ["refs/heads/dev"],
         paths: ["src/"],
         expiresAt: 1_001,
+        makesRepos: true,
       }),
       [
         "issues: write",
@@ -40,6 +42,7 @@ void describe("what a grant allows beyond another", () => {
         "refs: refs/heads/dev",
         "paths: src/",
         "expiresAt: later",
+        "makesRepos: true",
       ],
     );
   });
@@ -61,8 +64,36 @@ void describe("what a grant allows beyond another", () => {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       }),
       ["repos: all", "refs: every", "paths: every", "expiresAt: later"],
+    );
+  });
+
+  void it("holds a grant to a token whenever either ends, and to everything else it lists", () => {
+    const token = { ...held, agentsOrg: null, expiresAt: 1 };
+    assert.deepEqual(excessOfToken(token, held), []);
+    assert.deepEqual(excessOfToken(token, { ...held, expiresAt: null }), []);
+    assert.deepEqual(
+      excessOfToken(token, { ...held, repos: "all", expiresAt: null }),
+      ["repos: all"],
+    );
+  });
+
+  void it("lets a token give makesRepos only where it may make repositories itself, as GitHub's rule", () => {
+    const making = { ...held, makesRepos: true };
+    const token = { ...held, agentsOrg: null, expiresAt: null };
+    assert.deepEqual(excessOfToken(token, making), ["makesRepos: true"]);
+    assert.deepEqual(
+      excessOfToken(
+        {
+          ...token,
+          repos: "all",
+          scopes: { ...held.scopes, administration: "write" },
+        },
+        making,
+      ),
+      [],
     );
   });
 
@@ -73,7 +104,18 @@ void describe("what a grant allows beyond another", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     assert.deepEqual(excessOf(open, held), ["contents: write", "issues: read"]);
+  });
+});
+
+void describe("what a person's token may give", () => {
+  const leads = { ...held, scopes: { agents: "write" } } as const;
+  void it("includes agents: write only when it manages an organization's agents", () => {
+    assert.deepEqual(excessOfToken({ ...held, agentsOrg: null }, leads), [
+      "agents: write",
+    ]);
+    assert.deepEqual(excessOfToken({ ...held, agentsOrg: 5 }, leads), []);
   });
 });

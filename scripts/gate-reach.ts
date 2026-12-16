@@ -81,6 +81,7 @@ const RULES: readonly Rule[] = [
       ".oxlintrc.json",
       "scripts/build.ts",
       "scripts/serve.ts",
+      "scripts/old-gateway.ts",
       "scripts/bin-cache.ts",
       "scripts/env.ts",
       "scripts/workers.ts",
@@ -171,7 +172,12 @@ const RULES: readonly Rule[] = [
     suites: ["ui"],
   },
   {
-    paths: ["tests/selfhost/", "scripts/selfhost.ts", "scripts/selfhost/"],
+    paths: [
+      "tests/selfhost/",
+      "scripts/selfhost-system.ts",
+      "scripts/selfhost.ts",
+      "scripts/selfhost/",
+    ],
     suites: ["selfhost"],
   },
   { paths: ["scripts/backup.ts"], suites: ["backup", "api"] },

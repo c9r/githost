@@ -19,9 +19,25 @@ async function postSession(
   );
 }
 
-/** DELETE /session: stop it. */
+/** DELETE /session: stop the agent, by its session. */
 async function deleteSession(access: Account.ContextAccess): Promise<Response> {
-  await SessionOps.stopSession(access, Date.now());
+  await SessionOps.stopAgent(access, { now: Date.now(), sessionOnly: true });
+  return new Response(null, { status: 204 });
+}
+
+/** PUT /stop: stop the agent, with a session or without one. */
+async function putStop(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(
+    await SessionOps.stopAgent(access, {
+      now: Date.now(),
+      sessionOnly: false,
+    }),
+  );
+}
+
+/** DELETE /stop: lift its stop, starting no session. */
+async function deleteStop(access: Account.ContextAccess): Promise<Response> {
+  await SessionOps.liftStop(access, Date.now());
   return new Response(null, { status: 204 });
 }
 
@@ -104,6 +120,11 @@ async function getToken(
   );
 }
 
+/** GET /session/ends. */
+async function getEnds(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.endsOf(access));
+}
+
 /** POST /session/moved: the githost-session-moved message, as its consumer passes it on. */
 async function postMoved(
   access: Account.ContextAccess,
@@ -118,6 +139,21 @@ async function postMoved(
     });
   await SessionOps.sessionMoved(access, body, Date.now());
   return new Response(null, { status: 204 });
+}
+
+/** POST /session/mod: a mod's start, answered as {key, session, why}. */
+async function postMod(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isModStartMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A mod-start message",
+    });
+  return Response.json(await SessionOps.startByMod(access, body, Date.now()));
 }
 
 /** POST /session/wake-check. */
@@ -154,11 +190,14 @@ async function putListed(
 export {
   getById,
   deleteSession,
+  deleteStop,
   getList,
   getReach,
   getSession,
+  getEnds,
   getToken,
   postHeard,
+  postMod,
   postMoved,
   postSession,
   postUndo,
@@ -167,4 +206,5 @@ export {
   putGoal,
   putListed,
   putRole,
+  putStop,
 };

@@ -6,6 +6,7 @@
 // itself, under its reason. Reads are the transaction's own DO SQL, bounded by the item.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Events from "../events/events.ts";
+import * as Words from "../events/words.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import { facetsOf, type Facets } from "../inbox/inbox-json.ts";
 import type * as IssuesSql from "../issues/issues-sql.ts";
@@ -48,14 +49,11 @@ function digest(text: string): string {
   return h.toString(16).padStart(8, "0") + "." + String(text.length);
 }
 
-/** An edit's earlier text (`changes: {title?: {from}, body?: {from}}`), when it changed. */
-function editedFrom(
-  event: Events.Val,
-  field: "title" | "body",
-): string | undefined {
+/** An edit's earlier title (`changes: {title?: {from}}`), when it changed. */
+function titleBefore(event: Events.Val): string | undefined {
   const changes: unknown = event.payload.changes;
   if (typeof changes !== "object" || changes === null) return undefined;
-  const change: unknown = Reflect.get(changes, field);
+  const change: unknown = Reflect.get(changes, "title");
   if (typeof change !== "object" || change === null) return undefined;
   const from: unknown = Reflect.get(change, "from");
   return typeof from === "string" ? from : undefined;
@@ -71,7 +69,8 @@ function commentsOf(sql: SqlStorage, row: IssuesSql.IssueRow): number {
 
 /**
  * What `event` changed of its subject for everyone told; null when it's news by itself. `row` is
- * the item as the event left it.
+ * the item as it is now: as the event left it when the event is recorded, and later than that for a
+ * late page of a team's mention (notify-actor.ts), which counts as news by itself.
  */
 function subjectChange(
   sql: SqlStorage,
@@ -99,8 +98,8 @@ function subjectChange(
       return UNCHANGED;
     case "issues.edited":
     case "pulls.edited": {
-      const title = editedFrom(event, "title");
-      const body = editedFrom(event, "body");
+      const title = titleBefore(event);
+      const body = Words.replacedBody(sql, event);
       return {
         now: {
           ...(title === undefined ? {} : { title: digest(row.title) }),
@@ -135,11 +134,24 @@ function subjectChange(
       if (p.state === "APPROVED") return facet("approved", "", id);
       if (p.state === "CHANGES_REQUESTED") return facet("changes", "", id);
       // A review of only line comments says nothing they don't.
-      return p.excerpt === "" ? UNCHANGED : facet("reviewed", "", id);
+      return Words.written(sql, event)?.excerpt.text === ""
+        ? UNCHANGED
+        : facet("reviewed", "", id);
     }
+    case "merge.auto_merge_disabled":
+      return facet("merge_off:auto_merge", "", stoppedBy(p.stopped));
+    case "merge_queue.removed":
+      return facet("merge_off:queue", "", stoppedBy(p.stopped));
     default:
       return null;
   }
+}
+
+/** Who stopped the agent whose merge this put down (`stopped: {by}`), as the event carries it. */
+function stoppedBy(v: unknown): string {
+  const by: unknown =
+    typeof v === "object" && v !== null ? Reflect.get(v, "by") : undefined;
+  return typeof by === "string" ? by : "";
 }
 
 /** A change as an event's payload carries it. */

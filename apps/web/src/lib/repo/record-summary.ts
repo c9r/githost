@@ -47,25 +47,37 @@ export function recordPeople(s: Record_.Summary): number[] {
     // The deciding commits' pushers (decisionOf names them).
     ...(s.decisions === null
       ? []
-      : [...s.decisions.open, ...s.decisions.forYou, ...s.decisions.decided]
-          .flatMap((d) => {
-            const p = d.decision.decided?.pushedBy ?? null;
-            return p === null ? [] : [{ accountId: p.accountId }];
-          })),
+      : [
+          ...s.decisions.open,
+          ...s.decisions.forYou,
+          ...s.decisions.decided,
+        ].flatMap((d) => {
+          const p = d.decision.decided?.pushedBy ?? null;
+          return p === null ? [] : [{ accountId: p.accountId }];
+        })),
     ...[s.project, ...s.projects].flatMap((p) => (p === null ? [] : p.authors)),
   ];
-  return authors.flatMap((a) => (a.accountId === null ? [] : [a.accountId]));
+  return [
+    ...authors.flatMap((a) => (a.accountId === null ? [] : [a.accountId])),
+    ...s.workers,
+  ];
 }
 
-/** The account ids a list of projects names: each one's last commit's author, its branch's, and its authors. */
-export function projectPeople(ps: readonly Record_.ProjectPage[]): number[] {
-  return ps
+/**
+ * The account ids a list of projects names: each one's last commit's author, its branch's, its
+ * authors, and the agents who have worked in the repository, whose a bare assignee may be.
+ */
+export function projectPeople(
+  l: Pick<Record_.ProjectList, "projects" | "workers">,
+): number[] {
+  const named = l.projects
     .flatMap((p) => [
       ...(p.last === null ? [] : [p.last.author]),
       ...(p.branch === null ? [] : [p.branch.last.author]),
       ...p.authors,
     ])
     .flatMap((a) => (a.accountId === null ? [] : [a.accountId]));
+  return [...named, ...l.workers];
 }
 
 function commitOf(c: Record_.Commit, who: People): Commit {
@@ -99,6 +111,8 @@ export function projectOf(p: Record_.ProjectPage, who: People): RecordProject {
   return {
     path: p.path,
     name: p.name,
+    // A record stored before titles has none: it gets one at the next push.
+    title: p.title ?? null,
     parent: p.parent,
     status_path: p.statusPath,
     status_line: p.statusLine,

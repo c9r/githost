@@ -296,9 +296,16 @@ describe("issues: listing", () => {
         { direction: "asc", cursor: first.next ?? "" },
         2,
       );
+      const numbered = (skip: number) =>
+        IssuesSql.list(sql, 1001, { direction: "asc" }, 2, skip);
+      const third = numbered(4);
       return {
         first: first.items.map((i) => i.number),
         second: second.items.map((i) => i.number),
+        numbered: numbered(2),
+        third: { items: third.items.map((i) => i.number), next: third.next },
+        past: numbered(6),
+        cursor: second.next,
         even: IssuesSql.list(sql, 1001, { labels: ["EVEN"] }, 10).items.map(
           (i) => i.number,
         ),
@@ -311,6 +318,11 @@ describe("issues: listing", () => {
     });
     expect(out.first).toEqual([1, 2]);
     expect(out.second).toEqual([3, 4]);
+    // A page by its number is the same page, with the same cursor after it.
+    expect(out.numbered.items.map((i) => i.number)).toEqual([3, 4]);
+    expect(out.numbered.next).toBe(out.cursor);
+    expect(out.third).toEqual({ items: [5], next: null });
+    expect(out.past).toMatchObject({ items: [], next: null });
     expect(out.even).toEqual([5, 3, 1]);
     expect(out.assigned).toEqual([5]);
     expect(out.unassigned).toBe(4);
@@ -318,6 +330,42 @@ describe("issues: listing", () => {
 });
 
 describe("issues: the repository's comments", () => {
+  it("lets a comment be edited by its author or triage, and by no other reader", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "A" }, mentions: [] },
+        T0,
+      ).number;
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        person,
+        { number: n, body: "mine", mentions: [] },
+        T0 + 1,
+      );
+      const edit = (who: Issues.Acting, body: string, at: number): string =>
+        IssuesOps.editComment(
+          access,
+          who,
+          { commentId, body, mentions: [] },
+          at,
+        ).body;
+      return {
+        stranger: thrown(() => edit(other, "theirs", T0 + 2)).status,
+        kept: IssuesSql.selectCommentRow(access.context.sql, commentId)?.body,
+        author: edit(person, "still mine", T0 + 3),
+        triage: edit(acting(OTHER, "triage"), "tidied", T0 + 4),
+      };
+    });
+    expect(out).toEqual({
+      stranger: 403,
+      kept: "mine",
+      author: "still mine",
+      triage: "tidied",
+    });
+  });
+
   it("pages every issue's live comments by id, oldest first, and leaves a deleted one out", async () => {
     const out = await withCollab((access) => {
       const open = (title: string, at: number): number =>
@@ -560,14 +608,20 @@ describe("actingOf", () => {
         login: null,
         kind: "user" as const,
         chain: [],
+        app: null,
       });
       const answer = (accountId: number, role: "read" | "write") => ({
         role,
         inside: true,
         subject: subject(accountId),
         pushes: true,
+        withheld: [],
         bypass: null,
-        paths: pathGate([], role, () => false, false),
+        skipped: [],
+        act: actOf(accountId, null, { role }),
+        on: () => null,
+        refs: [],
+        paths: pathGate([]),
       });
       return [
         actingOf(access, answer(11, "write")).relation,
@@ -590,10 +644,16 @@ describe("actingOf", () => {
             login: null,
             kind: "user" as const,
             chain: [],
+            app: null,
           },
           pushes: true,
+          withheld: [],
           bypass: null,
-          paths: pathGate([], "write", () => false, false),
+          skipped: [],
+          act: Acts.nobody,
+          on: () => null,
+          refs: [],
+          paths: pathGate([]),
         });
         return "let through";
       } catch (e) {
@@ -1075,7 +1135,8 @@ describe("issues: a comment's reach", () => {
           .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach),
         excerpts: sql
           .exec<{ payload: string }>(
-            "SELECT payload FROM repo_events WHERE type = 'issues.comment_created' ORDER BY seq",
+            "SELECT json_extract(event, '$.payload') AS payload FROM replication_out " +
+              "WHERE json_extract(event, '$.kind') = 'issues.comment_created' ORDER BY seq",
           )
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { excerpt?: unknown }).excerpt),

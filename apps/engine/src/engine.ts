@@ -99,8 +99,8 @@ export interface ReceiveHead extends Granted, Sizing {
   head: { ref: string; oid: string } | null;
   /** The repository's push-hook matchers, when it has a registration; null: none. */
   hooks: HookSpec | null;
-  /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
-  pathGrant: { s: string[][] } | null;
+  /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][], n: paths[]}`), for one only. */
+  pathGrant: { s: string[][]; n?: string[] } | null;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -250,9 +250,12 @@ export interface HookGithost {
 /**
  * One branch's path-grant check. `outside`: the first 5 paths (sorted) outside the writer's
  * scopes, of `count` in all; any makes repo refuse the push, so the rest are only for the message
- * (the whole set is a code read: `compare`). `unknown`: couldn't tell; repo refuses.
+ * (the whole set is a code read: `compare`). `unknown`: couldn't tell; repo refuses. `excused`:
+ * something outside them didn't count because `base`, the merge base with the default branch, has it
+ * too: the first such path. Repo asks whether `base` was ever accepted.
  */
 export interface PathsOutside {
+  excused?: { base: string; path: string } | undefined;
   ref: string;
   outside?: string[] | undefined;
   count?: number | undefined;
@@ -287,8 +290,7 @@ export type UploadPackResult =
 
 /**
  * POST /code/:action: a read the Container answers from the repository's packs. The actions and
- * their parameters are today's (crates/engine/src/code.rs and api.rs, ARCHITECTURE.md "Engine: code
- * reads"), copied as they are; the body is the grant and the action's own JSON object.
+ * their parameters are today's (crates/engine/src/code.rs and api.rs), copied as they are; the body is the grant and the action's own JSON object.
  */
 export type CodeAction =
   | "tree"
@@ -312,6 +314,8 @@ export type CodeAction =
   | "record"
   | "workflows"
   | "merge"
+  | "make"
+  | "reach"
   | "tags"
   | "mergeability"
   | "hunks"
@@ -584,6 +588,8 @@ export interface CodeRecordDoc {
 export interface CodeRecordProject {
   path: string;
   name: string;
+  /** Its status file's first line, when that's a level-one heading. */
+  heading: string | null;
   parent: string | null;
   status_path: string | null;
   status_line: string | null;
@@ -695,6 +701,11 @@ export type CodeRecordIssues = {
   sources: Record<string, string>;
   at: number;
   files: CodeRecordFile[];
+  /** The ask's `seek`, found in all of history: each file's adding commit and its version's, or null. */
+  found?: Record<
+    string,
+    { added_by: CodeRecordCommit | null; changed_by: CodeRecordCommit | null }
+  >;
 } & (
   | {
       mode: "diff";
@@ -768,7 +779,16 @@ export type CodeRecordAnswer =
 export type CodeRecordIssuesAsk =
   | Record<string, never>
   | { cursor: string }
-  | { from: string; sig: string; sources: Record<string, string> };
+  | {
+      from: string;
+      sig: string;
+      sources: Record<string, string>;
+      /**
+       * Files the record has no adding commit for (a rebuild's bounded walk missed them), at most
+       * 50: sought in all of history, with the blob when its version's commit is missing too.
+       */
+      seek?: { path: string; oid?: string }[];
+    };
 
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {
@@ -1158,6 +1178,8 @@ export interface CodeActions {
         additions: number;
         deletions: number;
         partial?: true | undefined;
+        /** The commit both share; absent when they share none. */
+        base?: string | undefined;
       };
     };
   };
@@ -1224,7 +1246,11 @@ export interface CodeActions {
       conflictsTotal: number;
       conflictCommit?: string;
       commits?: number;
-      pack?: { key: string; objects: number; bytes: number };
+      pack?: {
+        key: string;
+        objects: number;
+        bytes: number;
+      };
       /**
        * Rebase: each commit it wrote, as [original, new], in order (a commit dropped as already
        * applied has no pair). Empty otherwise: a merge or squash writes the one commit, `oid`.
@@ -1234,7 +1260,95 @@ export interface CodeActions {
       hooks?: (HookChanges & { error?: string | undefined }) | undefined;
     };
   };
+  /**
+   * One git object made from its parts (make.rs), with the subtrees and inline blobs a tree needs,
+   * stored as one pack under `key` (a push grant's write prefix). What it names must be stored and of
+   * the right kind, and a commit in `strangers` must also be one `tips` reach: else 422 in GitHub's
+   * words.
+   */
+  make: {
+    params: {
+      key: string;
+      /** The API's base for the repository, which a tree's entry URLs start with. */
+      api: string;
+      object: MakeObject;
+      tips: readonly string[];
+      strangers: readonly string[];
+    };
+    answer: {
+      oid: string;
+      kind: MakeObject["kind"];
+      /** Null: every object was stored already, and nothing was written. */
+      pack: {
+        key: string;
+        objects: number;
+        bytes: number;
+      } | null;
+      /** The ids it names directly: holding it holds them. */
+      names: string[];
+      /** The object as its own read answers it (`commit`, `gitTag`, `object`); null for a blob. */
+      value: unknown;
+    };
+  };
+  /**
+   * Whether a ref may be pointed at `oid` (make.rs reach). `kind` null: not stored. `known`: a commit
+   * one of `tips` reaches. `forward`: moving from `old` only adds commits; null when `old` isn't
+   * given or either isn't a commit. 422 past compare's caps.
+   */
+  reach: {
+    params: { oid: string; tips: readonly string[]; old?: string | undefined };
+    answer: {
+      kind: MakeObject["kind"] | null;
+      known: boolean;
+      forward: boolean | null;
+    };
+  };
 }
+
+/** Who made a commit or a tag, and when: seconds since the epoch, the zone's offset in seconds. */
+export interface MakeWho {
+  readonly name: string;
+  readonly email: string;
+  readonly time: number;
+  readonly offset: number;
+}
+
+/** A git object as `make` takes it. */
+export type MakeObject =
+  | {
+      readonly kind: "blob";
+      readonly content: string;
+      readonly encoding: "utf-8" | "base64";
+    }
+  | {
+      readonly kind: "tree";
+      /** A tree, or a commit for its tree, that `entries` are laid over; null: an empty one. */
+      readonly base: string | null;
+      /** An entry with neither `sha` nor `content` takes its path out. */
+      readonly entries: readonly {
+        readonly path: string;
+        readonly mode?: string | undefined;
+        readonly sha?: string | undefined;
+        readonly content?: string | undefined;
+      }[];
+    }
+  | {
+      readonly kind: "commit";
+      readonly tree: string;
+      readonly parents: readonly string[];
+      readonly author: MakeWho;
+      readonly committer: MakeWho;
+      readonly message: string;
+      readonly signature?: string | undefined;
+    }
+  | {
+      readonly kind: "tag";
+      readonly tag: string;
+      readonly object: string;
+      readonly target: "commit" | "tree" | "blob" | "tag";
+      readonly tagger: MakeWho;
+      readonly message: string;
+    };
 
 /** How one merge method would go (api.rs mergeability). */
 export interface CodeMergeMethodState {
@@ -1320,6 +1434,13 @@ export type Job =
    * administrator's, to say of a repository that lost objects which ids to push back.
    */
   | { kind: "check"; rootsKey: string }
+  /**
+   * What still holds `commit`, of the roots stored at `rootsKey` (reaches.rs): read-only, for
+   * removing a commit for good. With `files`, also exact copies of the files it brought in, held by
+   * roots that don't reach it: that costs a scan's walk, and without it the answer is one walk over
+   * the commits (git/git: 1.4 s, against 27 s).
+   */
+  | { kind: "reaches"; rootsKey: string; commit: string; files: boolean }
   /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`
    * when given, adding what changed since, else whole. New segments go to R2 under `prefix`
@@ -1408,6 +1529,56 @@ export interface CheckResult {
   /** The first missing objects, each with the root it hangs from (`is_root`: the root itself). */
   missing: { id: string; root: string; is_root: boolean }[];
 }
+/** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
+export type ReachesResult = HoldsResult | NotCommitResult;
+
+/** A mirror's push (push.rs): each ref's outcome, and what it cost. */
+export interface MirrorResult {
+  refs: {
+    ref: string;
+    old: string;
+    new: string;
+    ok: boolean;
+    message: string;
+  }[];
+  unpack?: string;
+  upToDate?: boolean;
+  bytes: number;
+  ms: number;
+}
+/** The id asked about is a tag's, a tree's or a file's: nothing here says what holds it. */
+export interface NotCommitResult {
+  commit: string;
+  kind: "tag" | "tree" | "blob";
+  stored: boolean;
+  /** The commit a tag names. */
+  names: string | null;
+}
+/** The lists are cut to fit a queue message; the totals aren't. */
+export interface HoldsResult {
+  commit: string;
+  /** Null when the engine has no such object: a commit gone for good, or one that never was. */
+  kind: "commit" | null;
+  /** Whether a listed pack has it: false once it's gone from storage, not only unreachable. */
+  stored: boolean;
+  roots: number;
+  /** The roots that reach it. */
+  holding: string[];
+  holding_total: number;
+  /** Roots whose history isn't all stored: whether they reach it can't be known. */
+  broken: string[];
+  broken_total: number;
+  /** Files it brought in, and how many of them were looked for elsewhere (0 unless `files`). */
+  files_total: number;
+  files_checked: number;
+  /** Its own trees that aren't stored: above 0, it brought in files nobody could look for. */
+  files_unread: number;
+  copies_total: number;
+  /** Trees and commits of the other roots that aren't stored: above 0, there may be copies nobody could see. */
+  copies_unread: number;
+  /** Each copy's blob id, its path, and one root that holds it there without reaching the commit. */
+  copies: { id: string; path: string; root: string }[];
+}
 export interface RepackResult {
   key: string;
   objects: number;
@@ -1439,7 +1610,8 @@ export interface RewriteResult extends RepackResult {
 /**
  * POST /adopt: bring objects from another repository of the network into this one (a fork's pull
  * request head into its base; a parent's branch into a fork). A `push` grant whose `read` holds the
- * source's prefix. Synchronous: the caller waits on it (forks.rs adopt).
+ * source's prefix, and whose keys are the source's packs and this repository's own: only what those
+ * hold of `have` is left out. Synchronous: the caller waits on it (forks.rs adopt).
  */
 export interface AdoptRequest extends Granted, Sizing {
   /** The repository the head lives in, and its live packs. */
@@ -1452,8 +1624,13 @@ export interface AdoptRequest extends Granted, Sizing {
   ancestor: string | null;
   /** Key for the new pack, under the grant's write prefix. */
   key: string;
+  /** Most bytes the new pack may have; a larger one isn't stored (`tooLarge`). Absent: no limit. */
+  maxBytes?: number | undefined;
 }
-/** `objects: 0`: nothing new, nothing stored. */
+/**
+ * `objects: 0`: nothing stored: nothing new; with `tooLarge`, more than `maxBytes`; with
+ * `headMissing`, a head that none of the listed packs hold, which the same packs answer again.
+ */
 export interface AdoptResult extends Forgotten {
   key: string;
   objects: number;
@@ -1461,6 +1638,8 @@ export interface AdoptResult extends Forgotten {
   duplicates: number;
   commits: string[];
   fastForward: boolean;
+  tooLarge: boolean;
+  headMissing: boolean;
 }
 
 /**
@@ -1529,7 +1708,7 @@ export interface ImportRequest extends Granted, Sizing {
   /** The default branch and its tip: what new branches compare against; null: unborn. */
   head: { ref: string; oid: string } | null;
   /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
-  pathGrant: { s: string[][] } | null;
+  pathGrant: { s: string[][]; n?: string[] } | null;
 }
 /** A bundle's own refs, which are the updates when none are asked. */
 export interface ImportedRef {
@@ -1685,6 +1864,7 @@ export interface PackJobReport {
     | { ok: true; kind: "rewrite"; value: RewriteResult }
     | { ok: true; kind: "index"; value: IndexResult }
     | { ok: true; kind: "check"; value: CheckResult }
+    | { ok: true; kind: "reaches"; value: ReachesResult }
     | { ok: false; error: string };
 }
 

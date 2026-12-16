@@ -5,16 +5,18 @@
 // claims. config's `limits.subrequests` for api is the most of these (resources.ts).
 import {
   anonymous,
-  dispatch,
+  report,
   maxSubrequests,
   raw,
+  service,
   type Route,
 } from "@githost/lib/route-table";
 
 /**
  * An authenticated caller's fixed calls before its route's own: the limiter (two when a cached seal
  * no longer opens: its credential's bucket, then its address's), then auth's verify on a cache miss,
- * which charges the account's rate, or auth's POST /rate/charge on a hit (never both). A conditional
+ * which charges the account's rate, or auth's POST /rate/charge on a hit; and both, with the one
+ * limiter, when an agent's grant changed since its seal was cached. A conditional
  * read (If-None-Match, If-Modified-Since) that doesn't answer 304 makes one more, past its route's
  * number: its late charge, auth's POST /rate/late (rate-http.ts settleRate).
  */
@@ -25,6 +27,9 @@ const CALLER_CALLS = 2 + 1;
  * past it before any call), the caller's three and opening its repositories included.
  */
 const GRAPHQL_SUBREQUESTS = 10;
+
+/** GET /api/runner/keys with no repository: the keys objects of this many repositories, at most. */
+const SESSION_REPOS = 8;
 
 const GRAPHQL_ROUTES: readonly Route[] = [
   {
@@ -72,6 +77,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/events",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?repo=owner/name&actor=login&after=cursor&wait=s&before=older&limit=: what happened in the repositories the caller reads, oldest first, {events, cursor, older, omitted?, joined?}: the names asked for (1), Repo's GET / with repo= (1), repo's merged reads, which wait (1), and the page's names, or the head for a 410 (1) (rest feed). 410 {cursor} past the feed's window; 401 for anonymous without repo=; 503 when an owner's feed doesn't answer a first page.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/user/decisions",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -86,6 +100,15 @@ const ADMIN_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "?limit (≤500)&after (an id): every ready repository on the instance, by id, from the directory's primary (1), after the caller and auth's GET /service/site-admin (1). 200 [{name, full_name, id, createdAt}], a full page linking the next.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{owner, name}: an empty private repository made under any person or organization, for a backup to be restored into; the administrator gets no role on it. After the caller and auth's site-admin (1): the owner from the directory's primary (1), RepoService's create on S(api, admin) (1). 201 {name, full_name, id}; 400 a malformed body; 403 over the owner's limit; 404 no such owner; 409 a deleted repository holds the name; 422 a name taken or invalid.",
   },
   {
     aspect: "admin",
@@ -157,7 +180,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{role, refs?, paths?}: a direct grant restored from a backup, with no invitation (the repository as `owner%2Fname`, an agent as `owner/name`). After the caller and auth's site-admin (1): the repository and grantee from the directory's primary (1), its Tenant (1), the Tenant's PUT /reach/restore (1). 200 {name, role, permission, refs, paths, restore: true}; 400 for a malformed grant; 404 for no such repository, user or agent.",
+      "{role, refs?, paths?}: a direct grant restored from a backup, with no invitation (the repository as `owner%2Fname`, an agent as `owner/name`). After the caller and auth's site-admin (1): the repository and grantee from the directory's primary (1), its Tenant (1), the Tenant's PUT /reach/restore (1). 200 {name, role, permission, refs, paths, restore: true}. `{role: null}` shuts an agent out again as the backup had it: 200 {name, role: null, restore: true}. 400 for a malformed grant, or a person shut out; 404 for no such repository, user or agent.",
   },
   {
     aspect: "admin",
@@ -288,11 +311,29 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "GET",
+    path: "/api/v3/admin/accounts/:login/caps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The caps on what the account makes, whatever its plan (docs/using/limits.md): each one's limit, default and the change that set it, and the latest changes. The caller, auth's site-admin check (1), the directory (1), the Account's GET /caps on the caller's seal (1). 404 for anyone not a site administrator.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/v3/admin/accounts/:login/caps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{organizations?, agents?, tokens?, runners?, repositories?, reason?}, each a whole number up to its ceiling or null for the default: the caller, the site-admin check (1), the directory (1), the Account's PUT /caps on the caller's seal (1), which takes only a session the administrator signed in to (403 sign-in-required for a token) and keeps each change with who made it. Answers as GET. 404 for anyone not a site administrator; 422 a cap unknown or out of range, or an agent's.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
     path: "/api/v3/admin/accounts/:login/plan",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{account, plan, assignment}: the caller, auth's site-admin check (1), the directory (1), the Account's GET /plan/usage (1). 404 for anyone not a site administrator, or with plans off.",
+      "The account's plan and usage as it sees them, and `assignment`, the plan set for it: the caller, auth's site-admin check (1), the directory (1), the Account's GET /plan/usage (1). 404 for anyone not a site administrator, or with plans off.",
   },
   {
     aspect: "admin",
@@ -302,6 +343,24 @@ const ADMIN_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{plan, reason?, changed_at?}: an administrator's assignment (a restored one keeps its reason and time): the caller, the site-admin check (1), the directory (1), the Account's PUT /plan (1). 404 for anyone not a site administrator; 422 an unknown plan.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/v3/admin/accounts/:login/places",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{account, jobs, sessions}, each {places, taken, waiting}: what runs at once for a paying account. The caller, auth's site-admin check (1), the directory (1), the Tenant's GET /places with S(api, places) (1). 404 for anyone not a site administrator; 422 for an agent, whose work counts against its owner.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/v3/admin/accounts/:login/places",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{jobs?, sessions?}, each 0 to 10,000 or null for the default: the caller, the site-admin check (1), the directory (1), the Tenant's PUT /places with S(api, places), once for each number given (≤2). Answers as GET. 404 for anyone not a site administrator; 422 a bad number, or neither.",
   },
   {
     aspect: "admin",
@@ -630,7 +689,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{role: member|admin} (owners): the membership, `pending` while it's an invitation to accept, `active` for a role changed: org-v3 putMembership (≤2: the org and the user or agent in one directory batch, the Tenant's PUT /reach/members/:id).",
+      "{role: member|admin} (owners): the membership, `pending` while it's an invitation to accept, `active` for a role changed or an agent of the org's or the caller's, which joins at once as a member: org-v3 putMembership (≤2: the org and the user or agent in one directory batch, the Tenant's PUT /reach/members/:id).",
   },
   {
     aspect: "rest",
@@ -658,6 +717,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{name} (owners): 201 the team, its slug from the name; a taken name 422 already_exists: org-v3 postTeam (≤2: the org from the directory, the Tenant's POST /reach/teams).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/teams/:team_slug",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "204 (owners), its members' roles through it and its grants gone with it: org-v3 deleteTeam (≤3: the org from the directory, the Tenant's teamsWhich, its DELETE /reach/teams/:id).",
   },
   {
     aspect: "rest",
@@ -800,7 +868,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "The repository with the caller's permissions, ETag from its version (304 for If-None-Match); 301 to /repositories/:id for an old name: rest getRepo (≤2).",
+      "The repository with the caller's permissions, 301 to /repositories/:id for an old name: rest getRepo (≤2).",
   },
   {
     aspect: "rest",
@@ -827,7 +895,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "The repository by id (where a moved repository's 301 points), ETag as by name: rest getRepoById (≤2).",
+      "The repository by id (where a moved repository's 301 points), rest getRepoById (≤2).",
   },
   {
     aspect: "rest",
@@ -845,12 +913,30 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next.",
+      "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next. Who can write there only (the Repo decides).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/removed",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Who removed kept tips before they expired, newest first: the ref, when, how many and by whom, never a SHA: rest archivedRemovals (≤3). Link rel=next. Who can write there only (the Repo decides).",
   },
   {
     aspect: "rest",
     method: "DELETE",
-    path: "/api/v3/repos/:owner/:repo/git/refs/:ref",
+    path: "/api/v3/repos/:owner/:repo/archived-refs",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?archive= (one kept tip) or ?all=1 (every one), removed for good by the repository's administrator: rest removeArchived (≤2). 202 {removed}; 404 for a name that isn't kept, 422 for neither or both.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/git/refs/*ref",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
@@ -971,6 +1057,42 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 1,
     summary:
       "Mark the caller's notifications read up to {last_read_at} (now when absent): rest markAllRead (Inbox read: 1). 202.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/deleted-repos",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "githost's own: the caller's deleted repositories still restorable, newest deletion first, ?per_page=&cursor=: rest viewerDeletedRepos (the caller's login 1, the directory's list 1). 403 for a fine-grained token, 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/deleted-repos",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "An organization's, for its owners; 404 for anyone else: rest listDeletedRepos (the org 1, the Tenant's membersWhich 1, the directory's list 1). 403 for a fine-grained token, 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/deleted-repos/:id/restore",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{id, name, full_name}: a deleted repository live again, by its admin, by id (its name is hidden): rest restoreDeletedRepo (the Repo's POST /restore 1, its owner's login 1). 409 while the delete is still settling, 404 once it's gone for good, 403 when the payer has no room.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/deleted-repos/:id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "202: a deleted repository gone for good now, its storage and name freed soon after, by its owner or an owner of its organization, signed in (403 for an agent or any token): rest purgeDeletedRepo (the Repo's POST /purge 1). 409 for one that isn't deleted, 404 for someone with no reach.",
   },
   {
     aspect: "rest",
@@ -1148,7 +1270,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/collaborators/:username",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
       "204 when the login holds a role on the repository by a grant, a membership or a team (an agent's the lowest over its chain), else 404; another's needs the caller's push access (403): the directory (1), an agent's chain from its Account (1), the owner's Tenant's roles on S(repo, reach) (1).",
   },
@@ -1193,9 +1315,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/collaborators/:username/permission",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "GitHub's {permission, role_name, user} for the login, as the collaborator read judges it (none when they hold no role): ≤3 past the caller.",
+      "GitHub's {permission, role_name, user} for the login, as the collaborator read judges it (none when they hold no role), with the branches and paths their writes are kept to (`limits`) and whose role caps an agent (`limited_by`): ≤3 past the caller, and the names of its chain's when they limit it (1).",
   },
   {
     aspect: "rest",
@@ -1231,7 +1353,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward, base_branch: parent-owner:branch}. rest mergeUpstream (≤3). 409 diverged, 422 not a fork or no such branch upstream, 404 no such branch here.",
+      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward|merge, base_branch: parent-owner:branch}; a branch the fork lacks is created. rest mergeUpstream (≤3). 409 on conflicts, 422 not a fork or no such branch upstream.",
   },
   {
     aspect: "rest",
@@ -1247,9 +1369,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "Releases newest first, drafts only to writers, Link's next on the id: the repository (1), the Repo's GET /releases (1), the people (1) (rest listReleases).",
+      "Releases newest first, drafts only to writers, Link's next on the id: the repository (1), the Repo's GET /releases (1), the people (1), and with Accept: …html+json their notes as body_html (≤3) (rest listReleases).",
   },
   {
     aspect: "rest",
@@ -1265,7 +1387,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/latest",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
       "The newest published release that's neither a draft nor a prerelease: 3 calls, as a release's read (rest getRelease).",
   },
@@ -1274,7 +1396,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/tags/:tag",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
       "The release of a tag (slashes as %2F or as segments): 3 calls (rest getRelease).",
   },
@@ -1283,7 +1405,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/:release_id",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
       "A release; a draft is 404 to readers: the repository (1), the Repo (1), the people (1) (rest getRelease).",
   },
@@ -1585,6 +1707,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/rerun",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Re-run one job of a run's latest attempt, and the jobs that need it, as a new attempt (actions:write): the repository (1), the Repo's job rerun, which dispatches it (1) (rest rerunJob). 201 {}.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/summary",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Ours: what a job wrote to GITHUB_STEP_SUMMARY, text/markdown of at most 1 MiB, with its Content-Length: the repository (1), RepoService's GET /ci/:repoId/jobs/:id/summary (1), which checks actions:read at the Repo and gets it from R2 in one call (its own 2). 404 for no such job, or one that wrote none.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/logs",
     accepts: [raw, anonymous],
@@ -1704,10 +1844,10 @@ const REST_ROUTES: readonly Route[] = [
     aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/variables",
-    accepts: [raw, anonymous],
+    accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "GitHub's {total_count, variables} with their values, a page by page/per_page with Link (actions:read): directory repoByName (1), the Repo's GET /ci/variables (1).",
+      "GitHub's {total_count, variables} with their values, a page by page/per_page with Link (variables:read, and a role here): directory repoByName (1), the Repo's GET /ci/variables (1).",
   },
   {
     aspect: "rest",
@@ -1716,16 +1856,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{name, value}: create a variable (actions:write). 201; 409 when it exists; 422 for GitHub's name rules, past 48 KB, 500 variables or 256 KB in all: directory repoByName (1), the Repo (1).",
+      "{name, value}: create a variable (variables:write). 201; 409 when it exists; 422 for GitHub's name rules, past 48 KB, 500 variables or 256 KB in all: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/variables/:name",
-    accepts: [raw, anonymous],
+    accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "One variable {name, value, created_at, updated_at} (actions:read): directory repoByName (1), the Repo (1).",
+      "One variable {name, value, created_at, updated_at} (variables:read, and a role here): directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -1734,7 +1874,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{name?, value?}: update or rename a variable (actions:write). 204; 404, 409 onto another, 422 as a create's: directory repoByName (1), the Repo (1).",
+      "{name?, value?}: update or rename a variable (variables:write). 204; 404, 409 onto another, 422 as a create's: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -1743,7 +1883,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Delete a variable (actions:write). 204; 404 when there's none: directory repoByName (1), the Repo (1).",
+      "Delete a variable (variables:write). 204; 404 when there's none: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -1762,6 +1902,24 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{ref, inputs?}: run a workflow by its workflow_dispatch trigger (actions:write). The workflow is its id, file name or path; the ref a branch or tag, never a sha; at most 25 inputs, 65,535 bytes (422). 204: directory repoByName (1), the Repo's POST /ci/workflows/dispatches (1); the runner reads the workflow when the dispatch is sent.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/enable",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Turn a workflow back on, by id or file name, whatever turned it off; its schedules start again. 204: directory repoByName (1), the Repo's PUT /ci/workflows/enabled (actions:write) (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/disable",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Turn a workflow off, by id or file name: nothing starts it, and its runs can't be re-run. 204: directory repoByName (1), the Repo's PUT /ci/workflows/enabled (actions:write) (1).",
   },
   {
     aspect: "rest",
@@ -1923,7 +2081,34 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "One ruleset whole; bypass_actors only for a caller who may change it (settings:write): directory repoByName (1), the Repo's GET /rules?actors=1 (contents:read) (1) (rest getRuleset). 404 for an id no pattern has.",
+      "One ruleset whole; bypass_actors only for a caller who may change it (rules:admin): directory repoByName (1), the Repo's GET /rules?actors=1 (contents:read) (1) (rest getRuleset). 404 for an id no pattern has.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/rulesets",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "GitHub's repository ruleset, written as its one pattern's rule (the rule page's and classic protection's): directory repoByName (1), the Repo's GET /rules (1), the repository for ~DEFAULT_BRANCH (≤1), PUT /protection/:pattern (rules:admin, audit-logged) (1) (rest createRuleset). A pattern protected already gains the ruleset's rules. 201 with the ruleset whole; 422 for more than one pattern, exclusions, enforcement other than active, or a rule type not kept here.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/rulesets/:ruleset_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "A ruleset updated: what's given replaces that part, `rules` all of them, new conditions moving it to their pattern: directory repoByName (1), the Repo's GET /rules (1), the repository for ~DEFAULT_BRANCH (≤1), DELETE the old pattern when it moves (≤1), PUT /protection/:pattern (1) (rest updateRuleset). 404 for an id no pattern has.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/rulesets/:ruleset_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A ruleset's pattern unprotected: directory repoByName (1), the Repo's GET /rules (1), DELETE /protection/:pattern (rules:admin, audit-logged) (1) (rest deleteRuleset). 204; 404 for an id no pattern has.",
   },
   {
     aspect: "rest",
@@ -2185,6 +2370,148 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id/events",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "{event, body?, reach?}: the caller's pending review sent with its verdict; 200 with the review. 422 for one already submitted: rest submitReview (≤5).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary: "{body}: a review's summary, by its author: rest editReview (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The caller's pending review discarded; 200 with it as it was, 422 for a submitted one: rest discardReview (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id/dismissals",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{message, event?}: a submitted review dismissed: rest dismissReview (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id/comments",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Ours: a line comment or reply added to the caller's pending review: rest addReviewComment (≤5). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body}: a line comment, or the caller's own draft, edited: rest editReviewComment (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A line comment, or the caller's own draft, deleted; 204: rest deleteReviewComment (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id/reactions",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A line comment's reactions (?content), a page, oldest first: rest listCommentReactions (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id/reactions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{content}: the caller's reaction to a line comment; 201: rest createCommentReaction (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id/reactions/:reaction_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's reaction taken back; 204: rest deleteCommentReaction (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/threads",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Ours: a page of review threads with their comments, oldest first: rest listThreads (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/threads/:thread_id/resolution",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Ours: a review thread resolved; 200 with it: rest setResolution (≤5).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/threads/:thread_id/resolution",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Ours: a review thread unresolved; 200 with it: rest setResolution (≤5).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/suggestions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Ours: {comments, commit_message?}: those comments' suggestions as one commit on the head; 201 {sha, applied, revision}: rest applySuggestions (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/auto-merge",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 7,
+    summary:
+      "Ours: {merge_method?, commit_title?, commit_message?}: merged when nothing blocks it; 200 with the pull request: rest setAutoMerge (≤7).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/auto-merge",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "Ours: auto-merge off; 204: rest clearAutoMerge (≤2).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/merge",
     accepts: [raw],
@@ -2197,9 +2524,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "A page of submitted reviews, oldest first: rest listReviews (≤3). Link rel=next.",
+      "A page of submitted reviews, oldest first, the caller's own pending one last: rest listReviews (≤5). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -2244,7 +2571,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{expected_head_oid?, jump?}: the pull into its base's merge queue (ours; GitHub's is GraphQL's): rest enqueuePull (≤3). 201 with the entry.",
+      "{expected_head_sha?, jump?}: the pull into its base's merge queue (ours; GitHub's is GraphQL's): rest enqueuePull (≤3). 201 with the entry.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/queue",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The pull out of its base's merge queue, by its enqueuer, its author or someone who could merge it: rest dequeuePull (≤2). 204, in the queue or not.",
   },
   {
     aspect: "rest",
@@ -2296,9 +2632,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/commits/:ref",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "?page=&per_page=: the commit at a branch, tag or sha as GitHub's, with its stats and files (the engine's first 300; total_files and files_truncated say when there are more, patch_too_large where a text file has no patch) and ours: pushed_by and provenance, its chain named: the Repo's code read on the caller's code claim, which decides who may read (1), the authors' accounts (2), the chain's names (1) (rest getCommit). 422 for an unknown ref.",
+      "?page=&per_page=: the commit at a branch, tag or sha as GitHub's, with its stats and files (the first 300, or pages of at most 100 up to 3,000, with Link; total_files and files_truncated say when there are more, patch_too_large where a text file has no patch) and ours: pushed_by and provenance, its chain named: the Repo's code read on the caller's code claim, which decides who may read (1), the authors' accounts (2), the chain's names (1), a large commit's page or sums (1) (rest getCommit). 422 for an unknown ref.",
   },
   {
     aspect: "rest",
@@ -2384,47 +2720,101 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
-    path: "/api/v3/repos/:owner/:repo/git/refs/tags",
+    path: "/api/v3/repos/:owner/:repo/git/refs",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "The git refs under refs/tags/, paged by cursor (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
+      "Every ref, paged by cursor (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
   },
   {
     aspect: "rest",
     method: "GET",
-    path: "/api/v3/repos/:owner/:repo/git/refs/tags/*rest",
+    path: "/api/v3/repos/:owner/:repo/git/refs/*ref",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "One tag ref by its name, else the tag refs starting with it, 404 for none (rest getGitRefs: the directory 1, the exact name 1, the page 1).",
+      "One ref by its name without refs/ (heads/main, tags/v1), else the refs starting with it, 404 for none (rest getGitRefs: the directory 1, the exact name 1, the page 1).",
   },
   {
     aspect: "rest",
     method: "GET",
-    path: "/api/v3/repos/:owner/:repo/git/matching-refs/tags",
+    path: "/api/v3/repos/:owner/:repo/git/matching-refs/*ref",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "The tag refs, maybe none (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
+      "The refs starting with the name, maybe none (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
   },
   {
     aspect: "rest",
     method: "GET",
-    path: "/api/v3/repos/:owner/:repo/git/matching-refs/tags/*rest",
+    path: "/api/v3/repos/:owner/:repo/git/ref/*ref",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "The tag refs starting with the name, maybe none (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
+      "One ref by its name, 404 for none (rest getGitRefs: the directory 1, the exact name 1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/git/refs",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      '{ref: "refs/heads/…", sha}: a new ref at an object of this repository, judged and recorded as a push of it (rest postRef: the directory 1, the Repo\'s POST /objects/ref 1). 201 with Location; 422 "Reference already exists", "Object does not exist", or why the push would be refused; 403 without contents:write there.',
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/git/refs/*ref",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      '{sha, force?}: a ref moved, as a push (rest patchRef: the directory 1, the Repo\'s POST /objects/ref 1). 200; 422 "Reference does not exist", "Update is not a fast forward" without force, or why the push would be refused.',
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/git/blobs",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{content, encoding?: utf-8|base64}: a blob, of about 4 MiB at most (OBJECT_BODY_BYTES; 413 past it) (rest postBlob: the directory 1, the Repo's POST /objects 1). 201 {sha, url}. Kept 7 days unless something comes to point at it.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/git/trees",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{tree: [{path, mode, type?, sha | content}], base_tree?}: a tree, over base_tree's when it's given, sha: null taking a path out (rest postTree: the directory 1, the Repo's POST /objects 1). 201, as GET git/trees/:sha lists it; 422 for an object that isn't here.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/git/commits",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{message, tree, parents?, author?, committer?, signature?}: a commit no ref is at yet, the caller's unless it names an author (rest postCommit: the directory 1, the Repo's POST /objects 1). 201; 422 for a tree or parent that isn't here.",
   },
   {
     aspect: "rest",
     method: "GET",
-    path: "/api/v3/repos/:owner/:repo/git/ref/tags/*rest",
+    path: "/api/v3/repos/:owner/:repo/git/commits/:sha",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 1,
     summary:
-      "One tag ref by its name, 404 for none (rest getGitRefs: the directory 1, the exact name 1).",
+      "A commit by its 40-hex id as a git object: no files, no accounts; 404 for anything else (rest getGitCommit: the code read 1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/git/tags",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{tag, message, object, type, tagger?}: an annotated tag's object; its ref is a POST git/refs of its own (rest postTag: the directory 1, the Repo's POST /objects 1). 201.",
   },
   {
     aspect: "rest",
@@ -2478,7 +2868,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "?per_page=&before=: githost's push hooks (docs/using/hooks.md): the registration, the day's registrations, and the newest runs (per_page 1..100, default 30; before a run id, else 422), Link's next on the last run: the repository (1), the Repo's GET /push-hooks, which checks contents:read (1) (rest listPushHooks).",
+      "?per_page=&before=: githost's push hooks (docs/using/mods.md): the registration, the day's registrations, and the newest runs (per_page 1..100, default 30; before a run id, else 422), Link's next on the last run: the repository (1), the Repo's GET /push-hooks, which checks contents:read (1) (rest listPushHooks).",
   },
   {
     aspect: "rest",
@@ -2503,9 +2893,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/search/issues",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 7,
     summary:
-      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, label:, dates and more), newest update first or by created, updated or comments; at most one repo:, GitHub's 422 (404 to a stranger) for one the caller can't read. Pages past the first 100 results are refused. The names (1), the repository (1), the reviews (1), their authors and repositories (2) (rest searchIssues).",
+      "GitHub's issue search over what the caller reads, as web's search reads it (repo's merged reviews, narrowed by GitHub's qualifiers: is:, author:, assignee:, label:, dates and more), newest update first or by created, updated or comments; at most two repositories (five repo: names), GitHub's 422 (404 to a stranger) for one the caller can't read, and 422 naming any qualifier it can't apply. Pages past the first 100 results are refused. The names (1), each named repository's access (1) and reviews (1), their authors and repositories (2) (rest searchIssues).",
   },
   {
     aspect: "rest",
@@ -2514,7 +2904,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "GitHub's repository search: every public repository and the caller's own, by BM25 with the exact name first, or sort=updated by the latest push; in:, user:, org: and pushed:. Pages past the first 100 results are refused. The search (1) and its owners (1) (rest searchRepositories).",
+      "GitHub's repository search: every public repository and the caller's own, by BM25 with the exact name first, or sort=updated by the latest push; in:, user:, org: and pushed:, and 422 naming any other qualifier. Pages past the first 100 results are refused. The search (1) and its owners (1) (rest searchRepositories).",
   },
   {
     aspect: "rest",
@@ -2532,7 +2922,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write.",
+      "{size}: an import of that many bytes started, reserved against the owner's storage from now until it goes: RepoService /imports on S(api, imports) (1). 201 {id, size, partSize, parts, direct}; 401 anonymous; 403 no write or past the storage limit; 422 no size.",
   },
   {
     aspect: "rest",
@@ -2541,7 +2931,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them.",
+      "A part's presigned PUT straight to R2, its exact length signed, when the host has R2's S3 credentials: RepoService (1). {partNumber, method, bytes, url, expires}; 404 without them; 400 past the import's parts.",
   },
   {
     aspect: "rest",
@@ -2550,7 +2940,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length.",
+      "A part, its Content-Length exactly what the import's size makes it (partSize, the last what's left), streamed to RepoService and on to R2 (1). 411 without a length; 400 another length.",
   },
   {
     aspect: "rest",
@@ -2568,7 +2958,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write. (an acceptance repository's flat name)",
+      "{size}: an import of that many bytes started, reserved against the owner's storage from now until it goes: RepoService /imports on S(api, imports) (1). 201 {id, size, partSize, parts, direct}; 401 anonymous; 403 no write or past the storage limit; 422 no size. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -2577,7 +2967,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them. (an acceptance repository's flat name)",
+      "A part's presigned PUT straight to R2, its exact length signed, when the host has R2's S3 credentials: RepoService (1). {partNumber, method, bytes, url, expires}; 404 without them; 400 past the import's parts. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -2586,7 +2976,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,
     summary:
-      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length. (an acceptance repository's flat name)",
+      "A part, its Content-Length exactly what the import's size makes it (partSize, the last what's left), streamed to RepoService and on to R2 (1). 411 without a length; 400 another length. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",
@@ -2632,6 +3022,33 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A page of a table at the moment, after ?after= (a row number): RepoService (1), and for `people` one directory read there. 400 a bad after; 404 a table not in the export; 409 githost upgraded meanwhile.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/collaborators",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the repository's direct grants as they stand, after ?after= (the last page's next): {collaborators: [{login, role, refs, paths}], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/teams",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository maintainer's). A page of the repository's team grants as they stand, after ?after=: {teams: [{slug, role}], next}. The repository (1), its owner's Tenant (1). 400 a bad after.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/shut-out",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the agents shut out of the repository as they stand, after ?after=: {agents: [login], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after.",
   },
   {
     aspect: "rest",
@@ -2686,6 +3103,33 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "A site administrator (auth, 1) on S(api, admin), else the caller's seal. A page of a table at the moment, after ?after= (a row number): RepoService (1), and for `people` one directory read there. 400 a bad after; 404 a table not in the export; 409 githost upgraded meanwhile. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/collaborators",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the repository's direct grants as they stand, after ?after= (the last page's next): {collaborators: [{login, role, refs, paths}], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/teams",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository maintainer's). A page of the repository's team grants as they stand, after ?after=: {teams: [{slug, role}], next}. The repository (1), its owner's Tenant (1). 400 a bad after. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/shut-out",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A site administrator (auth, 1) on S(api, admin), else the caller's seal (a repository admin's). A page of the agents shut out of the repository as they stand, after ?after=: {agents: [login], unnamed: [id], next}. The repository (1), its owner's Tenant (1), the names (1). 400 a bad after. (the repository as owner%2Fname, as backup.ts names it)",
   },
   {
     aspect: "rest",
@@ -2967,7 +3411,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "?project=<path>: the schema a project's issues follow (its issue folder's schema file, the nearest above, or githost's default), its text, and writeTo, where the project's own file goes; contents:read in the Repo object: rest getIssueSchema (≤2). 404 for an unknown project.",
+      "?project=<path>: the schema a project's issues follow (its issue folder's schema file, the nearest above, or githost's default), its text, and write_to, where the project's own file goes; contents:read in the Repo object: rest getIssueSchema (≤2). 404 for an unknown project.",
   },
   {
     aspect: "rest",
@@ -2977,6 +3421,114 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "?project=<path>: what a project's issues' front matter holds, counted (keys by use, their types, their most used values; main's readValueCounts); contents:read in the Repo object: rest getValueCounts (≤2). 404 for an unknown project, or issues turned off.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/keys/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One key by its name (secrets:write): Repo's Keys.View, never its value: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Save a key, or change the one of that name: {value, or encrypted_value and key_id sealed to actions/secrets/public-key as gh seals one; where: {hosts, headers, calls (null for any)} (a new key's, or another); about?}. Secrets:write, from a person signed in or on a token they made signed in, never an agent's. 201 Keys.View when new, else 200; 422 for a value that doesn't open, and a new host or header takes the value again: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Remove a key, and every agent's use of it (secrets:write). 204: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/keys/asks",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "An agent with a role in the repository asks for a key it lacks: {name, where: {hosts, headers, calls?}, why}. 201 Keys.Ask; asked again, it replaces its last for that name. 409 has-it, 422 asks-full (20 waiting): directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/keys/asks",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "What agents have asked for (secrets:write): {asks: [{id, agentId, ownerId, name, place, why, askedAt}]}: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/asks/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Give an agent the key it asked for (secrets:write, a person who chose to): {value (or encrypted_value and key_id), where, until?} saves it at the where you send (never the ask's alone) and gives it in one write; with none, the key of that name saved already is given. Keys.View: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/asks/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Decline an ask (secrets:write). 204: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/keys/:name/uses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Who used a key and when (secrets:write): {uses: [{by: {kind: agent|job, id}, hour, host, call, sent, refused, lastAt, lastSentAt, why}], after}, an hour a row (call: the place's name, or the method; never the path), latest first, 100 a page (?after= from the last); kept 90 days: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/:name/workflows",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Let the repository's workflows use a key: {until?} (ms; null until it's taken away). A trusted run's CI job (any branch pushed here, never a fork's pull request) gets its stand-in from its next start. Secrets:write, from a person as for a save. Keys.View: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/:name/workflows",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Take a key away from the repository's workflows (secrets:write): a running job's next request with it is refused. 204: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/keys/:name/agents/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Let the agent :login use a key: {until?} (ms; null until it's taken away). Secrets:write, from a person as for a save. Keys.View; 422 no-agent: directory repoByName (1) and the agent (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/keys/:name/agents/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Take the agent :login's use of a key away (secrets:write); its next request with it is refused. 204: directory repoByName (1) and the agent (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -2993,8 +3545,7 @@ const REST_ROUTES: readonly Route[] = [
     path: "/api/v3/repos/:owner/:repo/issues/:number",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
-    summary:
-      "An issue as the caller sees it: rest getIssue (≤3). ETag and 304.",
+    summary: "An issue as the caller sees it: rest getIssue (≤3).",
   },
   {
     aspect: "rest",
@@ -3101,7 +3652,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?content: a comment's reactions, the first per_page: rest listReactions (≤3).",
+      "?content: a page of a comment's reactions: rest listReactions (≤3).",
   },
   {
     aspect: "rest",
@@ -3119,7 +3670,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?content: an issue's reactions, the first per_page: rest listReactions (≤3).",
+      "?content: a page of an issue's reactions: rest listReactions (≤3).",
   },
   {
     aspect: "rest",
@@ -3375,6 +3926,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/runners/:runner_id/allowed",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Who may start agents on a computer: auth's list (1), the names (1).",
+  },
+  ...(["PUT", "DELETE"] as const).map((method) => ({
+    aspect: "principals",
+    method,
+    path: "/api/v3/user/runners/:runner_id/allowed/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Let a person or an agent (owner/name) start agents on a computer, or take them off its list: the account's id from the directory (1), auth's change (1), the names (1).",
+  })),
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/orgs/:org/runners",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -3419,6 +3988,141 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/statuses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{text, issue?, assuming?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), its home Tenant's POST /statuses (1), then the repository's copy (1, only with an issue). 201, with `readers` saying who can read it. 403 for a person, 422 for a repository it can't read.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/statuses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "What an agent said it was on, newest first, Link-paged by `before`: the login (1), its home Tenant's GET /statuses (1), the names (1). The Tenant decides who reads: the agent, its chain, its owner or its organization's owners; others 404.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/statuses/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "What the agents under an account said, newest first, Link-paged by `before`: an agent's, those it made; a person's or an organization's, every agent it owns. The login (1), the home Tenant's GET /statuses (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/statuses/latest",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The same agents, whoever spoke last first, each with the newest thing it said or null, Link-paged by `after`: the login (1), the home Tenant's GET /statuses/latest (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/users/:agent/statuses/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Remove what an agent said: its words go, at its home and in the repository it named, and who removed it and when stay. The login (1), the home Tenant's DELETE /statuses/:id (1). The agent itself, its owner or its organization's owners. 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/agent-statuses",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "What agents said about issues here, newest first, Link-paged by `before`: ?issue= (a number, or an issue file's path), ?newest=true (each agent's newest), or all. The repository (1), its GET /statuses (issues:read) (1), the names (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/agent-statuses/:agent/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Remove one as someone who may delete comments here (triage), or as the agent: the repository (1), the agent (1), the repository's DELETE /statuses/:homeId/:statusId (1). 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/runners/:runner_id/allowed",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Who may start agents on a computer: auth's list (1), an org's id from the directory (1), the names (1).",
+  },
+  ...(["PUT", "DELETE"] as const).map((method) => ({
+    aspect: "principals",
+    method,
+    path: "/api/v3/orgs/:org/runners/:runner_id/allowed/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Let a person or an agent (owner/name) start agents on a computer, or take them off its list: the account's id from the directory (1), an org's id (1), auth's change (1), the names (1).",
+  })),
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Whether the person's agents have a Claude key to run on in githost's containers, who gave it and when, never the key: auth's GET /claude-key (1), the giver's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/user/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{key}: give it, or replace the one there. auth's PUT /claude-key (1), which checks who may and seals it, the giver's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/user/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Forget it: those agents' next call to Claude is refused. auth's DELETE /claude-key (1). 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Whether the organization's agents have a Claude key to run on in githost's containers, who gave it and when, never the key: auth's GET /claude-key (1), the org's id from the directory (1), the giver's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{key}: give it, or replace the one there. auth's PUT /claude-key (1), which checks who may and seals it, the org's id from the directory (1), the giver's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/claude-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Forget it: those agents' next call to Claude is refused. auth's DELETE /claude-key (1), the org's id from the directory (1). 204.",
+  },
+  {
+    aspect: "principals",
     method: "GET",
     path: "/api/v3/users/:agent/sessions",
     accepts: [raw],
@@ -3433,7 +4137,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{runner?, goal?, message?, role?, program?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and queues the runner's job, the names (1). 201.",
+      "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and queues the runner's job, the names (1). 201.",
   },
   {
     aspect: "principals",
@@ -3537,6 +4241,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/tokens/:token_id/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The runners one of the caller's tokens registered, for them or an organization, revoked token or not, by id (?after=&limit=, ≤100 a page): auth's GET /tokens/:id/runners (1), which takes a full credential, and their owners' names (1). 200 {runners: [{id, name, owner, at}], next}.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:login/tokens",
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
@@ -3573,6 +4286,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "POST",
+    path: "/api/v3/users/:agent/stop",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Stop the agent, with a session or without one: the agent by login (1), auth's PUT /stop (1), which decides who may. Until it's started again it reads and saves its work, and nothing else. 202, with the stop and the session it's ending.",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/users/:agent/stop",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Lift the agent's stop without starting a session, for one working outside githost: the agent by login (1), auth's DELETE /stop (1), which decides who may. 204.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
     path: "/api/v3/users/:agent/adopt",
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
@@ -3599,12 +4330,39 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/users/:agent/budget",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{budget_usd, was_usd}: set the agent's budget to a number, from the one the caller saw (409 with it as it stands when that changed): the agent by login (1), auth's PUT /budget (1), which decides who may; or, an agent raising one it made, auth's PUT /budget/children/:id (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/usage",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "What the agent used and spent by day, the last `days` (30 when none is asked, at most 92): the agent by login (1), auth's GET /usage/days (1), which decides who may read.",
+  },
+  {
+    aspect: "principals",
     method: "POST",
     path: "/api/v3/users/:login/messages",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{text}: a message to someone under the same root, 1 to 16,384 bytes, never to yourself (422): the recipient by login (1), the Inbox's POST /messages at the recipient on the caller's seal (1), which decides who may. 201.",
+      "{text}: a message to one of your own or someone you share a repository with, 1 to 16,384 bytes, never to yourself (422): the recipient by login (1), the Inbox's POST /messages at the recipient on the caller's seal (1), which decides who may. A retired agent's goes to who stands in for it, and the answer names them. 201.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/messages/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A message you sent, or one sent to you: {id, to, sent_at, read_at}, read_at null until it's read (an agent's session took it in, or a person read it): the recipient by login (1), its Inbox's GET /messages/:id on the caller's seal (1), which answers only the sender and the recipient; anyone else, and a message that isn't there, 404.",
   },
   {
     aspect: "principals",
@@ -3707,97 +4465,61 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
 ];
 
-/**
- * The CI runner's calls (runner/runner-ops.ts), on its dispatch's claims: api opens them itself, at
- * no call, and goes to repo's service. No caller step: the claims are repo's, not a credential.
- */
+/** A running job's calls home (runner/runner-ops.ts) and a registered runner's (runner-protocol.ts). */
 const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "GET",
-    path: "/api/runner/ci/dispatches/:id/workflows",
-    accepts: [dispatch],
-    subrequests: 1,
+    path: "/api/runner/keys",
+    accepts: [service(["engine"], "key")],
+    subrequests: 2 + SESSION_REPOS,
     summary:
-      "The dispatch's workflow files at its own commit, from the Repo's GET /ci/dispatches/:id/workflows (1): {files: [{path, content}], truncated}.",
+      "The keys an agent may use now, for its container's stand-ins: {keys: [{key, name, shape, hosts}], more}. Of ?repo=<id> (a CI job's), from the repository's keys object (1; its own 1); with no repo (a session's), across where it was given one: the directory for its home (1), its home (1), and at most 8 repositories' keys objects (1 each), at most 32 keys. Never a value.",
   },
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/runs",
-    accepts: [dispatch],
+    path: "/api/runner/keys/use",
+    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
     subrequests: 1,
     summary:
-      "A run the runner made of one of the dispatch's workflows, {workflowPath, workflowName, jobs, title?, concurrency?} (at most 1 MiB), registered at the Repo (1): {runId, runNumber, attempt, jobs: [{key, jobId}], cancelled?, concurrency?}.",
+      "May each of the requests an agent's container is about to make carry its saved key now: {uses: [{key, host, method, path, headers}]}, at most 32 and all of one repository's keys, to its keys object (1; its own 1). {answers: [{may: true, box, where} or {may: false, message}]}, in order. A CI job's container asks on the engine's job-key claim, with {job, uses}.",
+  },
+  // A running job's, for that job alone on its report claims: api opens them itself, at no call, and
+  // goes to repo. No caller step: the claims are the engine's, not a credential. What decides which
+  // jobs run has no route here.
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/jobs/:repoId/:jobId",
+    accepts: [report],
+    subrequests: 1,
+    summary:
+      "A job's report, {status, conclusion?, startedAt?, completedAt?, steps?} (milliseconds), at the Repo (1): {cancel}, whether to stop.",
   },
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/settled",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/log",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "The workflows the runner starts of the dispatch's, {workflows: [path…]}, told the Repo (1), whose queued placeholders for the rest go: {dropped}.",
+      "A job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/running/:jobId/log (1), which stores it through the engine and answers the job, its log stored. 413 past the engine's cap, 403 another job's.",
   },
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/failed",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/log/parts/:seq",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "Why the runner can't go on, {workflow?, reason}, told the Repo (1): that workflow's run, or everything the dispatch left unfinished, ends failed saying so: {failed}.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "A job's report, {status, conclusion?, startedAt?, completedAt?, steps?} (milliseconds), at the Repo (1): {cancel, token?}, the job's claims once it runs.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/runs/:n/concurrency",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "A run's place in its `concurrency:` group, asked again at the Repo (1): {state: running | pending | cancelled}.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:n/concurrency",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "A job's place in its `concurrency:` group, {group, cancelInProgress?} to take one or {} to ask again, at the Repo (1): {state}.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "A job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (1), which stores it through the engine and answers the job, its log stored. 413 past the engine's cap, 403 another dispatch's job.",
-  },
-  {
-    aspect: "runner",
-    method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq",
-    accepts: [dispatch],
-    subrequests: 1,
-    summary:
-      "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. githost's runner sends a part about every second while the job runs.",
+      "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/running/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. githost's runner sends a part about every second while the job runs.",
   },
   {
     aspect: "runner",
     method: "PUT",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/summary",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/summary",
+    accepts: [report],
     subrequests: 1,
     summary:
       "A job's step summary, markdown with its Content-Length (411 without; past 1 MiB 413, before any call), streamed on to RepoService (1), which notes it at the Repo (the job of its run's current attempt) and puts it to R2 (its own 2). 201.",
@@ -3805,35 +4527,35 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "GET",
-    path: "/api/runner/ci/dispatches/:id/runs/:runId/artifacts",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/runs/:runId/artifacts",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "download-artifact's list: the dispatch's own run's artifacts (403 for another run), per name the newest ready one of any attempt, newest first, from RepoService (1; its own 1). {artifacts: [{id, name, size, digest}]}.",
+      "download-artifact's list: the job's own run's artifacts (403 for another run), per name the newest ready one of any attempt, newest first, from RepoService (1; its own 1). {artifacts: [{id, name, size, digest}]}.",
   },
   {
     aspect: "runner",
     method: "GET",
-    path: "/api/runner/ci/dispatches/:id/artifacts/:artifactId/zip",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts/:artifactId/zip",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "download-artifact's ZIP of an artifact of the dispatch's own run (403 for another run's, 410 once expired), streamed from RepoService (1), which gets it from R2 in one call (its own 2), at most 4 GiB less a part.",
+      "download-artifact's ZIP of an artifact of the job's own run (403 for another run's, 410 once expired), streamed from RepoService (1), which gets it from R2 in one call (its own 2), at most 4 GiB less a part.",
   },
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "Start an artifact upload for the dispatch's job: {name, size, digest?, retentionDays?, overwrite?}, passed on to RepoService (1), which reserves it at the Repo with every check (name, size 1..4 GiB less a part, retention, the owner's storage plan 403, 500 a run 409, a name's clash 409) and starts R2's multipart upload (its own 3). 201 {artifactId, uploadId, partSize, url, expiresAt}.",
+      "Start an artifact upload for the job: {name, size, digest?, retentionDays?, overwrite?}, passed on to RepoService (1), which reserves it at the Repo with every check (name, size 1..4 GiB less a part, retention, the owner's storage plan 403, 500 a run 409, a name's clash 409) and starts R2's multipart upload (its own 3). 201 {artifactId, uploadId, partSize, url, expiresAt}.",
   },
   {
     aspect: "runner",
     method: "PUT",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/parts/:n",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts/:artifactId/parts/:n",
+    accepts: [report],
     subrequests: 1,
     summary:
       "One part of an artifact's upload (x-githost-upload-id; Content-Length, else 411; past 64 MiB 413, before any call), streamed on to RepoService (1), which checks the upload at the Repo and puts the part to R2 (its own 2). {partNumber, etag}.",
@@ -3841,8 +4563,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/complete",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts/:artifactId/complete",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Complete an artifact's upload: {uploadId, parts}, passed on to RepoService (1), which completes R2's upload and readies the artifact at the size R2 stored (its own 3; 400 for another size than declared). {id, size}.",
@@ -3850,8 +4572,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts/:artifactId/abort",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/artifacts/:artifactId/abort",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Abandon an artifact's upload: {uploadId}, passed on to RepoService (1), which aborts R2's upload and fails the artifact (its own 3). 204.",
@@ -3859,8 +4581,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/lookup",
+    accepts: [report],
     subrequests: 1,
     summary:
       "The entry a job would restore ({keys, version}: the key, then each restore key as a prefix), passed on to RepoService's lookup (1).",
@@ -3868,8 +4590,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Reserve a cache entry ({key, version, size}), passed on to RepoService (1), which reserves it at the Repo against the plan, evicting oldest-first past the cap, and starts its multipart upload. 201 {cacheId, scope, uploadId, partSize}.",
@@ -3877,16 +4599,16 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "GET",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/:cacheId",
+    accepts: [report],
     subrequests: 1,
     summary: "A ready entry's bytes, streamed from RepoService (1).",
   },
   {
     aspect: "runner",
     method: "PUT",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/:cacheId/parts/:n",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Part n of an entry's upload (x-githost-upload-id, Content-Length at most 64 MiB), streamed on to RepoService (1). {partNumber, etag}.",
@@ -3894,8 +4616,8 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/:cacheId/complete",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Complete an entry's upload ({uploadId, parts}), passed on to RepoService (1).",
@@ -3903,23 +4625,51 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
-    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort",
-    accepts: [dispatch],
+    path: "/api/runner/ci/jobs/:repoId/:jobId/caches/:cacheId/abort",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Abandon an entry's upload ({uploadId}), passed on to RepoService (1). 204.",
   },
-  // The runner protocol (runner/runner-protocol.ts), on a registered runner's credential: auth's
-  // POST /runner/verify at its owner (1) turns it into the runner's seal, or a refusal charges the
-  // address (the limiter, 1) and answers 401 or 429 with nothing more.
+  // The runner protocol (runner/runner-protocol.ts), on a registered runner's credential, or on the
+  // engine's claim for an agent's container: auth's POST /runner/verify or /runner/container at its
+  // owner (1) turns it into the runner's seal, or a refusal charges the address (the limiter, 1) and
+  // answers 401 or 429 with nothing more.
   {
     aspect: "runner",
     method: "GET",
     path: "/api/runner",
     accepts: [raw],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1).",
+      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1), and for a container since when its agent shouldn't run, from the agent's Account (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The engine asking whether a container's agent may call Claude now, on its claim for that container alone: auth's POST /claude/spend at the owner (1), which answers the owner's key sealed to the engine, or why not.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ran",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The engine's word of a running container's minutes so far, on its claim for that container alone: verify (1), then its RunnerQueue's POST /ran (1), which charges its owner's minutes.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude/used",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The engine's count of what one call of a container's agent to Claude used, read from Claude's answer, with the budget that let it go, on its claim for that container alone: auth's POST /usage/claude at the agent (1), its spend (or the limiter, 1, for a claim that doesn't verify).",
   },
   {
     aspect: "runner",
@@ -3956,6 +4706,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The runner's reconcile, 413 past 200 sessions or 500 folders before any call: verify (1), the queue's report (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ended",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "An agent's container is gone, on the engine's claim alone (404 for a runner's credential): verify (1), the queue's ended (1).",
   },
   {
     aspect: "runner",
@@ -3997,6 +4756,7 @@ export {
   ADMIN_ROUTES,
   GRAPHQL_ROUTES,
   GRAPHQL_SUBREQUESTS,
+  SESSION_REPOS,
   API_ROUTES,
   PRINCIPAL_ROUTES,
   REST_ROUTES,

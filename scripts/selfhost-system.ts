@@ -1,33 +1,48 @@
 #!/usr/bin/env node
-// `pnpm selfhost:system`: provision and deploy the split system (config/workers.ts: eight Workers)
+// `pnpm selfhost`: provision and deploy the split system (config/workers.ts: eight Workers)
 // on the operator's Cloudflare account, as one instance under one hostname. The switch's deploy:
 // no compatibility with what an instance ran before (no version record, stops, contract check or
-// rollback floor). A new prefix is a new instance; what an older prefix holds is left for the
-// operator to delete.
+// rollback floor). A new prefix is a new instance; `--remove` takes one down whole.
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
+//          [--rotate-key RING]...
+//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
 //   2. resources, from every Worker's resources.ts in production: D1 (and their migrations), R2,
-//      KV, queues (and dead-letter queues), the containers' images (CI's, pinned by digest)
+//      KV, queues (and dead-letter queues), the containers' images (pinned by digest; one
+//      the account's registry doesn't hold is built here with Docker and pushed)
 //   3. secrets: the key set (config/keys.ts) and the instance's own values, kept in the secrets
 //      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
-//      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
+//      githost-auth.<env>.env, and Stripe's two secrets from the same file when it has them
+//      (billing stays off without); R2's S3 credentials, a bucket-scoped API token
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
-//      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>)
-//   5. deploy, leaves first by the production bindings (config/workers.ts), each with its secrets
+//      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>, which sends
+//      everything to <host>/mcp)
+//   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
+//      (config/workers.ts), each with its secrets
+//
+// --rotate-key RING takes the next step of a signing key's rotation (scripts/selfhost/rotate-key.ts:
+// publish, switch, retire; RING `principal` for auth's seals, or an issuer's name for its service
+// claims), one step per run, refusing a step whose wait isn't over. The key set keeps where it stands.
 //
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
-// with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing.
+// with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing. An
+// image the registry doesn't hold yet gets a placeholder too, and the plan fails, after building,
+// if this machine couldn't build it (no Docker, no buildx, uncommitted inputs).
+// --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
+// (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -36,13 +51,23 @@ import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { RESOURCES } from "../config/all-resources.ts";
 import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
+import { ISSUER_NAMES } from "../packages/lib/src/claims.ts";
+import {
+  confirmRotations,
+  isRotatingRing,
+  rotateKey,
+  type RotatingKeySet,
+} from "./selfhost/rotate-key.ts";
 import {
   secretProblems,
   type WorkerInstance,
   type WorkerResources,
 } from "../config/resources.ts";
 import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
+import { buildWasm, lock } from "./build.ts";
+import { buildAndPush, buildProblem } from "./selfhost/build-image.ts";
 import {
+  authProfile,
   isNotFound,
   jsonOf,
   realCf,
@@ -51,8 +76,21 @@ import {
   type RunOptions,
 } from "./selfhost/cf.ts";
 import { loadConfig, validHost } from "./selfhost/config.ts";
+import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
+import { deployInOrder } from "./selfhost/deploy-in-order.ts";
+import {
+  builtShape,
+  readLive,
+  uploadProblems,
+  type BuiltConfig,
+  type Shape,
+} from "./selfhost/drops.ts";
+import { readServing, servingProblems } from "./selfhost/serving.ts";
+import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
+import { takeCheckout } from "./selfhost/one-at-a-time.ts";
+import { zoneOf, type Zone } from "./selfhost/zone.ts";
 import {
   defaultSecretsDir,
   envFileName,
@@ -60,6 +98,7 @@ import {
   providerCredentials,
   readEnvFile,
   refreshReadme,
+  stripeCredentials,
   writeEnvFile,
   type SecretsEnv,
 } from "./selfhost/secrets.ts";
@@ -74,6 +113,9 @@ const { values: flags } = parseArgs({
     "secrets-dir": { type: "string" },
     acceptance: { type: "boolean", default: false },
     namespace: { type: "string", default: "3001" },
+    "rotate-key": { type: "string", multiple: true, default: [] },
+    remove: { type: "boolean", default: false },
+    confirm: { type: "string" },
   },
 });
 
@@ -114,6 +156,66 @@ if (!validHost(host)) fail("--host <hostname> names the instance.");
 const prefix = flags.prefix ?? "";
 if (!/^[a-z][a-z0-9-]{0,20}$/.test(prefix))
   fail("--prefix <name>: lowercase letters, digits and dashes.");
+
+// --remove: the instance down whole (scripts/selfhost/remove.ts). It needs no secrets or settings,
+// only the account, which it finds as a deploy does, through the host's zone.
+if (flags.remove) {
+  const remove = flags.confirm === prefix;
+  if (flags.confirm !== undefined && !remove)
+    fail(
+      `--confirm names the prefix being removed: --confirm ${prefix}. It was ${flags.confirm}.`,
+    );
+  const cf = realCf();
+  const zone = await zoneOf(host, (name) =>
+    cf
+      .run(["zones", "list", "--name", name])
+      .then((r) =>
+        r.code === 0
+          ? jsonOf<Zone[]>(r, "cf zones list")
+          : fail(`cf zones list failed:\n${said(r)}`),
+      ),
+  );
+  if (zone === undefined)
+    fail(
+      `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from.`,
+    );
+  cf.setAccount(zone.account.id);
+  step(
+    remove
+      ? `Removing the instance with prefix ${prefix}`
+      : `What the instance with prefix ${prefix} has`,
+  );
+  let removal: Removal;
+  try {
+    removal = await removeInstance(prefix, remove, {
+      run: (args) => cf.run(args),
+      say,
+    });
+  } catch (e) {
+    fail((e as Error).message);
+  }
+  if (removal.others.length > 0)
+    say(
+      `  left in place, another instance's (its prefix starts with ${prefix}-):\n    ${removal.others.join("\n    ")}`,
+    );
+  if (!remove) {
+    say(
+      removal.left.length === 0
+        ? "\n  nothing to remove"
+        : `\n  nothing was removed. To delete all of it, every repository and account included, with no way back but a backup:\n    pnpm selfhost --remove --host ${host} --prefix ${prefix} --confirm ${prefix}`,
+    );
+    process.exit(0);
+  }
+  if (removal.left.length > 0)
+    fail(
+      `these are still there; run the same command again:\n  ${removal.left.join("\n  ")}`,
+    );
+  step("Removed");
+  say(
+    `  ${prefix}'s Workers, domains and resources are gone. The secrets folder's files for it are yours to delete once nothing needs what they open; the container images stay, shared by the account's instances.`,
+  );
+  process.exit(0);
+}
 const env = flags.env as SecretsEnv;
 if (!["prod", "staging"].includes(env)) fail("--env is prod or staging.");
 const plan = flags.plan;
@@ -138,6 +240,40 @@ if (inside(secretsDir, root))
 const keptFile = join(secretsDir, envFileName("system", env));
 const authFile = join(secretsDir, envFileName("auth", env));
 
+const busy = takeCheckout(
+  join(root, ".cloudflare", "selfhost-system.lock"),
+  `the ${plan ? "plan" : "deploy"} of ${host}`,
+);
+if (busy !== null)
+  fail(
+    `this checkout is busy with ${busy}. Two runs would mix their builds: wait for it, or use another checkout.`,
+  );
+
+// Read before anything is created: an instance with no way to sign in can't be claimed.
+const creds = providerCredentials(authFile);
+if ("error" in creds) fail(creds.error);
+if (creds.on.length === 0)
+  fail(
+    `no sign-in provider: put one's client id and secret in ${authFile} (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, say; docs/selfhost/signin.md), then rerun.`,
+  );
+// Stripe's secrets ride in the same file: auth declares them, and a half pair is refused here, before
+// anything is made, rather than deployed as billing that can never turn on.
+const stripe = stripeCredentials(authFile);
+if ("error" in stripe) fail(stripe.error);
+/** The providers' settings that aren't credentials, as auth's vars (githost.config.jsonc, `signin`). */
+const signinVars: Record<string, string> = {};
+if (cfg.signin?.github?.url !== undefined)
+  signinVars.AUTH_GITHUB_URL = cfg.signin.github.url;
+if (creds.on.some((c) => c.keys.id === "oidc")) {
+  const { issuer = "", name = "" } = cfg.signin?.oidc ?? {};
+  if (issuer === "")
+    fail(
+      `OIDC sign-in needs its issuer: "signin": { "oidc": { "issuer": "https://…", "name": "…" } } in ${flags.config}.`,
+    );
+  signinVars.AUTH_OIDC_ISSUER = issuer;
+  signinVars.AUTH_OIDC_NAME = name;
+}
+
 // ---- 1. Account ----
 
 step("Cloudflare account");
@@ -151,15 +287,15 @@ const must = async (args: string[], opts?: RunOptions): Promise<CfResult> => {
 };
 const mustJson = async <T>(args: string[]): Promise<T> =>
   jsonOf<T>(await must(args), `cf ${args.join(" ")}`);
-const zoneName = host.split(".").slice(-2).join(".");
-const zones = await mustJson<{ name: string; account: { id: string } }[]>([
-  "zones",
-  "list",
-  "--name",
-  zoneName,
-]);
-const accountId = zones[0]?.account.id;
-if (accountId === undefined) fail(`cf's profile reaches no zone ${zoneName}.`);
+const zone = await zoneOf(host, (name) =>
+  mustJson<Zone[]>(["zones", "list", "--name", name]),
+);
+if (zone === undefined)
+  fail(
+    `cf's profile (${authProfile()}) reaches no zone that holds ${host}. Add the domain to your Cloudflare account, or sign the profile in to the account that has it: cf auth create ${authProfile()}`,
+  );
+const zoneName = zone.name;
+const accountId = zone.account.id;
 if (cfg.accountId !== undefined && cfg.accountId !== accountId)
   fail(
     `${relative(root, flags.config)} names another account than the one holding ${zoneName}.`,
@@ -202,6 +338,30 @@ for (const w of WORKERS)
       name: rn(d.name),
       migrations: resolve(roleDir(w.role), d.migrationsDir),
     });
+// The first deploy (no database yet) must not take over a name something else answers at.
+const anyD1 = d1s[0]?.name ?? fail("no Worker declares a database");
+const first = !(
+  await mustJson<{ name: string }[]>(["d1", "list", "--name", anyD1])
+).some((x) => x.name === anyD1);
+if (first) {
+  const taken = await takenHosts(
+    [host, `www.${host}`, `api.${host}`, `mcp.${host}`],
+    (name) =>
+      mustJson<DnsRecord[]>([
+        "dns",
+        "records",
+        "list",
+        "--zone",
+        zoneName,
+        "--name-exact",
+        name,
+      ]),
+  );
+  if (taken.length > 0)
+    fail(
+      `these names already have DNS records, and a deploy would replace them:\n  ${taken.join("\n  ")}\nChoose another --host, or, if nothing needs them, delete them in the Cloudflare dashboard (${zoneName} › DNS › Records) and rerun.`,
+    );
+}
 for (const d of d1s) {
   const have = (
     await mustJson<{ uuid: string; name: string }[]>([
@@ -373,7 +533,7 @@ for (const q of [...queueNames].sort())
   else await create(`queue ${q}`, ["queues", "create", "--queue-name", q]);
 say(`  ${queueNames.size} queues; ${queuesExisting} existed`);
 
-step("Container images (CI's, pinned by digest)");
+step("Container images (pinned by digest)");
 const REG = "registry.cloudflare.com";
 const regCreds = await mustJson<{ username?: string; password: string }>([
   "containers",
@@ -382,31 +542,48 @@ const regCreds = await mustJson<{ username?: string; password: string }>([
   "generate",
   REG,
   "--expiration-minutes",
-  "30",
+  "60",
   "--permissions",
   "pull",
+  ...(plan ? [] : ["--permissions", "push"]),
 ]);
 const reg = registry(`https://${REG}`, {
   auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
 });
 const images: Record<string, string> = {};
+/** What would stop the deploy this plan stands for, said once the plan has built everything. */
+const planStops: string[] = [];
 for (const w of WORKERS)
   for (const c of prod[w.role].containers) {
     const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
     const tag = imageTag(dockerfile);
     const repo = `${accountId}/githost-${c.key}`;
-    const m = await reg.manifest(repo, tag);
+    let m = await reg.manifest(repo, tag);
     if (m === null && plan) {
       images[c.key] = `${REG}/${repo}@sha256:${"0".repeat(64)}`;
       say(
-        `  ${c.key} ${tag}: not in the registry yet (a deploy waits for CI's push)`,
+        `  ${c.key} ${tag}: not in the registry: a deploy builds it here with Docker and pushes it`,
       );
+      const problem = buildProblem(dockerfile);
+      if (problem !== null) planStops.push(`${c.key}'s image: ${problem}`);
       continue;
     }
-    if (m === null)
-      fail(
-        `${c.key} ${tag} isn't in the account's registry: CI's images workflow pushes each commit's on main. Wait for it, then rerun.`,
+    if (m === null) {
+      say(
+        `  ${c.key} ${tag}: not in the registry; building it (linux/amd64; the first build takes a while)`,
       );
+      const problem = buildAndPush({
+        dockerfile,
+        name: `${REG}/${repo}:${tag}`,
+        registry: REG,
+        user: regCreds.username ?? "v1",
+        password: regCreds.password,
+      });
+      if (problem !== null) fail(`${c.key}: ${problem}`);
+      m = await reg.manifest(repo, tag);
+      if (m === null)
+        fail(`${c.key} ${tag} isn't in the registry after its push.`);
+    }
     images[c.key] = `${REG}/${repo}@${m.digest}`;
     say(`  ${c.key} ${tag} @${m.digest.slice(0, 19)}…`);
   }
@@ -425,10 +602,28 @@ if (kept.HOST !== undefined && kept.HOST !== host)
 const fresh = makeKeys();
 const keptKeys =
   kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : undefined;
-const keys: KeySet =
+let keys: RotatingKeySet =
   keptKeys === undefined
     ? fresh
     : { ...keptKeys, shared: { ...fresh.shared, ...keptKeys.shared } };
+for (const ring of flags["rotate-key"]) {
+  if (!isRotatingRing(ring))
+    fail(
+      `--rotate-key ${ring}: principal, or an issuer (${ISSUER_NAMES.join(", ")})`,
+    );
+  if (keptKeys === undefined)
+    fail(
+      `--rotate-key ${ring}: this instance has no kept keys yet; deploy it first`,
+    );
+  try {
+    const step = rotateKey(keys, ring, Date.now());
+    keys = step.keys;
+    say(`  ${step.did}`);
+    say(`  next: ${step.next}`);
+  } catch (e) {
+    fail(`--rotate-key ${ring}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 const added =
   keptKeys === undefined
     ? []
@@ -444,14 +639,18 @@ const own: Record<string, string> = {
       }
     : {}),
 };
-const creds = providerCredentials(authFile);
-if ("error" in creds) fail(creds.error);
 for (const c of creds.on) {
   own[c.keys.clientId] = c.id;
   own[c.keys.clientSecret] = c.secret;
 }
 say(
-  `  sign-in: ${creds.on.length > 0 ? creds.on.map((c) => c.keys.id).join(", ") : "no provider"} (from ${envFileName("auth", env)})`,
+  `  sign-in: ${creds.on.map((c) => c.keys.id).join(", ")} (from ${envFileName("auth", env)})`,
+);
+// Given to every Worker that declares them (auth), as the providers' are; never kept in the
+// system file, since the operator's file is already their copy.
+Object.assign(own, stripe.values);
+say(
+  `  billing: ${Object.keys(stripe.values).length > 0 ? `Stripe's secrets (from ${envFileName("auth", env)})` : "off (no Stripe secrets)"}`,
 );
 
 // R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
@@ -515,7 +714,8 @@ if (packsBucket !== undefined) {
   }
 }
 
-if (!plan) {
+/** Keep the key set and the instance's own values in the secrets folder. */
+const keepAll = (): void => {
   const keepValues: Record<string, string> = {
     HOST: host,
     PREFIX: prefix,
@@ -530,6 +730,9 @@ if (!plan) {
     if (own[k] !== undefined) keepValues[k] = own[k];
   writeEnvFile(keptFile, keepValues);
   refreshReadme(secretsDir);
+};
+if (!plan) {
+  keepAll();
   say(`  kept in ${keptFile}`);
 }
 
@@ -561,7 +764,7 @@ for (const w of WORKERS) {
   secretsByRole.set(w.role, secrets);
   const vars: Record<string, string> = {};
   for (const name of Object.keys(r.vars)) {
-    if (name === "MCP_ORIGIN") continue; // the config derives it from mcp's host
+    if (name === "MCP_ORIGIN") continue; // the config derives it from the instance's host
     const k = keyFor(keys, w.role, name);
     if (k !== undefined) vars[name] = k;
     else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
@@ -571,13 +774,14 @@ for (const w of WORKERS) {
       vars[name] = `https://${accountId}.r2.cloudflarestorage.com`;
     else if (name === "R2_BUCKET" && packsBucket !== undefined)
       vars[name] = packsBucket;
+    else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
     else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.
   for (const p of secretProblems(r, new Set(Object.keys(secrets))))
     problems.push(`${workerName(w.role)}: ${p}`);
   for (const [name, declared] of Object.entries(r.vars)) {
-    if (name === "MCP_ORIGIN" && HOSTS.mcp !== undefined) continue;
+    if (name === "MCP_ORIGIN") continue;
     const value = vars[name] ?? declared;
     if (/\/\/(localhost|127\.|\[::1\])/.test(value))
       problems.push(`${workerName(w.role)}: ${name} is ${value}`);
@@ -680,20 +884,81 @@ say(`  order: ${order.map(workerName).join(" → ")}`);
 
 // ---- 5. Migrations and deploy ----
 
-step(plan ? "Build every Worker for the instance (plan)" : "D1 migrations");
-if (plan) {
-  for (const role of order) {
-    const r = await run(["build", "--mode", "production"], {
-      cwd: roleDir(role),
-      env: { [INSTANCE_ENV]: instanceFile },
-    });
-    if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
-    say(`  ${workerName(role)}: built`);
+// Every Worker is built before anything is uploaded, so one that doesn't build leaves the instance
+// as it was.
+step("Build every Worker for the instance");
+// The wasm git and repo load is staged output that `cf build` bundles as it finds it: left from an
+// earlier checkout, its answers don't fit this one's TypeScript, and every push is refused.
+const unlock = await lock();
+try {
+  await buildWasm();
+} catch (e) {
+  fail(
+    `the wasm modules didn't build (Rust's stable toolchain with the wasm32-unknown-unknown target builds them): ${(e as Error).message}`,
+  );
+} finally {
+  unlock();
+}
+for (const role of order) {
+  const r = await run(["build", "--mode", "production"], {
+    cwd: roleDir(role),
+    env: { [INSTANCE_ENV]: instanceFile },
+  });
+  if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
+  say(`  ${workerName(role)}: built`);
+}
+
+// Cloudflare checks each upload against what's live at that moment, and a refusal partway leaves the
+// instance on two releases. So walk the uploads first, from what's live (scripts/selfhost/drops.ts).
+step("Each upload against what's live");
+const liveShapes = new Map<string, Shape>();
+const plannedShapes = new Map<string, Shape>();
+for (const role of order) {
+  const name = workerName(role);
+  let now: Shape | undefined;
+  try {
+    now = await readLive(run, name);
+  } catch (e) {
+    fail(`couldn't read what ${name} serves: ${(e as Error).message}`);
   }
+  if (now !== undefined) liveShapes.set(name, now);
+  const built = join(
+    roleDir(role),
+    ".cloudflare/output/v1/workers/default/worker.config.json",
+  );
+  if (!existsSync(built))
+    fail(`${name}'s build left no ${relative(root, built)} to check.`);
+  plannedShapes.set(
+    name,
+    builtShape(name, JSON.parse(readFileSync(built, "utf8")) as BuiltConfig),
+  );
+}
+const refused = uploadProblems(
+  order.map(workerName),
+  liveShapes,
+  plannedShapes,
+);
+if (refused.length > 0) {
+  if (plan) planStops.push(...refused);
+  else
+    fail(
+      `nothing was uploaded, but Cloudflare would refuse an upload partway:\n  ${refused.join("\n  ")}`,
+    );
+} else
+  say(
+    `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
+  );
+if (plan) {
+  if (planStops.length > 0)
+    fail(
+      `nothing was created or uploaded, but the deploy would stop:\n  ${planStops.join("\n  ")}`,
+    );
   step("Plan complete");
   say("  nothing was created or uploaded");
   process.exit(0);
 }
+
+step("D1 migrations");
 for (const d of d1s) {
   if (!existsSync(d.migrations)) {
     say(`  ${d.name}: no migrations directory`);
@@ -711,37 +976,87 @@ for (const d of d1s) {
 }
 
 step("Deploy");
+// Each version carries the commit it's from, so what serves afterwards can be checked against it.
+const commit = ((): string => {
+  const at = (args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
+})();
+const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
 process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));
-for (const role of order) {
-  const secretsFile = join(uploadDir, `${role}.json`);
-  writeFileSync(secretsFile, JSON.stringify(secretsByRole.get(role) ?? {}), {
-    mode: 0o600,
-  });
-  say(`  cf deploy ${workerName(role)}`);
-  const r = await cf.deploy({
-    dir: roleDir(role),
-    worker: workerName(role),
-    instance: instanceFile,
-    secretsFile,
-  });
-  const logFile = join(
-    root,
-    ".cloudflare/logs",
-    `${workerName(role)}-${new Date().toISOString().replace(/[:.]/g, "-")}.log`,
-  );
-  mkdirSync(join(logFile, ".."), { recursive: true });
-  writeFileSync(logFile, `${r.stdout}\n---- stderr ----\n${r.stderr}`);
-  if (r.code !== 0)
-    fail(
-      `cf deploy ${workerName(role)} failed; its log: ${relative(root, logFile)}\n${said(r)}`,
-    );
-}
+const logs = join(root, ".cloudflare/logs");
+mkdirSync(logs, { recursive: true });
+const deployed = await deployInOrder(
+  order.map((role) => {
+    const secretsFile = join(uploadDir, `${role}.json`);
+    writeFileSync(secretsFile, JSON.stringify(secretsByRole.get(role) ?? {}), {
+      mode: 0o600,
+    });
+    return {
+      dir: roleDir(role),
+      worker: workerName(role),
+      instance: instanceFile,
+      prebuilt: true,
+      secretsFile,
+      tag: commit,
+    };
+  }),
+  {
+    deploy: (d) => cf.deploy(d),
+    say,
+    keep: (worker, r) => {
+      const at = new Date().toISOString().replace(/[:.]/g, "-");
+      const logFile = join(logs, `${worker}-${at}.log`);
+      writeFileSync(logFile, `${r.stdout}\n---- stderr ----\n${r.stderr}`);
+      return relative(root, logFile);
+    },
+  },
+);
+if (deployed !== null) fail(deployed);
 rmSync(uploadDir, { recursive: true, force: true });
+
+step("Every Worker on this version");
+const serving = await Promise.all(
+  order.map((role) => readServing(run, workerName(role))),
+);
+const notServing = servingProblems(serving, commit, deployStart);
+if (notServing.length > 0)
+  fail(
+    [
+      `the deploy finished, but not every Worker serves ${commit}:`,
+      ...notServing.map((p) => `  ${p}`),
+      "Its Workers read each other's seals, and on two versions they may not. Run the same command again.",
+    ].join("\n"),
+  );
+say(`  ${order.length} Workers, each wholly on ${commit}`);
+// A rotation's step counts from here, when every Worker carries it, not from when it was kept.
+const confirmedNow = confirmRotations(keys, Date.now());
+if (confirmedNow.confirmed.length > 0) {
+  keys = confirmedNow.keys;
+  keepAll();
+  say(
+    `  key rotation confirmed for ${confirmedNow.confirmed.join(", ")}: its next step counts from now`,
+  );
+}
+// That's what Cloudflare reports, not what every request meets: for some minutes yet, isolates and
+// Durable Objects still on the earlier code answer beside the new. Only versions that read each
+// other's seals and wire keep that window from failing requests.
+say(
+  "  (for some minutes, the earlier code may still answer some requests beside it)",
+);
 
 step("Done");
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);
 say(`  https://${host} (api.${host}, mcp.${host})`);
+// Once someone has claimed the instance, the page says so (410) and the link does nothing. A page that
+// can't be reached yet (a new hostname's certificate takes minutes) is a new instance's.
+const claimPage = `https://${host}/join/claim`;
+const claimed = await fetch(claimPage, { signal: AbortSignal.timeout(20_000) })
+  .then((r) => r.status === 410)
+  .catch(() => false);
 say(
-  `\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  https://${host}/join/claim?code=${own.ADMIN_CLAIM}`,
+  claimed
+    ? "  it has its administrator"
+    : `\n  Claim the first administrator account (one use; anyone with this link can claim it). A new hostname\n  can take some minutes to answer, while Cloudflare makes its certificate:\n  ${claimPage}?code=${own.ADMIN_CLAIM}`,
 );

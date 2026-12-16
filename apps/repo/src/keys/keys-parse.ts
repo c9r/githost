@@ -1,0 +1,282 @@
+// The keys routes' bodies, checked: people's at Repo's edge, and again in the object they're passed to. A
+// refusal never repeats a key's value.
+import * as Audit from "@githost/lib/audit";
+import { HttpError } from "@githost/lib/http-error";
+import * as KeyPlace from "@githost/lib/key-place";
+import { refusedName } from "@githost/lib/key-names";
+import { contract, isInt, isObject, isStr } from "../tenant/tenant-parse.ts";
+import * as Keys from "./keys.ts";
+
+type Body = Readonly<Record<string, unknown>>;
+
+const invalid = (message: string): never => {
+  throw new HttpError({ status: 422, type: "validation", message });
+};
+
+/**
+ * A key's name is a program's variable for it, with a secret's rules, and none a program reads for
+ * something else (key-names.ts): it becomes a variable in the agent's container.
+ */
+function nameOf(value: unknown): string {
+  const name = isStr(value) ? value.trim().toUpperCase() : "";
+  if (!/^[A-Z_][A-Z0-9_]{0,127}$/.test(name) || name.startsWith("GITHUB_"))
+    return invalid(
+      "name: letters, digits and underscores, at most 128, starting with no digit and not with GITHUB_",
+    );
+  const refused = refusedName(name);
+  return refused === null ? name : invalid("name: " + refused);
+}
+
+/** The key itself: what a header can carry, without the space a paste brings along. */
+function valueOf(value: unknown): string {
+  const key = isStr(value) ? value.trim() : "";
+  return key.length <= Keys.MAX_VALUE && /^[\x21-\x7e]+$/.test(key)
+    ? key
+    : invalid(
+        "value: the key, on one line with no spaces, at most " +
+          String(Keys.MAX_VALUE) +
+          " characters",
+      );
+}
+
+function whereOf(value: unknown): KeyPlace.Place {
+  const place = KeyPlace.readPlace(value);
+  return typeof place === "string" ? invalid(place) : place;
+}
+
+const idOf = (value: unknown, field: string): number =>
+  isInt(value) && value > 0 ? value : contract(field + " must be an id");
+
+/** One line, for a list: "Puts the maps site live". */
+function aboutOf(value: unknown): string {
+  const about = isStr(value) ? value.trim() : "";
+  return about.length <= Keys.MAX_ABOUT &&
+    !/\p{C}/u.test(about) &&
+    (value === undefined || isStr(value))
+    ? about
+    : invalid(
+        "about: what the key is for, on one line of at most " +
+          String(Keys.MAX_ABOUT) +
+          " characters",
+      );
+}
+
+const parseOwner = (body: Body): Keys.Owner => ({
+  tenantId: idOf(body.tenantId, "tenantId"),
+  generation:
+    isInt(body.generation) && body.generation >= 0
+      ? body.generation
+      : contract("generation must be a count"),
+});
+
+const parseMoved = (body: Body): Keys.MovedBody => ({
+  ...parseOwner(body),
+  cause: Audit.parseCause(body.cause),
+});
+
+const parsePurge = (body: Body): Keys.PurgeBody => ({
+  cause: Audit.parseCause(body.cause),
+});
+
+/** What every write from Repo carries: only its claim reaches these routes, so who is as it said. */
+function parseWrite(body: Body): Keys.Write {
+  const { actor } = body;
+  if (!isObject(actor) || !isObject(actor.by) || !isInt(actor.by.id))
+    return contract("actor must say who is acting");
+  return { ...parseOwner(body), actor: actor as unknown as Audit.Actor };
+}
+
+type Saved = Omit<Keys.SaveBody, keyof Keys.Write>;
+type Changed = Omit<Keys.ChangeBody, keyof Keys.Write>;
+type Given = Omit<Keys.GiveBody, keyof Keys.Write | "admin">;
+
+const readSave = (body: Body): Saved => {
+  const workflows = body.workflows ?? false;
+  return {
+    name: nameOf(body.name),
+    about: aboutOf(body.about),
+    value: valueOf(body.value),
+    where: whereOf(body.where),
+    workflows:
+      typeof workflows === "boolean"
+        ? workflows
+        : invalid("workflows: true to give it to this repository's workflows"),
+  };
+};
+
+type Workflows = Omit<Keys.WorkflowsBody, keyof Keys.Write>;
+
+function readWorkflows(body: Body): Workflows {
+  const until = body.until ?? null;
+  return {
+    until:
+      until === null || isInt(until)
+        ? until
+        : invalid("until: a time in ms, or null"),
+  };
+}
+
+const parseWorkflows = (body: Body): Keys.WorkflowsBody => ({
+  ...readWorkflows(body),
+  ...parseWrite(body),
+});
+
+function readChange(body: Body): Changed {
+  const value = body.value ?? null;
+  const where = body.where ?? null;
+  const about = body.about ?? null;
+  if (value === null && where === null && about === null)
+    return invalid("value, where or about: what to change");
+  return {
+    version:
+      isInt(body.version) && body.version > 0
+        ? body.version
+        : invalid("version: the key's, as you last saw it"),
+    about: about === null ? null : aboutOf(about),
+    value: value === null ? null : valueOf(value),
+    where: where === null ? null : whereOf(where),
+  };
+}
+
+function readGive(body: Body): Given {
+  const until = body.until ?? null;
+  return {
+    ownerId: idOf(body.ownerId, "ownerId"),
+    until:
+      until === null || isInt(until)
+        ? until
+        : invalid("until: a time in ms, or null"),
+  };
+}
+
+const adminOf = (body: Body): boolean =>
+  typeof body.admin === "boolean"
+    ? body.admin
+    : contract("admin must be true or false");
+
+const parseSave = (body: Body): Keys.SaveBody => ({
+  ...readSave(body),
+  ...parseWrite(body),
+});
+const parseChange = (body: Body): Keys.ChangeBody => ({
+  ...readChange(body),
+  ...parseWrite(body),
+});
+/** What an agent sends to ask for a key: {name, where, why}. */
+const readAsk = (body: Body): Omit<Keys.AskBody, "ownerId"> => ({
+  name: nameOf(body.name),
+  where: whereOf(body.where),
+  why: aboutOf(body.why ?? ""),
+});
+
+const parseAsk = (body: Body): Keys.AskBody & Keys.Owner => ({
+  ...readAsk(body),
+  ownerId: idOf(body.ownerId, "ownerId"),
+  ...parseOwner(body),
+});
+
+/** What a person sends to answer an ask: {value?, where?, until?}. */
+function readAnswer(
+  body: Body,
+): Omit<Keys.AnswerBody, keyof Keys.Write | "admin"> {
+  const value = body.value ?? null;
+  const where = body.where ?? null;
+  const until = body.until ?? null;
+  const sure = body.sure ?? false;
+  return {
+    sure: typeof sure === "boolean" ? sure : invalid("sure: true or false"),
+    value: value === null ? null : valueOf(value),
+    where: where === null ? null : whereOf(where),
+    until:
+      until === null || isInt(until)
+        ? until
+        : invalid("until: a time in ms, or null"),
+  };
+}
+
+const parseAnswer = (body: Body): Keys.AnswerBody => ({
+  ...readAnswer(body),
+  ...parseWrite(body),
+  admin: adminOf(body),
+});
+
+const parseGive = (body: Body): Keys.GiveBody => ({
+  ...readGive(body),
+  ...parseWrite(body),
+  admin: adminOf(body),
+});
+
+/** One use: every header the engine found the key's stand-in in, as it found it. */
+function useOf(body: unknown): Keys.Use {
+  if (!isObject(body)) return contract("uses must each be a use");
+  const { key, host, method, path, headers } = body;
+  if (!isStr(key) || !isStr(host) || !isStr(method) || !isStr(path))
+    return contract("a use is {key, host, method, path, headers}");
+  if (!Array.isArray(headers)) return contract("headers must be a list");
+  return {
+    key,
+    host,
+    method,
+    path,
+    headers: headers.map((h: unknown) => {
+      const how = isObject(h) ? h.how : undefined;
+      return isObject(h) && isStr(h.header) && KeyPlace.isForm(how)
+        ? { header: h.header, how }
+        : contract("headers must each be {header, how}");
+    }),
+  };
+}
+
+/** The engine's question. */
+function parseUse(body: Body): Keys.UseBody {
+  const { uses } = body;
+  if (!Array.isArray(uses) || uses.length < 1 || uses.length > Keys.MAX_USES)
+    return contract("uses must be 1 to " + String(Keys.MAX_USES) + " uses");
+  return { uses: uses.map(useOf) };
+}
+
+/** POST /use from a job's container: the job's id beside the uses. */
+function parseJobUse(body: Body): Keys.JobUseBody {
+  const { job } = body;
+  if (!isInt(job) || job < 1) return contract("job must be a job's id");
+  return { job, ...parseUse(body) };
+}
+
+const namesOf = (v: unknown, field: string): readonly string[] =>
+  Array.isArray(v) && v.length <= 1000 && v.every(isStr)
+    ? v
+    : contract(field + " must be a list of names");
+
+/** PUT /jobs/:jobId, from Repo. */
+function parseJob(body: Body): Keys.JobBody {
+  const { names, secrets, endsAt } = body;
+  if (!isInt(endsAt) || endsAt < 0) return contract("endsAt must be a time");
+  return {
+    names: names === null ? null : namesOf(names, "names"),
+    secrets: namesOf(secrets, "secrets"),
+    endsAt,
+  };
+}
+
+export type { Changed, Given, Saved, Workflows };
+export {
+  parseChange,
+  parseGive,
+  parseJob,
+  parseJobUse,
+  parseAnswer,
+  parseAsk,
+  readAnswer,
+  readAsk,
+  parseMoved,
+  parseOwner,
+  parsePurge,
+  parseSave,
+  parseUse,
+  parseWrite,
+  readChange,
+  readGive,
+  readSave,
+  readWorkflows,
+  parseWorkflows,
+};

@@ -4,6 +4,7 @@
  * by the engine after ref updates, read in one bounded request.
  */
 import type { ReachMark } from "./reach";
+import { decisionSlug, issueSlug } from "@githost/lib/record-page";
 import { ApiError, type Api } from "./api";
 import { repoPath } from "./format";
 
@@ -33,7 +34,10 @@ export type RecordPlan = { path: string; heading: string };
 /** A project: any directory holding a `status:` or `plan:` file. The root's path and name are "". */
 export type RecordProject = {
   path: string;
+  /** Its folder's name (`coast-path`). */
   name: string;
+  /** The name it was started with ("Coast path"), when its status heading is that; else null. */
+  title: string | null;
   /** The nearest project above ("" at the top); null for the root. */
   parent: string | null;
   status_path: string | null;
@@ -102,6 +106,11 @@ export type DecidedBy = {
   author: Who;
   /** `at`: when it was pushed, where that's known (null from repo, which keeps who, not when). */
   pusher: { login: string; kind: string; at: string | null } | null;
+  /**
+   * The connected app (a chat) they answered through, "Claude (claude.ai)", from githost's record of
+   * the caller and never the commit's message; null when they answered themselves.
+   */
+  app: string | null;
 };
 /** A commit's author as the record reads it: the claimed login (null when the email claims none), and who pushed it when that was someone else. */
 export type DecisionAuthor = {
@@ -160,8 +169,6 @@ export type Card = {
   /** As written; ordered as a number. */
   rank: string | null;
   assignees: string[];
-  /** Each assignee (as written) and their last ref update in this repository (ISO 8601); null: none. */
-  assignees_active: { [login: string]: string | null };
   /** The account each assignee is, as the page names them; undefined: the directory knows none. */
   assignee_accounts?: {
     [name: string]: { login: string; kind: "user" | "agent" } | undefined;
@@ -185,6 +192,8 @@ export type Card = {
   past_due: boolean;
   /** May the viewer's path grants write its file? True without any: the Move menu shows only where it is. */
   movable: boolean;
+  /** Why not, as a sentence, where the viewer writes here but not to this card's file; null otherwise. */
+  held: string | null;
   /** Its own project's schema when a project below the page has one: the keys and states it's placed and moved by. Null: the page's. */
   schema: {
     project: string;
@@ -360,9 +369,17 @@ export type FileConversation = {
 };
 const segs = (path: string) =>
   path.split("/").map(encodeURIComponent).join("/");
-/** An issue file's page, under Issues at the file's own path: /<owner>/<repo>/issues/<path>.md. */
-export const issueFilePath = (repo: string, path: string) =>
-  `${repoPath(repo)}/issues/${segs(path)}`;
+/** A board card's path for a numbered issue, `#12` (the record's board), else null for an issue file. */
+export const numberedOf = (path: string): number | null =>
+  /^#\d+$/.test(path) ? Number(path.slice(1)) : null;
+/**
+ * An issue's page from a card's path: an issue file's under Issues at its own path, less a root
+ * issues/ folder (/<owner>/<repo>/issues/<path>.md), a numbered issue's (`#12`) at its number.
+ */
+export const issueFilePath = (repo: string, path: string) => {
+  const n = numberedOf(path);
+  return `${repoPath(repo)}/issues/${n === null ? segs(issueSlug(path)) : String(n)}`;
+};
 /** A project's own folder name is a page's word (`board`, `overview`): its pages take the word after it too. */
 const reserved = (project: string) => /(^|\/)(board|overview)$/.test(project);
 /**
@@ -382,14 +399,44 @@ export type DecisionPage = Decision & {
   body: string;
   body_truncated: boolean;
   built_from: string | null;
+  /** The agent whose assumption this answers (`owner/name`); null for a question someone asked. */
+  assumed_by: string | null;
+  /** Why, in the words of whoever decided; null when they gave none, or it's open. */
+  because: string | null;
+  /** Everyone the answer has reached, and what they said back; empty while it's open. */
+  heard: Heard[];
   viewer: {
     can_decide: boolean;
     reason: "not_asked" | "no_write" | null;
   };
 };
+/** One account a decision's answer concerns: what they were told about, and what they said back. */
+export type Heard = {
+  login: string;
+  kind: "agent" | "user";
+  told: {
+    at: number;
+    /** Their pull request or issue; null for whoever asked, and for work that isn't one. */
+    work: {
+      number: number;
+      title: string;
+      isPull: boolean;
+      state: "open" | "closed" | "merged";
+    } | null;
+    /** Their pull request or issue, when it's in another repository; null otherwise. */
+    elsewhere: { repo: string; number: number } | null;
+    /** Who passed it on, and why, in their words; null when githost told them. */
+    by: { login: string; kind: "agent" | "user" } | null;
+    why: string | null;
+    /** False: a retired agent, with nobody there to tell. */
+    reached: boolean;
+  }[];
+  /** `question`: what the reply asks whoever answered, apart from the rest; null when nothing. */
+  replies: { at: number; text: string; question: string | null }[];
+};
 /** A decision's page: /<owner>/<repo>/decisions/<path>. */
 export const decisionPath = (repo: string, path: string) =>
-  `${repoPath(repo)}/decisions/${path.split("/").map(encodeURIComponent).join("/")}`;
+  `${repoPath(repo)}/decisions/${decisionSlug(path).split("/").map(encodeURIComponent).join("/")}`;
 /** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/api/record.md "The record summary". */
 export type Record = {
   config: Config;

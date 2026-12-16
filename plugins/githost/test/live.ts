@@ -29,6 +29,7 @@ export async function session(base: string, token: string) {
   );
   const transcript: string[] = [];
   const logs: string[] = [];
+  const kept = new Map<string, unknown>();
   const host: Host = {
     mcp: {
       async call(server, name, args) {
@@ -43,6 +44,8 @@ export async function session(base: string, token: string) {
           structuredContent: r.structuredContent,
         };
       },
+      // The client above is connected before the plugin starts.
+      connect: async () => ({ isConnected: true }),
     },
     prompt: {
       async submit({ text }) {
@@ -50,9 +53,21 @@ export async function session(base: string, token: string) {
         return {};
       },
     },
-    session: { messages: async () => transcript.map((text) => ({ text })) },
-    clock: { every: () => undefined },
+    session: {
+      messages: async () => transcript.map((text) => ({ text })),
+    },
+    clock: {
+      every: () => undefined,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    },
+    env: { get: async () => undefined },
     ui: { log: (t) => void logs.push(t) },
+    store: {
+      get: async (key) => kept.get(key),
+      set: async (key, value) => void kept.set(key, value),
+      delete: async (key) => void kept.delete(key),
+      keys: async () => [...kept.keys()],
+    },
   };
   return { client, host, transcript, logs };
 }

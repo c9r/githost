@@ -20,6 +20,13 @@ import migration0009 from "../../../migrations/reach/0009-users.sql";
 import migration0010 from "../../../migrations/reach/0010-team-ids.sql";
 import migration0011 from "../../../migrations/reach/0011-invitations-made.sql";
 import migration0012 from "../../../migrations/reach/0012-role-askers.sql";
+import migration0013 from "../../../migrations/reach/0013-agents-made.sql";
+import migration0014 from "../../../migrations/reach/0014-agent-stops.sql";
+import migration0015 from "../../../migrations/reach/0015-agent-keys.sql";
+import migration0016 from "../../../migrations/reach/0016-audit.sql";
+import migration0017 from "../../../migrations/reach/0017-agent-resumed.sql";
+import migration0018 from "../../../migrations/reach/0018-made-repos.sql";
+import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -46,6 +53,13 @@ const reachMigrations: readonly Migration[] = [
     sql: migration0011,
   },
   { aspect: "reach", version: 12, name: "role-askers", sql: migration0012 },
+  { aspect: "reach", version: 13, name: "agents-made", sql: migration0013 },
+  { aspect: "reach", version: 14, name: "agent-stops", sql: migration0014 },
+  { aspect: "reach", version: 15, name: "agent-keys", sql: migration0015 },
+  // After the audit log's own (tenant-domain.ts MIGRATIONS): its triggers write there.
+  { aspect: "reach", version: 16, name: "audit", sql: migration0016 },
+  { aspect: "reach", version: 17, name: "agent-resumed", sql: migration0017 },
+  { aspect: "reach", version: 18, name: "made-repos", sql: migration0018 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -166,6 +180,104 @@ interface RankSql {
   readonly args: readonly number[];
 }
 
+/** A link that limits nothing: above every role's rank. */
+const NO_LIMIT = 6;
+
+/**
+ * Whether link `i` of `accounts` (a principal, then its chain) acts with its maker's role: an agent
+ * another agent made. What a person makes holds only what it's given.
+ */
+const inherits = (accounts: readonly number[], i: number): boolean => {
+  const maker = accounts[i + 1];
+  return maker !== undefined && isAgentId(maker);
+};
+
+/**
+ * An organization's agent homed here, in a repository the organization owns: its grant is its role
+ * there (platform-lead's decision: a second wall, a role beside the grant, is one too many; the
+ * grant is the narrower, audited one, and whoever gave it had to hold it). It binds the account
+ * once.
+ */
+const GRANTED_HERE =
+  "EXISTS (SELECT 1 FROM agent_grants ga" +
+  " JOIN accounts aa ON aa.account_id = ga.account_id AND aa.kind = 'Bot' AND aa.owner_id = r.owner_id" +
+  " JOIN accounts ao ON ao.account_id = r.owner_id AND ao.kind = 'Organization'" +
+  " WHERE ga.account_id = ?)";
+
+/**
+ * The rank an agent's grant here gives on `r` (it binds the account once): none where it doesn't
+ * name the repository; admin with administration: write; write with any write; else read. An
+ * unrestricted agent (NULL limits) may do all its organization may: admin. The grant's scopes still
+ * decide each act (repo/can.ts); this is only the role they act within.
+ */
+const GRANT_RANK =
+  "COALESCE((SELECT CASE WHEN g.limits IS NULL THEN 5" +
+  " WHEN NOT (json_extract(g.limits, '$.repos') = 'all'" +
+  " OR EXISTS (SELECT 1 FROM json_each(g.limits, '$.repos') j WHERE j.value = r.repo_id)) THEN 0" +
+  " WHEN json_extract(g.limits, '$.scopes.administration') = 'write' THEN 5" +
+  " WHEN EXISTS (SELECT 1 FROM json_each(g.limits, '$.scopes') s WHERE s.value = 'write') THEN 3" +
+  " ELSE 1 END FROM agent_grants g WHERE g.account_id = ?), 0)";
+
+/**
+ * One link's rank where `r` is a `repos` row. An organization's agent in its organization's
+ * repositories has its grant's (GRANT_RANK), however it was made, and none shut out. Otherwise, an
+ * agent that an agent made needs no role of its own: with none, it doesn't lower its maker's, which
+ * the chain's next link gives. With one, it counts as anyone's (the lower wins); shut out of the
+ * repository, it has none, whatever its maker has.
+ */
+function linkRank(
+  accounts: readonly number[],
+  i: number,
+  options: RankOptions,
+): RankSql {
+  const id = accounts[i] ?? 0;
+  const other = otherLinkRank(accounts, i, options);
+  if (!isAgentId(id)) return other;
+  return {
+    sql:
+      "(CASE WHEN " +
+      GRANTED_HERE +
+      " THEN (CASE WHEN EXISTS (SELECT 1 FROM shut_out so WHERE so.repo_id = r.repo_id" +
+      " AND so.account_id = ?) THEN " +
+      (options.public ? TERMS.public.sql : "0") +
+      " ELSE " +
+      (options.public
+        ? "MAX(" + GRANT_RANK + ", " + TERMS.public.sql + ")"
+        : GRANT_RANK) +
+      " END) ELSE " +
+      other.sql +
+      " END)",
+    args: [id, id, id, ...other.args],
+  };
+}
+
+/** A link's rank as it is for any account but an organization's agent in its own repositories. */
+function otherLinkRank(
+  accounts: readonly number[],
+  i: number,
+  options: RankOptions,
+): RankSql {
+  const id = accounts[i] ?? 0;
+  if (!inherits(accounts, i)) {
+    const rank = reachRank(options);
+    return { sql: rank.sql, args: rank.args(id) };
+  }
+  // Public reach alone is no role: it's neither counted as one here, nor lost with one.
+  const own = reachRank({ public: false, direct: true });
+  return {
+    sql:
+      "(CASE WHEN EXISTS (SELECT 1 FROM shut_out so WHERE so.repo_id = r.repo_id" +
+      " AND so.account_id = ?) THEN " +
+      (options.public ? TERMS.public.sql : "0") +
+      " ELSE COALESCE(NULLIF(" +
+      own.sql +
+      ", 0), " +
+      String(NO_LIMIT) +
+      ") END)",
+    args: [id, ...own.args(id)],
+  };
+}
+
 /**
  * The lowest rank over a principal and each link of its chain, as SQL over a `repos` row `r` (a
  * list computes it per row). One account's is its own rank; MIN over several is SQLite's scalar
@@ -175,34 +287,102 @@ function lowestRank(
   accounts: readonly number[],
   options: RankOptions,
 ): RankSql {
-  const rank = reachRank(options);
-  const args = accounts.flatMap((a) => rank.args(a));
-  if (accounts.length === 1) return { sql: rank.sql, args };
-  return {
-    sql: "MIN(" + accounts.map(() => rank.sql).join(", ") + ")",
-    args,
-  };
+  const links = accounts.map((_, i) => linkRank(accounts, i, options));
+  const args = links.flatMap((l) => l.args);
+  const [only] = links;
+  if (only !== undefined && links.length === 1) return only;
+  return { sql: "MIN(" + links.map((l) => l.sql).join(", ") + ")", args };
 }
 
 /** A signed-out reader's rank: read on a public repository, nothing else. */
 const PUBLIC_RANK: RankSql = { sql: TERMS.public.sql, args: [] };
 
-/** An account's rank on one repository (0 when the repository isn't here). */
+/** An account's own rank on one repository (0 when the repository isn't here). */
 function rankOn(
   sql: SqlStorage,
   repoId: number,
   accountId: number,
   options: RankOptions,
 ): number {
-  const rank = reachRank(options);
+  return chainRankOn(sql, repoId, [accountId], options);
+}
+
+/** The lowest rank over a principal and its chain on one repository (0 when it isn't here). */
+function chainRankOn(
+  sql: SqlStorage,
+  repoId: number,
+  accounts: readonly number[],
+  options: RankOptions,
+): number {
+  const rank = lowestRank(accounts, options);
   const row = sql
     .exec<{ readonly rank: number }>(
       "SELECT " + rank.sql + " AS rank FROM repos r WHERE r.repo_id = ?",
-      ...rank.args(accountId),
+      ...rank.args,
       repoId,
     )
     .toArray()[0];
   return row?.rank ?? 0;
+}
+
+/** Shut an agent out of a repository, whatever its maker's role there; whether it wasn't already. */
+function shutOut(sql: SqlStorage, repoId: number, accountId: number): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO shut_out (repo_id, account_id) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING repo_id",
+        repoId,
+        accountId,
+      )
+      .toArray().length > 0
+  );
+}
+
+function isShutOut(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 AS found FROM shut_out WHERE repo_id = ? AND account_id = ?",
+        repoId,
+        accountId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** A page of who is shut out of a repository, by account id. */
+function listShutOut(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ readonly accountId: number }>(
+      "SELECT account_id AS accountId FROM shut_out WHERE repo_id = ? AND account_id > ? " +
+        "ORDER BY account_id LIMIT ?",
+      repoId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
+/** Whether an agent is shut out of any repository here. */
+function isShutOutAnywhere(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 AS found FROM shut_out WHERE account_id = ? LIMIT 1",
+        accountId,
+      )
+      .toArray().length > 0
+  );
 }
 
 // ---- members and base ----
@@ -247,6 +427,18 @@ function removeMember(
     .toArray()[0];
 }
 
+/** A person's own agents that are members here: they leave when the person does. */
+function memberAgentsOf(sql: SqlStorage, ownerId: number): number[] {
+  return sql
+    .exec<{ readonly accountId: number }>(
+      "SELECT m.account_id AS accountId FROM members m " +
+        "JOIN agent_homes h ON h.account_id = m.account_id WHERE h.home_id = ?",
+      ownerId,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 function selectMember(
   sql: SqlStorage,
   accountId: number,
@@ -273,23 +465,26 @@ function listMembers(
   after: number,
   limit: number,
   role: Reach.MemberRole | null,
+  skip = 0,
 ): MemberRow[] {
   if (role !== null)
     return sql
       .exec<MemberRow>(
         "SELECT account_id AS accountId, role FROM members WHERE role = ? AND account_id > ? " +
-          "ORDER BY account_id LIMIT ?",
+          "ORDER BY account_id LIMIT ? OFFSET ?",
         role,
         after,
         limit,
+        skip,
       )
       .toArray();
   return sql
     .exec<MemberRow>(
       "SELECT account_id AS accountId, role FROM members WHERE account_id > ? " +
-        "ORDER BY account_id LIMIT ?",
+        "ORDER BY account_id LIMIT ? OFFSET ?",
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -350,6 +545,18 @@ function staleMemberLogins(
     )
     .toArray()
     .map((r) => r.accountId);
+}
+
+/** Whether the directory was asked for this login before. */
+function loginAsked(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM logins WHERE account_id = ? AND refreshed_at > 0",
+        accountId,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** A person's login as the directory has it now (null: the directory doesn't know it). */
@@ -462,9 +669,22 @@ type TeamRow = {
 
 const TEAM_COLUMNS = "team_id AS teamId, slug, name, members";
 
-/** A new team; its id is the next after the highest ever used (ids aren't reused while rows hold them). */
-/** A new team, under the next id team_ids hands out: an id is never used twice. */
-function insertTeam(sql: SqlStorage, slug: string, name: string): TeamRow {
+/** Ids each organization has for its teams. */
+const TEAM_IDS = 1_000_000;
+
+/**
+ * A new team of organization `orgId`'s. Its id is the organization's own range and the next number
+ * team_ids hands out, so it's never used twice, here or by any other organization. Repositories keep
+ * these ids (who may skip a rule, whom an approval counts for), and a repository can move to another
+ * owner: a number every organization counted from 1 would then name a team nobody chose. It's the
+ * id the API shows.
+ */
+function insertTeam(
+  sql: SqlStorage,
+  orgId: number,
+  slug: string,
+  name: string,
+): TeamRow {
   const { last } = sql
     .exec<{ readonly last: number }>(
       "UPDATE team_ids SET last = last + 1 WHERE k = 0 RETURNING last",
@@ -474,7 +694,7 @@ function insertTeam(sql: SqlStorage, slug: string, name: string): TeamRow {
     .exec<TeamRow>(
       "INSERT INTO teams (team_id, slug, name) VALUES (?, ?, ?) RETURNING " +
         TEAM_COLUMNS,
-      last,
+      orgId * TEAM_IDS + last,
       slug,
       name,
     )
@@ -568,14 +788,20 @@ function removeTeam(sql: SqlStorage, teamId: number): TeamRow | undefined {
     .toArray()[0];
 }
 
-function listTeams(sql: SqlStorage, after: number, limit: number): TeamRow[] {
+function listTeams(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+  skip = 0,
+): TeamRow[] {
   return sql
     .exec<TeamRow>(
       "SELECT " +
         TEAM_COLUMNS +
-        " FROM teams WHERE team_id > ? ORDER BY team_id LIMIT ?",
+        " FROM teams WHERE team_id > ? ORDER BY team_id LIMIT ? OFFSET ?",
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -625,14 +851,16 @@ function listTeamMembers(
   teamId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): number[] {
   return sql
     .exec<{ readonly accountId: number }>(
       "SELECT account_id AS accountId FROM team_members WHERE team_id = ? AND account_id > ? " +
-        "ORDER BY account_id LIMIT ?",
+        "ORDER BY account_id LIMIT ? OFFSET ?",
       teamId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => r.accountId);
@@ -709,16 +937,18 @@ function repoTeams(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): (TeamRow & { readonly role: Reach.Role })[] {
   return sql
     .exec<TeamRow & { readonly role: Reach.Role }>(
       "SELECT t.team_id AS teamId, t.slug AS slug, t.name AS name, t.members AS members, " +
         "g.role AS role " +
         "FROM team_grants g JOIN teams t ON t.team_id = g.team_id " +
-        "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ?",
+        "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ? OFFSET ?",
       repoId,
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -733,6 +963,7 @@ function teamRepos(
   teamId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Reach.TeamRepo[] {
   return sql
     .exec<Reach.TeamRepo>(
@@ -740,10 +971,11 @@ function teamRepos(
         "r.description AS description, r.default_branch AS defaultBranch, " +
         "r.created_at AS createdAt, r.updated_at AS updatedAt, r.pushed_at AS pushedAt, " +
         "g.role AS role FROM team_grants g JOIN repos r ON r.repo_id = g.repo_id " +
-        "WHERE g.team_id = ? AND g.repo_id > ? ORDER BY g.repo_id LIMIT ?",
+        "WHERE g.team_id = ? AND g.repo_id > ? ORDER BY g.repo_id LIMIT ? OFFSET ?",
       teamId,
       after,
       limit,
+      skip,
     )
     .toArray();
 }
@@ -799,6 +1031,13 @@ function putAccess(
   accountId: number,
   grant: Reach.GrantPut,
 ): AccessRow {
+  sql
+    .exec(
+      "DELETE FROM shut_out WHERE repo_id = ? AND account_id = ? RETURNING repo_id",
+      repoId,
+      accountId,
+    )
+    .toArray();
   return sql
     .exec<AccessRow>(
       "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, ?, ?) " +
@@ -850,18 +1089,25 @@ function repoWindowEnd(
  * The repositories in (after, through] an account holds a role on by its own standing (a public one
  * isn't its), by id, at most `limit`, each with the role it acts with: the lowest over it and each
  * link of its chain, as GET /reach/role ranks them. `seen` (a viewer's lowestRank; null: no
- * filter) keeps only the repositories it ranks above 0, in the same read.
+ * filter) keeps only the repositories it ranks above 0, and `only` (null: no filter) those it names,
+ * in the same read. An agent another agent made has the standing of the agent above it that a
+ * person made, except where it or one between them is shut out.
  */
 function rankedRepos(
   sql: SqlStorage,
   accountId: number,
   chain: readonly number[],
   seen: RankSql | null,
+  only: readonly number[] | null,
   after: number,
   through: number | null,
   limit: number,
 ): { readonly repoId: number; readonly rank: number }[] {
-  const own = lowestRank([accountId], { public: false, direct: true });
+  const person = chain.findIndex((id) => !isAgentId(id));
+  const links = [accountId, ...(person < 0 ? chain : chain.slice(0, person))];
+  const anchor = isAgentId(accountId) ? (links.at(-1) ?? accountId) : accountId;
+  const own = lowestRank([anchor], { public: false, direct: true });
+  const below = links.filter((id) => id !== anchor);
   const acts = lowestRank([accountId, ...chain], {
     public: true,
     direct: true,
@@ -875,12 +1121,21 @@ function rankedRepos(
         " AS own FROM repos r WHERE r.repo_id > ?" +
         (through === null ? "" : " AND r.repo_id <= ?") +
         (seen === null ? "" : " AND " + seen.sql + " > 0") +
+        (only === null
+          ? ""
+          : " AND r.repo_id IN (SELECT value FROM json_each(?))") +
+        (below.length === 0
+          ? ""
+          : " AND NOT EXISTS (SELECT 1 FROM shut_out so WHERE so.repo_id = r.repo_id" +
+            " AND so.account_id IN (SELECT value FROM json_each(?)))") +
         ") WHERE own > 0 ORDER BY repoId LIMIT ?",
       ...acts.args,
       ...own.args,
       after,
       ...(through === null ? [] : [through]),
       ...(seen === null ? [] : seen.args),
+      ...(only === null ? [] : [JSON.stringify(only)]),
+      ...(below.length === 0 ? [] : [JSON.stringify(below)]),
       limit,
     )
     .toArray();
@@ -952,6 +1207,25 @@ function selectAccess(
       accountId,
     )
     .toArray()[0];
+}
+
+/** A repository's direct grants after `after` by account id, at most `limit`. */
+function listAccess(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+): AccessRow[] {
+  return sql
+    .exec<AccessRow>(
+      "SELECT " +
+        ACCESS_COLUMNS +
+        " FROM access WHERE repo_id = ? AND account_id > ? ORDER BY account_id LIMIT ?",
+      repoId,
+      after,
+      limit,
+    )
+    .toArray();
 }
 
 /**
@@ -1068,13 +1342,28 @@ function peopleByLogin(
 ): LoginKey[] {
   const direct =
     "EXISTS (SELECT 1 FROM access a WHERE a.repo_id = ? AND a.account_id = l.account_id)";
-  const terms: string[] = [direct];
-  const args: (string | number)[] = [repoId];
+  // An agent another agent made, through the agent above it whose grants reach it (made_agents): a
+  // superset, which the caller ranks.
+  const made =
+    "EXISTS (SELECT 1 FROM made_agents d JOIN access a ON a.account_id = d.anchor_id " +
+    "AND a.repo_id = ? WHERE d.account_id = l.account_id)";
+  // An organization's agent whose grant names the repository: its grant is its role (GRANT_RANK).
+  const granted =
+    "EXISTS (SELECT 1 FROM repos r WHERE r.repo_id = ? AND " +
+    GRANTED_HERE.replace("?", "l.account_id") +
+    " AND " +
+    GRANT_RANK.replace("?", "l.account_id") +
+    " > 0)";
+  const terms: string[] = [direct, made];
+  const args: (string | number)[] = [repoId, repoId];
   if (scope === "outside")
     terms[0] =
       direct +
       " AND NOT EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id)";
   if (scope === "all") {
+    // The organization's own agents, as its members are: never outside, nor on a trimmed page.
+    terms.push(granted);
+    args.push(repoId);
     if (members !== "none")
       terms.push(
         "EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id" +
@@ -1084,8 +1373,11 @@ function peopleByLogin(
     terms.push(
       "EXISTS (SELECT 1 FROM team_members tm JOIN team_grants g ON g.team_id = tm.team_id " +
         "AND g.repo_id = ? WHERE tm.account_id = l.account_id)",
+      "EXISTS (SELECT 1 FROM made_agents d JOIN team_members tm ON tm.account_id = d.anchor_id " +
+        "JOIN team_grants g ON g.team_id = tm.team_id AND g.repo_id = ? " +
+        "WHERE d.account_id = l.account_id)",
     );
-    args.push(repoId);
+    args.push(repoId, repoId);
   }
   const where = ["(" + terms.join(" OR ") + ")"];
   if (after !== null) {
@@ -1107,6 +1399,28 @@ function peopleByLogin(
       limit,
     )
     .toArray();
+}
+
+/**
+ * An organization's agent's rank on one of the organization's repositories, by its grant
+ * (GRANT_RANK); undefined for any other account or repository, whose rank its roles give.
+ */
+function grantRankOn(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): number | undefined {
+  return sql
+    .exec<{ readonly rank: number }>(
+      "SELECT " +
+        GRANT_RANK +
+        " AS rank FROM repos r WHERE r.repo_id = ? AND " +
+        GRANTED_HERE,
+      accountId,
+      repoId,
+      accountId,
+    )
+    .toArray()[0]?.rank;
 }
 
 /** The logins in (after, through], by login, at most `limit`: the candidates of a Users page. */
@@ -1550,10 +1864,57 @@ function listInvitations(
 // ---- agent grants ----
 
 /** An agent's grant row: its version, and its limits as JSON (null: unrestricted). */
-type GrantRow = {
+interface GrantRow {
   readonly version: number;
   readonly limits: string | null;
+  readonly stopped: Reach.AgentStop | null;
+  /** Who stopped it last, kept once it begins again; null when it was revoked or retired. */
+  readonly stoppedBy: string | null;
+  /** When it last began again after being cut off, as heard here; null if it never was. */
+  readonly resumedAt: number | null;
+  /** When it was retired, as heard here, if it might act until then; null otherwise. */
+  readonly retiredAt: number | null;
+  /** When it last had no grant at all; null: never. */
+  readonly endedAt: number | null;
+}
+
+type StoredGrantRow = {
+  version: number;
+  limits: string | null;
+  stoppedAt: number | null;
+  stoppedBy: string | null;
+  resumedAt: number | null;
+  retiredAt: number | null;
+  endedAt: number | null;
 };
+
+const GRANT_COLUMNS =
+  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy, resumed_at AS resumedAt, " +
+  "retired_at AS retiredAt, ended_at AS endedAt";
+
+function grantRowOf(row: StoredGrantRow): GrantRow {
+  const {
+    version,
+    limits,
+    stoppedAt,
+    stoppedBy,
+    resumedAt,
+    retiredAt,
+    endedAt,
+  } = row;
+  return {
+    version,
+    limits,
+    endedAt,
+    stopped:
+      stoppedAt === null || stoppedBy === null
+        ? null
+        : { at: stoppedAt, by: stoppedBy },
+    stoppedBy,
+    resumedAt,
+    retiredAt,
+  };
+}
 
 /**
  * Keep the newest grant delivered for an agent: a delivery at its row's version or newer replaces
@@ -1562,35 +1923,219 @@ type GrantRow = {
 function putGrant(
   sql: SqlStorage,
   accountId: number,
-  version: number,
-  limits: string | null,
+  grant: Omit<GrantRow, "retiredAt"> & {
+    /** The grant as auth sent it, when `limits` adds what the agent made; null: the same. */
+    readonly given: string | null;
+  },
 ): GrantRow {
+  const { version, limits, given, stopped, stoppedBy, resumedAt, endedAt } =
+    grant;
   sql
     .exec(
-      "INSERT INTO agent_grants (account_id, version, limits) VALUES (?, ?, ?) " +
-        "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits " +
+      "INSERT INTO agent_grants (account_id, version, limits, given, stopped_at, stopped_by, resumed_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits, given = excluded.given, " +
+        "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by, resumed_at = excluded.resumed_at, " +
+        "ended_at = COALESCE(excluded.ended_at, agent_grants.ended_at) " +
         "WHERE excluded.version >= agent_grants.version RETURNING account_id",
       accountId,
       version,
       limits,
+      given,
+      stopped?.at ?? null,
+      stoppedBy,
+      resumedAt,
+      endedAt,
     )
     .toArray();
-  return sql
-    .exec<GrantRow>(
-      "SELECT version, limits FROM agent_grants WHERE account_id = ?",
+  return grantRowOf(
+    sql
+      .exec<StoredGrantRow>(
+        "SELECT " + GRANT_COLUMNS + " FROM agent_grants WHERE account_id = ?",
+        accountId,
+      )
+      .one(),
+  );
+}
+
+/** The agent was retired at `at` while it might still act. The first time heard stands. */
+function setRetired(sql: SqlStorage, accountId: number, at: number): void {
+  sql
+    .exec(
+      "UPDATE agent_grants SET retired_at = ? WHERE account_id = ? AND retired_at IS NULL RETURNING account_id",
+      at,
       accountId,
     )
-    .one();
+    .toArray();
+}
+
+/** The agent was revoked: what it set going before it was retired is cut off too. */
+function clearRetired(sql: SqlStorage, accountId: number): void {
+  sql
+    .exec(
+      "UPDATE agent_grants SET retired_at = NULL WHERE account_id = ? AND retired_at IS NOT NULL RETURNING account_id",
+      accountId,
+    )
+    .toArray();
+}
+
+/** A repository where the agent was given a key. Again, it changes nothing. */
+function insertAgentKeys(
+  sql: SqlStorage,
+  agentId: number,
+  repoId: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO agent_keys (agent_id, repo_id) VALUES (?, ?) " +
+        "ON CONFLICT DO NOTHING RETURNING repo_id",
+      agentId,
+      repoId,
+    )
+    .toArray();
+}
+
+/** The agent is gone for good, so it's never given a key again: nobody is above it on its account. */
+/**
+ * `repoId` was made by `agentIds` (the maker and its chain's agents homed here): recorded for each,
+ * and added to the list of each whose grant makes repositories and names its repositories, its
+ * grant as auth sent it kept beside (given). Two statements however long the chain.
+ */
+function insertMadeRepo(
+  sql: SqlStorage,
+  agentIds: readonly number[],
+  repoId: number,
+): void {
+  const ids = JSON.stringify(agentIds);
+  sql
+    .exec(
+      "INSERT OR IGNORE INTO agent_made_repos (agent_id, repo_id) SELECT value, ? FROM json_each(?) RETURNING agent_id",
+      repoId,
+      ids,
+    )
+    .toArray();
+  sql
+    .exec(
+      "UPDATE agent_grants SET given = COALESCE(given, limits), limits = json_set(limits, '$.repos[#]', CAST(?1 AS INTEGER)) " +
+        "WHERE account_id IN (SELECT value FROM json_each(?2)) AND json_extract(limits, '$.makesRepos') = 1 " +
+        "AND json_type(limits, '$.repos') = 'array' " +
+        "AND NOT EXISTS (SELECT 1 FROM json_each(limits, '$.repos') r WHERE r.value = ?1) RETURNING account_id",
+      repoId,
+      ids,
+    )
+    .toArray();
+}
+
+/** The repositories here `agentId` made, or an agent it started did, go: revoked or retired. */
+function deleteMadeRepos(sql: SqlStorage, agentId: number): void {
+  sql
+    .exec(
+      "DELETE FROM agent_made_repos WHERE agent_id = ? RETURNING repo_id",
+      agentId,
+    )
+    .toArray();
+}
+
+/** `repoId` left this home (purged, or moved away): the agents that made it, whose rows went. */
+function deleteMadeRepo(sql: SqlStorage, repoId: number): number[] {
+  return sql
+    .exec<{ agentId: number }>(
+      "DELETE FROM agent_made_repos WHERE repo_id = ? RETURNING agent_id AS agentId",
+      repoId,
+    )
+    .toArray()
+    .map((r) => r.agentId);
+}
+
+/** An agent's grant as auth sent it (`given`, else `limits`); undefined without a row. */
+function selectGiven(
+  sql: SqlStorage,
+  agentId: number,
+): string | null | undefined {
+  return sql
+    .exec<{ given: string | null }>(
+      "SELECT COALESCE(given, limits) AS given FROM agent_grants WHERE account_id = ?",
+      agentId,
+    )
+    .toArray()[0]?.given;
+}
+
+/** Set an agent's effective limits, its grant as given with what it made, keeping its version. */
+function updateLimits(
+  sql: SqlStorage,
+  agentId: number,
+  limits: string | null,
+): void {
+  sql
+    .exec(
+      "UPDATE agent_grants SET limits = ? WHERE account_id = ? RETURNING account_id",
+      limits,
+      agentId,
+    )
+    .toArray();
+}
+
+/** The repositories here `agentId` made, or an agent it started did. */
+function selectMadeRepos(sql: SqlStorage, agentId: number): number[] {
+  return sql
+    .exec<{ repoId: number }>(
+      "SELECT repo_id AS repoId FROM agent_made_repos WHERE agent_id = ? ORDER BY repo_id",
+      agentId,
+    )
+    .toArray()
+    .map((r) => r.repoId);
+}
+
+function deleteAgentKeys(sql: SqlStorage, agentId: number): void {
+  sql
+    .exec(
+      "DELETE FROM agent_keys WHERE agent_id = ? RETURNING repo_id",
+      agentId,
+    )
+    .toArray();
+}
+
+/** Whether any agent below `agentId` was ever given a key. One whose chain isn't kept counts as below. */
+function hasAgentKeysBelow(sql: SqlStorage, agentId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT k.agent_id FROM agent_keys k LEFT JOIN accounts a ON a.account_id = k.agent_id " +
+          "WHERE k.agent_id <> ? AND (a.chain IS NULL OR json_type(a.chain) <> 'array' OR " +
+          "EXISTS (SELECT 1 FROM json_each(a.chain) WHERE value = ?)) LIMIT 1",
+        agentId,
+        agentId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The repositories where the agent was ever given a key, by id past `after`, up to `limit`. */
+function selectAgentKeys(
+  sql: SqlStorage,
+  agentId: number,
+  after: number,
+  limit: number,
+): readonly number[] {
+  return sql
+    .exec<{ repoId: number }>(
+      "SELECT repo_id AS repoId FROM agent_keys WHERE agent_id = ? AND repo_id > ? ORDER BY repo_id LIMIT ?",
+      agentId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((row) => row.repoId);
 }
 
 /** An agent's grant row here; undefined when none was delivered. */
 function selectGrant(sql: SqlStorage, accountId: number): GrantRow | undefined {
-  return sql
-    .exec<GrantRow>(
-      "SELECT version, limits FROM agent_grants WHERE account_id = ?",
+  const row = sql
+    .exec<StoredGrantRow>(
+      "SELECT " + GRANT_COLUMNS + " FROM agent_grants WHERE account_id = ?",
       accountId,
     )
     .toArray()[0];
+  return row === undefined ? undefined : grantRowOf(row);
 }
 
 export type {
@@ -1607,7 +2152,15 @@ export type {
   TeamRow,
 };
 export {
+  deleteMadeRepo,
+  grantRankOn,
+  deleteMadeRepos,
+  selectGiven,
+  updateLimits,
+  insertMadeRepo,
+  selectMadeRepos,
   limitsInForce,
+  listAccess,
   reachMigrations as migrations,
   selectAsker,
   putAsker,
@@ -1625,15 +2178,23 @@ export {
   putMember,
   removeMember,
   selectMember,
+  memberAgentsOf,
   countOwners,
   listMembers,
   listMembersByLogin,
   oldestMemberLogin,
+  loginAsked,
   selectLoginsDue,
   setLoginsDue,
   setMemberLogin,
   staleMemberLogins,
   lowestRank,
+  chainRankOn,
+  inherits,
+  isShutOut,
+  isShutOutAnywhere,
+  listShutOut,
+  shutOut,
   PUBLIC_RANK,
   selectBase,
   selectCounts,
@@ -1682,5 +2243,11 @@ export {
   selectRepoInvitations,
   listInvitations,
   putGrant,
+  hasAgentKeysBelow,
+  deleteAgentKeys,
+  insertAgentKeys,
+  selectAgentKeys,
   selectGrant,
+  clearRetired,
+  setRetired,
 };

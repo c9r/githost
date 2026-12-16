@@ -2,6 +2,7 @@
 // schemas as they were): a watch lives in its repository's Repo object, which judges the globs and
 // keeps a replaced or removed watch as a version; the caller's Inbox keeps the copy `watches`
 // lists. Each is one directory batch, then one call to the Repo (2).
+import { thingOf, thingShape } from "@githost/github-shapes/notifications";
 import type * as Watches from "@githost/repo/watches";
 import * as WatchesClient from "@githost/repo/watches-client";
 import {
@@ -14,7 +15,15 @@ import {
   resolve,
   strings,
 } from "./collab-kit.ts";
-import { badArguments, object, str, toolResult, type Tool } from "./tool.ts";
+import {
+  badArguments,
+  object,
+  str,
+  toolResult,
+  type Tool,
+  type ToolContext,
+  type ToolResult,
+} from "./tool.ts";
 
 /** A watch's globs at most (the Repo's WATCH_GLOBS). */
 const MAX_GLOBS = 10;
@@ -25,8 +34,15 @@ const WATCH_ID = {
     'The watch\'s name, yours to choose: 1 to 64 letters, digits, ".", "_" or "-" (e.g. "agents-md"). Setting it again replaces it.',
 };
 
-/** A watch as the tools answer it: its name, globs, and the branch it follows. */
+/** A watch as the tools answer it: its name, and its globs and branch, or the thing it waits on. */
 function shaped(w: Watches.Val) {
+  if (w.once !== undefined)
+    return {
+      id: w.watchId,
+      ...thingShape(w.once.thing),
+      why: w.once.why,
+      expires_at: new Date(w.once.expiresAt).toISOString(),
+    };
   return {
     id: w.watchId,
     paths: w.paths,
@@ -38,15 +54,69 @@ function shaped(w: Watches.Val) {
   };
 }
 
+/** `watch` on one thing: kept until it's done, or answered now when it is already. */
+async function watchOnce(
+  ctx: ToolContext,
+  repoId: number,
+  id: string,
+  ask: { readonly thing: Watches.Thing; readonly why: string },
+): Promise<ToolResult> {
+  const put = await ctx.call("repo", (token) =>
+    WatchesClient.putOnce(collab(ctx, token), repoId, id, ask),
+  );
+  if ("done" in put)
+    return toolResult(
+      false,
+      { id, ...thingShape(ask.thing), done: put.done.what },
+      "already done: " + put.done.what + ". No watch was kept.",
+    );
+  return toolResult(
+    false,
+    { ...shaped(put.watch), waits_for: put.waitsFor },
+    "waiting for " +
+      put.waitsFor +
+      "; you'll be told once, as \"" +
+      put.watch.watchId +
+      '"',
+  );
+}
+
 const watch: Tool = {
   name: "watch",
-  title: "Watch paths",
+  title: "Watch paths, or wait for one thing",
   description:
-    'Hear when someone else changes these paths, without polling. When another principal\'s push or commit changes a matching path on the ref, you get one notification (reason "watch", one thread per watch), and nothing more from this watch until you read that thread (read_notification); later changes widen the thread instead. Your own commits never ring. Globs are rooted at the repository\'s top: `*` stays within a directory, `**` spans any ("**/AGENTS.md" is every AGENTS.md), and a trailing "/" means everything under it.',
+    "Be told, without polling. Name ONE THING and you're told once when it's done, with your own `why`, and the watch is gone: `commit` (every githost build of it has finished, or none runs), `run` (that build finished), `issue` (closed) or `pull_request` (merged or closed). After a push, watch the commit: you don't need a run's number. The answer says what it's waiting for, or `done` if it already is. If you're asleep it wakes you, except that without a budget only your own tree's acts do; then it waits in your notifications. After 30 days you're told it hasn't happened. Or name `paths` and hear when someone else changes them: when another principal's push or commit changes a matching path on the ref, you get one notification (reason \"watch\", one thread per watch), and nothing more from this watch until you read that thread (read_notification); later changes widen the thread instead. Your own commits never ring. Globs are rooted at the repository's top: `*` stays within a directory, `**` spans any (\"**/AGENTS.md\" is every AGENTS.md), and a trailing \"/\" means everything under it.",
   inputSchema: object(
     {
       repo: S.repo,
       id: WATCH_ID,
+      commit: {
+        type: "string",
+        description:
+          "Wait for this commit's builds: its full 40-character sha.",
+      },
+      run: {
+        type: "integer",
+        minimum: 1,
+        description: "Wait for this build (a workflow run) to finish.",
+      },
+      issue: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "Wait for this issue to close, by its number. An issue kept as a file closes when its state: reaches its folder's closed value; you hear a few seconds after that commit.",
+      },
+      pull_request: {
+        type: "integer",
+        minimum: 1,
+        description: "Wait for this pull request to merge or close.",
+      },
+      why: {
+        type: "string",
+        maxLength: 500,
+        description:
+          "Required with one thing: why you're waiting and what you mean to do then. You're told it with the answer, when you may have forgotten.",
+      },
       paths: {
         type: "array",
         items: { type: "string" },
@@ -56,12 +126,17 @@ const watch: Tool = {
       },
       ref: {
         type: "string",
-        description: "A branch (or a full ref). Default: the default branch.",
+        description:
+          "With paths: a branch (or a full ref). Default: the default branch.",
       },
     },
-    ["repo", "id", "paths"],
+    ["repo", "id"],
   ),
-  annotations: { title: "Watch paths", ...EDIT, destructiveHint: false },
+  annotations: {
+    title: "Watch paths, or wait for one thing",
+    ...EDIT,
+    destructiveHint: false,
+  },
   purpose: COLLAB_PURPOSE,
   bound: 2,
   write: true,
@@ -71,10 +146,24 @@ const watch: Tool = {
     const id = str(a, "id");
     if (id === undefined)
       return badArguments("id is required: the watch's name");
+    const named = thingOf(a);
+    if (named !== undefined) {
+      if ("wrong" in named) return badArguments(named.wrong);
+      const why = str(a, "why");
+      if (why === undefined)
+        return badArguments(
+          "why is required: why you're waiting, which you're told with the answer",
+        );
+      const names = await resolve(ctx, r.owner, r.name, []);
+      if (isResult(names)) return names;
+      return watchOnce(ctx, names.repo.id, id, { thing: named.thing, why });
+    }
     const paths = strings(a, "paths", MAX_GLOBS);
     if (typeof paths === "string") return badArguments(paths);
     if (paths === undefined || paths.length === 0)
-      return badArguments("paths is required: at least one path glob");
+      return badArguments(
+        "paths is required: at least one path glob (or name one commit, run, issue or pull_request to wait for)",
+      );
     const names = await resolve(ctx, r.owner, r.name, []);
     if (isResult(names)) return names;
     const repoId = names.repo.id;
@@ -84,16 +173,18 @@ const watch: Tool = {
         paths,
       }),
     );
-    const w = shaped(put.watch);
+    const w = put.watch;
     return toolResult(
       false,
-      { ...w, created: put.created },
+      { ...shaped(w), created: put.created },
       "watching " +
         w.paths.join(", ") +
         " on " +
-        (w.branch ?? w.ref ?? "the default branch") +
+        (w.ref === null
+          ? "the default branch"
+          : w.ref.replace(/^refs\/heads\//, "")) +
         ' as "' +
-        w.id +
+        w.watchId +
         '"',
     );
   },

@@ -3,10 +3,10 @@
 // waits on, so Home lists the decisions asked of you across repositories in one read.
 //
 // - Who it waits on: the accounts its `for:` names (a bare name is the owner's agent first, then
-//   the login, as @mentions resolve), as main's feed does. One that names nobody feeds no one: the
-//   repository's owner is an organization's account as often as a person's, and would collect every
-//   unnamed decision of a busy repository; the record page's own list still shows them to whoever
-//   administers it. The asker isn't fed when feedback comes back: that reaches them as a notification.
+//   the login, as @mentions resolve), as main's feed does. One that names nobody waits on the
+//   repository's owner, as its project page says, when that's a person (or an agent). An
+//   organization's isn't fed: it's no one's Home, and its admins aren't asked one by one; the
+//   record page's own list still shows them to whoever administers it. The asker isn't fed when feedback comes back: that reaches them as a notification.
 // - A record pass marks the decision paths its diff touched (a rebuild or a lost index marks every
 //   one), in its transaction, and arms record/feed. Local SQL, no subrequest.
 // - record/feed: one step reads at most FEED_PATHS marked paths, resolves their names in one
@@ -35,7 +35,7 @@ const FOR_NAMES = DirectoryPort.MAX_OWNER_NAMES;
 /** Characters a card's text field keeps, and the options it lists. */
 const TEXT = 300;
 const OPTIONS = 10;
-/** A queued step older than this is taken as lost, and another is queued. */
+/** A step queued longer ago than this may be lost: arming again looks for it. */
 const ARM_STALE_MS = 60_000;
 
 /** A decision file's card, as an Inbox keeps it (Inbox.DecisionEntry.card) and Home shows it. */
@@ -130,12 +130,15 @@ function sameCard(a: string, b: string): boolean {
   return strip(a) === strip(b);
 }
 
-/** Queue the feed's step, unless one is queued and not stale. In the caller's transaction. */
+/**
+ * Queue the feed's step, unless one is queued. A mark past ARM_STALE_MS lost its message, or it waits
+ * in a queue that's behind: ensure tells which. In the caller's transaction.
+ */
 function arm(sql: Repo.Context["sql"], now: number, due = now): void {
   const armed = RecordSql.metaGet(sql, "feed_armed");
   if (armed !== undefined && Number(armed) > now - ARM_STALE_MS) return;
   RecordSql.metaSet(sql, "feed_armed", String(now));
-  QueueSql.enqueue(
+  QueueSql.ensure(
     sql,
     { type: "record/feed" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
@@ -186,9 +189,12 @@ async function step(access: Repo.ContextAccess, now: number): Promise<void> {
   );
   const page: string[] = [];
   const names = new Set<string>();
+  // A decision that names nobody waits on the owner: whether that's an organization is read too.
+  let unnamed = false;
   for (const path of marks) {
     const r = read.get(path);
     const asked = r === undefined ? [] : namesOf(frontOf(r.front));
+    if (r !== undefined && asked.length === 0) unnamed = true;
     const more = asked.filter((n) => !names.has(n));
     if (page.length > 0 && names.size + more.length > FOR_NAMES) break;
     for (const n of more) names.add(n);
@@ -196,7 +202,7 @@ async function step(access: Repo.ContextAccess, now: number): Promise<void> {
   }
   let people: RecordPeople.People;
   try {
-    people = await RecordPeople.people(context, [], [...names]);
+    people = await RecordPeople.people(context, [], [...names], unnamed);
   } catch (e) {
     // The directory failed: the marks stay, and the step tries again in a minute rather than
     // waiting for a pass that marks another decision (a quiet repository may have none).
@@ -244,10 +250,16 @@ async function step(access: Repo.ContextAccess, now: number): Promise<void> {
       if (r !== undefined) {
         const front = frontOf(r.front);
         card = cardOf(r, front);
-        const ids = namesOf(front).flatMap((n) => {
-          const a = people.account(n);
-          return a === null ? [] : [a];
-        });
+        const asked = namesOf(front);
+        const ids =
+          asked.length === 0
+            ? people.owner !== null && !people.owner.organization
+              ? [context.entity.ownerId]
+              : []
+            : asked.flatMap((n) => {
+                const a = people.account(n);
+                return a === null ? [] : [a];
+              });
         const json = JSON.stringify(card);
         for (const id of ids) want.set(id, json);
       }

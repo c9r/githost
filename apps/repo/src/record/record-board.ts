@@ -67,19 +67,69 @@ const BOARD_RANGE =
   "FROM record_files INDEXED BY record_files_kind_path WHERE kind = 'issue' AND path >= ? AND path < ? " +
   "AND (project = ? OR substr(project, 1, ?) = ?)";
 
+/** The most numbered issues a board reads: the open ones first, newest first, then the closed. */
+const NUMBERED_SCAN = Record_.BOARD_SCAN;
+/** The most cards a board reads: its issue files and its numbered issues. */
+const ITEMS_SCAN = Record_.BOARD_SCAN + 2 * NUMBERED_SCAN;
+
+/**
+ * Numbered issues in one state as board items, newest first down issues_state, at most
+ * NUMBERED_SCAN: BOARD_ITEMS' second and third parts. One parameter, the project (the root's only).
+ */
+function numberedArm(state: "open" | "closed"): string {
+  return (
+    "SELECT * FROM (SELECT '#' || i.number, '', i.title, " +
+    "json_object('labels', json((SELECT json_group_array(l.name) FROM issue_labels il JOIN labels l ON l.label_id = il.label_id AND l.deleted_at IS NULL WHERE il.number = i.number))), " +
+    "i.updated_at, i.created_at, NULL, 0, NULL, NULL, i.number, " +
+    (state === "closed" ? "'closed'" : "COALESCE(i.board_state, 'open')") +
+    ", i.board_rank, " +
+    "(SELECT json_group_array(a.account_id) FROM issue_assignees a WHERE a.number = i.number) " +
+    "FROM issues i INDEXED BY issues_state WHERE i.state = '" +
+    state +
+    "' AND ? = '' AND i.is_pull = 0 ORDER BY i.number DESC LIMIT " +
+    String(NUMBERED_SCAN) +
+    ")"
+  );
+}
+
+/**
+ * A board's items: its issue files (BOARD_RANGE, the first BOARD_SCAN by path) and, on the root
+ * board, the repository's numbered issues as cards beside them (projects-ux, agreed with
+ * product-head 2026-12-16), so someone whose work is in ordinary issues sees it on the board. A
+ * numbered issue's path is `#<number>`, which no issue file's is; its project is the root; its
+ * front matter holds its labels; `state0` and `rank0` are its place, kept on the issue (an open one
+ * with none is `open`, a closed one `closed`: the schema's aliases put them in the first open
+ * column and the closed one); `who0`, its assignees' account ids, which the route names. Parameters:
+ * BOARD_RANGE's five, then the project twice (null: issue files alone, as the list layout reads).
+ * Pull requests aren't cards.
+ */
+const BOARD_ITEMS =
+  "FROM (SELECT * FROM (SELECT path, project, title, front, changed_at, added_at, branch, diverged, parent, parent_written, " +
+  "NULL AS num0, NULL AS state0, NULL AS rank0, NULL AS who0 " +
+  BOARD_RANGE +
+  " ORDER BY path LIMIT " +
+  String(Record_.BOARD_SCAN) +
+  ") UNION ALL " +
+  numberedArm("open") +
+  " UNION ALL " +
+  numberedArm("closed") +
+  ")";
+
 /** The board's cards with their state, rank and due read from front matter by the schema's keys. */
 const BOARD_WITH =
   "WITH b AS (" +
-  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
-  "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS raw, " +
-  "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS rnk, " +
+  "SELECT f.path, f.project, COALESCE(n.number, f.num0) AS number, f.title, f.front, f.changed_at, f.added_at, f.branch, f.diverged, f.who0, " +
+  "COALESCE(f.state0, CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT)) AS raw, " +
+  "COALESCE(f.rank0, CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT)) AS rnk, " +
   "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS due " +
   "FROM (SELECT * " +
-  BOARD_RANGE +
+  BOARD_ITEMS +
   " ORDER BY path LIMIT ?) f " +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path" +
   "), c AS (" +
-  "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col, " +
+  "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw " +
+  // GitHub's open and closed, where the schema doesn't list them (RecordSchema.aliasesOf).
+  "ELSE (SELECT value FROM json_each(?) WHERE key = lower(raw)) END AS col, " +
   "CASE WHEN rnk IS NOT NULL AND " +
   NUMERIC("rnk") +
   " THEN CAST(rnk AS REAL) END AS num FROM b " +
@@ -92,16 +142,20 @@ const BOARD_OUTSIDE =
   " SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> '' " +
   "GROUP BY raw ORDER BY count DESC, raw LIMIT ?";
 
-/** The first cards of each column, by rank as a number, then path. */
+/**
+ * The first cards of each column: those with a rank by it as a number, then path; then the rest,
+ * newest added first, so a card someone just made is near the top, never past the page.
+ */
 const BOARD_CARDS =
   BOARD_WITH +
   ", p AS (" +
   "SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c" +
   "), n AS (" +
-  "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, path) AS rn, " +
+  "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, " +
+  "CASE WHEN num IS NULL THEN added_at END DESC, path) AS rn, " +
   "COUNT(*) OVER (PARTITION BY place) AS total FROM p" +
-  ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
-  "FROM n WHERE rn <= ? ORDER BY rn";
+  ") SELECT path, project, number, title, front, changed_at, branch, diverged, who0, raw, place, rnk, due, total " +
+  "FROM n WHERE rn > ? AND rn <= ? AND (? = 0 OR place IS ?) ORDER BY rn";
 
 /** What a sum counts as a number: a plain decimal (`-?digits[.digits]`). boardSums keeps the same rule. */
 const DECIMAL = /^-?\d+(\.\d+)?$/;
@@ -156,11 +210,11 @@ function boardSums(n: number): string {
   );
 }
 
-/** Every issue file the board reads (a view's query filters them here, not in SQL). */
+/** Every card the board reads (a view's query filters them here, not in SQL): BOARD_ITEMS'. */
 const BOARD_ALL =
-  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
-  "f.parent, f.parent_written FROM (SELECT * " +
-  BOARD_RANGE +
+  "SELECT f.path, f.project, COALESCE(n.number, f.num0) AS number, f.title, f.front, f.changed_at, f.added_at, f.branch, f.diverged, " +
+  "f.parent, f.parent_written, f.state0, f.rank0, f.who0 FROM (SELECT * " +
+  BOARD_ITEMS +
   " ORDER BY path LIMIT ?) f " +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path";
 
@@ -177,12 +231,37 @@ type CardRow = {
   readonly changed_at: number | null;
   readonly branch: string | null;
   readonly diverged: number;
+  /** A numbered issue's assignees' account ids, as JSON; null for an issue file. */
+  readonly who0: string | null;
   readonly raw: string | null;
   readonly place: string | null;
   readonly rnk: string | null;
   readonly due: string | null;
   readonly total: number;
 };
+
+/** The issue folder a repository without `.githost/` reads its default schema by (record-ops' too). */
+const DEFAULT_ISSUES = "issues";
+
+/** A numbered issue's assignees' account ids, from BOARD_ITEMS' `who0`. */
+function accountsOf(json: string): number[] {
+  const v: unknown = JSON.parse(json);
+  return Array.isArray(v)
+    ? v.filter((x): x is number => typeof x === "number")
+    : [];
+}
+
+/** Why the viewer can't move the card at a path on a branch (null: the default one), as a sentence; null when they may. */
+type Writes = (path: string, branch: string | null) => string | null;
+
+/** Whether the page offers to move a card, and why not where the viewer writes here but not to it. */
+function moves(
+  writes: Writes | null,
+  card: { readonly path: string; readonly branch: string | null },
+): { readonly movable: boolean; readonly held: string | null } {
+  const held = writes === null ? null : writes(card.path, card.branch);
+  return { movable: writes !== null && held === null, held };
+}
 
 /**
  * A project's board: three bounded queries (the unlisted states, the cards a column shows, and the
@@ -196,33 +275,26 @@ function readBoard(
   now: number,
   /** A view's written query (view-query), and whom `@me` is: the viewer's login. */
   view: { readonly q: string; readonly me: string | undefined } | null = null,
-  /** Whether the viewer may write a path on the default branch; null when they can't write at all. */
-  writes: ((path: string) => boolean) | null = null,
+  /** Null when the viewer moves no card here. */
+  writes: Writes | null = null,
+  /** Whether the viewer may push a path on the default branch, where a board's columns are written. */
+  pushes: ((path: string) => boolean) | null = null,
+  /** One column's cards from an offset, instead of every column's first page. */
+  page: Page | null = null,
 ): Record_.Board {
   const pending = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
   const builtFrom = RecordSql.metaGet(sql, "issues_from") ?? null;
-  if (issuesFolder === null)
-    return {
-      project,
-      schema: null,
-      due,
-      pending,
-      builtFrom,
-      columns: [],
-      outside: [],
-      outsideMore: false,
-      truncated: false,
-      query: null,
-      description: null,
-      columnsEditable: false,
-    };
-  const schema = RecordSchema.effectiveSchema(sql, project, issuesFolder);
+  // Without a `.githost/` folder the repository keeps no issue files, and its board is its numbered
+  // issues on the default schema's columns: a fresh repository's board is never an empty page.
+  const folder = issuesFolder ?? DEFAULT_ISSUES;
+  const schema = RecordSchema.effectiveSchema(sql, project, folder);
   const column = keyOr(schema.state.key, "state");
   const order = keyOr(schema.rank, "rank");
   const dueKey = keyOr(schema.due, "due");
   const startKey = keyOr(schema.start, "start");
   const sumKeys = schema.sums.filter((k) => KEY.test(k));
   const listed = schema.state.values;
+  const aliases = RecordSchema.aliasesOf(schema.state);
   const under = project === "" ? "" : project + "/";
   const args = [
     pathOf(column),
@@ -236,8 +308,11 @@ function readBoard(
     project,
     under.length,
     under,
-    Record_.BOARD_SCAN,
+    project,
+    project,
+    ITEMS_SCAN,
     JSON.stringify(listed),
+    JSON.stringify(aliases),
     due,
     due,
   ];
@@ -256,20 +331,22 @@ function readBoard(
       .one().n > Record_.BOARD_SCAN;
   const gathered =
     view === null || view.q.trim() === ""
-      ? gatherSql(sql, args, sumKeys)
-      : gatherQueried(sql, args.slice(6, 12), {
+      ? gatherSql(sql, args, sumKeys, page)
+      : gatherQueried(sql, args.slice(6, 14), {
           column,
           order,
           dueKey,
           startKey,
           parentKey: schema.parent,
           closed: schema.state.closed,
+          aliases,
           listed,
           sumKeys,
           due,
           q: view.q,
           me: view.me,
           today: today(now),
+          page,
         });
   const { outsideRows, rows, sums } = gathered;
   // States projects below list in schemas of their own: the board's too, not unlisted (old main's).
@@ -325,9 +402,9 @@ function readBoard(
   const family = familyOf(
     sql,
     project,
-    issuesFolder,
+    folder,
     schema,
-    args.slice(6, 12),
+    [...args.slice(6, 11), Record_.BOARD_SCAN],
     rows,
     day,
   );
@@ -355,7 +432,7 @@ function readBoard(
       pastDue:
         d !== null &&
         d < day &&
-        (schema.state.closed === null || r.raw !== schema.state.closed),
+        (schema.state.closed === null || r.place !== schema.state.closed),
       start: st !== null && DATE.test(st) ? st : null,
       fields: Object.fromEntries(
         sumKeys.flatMap((k) => {
@@ -364,7 +441,14 @@ function readBoard(
         }),
       ),
       ...family(r.path, r.project),
-      movable: writes !== null && r.branch === null && writes(r.path),
+      ...(r.who0 === null
+        ? moves(writes, r)
+        : // A numbered issue: on no branch, so whoever moves cards here moves it (triage, PATCH /record/cards).
+          {
+            movable: writes !== null,
+            held: null,
+            accounts: accountsOf(r.who0),
+          }),
     });
   }
   const columns: Record_.Column[] = [];
@@ -417,8 +501,9 @@ function readBoard(
     query: gathered.query,
     description: descriptionOf(sql, project),
     columnsEditable:
-      writes !== null &&
-      writes(RecordSchema.columnsFile(project, issuesFolder, schema)),
+      issuesFolder !== null &&
+      pushes?.(RecordSchema.columnsFile(project, issuesFolder, schema)) ===
+        true,
   };
 }
 
@@ -463,6 +548,7 @@ function familyOf(
     startKey: keyOr(s.start, "start"),
     parentKey: keyOr(s.parent, "parent"),
     closed: s.state.closed,
+    aliases: RecordSchema.aliasesOf(s.state),
   });
   const titles = new Map<string, string>();
   const parents = new Map<string, string>();
@@ -573,10 +659,22 @@ interface Gathered {
 }
 
 /** Without a query: in SQL, three bounded queries over the board's range. */
+/**
+ * One column's cards from `offset`, PAGE_CARDS of them (an agent reading a column past its first
+ * page); the board's whole first page without one.
+ */
+type Page = { readonly column: string | null; readonly offset: number };
+
+/** BOARD_CARDS' last four: the rows after `offset`, `n` of them, in `page.column` when `only`. */
+function pageArgs(page: Page, n: number, only: boolean): SqlStorageValue[] {
+  return [page.offset, page.offset + n, only ? 1 : 0, page.column];
+}
+
 function gatherSql(
   sql: SqlStorage,
   args: readonly SqlStorageValue[],
   sumKeys: readonly string[],
+  page: Page | null,
 ): Gathered {
   // States in use that the schema doesn't list, most used first: columns of their own.
   const outsideRows = sql
@@ -592,7 +690,11 @@ function gatherSql(
       BOARD_CARDS,
       ...args,
       JSON.stringify(outside.map((o) => o.value)),
-      Record_.PAGE_CARDS,
+      ...pageArgs(
+        page ?? { column: null, offset: 0 },
+        Record_.PAGE_CARDS,
+        page !== null,
+      ),
     )
     .toArray();
   // Each column's sums, over every card the board read in it.
@@ -711,6 +813,8 @@ interface ItemKeys {
   readonly startKey: string;
   readonly parentKey: string;
   readonly closed: string | null;
+  /** GitHub's open and closed where the schema doesn't list them (RecordSchema.aliasesOf). */
+  readonly aliases: Readonly<Record<string, string>>;
 }
 
 /** An issue file as a view's query sees it (view-query's Item): its parent as written, untitled. */
@@ -741,7 +845,10 @@ function itemOf(
     path: r.path,
     project: r.project,
     state: raw,
-    closed: o.closed !== null && raw === o.closed,
+    closed:
+      o.closed !== null &&
+      raw !== null &&
+      (raw === o.closed || o.aliases[raw.toLowerCase()] === o.closed),
     assignees: strings(front["assignees"]),
     labels: strings(front["labels"]),
     parent: parent === null ? null : { path: parent, title: null },
@@ -769,12 +876,14 @@ function gatherQueried(
     readonly startKey: string;
     readonly parentKey: string;
     readonly closed: string | null;
+    readonly aliases: Readonly<Record<string, string>>;
     readonly listed: readonly string[];
     readonly sumKeys: readonly string[];
     readonly due: string | null;
     readonly q: string;
     readonly me: string | undefined;
     readonly today: string;
+    readonly page: Page | null;
   },
 ): Gathered {
   const all = sql
@@ -785,8 +894,12 @@ function gatherQueried(
       title: string;
       front: string;
       changed_at: number | null;
+      added_at: number | null;
       branch: string | null;
       diverged: number;
+      state0: string | null;
+      rank0: string | null;
+      who0: string | null;
     }>(BOARD_ALL, ...range)
     .toArray();
   const { query, test } = ViewQuery.matcher(o.q, {
@@ -795,7 +908,12 @@ function gatherQueried(
   });
   const keys = new Set<string>();
   const kept = all.flatMap((r) => {
-    const front = frontJson(r.front);
+    // A numbered issue's place is kept on it, not in front matter: read by the schema's keys here.
+    const front = {
+      ...frontJson(r.front),
+      ...(r.state0 === null ? {} : { [o.column]: r.state0 }),
+      ...(r.rank0 === null ? {} : { [o.order]: r.rank0 }),
+    };
     for (const k of Object.keys(front)) keys.add(k);
     const item = itemOf(r, front, o);
     const raw = item.state;
@@ -817,7 +935,11 @@ function gatherQueried(
   // States in use that the schema doesn't list, most used first, then by name.
   const unlisted = new Map<string, number>();
   for (const k of kept)
-    if (k.raw !== null && k.raw !== "" && !o.listed.includes(k.raw))
+    if (
+      k.raw !== null &&
+      k.raw !== "" &&
+      RecordSchema.columnOf(k.raw, o.listed, o.aliases) === null
+    )
       unlisted.set(k.raw, (unlisted.get(k.raw) ?? 0) + 1);
   const outsideRows = [...unlisted]
     .map(([value, count]) => ({ value, count }))
@@ -837,9 +959,8 @@ function gatherQueried(
   const places = new Map<string | null, typeof kept>();
   for (const k of kept) {
     const place =
-      k.raw !== null && (o.listed.includes(k.raw) || shownOutside.has(k.raw))
-        ? k.raw
-        : null;
+      RecordSchema.columnOf(k.raw, o.listed, o.aliases) ??
+      (k.raw !== null && shownOutside.has(k.raw) ? k.raw : null);
     const list = places.get(place) ?? [];
     list.push(k);
     places.set(place, list);
@@ -847,12 +968,15 @@ function gatherQueried(
   const rows: CardRow[] = [];
   const sums = new Map<string | null, Record<string, number>>();
   for (const [place, list] of places) {
+    // As BOARD_CARDS orders them: ranked by number, then the rest newest added first.
     list.sort((a, b) =>
       a.num === null
         ? b.num === null
-          ? a.r.path < b.r.path
-            ? -1
-            : 1
+          ? (a.r.added_at ?? null) !== (b.r.added_at ?? null)
+            ? (b.r.added_at ?? -Infinity) - (a.r.added_at ?? -Infinity)
+            : a.r.path < b.r.path
+              ? -1
+              : 1
           : 1
         : b.num === null
           ? -1
@@ -862,7 +986,9 @@ function gatherQueried(
               ? -1
               : 1,
     );
-    for (const k of list.slice(0, Record_.PAGE_CARDS))
+    if (o.page !== null && place !== o.page.column) continue;
+    const from = o.page?.offset ?? 0;
+    for (const k of list.slice(from, from + Record_.PAGE_CARDS))
       rows.push({
         path: k.r.path,
         project: k.r.project,
@@ -872,6 +998,7 @@ function gatherQueried(
         changed_at: k.r.changed_at,
         branch: k.r.branch,
         diverged: k.r.diverged,
+        who0: k.r.who0,
         raw: k.raw,
         place,
         rnk: k.rnk,
@@ -1032,12 +1159,22 @@ function columnTops(
       project,
       under.length,
       under,
+      // Issue files alone: `next` reads who is on top from front matter, as a push writes it.
+      null,
+      null,
       Record_.BOARD_SCAN,
       JSON.stringify(open),
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(RecordSchema.aliasesOf(schema.state)).filter(([, v]) =>
+            open.includes(v),
+          ),
+        ),
+      ),
       null,
       null,
       JSON.stringify([]),
-      n,
+      ...pageArgs({ column: null, offset: 0 }, n, false),
     )
     .toArray();
   const out = new Map<string, { path: string; front: string }[]>();
@@ -1050,8 +1187,9 @@ function columnTops(
   return out;
 }
 
-export type { ItemKeys, NamedParent };
+export type { Page, ItemKeys, NamedParent, Writes };
 export {
+  moves,
   columnTops,
   DATE,
   PATH_END,

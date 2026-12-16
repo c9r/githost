@@ -28,14 +28,18 @@ import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as InboxClient from "@githost/repo/inbox";
 import * as RepoClient from "@githost/repo/repo-client";
 import * as TenantClient from "@githost/repo/tenant";
 import * as Agents from "../agents/agents.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
+import * as BudgetMoneyOps from "../budget/budget-money-ops.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import type * as Credential from "../credential/credential.ts";
+import * as SessionOps from "../session/session-ops.ts";
 import { signService } from "../sign.ts";
+import * as StopOps from "../stop/stop-ops.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as TreeSql from "./tree-sql.ts";
 
@@ -48,12 +52,12 @@ const RECHAIN_PAGE = 8;
 /** Repositories handed back per tree/step, after the Tenant's page (1). */
 const HAND_PAGE = 7;
 /**
- * What one tree/step may call: the listing (1) and one page of work, whichever runs: a revoke's
+ * What one tree/step may call: the listing and a retired agent's Inbox (2) and one page of work, whichever runs: a revoke's
  * children (CASCADE_PAGE), a retirement's return and children (1 + 3 × MOVE_PAGE) or its repositories (1 + HAND_PAGE),
  * or children told a new chain or a narrower grant (RECHAIN_PAGE).
  */
 const STEP_COST =
-  1 + Math.max(CASCADE_PAGE, 1 + 3 * MOVE_PAGE, 1 + HAND_PAGE, RECHAIN_PAGE);
+  2 + Math.max(CASCADE_PAGE, 1 + 3 * MOVE_PAGE, 1 + HAND_PAGE, RECHAIN_PAGE);
 /** A failed step tries again after this, doubling up to the cap. */
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 5 * 60_000;
@@ -67,8 +71,8 @@ const RESTORED_TOKEN: Credential.TokenCreateBody = {
   refs: null,
   paths: null,
   agentsOrg: null,
-  // An agent's token lasts until it's revoked, as main's did.
-  expires: { kind: "never" },
+  // An agent's: until it's revoked, or the token that restores it ends.
+  expires: { kind: "default" },
 };
 
 const forbidden = (message: string): HttpError =>
@@ -146,7 +150,10 @@ function queueStep(context: Account.Context, scheduled: number): void {
 
 /**
  * POST /revoke: this account's credentials end, it stays revoked until a restore, and everything
- * below it follows (the tree/step saga). Repeating it changes nothing but makes sure the saga runs.
+ * below it follows (the tree/step saga). An agent's session is stopped on its runner, from its own
+ * queue; its token ended here, so what it hadn't pushed stays in its folder there. Its home is told
+ * it was revoked, which also cuts off what a retired one was left to finish. Repeating it changes
+ * nothing but makes sure the saga runs.
  */
 async function revoke(
   access: Account.ContextAccess,
@@ -162,6 +169,14 @@ async function revoke(
     if (admin) TreeSql.setRevokedByAdmin(context.sql, true);
     if (already === null) {
       AccountOps.endAccountIn(context, { revokedAt }, now);
+      if (context.entity.type === "Bot") {
+        SessionOps.stopEnded(context, enderOf(access), now);
+        StreamOps.record(
+          context,
+          { type: "account/revoked", accountId: context.entity.accountId },
+          now,
+        );
+      }
       // An agent's seals from before are refused at repo from here (grant-stale).
       bumped = AgentsOps.bumpGrantVersion(context, now);
       TreeSql.markListed(context.sql, now);
@@ -173,6 +188,21 @@ async function revoke(
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is revoked");
   return { accountId: context.entity.accountId, revokedAt };
+}
+
+/** Who ends this account: the caller, or in a cascade the agent that made this one, by its id. */
+function enderOf(access: Account.ContextAccess): {
+  readonly id: number | undefined;
+  readonly login: string | undefined;
+} {
+  const principal = AccountOps.principalOf(access);
+  return {
+    id:
+      principal?.id ??
+      actingFor(access, "cascade") ??
+      actingFor(access, "cascade-admin"),
+    login: principal?.login,
+  };
 }
 
 /**
@@ -270,7 +300,7 @@ async function restore(
     context,
     RESTORED_TOKEN,
     now,
-    principal?.id ?? null,
+    CredentialOps.giverOf(access),
   );
   if (bumped)
     await AgentsOps.deliverGrantChange(access, "The agent is restored");
@@ -301,8 +331,9 @@ async function requireRetirer(access: Account.ContextAccess): Promise<void> {
 /**
  * POST /retire: the agent ends for good. Its credentials end at once and its grant version goes up,
  * reaching its home Tenant (1) before the answer; the tree/step saga then frees its name, moves its
- * children up to its creator and hands its repositories to its owner. Repeating it changes nothing
- * but makes sure the saga runs.
+ * children up to its creator and hands its repositories to its owner. Its session is stopped on its
+ * runner, from its own queue, and until that ends its session token may save its work and nothing else
+ * (StopOps.putRetired). Repeating it changes nothing but makes sure the saga runs.
  */
 async function retire(
   access: Account.ContextAccess,
@@ -322,7 +353,21 @@ async function retire(
     let bumped = false;
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);
+      const by = AccountOps.principalOf(access);
+      if (
+        SessionOps.stopEnded(context, enderOf(access), now) &&
+        by !== undefined
+      )
+        StopOps.putRetired(context, by, now);
+      // Its home stops listing it as its maker's. What its session may still save is judged by its
+      // seal's chain, not by that list.
+      StreamOps.record(
+        context,
+        { type: "account/retired", accountId: context.entity.accountId },
+        now,
+      );
       bumped = AgentsOps.bumpGrantVersion(context, now);
+      BudgetMoneyOps.close(context, by?.id ?? null, now);
       TreeSql.markListed(context.sql, now);
     }
     TreeSql.startRetire(context.sql);
@@ -342,7 +387,7 @@ async function rechain(
   access: Account.ContextAccess,
   body: Agents.RechainBody,
   now: number,
-): Promise<void> {
+): void {
   const { context } = access;
   const from = actingFor(access, "tree");
   const tree = AgentsSql.selectTree(context.sql, context.entity.accountId);
@@ -362,6 +407,14 @@ async function rechain(
       creatorId: body.to,
       chain: body.chain,
     });
+    if (from === body.to)
+      BudgetMoneyOps.followChain(context, body.to, body.chain, now);
+    else
+      BudgetMoneyOps.moveTo(
+        context,
+        { creatorId: body.to, retired: move === undefined, limited },
+        now,
+      );
     // Its home's copy of the chain follows (queued: the move answers without waiting on it).
     StreamOps.record(
       context,
@@ -567,12 +620,12 @@ function addChild(
 /** Record a child here (a creator's own act, or POST /tree/children), in one transaction. */
 function recordChild(
   context: Account.Context,
-  { childId, moved }: Agents.ChildBody,
+  childId: number,
   now: number,
 ): void {
   context.storage.transactionSync(() => {
-    // Once: a saga's repeat finds it recorded, and its share already its own.
-    if (TreeSql.insertChild(context.sql, childId, now) && moved !== undefined)
+        childId,
+    TreeSql.insertChild(context.sql, childId, now);
     followChild(context, childId, now);
   });
 }
@@ -603,7 +656,7 @@ function parseChild(body: unknown): Agents.ChildBody {
   const isCount = (v: unknown): v is number =>
     typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
-  const { childId, tokenId, moved, grantVersion, arrived } = body;
+  const { childId, tokenId, grantVersion, arrived } = body;
   if (!isId(childId)) throw invalid("childId: an account id");
   if (tokenId !== null && typeof tokenId !== "string")
     throw invalid("tokenId: the token that made it, or null");
@@ -618,11 +671,17 @@ function parseChild(body: unknown): Agents.ChildBody {
     !isCount(moved.allotted)
   )
     throw invalid("moved: {from: an account id, allotted: micro-dollars}");
+  if (moved.back !== undefined && !isCount(moved.back))
+    throw invalid("moved.back: micro-dollars, or absent");
   return {
     childId,
     tokenId,
     grantVersion,
-    moved: { from: moved.from, allotted: moved.allotted },
+    moved: {
+      from: moved.from,
+      allotted: moved.allotted,
+      back: moved.back ?? 0,
+    },
   };
 }
 
@@ -649,17 +708,17 @@ function parseMaking(body: unknown): Agents.MakingBody {
  * grant hasn't ended, the child's lies within it, the chain has room, and the budget comes out of
  * its headroom, so two creations at once can't spend the same dollar. The child is recorded here,
  * and again once it's constructed (POST /tree/children), for a revoke that ran in between and found
- * no account. A creation tried again finds it recorded: judged again, and allotted nothing more.
+ * no account. A creation tried again finds it recorded: judged again, and given nothing more.
  */
-function startMaking(
+async function startMaking(
   access: Account.ContextAccess,
   body: Agents.MakingBody,
   now: number,
-): Agents.Making {
+): Promise<Agents.Making> {
   requireTreeService(access);
   const { context } = access;
   const { sql, entity } = context;
-  return context.storage.transactionSync(() => {
+  const { making, added } = context.storage.transactionSync(() => {
     const tree = AgentsSql.selectTree(sql, entity.accountId);
     const held = AgentsSql.selectGrant(sql, entity.accountId);
     // Unreadable is refused, never read as "no grant", which bounds nothing.
@@ -668,8 +727,7 @@ function startMaking(
     if (entity.revokedAt !== null || entity.retiredAt !== null)
       throw forbidden("A revoked or retired agent makes no agents");
     const own = held.grant;
-    if (own !== null && own.expiresAt !== null && own.expiresAt <= now)
-      throw forbidden("This agent's grant has ended, so it makes no agents");
+    AgentsOps.requireAgentsWrite(entity.login, own, now);
     const excess = own === null ? [] : excessOf(own, body.grant);
     if (excess.length > 0)
       throw invalid("the grant exceeds this agent's own: " + excess.join(", "));
@@ -682,16 +740,24 @@ function startMaking(
           String(chain.length) +
           ")",
       );
-    else {
-      const given =
-        null;
-      if (given !== body.budget)
-        throw invalid(
-          "budget: this agent is already being made with another budget; give the same one to finish it",
-        );
-    }
-    return { chain, grantVersion: held.version };
+    return {
+      making: { chain, grantVersion: held.version, grant, chosen },
+      added: TreeSql.insertChild(sql, body.childId, now),
+    };
   });
+  try {
+    const budgetId = await BudgetMoneyOps.shareMaking(
+      access,
+      body.childId,
+      { amount: body.budget, again: !added },
+      now,
+    );
+    return { ...making, budgetId };
+  } catch (error) {
+    // Refused, nothing was given: the child this recorded isn't being made.
+    if (added && isFinal(error)) TreeSql.deleteChild(sql, body.childId);
+    throw error;
+  }
 }
 
 /** DELETE /tree/making/:id: the child wasn't made: its record goes, and its budget comes back. */
@@ -704,6 +770,7 @@ function cancelMaking(
   const { context } = access;
   return context.storage.transactionSync(() => {
     if (!TreeSql.deleteChild(context.sql, childId)) return false;
+    BudgetMoneyOps.unshareMaking(context, childId, now);
     return true;
   });
 }
@@ -724,7 +791,7 @@ const isFinal = (error: unknown): boolean =>
 
 /**
  * Tell the listing this account's mark as of `at` (1): an agent's owner, or the directory's copy
- * for a person or an organization. True when it's told, or refused for good.
+ * for a person or an organization; and a retired agent's Inbox that it is (1). True when it's told, or refused for good.
  */
 async function tellListing(
   context: Account.Context,
@@ -754,6 +821,22 @@ async function tellListing(
           at,
         },
       );
+      // Retired: its Inbox passes on what's addressed to it, to whom the directory now says.
+      if (entity.retiredAt !== null)
+        await InboxClient.retired(
+          {
+            InboxDomain: env.InboxDomain,
+            token: await signService({
+              keys: env.SERVICE_KEYS,
+              purpose: "retire",
+              aud: ["repo"],
+              acting: { for: entity.accountId },
+              rid,
+            }),
+          },
+          { accountId: entity.accountId },
+          { at: entity.retiredAt },
+        );
     } else
       await setRevoked(
         {
@@ -835,14 +918,8 @@ async function moveChild(
     };
     await AgentsClient.addChild(
       creator,
-      { accountId: tree.creatorId },
-      {
-        childId,
-        tokenId: null,
-        moved: {
-          from: context.entity.accountId,
-        },
-      },
+      { accountId: toId },
+      { childId, tokenId: null },
     );
     await AgentsClient.rechainAgent(
       {
@@ -944,12 +1021,6 @@ async function retirePage(
   if (state.retirePhase === "children") {
     const tree = AgentsSql.selectTree(sql, entity.accountId);
     if (tree === undefined) return false;
-    // Its budget first: what its children take up with them is the creator's once it's back there.
-    try {
-    } catch (error) {
-      console.error("tree/step: giving the budget back", error);
-      if (!isFinal(error)) return true;
-    }
     const children = TreeSql.pageChildren(sql, state.retireAfter, MOVE_PAGE);
     const done = await Promise.all(
       children.map((id) => moveChild(context, tree, id, rid)),

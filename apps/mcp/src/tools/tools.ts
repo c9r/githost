@@ -8,6 +8,7 @@ import {
   ackDelivery,
   notifications,
   readNotification,
+  receipts,
   send,
   takeDelivery,
   watches,
@@ -28,7 +29,7 @@ import {
   reviewPullRequest,
   updatePullRequest,
 } from "./pull-tools.ts";
-import { programStatus, project, record } from "./record-tool.ts";
+import { programStatus, project, record, recordReads } from "./record-tool.ts";
 import { repos } from "./repos-tool.ts";
 import { reportUsage, session, whoami } from "./session-tools.ts";
 import {
@@ -36,6 +37,7 @@ import {
   agents,
   budget,
   fund,
+  setBudget,
   renewAgent,
   retireAgent,
   setGoal,
@@ -43,6 +45,7 @@ import {
   stopAgent,
   transcript,
 } from "./supervisor-tools.ts";
+import { removeStatus, status, statusSince, statuses } from "./status-tools.ts";
 import type { Tool } from "./tool.ts";
 import {
   compare,
@@ -57,9 +60,12 @@ import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
 import {
   askDecision,
+  chatDecide,
   decide,
   decision,
   recordReportedDecision,
+  tellAboutDecision,
+  replyToDecision,
 } from "./decision-tools.ts";
 import {
   showDecision,
@@ -69,9 +75,12 @@ import {
   viewMarkSeen,
 } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
+import { correctAssumption } from "./assumption-tool.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
 const AGENT_TOOLS: readonly Tool[] = [
+  status,
+  removeStatus,
   issues,
   issue,
   openIssue,
@@ -96,6 +105,9 @@ const AGENT_TOOLS: readonly Tool[] = [
   askDecision,
   decide,
   recordReportedDecision,
+  tellAboutDecision,
+  replyToDecision,
+  correctAssumption,
   pullRequest,
   pullFiles,
   openPullRequest,
@@ -111,9 +123,11 @@ const AGENT_TOOLS: readonly Tool[] = [
   takeDelivery,
   ackDelivery,
   send,
+  receipts,
   session,
   whoami,
   reportUsage,
+  statusSince,
 ];
 
 /** A supervisor's tools, in the gateway's SUPERVISOR_TOOLS order (supervise.ts). */
@@ -121,6 +135,7 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   startAgent,
   agents,
   agent,
+  statuses,
   setGoal,
   stopAgent,
   renewAgent,
@@ -128,10 +143,20 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   transcript,
   budget,
   fund,
+  setBudget,
 ];
 
 /** What a person's own connection sees, in the gateway's CONNECTOR_TOOLS order. */
-const CONNECTOR_TOOLS: readonly Tool[] = [repos, programStatus, project, board];
+const CONNECTOR_TOOLS: readonly Tool[] = [
+  repos,
+  programStatus,
+  recordReads,
+  project,
+  board,
+  decision,
+  search,
+  chatDecide,
+];
 
 /** The views' tools: listed only to a person's connection whose client draws views. */
 const VIEW_TOOLS: readonly Tool[] = [
@@ -142,7 +167,10 @@ const VIEW_TOOLS: readonly Tool[] = [
   viewMarkSeen,
 ];
 
-/** Every registered tool, once each: what the table's own test walks. */
+/**
+ * Every registered tool, once each: what the table's own test walks. `record` and `decide` are each
+ * two tools of one name, an agent's and a connection's: no caller is listed both.
+ */
 const ALL_TOOLS: readonly Tool[] = [
   ...new Set([
     ...AGENT_TOOLS,

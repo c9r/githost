@@ -1,10 +1,17 @@
 // The refs aspect's types: a repository's refs, the commands a push, merge or commit runs against
 // them, and their results. The compare-and-swap runs inside the caller's transactionSync, with the
 // pack row (plat-pack's receive) or the merge's commit, so refs never point at objects not listed.
+import type { Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** The all-zero id: a ref that doesn't exist (as `old`, a create; as `new`, a delete). */
 const ZERO_OID = "0".repeat(40);
+
+/** Where an agent's unpushed work is saved when its session ends: `ended/<login>/<time>`. */
+const ENDED = "refs/heads/ended/";
+
+/** Saved work: a push of it starts nothing (no workflow, no `pushed` hook), whoever it's read by. */
+const isEnded = (ref: string): boolean => ref.startsWith(ENDED);
 
 interface RefVal {
   readonly name: string;
@@ -27,6 +34,11 @@ interface RefCommand {
   readonly forced?: boolean | undefined;
   /** This update's reason when it isn't the write's (a push's bypass of a pull request requirement). */
   readonly reason?: Repo.RefReason | undefined;
+  /**
+   * The parts of the branch's rule this update was let past, by GitHub's rule names (`pull_request`,
+   * `non_fast_forward`): written to the audit log with it. Absent or empty: none.
+   */
+  readonly skipped?: readonly string[] | undefined;
   /**
    * The paths this update changes, as its writer knew them (a push's engine paths, a server-side
    * commit's edits); null or absent: unknown, which readers (watches, overlap) treat as wide, or
@@ -62,6 +74,7 @@ interface RefListQuery {
   /** The last name of the previous page, or "". */
   readonly after: string;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** `GET /refs/branches`: a branch, and whether a protection rule covers it. */
@@ -93,6 +106,12 @@ interface RefCounts {
   readonly tags: number;
 }
 
+/** The code commit under one or more issue commits, and how many of those there are. */
+interface StandsFor {
+  readonly oid: string;
+  readonly since: number;
+}
+
 /** Who moves the refs and why: recorded on each command's ref_log row. */
 interface RefWrite {
   readonly by: Repo.Actor | null;
@@ -100,11 +119,22 @@ interface RefWrite {
   readonly reason: Repo.RefReason;
   /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;
-  readonly chain: readonly Repo.AccountId[];
-  /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
-  readonly login?: string | null | undefined;
-  /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
-  readonly hook?: string | undefined;
+  /**
+   * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
+   * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
+   */
+  readonly choosesDefault?: boolean | undefined;
+  /**
+   * What githost wrote, where it isn't a push: an issue or a comment. `push` hooks judge it as any
+   * commit; nothing that reacts to a push does (push workflows, `push` hooks).
+   */
+  readonly as?: "issue" | undefined;
+  /**
+   * The commit this one stands for, where an issue route made it and checked that every path it writes
+   * is an issue's or a question's Markdown: it changes no code, so checks and approvals there hold
+   * here, and the pulls it heads move quietly. Never set for a pushed commit, whatever it changes.
+   */
+  readonly standsFor?: StandsFor | undefined;
 }
 
 /**
@@ -112,10 +142,15 @@ interface RefWrite {
  * newest first, before `before` (the API's and web's history).
  */
 type RefLogQuery =
-  | { readonly after: number; readonly limit: number }
+  | {
+      readonly after: number;
+      readonly limit: number;
+      readonly skip?: number | undefined;
+    }
   | {
       readonly before: number | null;
       readonly limit: number;
+      readonly skip?: number | undefined;
       /** One ref's history only (ref_log_ref), else every ref's. */
       readonly ref?: string | undefined;
     };
@@ -153,6 +188,7 @@ interface KeptQuery {
   readonly ref: string | null;
   readonly before: number | null;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** A page of deleted refs: `next` is where the following page starts (a seq), null when done. */
@@ -172,6 +208,25 @@ interface KeptRestore {
 interface KeptExpired {
   readonly before: string;
   readonly kept: number;
+}
+
+/** DELETE /refs/kept's and /refs/kept/:seq's answer (202): how many kept tips it removes. */
+interface KeptRemoved {
+  readonly removed: number;
+}
+
+/**
+ * A removal of kept tips before they expired: one (its ref and when it was replaced), or every one
+ * kept then (both null). Never the tips' ids.
+ */
+interface KeptRemoval {
+  readonly id: number;
+  readonly ref: string | null;
+  readonly replacedAt: Repo.Millis | null;
+  readonly removed: number;
+  /** null: a site administrator's. */
+  readonly by: Repo.Actor | null;
+  readonly at: Repo.Millis;
 }
 
 /** What a restore did: the ref and the tip it points at now. */
@@ -233,6 +288,25 @@ function isRefName(name: string): boolean {
     .every((c) => c !== "" && !c.startsWith(".") && !c.endsWith(".lock"));
 }
 
+/**
+ * Every branch and tag `path` could start with, whole segments only, as full names: for
+ * `a/b/c`, `a`, `a/b` and `a/b/c` under refs/heads/ and refs/tags/. A path that already says
+ * refs/heads/ or refs/tags/ names that kind alone. No name is longer than a ref's may be.
+ */
+function leadingNames(path: string): string[] {
+  const kind = ["refs/heads/", "refs/tags/"].find((k) => path.startsWith(k));
+  const kinds = kind === undefined ? ["refs/heads/", "refs/tags/"] : [kind];
+  const rest = kind === undefined ? path : path.slice(kind.length);
+  const out: string[] = [];
+  let name = "";
+  for (const segment of rest.split("/")) {
+    name += (name === "" ? "" : "/") + segment;
+    if (name.length >= MAX_REF_BYTES) break;
+    for (const k of kinds) out.push(k + name);
+  }
+  return out;
+}
+
 export type {
   AcceptanceLogEntry,
   RefVal as Val,
@@ -241,6 +315,7 @@ export type {
   RefResult as Result,
   RefLogQuery as LogQuery,
   RefWrite as Write,
+  StandsFor,
   RefListQuery as ListQuery,
   RefCounts as Counts,
   Branch,
@@ -253,6 +328,17 @@ export type {
   KeptRestore,
   KeptRestored,
   KeptExpired,
+  KeptRemoval,
+  KeptRemoved,
   RefDeleted as Deleted,
 };
-export { isRefName, keptName, ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };
+export {
+  leadingNames,
+  ENDED,
+  isEnded,
+  isRefName,
+  keptName,
+  ZERO_OID,
+  LOG_LIMIT_DEFAULT,
+  LOG_LIMIT_MAX,
+};

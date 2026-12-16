@@ -8,10 +8,8 @@
 //! - Linux: `bwrap` (bubblewrap) when installed and user namespaces are allowed: read-only root,
 //!   the job directory writable, private /tmp, pid and network namespaces, die-with-parent.
 //! - Neither: the runner refuses jobs (fail closed), unless its operator said otherwise:
-//!   - GITHOST_RUNNER_ISOLATION=container (set in the Container image only): the container is the
-//!     boundary. One container per dispatch, no internet, and the runner (root) runs each job as
-//!     a user of its own, so a job can't read the runner's memory, environment or files, or
-//!     another job's. Refused if the runner isn't root, since it couldn't drop jobs to their users.
+//!   - GITHOST_RUNNER_ISOLATION=job: the container is one job's own, and nothing in it is kept from
+//!     that job. It runs as `runner`, who may `sudo`, as on GitHub's machines.
 //!   - GITHOST_RUNNER_ALLOW_UNISOLATED=1: the process group, rlimits and the clean environment
 //!     are all there is, and every job's log says that it isn't isolated.
 
@@ -25,9 +23,9 @@ use std::time::{Duration, Instant};
 pub enum Kind {
     /// No OS sandbox, and why; allowed by GITHOST_RUNNER_ALLOW_UNISOLATED=1.
     None(String),
-    /// No OS sandbox (why), in a container of its own per dispatch: each job runs as its own user
-    /// (GITHOST_RUNNER_ISOLATION=container, the Container image's setting; the runner is root).
-    Container(String),
+    /// A container that is one job's own (GITHOST_RUNNER_ISOLATION=job): the job is `runner`, who can
+    /// become root. Whatever is in the container, it may take.
+    Own,
     /// No OS sandbox, and why; jobs are refused.
     Refused(String),
     SandboxExec,
@@ -41,20 +39,14 @@ pub enum Fallback {
     Refuse,
     /// GITHOST_RUNNER_ALLOW_UNISOLATED=1: run them, unisolated.
     Unisolated,
-    /// GITHOST_RUNNER_ISOLATION=container: the container is the boundary; each job its own user.
-    Container,
 }
 
-/// The first user id jobs run as in a container; each job of the dispatch gets the next one.
-pub const JOB_UID_BASE: u32 = 20_000;
-const JOB_UIDS: u32 = 10_000;
-
-/// A user id for the next job (in a container, where the runner is root and jobs aren't).
-pub fn next_job_uid() -> u32 {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    JOB_UID_BASE + NEXT.fetch_add(1, Ordering::Relaxed) % JOB_UIDS
-}
+/// `runner` in the image: who a job is in a container of its own.
+pub const RUNNER_UID: u32 = 1001;
+/// That user's home in the system's own list. It leads to the job's HOME, because ssh reads it there.
+pub const RUNNER_HOME: &str = "/home/runner";
+/// Where setup actions keep the tools they install, in the image: GitHub's path.
+pub const TOOL_CACHE: &str = "/opt/hostedtoolcache";
 
 /// Whether this process is root (its effective user id is 0).
 pub fn is_root() -> bool {
@@ -81,6 +73,46 @@ pub fn give(root: &Path, uid: u32, gid: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// From here on this thread opens, writes and follows links to files as `uid`, and no more: what
+/// the kernel refuses that user, it refuses the runner. None is the runner itself again. Threads
+/// it starts begin as it is; a program it starts gets the rights of its own user, so `spawn` says
+/// which. Only root can change it.
+#[cfg(target_os = "linux")]
+pub fn act_as(uid: Option<u32>) -> io::Result<()> {
+    let id = uid.unwrap_or(0);
+    unsafe {
+        libc::setfsgid(id as libc::gid_t);
+        libc::setfsuid(id as libc::uid_t);
+        // Neither reports a failure: asking for an impossible id changes nothing and says which holds.
+        if libc::setfsuid(libc::uid_t::MAX) as u32 != id || libc::setfsgid(libc::gid_t::MAX) as u32 != id {
+            return Err(io::Error::other(format!("this system doesn't let the runner use files as user {id}")));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn act_as(uid: Option<u32>) -> io::Result<()> {
+    match uid {
+        Some(_) => Err(io::Error::other("a user for each job needs Linux; don't run this runner as root")),
+        None => Ok(()),
+    }
+}
+
+/// A regular file's text (at most `max` bytes of it), or none: never waits on a pipe that a job
+/// put where the file belongs.
+pub fn read_regular(path: &Path, max: u64) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut b = Vec::new();
+    f.take(max).read_to_end(&mut b).ok()?;
+    Some(String::from_utf8_lossy(&b).into_owned())
+}
+
 #[derive(Debug, Clone)]
 pub struct Sandbox {
     pub kind: Kind,
@@ -93,18 +125,28 @@ pub struct Sandbox {
     pub deny_read: Vec<PathBuf>,
     /// Whether jobs may reach the network beyond loopback.
     pub network: bool,
-    /// Each job runs as a user of its own (JOB_UID_BASE…): the runner is root (a container), so
-    /// a job can't read the runner's memory, environment or files, or another job's.
-    pub job_users: bool,
 }
 
 impl Sandbox {
     pub fn none(reason: &str) -> Sandbox {
-        Sandbox { kind: Kind::None(reason.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: true, job_users: false }
+        Sandbox { kind: Kind::None(reason.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: true }
     }
 
     pub fn refused(reason: &str) -> Sandbox {
-        Sandbox { kind: Kind::Refused(reason.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: false, job_users: false }
+        Sandbox { kind: Kind::Refused(reason.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: false }
+    }
+
+    /// One job's own container. The runner is root there, to make the job's directory and then be `runner`.
+    pub fn own(root: bool) -> Sandbox {
+        if !root {
+            return Sandbox::refused("GITHOST_RUNNER_ISOLATION=job needs the runner to start as root, in its image");
+        }
+        Sandbox { kind: Kind::Own, allow_read: vec![], allow_write: vec![], deny_read: vec![], network: true }
+    }
+
+    /// The user a job runs as, where that isn't the runner's own.
+    pub fn job_uid(&self) -> Option<u32> {
+        matches!(self.kind, Kind::Own).then_some(RUNNER_UID)
     }
 
     /// Why this runner runs no jobs, when it has no sandbox and wasn't told to run them unisolated.
@@ -132,9 +174,7 @@ impl Sandbox {
                 "NONE ({why}; GITHOST_RUNNER_ALLOW_UNISOLATED=1): jobs are NOT isolated from each other or from the runner; they run as the runner's user with only a clean environment, their own process group and rlimits"
             ),
             Kind::Refused(why) => format!("none ({why}): this runner refuses jobs"),
-            Kind::Container(why) => format!(
-                "the container ({why}; GITHOST_RUNNER_ISOLATION=container): one container per dispatch with no internet, each job as a user of its own, so it can't read the runner's memory, environment or files, or another job's; jobs of one dispatch share the container's network and /tmp"
-            ),
+            Kind::Own => "this container is the job's own: steps run as `runner`, who can use sudo".into(),
             Kind::SandboxExec => format!(
                 "macOS sandbox-exec: writes only inside the job directory{}, no reads of home directories or runner data, network {}",
                 self.shared(),
@@ -155,10 +195,10 @@ impl Sandbox {
         if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
             candidates.push(Kind::SandboxExec);
         }
-        if cfg!(target_os = "linux") {
-            if let Some(b) = which("bwrap") {
-                candidates.push(Kind::Bwrap(b));
-            }
+        if cfg!(target_os = "linux")
+            && let Some(b) = which("bwrap")
+        {
+            candidates.push(Kind::Bwrap(b));
         }
         let mut why = if candidates.is_empty() {
             if cfg!(target_os = "linux") { "bwrap isn't installed".to_string() } else { "no sandbox tool on this OS".to_string() }
@@ -166,20 +206,11 @@ impl Sandbox {
             String::new()
         };
         std::fs::create_dir_all(scratch).map_err(|e| e.to_string())?;
-        // As root (a container), jobs run as users of their own: the probe tries as one of them.
-        let root = is_root();
-        let probe_uid = JOB_UID_BASE - 1;
-        if root {
-            give(scratch, probe_uid, probe_uid).map_err(|e| e.to_string())?;
-        }
         for kind in candidates {
-            let sb = Sandbox { kind: kind.clone(), allow_read: allow_read.clone(), allow_write: vec![], deny_read: deny_read.clone(), network, job_users: root };
+            let sb = Sandbox { kind: kind.clone(), allow_read: allow_read.clone(), allow_write: vec![], deny_read: deny_read.clone(), network };
             let argv = sb.wrap(vec!["/bin/sh".into(), "-c".into(), "echo ok > probe".into()], scratch);
             let mut cmd = Command::new(&argv[0]);
             cmd.args(&argv[1..]).current_dir(scratch).stdin(Stdio::null());
-            if root {
-                as_user(&mut cmd, probe_uid);
-            }
             let out = cmd.output();
             match out {
                 Ok(o) if o.status.success() && std::fs::read_to_string(scratch.join("probe")).is_ok_and(|s| s.trim() == "ok") => {
@@ -192,19 +223,10 @@ impl Sandbox {
                 Err(e) => why = format!("{}: {e}", argv[0]),
             }
         }
-        Ok(Sandbox::without(fallback, &why, is_root()))
-    }
-
-    /// No working sandbox (`why`): what `fallback` makes of it. Container mode needs `root`.
-    pub fn without(fallback: Fallback, why: &str, root: bool) -> Sandbox {
-        match fallback {
-            Fallback::Refuse => Sandbox::refused(why),
-            Fallback::Unisolated => Sandbox::none(why),
-            Fallback::Container if root => Sandbox { kind: Kind::Container(why.into()), allow_read: vec![], allow_write: vec![], deny_read: vec![], network: true, job_users: true },
-            Fallback::Container => Sandbox::refused(&format!(
-                "{why}; GITHOST_RUNNER_ISOLATION=container needs the runner to start as root, to run each job as a user of its own"
-            )),
-        }
+        Ok(match fallback {
+            Fallback::Refuse => Sandbox::refused(&why),
+            Fallback::Unisolated => Sandbox::none(&why),
+        })
     }
 
     /// The command line that runs `argv` inside the sandbox, for a job rooted at `root`.
@@ -212,8 +234,8 @@ impl Sandbox {
         let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let root_s = root.to_string_lossy().to_string();
         match &self.kind {
-            Kind::None(_) | Kind::Container(_) => argv,
-            // Never runs a job (dispatches are refused first); if anything asked, it fails.
+            Kind::None(_) | Kind::Own => argv,
+            // Never runs a job (it's refused first); if anything asked, it fails.
             Kind::Refused(_) => vec!["/bin/sh".into(), "-c".into(), "echo 'githost-runner: no sandbox; jobs are refused' >&2; exit 1".into()],
             Kind::SandboxExec => {
                 let q = |p: &Path| {
@@ -245,7 +267,7 @@ impl Sandbox {
                 for a in ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] {
                     v.push(a.into());
                 }
-                // The runner's data (other jobs' workspaces, other dispatches' objects) is hidden
+                // The runner's data (other jobs' workspaces, other jobs' objects) is hidden
                 // even though this job's directory lives in it: an empty tmpfs over it, then the
                 // job's own directory bound back in below. The probe runs this same shape.
                 for p in &self.deny_read {
@@ -290,6 +312,13 @@ pub struct Limits {
     pub processes: Option<u64>,
 }
 
+impl Limits {
+    /// In a container of the job's own: its disk is the limit on files, and open files are GitHub's.
+    pub fn own() -> Limits {
+        Limits { file_bytes: 1 << 40, open_files: 65_536, ..Limits::default() }
+    }
+}
+
 impl Default for Limits {
     fn default() -> Limits {
         Limits { cpu_secs: 6 * 3600, file_bytes: 8 << 30, open_files: 4096, address_space: None, processes: None }
@@ -308,13 +337,6 @@ fn set_limit(res: libc::c_int, v: u64) {
             let lim = libc::rlimit { rlim_cur: soft, rlim_max: max };
             libc::setrlimit(res as _, &lim);
         }
-    }
-}
-
-/// Run `cmd` as user (and group) `uid`, with no supplementary groups.
-fn as_user(cmd: &mut Command, uid: u32) {
-    unsafe {
-        cmd.pre_exec(move || drop_to(uid));
     }
 }
 
@@ -442,25 +464,6 @@ mod tests {
     }
 
     #[test]
-    fn container_isolation_needs_root_and_runs_each_job_as_its_own_user() {
-        // The container fallback: jobs run, each as a user of its own, only when the runner is root.
-        let sb = Sandbox::without(Fallback::Container, "bwrap refused", true);
-        assert!(matches!(sb.kind, Kind::Container(_)) && sb.job_users && sb.refusal().is_none());
-        assert!(sb.describe().contains("each job as a user of its own"));
-        assert_eq!(sb.wrap(vec!["true".into()], Path::new("/")), vec!["true".to_string()]);
-        // Not root: it couldn't keep jobs apart from it, so it refuses, saying why.
-        let not_root = Sandbox::without(Fallback::Container, "bwrap refused", false);
-        assert!(matches!(not_root.kind, Kind::Refused(_)) && !not_root.job_users);
-        assert!(not_root.refusal().is_some_and(|r| r.contains("needs the runner to start as root")));
-        // The other fallbacks don't change with root.
-        assert!(matches!(Sandbox::without(Fallback::Refuse, "x", true).kind, Kind::Refused(_)));
-        assert!(matches!(Sandbox::without(Fallback::Unisolated, "x", true).kind, Kind::None(_)));
-        // Each job a different user, all above the base.
-        let (a, b) = (next_job_uid(), next_job_uid());
-        assert!(a >= JOB_UID_BASE && b >= JOB_UID_BASE && a != b);
-    }
-
-    #[test]
     fn give_hands_a_tree_to_its_user_without_following_links() {
         use std::os::unix::fs::MetadataExt;
         let dir = std::env::temp_dir().join(format!("runner-give-{}", std::process::id()));
@@ -485,7 +488,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&shared).unwrap();
         let shared_c = std::fs::canonicalize(&shared).unwrap();
-        let sb = |kind| Sandbox { kind, allow_read: vec![], allow_write: vec![shared.clone()], deny_read: vec![root.clone()], network: false, job_users: false };
+        let sb = |kind| Sandbox { kind, allow_read: vec![], allow_write: vec![shared.clone()], deny_read: vec![root.clone()], network: false };
         let argv = vec!["true".to_string()];
 
         let mac = sb(Kind::SandboxExec).wrap(argv.clone(), &root);

@@ -28,6 +28,7 @@ import * as ForksOps from "../forks/forks-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
+import * as AuditBypass from "../audit/audit-bypass.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
@@ -55,6 +56,7 @@ import { canStill } from "../repo/can.ts";
 import type * as QueuePath from "../merge-queue/merge-queue-path.ts";
 import type * as Merge from "./merge.ts";
 import { MAX_CONFLICT_PATHS } from "./merge.ts";
+import { overLimitWords } from "../repo/over-limit.ts";
 
 /** Changed paths a path check reads at most; past them, a path-limited merger fails closed. */
 const PATHS_CHECKED = 10_000;
@@ -86,11 +88,17 @@ interface Prepared {
   readonly fork: boolean;
 }
 
+/** The pack a merge wrote. */
+interface MadePack {
+  readonly objects: number;
+  readonly bytes: number;
+}
+
 /** What the engine (or a fast-forward) made: the base's new tip, and the pack to record. */
 interface Made {
   readonly oid: Repo.Oid;
   readonly method: Merge.Done["method"];
-  readonly pack: { readonly objects: number; readonly bytes: number } | null;
+  readonly pack: MadePack | null;
   /** The merger's login, as the directory named it (provenance's pushed_by); null when unknown. */
   readonly login: string | null;
   /** A rebase's commits as [original, new], in order; empty for any other method. */
@@ -137,7 +145,11 @@ function prepare(
       "not-mergeable",
       "Merge method " + req.method + " is not allowed on this repository",
     );
-  if (req.sha !== undefined && req.sha !== pull.headOid)
+  // The head the caller saw, or that with comments on an issue since: the code they saw either way.
+  if (
+    req.sha !== undefined &&
+    !ProvenanceSql.sameCode(sql, req.sha, pull.headOid)
+  )
     return refused(409, "conflict", HEAD_MOVED);
   return {
     baseRef: pull.baseRef,
@@ -156,16 +168,29 @@ function blocked(
   as: MergeAs,
   number: number,
 ): Merge.Refused | null {
+  return judged(access, as, number).refused;
+}
+
+/** The gate's answer for the merger: refused, or what of the rule they skip (bypass). */
+function judged(
+  access: Repo.ContextAccess,
+  as: MergeAs,
+  number: number,
+): { refused: Merge.Refused | null; skipped: string[] } {
   const g = MergeOps.gate(
     access,
     { acting: as.acting, bypass: as.bypass },
     number,
   );
-  return g.blockers.length === 0
-    ? null
-    : refused(405, "not-mergeable", "protected branch", {
-        blockers: g.blockers,
-      });
+  return {
+    refused:
+      g.blockers.length === 0
+        ? null
+        : refused(405, "not-mergeable", "protected branch", {
+            blockers: g.blockers,
+          }),
+    skipped: [...new Set(g.bypassed.map((b) => b.rule))],
+  };
 }
 
 /** A path-limited merger's check of the change's paths: one dry run, or none when not needed. */
@@ -175,8 +200,7 @@ async function pathsRefusal(
   pre: Pick<Prepared, "baseRef" | "head" | "tip">,
   borrowed: readonly string[],
 ): Promise<Merge.Refused | null> {
-  const ref = fullRef(pre.baseRef);
-  if (!gate.needed(ref)) return null;
+  if (!gate.limited) return null;
   let paths: readonly string[] = [];
   let complete = false;
   if (pre.tip !== null) {
@@ -195,7 +219,7 @@ async function pathsRefusal(
       complete = !r.value.paths.truncated;
     }
   }
-  const ok = gate.check(ref, paths, complete);
+  const ok = gate.check(paths, complete);
   return ok.ok ? null : refused(403, "paths", ok.reason);
 }
 
@@ -211,7 +235,7 @@ async function queuePathsRefusal(
 ): Promise<Merge.Refused | null> {
   const { sql, entity } = access.context;
   const pull = PullsSql.selectRow(sql, number);
-  if (pull === undefined || !gate.needed(fullRef(pull.baseRef))) return null;
+  if (pull === undefined || !gate.limited) return null;
   const pre = {
     baseRef: pull.baseRef,
     head: pull.headOid,
@@ -315,7 +339,8 @@ async function mergePull(
     bytes: 0,
     use: "push",
   });
-  if (!held.ok) return refused(403, "over-limit", held.message);
+  if (!held.ok)
+    return refused(403, "over-limit", held.message, { planLimit: held.limit });
   const now = Date.now();
   const id = crypto.randomUUID();
   const key =
@@ -350,9 +375,6 @@ async function mergePull(
     old: pre.tip,
     new: made.oid,
     admin: as.acting.role === "admin",
-    hooksGranted: as.paths.hooksGranted,
-    // A merge reads its paths against the merger's grants and the hooks rule (pathsRefusal).
-    adminOnly: null,
     pack: made.pack === null ? null : key,
     given: made.hooks,
   });
@@ -369,6 +391,13 @@ async function mergePull(
     );
   return apply(access, as, number, req, pre, id, made, judged.verdict);
 }
+
+const packOf = (
+  pack: NonNullable<CodeActions["merge"]["answer"]["pack"]>,
+): MadePack => ({
+  objects: pack.objects,
+  bytes: pack.bytes,
+});
 
 /** The engine's merge of the head into the base tip, its pack written under `key`. */
 async function engineMerge(
@@ -441,7 +470,7 @@ async function engineMerge(
       pack:
         out.pack === undefined || out.pack.objects === 0
           ? null
-          : { objects: out.pack.objects, bytes: out.pack.bytes },
+          : packOf(out.pack),
       login: logins.get(merger) ?? null,
       rewritten: [],
       hooks: out.hooks ?? null,
@@ -466,7 +495,7 @@ async function engineMerge(
     pack:
       out.pack === undefined || out.pack.objects === 0
         ? null
-        : { objects: out.pack.objects, bytes: out.pack.bytes },
+        : packOf(out.pack),
   };
 }
 
@@ -500,6 +529,9 @@ function apply(
     const pull = PullsSql.selectRow(sql, number);
     if (pull === undefined || pull.headOid !== pre.head)
       return end(refused(409, "conflict", HEAD_MOVED), "head moved");
+    // Judged and merged for the base it had: another since is another merge.
+    if (pull.baseRef !== pre.baseRef)
+      return end(refused(409, "conflict", BASE_MOVED), "base changed");
     if (pull.mergedAt !== null)
       return end(
         refused(405, "not-mergeable", "Pull Request is not mergeable"),
@@ -508,8 +540,8 @@ function apply(
     const tip = RefsSql.select(sql, fullRef(pre.baseRef))?.oid ?? null;
     if (tip !== pre.tip)
       return end(refused(409, "conflict", BASE_MOVED), "base moved");
-    const gate = blocked(access, as, number);
-    if (gate !== null) return end(gate, "gate refused");
+    const gate = judged(access, as, number);
+    if (gate.refused !== null) return end(gate.refused, "gate refused");
     // The decision may have been taken back or reopened while the engine merged (rev-authority's
     // A-492): merge/auto checked it before, and this is the check that holds.
     if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))
@@ -560,7 +592,18 @@ function apply(
           refused(409, "conflict", result?.reason ?? BASE_MOVED),
           "ref refused",
         );
-      PushHooksWrite.commitWrite(access, hooks, true, now);
+      PushHooksWrite.commitWrite(
+        access,
+        hooks,
+        {
+          act: write.act,
+          ref: fullRef(pre.baseRef),
+          old: tip ?? ZERO_OID,
+          new: made.oid,
+          pull: number,
+        },
+        now,
+      );
       // Provenance: the commits this merge made are the merger's (pushed_by). A rebase's each carry
       // their original's session and name it as origin; a merge or squash makes the one, the tip.
       if (made.method === "rebase")
@@ -593,6 +636,7 @@ function apply(
       PacksSql.insertGarbage(sql, receive.packKey, "no pack written", now);
       PacksActor.enqueueSettle(context, receive, 0);
     } else {
+      // A version this merge made of two is the merger's: nobody pushed it.
       PacksSql.insert(
         sql,
         {
@@ -617,6 +661,22 @@ function apply(
       method: req.method,
     };
     PullsOps.recordMerged(access, as.acting, number, merged);
+    // Merged past what the rule would hold it for: in the audit log with the merge.
+    AuditBypass.recordSkips(
+      access,
+      gate.skipped.length === 0
+        ? []
+        : [
+            {
+              ref: fullRef(pre.baseRef),
+              old: tip ?? ZERO_OID,
+              new: made.oid,
+              skipped: gate.skipped,
+              pull: number,
+            },
+          ],
+      now,
+    );
     MergeOps.merged(access, number);
     // delete_branch_on_merge: this repository's head only; a fork's isn't ours to delete.
     if (!pre.fork) {
@@ -654,7 +714,7 @@ async function queueGroup(
     bytes: 0,
     use: "push",
   });
-  if (!held.ok) return { ok: false, failed: held.message };
+  if (!held.ok) return { ok: false, failed: overLimitWords(held) };
   const now = Date.now();
   const id = crypto.randomUUID();
   const key =
@@ -760,11 +820,8 @@ async function queueGroup(
     ref: baseRef,
     old: ask.onto,
     new: out.oid,
-    // As the enqueuer, never as admin: a change to the hooks never goes through the queue.
+    // As the enqueuer, never as admin: no one pushes past the hooks through the queue.
     admin: false,
-    hooksGranted: false,
-    adminOnly:
-      "a change to .githost/ doesn't go through the merge queue: an admin merges it",
     pack: pack === null ? null : key,
     given: out.hooks ?? null,
   });
@@ -792,6 +849,8 @@ async function queueGroup(
           agent: String(by),
           cut: null,
           merged: null,
+          // Its base reaches it at the landing; dropped before, nothing does.
+          stray: [out.oid],
         },
         PacksSql.UNCOUNTED,
         at,
@@ -800,7 +859,21 @@ async function queueGroup(
       PacksActor.enqueueSettle(context, receive, pack.bytes);
     }
     // The runs are the base's push hooks for this merge, recorded with the group they judged.
-    PushHooksWrite.commitWrite(access, judged.verdict, true, at);
+    PushHooksWrite.commitWrite(
+      access,
+      // The group may never land: what it registers is the landing's (queuePrepareLand).
+      judged.verdict === null
+        ? null
+        : { ...judged.verdict, registration: null, registered: false },
+      {
+        act: Acts.nobody,
+        ref: baseRef,
+        old: ask.onto,
+        new: out.oid,
+        pull: ask.number,
+      },
+      at,
+    );
     return { ok: true, oid: out.oid };
   });
 }
@@ -809,13 +882,21 @@ async function queueGroup(
  * The enqueuer as can() answers now, kept for the landing's apply (the same step, the next
  * transaction): by pull and group head.
  */
-const landing = new Map<string, Issues.Acting>();
+const landing = new Map<
+  string,
+  {
+    readonly acting: Issues.Acting;
+    /** What landing it registers, on the default branch. */
+    readonly hooks: PushHooksWrite.Switch | null;
+  }
+>();
 const landingKey = (ask: QueuePath.LandAsk): string =>
   String(ask.number) + " " + ask.groupHead;
 
 /**
  * A landing's prepare: the enqueuer may still merge into the base (can() pulls:merge, 1) and their
- * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited).
+ * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited), and
+ * what its .githost/ registers on the default branch (the engine 1, the hooks leaf ≤ 1).
  */
 async function queuePrepareLand(
   access: Repo.ContextAccess,
@@ -841,7 +922,18 @@ async function queuePrepareLand(
     });
   }
   const acting = actingOf(access, answer);
-  landing.set(landingKey(ask), acting);
+  const hooks =
+    ask.base === access.context.entity.defaultBranch
+      ? await PushHooksWrite.judgeSwitch(
+          access,
+          ask.base,
+          Date.now(),
+          ask.groupHead,
+        )
+      : null;
+  if (hooks !== null && "refused" in hooks)
+    return { ok: false, refused: "hooks", reason: hooks.refused };
+  landing.set(landingKey(ask), { acting, hooks });
   return { ok: true, acting, bypass: answer.bypass !== null };
 }
 
@@ -856,9 +948,10 @@ function queueApplyLand(
 ): "ok" | "moved" {
   const { sql } = access.context;
   const now = Date.now();
-  const acting = landing.get(landingKey(ask));
+  const kept = landing.get(landingKey(ask));
   landing.delete(landingKey(ask));
-  if (acting === undefined) return "moved";
+  if (kept === undefined) return "moved";
+  const { acting, hooks } = kept;
   const write: Refs.Write = {
     // Their act as queuePrepareLand judged it, named as they are now.
     act: { ...acting.act, login: login ?? acting.act.login },
@@ -889,13 +982,16 @@ function queueApplyLand(
     "push",
     fullRef(ask.base),
   );
+  // Before the push is recorded, as every other landing does: its own `push` hooks hear it.
+  const pull = PullsSql.selectRow(sql, ask.number);
+  if (hooks !== null)
+    PushHooksWrite.commitSwitch(access, hooks, write.act, now, ask.number);
   RefsOps.recordPushed(
     access,
     { ref: fullRef(ask.base), old: ask.groupBase, new: ask.groupHead },
     write,
     now,
   );
-  const pull = PullsSql.selectRow(sql, ask.number);
   PullsOps.recordMerged(access, acting, ask.number, {
     at: now,
     by: ask.enqueuer,
@@ -932,7 +1028,6 @@ function queueWriteRefs(
       kind: by.ownerId === null ? "user" : "agent",
       reason: "queue",
       session: null,
-      chain: [],
     },
     Date.now(),
     true,

@@ -89,7 +89,9 @@ const standIn: Seed = {
   pulls: anyId,
   commits: anyId,
   merged: { oid: "0".repeat(40), method: "merge" },
-  ci: { main: "x", runs: anyId, jobs: anyId },
+  kept: { tip: "0".repeat(40), deleted: "0".repeat(40) },
+  ci: { main: "x", runs: anyId, jobs: anyId, links: anyId },
+  runners: { runner: "1", offline: "1", sessions: anyId },
 };
 const ids = new Set(shots(standIn).map((s) => s.id));
 

@@ -45,13 +45,13 @@ const forksPolicies: Queue.Policies<ForksMessage> = {
   },
   "forks/adopt": {
     kind: "must-not-be-lost",
-    why: "A deleted private head's pulls here: lost, they lose their heads at its purge, and the ledger holds its packs for this repository for good. One pull a step: the payer's reserve, the engine's adopt; the last step the ledger's release and the engine's delete.",
-    cost: 2,
+    why: "A deleted private head's pulls here: lost, they lose their heads at its purge, and the ledger holds its packs for this repository for good. The first step is the ledger's borrow; then one pull a step: the payer's reserve, the engine's adopt; the last, the ledger's release, its borrow of any needed again, and the engine's delete.",
+    cost: 3,
   },
   "forks/follow": {
     kind: "must-not-be-lost",
-    why: "A head repository's push that pulls here follow: lost, they keep the old head (their diff, checks and mergeability) until the branch moves again. The head's answer of which authors still read it, ≤ 2 calls (MAX_TRACKING authors, 64 a call).",
-    cost: 2,
+    why: "A head repository's push that pulls here follow: lost, they keep the old head (their diff, checks and mergeability) until the branch moves again. The head's answer of which authors still read it, ≤ 2 calls (MAX_TRACKING authors, 64 a call), and the Tenant's of whom a required review counts the pusher as, 1.",
+    cost: 3,
   },
   "forks/head-gone": {
     kind: "must-not-be-lost",

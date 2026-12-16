@@ -73,6 +73,7 @@ describe("agents", () => {
       type: "Bot",
       name: "scout",
       token: "ghp_agentnew",
+      token_expires_at: "2033-05-18T03:33:20.000Z",
     });
     const made = w.sent.find((s) => s.to === "account" && s.path === "/agents");
     expect(made?.authorization).toMatch(/^Bearer \S+$/);
@@ -164,6 +165,7 @@ describe("agents", () => {
           refs: ["main"],
           paths: null,
           expiresAt: Date.parse("2030-01-01T00:00:00Z"),
+          makesRepos: false,
         },
       });
     }
@@ -266,6 +268,7 @@ describe("managing an organization's agents", () => {
         refs: ["main"],
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       },
     });
     // Every repository is said, never left out; one the caller can't read isn't there.
@@ -288,7 +291,11 @@ describe("managing an organization's agents", () => {
     });
     expect([r.status, r.body]).toMatchObject([
       201,
-      { revoked: false, token: "ghp_agentnew" },
+      {
+        revoked: false,
+        token: "ghp_agentnew",
+        token_expires_at: "2033-05-18T03:33:20.000Z",
+      },
     ]);
     expect(
       w.sent.filter((s) => s.to === "account").map((s) => [s.method, s.path]),
@@ -349,6 +356,7 @@ describe("managing an organization's agents", () => {
           refs: null,
           paths: null,
           expiresAt: null,
+          makesRepos: false,
         },
       },
       { version: 4, grant: null },

@@ -23,20 +23,22 @@ import {
   makeWorld,
   principalSeal,
   runnerSeal,
+  sentTo,
   serviceSeal,
   stubOf,
 } from "./replay.ts";
 
 const GRANT: Agents.Grant = {
-  scopes: { contents: "write", issues: "write" },
+  scopes: { contents: "write", issues: "write", agents: "write" },
   repos: [501, 502],
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 const READ: Agents.Grant = {
   ...GRANT,
-  scopes: { contents: "read" },
+  scopes: { contents: "read", agents: "write" },
   repos: [501],
 };
 
@@ -276,6 +278,65 @@ describe("an agent makes an agent", () => {
     ).toEqual([]);
   });
 
+  it("not without agents: write, which it can't give either; with no grant, it has it", async () => {
+    await world();
+    const { agents: _, ...without } = GRANT.scopes;
+    const plain: Agents.Grant = { ...GRANT, scopes: without };
+    const maker = await lead(plain);
+    const none = await makes(maker, body("worker", { ...plain, repos: [501] }));
+    expect(none.status).toBe(403);
+    expect(field(none.body, "message")).toContain("agents: write");
+    expect(field(none.body, "message")).toContain(
+      "/api/v3/agents/mona/lead/grant",
+    );
+    // Its worker is made without it, or not with it: the maker's grant decides.
+    await within(maker.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: null }),
+    );
+    const worker = madeOf(await makes(maker, body("worker", plain)));
+    expect((await makes(worker, body("helper", plain))).status).toBe(403);
+  });
+
+  it("keeps the agents it made when it loses agents: write, to steer and stop, not to start", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const seal = await verified(maker.id, maker.token);
+    const start = { runner: "r-none", goal: null, message: null, role: null };
+    const starts = (fresh: boolean) =>
+      send(worker.id, seal, "POST", "/session", {
+        ...start,
+        fresh,
+        resume: false,
+      });
+    // With it, the start goes on to what's wrong with it: no session to renew.
+    expect((await starts(true)).status).toBe(404);
+    await within(maker.id, (c) => {
+      const { agents: _, ...scopes } = GRANT.scopes;
+      AgentsSql.upsertGrant(c.sql, maker.id, {
+        version: 1,
+        grant: { ...GRANT, scopes },
+      });
+    });
+    for (const fresh of [true, false]) {
+      const refused = await starts(fresh);
+      expect(refused.status).toBe(403);
+      expect(field(refused.body, "message")).toContain("agents: write");
+    }
+    // Stopping is still its own to do: refused only for there being no session.
+    const stop = await send(worker.id, seal, "DELETE", "/session");
+    expect(field(stop.body, "type")).toBe("no-session");
+    // Its person starts it whatever the maker's grant says.
+    const person = await principalSeal("person", "session");
+    const renew = { ...start, fresh: true, resume: false };
+    expect(
+      (await send(worker.id, person, "POST", "/session", renew)).status,
+    ).toBe(404);
+    expect(
+      await within(worker.id, (c) => AgentsSql.selectGrant(c.sql, worker.id)),
+    ).toEqual({ version: 0, grant: GRANT });
+  });
+
   it("revoking it takes everything below it", async () => {
     await world();
     const maker = await lead();
@@ -311,10 +372,112 @@ describe("an agent makes an agent", () => {
   });
 });
 
+describe("the tree below an agent", () => {
+  /** (login's name, depth, children) of each agent in a tree page, and its `next`. */
+  const shape = (answer: Answer) => ({
+    status: answer.status,
+    agents: [field(answer.body, "agents")].flat().map((g) => [
+      String(field(g, "key", "login"))
+        .split("/")
+        .at(-1),
+      field(g, "depth"),
+      field(g, "children"),
+    ]),
+    next: field(answer.body, "next"),
+  });
+
+  it("is everything it made and they made, nested, bounded and paged; nobody else's", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    madeOf(await makes(worker, body("helper", READ)));
+    const asks = async (who: Agent, q: string) =>
+      shape(
+        await send(
+          ACCOUNTS.person,
+          await verified(who.id, who.token),
+          "GET",
+          "/agents?tree=1&" + q,
+        ),
+      );
+    expect(await asks(maker, "under=" + String(maker.id))).toEqual({
+      status: 200,
+      agents: [
+        ["worker", 1, 1],
+        ["helper", 2, 0],
+      ],
+      next: null,
+    });
+    // One level: worker, and that it made one more, to look at below it.
+    expect(
+      (await asks(maker, "under=" + String(maker.id) + "&depth=1")).agents,
+    ).toEqual([["worker", 1, 1]]);
+    // A page at a time: the cursor goes on where the page ended.
+    const first = await asks(maker, "under=" + String(maker.id) + "&limit=1");
+    expect(first.agents).toEqual([["worker", 1, 1]]);
+    expect(typeof first.next).toBe("string");
+    expect(
+      (
+        await asks(
+          maker,
+          "under=" +
+            String(maker.id) +
+            "&limit=1&after=" +
+            encodeURIComponent(String(first.next)),
+        )
+      ).agents,
+    ).toEqual([["helper", 2, 0]]);
+    // The worker sees what's below it, not what's above or beside it.
+    expect((await asks(worker, "under=" + String(worker.id))).agents).toEqual([
+      ["helper", 1, 0],
+    ]);
+    expect((await asks(worker, "under=" + String(maker.id))).status).toBe(403);
+    expect((await asks(worker, "")).status).toBe(403);
+    // Its person sees it all, from the top.
+    const all = await send(
+      ACCOUNTS.person,
+      await principalSeal("person", "session"),
+      "GET",
+      "/agents?tree=1",
+    );
+    // (The world's own agent is there too, at the top.)
+    expect(
+      shape(all).agents.filter(([n]) =>
+        ["lead", "worker", "helper"].includes(String(n)),
+      ),
+    ).toEqual([
+      ["lead", 1, 1],
+      ["worker", 2, 1],
+      ["helper", 3, 0],
+    ]);
+    // Its maker retired and the worker not yet moved up: the worker is a root, never in neither place.
+    await within(ACCOUNTS.person, (context) =>
+      context.sql.exec(
+        "UPDATE OwnedAgent SET retiredAt = 1 WHERE accountId = ?",
+        maker.id,
+      ),
+    );
+    const after = await send(
+      ACCOUNTS.person,
+      await principalSeal("person", "session"),
+      "GET",
+      "/agents?tree=1",
+    );
+    expect(
+      shape(after).agents.filter(([n]) =>
+        ["lead", "worker", "helper"].includes(String(n)),
+      ),
+    ).toEqual([
+      ["worker", 1, 1],
+      ["helper", 2, 0],
+    ]);
+  });
+});
+
 describe("narrowing an agent that made agents", () => {
   const NARROW: Agents.Grant = {
     ...GRANT,
-    scopes: { contents: "read" },
+    scopes: { contents: "read", agents: "write" },
     repos: [502],
   };
   const grantOf = (id: number) =>
@@ -586,14 +749,63 @@ describe("the budget an agent is made with", () => {
       budget: 5_000_000,
       allotted: 2_000_000,
     });
-    for (const [budget, said] of [
-      [null, "what it has left ($3.00)"],
-      [4_000_000, "more than this agent has left ($3.00)"],
-    ] as const) {
-      const answer = await makes(maker, body("more", READ, budget));
-      expect(answer.status).toBe(422);
-      expect(String(field(answer.body, "message"))).toContain(said);
-    }
+    const more = await makes(maker, body("more", READ, 4_000_000));
+    expect(more.status).toBe(422);
+    expect(String(field(more.body, "message"))).toContain("at most $3.00 now");
+  });
+
+  it("with no number, spends from its maker's, which may make it so or not", async () => {
+    await world();
+    const maker = await lead(GRANT, 5_000_000);
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    expect(await stateOf(worker.id)).toMatchObject({ budget: null });
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      allotted: 0,
+    });
+    // And one it makes, from the same one at once.
+    const helper = madeOf(await makes(worker, body("helper", READ)));
+    for (const { id } of [worker, helper])
+      expect(await within(id, (c) => LedgerSql.from(c))).toBe(maker.id);
+    // One it gives a share, out of the budget it spends from itself.
+    const shared = madeOf(await makes(worker, body("shared", READ, 1_000_000)));
+    expect(await stateOf(shared.id)).toMatchObject({ budget: 1_000_000 });
+    expect(await stateOf(maker.id)).toMatchObject({ allotted: 1_000_000 });
+  });
+
+  it("takes back the share of one that couldn't be made", async () => {
+    await world();
+    const maker = await lead(GRANT, 5_000_000);
+    const id = 1_099_511_799_000;
+    await within(maker.id, (c) =>
+      c.storage.transactionSync(() => {
+        LedgerSql.append(
+          c,
+          Ledger.moneyEntry({
+            id: "open:" + String(id),
+            kind: "open",
+            at: Date.now(),
+            microUsd: -2_000_000,
+            agentId: id,
+            otherId: id,
+            byId: maker.id,
+          }),
+        );
+        BudgetMoneyOps.unshareMaking(c, id, Date.now());
+        // Twice, as a retry would: it comes back once.
+        BudgetMoneyOps.unshareMaking(c, id, Date.now());
+        // And one that never was given any changes nothing.
+        BudgetMoneyOps.unshareMaking(c, id + 1, Date.now());
+      }),
+    );
+    expect(await stateOf(maker.id)).toMatchObject({ allotted: 2_000_000 });
+    for (let i = 0; i < 4; i++)
+      if (!(await runDurableObjectAlarm(stub(maker.id)))) break;
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      spent: 0,
+      allotted: 0,
+    });
   });
 
   it("a half-made agent is finished with the same budget, allotted once, and refused with another", async () => {
@@ -665,6 +877,19 @@ describe("the budget an agent is made with", () => {
         if (!(await runDurableObjectAlarm(stub(agent.id)))) break;
     };
     await retires(worker);
+    // The directory says who made it and that it's gone, and its Inbox passes on what it's sent.
+    const row = await env.directory
+      .prepare(
+        "SELECT maker_id, retired_at IS NOT NULL AS gone FROM agents WHERE id = ?",
+      )
+      .bind(worker.id)
+      .first<{ maker_id: number; gone: number }>();
+    expect(row).toEqual({ maker_id: maker.id, gone: 1 });
+    expect(
+      (await sentTo(env.InboxDomain, "i" + String(worker.id)))
+        .map((s) => s.method + " " + s.path)
+        .filter((s) => s === "PUT /retired"),
+    ).toEqual(["PUT /retired"]);
     // $1.50 came back, and the helper, the lead's now, has its dollar.
     expect(await stateOf(maker.id)).toMatchObject({
       budget: 5_000_000,

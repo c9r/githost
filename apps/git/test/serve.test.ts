@@ -16,18 +16,23 @@ import refsReceiveV0 from "@githost/repo/fixtures/packs/refs-receive-v0.json" wi
 import {
   basicCredential,
   type Charged,
+  failedResponse,
   unverifiedKind,
   MALFORMED,
   gitRoute,
   type GitDeps,
+  loggedCaller,
+  MAX_DRAIN,
   MAX_PUSH_BODY,
   MAX_REPLAY,
   PUSH_TOO_LARGE,
+  PUSH_TOO_LARGE_REF,
   serveGit,
   type Verified,
 } from "../src/serve.ts";
 import { maxSubrequests, SUBREQUEST_CEILING } from "../src/routes.ts";
 import { pkt } from "../src/wire/wire.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { AS_IT_ARRIVES } from "../src/protocol.ts";
 
 const enc = new TextEncoder();
@@ -314,6 +319,33 @@ describe("who's asked for credentials", () => {
     expect(await res2.text()).toBe("forbidden: read-only access\n");
   });
 
+  it("names who made a request for its log line, from the seal auth gave, never the credential", async () => {
+    const sub = { kind: "agent", id: 1025, login: "mona/scout", owner: 101 };
+    const payload = btoa(JSON.stringify({ sub }))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    const { deps } = world({
+      verify: () => ({ seal: "h." + payload + ".s", exp: Date.now() + 60_000 }),
+    });
+    const req = new Request(URL_REFS, {
+      headers: { authorization: basic("u", "ghp_x") },
+    });
+    await serveGit(req, deps, "r");
+    expect(loggedCaller(req)).toEqual({
+      caller: "agent",
+      id: 1025,
+      login: "mona/scout",
+      owner: 101,
+    });
+    const anonymous = new Request(URL_REFS);
+    await serveGit(anonymous, deps, "r");
+    expect(loggedCaller(anonymous)).toMatchObject({
+      caller: "anonymous",
+      login: null,
+    });
+  });
+
   it("serves the advertisement on the seal auth gave", async () => {
     const { deps, asked } = world({});
     const res = await serveGit(
@@ -328,6 +360,22 @@ describe("who's asked for credentials", () => {
       "application/x-git-receive-pack-advertisement",
     );
     expect(asked.claims).toEqual(["push:seal-1"]);
+  });
+});
+
+describe("a token of an agent that ended", () => {
+  it("is challenged as a wrong one is, in text git prints, saying so", async () => {
+    const message = "This agent was revoked at 2026-12-15T22:40:04Z";
+    const { deps } = world({ verify: () => ({ refused: "ended", message }) });
+    const res = await serveGit(
+      new Request(URL_REFS, { headers: { authorization: basic("u", "gone") } }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain("Basic");
+    expect(res.headers.get("content-type")).toContain("text/plain");
+    expect(await res.text()).toBe(message + "\n");
   });
 });
 
@@ -469,6 +517,43 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(asked.refs).toHaveLength(2);
   });
 
+  it("a refusal at the charge that isn't for the credential or the rate keeps its status: a stopped agent's push says why, never a 500", async () => {
+    const why =
+      "mona stopped you at 2026-12-16T05:20:00Z. You can read, and save your work to a new branch under ended/helper/";
+    const { deps, asked } = world({
+      // The first request verifies; the second is served on the cached seal, charged at auth.
+      charge: () => {
+        throw new HttpError({
+          status: 403,
+          type: "agent-stopped",
+          message: why,
+        });
+      },
+    });
+    expect(
+      (
+        await serveGit(
+          new Request(URL_PUSH_REFS, {
+            headers: { authorization: basic("u", "ghp_x") },
+          }),
+          deps,
+          "r",
+        )
+      ).status,
+    ).toBe(200);
+    // The Worker's handler (index.ts) answers what serveGit throws with failedResponse.
+    const answered = await serveGit(
+      new Request(URL_PUSH_REFS, {
+        headers: { authorization: basic("u", "ghp_x") },
+      }),
+      deps,
+      "r",
+    ).catch(failedResponse);
+    expect(answered.status).toBe(403);
+    expect(await answered.text()).toBe(why + "\n");
+    expect(asked.refs).toHaveLength(1);
+  });
+
   it("a cached credential that no longer stands is dropped and challenged, then verified afresh", async () => {
     const { deps, asked } = world({
       charge: (n) => (n === 1 ? { refused: "credential" } : { charged: true }),
@@ -488,6 +573,48 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     // The seal was dropped: the next call verifies again rather than trusting the cache.
     expect((await call()).status).toBe(200);
     expect(asked.verify).toEqual(["ghp_x", "ghp_x"]);
+  });
+
+  it("a cached seal older than its agent's grant is verified afresh, and the request goes on", async () => {
+    const { deps, asked } = world({
+      charge: () => ({ refused: "grant-stale" }),
+    });
+    const call = () =>
+      serveGit(
+        new Request(URL_REFS, {
+          headers: { authorization: basic("u", "gha_agent") },
+        }),
+        deps,
+        "r",
+      );
+    expect((await call()).status).toBe(200);
+    // Never a challenge: git would tell its helper to forget a token that still stands.
+    expect((await call()).status).toBe(200);
+    expect(asked.verify).toEqual(["gha_agent", "gha_agent"]);
+    expect(asked.claims).toEqual(["fetch:seal-1", "fetch:seal-2"]);
+    // It verified within the minute: its address isn't charged for it again.
+    expect(asked.verifyIp).toBe(1);
+  });
+
+  it("a revoked token whose seal is stale is still challenged, and repo isn't asked", async () => {
+    const { deps, asked } = world({
+      charge: () => ({ refused: "grant-stale" }),
+      verify: (_c, n) =>
+        n === 1
+          ? { seal: "seal-1", exp: Date.now() + 60_000 }
+          : { refused: "credential" },
+    });
+    const call = () =>
+      serveGit(
+        new Request(URL_REFS, {
+          headers: { authorization: basic("u", "gha_agent") },
+        }),
+        deps,
+        "r",
+      );
+    expect((await call()).status).toBe(200);
+    expect((await call()).status).toBe(401);
+    expect(asked.refs).toHaveLength(1);
   });
 
   it("a verified credential over its own bucket is shed, and repo isn't asked", async () => {
@@ -554,18 +681,23 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     expect(asked.waits).toEqual([2000, 2000]);
   });
 
-  it("the worst case, uncached, stale then pending, is the route table's bound, within the ceiling", async () => {
+  it("the worst case, a cached seal stale at auth, then at repo, then pending, is the route table's bound, within the ceiling", async () => {
     const { deps, asked } = world({
-      refs: (_c, n) => (n === 1 ? STALE : PENDING),
+      charge: () => ({ refused: "grant-stale" }),
+      refs: (_c, n) => (n === 1 ? OK_REFS : n === 2 ? STALE : PENDING),
     });
-    await serveGit(req(), deps, "r");
-    const made =
+    const made = () =>
       asked.verifyIp +
+      asked.credential.length +
+      asked.charged.length +
       asked.verify.length +
       asked.refs.length +
       asked.fetch.length +
       asked.receive.length;
-    expect(made).toBe(maxSubrequests());
+    await serveGit(req(), deps, "r");
+    const before = made();
+    await serveGit(req(), deps, "r");
+    expect(made() - before).toBe(maxSubrequests());
     expect(maxSubrequests()).toBeLessThanOrEqual(SUBREQUEST_CEILING / 2);
   });
 
@@ -711,8 +843,60 @@ describe("a push over the request cap", () => {
     return ndjson([{ report: { unpack: "ok", refs: [] } }]);
   }
 
-  it("declaring its length: 413 at once, nothing sent to repo", async () => {
+  it("refused before its pack is read: the rest is taken first, so git hears why", async () => {
+    const words = "acme's storage is full";
+    const { deps } = world({
+      receive: async () => ndjson([{ report: { unpack: words, refs: [] } }]),
+    });
+    let sent = false;
+    const body = chunkedPush(20_000_000).pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        flush() {
+          sent = true;
+        },
+      }),
+    );
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: { authorization: basic("u", "gha_agent") },
+        body,
+      }),
+      deps,
+      "r",
+    );
+    expect(sent).toBe(true);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain(words);
+  });
+
+  /** `body`, saying once it has all been read. */
+  function watched(body: ReadableStream<Uint8Array>): {
+    body: ReadableStream<Uint8Array>;
+    read: () => boolean;
+  } {
+    let read = false;
+    return {
+      body: body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          flush() {
+            read = true;
+          },
+        }),
+      ),
+      read: () => read,
+    };
+  }
+
+  /** git's report for a push refused for its size: the reason, and each ref rejected. */
+  function expectRefusedForSize(text: string): void {
+    expect(text).toContain(`unpack ${PUSH_TOO_LARGE}\n`);
+    expect(text).toContain(`ng refs/heads/main ${PUSH_TOO_LARGE_REF}\n`);
+  }
+
+  it("declaring its length: refused in report-status once the rest is read, nothing sent to repo", async () => {
     const { deps, asked } = world({ receive: readsAll });
+    const sent = watched(chunkedPush(1 << 20));
     const res = await serveGit(
       streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
         method: "POST",
@@ -720,29 +904,90 @@ describe("a push over the request cap", () => {
           authorization: basic("u", "gha_agent"),
           "content-length": String(MAX_PUSH_BODY + 1),
         },
-        body: chunkedPush(1),
+        body: sent.body,
       }),
       deps,
       "r",
     );
-    expect(res.status).toBe(413);
-    expect(await res.text()).toBe(PUSH_TOO_LARGE);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe(
+      "application/x-git-receive-pack-result",
+    );
+    expectRefusedForSize(await res.text());
+    expect(sent.read()).toBe(true);
     expect(asked.receive).toEqual([]);
   });
 
-  it("chunked: 413 with the reason once the count passes the cap", async () => {
+  it("chunked: refused in report-status once the count passes the cap and the rest is read", async () => {
     const { deps } = world({ receive: readsAll });
+    const sent = watched(chunkedPush(MAX_PUSH_BODY + (1 << 20)));
     const res = await serveGit(
       streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
         method: "POST",
         headers: { authorization: basic("u", "gha_agent") },
-        body: chunkedPush(MAX_PUSH_BODY + (1 << 20)),
+        body: sent.body,
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(200);
+    expectRefusedForSize(await res.text());
+    expect(sent.read()).toBe(true);
+  });
+
+  it("a body that never ends: read up to MAX_DRAIN, then cut off", async () => {
+    const { deps } = world({ receive: readsAll });
+    let given = 0;
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          if (given === 0) c.enqueue(head);
+          else c.enqueue(new Uint8Array(1 << 20));
+          given += 1;
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: { authorization: basic("u", "gha_agent") },
+        body: endless,
+      }),
+      deps,
+      "r",
+    );
+    expect(cancelled).toBe(true);
+    expect(given).toBeLessThan(MAX_DRAIN / (1 << 20) + 3);
+    expect(res.status).toBe(200);
+    expectRefusedForSize(await res.text());
+  });
+
+  it("without report-status to say it in: a plain 413 with the reason", async () => {
+    const { deps, asked } = world({ receive: readsAll });
+    const plain = new Uint8Array([
+      ...pkt(`${old} ${neu} refs/heads/main\0side-band-64k\n`),
+      ...enc.encode("0000"),
+    ]);
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: {
+          authorization: basic("u", "gha_agent"),
+          "content-length": String(MAX_PUSH_BODY + 1),
+        },
+        body: new Blob([plain]).stream(),
       }),
       deps,
       "r",
     );
     expect(res.status).toBe(413);
-    expect(await res.text()).toBe(PUSH_TOO_LARGE);
+    expect(await res.text()).toBe(`push refused: ${PUSH_TOO_LARGE}.\n`);
+    expect(asked.receive).toEqual([]);
   });
 
   it("chunked, at the cap: not refused for its size", async () => {
@@ -758,5 +1003,66 @@ describe("a push over the request cap", () => {
     );
     expect(res.status).toBe(200);
     await res.arrayBuffer();
+  });
+});
+
+describe("failedResponse", () => {
+  it("keeps a changeover's 503 and its Retry-After, and makes anything else a 500", async () => {
+    const changeover = failedResponse(
+      new HttpError({
+        status: 503,
+        type: "claims-version",
+        message: "The seal's version isn't 2; retry shortly",
+        retryAfter: 5,
+      }),
+    );
+    expect(changeover.status).toBe(503);
+    expect(changeover.headers.get("retry-after")).toBe("5");
+    expect(await changeover.text()).toContain("retry shortly");
+    const unnamed = failedResponse(
+      new HttpError({ status: 503, message: "busy" }),
+    );
+    expect(unnamed.headers.get("retry-after")).toBe("5");
+    for (const e of [
+      new Error("boom"),
+      new HttpError({ status: 500, message: "x" }),
+    ]) {
+      const res = failedResponse(e);
+      expect(res.status).toBe(500);
+      expect(res.headers.get("retry-after")).toBeNull();
+    }
+  });
+
+  it("keeps a refusal's own status and reason, never a 500", async () => {
+    const stopped = failedResponse(
+      new HttpError({
+        status: 403,
+        type: "agent-stopped",
+        message:
+          "mona stopped you at 2026-12-16T05:20:00Z. You can read, and save your work to a new branch under ended/helper/",
+      }),
+    );
+    expect(stopped.status).toBe(403);
+    expect(await stopped.text()).toContain("mona stopped you");
+    const ended = failedResponse(
+      new HttpError({ status: 401, message: "Bad credentials" }),
+    );
+    expect(ended.status).toBe(401);
+    expect(ended.headers.get("www-authenticate")).toContain("Basic");
+    expect(await ended.text()).toBe("Bad credentials\n");
+    const limited = failedResponse(
+      new HttpError({ status: 429, message: "slow down", retryAfter: 7 }),
+    );
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("7");
+    const unnamed = failedResponse(
+      new HttpError({ status: 429, message: "slow down" }),
+    );
+    expect(unnamed.headers.get("retry-after")).toBe("60");
+    for (const status of [400, 404, 409, 413, 422]) {
+      const res = failedResponse(new HttpError({ status, message: "why" }));
+      expect(res.status).toBe(status);
+      expect(await res.text()).toBe("why\n");
+    }
   });
 });

@@ -20,6 +20,7 @@ import UnderlineNav from "../UnderlineNav.astro";
 import Who from "../Who.astro";
 import IssueState from "./IssueState.astro";
 import NextBand from "./NextBand.astro";
+import TitleText from "../TitleText.astro";
 interface Props {
   repo: string;
   pull: Pull;
@@ -36,6 +37,9 @@ interface Props {
   files?: number | null;
 }
 const { repo, pull, tab, note, editHref, me, canWeighIn = false } = Astro.props;
+// Why someone landed on a pull request they didn't open by hand (Start project on a branch that
+// takes pull requests only): not done, so neutral, never the green of "Done.".
+const proposed = Astro.url.searchParams.get("proposed") ?? "";
 const commits = Astro.props.commits ?? pull.commits;
 const files = Astro.props.files ?? pull.changed_files;
 const n = pull.number;
@@ -71,7 +75,7 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
 ---
 <header class="pull-header stack">
   <div class="item-head-row">
-    <h1 class="item-head-title title-with-number">{pull.title} <span class="muted num">#{n}</span></h1>
+    <h1 class="item-head-title title-with-number"><TitleText text={pull.title} /> <span class="muted num">#{n}</span></h1>
     <p class="item-head-meta">
       <IssueState state={pull.state} pull={pull} />
       {pull.merged ? (
@@ -95,11 +99,12 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
     )}
     {editHref && <div class="item-head-acts"><Button size="sm" href={editHref}>Edit</Button></div>}
   </div>
+  {proposed !== "" && <Flash variant="default" title="Proposed." focus>{proposed}</Flash>}
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   <UnderlineNav label="Pull request" items={[
-    { label: "Conversation", href: pullPath(repo, n), icon: "comment", count: pull.comments + pull.review_comments || null, countLabel: "comments", current: tab === "conversation" },
-    { label: "Commits", href: pullCommitsPath(repo, n), icon: "git-commit", count: commits ?? null, countLabel: "commits", current: tab === "commits" },
-    { label: "Files changed", href: pullFilesPath(repo, n), icon: "file-diff", count: files ?? null, countLabel: "files", current: tab === "files" },
+    { label: "Conversation", href: pullPath(repo, n), icon: "comment", count: pull.comments + pull.review_comments || null, countLabel: pull.comments + pull.review_comments === 1 ? "comment" : "comments", current: tab === "conversation" },
+    { label: "Commits", href: pullCommitsPath(repo, n), icon: "git-commit", count: commits ?? null, countLabel: commits === 1 ? "commit" : "commits", current: tab === "commits" },
+    { label: "Files changed", href: pullFilesPath(repo, n), icon: "file-diff", count: files ?? null, countLabel: files === 1 ? "file" : "files", current: tab === "files" },
   ]} />
 </header>
 <style>

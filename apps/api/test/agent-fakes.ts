@@ -13,11 +13,33 @@ const BUDGET_STATE = {
 /** auth's budget and creator routes at an agent's Account. */
 function agentAccount(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0];
+  if (path === "/usage/days" && s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        days: [
+          {
+            day: "2026-12-14",
+            microUsd: 1_500_000,
+            models: [
+              {
+                model: "claude-opus-5-5",
+                uncached: 40,
+                cached: 40,
+                output: 20,
+              },
+            ],
+          },
+        ],
+      },
+    };
   if (path === "/budget" && s.method === "GET")
     return {
       status: 200,
       body: {
         state: BUDGET_STATE,
+        pace: { perHour: 2_000_000, lastDay: 9_500_000 },
+        lowAt: 1_700_000_000_000,
         ledger: [
           {
             id: "fund:9",
@@ -38,8 +60,32 @@ function agentAccount(s: Sent): Answer | undefined {
         next: 9,
       },
     };
+  if (path === "/budget" && s.method === "PUT")
+    return {
+      status: 200,
+      body:
+        Reflect.get(Object(s.body), "was") === 5_000_000
+          ? {
+              set: true,
+              state: { ...BUDGET_STATE, budget: 3_000_000 },
+              floor: false,
+              back: 500_000,
+              resumed: false,
+            }
+          : { set: false, state: BUDGET_STATE },
+    };
   if (path === "/budget/fund")
     return { status: 200, body: { state: BUDGET_STATE, resumed: true } };
+  if (path === "/stop" && s.method === "PUT")
+    return {
+      status: 200,
+      body: {
+        stopped: { at: 1_700_000_000_000, by: "mona" },
+        session: { id: "s-1", state: "stopping" },
+      },
+    };
+  if (path === "/stop" && s.method === "DELETE")
+    return { status: 204, body: null };
   if (path === "/creator")
     return {
       status: 200,
@@ -48,10 +94,19 @@ function agentAccount(s: Sent): Answer | undefined {
   return undefined;
 }
 
-/** The Inbox's POST /messages. */
+/** The Inbox's POST /messages, and GET /messages/:id for whether it was read. */
 function messageInbox(s: Sent): Answer | undefined {
   if (s.path === "/messages" && s.method === "POST")
     return { status: 201, body: { messageId: "m-1" } };
+  if (s.path === "/messages/0a1b" && s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        messageId: "0a1b",
+        sentAt: Date.UTC(2026, 11, 16, 6),
+        readAt: null,
+      },
+    };
   return undefined;
 }
 

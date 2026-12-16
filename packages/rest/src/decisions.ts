@@ -6,6 +6,7 @@
 // users, each in one directory read.
 
 import { repoAndLogins, type DirectoryRepo } from "@githost/directory/read";
+import { decisionSlug } from "@githost/lib/record-page";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
 import { iso } from "@githost/github-shapes/time";
 import * as DecisionsClient from "@githost/repo/decisions-client";
@@ -17,7 +18,7 @@ import { readable as readReadable } from "@githost/repo/reads";
 import type * as Decisions from "@githost/repo/decisions";
 import type { Deps } from "./deps.ts";
 import { invalid, type Body } from "./body.ts";
-import { namesOf, notFound, signedIn } from "./names.ts";
+import { namesOf, notFound, signedIn, writeNames } from "./names.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -303,7 +304,7 @@ export async function askDecision(
 /**
  * `POST /repos/:owner/:repo/decisions/:id {action, to?, note?}`: approve, feedback, delegate (to a
  * login, or "asker") or take_back, as the caller. 401 for anonymous; 422 for a malformed act.
- * Calls: the directory (the repository and `to`, 1), the Repo's POST /decisions/:id (1), the
+ * Calls: the directory (the repository, `to` and whom the note names, 1), the Repo's POST /decisions/:id (1), the
  * directory's logins (1): 3.
  */
 export async function actOnDecision(
@@ -323,11 +324,17 @@ export async function actOnDecision(
   const to = str(b, "to", MAX_LOGIN);
   const note = str(b, "note", MAX_TEXT);
   const login = to === null || to === "asker" ? null : to;
-  const { repo, ids } = await repoAnd(
+  // A note that answers a review is the review's body, so it tells whom it names.
+  const said =
+    note !== null && (action === "approve" || action === "feedback")
+      ? note
+      : undefined;
+  const { repo, ids, mentionsIn } = await writeNames(
     deps,
     owner,
     name,
     login === null ? [] : [login],
+    [said],
   );
   const d = await DecisionsClient.actOnDecision(deps.collab, repo.id, id, {
     action: action as Decisions.Act,
@@ -338,6 +345,7 @@ export async function actOnDecision(
           ? "asker"
           : (ids.get(to.toLowerCase()) ?? 0),
     note,
+    ...mentionsIn(said),
   });
   return decisionShape(await shaping(deps, repo, [d]), d);
 }
@@ -392,7 +400,12 @@ export async function userDecisions(deps: Deps, q: URLSearchParams) {
         ...d.card,
         repo: full,
         path: d.path,
-        page: deps.origin + "/" + seg(full) + "/decisions/" + seg(d.path),
+        page:
+          deps.origin +
+          "/" +
+          seg(full) +
+          "/decisions/" +
+          seg(decisionSlug(d.path)),
       },
     ];
   });

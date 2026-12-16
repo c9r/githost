@@ -7,6 +7,7 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
+import type { StandIn } from "@githost/directory/read";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type * as Reach from "../tenant/reach/reach.ts";
 import type * as Inbox from "./inbox.ts";
@@ -51,13 +52,33 @@ interface WakePort {
 
 /** The Tenant reads the Inbox makes, one subrequest each. */
 interface InboxTenantPort {
-  /** An agent's grant version at its home Tenant; 403 `no-grant` when the home holds none (fail closed). */
-  grantVersion(homeId: number, accountId: number): Promise<number>;
+  /** An agent's grant and its version at its home Tenant; 403 `no-grant` when the home holds none (fail closed). */
+  grant(homeId: number, accountId: number): Promise<Reach.GrantAnswer>;
   /**
    * `POST /reach/roles` at one Tenant: each (repository, account) pair's role, for a settle turn's
    * readability and who's asking. A pair with no role is left out.
    */
   roles(tenantId: number, body: Reach.RolesBody): Promise<Reach.RolesAnswer>;
+  /** `POST /reach/together` at one Tenant: whether the two work in one repository there. */
+  together(
+    tenantId: number,
+    accounts: readonly [number, number],
+  ): Promise<Reach.TogetherAnswer>;
+  /** `POST /reach/members/which` at an organization's Tenant: how a person stands in it, or null. */
+  standing(orgId: number, personId: number): Promise<"owner" | "member" | null>;
+}
+
+/** Who stands in for a retired agent, and their Inbox: one subrequest each. */
+interface HeirPort {
+  /** The directory's answer (standIns): the nearest active ancestor, or the person above; or null. */
+  of(accountId: number): Promise<StandIn | null>;
+  /** Who sent a message, as the directory says where they stand now; null when they're gone. */
+  sender(accountId: number): Promise<Inbox.Sender | null>;
+  deliver(accountId: number, body: Inbox.ForwardedDeliveries): Promise<void>;
+  message(
+    accountId: number,
+    body: Inbox.ForwardedMessage,
+  ): Promise<Inbox.MessageAnswer>;
 }
 
 /** What the Inbox reaches outside its storage. The Worker wires the real ones; tests give fakes. */
@@ -67,6 +88,7 @@ interface InboxPorts {
   readonly push: PushPort;
   readonly wake: WakePort;
   readonly tenant: InboxTenantPort;
+  readonly heir: HeirPort;
 }
 
 /** The Domain's state for one invocation: what every aspect's ops read and write. */
@@ -88,10 +110,11 @@ interface InboxContextAccess {
   readonly context: InboxContext;
   readonly opened: OpenedClaims | undefined;
   /** What the caller's token may see (null: everything; always null for service claims). */
-  readonly scope: Inbox.RepoScope;
+  readonly scope: Inbox.Scope | null;
 }
 
 export type {
+  HeirPort,
   InboxContext as Context,
   InboxContextAccess as ContextAccess,
   InboxPorts as Ports,

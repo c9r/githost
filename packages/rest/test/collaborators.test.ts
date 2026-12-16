@@ -196,7 +196,23 @@ void describe("the collaborators list", () => {
       second.items.map((c) => c.limited_by),
       [undefined, { login: "mona", role_name: "write" }],
     );
-    assert.equal(second.next, null);
+    // An agent helper made acts with its role and names it; a retired one isn't listed.
+    assert.ok(second.next !== null);
+    const third = await listCollaborators(deps, "mona", "kiosk", {
+      limit: 2,
+      cursor: second.next,
+    });
+    assert.deepEqual(
+      third.items.map((c) => [c.role_name, c.sources, c.limited_by]),
+      [
+        [
+          "write",
+          [{ kind: "maker", maker: "mona/helper", role_name: "write" }],
+          null,
+        ],
+      ],
+    );
+    assert.equal(third.next, null);
     // The Tenant says when the list is trimmed; rest passes it on.
     const trimmed = await listCollaborators(deps, "mona", "kiosk", {
       affiliation: "direct",
@@ -251,6 +267,23 @@ void describe("repositories and profiles", () => {
       createUserRepo(deps, create, { name: "x", auto_init: true }),
       status(422),
     );
+    // What it can't do is refused, unless it's asked not to; its homepage and settings are passed on.
+    await createUserRepo(deps, create, {
+      name: "x",
+      auto_init: false,
+      license_template: "",
+      homepage: "https://x.test",
+      has_issues: false,
+      delete_branch_on_merge: true,
+    });
+    assert.deepEqual(asked.at(-1), {
+      owner: { id: mona.accountId },
+      name: "x",
+      visibility: "private",
+      description: undefined,
+      homepage: "https://x.test",
+      settings: { hasIssues: false, deleteBranchOnMerge: true },
+    });
     await assert.rejects(
       createUserRepo(world(undefined).deps, create, { name: "x" }),
       status(401),

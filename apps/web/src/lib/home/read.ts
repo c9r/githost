@@ -115,7 +115,7 @@ export async function readHome(s: Services): Promise<Home> {
   const kept = shownEvents(feed, ask);
   // Which of the decisions' repositories the viewer reads now: the Inbox keeps a card after its
   // reader loses the repository (or it's deleted), and the card must not say what's asked there.
-  const reading = readableIds(s, askedIn);
+  const reading = readableRepos(s, askedIn);
   const held = decisions.decisions.map((entry) => ({
     entry,
     card: cardOf(entry),
@@ -164,18 +164,26 @@ export async function readHome(s: Services): Promise<Home> {
   };
 }
 
-/** Of `ids` (at most DECISIONS_LISTED), the repositories the viewer reads now: one readable read, none for none. */
-async function readableIds(
+/** Of `ids` (the first MAX_READABLE), the repositories the viewer reads now, each by its `owner/name`: one readable read, none for none. */
+export async function readableRepos(
   s: Services,
   ids: readonly number[],
-): Promise<ReadonlySet<number>> {
-  if (ids.length === 0) return new Set();
+): Promise<ReadonlyMap<number, string>> {
+  if (ids.length === 0) return new Map();
   const found = await s.withSeal(async (on) => {
     s.budget.spend("repo reads readable");
     const { reads } = await s.rest(on);
-    return ReadsClient.readable(reads, { names: [], ids });
+    return ReadsClient.readable(reads, {
+      names: [],
+      ids: ids.slice(0, ReadsClient.MAX_READABLE),
+    });
   });
-  return new Set(found.found.map((f) => f.repo.repoId));
+  return new Map(
+    found.found.map((f) => [
+      f.repo.repoId,
+      `${f.repo.ownerLogin}/${f.repo.name}`,
+    ]),
+  );
 }
 
 /** The first CONFLICTS_LISTED conflicting rows with their paths, from each one's merge box. */
@@ -238,7 +246,7 @@ export async function firstRunOf(
 }
 
 /** Where a decision is decided: a file's page, or the pull request, issue or run it's about. */
-function decisionHref(
+export function decisionHref(
   repo: string,
   path: string,
   subject: DecisionCard["subject"],

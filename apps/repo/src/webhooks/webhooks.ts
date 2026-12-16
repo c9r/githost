@@ -9,6 +9,11 @@ type WebhookEventName = string;
 
 /** GitHub's limit: 20 webhooks per repository. */
 const MAX_HOOKS = 20;
+/** Pings and redeliveries one hook takes an hour: enough to test a receiver, too few to send at will. */
+const ASKS_PER_HOUR = 10;
+/** Failed delivery attempts in a row, over at least FAILING_FOR_MS, that turn a hook off. */
+const OFF_AFTER_FAILURES = 50;
+const FAILING_FOR_MS = 24 * 3_600_000;
 /** Event names a hook subscribes to, each matching EVENT_NAME. */
 const MAX_EVENTS = 100;
 const EVENT_NAME = /^[a-z_*]{1,64}$/;
@@ -171,6 +176,9 @@ export {
   MAX_DELIVERY_PAGE,
   MAX_EVENTS,
   MAX_HOOKS,
+  ASKS_PER_HOUR,
+  OFF_AFTER_FAILURES,
+  FAILING_FOR_MS,
   MAX_SECRET,
   MAX_STORED_BODY,
   MAX_URL,

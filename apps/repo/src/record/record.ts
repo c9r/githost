@@ -3,8 +3,10 @@
 // git by the engine's record pass and kept in this Domain's SQL. The files are the truth; the
 // index is derived and rebuilt from git when it's lost. Principals are account ids: a commit's
 // author is the account its email names on this host, or null (its name is still shown).
+import type * as Answers from "../answers/answers.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
+import type { JobKit } from "../runner-queue/runner-queue.ts";
 import type * as ViewsFile from "./record-views-file.ts";
 
 /** Front matter as the index reads it: top-level strings and lists. */
@@ -67,6 +69,11 @@ interface ProjectBranch {
 interface Project {
   readonly path: string;
   readonly name: string;
+  /**
+   * The name it was started with ("Coast path" for `coast-path`): its status file's heading, when
+   * that's what the folder is named for; otherwise null, and it goes by `name`.
+   */
+  readonly title: string | null;
   readonly parent: string | null;
   readonly statusPath: string | null;
   readonly statusLine: string | null;
@@ -118,6 +125,10 @@ interface Stored {
   readonly config: Config;
   /** Days its sessions' transcripts are kept: 0 for none, null for githost's default. */
   readonly transcriptDays: number | null;
+  /** The folder its roles are in; null for the convention's. */
+  readonly roles: string | null;
+  /** The default branch has a `.githost/` directory: what makes `issues/` mean issues. */
+  readonly marked: boolean;
   readonly ref: string | null;
   readonly builtFrom: string | null;
   readonly configError: string | null;
@@ -137,6 +148,18 @@ interface Stored {
   readonly forYou: readonly ForYou[];
 }
 
+/** GET /record/guide?role=: a role's guide, read at `commit` from `files`, in order. */
+interface Guide {
+  readonly role: string;
+  readonly commit: string;
+  readonly files: readonly string[];
+  /** It was longer than the limit, and cut. */
+  readonly cut: boolean;
+  readonly text: string;
+  /** What the program gives its agents beyond githost's own, read at the same commit; null for nothing. */
+  readonly kit: JobKit | null;
+}
+
 /** GET /record/transcripts: days kept, 0 for none, null for githost's default. */
 interface Transcripts {
   readonly days: number | null;
@@ -148,12 +171,14 @@ interface Transcripts {
  * GET /record (?project=): the root's page, or one project's. `pending` until the first pass is
  * stored. A project page carries its own status document and activity, and its sub-projects.
  */
-interface Summary extends Omit<Stored, "transcriptDays"> {
+interface Summary extends Omit<Stored, "transcriptDays" | "roles" | "marked"> {
   readonly pending: boolean;
   readonly computedAt: number | null;
   readonly project: ProjectPage | null;
   readonly projects: readonly ProjectPage[];
   readonly projectsTotal: number;
+  /** The agents who have worked in the repository, as ProjectList has them. */
+  readonly workers: readonly number[];
   /** The root's branches past the ones listed (branchesTotal is all of them). */
   readonly branchesTruncated: boolean;
   /** A project page: its activity and its sub-projects', on any branch, newest first. */
@@ -197,6 +222,10 @@ interface ForYouIssue extends RecordFile {
   readonly due: string | null;
   /** Due before today (UTC). */
   readonly pastDue: boolean;
+  /** Its rank as written (the schema's rank key); null without one. */
+  readonly rank: string | null;
+  /** How many comment files it has. */
+  readonly comments: number;
 }
 
 interface Issues {
@@ -218,6 +247,8 @@ interface ProjectList {
   readonly next: string | null;
   /** The pass stopped at its cap of projects (record.rs MAX_PROJECTS): some folders aren't listed. */
   readonly truncated: boolean;
+  /** The agents who have worked in the repository, the latest first (at most WORKERS), by account. */
+  readonly workers: readonly number[];
   /** No pass has been stored yet. */
   readonly pending: boolean;
 }
@@ -228,10 +259,16 @@ interface NewProject {
   readonly parent: string;
 }
 
-/** A project made: its status file's path and the commit that added it. */
+/**
+ * A project made: its status file's path and the commit that added it. Where the default branch
+ * takes only pull requests, the commit is on a branch of its own (`project/<slug>`) and `pull` is
+ * the pull request that proposes it; otherwise both are null.
+ */
 interface ProjectMade {
   readonly path: string;
   readonly commit: string;
+  readonly branch: string | null;
+  readonly pull: number | null;
 }
 
 /**
@@ -293,9 +330,11 @@ interface RecordFileFull extends RecordFile {
  */
 interface Decided extends Signed {
   readonly pushedBy: Repo.Actor | null;
+  /** The app the decider's connection answered through (a chat), by the name they approved; or null. */
+  readonly app: string | null;
 }
 
-/** A decision file's own facts: who decided (the commit that set `decided:`), asked, gave feedback. */
+/** A decision file's own facts: who decided (the commit that gave the answer), asked, gave feedback. */
 interface DecisionFacts {
   readonly oid: string | null;
   readonly decided: Decided | null;
@@ -377,8 +416,8 @@ interface Children {
 
 /**
  * What the reader may do with the file, by role: every record write is a commit on the default
- * branch, so each is contents:write there: commenting, and closing or reopening (triage), as much
- * as editing. Hints for the page's controls, never grants: the write itself checks again, and the
+ * branch, so each is contents:write there, save that on an issue githost commits a comment, or a
+ * close or reopen (triage), for someone with a role here who can't (RecordNumbers.writerOf). Hints for the page's controls, never grants: the write itself checks again, and the
  * branch's protection or an agent's path and ref grants can still refuse it.
  */
 interface ConversationViewer {
@@ -409,6 +448,8 @@ interface IssueKeys {
 interface Conversation {
   readonly file: RecordFileFull;
   readonly decision: DecisionFacts | null;
+  /** Who has been told a decision's answer, and what they said back; null while it's open. */
+  readonly after: Answers.After | null;
   readonly comments: readonly RecordFileFull[];
   readonly commentsMore: boolean;
   /** Every comment the index holds on the issue, not only the page's; 0 for other files. */
@@ -485,10 +526,17 @@ interface Card {
     readonly late: number;
   } | null;
   /**
-   * Whether the page offers to move it: the viewer has contents:write on the default branch, their
-   * path grants reach the file, and the card is on that branch. A hint, as ListCard's is.
+   * Whether the page offers to move it: the viewer may write the branch the card was read from, and
+   * their path grants reach the file there. A hint, as ListCard's is.
    */
   readonly movable: boolean;
+  /** Why not, as a sentence to show, where the viewer writes here but not to this file: its branch is locked, protected or gone, or their access doesn't reach it. */
+  readonly held: string | null;
+  /**
+   * A numbered issue's assignees as account ids, which the board's route names into `assignees` and
+   * leaves out of what it answers (the repository holds ids, the directory their names).
+   */
+  readonly accounts?: readonly number[];
   /**
    * Its own project's schema, when a project below the page has one that isn't the page's: the
    * keys a move writes. Null when the page's schema applies.
@@ -519,7 +567,10 @@ interface Description {
 interface Column {
   readonly value: string | null;
   readonly count: number;
-  /** The first PAGE_CARDS cards, by rank as a number (lower first), then path. */
+  /**
+   * The first PAGE_CARDS cards: ranked ones by rank as a number (lower first), then path; then the
+   * rest, newest added first (record-board BOARD_CARDS).
+   */
   readonly cards: readonly Card[];
   /** A state set that the schema doesn't list. */
   readonly unlisted: boolean;
@@ -636,6 +687,23 @@ interface IssueEdit {
   readonly body?: string | undefined;
 }
 
+/** Where a card goes on a board: each field given is set under its issue's own schema's key, null removing it. */
+interface CardMove {
+  readonly path: string;
+  readonly column?: string | null | undefined;
+  readonly rank?: string | null | undefined;
+  readonly start?: string | null | undefined;
+  readonly due?: string | null | undefined;
+  readonly assignees?: readonly string[] | null | undefined;
+}
+/** PATCH /record/cards: a move, with the cards it renumbers, all on one branch, in one commit. */
+interface CardMoves {
+  /** What was done, for the commit's message: `<said>: <the first card's title>`. */
+  readonly said: string;
+  /** The card moved first, then any renumbered to make room. 1 to CARD_MOVES. */
+  readonly cards: readonly CardMove[];
+}
+
 /** POST /record/promote: issue file `path`'s unticked checklist item `item` made a child issue. */
 interface Promotion {
   readonly path: string;
@@ -668,6 +736,28 @@ type ColumnChange =
     }
   | { readonly remove: string };
 
+/** A question to file as a decision (POST /record/decisions, record-ask.ts). */
+interface Question {
+  readonly path: string;
+  readonly title: string;
+  /** Markdown. */
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly recommend: string | null;
+  /** Whom it asks, by login; none: the repository's administrators. */
+  readonly for: readonly string[];
+  /** What choosing an option means, in Markdown. */
+  readonly means: ReadonlyMap<string, string>;
+  /** The commit's message, used only where the asker could push it themselves. */
+  readonly message: string | null;
+}
+
+/** A question filed: its file, and the commit that added it. */
+interface Asked {
+  readonly path: string;
+  readonly commit: string;
+}
+
 /** A columns change's answer: the schema file written, the columns now, and the issues moved. */
 interface ColumnsWritten {
   readonly project: string;
@@ -679,6 +769,8 @@ interface ColumnsWritten {
 
 /** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
 const COLUMN_MOVES = 50;
+/** The most cards one move writes. */
+const CARD_MOVES = 50;
 
 /** Issue files one "Closes #n" job closes, at most (the gateway's CLOSE_BATCH): one read, one commit. */
 const CLOSE_BATCH = 20;
@@ -729,6 +821,8 @@ interface ListCard {
    * still catching up can still refuse the write itself, which says why.
    */
   readonly movable: boolean;
+  /** Why not, as a sentence to show, where the viewer writes here but not to this file: its branch is locked, protected or gone, or their access doesn't reach it. */
+  readonly held: string | null;
 }
 
 /** GET /record/board?layout=list: dated cards by start, then due, then path; then, with include=undated, open undated cards by path. */
@@ -782,6 +876,13 @@ interface Written {
   readonly number: number | null;
 }
 
+/** PATCH /record/cards: a move's first card; `commit` null for numbered issues alone, which commit nothing. */
+interface Moved {
+  readonly path: string;
+  readonly commit: string | null;
+  readonly number: number | null;
+}
+
 /** POST /record/issues with `issues`: the files opened, in order, by one commit. */
 interface IssuesWritten {
   readonly commit: string;
@@ -812,6 +913,8 @@ const STALE_PATHS = 20;
 const PAGE_FILES = 100;
 /** Projects one GET /record/projects lists (the gateway's PROJECTS_PAGE). */
 const PROJECTS_PAGE = 100;
+/** Agents who have worked here that one answer names, the latest first. */
+const WORKERS = 200;
 /** Open decisions a page lists, decided ones, and the viewer's assigned issues (the gateway's). */
 const DECISIONS_OPEN = 20;
 const DECISIONS_DECIDED = 10;
@@ -891,6 +994,11 @@ const COUNTS_VALUES = 50;
 const COUNTS_VALUE_CHARS = 100;
 
 export type {
+  CardMove,
+  Moved,
+  CardMoves,
+  Asked,
+  Question,
   ValueType,
   KeyCounts,
   ValueCounts,
@@ -916,6 +1024,7 @@ export type {
   Config,
   Stored,
   Transcripts,
+  Guide,
   Summary,
   ProjectPage,
   ProjectList,
@@ -966,6 +1075,7 @@ export {
   MOVES,
   STALE_PATHS,
   COLUMN_MOVES,
+  CARD_MOVES,
   PAGE_CARDS,
   OUTSIDE_COLUMNS,
   SIMILAR_SCAN,
@@ -977,6 +1087,7 @@ export {
   PAGE_COMMENTS,
   PAGE_FILES,
   PROJECTS_PAGE,
+  WORKERS,
   DECISIONS_OPEN,
   DECISIONS_DECIDED,
   ASSIGNED,

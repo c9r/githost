@@ -60,7 +60,11 @@ export async function repoPeople(
   s.budget.spend("directory names by id");
   const named = await namedByIds(
     await s.directory(),
-    a.people.map((p) => p.accountId),
+    a.people.flatMap((p) => [
+      p.accountId,
+      ...(p.limitedBy === null ? [] : [p.limitedBy.accountId]),
+      ...p.sources.flatMap((x) => (x.maker === undefined ? [] : [x.maker])),
+    ]),
   );
   const people = a.people.flatMap((p): Person[] => {
     const agent = isAgentId(p.accountId)
@@ -68,16 +72,30 @@ export async function repoPeople(
       : undefined;
     const login = agent?.login ?? named.accounts.get(p.accountId)?.login;
     if (login === undefined) return [];
+    // One an agent made away from here is kept a while after it retires: never shown.
+    if (
+      agent?.retiredAt !== undefined &&
+      p.sources.every((x) => x.kind === "maker")
+    )
+      return [];
     return [
       {
         login,
         type: agent !== undefined ? "Bot" : "User",
         owner: agent?.owner,
         role: p.role,
+        cappedBy:
+          p.limitedBy === null
+            ? undefined
+            : (named.agents.get(p.limitedBy.accountId)?.login ??
+              named.accounts.get(p.limitedBy.accountId)?.login),
         sources: p.sources.map((x) => ({
           kind: x.kind,
           role: x.role,
           ...(x.team === undefined ? {} : { team: x.team }),
+          ...(x.maker === undefined
+            ? {}
+            : { maker: named.agents.get(x.maker)?.login }),
         })),
         refs: p.refs === null ? undefined : [...p.refs],
         paths: p.paths === null ? undefined : [...p.paths],

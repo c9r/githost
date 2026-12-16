@@ -77,11 +77,15 @@ function moveSession(
   return SessionsSql.view(after);
 }
 
-/** `PUT /sessions/:id/state`: only a live session sleeps or wakes. 404 for an unknown session. */
+/**
+ * `PUT /sessions/:id/state`: only a live session sleeps or wakes. 404 for an unknown session. One
+ * asleep because its last turn failed says why, as a wake that couldn't start does, and isn't woken
+ * for it: what failed for good would fail again.
+ */
 function sessionState(
   context: Ctx.Context,
   id: string,
-  state: "running" | "asleep",
+  { state, why }: RunnerQueue.StateBody,
   now: number,
 ): {
   readonly found: boolean;
@@ -91,7 +95,18 @@ function sessionState(
   if (s === undefined) return { found: false, moved: undefined };
   if (s.state !== "running" && s.state !== "asleep")
     return { found: true, moved: undefined };
-  return { found: true, moved: moveSession(context, id, state, now) };
+  // It finished what it was doing: whatever cut it off before is over.
+  if (state === "asleep" && s.cuts > 0) SessionsSql.setCuts(context.sql, id, 0);
+  return {
+    found: true,
+    moved: moveSession(
+      context,
+      id,
+      state,
+      now,
+      state === "asleep" && why !== undefined ? { why: "failed: " + why } : {},
+    ),
+  };
 }
 
 /**
@@ -109,7 +124,12 @@ function reconcile(
   readonly moved: RunnerQueue.QueueSession[];
 } {
   const sql = context.sql;
-  const entity = RunnerSql.seen(sql, now, report.disk_free ?? null);
+  const entity = RunnerSql.seen(
+    sql,
+    now,
+    report.disk_free ?? null,
+    report.budgets,
+  );
   if (entity !== undefined) context.entity = entity;
   SessionsSql.replaceFolders(sql, report.folders, now);
   const stop: string[] = [];

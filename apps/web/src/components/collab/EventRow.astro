@@ -91,7 +91,14 @@ const said = (u: { login: string }): string | undefined => {
 };
 // A cross-reference whose actor isn't known reads without a subject ("Mentioned in issue …"), not
 // "Someone mentioned this" (design-head, 2026-12-15).
-const bare = e.actor === null && ev === "cross-referenced" && src !== undefined && src !== null;
+const crossed = e.actor === null && ev === "cross-referenced" && src !== undefined && src !== null;
+// A merge githost put down because the agent that had arranged it was stopped: nobody did it here,
+// so the line says what happened and why.
+const put = ev === "auto_merge_disabled" || ev === "removed_from_merge_queue" ? e.stopped : undefined;
+// A removal with no actor is the queue's own (its checks failed or timed out, its head changed):
+// githost did it, not someone unknown.
+const byHost = ev === "removed_from_merge_queue" && put === undefined && !e.actor;
+const bare = crossed || put !== undefined;
 const self = (u: { login: string } | undefined) => u !== undefined && e.actor !== null && u.login === e.actor.login;
 const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_request ? (src.pull_request.merged_at ? "git-merge" : src.state === "closed" ? "git-pull-request-closed" : "git-pull-request") : "issue-opened") : ev === "closed" && e.state_reason === "not_planned" ? "skip" : (listed ? (KINDS[ev] ?? undefined) : "dot-fill");
 ---
@@ -99,13 +106,13 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
   <li class="ev" id={chunk === "first" ? "timeline-chunk" : `event-${e.id}`} data-more-chunk={chunk ? "" : undefined} tabindex={chunk === "first" ? -1 : undefined}>
     <span class="ev-icon" aria-hidden="true"><Icon name={icon!} /></span>
     <p class="ev-text ink-links">
-      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} saidFor={said(e.actor)} /> : !bare && <span>Someone</span>}{ev === "auto_merge_refused" || bare ? "" : " "}
+      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} saidFor={said(e.actor)} /> : !bare && <span>{byHost ? "githost" : "Someone"}</span>}{ev === "auto_merge_refused" || bare ? "" : " "}
       {ev === "labeled" && <>added the <IssueLabel label={e.label!} /> label</>}
       {ev === "unlabeled" && <>removed the <IssueLabel label={e.label!} /> label</>}
       {ev === "assigned" && e.assignee && (self(e.assignee) ? (from !== undefined ? <>took this on</> : <>self-assigned this</>) : <>assigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} saidFor={said(e.assignee)} /></>)}
       {ev === "unassigned" && e.assignee && <>unassigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} saidFor={said(e.assignee)} /></>}
       {ev === "closed" && <>closed this{e.state_reason === "not_planned" ? " as not planned" : e.state_reason === "completed" ? " as completed" : ""}{e.pull_request ? <> in <a href={pullPath(repo, e.pull_request.number)}>#{e.pull_request.number}</a>{e.commit_id && <>, merged as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</> : e.commit_id && <> in <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
-      {ev === "cross-referenced" && src && <>{bare ? "Mentioned" : "mentioned this"} in {src.pull_request ? "pull request" : "issue"} <a href={srcHref}><span class="ev-ref-title">{src.title}</span> <span class="muted">{srcRef}</span></a></>}
+      {ev === "cross-referenced" && src && <>{crossed ? "Mentioned" : "mentioned this"} in {src.pull_request ? "pull request" : "issue"} <a href={srcHref}><span class="ev-ref-title">{src.title}</span> <span class="muted">{srcRef}</span></a></>}
       {ev === "referenced" && <>referenced this{e.commit_id && <> in commit <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
       {ev === "reopened" && <>reopened this</>}
       {(ev === "moved" || ev === "reordered") && <>{boardLine}</>}
@@ -122,10 +129,11 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "convert_to_draft" && <>marked this as a draft</>}
       {ev === "added_to_merge_queue" && <>added this to the merge queue</>}
       {!listed && <>changed this ({ev.replaceAll("_", " ")})</>}
-      {ev === "auto_merge_disabled" && <>turned off auto-merge{from !== undefined && <> set by <Who name={from.login} kind={kindOf(from)} size={16} saidFor={said(from)} />, who was retired</>}</>}
+      {put !== undefined && <>{ev === "auto_merge_disabled" ? "Auto-merge was turned off" : "Taken out of the merge queue"}: {put.by !== null && <><strong>{put.by}</strong> stopped </>}<Who name={put.agent.login} kind={kindOf(put.agent)} size={16} saidFor={said(put.agent)} />, which had {ev === "auto_merge_disabled" ? "turned it on" : "added it"}{put.by === null && ", was revoked or retired"}</>}
+      {ev === "auto_merge_disabled" && put === undefined && <>turned off auto-merge{from !== undefined && <> set by <Who name={from.login} kind={kindOf(from)} size={16} saidFor={said(from)} />, who was retired</>}</>}
       {from !== undefined && (ev === "assigned" || ev === "review_requested" ? <>, handed back from <Who name={from.login} kind={kindOf(from)} size={16} saidFor={said(from)} /></> : ev === "unassigned" || ev === "review_request_removed" ? <>, who was retired</> : "")}
       {ev === "auto_merge_refused" && <>'s auto-merge was refused by a push hook{e.reason && <span class="ev-why">{e.reason}</span>}</>}
-      {ev === "removed_from_merge_queue" && <>removed this from the merge queue{e.reason && removedWhy[e.reason] ? <>: {removedWhy[e.reason]}</> : ""}{e.reason === "BRANCH_PROTECTIONS" && e.detail && <span class="ev-why">{e.detail}</span>}</>}
+      {ev === "removed_from_merge_queue" && put === undefined && <>{byHost ? "took this out of" : "removed this from"} the merge queue{e.reason && removedWhy[e.reason] ? <>: {removedWhy[e.reason]}</> : ""}{e.reason === "BRANCH_PROTECTIONS" && e.detail && <span class="ev-why">{e.detail}</span>}</>}
       {" "}<span class="muted"><Time at={ms(e.created_at)} /></span>
     </p>
   </li>

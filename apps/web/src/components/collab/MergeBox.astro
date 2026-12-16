@@ -13,12 +13,15 @@ import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
 import { blockerChecks, checksFailing, headBranch, kindOf, ms, queueAbilities, sentenceName } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
-import { commitPath, jobPath, queuePath, short, treePath } from "../../lib/format";
+import { commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
+import type { Assumed } from "../../lib/standing/assumed";
+import type { Under } from "../../lib/standing/telling";
+import AssumedBlock from "../standing/Assumed.astro";
 interface Props {
   repo: string;
   pull: Pull;
@@ -40,8 +43,20 @@ interface Props {
   required?: RequiredCheck[];
   /** The viewer may change it (its author, or triage): a draft offers "Ready for review". */
   canDraft?: boolean;
+  /** What its author was assuming (lib/standing/assumed.ts), said right above the merge, in full. */
+  assumed?: readonly Assumed[];
+  /** What's under each of them: what someone said to it, or the way to say it. */
+  under?: ((a: Assumed) => Under) | undefined;
+  /** Where the viewer can tell the author otherwise: the page's comment box. */
+  correctAt?: string | undefined;
+  /** The commit approvals are of, where only issues and comments came after it, and how many (the gate's). */
+  code?: { readonly oid: string; readonly since: number } | null;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false } = Astro.props;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, assumed = [], under = () => ({ answer: null, sent: false, telling: null }), correctAt, code = null } = Astro.props;
+// The base branch inside a sentence built as a string (headlines, sublines, a row's tail): REF marks
+// where it goes, and the template sets it there as code (parts), so a branch called `next` reads as a name.
+const REF = "\u0000";
+const parts = (text: string) => text.split(REF);
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
@@ -82,7 +97,7 @@ const rowOf = (b: Blocker): Row =>
     : b.rule === "required_status_checks"
     ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Required checks running", names: blockerChecks(b), tail: "" }
     : b.rule === "strict"
-      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: `Behind ${pull.base.ref}: ${b.hint}.` }
+      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: `Behind ${REF}: ${b.hint}.` }
       : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
 const approved = reviews.filter((r) => r.state === "APPROVED");
 const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
@@ -100,13 +115,13 @@ const method: M = !conflictIn(preferred) ? preferred : ((["merge", "squash", "re
 const methods: { m: M; label: string; hint: string }[] = [
   { m: "merge", label: "Create a merge commit", hint: "all commits, joined by a merge commit" },
   { m: "squash", label: "Squash and merge", hint: `one commit, authored by ${pull.user.login}` },
-  { m: "rebase", label: "Rebase and merge", hint: `each commit replayed onto ${pull.base.ref}` },
+  { m: "rebase", label: "Rebase and merge", hint: `each commit replayed onto ${REF}` },
 ];
 const why = (m: M) => {
   const c = pull.mergeability?.[m];
   return c?.state === "conflict" ? `conflicts${c.conflicts?.length ? ` in ${c.conflicts.join(", ")}` : ""}` : c?.state === "unavailable" ? "too many commits to replay one by one" : c?.state === "fast-forward" && m === "rebase" ? "a fast-forward: the base moves to the head" : null;
 };
-const rebaseNote = `This conflicts with ${pull.base.ref}${pull.conflicts?.length ? ` in ${pull.conflicts.join(", ")}` : ""}. Please rebase onto ${pull.base.ref} and push.`;
+const rebaseNote = `This conflicts with \`${pull.base.ref}\`${pull.conflicts?.length ? ` in ${pull.conflicts.join(", ")}` : ""}. Please rebase onto \`${pull.base.ref}\` and push.`;
 // The headline's tone and how many requirements are not met (rows not yet ok).
 // Reviews hold the merge only when the base's rule asks for them (a review blocker); a protected
 // branch whose rule has no reviews needs none.
@@ -116,11 +131,11 @@ const reviewCls = reviewsOk ? "ok" : changes.length ? "bad" : "wait";
 const failing = !conflict && checksFailing(pull);
 // A draft leads: it can't merge until its author marks it ready, whatever else holds it (the Next
 // line above says the same).
-const headline = can.ok ? "Ready to merge" : pull.draft ? "This pull request is still a draft" : conflict ? `Conflicts with ${pull.base.ref}` : failing ? "Required checks are failing" : changes.length ? "Changes requested" : needMore || reviewBlock.length ? "Review required" : "Merging is blocked";
+const headline = can.ok ? "Ready to merge" : pull.draft ? "This pull request is still a draft" : conflict ? `Conflicts with ${REF}` : failing ? "Required checks are failing" : changes.length ? "Changes requested" : needMore || reviewBlock.length ? "Review required" : "Merging is blocked";
 const open = reviewsOk ? 0 : 1;
 const left = open + others.length + (pull.draft ? 1 : 0) + (conflict ? 1 : 0);
 const tone = can.ok ? "ok" : pull.draft ? "wait" : conflict || failing || changes.length ? "bad" : "wait";
-const sub = can.ok ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : left > 0 ? `${left === 1 ? "1 requirement" : `${left} requirements`} not met.` : "You can't merge this pull request.";
+const sub = can.ok ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${REF} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : left > 0 ? `${left === 1 ? "1 requirement" : `${left} requirements`} not met.` : "You can't merge this pull request.";
 const branch = headBranch(pull);
 const title = `Merge pull request #${pull.number}${branch !== undefined ? ` from ${branch}` : ""}`;
 // A merge queue base (docs/api/pulls.md "Merge queue"): merging is "Merge when ready", and once queued
@@ -138,16 +153,16 @@ const groupBad = [...groupRuns.values()].some((x) => x.bad);
 const ready = !!qa && !conflict && !pull.draft && blockers.length === 0;
 const q = entry
   ? entry.state === "MERGEABLE"
-    ? { tone: "ok", headline: "Ready to merge", sub: `Checks passed on its queued merge; it merges into ${base} ${entry.position === 1 ? "next" : "after the pull requests ahead"}.` }
+    ? { tone: "ok", headline: "Ready to merge", sub: `Checks passed on its queued merge; it merges into ${REF} ${entry.position === 1 ? "next" : "after the pull requests ahead"}.` }
     : entry.state === "LOCKED"
-      ? { tone: "ok", headline: "Merging", sub: `${base} is being updated to include it.` }
+      ? { tone: "ok", headline: "Merging", sub: `${REF} is being updated to include it.` }
       : entry.state === "AWAITING_CHECKS"
-        ? { tone: groupBad ? "bad" : "wait", headline: groupBad ? "Checks failing on its queued merge" : "Checks running on its queued merge", sub: `${ordinal(entry.position)} in line for ${base}.${groupBad ? " It leaves the queue; those behind it are rebuilt without it." : ""}` }
-        : { tone: "wait", headline: `Queued: ${ordinal(entry.position)} in line for ${base}`, sub: "It's merged with the pull requests ahead of it when its turn comes." }
+        ? { tone: groupBad ? "bad" : "wait", headline: groupBad ? "Checks failing on its queued merge" : "Checks running on its queued merge", sub: `${ordinal(entry.position)} in line for ${REF}.${groupBad ? " It leaves the queue; those behind it are rebuilt without it." : ""}` }
+        : { tone: "wait", headline: `Queued: ${ordinal(entry.position)} in line for ${REF}`, sub: "It's merged with the pull requests ahead of it when its turn comes." }
   : waiting
-    ? { tone: "wait", headline: "Merge when ready", sub: `Joins the ${base} merge queue once it's ready.` }
+    ? { tone: "wait", headline: "Merge when ready", sub: `Joins ${REF}'s merge queue once it's ready.` }
     : qa && ready
-      ? { tone: "ok", headline: "Ready for the merge queue", sub: `${base} requires a merge queue: each pull request is tested on top of those ahead of it, then merged in order.` }
+      ? { tone: "ok", headline: "Ready for the merge queue", sub: `${REF} requires a merge queue: each pull request is tested on top of those ahead of it, then merged in order.` }
       : null;
 const hd = q ?? { tone, headline, sub };
 // "Your approval would count" only where reviews are what stands in the way: under a draft, a
@@ -158,6 +173,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
   <section class="merge-box merged" aria-labelledby="merge-h">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
     <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
+    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} under={under} merged />}
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h">
@@ -168,8 +184,8 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
   <section class:list={["merge-box", "mb-open", `mb-${hd.tone}`]} aria-labelledby="merge-h" id="merge">
     <div class="mb-head">
       <div class="mb-head-text">
-        <h2 id="merge-h" class="mb-title">{hd.headline}</h2>
-        <p class="mb-sub">{hd.sub}{counts && reviewHead ? " Your approval would count." : ""}</p>
+        <h2 id="merge-h" class="mb-title">{parts(hd.headline).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</h2>
+        <p class="mb-sub">{parts(hd.sub).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}{counts && reviewHead ? " Your approval would count." : ""}</p>
       </div>
       {Astro.slots.has("act") && <div class="mb-act"><slot name="act" /></div>}
     </div>
@@ -183,14 +199,14 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
             <span class="mb-row-t">{group ? (groupBad ? "Required checks failing" : groupRuns.size > 0 && [...groupRuns.values()].every((x) => x.ok) ? "Required checks passed" : "Required checks running") : "Not built yet"}</span>
             <span class="mb-row-d ink-links">
               {group ? (
-                <>Onto {base} at <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} {x.ok ? "passed" : x.bad ? "failed" : x.reportedBy ? `reported by ${x.reportedBy}, waiting for githost's run` : "running"}</>)}.</> : <>. Waiting for its checks.</>}</>
+                <>Onto <span class="ref"><span class="ref-t">{base}</span></span> at <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} {x.ok ? "passed" : x.bad ? "failed" : x.reportedBy ? `reported by ${x.reportedBy}, waiting for githost's run` : "running"}</>)}.</> : <>. Waiting for its checks.</>}</>
               ) : <>Built with the ones ahead of it.</>}
             </span>
           </div>
         </li>
         </>
       )}
-      {entry && <li class="mb-subh"><span class="mb-subh-t">This pull request</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
+      {entry && <li class="mb-subh"><span class="mb-subh-t">This pull request</span><span class="ink-links"><Oid oid={pull.head.sha} href={pullCommitPath(repo, pull, pull.head.sha)} /></span></li>}
       {/* A draft first: what the headline says, and the act that ends it, under it. */}
       {pull.draft && (
         <li class:list={["wait", { "has-act": canDraft }]}>
@@ -211,7 +227,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
               it is): the row names who asked, and the rule's need is a sentence of its own. */}
           <span class="mb-row-t">{changes.length ? <>{changes.length === 1 ? "Review from" : "Reviews from"} {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}</> : approved.length > 0 && reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
           <span class="mb-row-d">
-            {approved.length > 0 && <span class="mb-line">{changes.length > 0 || !reviewsOk ? "Approved by" : "By"} {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</span>}
+            {approved.length > 0 && <span class="mb-line">{changes.length > 0 || !reviewsOk ? "Approved by" : "By"} {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} {code ? <>at <Oid oid={code.oid} href={commitPath(repo, code.oid)} />. Only {code.since === 1 ? "one issue update" : `${String(code.since)} issue updates`} since, no code.</> : "at the current head."}</span>}
             {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{reviewBlock.length ? <>; <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> needs one</> : ""}.</>}
             {needMore && <span class="mb-line">{needMore.hint}.</span>}
           </span>
@@ -223,10 +239,10 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
           <li class={r.cls} data-blocker={b.rule}>
             <span class="disc" aria-hidden="true"><Icon name={r.icon} /></span>
             <div class="mb-row">
-              <span class="mb-row-t">{r.lead || (b.rule === "strict" ? `Behind ${pull.base.ref}` : `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}`)}</span>
+              <span class="mb-row-t">{parts(r.lead || (b.rule === "strict" ? `Behind ${REF}` : `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}`)).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</span>
               <span class="mb-row-d">
                 {r.lead && r.names.length > 0 && <>At <span class="mono">{headShort}</span>: {r.names.map((n, i) => { const h = hrefOf(n); return <>{i > 0 && ", "}{h ? <a href={h} class="mono">{n}</a> : <span class="mono">{n}</span>}</>; })}. </>}
-                {r.tail}
+                {parts(r.tail).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}
               </span>
             </div>
           </li>
@@ -266,6 +282,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       )}
       {Astro.slots.has("checks") && <li class="mb-checkrow"><slot name="checks" /></li>}
     </ul>
+    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} under={under} correctAt={correctAt} />}
     {qa ? (
       entry || waiting ? (
         <div class="mb-form mb-queue ink-links">
@@ -276,16 +293,18 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
               <button type="submit" class="btn">{entry ? "Remove from queue" : "Cancel"}</button>
             </form>
           ) : Astro.locals.me !== null && <p class="mb-why-inline"><Icon name="info" /> {qa.dequeue.why}</p>}
-          <a href={queuePath(repo, base)}>View the {base} queue</a>
+          <a href={queuePath(repo, base)}>View <span class="ref"><span class="ref-t">{base}</span></span>'s queue</a>
         </div>
       ) : qa.enqueue.ok ? (
         <form method="post" class="mb-form mb-queue">
           <input type="hidden" name="action" value="enqueue" />
           <input type="hidden" name="head" value={pull.head.sha} />
-          <button type="submit" class="btn btn-merge"><Icon name="clock" />Merge when ready</button>
-          <p class="hint">{ready ? `It joins the ${base} merge queue now.` : `It joins the ${base} merge queue once it's ready.`} The merge is attributed to you.</p>
+          <button type="submit" class="btn btn-merge"><Icon name={ready ? "git-merge" : "clock"} />{ready ? "Add to merge queue" : "Merge when ready"}</button>
+          <p class="hint">It joins <span class="ref"><span class="ref-t">{base}</span></span>'s merge queue {ready ? "now" : "once it's ready"}. The merge is attributed to you.</p>
         </form>
-      ) : Astro.locals.me !== null && <p class="mb-why"><Icon name="info" /> {qa.enqueue.why}</p>
+      ) : Astro.locals.me !== null && (pull.viewer?.reasons?.can_enqueue?.reason === "auto-merge off"
+        ? <p class="mb-why ink-links"><Icon name="info" /> <span>Merge when ready needs auto-merge, which is off for this repository. Its admins turn it on in <a href={`${repoSettingsPath(repo)}#pulls-h`}>Settings › General</a>, under Pull requests.</span></p>
+        : <p class="mb-why"><Icon name="info" /> {qa.enqueue.why}</p>)
     ) : can.ok ? (
       <form method="post" class="stack mb-form">
         <input type="hidden" name="action" value="merge" />
@@ -294,7 +313,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
         <fieldset class="stack-sm">
           <legend>Merge method</legend>
           {methods.map((x) => (
-            <label class="choice"><input type="radio" name="method" value={x.m} checked={method === x.m} disabled={conflictIn(x.m)} /><span class="mb-choice-t">{x.label} <span class="hint">{why(x.m) ?? x.hint}</span></span></label>
+            <label class="choice"><input type="radio" name="method" value={x.m} checked={method === x.m} disabled={conflictIn(x.m)} /><span class="mb-choice-t">{x.label} <span class="hint">{parts(why(x.m) ?? x.hint).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</span></span></label>
           ))}
         </fieldset>
         <details>
@@ -305,7 +324,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
           </div>
         </details>
         <div><button type="submit" class="btn btn-merge"><Icon name="git-merge" />Merge into {pull.base.ref}</button></div>
-        <p class="hint">The update to {pull.base.ref} is attributed to you.</p>
+        <p class="hint">The update to <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> is attributed to you.</p>
       </form>
     ) : conflict ? (
       canComment && (
@@ -380,6 +399,8 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
      same line read as two sizes run together. */
   .mb-choice-t > .hint { display: block; margin: 0; }
   .mb-msg { padding-top: var(--space-2); }
+  /* The icon keeps its 16px on a phone: a flex item shrinks with a long sentence beside it. */
+  .mb-why > :global(.octicon), .mb-why-inline > :global(.octicon) { flex: none; width: 16px; height: 16px; }
   .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-meta); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
   .mb-queue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
   .mb-queue .hint { flex-basis: 100%; margin: 0; }

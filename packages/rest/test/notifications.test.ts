@@ -13,6 +13,7 @@ import {
   markRepoRead,
   markThreadDone,
   markThreadRead,
+  namedDelivery,
   repoNotifications,
   setThreadSubscription,
   takeDelivery,
@@ -146,6 +147,18 @@ void describe("listNotifications", () => {
     // Nothing to name: no directory read.
     within(next.counts, BOUNDS.listNotifications, 1);
   });
+  void it("asks for one reason's threads, and refuses a reason there isn't before any call", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    await listNotifications(deps, { reason: "mention" });
+    assert.match(inboxCalls[0]?.path ?? "", /[?&]reason=mention(?:&|$)/);
+    const none = world(mona);
+    await assert.rejects(
+      listNotifications(none.deps, { reason: "mentioned" }),
+      status(422, "validation"),
+    );
+    within(counts, BOUNDS.listNotifications, 2);
+    within(none.counts, BOUNDS.listNotifications, 0);
+  });
   void it("refuses another list's cursor, and an anonymous caller, before any call", async () => {
     const { deps, counts } = world(mona);
     await assert.rejects(
@@ -189,6 +202,41 @@ void describe("takeDelivery", () => {
       (l) => l.thread === String(THREAD.threadId),
     );
     assert.match(issue?.subject.url ?? "", new RegExp("^" + ORIGIN + "/"));
+  });
+
+  void it("says what the caller's token or grant keeps from it, and nothing when that's nothing", async () => {
+    const { deps } = world(mona);
+    const none = await namedDelivery(deps, { delivery: null });
+    assert.deepEqual(none, { delivery: null });
+    const some = await namedDelivery(deps, {
+      delivery: null,
+      withheld: ["issues"],
+    });
+    assert.deepEqual(some, { delivery: null, withheld: ["issues"] });
+  });
+
+  void it("names the retired agent a line was meant for", async () => {
+    const { deps } = world(mona);
+    const { delivery } = await namedDelivery(deps, {
+      delivery: {
+        deliveryId: DELIVERY,
+        threads: [
+          {
+            ...MESSAGE_THREAD,
+            retiredMentionId: MESSAGE_THREAD.actor?.accountId ?? 0,
+          },
+          MESSAGE_THREAD,
+        ],
+        more: 0,
+        leaseUntil: 0,
+      },
+    });
+    assert.deepEqual(
+      delivery?.lines.map((l) =>
+        "retired_mention" in l ? l.retired_mention.login : null,
+      ),
+      ["mona/helper", null],
+    );
   });
 
   void it("acks a delivery by the id it gave", async () => {

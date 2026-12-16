@@ -62,6 +62,7 @@ describe("making an agent", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     const made = await create("builder", grant);
     expect(made.status).toBe(201);
@@ -174,6 +175,7 @@ describe("making an agent", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     for (const [first, asked, same] of [
       // The first had no grant: finished as asked, it would be unlimited and said to be read-only.
@@ -324,6 +326,28 @@ describe("the acceptance interface's agents", () => {
     expect(field(second.body, "accountId")).toBe(id + 1);
   });
 
+  it("are made at their holder only, whoever auth's claim is for", async () => {
+    await makeWorld(acceptanceAgent);
+    expect((await construct("person")).status).toBe(201);
+    const refused = await stubOf("person").fetch(
+      "https://auth/acceptance/agents",
+      {
+        method: "POST",
+        headers: {
+          Authorization:
+            "Bearer " +
+            (await serviceSeal("auth", "acceptance", {
+              for: ACCOUNTS.person,
+            })),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "planted" }),
+      },
+    );
+    await refused.body?.cancel();
+    expect(refused.status).toBe(403);
+  });
+
   it("refuses anyone but api's acceptance claim", async () => {
     await makeWorld(acceptanceAgent);
     const asWeb = await send({
@@ -377,6 +401,7 @@ describe("a site administrator's restore of an agent from a backup (B-23)", () =
     refs: null,
     paths: null,
     expiresAt: null,
+    makesRepos: false,
   };
 
   it("makes it by its creator, its grant to come empty, and no token", async () => {
@@ -520,6 +545,7 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     },
     version: null,
   });

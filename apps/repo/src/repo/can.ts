@@ -10,14 +10,21 @@
 // A credential never sees less than a visitor with none: where a token, an agent's grant or a job's
 // token doesn't reach a public repository (or lacks the permission), a read is decided again as the
 // anonymous visitor's, and a write is forbidden.
-import type {
-  Claims,
-  Principal as ClaimsPrincipal,
-  Token as ClaimsToken,
+import {
+  stoppedRefusal,
+  type Claims,
+  type Principal as ClaimsPrincipal,
+  type Stopped as ClaimsStopped,
+  type Token as ClaimsToken,
 } from "@githost/lib/claims";
 import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
-import { HttpError } from "@githost/lib/http-error";
-import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
+import {
+  HttpError,
+  acceptedPermissions,
+  type RefusalCode,
+} from "@githost/lib/http-error";
+import { ENDED, isEnded } from "../refs/refs.ts";
+import * as Acts from "../acts/acts.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -27,7 +34,7 @@ import {
   type Summary as ProtectionSummary,
 } from "../protection/protection.ts";
 import { ROLE_HELD_MS } from "../tenant/reach/reach-askers.ts";
-import { noGrant } from "../tenant/reach/reach-grant.ts";
+import { isCutOff, noGrant } from "../tenant/reach/reach-grant.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import {
   ACTIONS,
@@ -36,7 +43,14 @@ import {
   rank,
   type Role,
 } from "./actions.ts";
-import { pathGate, type PathGate, type PathScope } from "./path-gate.ts";
+import {
+  JOB_SCOPE,
+  heldScope,
+  pathGate,
+  type HeldBy,
+  type PathGate,
+  type PathScope,
+} from "./path-gate.ts";
 import { matchesAny, mostSpecific, normalizePattern } from "./patterns.ts";
 import type * as Repo from "./repo.ts";
 
@@ -68,6 +82,8 @@ interface CanSubject {
   readonly login: string | null;
   readonly kind: CanSubjectKind;
   readonly chain: readonly Repo.AccountId[];
+  /** The app a person's connection acts through, by the name they approved; null for anyone else. */
+  readonly app: string | null;
 }
 
 /** What can() answers on success. */
@@ -82,13 +98,37 @@ interface CanAnswer {
   readonly subject: CanSubject;
   /** The protection pattern whose pull request requirement this write bypasses, if any. */
   readonly bypass: string | null;
+  /**
+   * What of that pattern's rule a write to `ref` is let past, by GitHub's rule names
+   * (`pull_request`, `non_fast_forward`): written to the audit log with the move. [] for none, or
+   * without a ref.
+   */
+  readonly skipped: readonly string[];
   /** The caller's path limits, for the write's changed paths. */
   readonly paths: PathGate;
+  /**
+   * can()'s check of `ref`, by the facts already read: the refusal thrown, or the pattern bypassed.
+   * For a route that learns its ref after can() (asked without one), or asks about several.
+   */
+  readonly on: (ref: string) => string | null;
   /**
    * The caller could push here: the write role, and contents:write on its token, job token and
    * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
    */
   readonly pushes: boolean;
+  /** Who they are here, and what their credential lets them do: what a write they make records. */
+  readonly act: Acts.Def;
+  /**
+   * Which of issues and pull requests the caller's token or grant doesn't read here: an answer about
+   * one that tells of the other leaves it out (IssuesOps.withhold). None on a public repository,
+   * which a visitor reads whole.
+   */
+  readonly withheld: readonly ("issues" | "pulls")[];
+  /**
+   * The ref pattern lists that hold the caller to some branches (its token's, its agent grant's, its
+   * grants here): a ref must match every list; [] is any branch.
+   */
+  readonly refs: readonly (readonly string[])[];
   /**
    * Set when the caller's credential doesn't give this read and it was answered as the anonymous
    * visitor's (the repository is public): `subject` is no one, and nothing is done as the caller.
@@ -115,6 +155,8 @@ interface CanFacts {
   readonly arranged: Acts.Def | null;
   /** A CI job's permissions. */
   readonly jobPerms: CanPerms | null;
+  /** The caller's stop, if it was stopped: it reads, and saves its work to ended/. */
+  readonly stopped: ClaimsStopped | null;
 }
 
 type CanFactsBase = Omit<CanFacts, "role" | "reach" | "grant" | "latest">;
@@ -124,16 +166,21 @@ function refuse(
   type: Repo.ErrorType,
   message: string,
   hint?: string,
+  code?: RefusalCode,
+  accepted?: string,
 ): never {
   throw new HttpError({
     status,
     type,
+    code,
+    accepted,
     message: hint === undefined ? message : `${message} (${hint})`,
   });
 }
 
-const notFound = (hint?: string): never =>
-  refuse(404, "not-found", "Not Found", hint);
+/** `outside`: why, to a caller who holds a role here and whose credential leaves the repository out. */
+const notFound = (outside?: CanLacks): never =>
+  refuse(404, "not-found", "Not Found", outside?.message, outside?.code);
 
 const NO_ONE: CanSubject = {
   accountId: null,
@@ -141,6 +188,7 @@ const NO_ONE: CanSubject = {
   login: null,
   kind: "anonymous",
   chain: [],
+  app: null,
 };
 
 /**
@@ -165,6 +213,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
         login: c.login,
         kind: c.kind,
         chain: c.chain,
+        app: c.credential.kind === "connector" ? c.credential.app : null,
       };
     case "service":
       // Acting for an id, or for a signed-out caller (a service claim on a seal was unwrapped).
@@ -174,7 +223,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
     case "job":
       return { ...NO_ONE, kind: "job" };
     case "runner":
-    case "dispatch":
+    case "report":
     case "packs":
       return NO_ONE;
   }
@@ -206,40 +255,25 @@ async function factsOf(
     token: principal?.token ?? null,
     grantVersion: principal?.grantVersion ?? null,
     jobPerms: c?.kind === "job" ? c.perms : null,
+    stopped: principal?.stopped ?? null,
   };
   // A job's token holds write here while its job runs (its run's current attempt, not completed),
-  // and nothing once it ends or a re-run replaces it (mint.ts promises this check).
-  if (c?.kind === "job")
+  // and nothing once it ends or a re-run replaces it (mint.ts promises this check). One an agent set
+  // going writes only while the agent may (requireSetGoing, 1).
+  if (c?.kind === "job") {
+    const live =
+      c.repoId === repo.repoId
+        ? CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)
+        : undefined;
+    if (live !== undefined && !read) await requireSetGoing(access, live);
     return {
       ...base,
-      role:
-        c.repoId === repo.repoId &&
-        CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)
-          ? "write"
-          : null,
+      role: live === undefined ? null : "write",
       reach: null,
       grant: null,
       latest: null,
     };
-  // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
-  // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
-  // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
-  if (c?.kind === "dispatch")
-    return {
-      ...base,
-      role:
-        c.repoId === repo.repoId &&
-        CiDispatchSql.isLive(
-          access.context.sql,
-          { dispatchId: c.dispatch },
-          Date.now(),
-        )
-          ? "read"
-          : null,
-      reach: null,
-      grant: null,
-      latest: null,
-    };
+  }
   const floor: Role | null =
     repo.visibility === "public" ||
     (repo.visibility === "internal" && subject.accountId !== null)
@@ -253,6 +287,26 @@ async function factsOf(
     return noGrant();
   if (subject.kind === "user" && subject.accountId === repo.ownerId)
     return { ...base, role: "admin", reach: null, grant: null, latest: null };
+  // A deleted repository is unlisted at its Tenant, its grants waiting there for a restore, so the
+  // Tenant has no role to answer for it: its owner's people reach it, as admin, to restore it or
+  // delete it for good. That's the account that pays for it (a person whose agent owns it), or an
+  // owner of the organization that does (one call). Nobody else.
+  if (repo.state === "deleted") {
+    const owner =
+      subject.kind === "user" &&
+      (subject.accountId === repo.tenantId ||
+        (await access.context.ports.tenant.owns(
+          repo.tenantId,
+          subject.accountId,
+        )));
+    return {
+      ...base,
+      role: owner ? "admin" : null,
+      reach: null,
+      grant: null,
+      latest: null,
+    };
+  }
   // Only allowed, not the role (allows()): the floor already gives what the action needs, and the
   // action checks no ref, so the owner's Tenant can't change the yes (a role here is the higher of
   // its answer and the floor, and its refs, paths and teams only narrow ref writes): it isn't
@@ -294,6 +348,53 @@ async function factsOf(
     grant: reach.grant,
     latest: reach.grantVersion,
   };
+}
+
+/**
+ * A job writes for whoever set its run going. An agent's does only while the agent itself may act:
+ * 403 `agent-stopped` once it's stopped or revoked, and still when it has begun again since it set
+ * the run going, because starting an agent again doesn't bring back what it had going. The run goes
+ * on and reads as before. Retiring an agent says its work is finished, so what it set going before
+ * then finishes too, such as the release its last merge started; nothing it does while it saves its
+ * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1).
+ */
+async function requireSetGoing(
+  access: Repo.ContextAccess,
+  live: CiRunsSql.LiveJob,
+): Promise<void> {
+  const { accountId, ownerId } = live.triggeringActor;
+  if (!isAgentId(accountId)) return;
+  if (ownerId === null) return noGrant();
+  const held = await readHomeGrant(access, ownerId, accountId);
+  const { resumedAt, retiredAt, stopped } = held;
+  const now =
+    retiredAt === null ? isCutOff(held) : live.setGoingAt >= retiredAt;
+  if (!now && (resumedAt === null || live.setGoingAt > resumedAt)) return;
+  throw new HttpError({
+    status: 403,
+    type: "agent-stopped",
+    message:
+      (stopped === null
+        ? now
+          ? "The agent that started this run was revoked or retired"
+          : "The agent that started this run was stopped after it began"
+        : stopped.by +
+          " stopped the agent that started this run at " +
+          new Date(stopped.at).toISOString()) +
+      ". The run can read, and change nothing on githost: to let it write, someone who may write here re-runs it",
+  });
+}
+
+/** "githost/pd-tryall is capped by githost/sh-sysdog, who has no role here" (RoleAnswer.cappedBy). */
+function cappedWords(subject: CanSubject, capped: Reach.CappedBy): string {
+  return (
+    (subject.login ?? "this agent") +
+    " is capped by " +
+    capped.login +
+    ", who has " +
+    (capped.role === null ? "no role" : "only " + capped.role) +
+    " here"
+  );
 }
 
 /**
@@ -389,12 +490,21 @@ async function homeGrantOf(
   homeId: Repo.AccountId,
   accountId: Repo.AccountId,
 ): Promise<{ grant: Reach.RoleGrant | null; latest: number }> {
+  const a = await readHomeGrant(access, homeId, accountId);
+  return {
+    grant: a.grant === null ? null : { ...a.grant, version: a.version },
+    latest: a.version,
+  };
+}
+
+/** What an agent's home holds for it (1); none there is 403 `no-grant` (closed). */
+async function readHomeGrant(
+  access: Repo.ContextAccess,
+  homeId: Repo.AccountId,
+  accountId: Repo.AccountId,
+): Promise<Reach.GrantAnswer> {
   try {
-    const a = await access.context.ports.tenant.grant(homeId, accountId);
-    return {
-      grant: a.grant === null ? null : { ...a.grant, version: a.version },
-      latest: a.version,
-    };
+    return await access.context.ports.tenant.grant(homeId, accountId);
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return noGrant();
     throw error;
@@ -429,38 +539,53 @@ function missingPermission(rule: ActionRule, have: CanPerms): string | null {
   return null;
 }
 
+/** A refusal by what the caller's credential leaves out, and which credential it is. */
+interface CanLacks {
+  readonly code: RefusalCode;
+  readonly message: string;
+  readonly hint?: string | undefined;
+}
+
 /** Why the caller's credential leaves this repository out (a grant's list, a token's, a job's own), or null. */
 function outsideOf(
   f: CanFacts,
   c: Claims | undefined,
   repoId: number,
-): string | null {
+): CanLacks | null {
   const without = (repos: readonly number[] | "all"): boolean =>
     repos !== "all" && !repos.includes(repoId);
   if (f.grant !== null && without(f.grant.repos))
-    return "this agent's grant doesn't include this repository";
+    return {
+      code: "agent_grant",
+      message: "this agent's grant doesn't include this repository",
+    };
   if (f.token !== null && without(f.token.repos))
-    return "this token is not granted this repository";
+    return {
+      code: "token_limit",
+      message: "this token is not granted this repository",
+    };
   if (c?.kind === "job" && c.repoId !== repoId)
-    return "this job's token is another repository's";
+    return {
+      code: "token_limit",
+      message: "this job's token is another repository's",
+    };
   return null;
 }
 
 /** The refusal for a permission the token, the job's token or the agent's grant lacks, or null. */
-function lacking(
-  rule: ActionRule,
-  f: CanFacts,
-): { readonly message: string; readonly hint: string } | null {
+function lacking(rule: ActionRule, f: CanFacts): CanLacks | null {
   const token =
     f.token === null ? null : missingPermission(rule, f.token.scopes);
   if (token !== null)
     return {
+      code: "token_limit",
       message: `token lacks ${token}`,
       hint: `create a token with ${token}`,
     };
   const job = f.jobPerms === null ? null : missingPermission(rule, f.jobPerms);
   if (job !== null)
     return {
+      code: "token_limit",
       message: `this job's token lacks ${job}`,
       hint: "the workflow's permissions grant it",
     };
@@ -468,6 +593,7 @@ function lacking(
     f.grant === null ? null : missingPermission(rule, f.grant.scopes);
   if (grant !== null)
     return {
+      code: "agent_grant",
       message: `outside this agent's grant: ${grant}`,
       hint: "its creator makes a new agent with a grant that includes it",
     };
@@ -491,7 +617,6 @@ function lacking(
  * grant's and chain's ref limits don't apply (a fine-grained token's own refs, branch protection and
  * path grants do).
  */
-const ENDED = "refs/heads/ended/";
 const ENDED_TIME = /^\d{8}T\d{4}(?:\d{2})?Z$/;
 
 function checkEnded(s: CanSubject, ref: string, params: CanParams): void {
@@ -500,7 +625,13 @@ function checkEnded(s: CanSubject, ref: string, params: CanParams): void {
   const login = rest.slice(0, cut);
   const time = rest.slice(cut + 1);
   if (s.login === null)
-    refuse(403, "forbidden", `${ENDED}* takes only an agent's own ended work`);
+    refuse(
+      403,
+      "forbidden",
+      `${ENDED}* takes only an agent's own ended work`,
+      undefined,
+      "ref_reserved",
+    );
   const me = s.login;
   const hint = `push to ${ENDED}${me}/<yyyymmddThhmmssZ>, a new ref`;
   if (
@@ -513,6 +644,7 @@ function checkEnded(s: CanSubject, ref: string, params: CanParams): void {
       "forbidden",
       `${ENDED}* takes only an agent's own ended work`,
       hint,
+      "ref_reserved",
     );
   if (params.create !== true || params.delete === true)
     refuse(
@@ -520,7 +652,28 @@ function checkEnded(s: CanSubject, ref: string, params: CanParams): void {
       "forbidden",
       `ended work is kept as it was: ${ENDED}* is never updated or deleted`,
       hint,
+      "ref_reserved",
     );
+}
+
+/**
+ * What a stopped agent may do here, as a list of what's allowed: read, and save its work to a new
+ * ended/ branch (checkEnded, at each ref). Anything else is refused, whatever its role.
+ */
+function checkStopped(
+  f: CanFacts,
+  stopped: ClaimsStopped,
+  action: Action,
+  params: CanParams,
+): void {
+  if (action.endsWith(":read")) return;
+  // Without a ref it's the coarse check: the push names each ref next.
+  if (
+    action === "contents:write" &&
+    (params.ref === undefined || isEnded(normalizePattern(params.ref)))
+  )
+    return;
+  throw stoppedRefusal(f.subject.login ?? "<agent>", stopped);
 }
 
 /** Ref pattern lists that limit the caller's writes; a ref must match every one. */
@@ -536,6 +689,9 @@ function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {
 }
 
 /** The caller's path limits, each named for the refusal. */
+/** What a narrowed credential needs to change some paths (path-gate.ts heldScope). */
+const HELD: readonly HeldBy[] = ["workflows", "administration"];
+
 function pathScopes(f: CanFacts): PathScope[] {
   const out: PathScope[] = [];
   const me = f.subject.login ?? "this caller";
@@ -551,6 +707,17 @@ function pathScopes(f: CanFacts): PathScope[] {
     out.push({ source: "this token", paths: f.token.paths });
   if (f.grant !== null && f.grant.paths !== null)
     out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  // Workflows and hooks run with the repository's secrets, and .githost/config is its policy: a
+  // narrowed credential changes them only with workflows: write and administration: write, as
+  // GitHub's fine-grained tokens change workflows and rulesets.
+  for (const permission of HELD) {
+    if (f.token !== null && f.token.scopes[permission] !== "write")
+      out.push(heldScope(permission, "this token", "token"));
+    if (f.grant !== null && f.grant.scopes[permission] !== "write")
+      out.push(heldScope(permission, `${me}'s agent grant`, "grant"));
+  }
+  if (f.jobPerms !== null) out.push(JOB_SCOPE);
+  if (f.arranged !== null) out.push(...Acts.pathScopesOf(f.arranged));
   return out;
 }
 
@@ -668,6 +835,24 @@ function queueOwns(rules: readonly Protection.Summary[], ref: string): boolean {
 }
 
 /**
+ * What of its rule a write to `ref` that checkRef let through skipped: a force push the rule
+ * doesn't allow (an admin's, where admins aren't held to it), and the pull request requirement.
+ */
+function skippedAt(
+  access: Repo.ContextAccess,
+  ref: string,
+  params: CanParams,
+): string[] {
+  const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
+  const p = mostSpecific(ref, rules);
+  if (p === null || params.delete === true) return [];
+  return [
+    ...(p.pr ? ["pull_request"] : []),
+    ...(params.force === true && !p.forcePushes ? ["non_fast_forward"] : []),
+  ];
+}
+
+/**
  * A named ref's checks: review refs, ended work, ref scopes, the merge queue's refs, then protection.
  * Answers the protection pattern bypassed, or null.
  */
@@ -683,13 +868,21 @@ function checkRef(
     // Review refs: any writer may propose a change to any branch.
     if (ref.startsWith("refs/for/")) return null;
     if (ref.startsWith("refs/reviews/"))
-      refuse(403, "forbidden", "refs/reviews/* is managed by the server");
+      refuse(
+        403,
+        "forbidden",
+        "refs/reviews/* is managed by the server",
+        undefined,
+        "ref_reserved",
+      );
     // Advertised from the pulls (git-sql.ts): a stored one would show twice.
     if (ref.startsWith("refs/pull/"))
       refuse(
         403,
         "forbidden",
         "refs/pull/* is the pull requests': push to refs/for/<branch> to propose a change",
+        undefined,
+        "ref_reserved",
       );
   }
   // Main held every Bot to this, a CI job's token among them: a job has no ended work of its own.
@@ -705,12 +898,19 @@ function checkRef(
       "forbidden",
       "not permitted: outside this agent's ref scope",
       `push to ${outside.join(" or ")}, or open a pull request (git push origin HEAD:refs/for/<branch>)`,
+      "ref_limit",
     );
   if (rule.ref !== "write" && rule.ref !== "merge") return null;
   // Kept tips (main's ARCHIVE_PREFIX): the server's alone, whoever writes, so a pushed ref never
   // passes for one. The server's own writes don't come through can().
   if (ref.startsWith("refs/archive/"))
-    refuse(403, "forbidden", "refs/archive/* is kept by the server");
+    refuse(
+      403,
+      "forbidden",
+      "refs/archive/* is kept by the server",
+      undefined,
+      "ref_reserved",
+    );
   const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
   if (rule.ref === "merge") return mergeBypass(f, role, rules, ref);
   if (queueOwns(rules, ref))
@@ -719,6 +919,7 @@ function checkRef(
       "forbidden",
       "refs/heads/gh-readonly-queue/* is managed by the merge queue",
       "add the pull request to the merge queue instead (gh pr merge --auto)",
+      "ref_reserved",
     );
   // Branch protection, last: it never widens a token's or an agent's ref scope (above).
   const p = mostSpecific(ref, rules);
@@ -730,6 +931,7 @@ function checkRef(
       "forbidden",
       "protected: the branch is locked",
       "a maintainer unlocks it in its protection rule (lock_branch)",
+      "branch_protected",
     );
   if (params.delete === true) {
     if (!p.deletions)
@@ -738,6 +940,7 @@ function checkRef(
         "forbidden",
         "protected: deleting it is not allowed",
         "a maintainer allows it in its protection rule (allow_deletions)",
+        "branch_protected",
       );
     return null;
   }
@@ -759,6 +962,7 @@ function checkRef(
       "forbidden",
       "protected: force pushes are not allowed",
       "a maintainer allows them in its protection rule (allow_force_pushes)",
+      "branch_protected",
     );
   if (!p.pr) return params.force === true && !p.forcePushes ? p.pattern : null;
   if (!bypass)
@@ -767,6 +971,7 @@ function checkRef(
       "forbidden",
       "protected: merge a pull request instead",
       `git push origin HEAD:refs/for/${short}`,
+      "branch_protected",
     );
   return p.pattern;
 }
@@ -790,6 +995,7 @@ function mergeBypass(
       "forbidden",
       "protected: the branch is locked",
       "a maintainer unlocks it in its protection rule (lock_branch)",
+      "branch_protected",
     );
   const id = f.subject.accountId;
   const teams = f.reach?.teams ?? [];
@@ -804,8 +1010,8 @@ function mergeBypass(
  * Whether the caller may do `action` here, or an HttpError: not-found, unauthenticated, forbidden, or
  * an agent's grant refused (401 grant-stale, grant-expired). 0 subrequests for a person who owns the
  * repository and for anonymous reads; 1 otherwise. A route that writes calls it before its
- * transaction, and the transaction re-reads the row it writes (re-validate after await,
- * ARCHITECTURE.md).
+ * transaction, and the transaction re-reads the row it writes (re-validate after
+ * await).
  */
 async function can(
   access: Repo.ContextAccess,
@@ -853,8 +1059,13 @@ function canStill(
       login: act.login,
       // By its id: an owner missing from a row never makes an agent a person.
       kind:
-        isAgentId(actor.accountId) || actor.ownerId !== null ? "agent" : "user",
-      chain,
+        act.accountId === null
+          ? "anonymous"
+          : isAgentId(act.accountId) || act.ownerId !== null
+            ? "agent"
+            : "user",
+      app: Acts.appOf(act),
+      chain: act.chain,
     },
     action,
     params,
@@ -1002,52 +1213,96 @@ async function canAs(
     };
   if (outside !== null) {
     // 403, not a visitor's 401: the credential is good, and git would ask for another.
-    if (repo.visibility === "public") refuse(403, "forbidden", outside);
+    if (repo.visibility === "public")
+      refuse(403, "forbidden", outside.message, undefined, outside.code);
     return notFound(role === null ? undefined : outside);
   }
-  if (role === null) return notFound();
+  const capped = f.reach?.cappedBy ?? null;
+  // An agent its chain leaves nothing here is told who, not that there's no such repository, only
+  // where its grant names this one: it was told of it. Any wider grant (all, or none) would let it
+  // probe for private names its chain can't see (rev-authority), so that stays a 404.
+  if (role === null) {
+    if (
+      capped !== null &&
+      f.grant !== null &&
+      f.grant.repos !== "all" &&
+      f.grant.repos.includes(repo.repoId)
+    )
+      refuse(
+        403,
+        "forbidden",
+        cappedWords(subject, capped),
+        "whoever gives " + capped.login + " a role here unblocks it",
+        "role_required",
+      );
+    return notFound();
+  }
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
-  if (lacks !== null) refuse(403, "forbidden", lacks.message, lacks.hint);
+  // What the action takes, in GitHub's header, so the holder learns what to ask for.
+  if (lacks !== null)
+    refuse(
+      403,
+      "forbidden",
+      lacks.message,
+      lacks.hint,
+      lacks.code,
+      acceptedPermissions([rule.token]),
+    );
+  if (f.stopped !== null) checkStopped(f, f.stopped, action, params);
   if (rank(role) < rank(rule.min)) {
     const readOnly =
       rank(role) < rank("write") && rank(rule.min) >= rank("write");
     refuse(
       403,
       "forbidden",
-      `${rule.does} needs the ${rule.min} role (you have ${role})`,
+      `${rule.does} needs the ${rule.min} role (you have ${role})` +
+        (capped === null ? "" : ": " + cappedWords(subject, capped)),
       readOnly
         ? "open a pull request or ask an admin for write access"
         : undefined,
+      "role_required",
     );
   }
   // Without a ref this is the coarse check (may the caller do it to some ref?); callers check each
   // ref they touch again.
-  const bypass =
-    rule.ref !== undefined && params.ref !== undefined
-      ? checkRef(access, f, role, rule, normalizePattern(params.ref), params)
-      : null;
-  const defaultRef = `refs/heads/${repo.defaultBranch}`;
+  const on = (ref: string, how: CanParams = {}): string | null =>
+    rule.ref === undefined
+      ? null
+      : checkRef(access, f, role, rule, normalizePattern(ref), how);
+  const bypass = params.ref === undefined ? null : on(params.ref, params);
+  const skipped =
+    bypass === null || params.ref === undefined || rule.ref !== "write"
+      ? []
+      : skippedAt(access, normalizePattern(params.ref), params);
   const push = ACTIONS["contents:write"];
-  const pushes =
-    rank(role) >= rank(push.min) &&
-    [f.token?.scopes ?? null, f.jobPerms, f.grant?.scopes ?? null].every(
-      (have) => have === null || missingPermission(push, have) === null,
-    );
+  const holds = (asked: ActionRule): boolean =>
+    [
+      f.token?.scopes ?? null,
+      f.jobPerms,
+      f.grant?.scopes ?? null,
+      arranged?.credential.scopes ?? null,
+    ].every((have) => have === null || missingPermission(asked, have) === null);
+  const pushes = rank(role) >= rank(push.min) && holds(push);
+  const withheld =
+    repo.visibility === "public"
+      ? []
+      : (["issues", "pulls"] as const).filter(
+          (kind) => !holds(ACTIONS[`${kind}:read`]),
+        );
   return {
     role,
     inside: insideOf(f, repo),
     subject,
     bypass,
+    skipped,
     pushes,
-    paths: pathGate(
-      pathScopes(f),
-      role,
-      (ref) => normalizePattern(ref) === defaultRef,
-      // The Tenant's answer, when it was asked (the owner, an admin, is answered without it).
-      f.reach?.hooks === true,
-    ),
+    withheld,
+    act: actOf(access, f, role),
+    on: (ref) => on(ref),
+    refs: refScopes(f, false),
+    paths: pathGate(pathScopes(f)),
   };
 }
 
@@ -1059,6 +1314,7 @@ export type {
   CanFacts as Facts,
 };
 export {
+  actOfMaker,
   allows,
   forgetRoles,
   callerOf,

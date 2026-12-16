@@ -6,7 +6,9 @@
 // environment, `githost-<worker>.<env>.env` (dev and prod), of `NAME=value` lines:
 //   - githost-auth.<env>.env: the sign-in providers' credentials, which the operator writes from
 //     each provider's app registration: GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, GOOGLE_…,
-//     OIDC_…. A provider is on when both of its keys are there.
+//     OIDC_…. A provider is on when both of its keys are there. Stripe's two secrets go here too
+//     (STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET): auth is the Worker that bills, and like the
+//     providers' they come from the operator's own registration, never made by `pnpm selfhost`.
 //   - githost-gateway.<env>.env: the keys `pnpm selfhost` makes for the gateway (AUTH_SECRET,
 //     VAPID_KEYS and the rest), written before the deploy that uploads them.
 // A README in the folder says what each file is and what reads it; `pnpm selfhost` refreshes it.
@@ -145,13 +147,39 @@ export function providerCredentials(
   return { on };
 }
 
+/** Stripe's secrets, as the auth env file names them: the auth Worker declares both. */
+export const STRIPE_KEYS = [
+  "STRIPE_SECRET_KEY",
+  "STRIPE_WEBHOOK_SECRET",
+] as const;
+
+/**
+ * Stripe's two secrets from the auth env file, or none when neither is there (billing stays off),
+ * or why the file can't be used: one without the other. A half pair is refused rather than
+ * uploaded because billing needs both, and a deploy that set one would look like billing was on.
+ */
+export function stripeCredentials(
+  file: string,
+): { values: Record<string, string> } | { error: string } {
+  const values = readEnvFile(file);
+  const [key, hook] = STRIPE_KEYS;
+  const k = values[key] ?? "";
+  const h = values[hook] ?? "";
+  if (k === "" && h === "") return { values: {} };
+  if (k === "" || h === "")
+    return {
+      error: `${file} has ${k !== "" ? key : hook} but not ${k !== "" ? hook : key}: billing needs both (or neither, to leave it off).`,
+    };
+  return { values: { [key]: k, [hook]: h } };
+}
+
 /** What each file in the folder is, for its README. */
 const KNOWN: { match: RegExp; what: string; readBy: string }[] = [
   {
     match: /^githost-auth\.(dev|staging|prod)\.env$/,
-    what: "One environment's sign-in providers' client ids and secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GOOGLE_…, OIDC_…), from each provider's app registration; a provider is on when both of its keys are here.",
+    what: "One environment's sign-in providers' client ids and secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GOOGLE_…, OIDC_…), from each provider's app registration; a provider is on when both of its keys are here. Optionally Stripe's STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, both or neither.",
     readBy:
-      "`pnpm selfhost --env <env>`, which sets the providers' pairs as the gateway's AUTH_*_CLIENT_ID and AUTH_*_CLIENT_SECRET secrets. dev: local runs.",
+      "`pnpm selfhost --env <env>`, which sets them as the auth Worker's secrets. dev: local runs.",
   },
   {
     match: /^githost-gateway\.(dev|staging|prod)\.env$/,

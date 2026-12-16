@@ -174,6 +174,7 @@ async function postForks(
     parentId: snapshot.parentId,
     reservationId,
     makers: making.makers,
+    cause: making.cause,
     fork: init,
     act: actOfMaker(acting.claims),
   });

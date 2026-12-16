@@ -162,10 +162,30 @@ async function reportRunner(
   ).json<RunnerQueue.ReportAnswer>();
 }
 
+/** `POST /ended` (the runner's seal, for the engine alone: api's /api/runner/ended). */
+async function runnerEnded(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+  body: RunnerQueue.EndedBody,
+): Promise<void> {
+  await callRunnerQueue(access, ref, "POST", "/ended", body);
+}
+
+/** `POST /ran` (the runner's seal, for the engine alone: api's /api/runner/ran). */
+async function runnerRan(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+  ran: RunnerQueue.Ran,
+): Promise<void> {
+  await callRunnerQueue(access, ref, "POST", "/ran", { ran });
+}
+
 export {
+  runnerRan as ran,
   ackRunnerJob as ack,
   createRunnerQueue as create,
   enqueueRunnerJob as enqueue,
+  runnerEnded as ended,
   reportRunner as report,
   revokeRunnerQueue as revoke,
   runnerSessionAgent as agent,

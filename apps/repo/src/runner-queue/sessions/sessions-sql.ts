@@ -2,11 +2,13 @@
 // folders the runner last reported. Only this module writes them.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/runner-queue/sessions/0001-sessions.sql";
+import migration0002 from "../../../migrations/runner-queue/sessions/0002-cuts.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "../runner-queue.ts";
 
 const sessionsMigrations: readonly Migration[] = [
   { aspect: "sessions", version: 1, name: "sessions", sql: migration0001 },
+  { aspect: "sessions", version: 2, name: "cuts", sql: migration0002 },
 ];
 
 /** Most sessions not ended on one runner (live ones, and those starting or stopping). */
@@ -23,11 +25,13 @@ type SessionRow = {
   readonly nativeId: string | null;
   readonly since: number;
   readonly why: string | null;
+  /** Times in a row its container stopped while it worked (boot/cut-ops.ts). */
+  readonly cuts: number;
 };
 
 const COLUMNS =
   "session_id AS id, agent_id AS agentId, agent_login AS agentLogin, state, " +
-  "native_id AS nativeId, since, why";
+  "native_id AS nativeId, since, why, cuts";
 
 const view = (r: SessionRow): RunnerQueue.QueueSession => ({
   id: r.id,
@@ -101,6 +105,18 @@ function setNativeId(
     .toArray()[0];
 }
 
+/** Set how many times in a row it was cut off; the number set. */
+function setCuts(sql: SqlStorage, id: string, cuts: number): number {
+  sql
+    .exec<SessionRow>(
+      "UPDATE sessions SET cuts = ? WHERE session_id = ? RETURNING " + COLUMNS,
+      cuts,
+      id,
+    )
+    .toArray();
+  return cuts;
+}
+
 /**
  * Move a session: its state, since (kept when the state is unchanged), its native id (kept when
  * none is given), and why (kept only for ended and running).
@@ -122,7 +138,7 @@ function updateState(
       state,
       now,
       nativeId,
-      state === "ended" || state === "running" ? why : null,
+      why,
       id,
     )
     .toArray()[0];
@@ -200,6 +216,7 @@ export {
   selectFolders,
   selectLive,
   selectSession,
+  setCuts,
   setNativeId,
   updateState,
   view,

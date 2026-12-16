@@ -420,7 +420,7 @@ function withLook(
     readonly limit?: number | null;
   } | null,
 ): string | undefined {
-  const changes = Object.entries(set ?? {}).filter(([, v]) => v !== undefined);
+  const changes = Object.entries(set ?? {});
   if (path.endsWith(".json")) {
     const r = parseSchema(path, text);
     if ("error" in r) return undefined;
@@ -430,7 +430,7 @@ function withLook(
     const look: JsonObject = { ...was };
     for (const [k, v] of changes)
       if (v === null) delete look[k];
-      else look[k] = v as string | number;
+      else look[k] = v;
     const { [column]: _, ...rest } = cols;
     const columns =
       set === null || Object.keys(look).length === 0
@@ -438,11 +438,8 @@ function withLook(
         : { ...cols, [column]: look };
     if (set === null && !(column in cols)) return text;
     return (
-      JSON.stringify(
-        { ...r.schema, "x-githost": { ...x, columns } },
-        null,
-        2,
-      ) + "\n"
+      JSON.stringify({ ...r.schema, "x-githost": { ...x, columns } }, null, 2) +
+      "\n"
     );
   }
   const doc = parseDocument(text);
@@ -450,13 +447,16 @@ function withLook(
   const cols = doc.getIn(["x-githost", "columns"]);
   // Keys compared as text: YAML reads `1:` as a number.
   const pair = isMap(cols)
-    ? cols.items.find((it) => isScalar(it.key) && String(it.key.value) === column)
+    ? cols.items.find(
+        (it) => isScalar(it.key) && String(it.key.value) === column,
+      )
     : undefined;
   if (set === null) {
     if (isMap(cols) && pair !== undefined)
       cols.items = cols.items.filter((it) => it !== pair);
   } else {
-    const key = pair !== undefined && isScalar(pair.key) ? pair.key.value : column;
+    const key =
+      pair !== undefined && isScalar(pair.key) ? pair.key.value : column;
     for (const [k, v] of changes)
       if (v === null) doc.deleteIn(["x-githost", "columns", key, k]);
       else doc.setIn(["x-githost", "columns", key, k], v);
@@ -465,6 +465,34 @@ function withLook(
       doc.deleteIn(["x-githost", "columns", key]);
   }
   return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
+}
+
+/**
+ * GitHub's two words, as a board reads them where its schema doesn't list them: `open` is the first
+ * state that isn't the closed one, `closed` the closed one. Keyed lowercase. Anyone coming from
+ * GitHub writes them, and a column of their own would split one state in two.
+ */
+function aliasesOf(state: {
+  readonly values: readonly string[];
+  readonly closed: string | null;
+}): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const has = (w: string) => state.values.some((v) => v.toLowerCase() === w);
+  const first = state.values.find((v) => v !== state.closed);
+  if (!has("open") && first !== undefined) out["open"] = first;
+  if (!has("closed") && state.closed !== null) out["closed"] = state.closed;
+  return out;
+}
+
+/** The column a state value goes in: the value where the schema lists it, else its alias, else null. */
+function columnOf(
+  raw: string | null,
+  listed: readonly string[],
+  aliases: Readonly<Record<string, string>>,
+): string | null {
+  if (raw === null) return null;
+  if (listed.includes(raw)) return raw;
+  return aliases[raw.toLowerCase()] ?? null;
 }
 
 /** At most this many schema files below a project are read for their states (statesBelow). */
@@ -507,7 +535,9 @@ function statesBelow(
 }
 
 export {
+  aliasesOf,
   chain,
+  columnOf,
   statesBelow,
   COLUMN_COLORS,
   withLook,

@@ -2,7 +2,8 @@
 // "When a change of access takes effect"), on the whole system with real credentials. Each case reads
 // first, so the repository holds its owner's yes, then takes it away and reads again at once, with no
 // wait and no retry: a collaborator removed, a role lowered, a member leaving an organization, and
-// someone taken off a team. The many-repositories case is apps/repo/test/tenant-domain.test.ts's.
+// someone taken off a team; and the event feed, read from a cursor held from before. The
+// many-repositories case is apps/repo/test/tenant-domain.test.ts's.
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -150,11 +151,15 @@ void describe("access taken away holds on the next request", () => {
     });
     ok(up, "serve exited before ready:\n" + tail);
 
-    ada = (await claimFirstAdminSession(base, CODE, OWNER)).token;
+    const admin = await claimFirstAdminSession(base, CODE, OWNER);
+    ada = admin.token;
     // Only the account itself makes a full token, so each signs in by the administrator's link.
     const person = async (login: string): Promise<string> => {
       await did(ada, "POST", "/api/v3/admin/users", { login });
-      const link = await did(ada, "POST", "/api/admin/signin/links", { login });
+      // A sign-in link is made in a session the administrator signed in to, never with a token.
+      const link = await did(admin.session, "POST", "/api/admin/signin/links", {
+        login,
+      });
       const url = String(field(link, "url"));
       return (await signInByLink(base, url, login, login)).token;
     };
@@ -216,6 +221,62 @@ void describe("access taken away holds on the next request", () => {
     deepStrictEqual(await reads(scout, DEN), READS);
   });
 
+  void it("someone writes to another owner's agent while both were given the repository", async () => {
+    const write = async (words: string): Promise<number> => {
+      const res = await call(
+        bob,
+        "POST",
+        `/api/v3/users/${encodeURIComponent(AGENT)}/messages`,
+        { text: words },
+      );
+      await res.arrayBuffer();
+      return res.status;
+    };
+    await did(ada, "PUT", scoutAt, { permission: "pull" });
+    strictEqual(await write("No repository in common yet"), 404);
+    const bobAt = `/api/v3/repos/${DEN}/collaborators/${KEEPER}`;
+    const invited = await did(ada, "PUT", bobAt, { permission: "pull" });
+    strictEqual(await write("Invited, and not yet in"), 404);
+    await did(
+      bob,
+      "PATCH",
+      `/api/v3/user/repository_invitations/${String(field(invited, "id"))}`,
+    );
+    const text = "Is the den ready?";
+    strictEqual(await write(text), 201);
+    // It reaches the agent, among what has no repository: GitHub's list holds only what has one.
+    const until = Date.now() + 20_000;
+    let heard = "";
+    while (!heard.includes(text) && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 250));
+      heard = JSON.stringify(
+        await did(scout, "GET", "/api/v3/user/notices?all=true"),
+      );
+    }
+    ok(heard.includes(text), heard.slice(0, 600));
+    ok(!heard.includes("yet"), heard.slice(0, 600));
+    await did(ada, "DELETE", bobAt);
+    strictEqual(await write("Taken out"), 404);
+  });
+
+  void it("an agent mentioned before it's let in hears of it once it is, and not before", async () => {
+    const title = "Who sweeps the den?";
+    const inbox = async (): Promise<string> =>
+      JSON.stringify(await did(scout, "GET", "/api/v3/notifications?all=true"));
+    await did(ada, "DELETE", scoutAt);
+    await did(ada, "POST", `/api/v3/repos/${DEN}/issues`, {
+      title,
+      body: `@${AGENT} could you?`,
+    });
+    await new Promise((r) => setTimeout(r, 10_000));
+    ok(!(await inbox()).includes(title));
+    await did(ada, "PUT", scoutAt, { permission: "pull" });
+    const until = Date.now() + 90_000;
+    while (!(await inbox()).includes(title) && Date.now() < until)
+      await new Promise((r) => setTimeout(r, 1000));
+    ok((await inbox()).includes(title), await inbox());
+  });
+
   void it("a member removed from an organization", async () => {
     deepStrictEqual(await reads(cal, VAULT), NOTHING);
     await joinOrg();
@@ -237,6 +298,82 @@ void describe("access taken away holds on the next request", () => {
     deepStrictEqual(await reads(cal, VAULT), READS);
     await did(bob, "DELETE", `${team}/memberships/${MEMBER}`);
     deepStrictEqual(await reads(cal, VAULT), NOTHING);
+  });
+
+  // The feed a program follows its work by (docs/api/events.md): one cursor, read before and after.
+  void it("the event feed, whatever cursor is held", async () => {
+    interface Feed {
+      readonly cursor: string;
+      readonly seen: readonly (readonly [unknown, unknown, unknown])[];
+    }
+    const feed = async (credential: string, q: string): Promise<Feed> => {
+      const a = await did(credential, "GET", `/api/events?${q}`);
+      const events = field(a, "events");
+      const cursor = field(a, "cursor");
+      ok(typeof cursor === "string", JSON.stringify(a));
+      return {
+        cursor,
+        seen: (Array.isArray(events) ? events : []).map((e: unknown) => [
+          field(e, "type"),
+          field(e, "repo", "name"),
+          field(e, "actor", "login"),
+        ]),
+      };
+    };
+    /** Follows from `cursor` as a program does, until something comes; the last cursor with it. */
+    const follow = async (
+      credential: string,
+      q: string,
+      cursor: string,
+    ): Promise<Feed> => {
+      let at = cursor;
+      for (let i = 0; i < 6; i++) {
+        const next = await feed(
+          credential,
+          `${q}&wait=20&after=${encodeURIComponent(at)}`,
+        );
+        if (next.seen.length > 0) return next;
+        at = next.cursor;
+      }
+      return { cursor: at, seen: [] };
+    };
+
+    await did(bob, "PATCH", `/api/v3/orgs/${ORG}`, {
+      default_repository_permission: "read",
+    });
+    deepStrictEqual(await reads(cal, VAULT), READS);
+    const opened = ["IssuesEvent", VAULT, KEEPER];
+    const start = (await feed(cal, "limit=1")).cursor;
+    const inVault = (await feed(cal, `repo=${VAULT}&limit=1`)).cursor;
+    const waiting = follow(cal, "limit=10", start);
+    await did(bob, "POST", `/api/v3/repos/${VAULT}/issues`, {
+      title: "Count the vault",
+    });
+    deepStrictEqual((await waiting).seen, [opened]);
+    deepStrictEqual((await follow(cal, `repo=${VAULT}`, inVault)).seen, [
+      opened,
+    ]);
+
+    // What one agent did is the same feed, by its name.
+    const scoutFrom = (await feed(ada, `actor=${AGENT}&limit=1`)).cursor;
+    await did(ada, "PUT", scoutAt, { permission: "push" });
+    await did(ada, "POST", `/api/v3/repos/${DEN}/issues`, { title: "Ours" });
+    await did(scout, "POST", `/api/v3/repos/${DEN}/issues`, { title: "Mine" });
+    deepStrictEqual((await follow(ada, `actor=${AGENT}`, scoutFrom)).seen, [
+      ["IssuesEvent", DEN, AGENT],
+    ]);
+
+    // The same cursors, once cal has left: what they showed is gone with the access.
+    await did(bob, "DELETE", `/api/v3/orgs/${ORG}/members/${MEMBER}`);
+    const held = encodeURIComponent(start);
+    deepStrictEqual((await feed(cal, `after=${held}`)).seen, []);
+    deepStrictEqual((await feed(cal, "limit=100")).seen, []);
+    const gone = await call(
+      cal,
+      "GET",
+      `/api/events?repo=${VAULT}&after=${encodeURIComponent(inVault)}`,
+    );
+    strictEqual(gone.status, 404);
   });
 
   void it("kept every invocation within its bound", async () => {

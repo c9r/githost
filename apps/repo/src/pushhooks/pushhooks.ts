@@ -8,6 +8,7 @@
 // calls the leaf between the engine's answer and commit (≤ 1 register and 1 judge call), and
 // commit applies the verdict (`Verdict`) in its one transaction, with no call.
 import type { Registration, Run } from "@githost/hooks/types";
+import type * as Repo from "../repo/repo.ts";
 
 /** Matchers, and globs per matcher, at most (crates/engine pushhooks.rs MATCHERS, GLOBS). */
 const MAX_MATCHERS = 64;
@@ -21,8 +22,6 @@ const BUILTIN = "keep-comments";
 const MODULE = "register.ts";
 /** githost itself, for its own refusals (who may change the hooks). */
 const HOST = "githost";
-/** The report-status reason of a change to the hooks by someone who may not make it. */
-const HOOKS_ADMIN_ONLY = "refused: only an admin can change the hooks";
 
 /** Runs kept per repository, newest first; older ones go in the transaction that adds new ones. */
 const RUNS_MAX = 10_000;
@@ -34,6 +33,11 @@ const RUNS_PER_PUSH = 21 * 64;
  * without end. An admin's ways out (removing register.ts, `-o githost.hooks=skip`) register nothing.
  */
 const REGISTERING_PER_DAY = 100;
+
+/** Notices and comments one hook may make about one event, or about one commit's builds, at most. */
+const EFFECTS_PER_CAUSE = 50;
+/** Those of every hook's that are commits (comments on issue files), at most. */
+const COMMITS_PER_CAUSE = 10;
 
 /** The day's registrations: how many, the limit, and when the count starts again (ms, 00:00 UTC). */
 interface Registering {
@@ -57,8 +61,6 @@ interface Start {
   readonly registering: Registering;
   /** The pusher is an admin. */
   readonly admin: boolean;
-  /** A grant naming .githost/ lets this pusher change the hooks (path-gate.ts hooksGranted). */
-  readonly hooksGranted: boolean;
   /** `-o githost.hooks=skip`, already allowed by start (an admin's, the only value). */
   readonly skip: boolean;
 }
@@ -70,7 +72,10 @@ interface Start {
  */
 interface Verdict {
   /** The registration judged by: its tree and bundle; null: none was stored. */
-  readonly judgedBy: { readonly tree: string; readonly bundle: string | null } | null;
+  readonly judgedBy: {
+    readonly tree: string;
+    readonly bundle: string | null;
+  } | null;
   readonly refused: readonly (readonly [ref: string, reason: string])[];
   readonly lines: readonly string[];
   readonly runs: readonly Run[];
@@ -87,11 +92,46 @@ interface RegistrationWrite {
   readonly code: string | null;
 }
 
+/**
+ * What a credential could do, kept for work that outlives the request it came with: a hook acts
+ * within what its file was landed with.
+ */
+interface Carried {
+  readonly kind: "signed-in" | "token" | "session" | "connector";
+  /** A token's id, so what a leaked one landed can be found. */
+  readonly id: string | null;
+  /** A fine-grained token's permissions; null: the account's own reach. */
+  readonly scopes: Readonly<Record<string, "read" | "write">> | null;
+  /** It writes only some branches or paths. */
+  readonly narrowed: boolean;
+  /** An agent's makers, each of whom caps what it may do; [] for a person. */
+  readonly chain: readonly Repo.AccountId[];
+}
+
+/** How the registered register.ts got onto the default branch. */
+interface Landing {
+  /** The act that landed it: whom its hooks act for. */
+  readonly act: Acts.Def;
+  readonly ref: string;
+  readonly old: string;
+  readonly new: string;
+  /** The pull request it merged through, by number. */
+  readonly pull: number | null;
+}
+
 /** One stored run, as GET /push-hooks lists it. */
 interface RunRow extends Run {
   readonly seq: number;
   readonly agent: string;
   readonly at: number;
+}
+
+/** How the registered register.ts landed, for its readers: names, never a credential. */
+interface Landed {
+  readonly by: string | null;
+  readonly pull: number | null;
+  /** Why its hooks on events can't comment, as far as how it landed decides it. */
+  readonly problem: string | null;
 }
 
 /**
@@ -100,15 +140,28 @@ interface RunRow extends Run {
  */
 interface Listing {
   readonly registration: Registration | null;
+  /** Who landed it: whom its hooks on events act as. Null: not recorded. */
+  readonly landed: Landed | null;
   readonly registering: Registering;
   readonly runs: readonly RunRow[];
   readonly limit: number;
 }
 
-export type { Listing, Registering, RegistrationWrite, RunRow, Start, Verdict };
+export type {
+  Carried,
+  Landed,
+  Landing,
+  Listing,
+  Registering,
+  RegistrationWrite,
+  RunRow,
+  Start,
+  Verdict,
+};
 export {
   BUILTIN,
-  HOOKS_ADMIN_ONLY,
+  COMMITS_PER_CAUSE,
+  EFFECTS_PER_CAUSE,
   HOST,
   MAX_GLOBS,
   MAX_MATCHERS,

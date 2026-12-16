@@ -2,20 +2,27 @@
 // the union here, with its receiver and policies: a type without a policy doesn't compile
 // (Queue.Policies). And the request bodies the composing routes read, parsed once at the edge: a
 // body this deploy can't read is a 400 contract error, never a guess.
+import * as Acts from "../acts/acts.ts";
+import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
+import * as AnswersActor from "../answers/answers-actor.ts";
+import type * as AgentWork from "../agent-work/agent-work.ts";
+import * as AuditActor from "../audit/audit-actor.ts";
 import * as CiActor from "../ci/ci-actor.ts";
 import * as DecisionsActor from "../decisions/decisions-actor.ts";
 import * as RecordActor from "../record/record-actor.ts";
 import * as IssuesActor from "../issues/issues-actor.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
+import * as NotifyActor from "../notify/notify-actor.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as ProtectionActor from "../protection/protection-actor.ts";
 import * as ProvenanceActor from "../provenance/provenance-actor.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as ReleasesActor from "../releases/releases-actor.ts";
 import * as RefsActor from "../refs/refs-actor.ts";
+import * as ObjectsActor from "../objects/objects-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
 import * as WatchesActor from "../watches/watches-actor.ts";
@@ -25,6 +32,7 @@ import * as ExportActor from "../export/export-actor.ts";
 import * as ImportsActor from "../imports/imports-actor.ts";
 import * as WebhooksActor from "../webhooks/webhooks-actor.ts";
 import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
+import * as RetentionActor from "../retention/retention-actor.ts";
 import type * as Forks from "../forks/forks.ts";
 import { MAX_LENT_PACKS, MAX_REFS_PAGE } from "../forks/forks.ts";
 import { ownerOf } from "../network/network.ts";
@@ -35,15 +43,19 @@ import type * as RepoSql from "./repo-sql.ts";
 /** Every aspect's messages. Aspects add theirs to the union and to `receive` and `policies`. */
 type RepoDomainMessage =
   | RepoActor.Message
+  | AuditActor.Message
   | StoredActor.Message
   | RefsActor.Message
+  | ObjectsActor.Message
   | IssuesActor.Message
   | PullsActor.Message
+  | NotifyActor.Message
   | ReplicationActor.Message
   | PacksActor.Message
   | MergeActor.Message
   | MergeQueueActor.Message
   | DecisionsActor.Message
+  | AnswersActor.Message
   | RecordActor.Message
   | ProtectionActor.Message
   | ReleasesActor.Message
@@ -55,7 +67,8 @@ type RepoDomainMessage =
   | ImportsActor.Message
   | WebhooksActor.Message
   | PushHooksActor.Message
-  | ExportActor.Message;
+  | ExportActor.Message
+  | RetentionActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -68,14 +81,20 @@ async function receiveRepoDomainMessage(
   switch (aspect) {
     case "repo":
       return RepoActor.receive(access, message as RepoActor.Message);
+    case "audit":
+      return AuditActor.receive(access, message as AuditActor.Message);
     case "stored":
       return StoredActor.receive(access, message as StoredActor.Message);
     case "refs":
       return RefsActor.receive(access, message as RefsActor.Message);
+    case "objects":
+      return ObjectsActor.receive(access, message as ObjectsActor.Message);
     case "issues":
       return IssuesActor.receive(access, message as IssuesActor.Message);
     case "pulls":
       return PullsActor.receive(access, message as PullsActor.Message);
+    case "notify":
+      return NotifyActor.receive(access, message as NotifyActor.Message);
     case "replication":
       return ReplicationActor.receive(
         access,
@@ -90,6 +109,8 @@ async function receiveRepoDomainMessage(
       );
     case "decisions":
       return DecisionsActor.receive(access, message as DecisionsActor.Message);
+    case "answers":
+      return AnswersActor.receive(access, message as AnswersActor.Message);
     case "record":
       return RecordActor.receive(access, message as RecordActor.Message);
     case "protection":
@@ -115,6 +136,8 @@ async function receiveRepoDomainMessage(
       return PushHooksActor.receive(access, message as PushHooksActor.Message);
     case "export":
       return ExportActor.receive(access, message as ExportActor.Message);
+    case "retention":
+      return RetentionActor.receive(access, message as RetentionActor.Message);
     case "provenance":
       return ProvenanceActor.receive(
         access,
@@ -127,14 +150,18 @@ async function receiveRepoDomainMessage(
 
 const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...RepoActor.policies,
+  ...AuditActor.policies,
   ...StoredActor.policies,
   ...RefsActor.policies,
+  ...ObjectsActor.policies,
   ...IssuesActor.policies,
   ...PullsActor.policies,
+  ...NotifyActor.policies,
   ...ReplicationActor.policies,
   ...MergeActor.policies,
   ...MergeQueueActor.policies,
   ...DecisionsActor.policies,
+  ...AnswersActor.policies,
   ...RecordActor.policies,
   ...PacksActor.policies,
   ...ProtectionActor.policies,
@@ -148,6 +175,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...WebhooksActor.policies,
   ...PushHooksActor.policies,
   ...ExportActor.policies,
+  ...RetentionActor.policies,
 };
 
 const contract = (message: string): never => {
@@ -220,6 +248,10 @@ interface RepoConstruct {
   readonly act: Acts.Def;
   /** The agents that made it, whom the payer's Tenant makes its admins (creator.ts); none for a person. */
   readonly makers: readonly number[];
+  /** The act that makes it, for the audit log. */
+  readonly cause: Audit.Cause | null;
+  /** The site administrator who made it to restore a backup into (creator.ts); null otherwise. */
+  readonly restorer: number | null;
 }
 
 const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -247,7 +279,7 @@ function parseForkInit(v: unknown): Forks.Init {
     return contract("fork.refs must be at most 1001 {name, oid, peeled}");
   if (!isLentPacks(packs))
     return contract(
-      "fork.packs must be at most 1000 {key, objects, bytes, duplicates}",
+      "fork.packs must be at most 1000 {key, objects, bytes, duplicates, stray}",
     );
   if (after !== null && typeof after !== "string")
     return contract("fork.after must be a ref name or null");
@@ -259,7 +291,7 @@ function parseForkInit(v: unknown): Forks.Init {
   };
 }
 
-/** At most MAX_LENT_PACKS {key, objects, bytes, duplicates}, each key under some repository's prefix. */
+/** At most MAX_LENT_PACKS {key, objects, bytes, duplicates, stray}, each key under some repository's prefix. */
 function isLentPacks(v: unknown): v is Forks.Pack[] {
   return (
     Array.isArray(v) &&
@@ -271,7 +303,8 @@ function isLentPacks(v: unknown): v is Forks.Pack[] {
         ownerOf(p["key"]) !== undefined &&
         Number.isSafeInteger(p["objects"]) &&
         Number.isSafeInteger(p["bytes"]) &&
-        Number.isSafeInteger(p["duplicates"]),
+        Number.isSafeInteger(p["duplicates"]) &&
+        typeof p["stray"] === "boolean",
     )
   );
 }
@@ -297,6 +330,9 @@ function parseConstruct(body: unknown): RepoConstruct {
     fork: body["fork"] === undefined ? null : parseForkInit(body["fork"]),
     act: parseAct(body["act"]),
     makers: body["makers"] === undefined ? [] : parseMakers(body["makers"]),
+    cause: Audit.parseCause(body["cause"]),
+    restorer:
+      body["restorer"] === undefined ? null : int(body["restorer"], "restorer"),
   };
 }
 
@@ -317,6 +353,8 @@ function parseDef(body: Record<string, unknown>): RepoSql.Insert {
     visibility,
     defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
     description: description(body["description"]),
+    homepage: nullableStr(body["homepage"], "homepage"),
+    settings: parseSettings(body["settings"]),
     parentId:
       body["parentId"] === undefined || body["parentId"] === null
         ? null
@@ -330,6 +368,8 @@ interface RepoCreate {
   readonly name: string;
   readonly visibility: Repo.Visibility;
   readonly description: string | null;
+  readonly homepage: string | null;
+  readonly settings: Partial<Repo.Settings> | undefined;
 }
 
 function parseCreate(body: unknown): RepoCreate {
@@ -344,6 +384,8 @@ function parseCreate(body: unknown): RepoCreate {
     name: str(body["name"], "name"),
     visibility,
     description: description(body["description"]) ?? null,
+    homepage: nullableStr(body["homepage"], "homepage") ?? null,
+    settings: parseSettings(body["settings"]),
   };
 }
 
@@ -359,32 +401,34 @@ const SETTINGS: readonly (keyof Repo.Settings)[] = [
   "deleteBranchOnMerge",
 ];
 
+/** A body's `settings`: the ones given, each a boolean; undefined without any. */
+function parseSettings(raw: unknown): Partial<Repo.Settings> | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) return contract("settings must be an object");
+  const settings: Partial<Record<keyof Repo.Settings, boolean>> = {};
+  for (const key of SETTINGS) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v !== "boolean")
+      return contract(`settings.${key} must be a boolean`);
+    settings[key] = v;
+  }
+  return settings;
+}
+
 /** PATCH /'s body. Unknown fields are ignored (tolerant readers). */
 function parseEdit(body: unknown): Repo.Edit {
   if (!isRecord(body)) return contract("Body must be an object");
   const visibility = body["visibility"];
   if (visibility !== undefined && !isVisibility(visibility))
     return contract("visibility must be public, private or internal");
-  let settings: Partial<Record<keyof Repo.Settings, boolean>> | undefined;
-  const raw = body["settings"];
-  if (raw !== undefined) {
-    if (!isRecord(raw)) return contract("settings must be an object");
-    settings = {};
-    for (const key of SETTINGS) {
-      const v = raw[key];
-      if (v === undefined) continue;
-      if (typeof v !== "boolean")
-        return contract(`settings.${key} must be a boolean`);
-      settings[key] = v;
-    }
-  }
   return {
     name: optStr(body["name"], "name"),
     description: description(body["description"]),
     homepage: nullableStr(body["homepage"], "homepage"),
     defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
     visibility,
-    settings,
+    settings: parseSettings(body["settings"]),
   };
 }
 
@@ -400,6 +444,15 @@ function parseTransfer(body: unknown): Repo.Transfer {
     toTenant: int(body["toTenant"], "toTenant"),
     generation: int(body["generation"], "generation"),
     reason,
+  };
+}
+
+/** POST /hand-back's body. */
+function parseHandBack(body: unknown): AgentWork.HandBackBody {
+  if (!isRecord(body)) return contract("Body must be an object");
+  return {
+    agentId: int(body["agentId"], "agentId"),
+    ownerId: int(body["ownerId"], "ownerId"),
   };
 }
 

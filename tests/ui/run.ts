@@ -21,6 +21,7 @@
 //                                             pages), with its expected status, signed out where it says
 //   --visual-only                             pixels alone: skip the overflow and line checks
 //   --no-selftest                             skip step 1 (ui-same runs it once, not per tree)
+//   $UI_SESSION                               with --base: the githost_session cookie of somebody signed in there
 //   $UI_ROOT                                  serve and seed the githost at this path (default: this file's tree)
 //
 // 0. tests/ui/inline-baseline.ts: no inline box with overflow (Safari lifts its text off the line).
@@ -83,6 +84,7 @@ import { SELFTEST_CAPTURES, selfTest } from "./selftest.ts";
 import { scan as inlineBaseline } from "./inline-baseline.ts";
 import { findCommits, shots as allPages } from "../../scripts/ui-pages.ts";
 import type { Seed } from "../../scripts/ui-pages.ts";
+import { oldGateway } from "../../scripts/old-gateway.ts";
 
 /** A page the gate loads. `mask`: selectors hidden in the shot (what the seed can't freeze); `hide`: taking no space. */
 interface UiPage {
@@ -411,6 +413,8 @@ try {
     browsers.push(again);
   }
   const seed = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
+  // The deployed system signs people in through their provider: a session given outright wins.
+  if (given(process.env.UI_SESSION)) seed.session = process.env.UI_SESSION;
   if (EVERY_PAGE) {
     seed.commits = await findCommits(BASE, seed, seed.token);
     // A list shows a pull request's mergeability as last computed, and GET pull computes it: which

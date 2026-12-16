@@ -9,6 +9,7 @@
 // @githost/github-shapes, in the fronts and in the webhook delivery consumer, never here.
 
 import type { HooksService } from "@githost/hooks/client";
+import type * as Inbound from "@githost/lib/inbound";
 import type * as ForksPort from "../forks/forks-port.ts";
 import type * as BeaconPort from "./beacon-port.ts";
 import type * as CrossRefsPort from "./cross-refs-port.ts";
@@ -22,7 +23,8 @@ import type { Env } from "../cloudflare.ts";
 import type { Claims, IssuerName } from "@githost/lib/claims";
 import type * as Directory from "./directory-port.ts";
 import type * as Engine from "./engine-port.ts";
-import type * as Runner from "./runner-port.ts";
+import type * as JobsPort from "./jobs-port.ts";
+import type * as PlanPort from "./plan-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
@@ -62,6 +64,8 @@ interface RepoPage<T> {
 interface RepoPageParams {
   readonly cursor?: string | undefined;
   readonly limit?: number | undefined;
+  /** Items to pass over first, at most MAX_SKIP (a page asked by its number); 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 const MAX_PAGE = 100;
@@ -140,6 +144,8 @@ interface RepoView {
   readonly visitor?: true;
   /** The default branch has `.githost/config` as the record's last pass read it (the Record tab). */
   readonly record: boolean;
+  /** A new issue here is a file, for a caller who may commit (RecordOps.keepsIssueFiles). */
+  readonly issueFiles: boolean;
   /**
    * The payer's limits, counters and warnings, for an administrator; null for anyone else, or
    * when the payer's Tenant didn't answer (the view doesn't fail for it).
@@ -182,9 +188,13 @@ type RepoRefReason =
 interface RepoRefUpdate {
   readonly seq: number;
   readonly ref: string;
-  /** The zero id for a created ref, and for a deleted one, `new` is the zero id. */
-  readonly old: Oid;
-  readonly new: Oid;
+  /**
+   * The zero id for a created ref, and for a deleted one, `new` is the zero id. Either is null when a
+   * later deletion or forced update (or this one) took it back and the reader can't write here:
+   * rewriting is how people remove something, and the log isn't to point at it.
+   */
+  readonly old: Oid | null;
+  readonly new: Oid | null;
   /** null for an update made for no one (a scheduled job's). */
   readonly by: RepoActor | null;
   /** Whether a person or an agent made it. */
@@ -197,6 +207,8 @@ interface RepoRefUpdate {
   readonly at: Millis;
   /** Whether the tip this update replaced is still kept (GET /refs/kept): what to offer to restore. */
   readonly kept: boolean;
+  /** Whether it replaced its old tip (a deletion or a forced update), kept still or not. */
+  readonly replaced: boolean;
 }
 
 /**
@@ -263,7 +275,10 @@ interface RepoPorts {
   readonly directory: Directory.Port;
   readonly inbox: Inbox.Port;
   readonly engine: Engine.Port;
-  readonly runner: Runner.Port;
+  /** What a CI run does next, and which a push starts (the engine's planner). */
+  readonly planner: PlanPort.Port;
+  /** The CI jobs' containers, one each. */
+  readonly jobs: JobsPort.Port;
   readonly forks: ForksPort.Port;
   /** The visibility beacon's purge (beacon.ts), for `repo/beacon-purge`. */
   readonly beacon: BeaconPort.Port;
@@ -273,6 +288,13 @@ interface RepoPorts {
   readonly webhooks: WebhooksPort.Port;
   /** The hooks leaf (pushhooks-write.ts); absent: env's HooksService binding. */
   readonly hooks?: HooksService;
+  /** Where a hook's `$.start` goes (pushhooks-start.ts); absent: env's ModStartQueue, which auth consumes. */
+  readonly starts?: RepoStartsPort;
+}
+
+/** A hook's start, for auth to check at the agent (githost-mod-start). */
+interface RepoStartsPort {
+  send(message: Inbound.ModStartMessage): Promise<void>;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */
@@ -291,6 +313,9 @@ interface RepoCreateBody {
   readonly name: string;
   readonly visibility?: RepoVisibility | undefined;
   readonly description?: string | null | undefined;
+  readonly homepage?: string | null | undefined;
+  /** Settings that differ from the defaults. */
+  readonly settings?: Partial<RepoSettings> | undefined;
 }
 
 /** What RepoService's create answers: 201. */
@@ -309,6 +334,7 @@ interface RepoDomainAccess {
 export type {
   RepoContext as Context,
   RepoPorts as Ports,
+  RepoStartsPort as StartsPort,
   RepoContextAccess as ContextAccess,
   RepoDomainAccess as DomainAccess,
   AccountId,

@@ -53,6 +53,7 @@ mod forks;
 mod code;
 mod owners;
 mod pathgrant;
+mod make;
 mod markdown;
 mod rawdiff;
 mod session;
@@ -63,6 +64,7 @@ mod record;
 mod config;
 mod mirror;
 mod reclaim;
+mod reaches;
 mod logzip;
 mod jobs;
 #[cfg(test)]
@@ -170,8 +172,10 @@ fn with_grants(cfg: &Cfg, grants: HashMap<String, String>) -> Cfg {
 /// and write, not per call: a large pack over a slow egress moves the whole time and finishes.
 #[cfg(not(test))]
 const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+/// In tests, long enough that a small, busy machine running the whole workspace never stalls a
+/// healthy call this long, and short enough that the tests of a stalled one stay quick.
 #[cfg(test)]
-const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(2);
+const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(5);
 const EGRESS_CONNECT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The agent every call to the gateway goes through (EGRESS_STALL, EGRESS_CONNECT).
@@ -452,8 +456,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         return respond_json(req, 200, &serde_json::json!(memory()));
     }
     let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
-    if let ["repos", repo, "search", op] = parts.as_slice() {
-        if valid_repo(repo) {
+    if let ["repos", repo, "search", op] = parts.as_slice()
+        && valid_repo(repo) {
             let (repo, op) = (repo.to_string(), op.to_string());
             let mut body = Vec::new();
             if let Err(e) = req.as_reader().read_to_end(&mut body) {
@@ -469,7 +473,6 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             let (status, v) = search::handle(cfg, &repo, &op, &body);
             return respond_json(req, status, &v);
         }
-    }
     if let ["engine", "code", action] = parts.as_slice() {
         let action = action.to_string();
         let mut body = Vec::new();
@@ -679,8 +682,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 send_stall_timeout(peer, SEND_STALL);
             }
             // Held while the response streams: no pack it lists is deleted under it.
-            let _using = match ensure_packs(cfg, &repo, &keys) {
-                Ok(u) => u,
+            let view = match View::of(cfg, &repo, &keys) {
+                Ok(v) => v,
                 Err(e) => {
                     respond_json(req, 500, &serde_json::json!({"error": e.to_string()}));
                     return;
@@ -689,7 +692,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             let v2 = header(&req, "x-githost-protocol") == Some("2");
             let tags = header(&req, "x-githost-tags").unwrap_or("").to_owned();
             let not = header(&req, "x-githost-deepen-not").map(str::to_owned);
-            upload_pack(cfg, &repo, &body, v2, &tags, not.as_deref(), req);
+            upload_pack(&view, &repo, &body, v2, &tags, not.as_deref(), req);
         }
         "adopt" => match forks::adopt(cfg, &repo, &body) {
             Ok(v) => respond_json(req, 200, &v),
@@ -725,13 +728,14 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
 fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnOnce() -> (u16, serde_json::Value) + Send + 'static> {
     let err = |e: Box<dyn std::error::Error + Send + Sync>| (500, serde_json::json!({"error": e.to_string()}));
     let kind = match action {
-        "scan" | "rewrite" | "repack" | "check" => action.to_owned(),
+        "scan" | "rewrite" | "repack" | "check" | "reaches" => action.to_owned(),
         _ => return None,
     };
     let (cfg, repo) = (cfg.clone(), repo.to_owned());
     Some(move || match kind.as_str() {
         "scan" => reclaim::scan(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
         "check" => reclaim::check(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
+        "reaches" => reaches::reaches(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
         // The rewrite's own job, waited for whatever it takes (`wait`): this thread is the caller.
         "rewrite" => match reclaim::rewrite(&cfg, &repo, &body) {
             Ok(Some(v)) => (200, v),
@@ -760,12 +764,87 @@ fn objects_dir(cfg: &Cfg, repo: &str) -> PathBuf {
     cfg.data.join(repo).join("objects")
 }
 
+/// Every pack in the repository's cache, listed or not: for a push's checks, which ask the listed
+/// indexes themselves, and for jobs, which walk from the roots. What answers a reader opens a `View`.
 fn odb(cfg: &Cfg, repo: &str) -> Res<gix::odb::Handle> {
     let dir = objects_dir(cfg, repo);
     std::fs::create_dir_all(dir.join("pack"))?;
+    odb_at(&dir)
+}
+
+/// The objects under `dir`: a `View`'s, or an opened repository's.
+pub(crate) fn odb_at(dir: &Path) -> Res<gix::odb::Handle> {
     let mut h = gix::odb::at(dir, gix::hash::Kind::Sha1)?;
     h.prevent_pack_unload();
     Ok(h)
+}
+
+/// What one read may see: the packs its request lists, and nothing else this engine has on disk.
+///
+/// The cache holds packs no list names any more: a repack's inputs, fetched again by a request that
+/// read the list just before the swap, or a rewritten pack whose `forget` hasn't come. One of them
+/// can hold a commit somebody removed for good, so a read of the whole cache served it long after
+/// (sh-sysdog, 2026-12-15). Here a message missed leaves bytes on the disk, and serves none.
+///
+/// A repository's folder of its own under `tmp`, its packs hard links, so a pack retired meanwhile
+/// stays readable to the end; what a merge writes goes there too, and goes with it.
+#[must_use]
+pub(crate) struct View {
+    dir: PathBuf,
+    _using: Using,
+}
+
+impl View {
+    /// Every listed pack in the cache (`ensure_packs`), and the view of them.
+    pub(crate) fn of(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<View> {
+        let using = ensure_packs(cfg, repo, keys)?;
+        let view = View { dir: cfg.data.join("tmp").join(format!("view-{}", unique_id())), _using: using };
+        let to = view.objects().join("pack");
+        std::fs::create_dir_all(&to)?;
+        let from = objects_dir(cfg, repo).join("pack");
+        // No pack is retired, or put back, between its name and its links.
+        let _files = pack_files();
+        for k in keys {
+            let name = match listed_name(cfg, repo, k) {
+                Ok(n) => n,
+                // Rewritten since the list was read (`ensure_packs`): what it alone held is gone.
+                Err(_) if reclaim::tombstone(cfg, repo, k).exists() => continue,
+                Err(e) => return Err(format!("{k} left the cache: {e}").into()),
+            };
+            // The data first, as everywhere: no reader sees an index without it.
+            link(&from.join(format!("pack-{name}.pack")), &to.join(format!("pack-{name}.pack")))?;
+            let idx = from.join(format!("pack-{name}.idx"));
+            let idx = if idx.exists() { idx } else { from.join(format!("pack-{name}.idx.retired")) };
+            link(&idx, &to.join(format!("pack-{name}.idx")))?;
+        }
+        Ok(view)
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn objects(&self) -> PathBuf {
+        self.dir.join("objects")
+    }
+
+    pub(crate) fn odb(&self) -> Res<gix::odb::Handle> {
+        odb_at(&self.objects())
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+/// A hard link, unless it's there: two keys can name one pack.
+fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        r => r,
+    }
 }
 
 /// Where a pushed pack waits, invisible to fetches, until a later request's live pack list names
@@ -1312,22 +1391,19 @@ pub(crate) fn unmark(cfg: &Cfg, repo: &str, m: &Path, name: &str) -> bool {
         return false;
     }
     let mut map = in_use().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(u) = map.get_mut(&cfg.data.join(repo)) {
-        if !u.live.is_empty() {
+    if let Some(u) = map.get_mut(&cfg.data.join(repo))
+        && !u.live.is_empty() {
             let seq = u.next;
             u.unmarked.push((seq, m.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), name.to_owned()));
         }
-    }
     true
 }
 
-/// A listed pack's name and index, for a request using the repository's packs: the key's
-/// marker or, when a repack or rewrite removed it since the request began, the name it had; the
-/// index where it was or, once retired, where retiring moved it (kept until the request ends).
-pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix_pack::index::File)> {
+/// The name of a listed pack, for a request using the repository's packs (`listed_index`). The caller
+/// holds `pack_files`.
+fn listed_name(cfg: &Cfg, repo: &str, key: &str) -> Res<String> {
     let m = marker(cfg, repo, key);
-    let _files = pack_files();
-    let name = match std::fs::read_to_string(&m) {
+    Ok(match std::fs::read_to_string(&m) {
         Ok(n) => n.trim().to_owned(),
         Err(e) => {
             let file = m.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1335,7 +1411,15 @@ pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix
             let found = map.get(&cfg.data.join(repo)).and_then(|u| u.unmarked.iter().rev().find(|(_, f, _)| *f == file).map(|(_, _, n)| n.clone()));
             found.ok_or(e)?
         }
-    };
+    })
+}
+
+/// A listed pack's name and index, for a request using the repository's packs: the key's
+/// marker or, when a repack or rewrite removed it since the request began, the name it had; the
+/// index where it was or, once retired, where retiring moved it (kept until the request ends).
+pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix_pack::index::File)> {
+    let _files = pack_files();
+    let name = listed_name(cfg, repo, key)?;
     let dir = objects_dir(cfg, repo).join("pack");
     let idx = dir.join(format!("pack-{name}.idx"));
     let at = if idx.exists() { idx } else { dir.join(format!("pack-{name}.idx.retired")) };
@@ -1812,7 +1896,7 @@ fn has_workflows(db: impl Find, id: &gix::oid) -> Res<bool> {
     let mut tree = db.find_commit(id, &mut buf)?.tree();
     for name in [".github", "workflows"] {
         let t = db.find_tree(&tree, &mut buf)?;
-        match t.entries.iter().find(|e| e.mode.is_tree() && &e.filename[..] == name.as_bytes()) {
+        match t.entries.iter().find(|e| e.mode.is_tree() && e.filename == name.as_bytes()) {
             Some(e) => tree = e.oid.to_owned(),
             None => return Ok(false),
         }
@@ -1840,6 +1924,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut header = Vec::with_capacity(12);
     (&mut body).take(12).read_to_end(&mut header)?;
     let mut res = ReceiveRes::default();
+    #[allow(clippy::type_complexity)]
     let mut new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<u64>>>)> = None;
     if header.len() == 12 && u32::from_be_bytes(header[8..12].try_into()?) == 0 {
         std::io::copy(&mut body, &mut std::io::sink())?;
@@ -1911,15 +1996,14 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         Some(std::thread::spawn(move || ranged::store_index(&cfg, &key, &idx)))
     });
     // Not streamed (no declared length, or over one put): the staged file goes up during the check.
-    if let Some((key, o, put @ None)) = &mut new_pack {
-        if let Some(data) = o.data_path.clone() {
+    if let Some((key, o, put @ None)) = &mut new_pack
+        && let Some(data) = o.data_path.clone() {
             let (cfg2, key) = (cfg.clone(), key.clone());
             *put = Some(std::thread::spawn(move || {
                 upload(&cfg2, &key, &data)?;
                 Ok(std::fs::metadata(&data)?.len())
             }));
         }
-    }
     let mut duplicates = 0u32;
     let mut commits = Vec::new();
     let mut cut = None;
@@ -1963,6 +2047,12 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let tc = std::time::Instant::now();
             let found = references(idx_path, data_path)?;
             commits = found.commits;
+            // githost's own tokens (leaked.rs): one refuses the whole push, and the refusal
+            // path below deletes what was staged. The Repo has them revoked and says where they are.
+            if !found.tokens.is_empty() && let Some(n) = new.as_ref() {
+                let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
+                return Err(Box::new(leaked::TokensFound { found: found.tokens.found(n, &ids)?, more: found.tokens.more }));
+            }
             (sessions, sessions_truncated) = (found.sessions, found.sessions_truncated);
             sessions_ignored = found.sessions_ignored;
             // Existence is answered by the pack indexes themselves (binary search), not through
@@ -1971,6 +2061,8 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let in_live = |id: &gix::oid| live_idx.iter().any(|i| i.lookup(id).is_some());
             for id in &found.refs {
                 if idx.lookup(id).is_none() && !in_listed(id) {
+                    // Said with what there was to find it in: the pusher sees only the id.
+                    eprintln!("receive {repo}: missing object {id}: not among the pack's {} objects, nor in {} of {} listed packs", idx.num_objects(), live_idx.len(), r.packs.len());
                     return Err(format!("missing object {id}").into());
                 }
             }
@@ -1995,7 +2087,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                     None
                 });
                 if let Some(c) = &mut cut {
-                    c.heads = r.tips.iter().filter(|t| ObjectId::from_hex(t.as_bytes()).is_ok_and(|id| idx.lookup(&id).is_some())).cloned().collect();
+                    c.heads = r.tips.iter().filter(|t| ObjectId::from_hex(t.as_bytes()).is_ok_and(|id| idx.lookup(id).is_some())).cloned().collect();
                 }
                 timing!("receive {repo}: cut {} in {:?}", cut.as_ref().map_or("none".into(), |c| format!("on {} commits", c.bottom.len())), tc.elapsed());
             }
@@ -2065,7 +2157,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         // it was sent and got no answer for (pushhooks.rs `cut`).
         if let Some((spec, w)) = r.hooks.take() {
             let th = std::time::Instant::now();
-            let w: Vec<_> = w.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new.to_string())).collect();
+            let w: Vec<_> = w.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new)).collect();
             let n = spec.m.len() as u16;
             let names: Vec<String> = w.iter().map(|w| w.name.clone()).collect();
             hooks.refs = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pushhooks::changes(db, &spec, w))).unwrap_or_else(|_| {
@@ -2089,7 +2181,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             hooks.githost = pushhooks::githost(db, &name, old, new);
         }
         let tp = std::time::Instant::now();
-        let wanted: Vec<_> = r.paths.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new.to_string())).collect();
+        let wanted: Vec<_> = r.paths.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new)).collect();
         if !wanted.is_empty() {
             // Informational: a fault here costs the overlap answer, never the push.
             paths = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| overlap::changed(db, wanted))).unwrap_or_else(|_| {
@@ -2187,6 +2279,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
 }
 
 /// A refused pack's upload, started before the check: let it finish, then delete the object.
+#[allow(clippy::type_complexity)]
 fn discard_upload(cfg: &Cfg, new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<u64>>>)>) {
     if let Some((key, _, Some(put))) = new_pack {
         put.join().ok();
@@ -2474,7 +2567,7 @@ fn count(
 /// already had: on githost/program, whose main is merges of project branches, a fetch a few
 /// commits behind on every branch got 750-900 MB of history it held. Per path, as git's own
 /// walk and gix's: an object the client has elsewhere (a moved file) may still be sent.
-fn new_objects(db: &gix::odb::Handle, commits: &[ObjectId]) -> Res<Vec<ObjectId>> {
+fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId]) -> Res<Vec<ObjectId>> {
     use gix::objs::FindExt;
     let (mut buf, mut pbuf) = (Vec::new(), Vec::new());
     let mut seen: HashSet<ObjectId> = HashSet::new();
@@ -2518,7 +2611,7 @@ fn new_objects(db: &gix::odb::Handle, commits: &[ObjectId]) -> Res<Vec<ObjectId>
 
 /// The trees and blobs `new` holds that `old` doesn't hold at the same path (`new` itself
 /// included when it differs), into `out`. Submodule entries (commits) are never objects here.
-fn tree_additions(db: &gix::odb::Handle, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>) -> Res<()> {
+fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>) -> Res<()> {
     use gix::objs::FindExt;
     if old == Some(new) {
         return Ok(());
@@ -2730,7 +2823,7 @@ pub(crate) struct Written {
 /// 330 MiB of heap single-threaded and over 600 MiB on ten threads, and the process keeps its
 /// high-water mark, so thirty agents fetching at once held 7.2 GB.
 fn write_counts(
-    db: &gix::odb::Handle,
+    db: &impl gix_pack::Find,
     mut counts: Vec<gix_pack::data::output::Count>,
     out: &mut dyn Write,
     written: &mut Written,
@@ -2769,6 +2862,7 @@ fn write_counts(
             && let Ok(at) = ranges.binary_search_by_key(&l.pack_id, |r| r.0)
         {
             let range = ranges[at].1.clone();
+            #[allow(clippy::type_complexity)]
             let no_thin: Option<fn(u32, u64) -> gix::error::Result<Option<ObjectId>>> = None;
             if let Some(e) = Entry::from_pack_entry(found, c, &counts[range.clone()], range.start, no_thin, gix_pack::data::Version::V2) {
                 match e.as_ref().map(|e| &e.kind) {
@@ -2817,10 +2911,10 @@ fn write_counts(
     let mut at = head.len() as u64;
     let mut offsets = Vec::with_capacity(counts.len());
     let mut header_bytes = Vec::with_capacity(32);
-    for i in 0..counts.len() {
+    for (i, c) in counts.iter().enumerate() {
         let e = entry(i, &mut buf, written)?;
         if e.is_invalid() {
-            return Err(format!("missing object {}", counts[i].id).into());
+            return Err(format!("missing object {}", c.id).into());
         }
         offsets.push(at);
         let header = e.to_entry_header(gix_pack::data::Version::V2, |base| at - offsets[base]);
@@ -3023,7 +3117,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let protect = all.iter().filter(|(_, o, n)| !zero(o) && !zero(n)).take(protect::MAX_REFS).cloned().collect();
     let head_ref = head.as_ref().map(|(n, t)| (n.as_str(), *t));
     let grant = grant_spec.map(|spec| (spec, pathgrant::wants(&all, head_ref)));
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new() }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new(), stored: false }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)
@@ -3082,7 +3176,7 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let mut ids = HashSet::new();
     for k in &r.merge {
         for e in idx(k)?.iter() {
-            if !kept.iter().any(|p| p.idx.lookup(&e.oid).is_some()) {
+            if !kept.iter().any(|p| p.idx.lookup(e.oid).is_some()) {
                 ids.insert(e.oid);
             }
         }
@@ -3224,7 +3318,7 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
 /// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`;
 /// `not`, the oids the request's `deepen-not` refs name (the gateway resolves them), in order.
-fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, req: tiny_http::Request) {
+fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, req: tiny_http::Request) {
     let fail = |req: tiny_http::Request, status: u16, e: String| respond_json(req, status, &serde_json::json!({"error": e}));
     // A request git's own server refuses gets its `ERR` line, which git prints as
     // "remote error: <msg>".
@@ -3241,7 +3335,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
         Ok(p) => p,
         Err(e) => return fail(req, 400, e.to_string()),
     };
-    let db = match odb(cfg, repo) {
+    let db = match view.odb() {
         Ok(db) => db,
         Err(e) => return fail(req, 500, e.to_string()),
     };
@@ -3293,8 +3387,14 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
     } else {
         Vec::new()
     };
+    let wants = parse_oids(&parsed.wants);
+    // git's own refusal, while it can still be one: past the headers a failure only cuts the body.
+    // Every pack the request lists is here (View::of), so what isn't found isn't stored.
+    if let Some(id) = wants.iter().find(|id| !db.exists(id)) {
+        return refuse(req, &format!("upload-pack: not our ref {id}"));
+    }
     let spec = FetchSpec {
-        wants: parse_oids(&parsed.wants),
+        wants,
         common: parse_oids(&parsed.haves).into_iter().filter(|id| db.exists(id)).collect(),
         client_shallow: parse_oids(&parsed.shallow).into_iter().collect(),
         deepen,
@@ -3396,7 +3496,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
         socket,
         "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {head_len}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
     );
-    let mut out = std::io::BufWriter::with_capacity(1 << 16, Chunked(socket));
+    let mut out = Chunked::buffered(socket);
     let sent = started
         .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })
         .and_then(|()| Ok(out.write_all(&head)?))
@@ -3404,18 +3504,32 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
         .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out))
         .and_then(|()| Ok(out.flush()?));
     match sent {
-        // The last chunk: only a pack written whole ends the body, so a failure reads as one.
-        Ok(()) => {
-            if let Ok(mut c) = out.into_inner() {
-                c.0.write_all(b"0\r\n\r\n").and_then(|()| c.0.flush()).ok();
-            }
+        Ok(()) => Chunked::end(out, true),
+        Err(e) => {
+            eprintln!("engine: upload-pack {repo}: {e}");
+            Chunked::end(out, false);
         }
-        Err(e) => eprintln!("engine: upload-pack {repo}: {e}"),
     }
 }
 
 /// HTTP/1.1 chunked transfer, each write one chunk, sent at once.
 struct Chunked<W: Write>(W);
+
+impl<W: Write> Chunked<W> {
+    fn buffered(w: W) -> std::io::BufWriter<Self> {
+        std::io::BufWriter::with_capacity(1 << 16, Chunked(w))
+    }
+
+    /// End the body: `whole`, with the last chunk; else with a line that is no chunk's size, which
+    /// the reader takes as a broken body at once. tiny_http keeps the connection open after its
+    /// writer is dropped, so a body that just stopped would leave the reader waiting for ever.
+    fn end(out: std::io::BufWriter<Self>, whole: bool) {
+        if let Ok(mut c) = out.into_inner() {
+            let last: &[u8] = if whole { b"0\r\n\r\n" } else { b"!cut short\r\n\r\n" };
+            c.0.write_all(last).and_then(|()| c.0.flush()).ok();
+        }
+    }
+}
 
 impl<W: Write> Write for Chunked<W> {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
@@ -3551,6 +3665,100 @@ mod drop_merged_tests {
         serving.join().unwrap();
         assert!(!pack.exists(), "the retire it held goes once the request ends");
         drop(client);
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// One request to upload-pack's port, answered by `serve`: its status, and its body or why
+    /// reading it failed. A body nobody ends would fail the test by the client's own timeout.
+    fn asked(body: &str, serve: impl FnOnce(tiny_http::Request) + Send + 'static) -> (u16, Result<String, String>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/repos/r/upload-pack", server.server_addr().to_ip().unwrap());
+        let (over, until) = std::sync::mpsc::channel::<()>();
+        let serving = thread::spawn(move || {
+            serve(server.recv().unwrap());
+            // As the engine does: the server, and so the connection, outlives the answer.
+            until.recv().ok();
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
+        let started = std::time::Instant::now();
+        let mut res = agent.post(url).send(body.as_bytes()).unwrap();
+        let read = res.body_mut().read_to_string().map_err(|e| e.to_string());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the answer never ended");
+        over.send(()).unwrap();
+        serving.join().unwrap();
+        (res.status().as_u16(), read)
+    }
+
+    /// A want that isn't stored is refused as git does, before the answer's headers: after them, the
+    /// client could only be cut off.
+    #[test]
+    fn a_want_that_isnt_stored_is_refused_before_the_answer_starts() {
+        let data = std::env::temp_dir().join(format!("not-our-ref-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let want = "1".repeat(40);
+        let pkt = |s: &str| format!("{:04x}{s}", s.len() + 4);
+        let body = pkt(&format!("want {want} side-band-64k ofs-delta\n")) + "0000" + &pkt("done\n");
+        let asks = body.clone();
+        let (status, read) = asked(&body, move |req| upload_pack(&View::of(&cfg, "r", &[]).unwrap(), "r", asks.as_bytes(), false, "", None, req));
+        assert_eq!((status, read), (200, Ok(pkt(&format!("ERR upload-pack: not our ref {want}\n")))));
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// A pack that fails while it streams breaks the body, so its reader knows at once; one written
+    /// whole ends it.
+    #[test]
+    fn a_body_cut_short_reads_as_broken_and_never_waits() {
+        for whole in [true, false] {
+            let (status, read) = asked("", move |req| {
+                let mut socket = writer(req);
+                write!(socket, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+                let mut out = Chunked::buffered(socket);
+                out.write_all(b"half a pack").unwrap();
+                Chunked::end(out, whole);
+            });
+            assert_eq!(status, 200);
+            assert_eq!(read.ok(), whole.then(|| "half a pack".to_owned()));
+        }
+    }
+
+    /// A commit removed for good, whose first pack this engine still has: a repack merged that pack,
+    /// a request that had read the list before the swap fetched it again, and the rewrite then dropped
+    /// the commit from what the repack made. A read that lists what's left finds none of it; and a
+    /// read under way keeps every pack it listed, however much is retired meanwhile.
+    #[test]
+    fn a_read_sees_the_packs_it_lists_and_nothing_else_on_the_disk() {
+        let data = std::env::temp_dir().join(format!("view-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        let id = |text: &str| gix::objs::compute_hash(gix::hash::Kind::Sha1, Kind::Blob, text.as_bytes()).unwrap();
+        let first = put_real(&cfg, r, &k("first"), "removed\n");
+        put_real(&cfg, r, &k("left"), "still listed\n");
+        let (removed, kept) = (id("removed\n"), id("still listed\n"));
+        assert!(odb(&cfg, r).unwrap().exists(&removed), "the engine has it on disk");
+
+        let before = View::of(&cfg, r, &[k("first"), k("left")]).unwrap();
+        let after = View::of(&cfg, r, &[k("left")]).unwrap();
+        let has = |v: &View, id: &ObjectId| v.odb().unwrap().exists(id);
+        assert!(has(&before, &removed) && has(&before, &kept));
+        assert!(has(&after, &kept) && !has(&after, &removed), "git's reads");
+        let g = api::open(after.dir()).unwrap();
+        assert!(g.find_object(kept).is_ok() && g.find_object(removed).is_err(), "the API's and the pages'");
+        // By git, as a client asks.
+        let body = format!("0032want {removed}\n00000009done\n");
+        let (_, read) = asked(&body.clone(), {
+            let cfg = cfg.clone();
+            move |req| upload_pack(&View::of(&cfg, "r", &["r/left.pack".into()]).unwrap(), "r", body.as_bytes(), false, "", None, req)
+        });
+        assert!(read.unwrap().contains(&format!("not our ref {removed}")));
+
+        // Retired under the one that listed it: still readable there, until it ends.
+        assert!(unmark(&cfg, r, &marker(&cfg, r, &k("first")), &first));
+        retire_pack(&cfg, r, &first);
+        let late = before.odb().unwrap();
+        assert_eq!(late.find(&removed, &mut Vec::new()).unwrap().data, b"removed\n");
+        let dirs = [before.dir().to_owned(), after.dir().to_owned()];
+        drop((late, before, after, g));
+        assert!(dirs.iter().all(|d| !d.exists()), "a view goes with its read");
         std::fs::remove_dir_all(data).ok();
     }
 
@@ -3780,13 +3988,14 @@ mod drop_merged_tests {
         let a = git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{x}\n"));
         std::fs::remove_dir_all(dir.join(format!("objects/{}", &x[..2]))).unwrap();
         let pack = dir.join("objects/pack");
-        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        for e in ["idx", "pack"] {
-            std::fs::File::open(pack.join(format!("pack-{a}.{e}"))).unwrap().set_modified(long_ago).unwrap();
-        }
+        // gix opens indices largest first (load_index.rs), ties in directory order: so the other
+        // pack holds two objects, and its index is read first wherever this runs.
         let y = git(&["hash-object", "-w", "--stdin"], "another pack's object\n");
-        git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{y}\n"));
-        std::fs::remove_dir_all(dir.join(format!("objects/{}", &y[..2]))).unwrap();
+        let z = git(&["hash-object", "-w", "--stdin"], "and one more, so its index is the larger\n");
+        git(&["pack-objects", "-q", "objects/pack/pack"], &format!("{y}\n{z}\n"));
+        for o in [&y, &z] {
+            std::fs::remove_dir_all(dir.join(format!("objects/{}", &o[..2]))).ok();
+        }
         let odb = gix::odb::at(dir.join("objects"), gix::hash::Kind::Sha1).unwrap();
         let mut buf = Vec::new();
         odb.find_blob(&gix::ObjectId::from_hex(y.as_bytes()).unwrap(), &mut buf).unwrap();
@@ -3971,29 +4180,36 @@ pub(crate) mod upload_tests {
     /// A request the gateway got: method, path and body.
     pub(crate) type Call = (String, String, Vec<u8>);
 
-    /// A gateway that answers the upload protocol and records each request.
+    /// A gateway that answers the upload protocol and records each request, each on its own thread
+    /// as the real gateway serves them. Answered one at a time, ten clients streaming at once would
+    /// wait on each other, and on a small, busy machine past EGRESS_STALL.
     pub(crate) fn gateway() -> (String, Arc<Mutex<Vec<Call>>>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.server_addr().to_ip().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
-            for mut req in server.incoming_requests() {
-                let mut body = Vec::new();
-                req.as_reader().read_to_end(&mut body).unwrap();
-                let (method, path) = (req.method().to_string(), req.url().to_owned());
-                let answer = if path.ends_with("/uploads") {
-                    r#"{"uploadId":"u1"}"#.to_owned()
-                } else if method == "PUT" && path.contains("/uploads/") {
-                    format!(r#"{{"partNumber":{},"etag":"e"}}"#, path.rsplit('/').next().unwrap())
-                } else {
-                    "{}".to_owned()
-                };
-                log.lock().unwrap().push((method, path, body));
-                req.respond(tiny_http::Response::from_string(answer)).ok();
+            for req in server.incoming_requests() {
+                let log = log.clone();
+                std::thread::spawn(move || answer(req, &log));
             }
         });
         (url, seen)
+    }
+
+    fn answer(mut req: tiny_http::Request, log: &Mutex<Vec<Call>>) {
+        let mut body = Vec::new();
+        req.as_reader().read_to_end(&mut body).unwrap();
+        let (method, path) = (req.method().to_string(), req.url().to_owned());
+        let answer = if path.ends_with("/uploads") {
+            r#"{"uploadId":"u1"}"#.to_owned()
+        } else if method == "PUT" && path.contains("/uploads/") {
+            format!(r#"{{"partNumber":{},"etag":"e"}}"#, path.rsplit('/').next().unwrap())
+        } else {
+            "{}".to_owned()
+        };
+        log.lock().unwrap().push((method, path, body));
+        req.respond(tiny_http::Response::from_string(answer)).ok();
     }
 
     pub(crate) fn cfg(gateway: &str) -> Cfg {
@@ -4018,7 +4234,7 @@ pub(crate) mod upload_tests {
             for s in listener.incoming().flatten() {
                 let mut s = s;
                 let mut head = [0u8; 512];
-                s.read(&mut head).ok();
+                let _ = s.read(&mut head);
                 held.push(s);
             }
         });
@@ -4032,7 +4248,7 @@ pub(crate) mod upload_tests {
         assert!(put.is_err(), "the put fails");
         let get = super::internal_get(&cfg, &format!("{url}/internal/packs/r1/k.pack"), "r1/k.pack").call();
         assert!(get.is_err(), "the get fails");
-        assert!(started.elapsed() < std::time::Duration::from_secs(20), "within the stall timeout: {:?}", started.elapsed());
+        assert!(started.elapsed() < super::EGRESS_STALL * 6, "within a few stall timeouts: {:?}", started.elapsed());
     }
 
     #[test]

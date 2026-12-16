@@ -29,7 +29,7 @@ import type * as Ci from "@githost/repo/ci";
 import { invalid } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { namesOf, notFound } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -39,6 +39,7 @@ export const BOUNDS = {
   getRun: 3,
   listRunJobs: 2,
   rerunRun: 2,
+  rerunJob: 2,
   cancelRun: 2,
   approveRun: 2,
 } as const;
@@ -136,11 +137,12 @@ export async function listWorkflows(
   name: string,
   q: PageQuery,
 ) {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const d = await repoNamed(deps, owner, name);
   const page = await repoWorkflows(deps.collab, d.id, {
     cursor: keyOf(q, "ci"),
     limit,
+    skip,
   });
   const s: Shaping = {
     origin: deps.origin,
@@ -202,7 +204,7 @@ export async function listRuns(
   f: RunFilters,
   q: PageQuery,
 ) {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const status = RUN_STATUSES.find((x) => x === f.status);
   if (f.status !== undefined && status === undefined)
     throw invalid("status must be a run status or conclusion");
@@ -233,6 +235,7 @@ export async function listRuns(
     actorId,
     cursor: keyOf(q, "ci"),
     limit,
+    skip,
   });
   const s = await runShaping(deps, d, page.items);
   return {
@@ -281,12 +284,13 @@ export async function listRunJobs(
     throw invalid(
       "only filter=latest is supported: ask each attempt's jobs for the others",
     );
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const d = await repoNamed(deps, owner, name);
   const page = await listJobs(deps.collab, d.id, id, {
     attempt: attempt === undefined ? undefined : Number(attempt),
     cursor: keyOf(q, "ci"),
     limit,
+    skip,
   });
   const naming = { origin: deps.origin, repo: d };
   return {
@@ -311,12 +315,26 @@ export async function rerunRun(
 ): Promise<void> {
   const id = idOf(runId);
   const d = await repoNamed(deps, owner, name);
-  await repoRerun(
-    deps.collab,
-    d.id,
-    id,
-    failedOnly ? { kind: "failed" } : { kind: "all" },
-  );
+  await repoRerun(deps.collab, d.id, {
+    kind: failedOnly ? "failed" : "all",
+    runId: id,
+  });
+}
+
+/**
+ * `POST /repos/:owner/:repo/actions/jobs/:job_id/rerun`: a new attempt of the run that runs this job
+ * and the jobs that need it; the rest are carried over. Only a job of the run's latest attempt.
+ * Calls: the repository (1), the Repo's (1; actions:write).
+ */
+export async function rerunJob(
+  deps: Deps,
+  owner: string,
+  name: string,
+  jobId: string,
+): Promise<void> {
+  const id = idOf(jobId);
+  const d = await repoNamed(deps, owner, name);
+  await repoRerun(deps.collab, d.id, { kind: "job", jobId: id });
 }
 
 /**

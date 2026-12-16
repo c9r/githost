@@ -14,12 +14,11 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as ReleasesActor from "../releases/releases-actor.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
-import type * as Dispatch from "./ci-dispatch.ts";
 import * as ArtifactsSql from "./ci-artifacts-sql.ts";
-import * as CiDispatchSql from "./ci-dispatch-sql.ts";
-import { writableLogJob } from "./ci-logs-ops.ts";
+import { ownJob, writableLogJob } from "./ci-logs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** A part of an artifact's upload, at most: 64 MiB (main's ARTIFACT_PART). */
 const ARTIFACT_PART = 64 * 2 ** 20;
@@ -53,15 +52,15 @@ function artifactKey(repoId: number, artifactId: number): string {
   return "ci/" + storageKey(repoId) + "/artifacts/" + String(artifactId);
 }
 
-/** ci/expire-artifacts: retire the artifacts past their expiry, queued for each one's. */
+/** ci/expire-artifacts: retire the artifacts past their expiry. One waits, for the next to expire. */
 interface ExpireArtifactsMessage {
   readonly type: "ci/expire-artifacts";
 }
 
-/** Queue ci/expire-artifacts at `at`, in the caller's transaction. */
+/** Have ci/expire-artifacts run by `at`, in the caller's transaction. */
 function enqueueExpiry(context: Repo.Context, at: number): void {
   const message: ExpireArtifactsMessage = { type: "ci/expire-artifacts" };
-  QueueSql.enqueue(context.sql, message, {
+  QueueSql.ensure(context.sql, message, {
     priority: Queue.PRIORITY_BACKGROUND,
     scheduled: at,
   });
@@ -171,36 +170,29 @@ function parseArtifactStart(body: unknown): Ci.ArtifactStart {
 }
 
 /**
- * POST /ci/dispatches/:id/jobs/:jobId/artifacts: reserve an artifact for job `jobId` of the
- * dispatch, of its run's current attempt (409 otherwise). The owner's storage plan first: 403 past
+ * POST /ci/running/:jobId/artifacts: reserve an artifact for job `jobId`, of its run's current attempt (409 otherwise). The owner's storage plan first: 403 past
  * it, before anything is written. Then, in one transaction, at most MAX_RUN_ARTIFACTS a run (409)
  * and no ready artifact of the attempt by the name unless `overwrite` (409). Its retention is the
  * repository's, or less when asked.
  */
 async function startArtifact(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
   jobId: number,
   start: Ci.ArtifactStart,
   now: number,
 ): Promise<Ci.ArtifactStarted> {
   const { context } = access;
-  const job = writableLogJob(context, ref, jobId, false);
+  const job = writableLogJob(context, jobId, false);
   const repo = context.entity;
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
     bytes: start.bytes,
     use: "artifact",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   return context.storage.transactionSync(() => {
     // Checked again: the reserve awaited.
-    const current = writableLogJob(context, ref, jobId, false);
+    const current = writableLogJob(context, jobId, false);
     const runId = current.runId ?? notFound();
     const attempt = current.attempt ?? notFound();
     if (ArtifactsSql.countRunArtifacts(context.sql, runId) >= MAX_RUN_ARTIFACTS)
@@ -249,14 +241,13 @@ async function startArtifact(
   });
 }
 
-/** The dispatch's job's uploading artifact `artifactId`, else 404. */
+/** The job's uploading artifact `artifactId`, else 404. */
 function uploading(
   context: Repo.Context,
-  ref: Dispatch.Ref,
   jobId: number,
   artifactId: number,
 ): ArtifactsSql.ArtifactRow {
-  writableLogJob(context, ref, jobId, false);
+  writableLogJob(context, jobId, false);
   const row = ArtifactsSql.selectArtifact(context.sql, artifactId);
   if (row === undefined || row.jobId !== jobId || row.state !== "uploading")
     return notFound("no such upload");
@@ -266,7 +257,6 @@ function uploading(
 /** POST …/artifacts/:artifactId/upload: note the multipart upload RepoService started for it. */
 function uploadStarted(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
   jobId: number,
   artifactId: number,
   uploadId: string,
@@ -274,7 +264,7 @@ function uploadStarted(
 ): Ci.ArtifactUpload {
   const { context } = access;
   return context.storage.transactionSync(() => {
-    const row = uploading(context, ref, jobId, artifactId);
+    const row = uploading(context, jobId, artifactId);
     if (!ArtifactsSql.setUploadId(context.sql, artifactId, uploadId, now))
       conflict("the artifact's upload has started already");
     return { key: artifactKey(row.repoId, artifactId), uploadId };
@@ -287,12 +277,11 @@ function uploadStarted(
  */
 function openUpload(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
   jobId: number,
   artifactId: number,
   uploadId: string,
 ): Ci.ArtifactUpload {
-  const row = uploading(access.context, ref, jobId, artifactId);
+  const row = uploading(access.context, jobId, artifactId);
   if (row.uploadId === null || row.uploadId !== uploadId)
     throw new HttpError({
       status: 403,
@@ -311,7 +300,6 @@ function openUpload(
  */
 function completeArtifact(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
   jobId: number,
   artifactId: number,
   done: { readonly uploadId: string; readonly size: number },
@@ -320,7 +308,7 @@ function completeArtifact(
   const { context } = access;
   // A failure is recorded, then thrown outside the transaction, so it isn't rolled back.
   const failed = context.storage.transactionSync((): HttpError | undefined => {
-    const at = openUpload(access, ref, jobId, artifactId, done.uploadId);
+    const at = openUpload(access, jobId, artifactId, done.uploadId);
     const row =
       ArtifactsSql.selectArtifact(context.sql, artifactId) ?? notFound();
     const fail = (status: number, message: string): HttpError => {
@@ -382,7 +370,6 @@ function completeArtifact(
 /** POST …/artifacts/:artifactId/abort {uploadId}: RepoService aborted the upload; it's failed. */
 function abortArtifact(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
   jobId: number,
   artifactId: number,
   uploadId: string,
@@ -390,33 +377,33 @@ function abortArtifact(
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
-    openUpload(access, ref, jobId, artifactId, uploadId);
+    openUpload(access, jobId, artifactId, uploadId);
     ArtifactsSql.setState(context.sql, artifactId, "failed", now);
   });
 }
 
-/** The dispatch's own run `runId` (any attempt), else 403: a runner reads only its run's artifacts. */
-function dispatchRun(
+/** Run `runId`, if job `jobId` is of it (any attempt), else 403: a job reads only its run's artifacts. */
+function requireOwnRun(
   context: Repo.Context,
-  ref: Dispatch.Ref,
+  jobId: number,
   runId: number,
 ): void {
-  if (!CiDispatchSql.registeredRunAnyAttempt(context.sql, ref, runId))
+  if (ownJob(context, jobId).runId !== runId)
     throw new HttpError({
       status: 403,
       type: "forbidden",
-      message: "run " + String(runId) + " isn't this dispatch's",
+      message: "run " + String(runId) + " isn't this job's",
     });
 }
 
 /**
- * GET /ci/dispatches/:id/runs/:runId/artifacts: the runner's view for download-artifact, main's
- * artifactsForRun. Per name, the newest ready artifact of any attempt of the dispatch's own run,
+ * GET /ci/running/:jobId/runs/:runId/artifacts: the runner's view for download-artifact, main's
+ * artifactsForRun. Per name, the newest ready artifact of any attempt of the job's own run,
  * newest first: {artifacts: [{id, name, size, digest}]}.
  */
 function runnerArtifacts(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
+  jobId: number,
   runId: number,
 ): {
   readonly artifacts: {
@@ -426,7 +413,7 @@ function runnerArtifacts(
     digest: string;
   }[];
 } {
-  dispatchRun(access.context, ref, runId);
+  requireOwnRun(access.context, jobId, runId);
   return {
     artifacts: ArtifactsSql.selectRunNewest(access.context.sql, runId).map(
       (a) => ({
@@ -440,16 +427,16 @@ function runnerArtifacts(
 }
 
 /**
- * GET /ci/dispatches/:id/artifacts/:artifactId/zip: where a ready artifact of the dispatch's own
+ * GET /ci/running/:jobId/artifacts/:artifactId/zip: where a ready artifact of the job's own
  * run is, for RepoService's one R2 get (403 for another run's; 404 for none; 410 once expired).
  */
 function runnerZip(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
+  jobId: number,
   artifactId: number,
 ): { readonly key: string; readonly name: string; readonly size: number } {
   const row = listed(access.context, artifactId);
-  dispatchRun(access.context, ref, row.runId);
+  requireOwnRun(access.context, jobId, row.runId);
   return artifactZip(access, artifactId);
 }
 
@@ -459,13 +446,12 @@ function summaryKey(repoId: number, jobId: number): string {
 }
 
 /**
- * POST /ci/dispatches/:id/jobs/:jobId/summary {bytes}: job `jobId` of the dispatch, of its run's
+ * POST /ci/running/:jobId/summary {bytes}: job `jobId`, of its run's
  * current attempt (409 otherwise), stores a step summary of `bytes` (at most MAX_SUMMARY, else
  * 413): noted, and the key RepoService puts it at.
  */
 function summaryPut(
   access: Repo.ContextAccess,
-  ref: Dispatch.Ref,
   jobId: number,
   bytes: number,
   now: number,
@@ -480,10 +466,24 @@ function summaryPut(
       message: "a summary is at most " + String(MAX_SUMMARY) + " bytes",
     });
   return context.storage.transactionSync(() => {
-    writableLogJob(context, ref, jobId, false);
+    writableLogJob(context, jobId, false);
     ArtifactsSql.upsertSummary(context.sql, jobId, bytes, now);
     return { key: summaryKey(context.entity.repoId, jobId) };
   });
+}
+
+/**
+ * GET /ci/jobs/:id/summary: where a job's step summary is, for RepoService's one R2 get, and its
+ * size; 404 for no such job, or one that wrote none.
+ */
+function summaryPlan(
+  access: Repo.ContextAccess,
+  jobId: number,
+): { readonly key: string; readonly size: number } {
+  const { sql, entity } = access.context;
+  const size = ArtifactsSql.selectSummary(sql, jobId);
+  if (size === undefined) return notFound();
+  return { key: summaryKey(entity.repoId, jobId), size };
 }
 
 /** A row with its run's head, as the API shows it. */
@@ -622,9 +622,11 @@ function expireArtifacts(context: Repo.Context, now: number): boolean {
       due.map((a) => artifactKey(a.repoId, a.artifactId)),
       now,
     );
-    // A full batch: there may be more due, so the next step runs at once.
-    if (due.length === EXPIRE_BATCH) enqueueExpiry(context, now);
-    return due.length === EXPIRE_BATCH;
+    // A full batch: there may be more due, so the next step runs at once. Else when the next expires.
+    const full = due.length === EXPIRE_BATCH;
+    const next = full ? now : ArtifactsSql.selectNextExpiry(context.sql);
+    if (next !== null) enqueueExpiry(context, next);
+    return full;
   });
 }
 
@@ -643,6 +645,7 @@ export {
   receiveExpiry,
   MAX_SUMMARY,
   summaryKey,
+  summaryPlan,
   summaryPut,
   ARTIFACT_PART,
   MAX_ARTIFACT,

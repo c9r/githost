@@ -2,7 +2,9 @@
 // reach signed out or with a raw credential in Basic auth. Each makes at most SUBREQUESTS
 // subrequests, by construction (serve.ts):
 //   1 a limiter: GitStartLimiter or GitLimiter for none, AnonLimiter for a credential not yet verified;
-//   1 auth's verify, when the seal isn't cached;
+//     CredentialLimiter for a cached one;
+//   1 auth's charge, when the seal is cached;
+//   1 auth's verify, when it isn't, or when the charge says the agent's grant changed since;
 //   1 RepoService (refs, the fetch, or the push), and at most 2 more (serve.ts's MAX_REPO_CALLS):
 //   after grant-pending's wait, or grant-stale's one more verify (1).
 // Nothing in a request multiplies them: not refs, packs, history or pushes.
@@ -14,7 +16,7 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 
-const SUBREQUESTS = 6;
+const SUBREQUESTS = 7;
 
 /** `/<name>.git/…` is the acceptance org's; `/<owner>/<name>.git/…` anyone's. `.git` is optional. */
 const ROUTES: readonly Route[] = [

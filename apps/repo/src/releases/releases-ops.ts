@@ -4,7 +4,8 @@
 // one door), when the release is published and the tag doesn't exist yet; a draft's tag waits for
 // its publishing, as GitHub's does. Deleting a release leaves its tag.
 //
-// Bounds: every op makes at most 1 subrequest, can()'s Tenant call. A read that must know whether
+// Bounds: every op makes at most 1 subrequest, can()'s Tenant call, and a create or an update that
+// names a commit no branch or tag is at one more, the engine's read of it. A read that must know whether
 // the caller may also write (drafts) asks can() twice over one Tenant answer (readerMayWrite). An
 // asset's R2 bytes are deleted after the transaction, by the actor queue (releases-actor.ts).
 //
@@ -13,12 +14,14 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import type * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
+import { grantWith } from "../code/code-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import type * as Events from "../events/events.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
+import { authorOf } from "../repo/acting.ts";
 import { can, type Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Tenant from "../repo/tenant-port.ts";
@@ -32,6 +35,7 @@ import {
   MAX_TAGS_ASKED,
   STALE_UPLOAD_MS,
 } from "./releases.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 const TAGS = "refs/tags/";
 const HEADS = "refs/heads/";
@@ -39,7 +43,7 @@ const OID = /^[0-9a-f]{40}$/;
 
 /** The refusal a release's tag or an asset's name that's taken gets (GitHub's code). */
 const ALREADY_EXISTS = "already_exists";
-const BAD_TARGET = "target_commitish must be a branch or a branch's tip";
+const BAD_TARGET = "target_commitish must be a branch, a tag or a commit here";
 
 const invalid = (message: string): never => {
   throw new HttpError({ status: 422, type: "validation", message });
@@ -112,31 +116,80 @@ async function writer(
   }
 }
 
-function actorOf(answer: CanAnswer): Repo.Actor {
-  const id = answer.subject.accountId;
-  if (id === null)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "authentication required",
-    });
-  return { accountId: id, ownerId: answer.subject.ownerId };
-}
-
 /** Whether `tag` names a tag git would take: refs/tags/<tag> a valid ref name. */
 function validTag(tag: string): boolean {
   return tag.length > 0 && tag.length <= 255 && isRefName(TAGS + tag);
 }
 
-/** The tip `target` names: a branch by name, or a 40-hex id that's a branch's tip; else undefined. */
+/**
+ * The commit `target` names: a branch's tip or a tag's commit, by full ref name or by name (a branch
+ * first), or a 40-hex id that's a branch's tip or `commit`, which the engine found here (commitAt).
+ */
 function targetTip(
   sql: Repo.Context["sql"],
   target: string,
+  commit: Repo.Oid | undefined,
 ): Repo.Oid | undefined {
   if (OID.test(target))
-    return ReleasesSql.branchAt(sql, target) === undefined ? undefined : target;
-  const name = target.startsWith(HEADS) ? target : HEADS + target;
-  return isRefName(name) ? RefsSql.select(sql, name)?.oid : undefined;
+    return target === commit || ReleasesSql.branchAt(sql, target) !== undefined
+      ? target
+      : undefined;
+  const names =
+    target.startsWith(HEADS) || target.startsWith(TAGS)
+      ? [target]
+      : [HEADS + target, TAGS + target];
+  for (const name of names) {
+    const ref = isRefName(name) ? RefsSql.select(sql, name) : undefined;
+    if (ref !== undefined) return ref.peeled ?? ref.oid;
+  }
+  return undefined;
+}
+
+/**
+ * `target` when it's the id of a commit here that only the engine can tell (no branch is at it), and
+ * the release's tag is still to be made from it. The caller may write by now. One subrequest, or none.
+ */
+async function commitAt(
+  context: Repo.Context,
+  tag: string,
+  target: string | undefined,
+): Promise<Repo.Oid | undefined> {
+  const { sql } = context;
+  if (
+    target === undefined ||
+    !OID.test(target) ||
+    RefsSql.select(sql, TAGS + tag) !== undefined ||
+    ReleasesSql.branchAt(sql, target) !== undefined
+  )
+    return undefined;
+  const found = await context.ports.engine.code<readonly (object | null)[]>(
+    await grantWith(context, null, "code", []),
+    "commits",
+    { oids: [target] },
+  );
+  if (!found.ok)
+    throw new HttpError({
+      status: 503,
+      type: "unavailable",
+      message: found.message,
+    });
+  return found.value[0] == null ? undefined : target;
+}
+
+/**
+ * latest_at for a write asking `make` of a release as it will be: undefined leaves it. A draft asked
+ * to be the latest is, once published, since publishing it makes it the newest. 422 for a prerelease.
+ */
+function latestAt(
+  make: Releases.MakeLatest | undefined,
+  will: { readonly draft: boolean; readonly prerelease: boolean },
+  now: number,
+): number | null | undefined {
+  if (make === undefined) return undefined;
+  if (make === "false") return -1;
+  if (make === "true" && will.prerelease)
+    invalid("make_latest: a prerelease can't be the latest release");
+  return make === "legacy" || will.draft ? null : now;
 }
 
 /** Whether a tag needs creating for this release now: it's published and its tag doesn't exist. */
@@ -191,6 +244,7 @@ function releaseEvent(
       },
     },
     now,
+    { act: ActsSql.put(context.sql, act) },
   );
 }
 
@@ -204,6 +258,8 @@ function settleTag(
   answer: CanAnswer,
   tag: string,
   target: string,
+  /** commitAt's answer. */
+  commit: Repo.Oid | undefined,
   draft: boolean,
   checked: string | undefined,
   now: number,
@@ -211,7 +267,7 @@ function settleTag(
   const { context } = access;
   const ref = TAGS + tag;
   if (RefsSql.select(context.sql, ref) !== undefined) return;
-  const oid = targetTip(context.sql, target) ?? invalid(BAD_TARGET);
+  const oid = targetTip(context.sql, target, commit) ?? invalid(BAD_TARGET);
   if (draft) return;
   // The tag went away while can() was asked, which then didn't check creating it: never create a
   // ref the caller wasn't checked for. They ask again, and that check covers it.
@@ -221,17 +277,32 @@ function settleTag(
       type: "conflict",
       message: ref + " changed while creating the release; try again",
     });
-  const actor = actorOf(answer);
+  // The tag starts CI runs of what it's at, so a writer limited to some paths (a job's token too)
+  // makes it only where someone else already put a branch or a tag.
+  const was = RefsSql.wasTip(context.sql, oid);
+  if (answer.paths.limited && !was.ok)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "target_commitish: " + was.why,
+    });
+  const actor = authorOf(answer);
   const write: Refs.Write = {
     act: answer.act,
     reason: "release",
     session: null,
-    chain: subject.chain,
-    login: subject.login,
   };
   const [result] = RefsOps.apply(
     access,
-    [{ name: ref, old: ZERO_OID, new: oid, forced: false }],
+    [
+      {
+        name: ref,
+        old: ZERO_OID,
+        new: oid,
+        forced: false,
+        skipped: answer.skipped,
+      },
+    ],
     write,
     now,
     true,
@@ -258,14 +329,19 @@ function settleTag(
       },
     },
     now,
+    { act: ActsSql.put(context.sql, write.act) },
   );
 }
 
 /** `GET /releases`: newest first by id; drafts and uploading assets only to a caller who may write. */
 async function listReleases(
   access: Repo.ContextAccess,
-  q: { readonly before: number | undefined; readonly limit: number },
-): Promise<Repo.Page<Releases.Val>> {
+  q: {
+    readonly before: number | undefined;
+    readonly limit: number;
+    readonly skip: number;
+  },
+): Promise<Releases.List> {
   const drafts = await readerMayWrite(access);
   const items = ReleasesSql.list(access.context.sql, { ...q, drafts });
   const last = items.at(-1);
@@ -275,6 +351,7 @@ async function listReleases(
       items.length === q.limit && last !== undefined
         ? String(last.releaseId)
         : null,
+    latest: ReleasesSql.selectLatestRow(access.context.sql)?.releaseId ?? null,
   };
 }
 
@@ -362,12 +439,14 @@ async function createRelease(
   const draft = create.draft ?? false;
   const checked = tagToCreate(context.sql, create.tag, draft);
   const answer = await writer(access, false, "Release", checked);
-  const actor = actorOf(answer);
+  const actor = authorOf(answer);
+  const commit = await commitAt(context, create.tag, create.target);
   return context.storage.transactionSync(() => {
     if (ReleasesSql.selectRowByTag(context.sql, create.tag) !== undefined)
       invalid(ALREADY_EXISTS);
     const target = create.target ?? context.entity.defaultBranch;
-    settleTag(access, answer, create.tag, target, draft, checked, now);
+    settleTag(access, answer, create.tag, target, commit, draft, checked, now);
+    const prerelease = create.prerelease ?? false;
     const made = ReleasesSql.insert(context.sql, {
       repoId: context.entity.repoId,
       tag: create.tag,
@@ -375,10 +454,11 @@ async function createRelease(
       name: create.name ?? null,
       body: create.body ?? null,
       draft,
-      prerelease: create.prerelease ?? false,
+      prerelease,
       author: actor,
       createdAt: now,
       publishedAt: draft ? null : now,
+      latestAt: latestAt(create.makeLatest, { draft, prerelease }, now) ?? null,
     });
     releaseEvent(context, "releases.created", answer.act, made.releaseId, now);
     if (!draft)
@@ -412,7 +492,11 @@ async function updateRelease(
     patch.draft ?? before.draft !== 0,
   );
   const answer = await writer(access, before.draft !== 0, "Release", checked);
-  const actor = actorOf(answer);
+  const commit = await commitAt(
+    context,
+    patch.tag ?? before.tag,
+    patch.target ?? before.target,
+  );
   return context.storage.transactionSync(() => {
     const current =
       ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");
@@ -425,7 +509,7 @@ async function updateRelease(
         invalid(ALREADY_EXISTS);
     }
     if (tag !== current.tag || target !== current.target || !draft)
-      settleTag(access, answer, tag, target, draft, checked, now);
+      settleTag(access, answer, tag, target, commit, draft, checked, now);
     const wasDraft = current.draft !== 0;
     const updated =
       ReleasesSql.update(context.sql, releaseId, {
@@ -437,6 +521,11 @@ async function updateRelease(
         prerelease: patch.prerelease,
         publishedAt:
           wasDraft && !draft ? now : !wasDraft && draft ? null : undefined,
+        latestAt: latestAt(
+          patch.makeLatest,
+          { draft, prerelease: patch.prerelease ?? current.prerelease !== 0 },
+          now,
+        ),
       }) ?? notFound("Release");
     releaseEvent(context, "releases.edited", actor, updated.releaseId, now);
     if (wasDraft && !draft)
@@ -460,9 +549,7 @@ async function deleteRelease(
   const { context } = access;
   const before =
     ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");
-  const actor = actorOf(
-    await writer(access, before.draft !== 0, "Release", undefined),
-  );
+  const answer = await writer(access, before.draft !== 0, "Release", undefined);
   context.storage.transactionSync(() => {
     const gone =
       ReleasesSql.remove(context.sql, releaseId) ?? notFound("Release");
@@ -622,7 +709,7 @@ async function reserveAsset(
     invalid("contentType must be 1 to 255 characters");
   const before =
     ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");
-  const actor = actorOf(
+  const actor = authorOf(
     await writer(access, before.draft !== 0, "Release", undefined),
   );
   // The owner's storage plan, as main's storageRoom: refused past it, before anything is written.
@@ -632,12 +719,7 @@ async function reserveAsset(
     bytes: reserve.bytes,
     use: "release-asset",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   return context.storage.transactionSync(() => {
     const release =
       ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");

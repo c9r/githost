@@ -4,10 +4,10 @@
 // Each: can() once (1), then the aspect's own rows in one transaction.
 import {
   anonymous,
-  dispatch,
   FRONTS,
   job,
   principal,
+  report,
   service,
   type Route,
 } from "@githost/lib/route-table";
@@ -17,9 +17,8 @@ const COLLAB = service(FRONTS, "collab");
 
 const read = [anonymous, principal, job, COLLAB];
 const write = [principal, COLLAB];
-
-/** The runner before its jobs exist: its dispatch claims, or api passing them on (S(api, "ci.runner") on them). */
-const runner = [dispatch, service(["api"], "ci.runner")];
+/** The writes a job's token may make too, within its `permissions`: never secrets, variables or settings. */
+const jobWrite = [principal, job, COLLAB];
 
 /** What a run attempt's logs download says it does, latest attempt or a given one. */
 const RUN_LOGS_SUMMARY =
@@ -27,23 +26,23 @@ const RUN_LOGS_SUMMARY =
 
 /**
  * RepoService's ci routes: a run attempt's logs as one ZIP, and a job's log, read on the caller's
- * claims or uploaded under its dispatch's (each passed on by api).
+ * claims, and a running job's own calls on its report claims (each passed on by api).
  */
 const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/artifacts",
-    accepts: runner,
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/artifacts",
+    accepts: [report],
     subrequests: 3,
     summary:
-      "Start an artifact upload (the dispatch's claims): the Repo's reserve, with every check (1), R2's createMultipartUpload (1), and the Repo noting its id (1; on a failure, R2's abort in its place). 201 {artifactId, uploadId, partSize, url, expiresAt}.",
+      "Start an artifact upload: the Repo's reserve, with every check (1), R2's createMultipartUpload (1), and the Repo noting its id (1; on a failure, R2's abort in its place). 201 {artifactId, uploadId, partSize, url, expiresAt}.",
   },
   {
     aspect: "ci",
     method: "PUT",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/parts/:n(\\d+)",
-    accepts: runner,
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/parts/:n(\\d+)",
+    accepts: [report],
     subrequests: 2,
     summary:
       "One part of an artifact's upload (x-githost-upload-id; part 1..10000, else 400; Content-Length required, else 411; past ARTIFACT_PART, 64 MiB, 413, before any call): the Repo's check that the upload is the artifact's own (1; 403 otherwise), then R2's uploadPart (1). {partNumber, etag}.",
@@ -51,8 +50,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/complete",
-    accepts: runner,
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/complete",
+    accepts: [report],
     subrequests: 3,
     summary:
       "Complete an artifact's upload: {uploadId, parts}: the Repo's check (1), R2's complete (1), the Repo's complete at the size R2 stored (1; 400 for another size than declared). {id, size}.",
@@ -60,8 +59,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/abort",
-    accepts: runner,
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/abort",
+    accepts: [report],
     subrequests: 3,
     summary:
       "Abandon an artifact's upload: {uploadId}: the Repo's check (1), R2's abort (1), the Repo marking it failed (1). 204.",
@@ -69,8 +68,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "PUT",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/summary",
-    accepts: runner,
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/summary",
+    accepts: [report],
     subrequests: 2,
     summary:
       "A job's step summary, markdown (Content-Length required, else 411; past MAX_SUMMARY, 1 MiB, 413, before any call): the Repo's check and note (1), then R2's put (1). 201.",
@@ -78,20 +77,20 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/runs/:runId(\\d+)/artifacts",
-    accepts: runner,
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/runs/:runId(\\d+)/artifacts",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "The runner's view of its run's artifacts (the dispatch's claims): the Repo's (1), as it answers.",
+      "The runner's view of its run's artifacts: the Repo's (1), as it answers.",
   },
   {
     aspect: "ci",
     method: "GET",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/artifacts/:artifactId(\\d+)/zip",
-    accepts: runner,
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/zip",
+    accepts: [report],
     subrequests: 2,
     summary:
-      "An artifact's ZIP for the runner's download-artifact (the dispatch's claims; its own run's only): the Repo's plan (1; 410 once expired), then R2's get (1), streamed with its Content-Length.",
+      "An artifact's ZIP for the runner's download-artifact (its own run's only): the Repo's plan (1; 410 once expired), then R2's get (1), streamed with its Content-Length.",
   },
   {
     aspect: "ci",
@@ -101,6 +100,15 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "An artifact's ZIP (actions:read): the Repo's plan (1; 410 once expired), then R2's get (1), streamed with its Content-Length, at most MAX_ARTIFACT (4 GiB less a part).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/:repoId(\\d+)/jobs/:jobId(\\d+)/summary",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "A job's step summary, markdown (actions:read): the Repo's plan (1; 404 when it wrote none), then R2's get (1), with its Content-Length, at most MAX_SUMMARY (1 MiB).",
   },
   {
     aspect: "ci",
@@ -130,8 +138,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/log/parts/:seq(\\d+)",
-    accepts: [dispatch],
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/log/parts/:seq(\\d+)",
+    accepts: [report],
     subrequests: 2,
     summary:
       "Live part `seq` of a running job's log (raw bytes; Content-Length required, else 411; past LOG_PART_MAX_BYTES, 1 MiB, 413, before any call): the Repo's part grant for the job, which counts the part, then the engine's put. 204.",
@@ -139,8 +147,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/log",
-    accepts: [dispatch],
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/log",
+    accepts: [report],
     subrequests: 3,
     summary:
       "A job's log, uploaded whole (raw bytes; Content-Length required, else 411; past LOG_MAX_BYTES 413, before any call): the Repo's log grant for the job, the engine's put, then the Repo records the size the engine answered. The job, its log `stored`.",
@@ -148,8 +156,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/caches/lookup",
-    accepts: [dispatch],
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/caches/lookup",
+    accepts: [report],
     subrequests: 1,
     summary:
       "The cache entry a job would restore: {keys, version}: the key, then each restore key as a prefix looked up at the Repo across its scopes (the job's ref, the pull's base, the default branch). {hit, cacheId?, key?, scope?, size?}.",
@@ -157,8 +165,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)",
-    accepts: [dispatch],
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/caches/:cacheId(\\d+)",
+    accepts: [report],
     subrequests: 2,
     summary:
       "A ready cache entry's bytes, streamed from R2 with its Content-Length: the Repo's check that the job may read it (1), then R2's get (1).",
@@ -166,8 +174,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/caches",
-    accepts: [dispatch],
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/caches",
+    accepts: [report],
     subrequests: 3,
     summary:
       "Reserve a cache entry for {key, version, size}: the Repo reserves it against the plan (with its Tenant's call) and evicts oldest-first past the repository's cap, R2 starts a multipart upload, the Repo records it (on a failure, R2's abort in its place). 201 {cacheId, scope, uploadId, partSize}; 409 one being written or the run over, 413 past the cap or the plan.",
@@ -175,8 +183,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "PUT",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/parts/:n(\\d+)",
-    accepts: [dispatch],
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/caches/:cacheId(\\d+)/parts/:n(\\d+)",
+    accepts: [report],
     subrequests: 2,
     summary:
       "Part n of an entry's upload (x-githost-upload-id; Content-Length at most CACHE_PART, 64 MiB): the Repo's check (1), then R2's uploadPart (1). {partNumber, etag}.",
@@ -184,8 +192,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/complete",
-    accepts: [dispatch],
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/caches/:cacheId(\\d+)/complete",
+    accepts: [report],
     subrequests: 3,
     summary:
       "Complete an entry's upload with its [{partNumber, etag}]: R2's complete (1), then the Repo marks it ready (settling its size) or failed (1), deleting the object it refused (1).",
@@ -193,8 +201,8 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/abort",
-    accepts: [dispatch],
+    path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/caches/:cacheId(\\d+)/abort",
+    accepts: [report],
     subrequests: 2,
     summary:
       "Abandon an entry's upload: the Repo releases its reservation (1), R2 aborts the multipart upload (1). 204.",
@@ -204,108 +212,63 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
 const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
-    method: "GET",
-    path: "/ci/dispatches/:id/workflows",
-    accepts: runner,
+    method: "POST",
+    path: "/ci/places/free",
+    accepts: [service(["repo"], "places")],
+    subrequests: 0,
+    summary:
+      "The payer's Tenant says a place is free: this repository's jobs that wait for one ask again (ci/pump). 204.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/running/:jobId(\\d+)",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "The runner's read of a sent dispatch's workflow files at its commit (that dispatch's claims only): the engine's `workflows`, {files: [{path, content}], truncated}. The commit is the dispatch's own, never the caller's.",
+      "A running job's report of itself: {status, conclusion?, startedAt?, completedAt?, steps?}. Settles the job's run. A job an agent set going ends here, cancelled, once the agent was stopped (its home asked, 1). {cancel, token?}: stop when cancel; while the job runs, token is its own claims (its GITHUB_TOKEN).",
   },
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/runs",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/log",
+    accepts: [report],
+    subrequests: 0,
+    summary:
+      "The grant the runner uploads a job's log under: {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>`, for ten minutes. RepoService's POST /ci/:repoId/running/:jobId/log (ci-service.ts) takes it, with the bytes, to EngineService /logs/put.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/running/:jobId(\\d+)/log/parts/:seq(\\d+)",
+    accepts: [report],
+    subrequests: 0,
+    summary:
+      "The grant the runner uploads live part `seq` of a running job's log under (409 once the job's whole log is stored or its attempt was superseded; 422 for seq at or past MAX_LOG_PARTS, 1000): {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>/parts/<seq>`. The part is counted first (log_parts), so readers name it at once. RepoService's POST /ci/:repoId/running/:jobId/log/parts/:seq takes it, with the bytes, to EngineService /logs/put.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/running/:jobId(\\d+)/log/stored",
+    accepts: [report],
+    subrequests: 0,
+    summary:
+      "That a job's log is stored: {bytes}, as the engine answered the put; RepoService's log upload calls it after the put, so the size is the engine's. The job, its log now `stored` with logExpiresAt.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/running/:jobId(\\d+)/artifacts",
+    accepts: [report],
     subrequests: 1,
     summary:
-      "The runner registers the run it made of one of the dispatch's workflows (that dispatch's claims only): {workflowPath, workflowName, jobs: [{key, name, needs?}] (1 to 256), title?}. 201 {runId, runNumber, jobs: [{key, jobId}]}, queued; the same workflow again answers the same run (200). A fork's pull whose author can't write here (one Tenant call, for a fork's dispatch only) holds the run for approval: {jobs: [], cancelled: true}, and the run reads action_required.",
+      "Reserve an artifact for a job of its run's current attempt (else 409), main's artifactCreate: {name, size, digest?, retentionDays?, overwrite?}. The name 1..255 characters without \" : < > | * ? \\ / or line breaks, the size 1..MAX_ARTIFACT (4 GiB less a part), the retention 1 day or more (capped at the repository's), else 400; then the owner's storage plan, the Tenant's reserve (1; 403 past it, before anything is written); then at most MAX_RUN_ARTIFACTS (500) a run (409) and no ready artifact of the attempt by the name unless overwrite (409). Ci.ArtifactStarted: its id, run, R2 key, expiry, and ARTIFACT_PART (64 MiB).",
   },
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/settled",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "The runner read the dispatch's workflows (that dispatch's claims only): {workflows: [path…]}, those it starts. The dispatch's queued placeholders for any other workflow go (a `paths:` filter the Repo couldn't judge). 200 {dropped}.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/failed",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "The runner can't go on (that dispatch's claims only): {workflow?, reason}. With a workflow's path (its registration was refused, say), that one's run ends failed, its job saying why; without, everything the dispatch left unfinished does, and the dispatch. 200 {failed}, the runs it ended.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/runs/:runId(\\d+)/concurrency",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "The runner asks again about a run of this dispatch its registration left pending in its `concurrency:` group (that dispatch's claims only): {state: running | pending | cancelled}; cancelled when it was replaced or cancelled, which ended it already.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/concurrency",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "A job of this dispatch takes its place in its `concurrency:` group before it starts, {group, cancelInProgress?} (a group of at most 400 characters), or asks again with {}: {state: running | pending | cancelled}. A pending one there is replaced, ended cancelled; cancel-in-progress marks the running one, whose next report hears cancel; a job in its own run's group is cancelled at once.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)",
-    accepts: runner,
-    subrequests: 1,
-    summary:
-      "The runner reports one of its dispatch's jobs (that dispatch's claims only): {status, conclusion?, startedAt?, completedAt?, steps?}. Settles the job's run. {cancel, token?}: stop when cancel; while the job runs, token is its own claims (its GITHUB_TOKEN).",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/log",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "The grant the runner uploads a job's log under (that dispatch's claims only): {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>`, for ten minutes. RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (ci-service.ts) takes it, with the bytes, to EngineService /logs/put.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/log/parts/:seq(\\d+)",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "The grant the runner uploads live part `seq` of a running job's log under (that dispatch's claims only; 409 once the job's whole log is stored or its attempt was superseded; 422 for seq at or past MAX_LOG_PARTS, 1000): {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>/parts/<seq>`. The part is counted first (log_parts), so readers name it at once. RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq takes it, with the bytes, to EngineService /logs/put.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/log/stored",
-    accepts: runner,
-    subrequests: 0,
-    summary:
-      "That a job's log is stored (that dispatch's claims only): {bytes}, as the engine answered the put; RepoService's log upload calls it after the put, so the size is the engine's. The job, its log now `stored` with logExpiresAt.",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts",
-    accepts: runner,
-    subrequests: 1,
-    summary:
-      "Reserve an artifact for a job of the dispatch's run's current attempt (else 409), main's artifactCreate: {name, size, digest?, retentionDays?, overwrite?}. The name 1..255 characters without \" : < > | * ? \\ / or line breaks, the size 1..MAX_ARTIFACT (4 GiB less a part), the retention 1 day or more (capped at the repository's), else 400; then the owner's storage plan, the Tenant's reserve (1; 403 past it, before anything is written); then at most MAX_RUN_ARTIFACTS (500) a run (409) and no ready artifact of the attempt by the name unless overwrite (409). Ci.ArtifactStarted: its id, run, R2 key, expiry, and ARTIFACT_PART (64 MiB).",
-  },
-  {
-    aspect: "ci",
-    method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload",
+    accepts: [report],
     subrequests: 0,
     summary:
       "Note the R2 multipart upload RepoService started for an uploading artifact of the job: {uploadId}; 409 when it has one already. Ci.ArtifactUpload.",
@@ -313,8 +276,8 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload",
+    accepts: [report],
     subrequests: 0,
     summary:
       "The open upload of an uploading artifact of the job, ?uploadId= its own (else 403), which RepoService puts a part to: Ci.ArtifactUpload. 404 for no such upload.",
@@ -322,8 +285,8 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/complete",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/complete",
+    accepts: [report],
     subrequests: 0,
     summary:
       "R2 completed the artifact's upload: {uploadId, size}, the size R2 stored. Another size than declared fails it (400), as does a ready artifact of the attempt by the name another job finished first without overwrite (409); a failed one's bytes are queued for deletion. Else ready, the owner's storage settled, and what it overwrites deleted. {id, size}.",
@@ -331,8 +294,8 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/abort",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/abort",
+    accepts: [report],
     subrequests: 0,
     summary:
       "RepoService aborted the artifact's upload: {uploadId}; the artifact failed, never listed. 204.",
@@ -340,29 +303,29 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/summary",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/summary",
+    accepts: [report],
     subrequests: 0,
     summary:
-      "Note a job's step summary (the dispatch's job of its run's current attempt, else 409): {bytes}, at most MAX_SUMMARY (1 MiB, else 413). {key}, where RepoService puts it.",
+      "Note a job's step summary (of its run's current attempt, else 409): {bytes}, at most MAX_SUMMARY (1 MiB, else 413). {key}, where RepoService puts it.",
   },
   {
     aspect: "ci",
     method: "GET",
-    path: "/ci/dispatches/:id/runs/:runId(\\d+)/artifacts",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/runs/:runId(\\d+)/artifacts",
+    accepts: [report],
     subrequests: 0,
     summary:
-      "The runner's view of its own run's artifacts, for download-artifact (403 for a run the dispatch didn't register): per name the newest ready one of any attempt, newest first. {artifacts: [{id, name, size, digest}]}.",
+      "The runner's view of its own run's artifacts, for download-artifact (403 for another run): per name the newest ready one of any attempt, newest first. {artifacts: [{id, name, size, digest}]}.",
   },
   {
     aspect: "ci",
     method: "GET",
-    path: "/ci/dispatches/:id/artifacts/:artifactId(\\d+)/zip",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/zip",
+    accepts: [report],
     subrequests: 0,
     summary:
-      "Where a ready artifact of the dispatch's own run is, for RepoService's one R2 get: {key, name, size}. 403 for another run's, 404 for none, 410 once expired.",
+      "Where a ready artifact of the job's own run is, for RepoService's one R2 get: {key, name, size}. 403 for another run's, 404 for none, 410 once expired.",
   },
   {
     aspect: "ci",
@@ -395,7 +358,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "DELETE",
     path: "/ci/artifacts/:id(\\d+)",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Delete an artifact (actions:write): gone from the API at once, its bytes queued for deletion and the owner's storage given back. 204; 404 for none.",
@@ -404,7 +367,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/checks",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Report a check run at a commit (checks:write): {name, headOid, status?, conclusion?, detailsUrl?, externalId?, startedAt?, completedAt?, output?}. 201 with Ci.CheckVal. A conclusion completes it. output.annotations: at most 50 (else 422), each checked (422), stored up to 1000 per check run and counted past it.",
@@ -466,7 +429,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "PATCH",
     path: "/ci/checks/:id(\\d+)",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Update a check run (its creator, checks:write): status, conclusion, links, output. Its name and commit stay. output.annotations (at most 50) are appended to those it has, in the same transaction.",
@@ -484,7 +447,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/statuses/:oid",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Post a commit status (checks:write; tokens have no separate statuses permission yet): {state, context?, description?, targetUrl?}. 201 with Ci.StatusVal; at most 1000 per commit and context.",
@@ -600,28 +563,46 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/workflows/dispatches",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "A workflow_dispatch (actions:write): {workflow (a registered workflow's id, a file name under .github/workflows, or its path), ref (a branch or tag, not a sha), inputs (at most 25, 65,535 bytes as JSON)}. A dispatch the runner reads the workflow at, sent like any. 201 Ci.WorkflowDispatched; 404 no such workflow; 422 a sha, an unknown ref, a disabled workflow, too many inputs.",
   },
   {
     aspect: "ci",
-    method: "POST",
-    path: "/ci/runs/:id(\\d+)/rerun",
-    accepts: write,
+    method: "PUT",
+    path: "/ci/workflows/enabled",
+    accepts: jobWrite,
     subrequests: 1,
     summary:
-      "Re-run a finished run, every job (actions:write): a dispatch repeating the run's first, which the runner registers as the run's next attempt. 201 Ci.Rerun {runId, attempt, dispatchId}; 409 while the run is going or a re-run of it waits; 422 a disabled workflow. While it waits, GET /ci/runs/:id shows it in `dispatch` (refused: the payer's CI minutes).",
+      "A workflow on or off (actions:write): {workflow (as a workflow_dispatch names it), enabled}. Off, nothing starts it: no push, event, schedule, hand or re-run. Ci.WorkflowVal; 404 no such workflow.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/rerun",
+    accepts: jobWrite,
+    subrequests: 1,
+    summary:
+      "Re-run a finished run, every job (actions:write): a dispatch repeating the run's first, registered as the run's next attempt once it's planned. 201 Ci.Rerun {runId, attempt, dispatchId}; 409 while the run is going or a re-run of it waits; 422 a disabled workflow. While it waits, GET /ci/runs/:id shows it in `dispatch` (refused: the payer's CI minutes).",
   },
   {
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/rerun-failed-jobs",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Re-run the latest attempt's failed, cancelled and timed-out jobs and the jobs that need them (actions:write); the rest keep their results. As /rerun; 422 when none failed.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/jobs/:id(\\d+)/summary",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Where a job's step summary is, for RepoService's download (actions:read through allows()): {key, size}. 404 while it wrote none.",
   },
   {
     aspect: "ci",
@@ -654,6 +635,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/logs/claim",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary:
@@ -663,6 +645,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/claim",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary: "As /ci/runs/:id/logs/claim, for one attempt.",
@@ -671,6 +654,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/built",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary:
@@ -680,6 +664,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/logs/release",
+    whileStopped: true,
     accepts: read,
     subrequests: 1,
     summary:
@@ -688,17 +673,17 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/caches/lookup",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/caches/lookup",
+    accepts: [report],
     subrequests: 0,
     summary:
-      "actions/cache's lookup for a running job of this dispatch: {keys (1..10), version (64 hex)}; the key exactly, then each as a prefix, newest first, in the job's own ref, its pull's base branch, then the default branch. Ci.CacheLookup {hit}.",
+      "actions/cache's lookup for a running job: {keys (1..10), version (64 hex)}; the key exactly, then each as a prefix, newest first, in the job's own ref, its pull's base branch, then the default branch. Ci.CacheLookup {hit}.",
   },
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/caches",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/caches",
+    accepts: [report],
     subrequests: 1,
     summary:
       "Reserve an entry in the job's own ref: {key, version, size}. The Tenant's cache-entry reserve (1, 403 past the plan), then the repository's cap: the least recently used evicted (their R2 delete queued), or 413. 409 for a key and version the ref has. Ci.CacheReserved {cacheId, key, scope, maxParts, partSize}.",
@@ -706,8 +691,8 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)",
+    accepts: [report],
     subrequests: 0,
     summary:
       "May the job download entry :cacheId (ready, in a ref it reads)? Ci.CacheObject {id, key, size} for RepoService's R2 get; 404 otherwise.",
@@ -715,8 +700,8 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/upload",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)/upload",
+    accepts: [report],
     subrequests: 0,
     summary:
       "{uploadId}: RepoService's multipart upload of the job's own entry, recorded once. Ci.CacheObject.",
@@ -724,8 +709,8 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/part",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)/part",
+    accepts: [report],
     subrequests: 0,
     summary:
       "{uploadId, part}: may RepoService upload part `part` (1 to the parts reserved, else 413) of this upload (403 for another's id)? Ci.CachePart.",
@@ -733,8 +718,8 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/complete",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)/complete",
+    accepts: [report],
     subrequests: 0,
     summary:
       "{uploadId, size}: the size R2 holds once completed. Ready, its bytes settled with the Tenant, at the size reserved; else failed, its hold released, and {remove: true} for RepoService to delete it. Ci.CacheDone.",
@@ -742,8 +727,8 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
-    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/caches/:cacheId(\\d+)/abort",
-    accepts: runner,
+    path: "/ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)/abort",
+    accepts: [report],
     subrequests: 0,
     summary:
       "{uploadId}: the upload failed; its hold released. Ci.CacheObject, for RepoService to abort the R2 upload.",
@@ -761,7 +746,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "DELETE",
     path: "/ci/caches",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Delete the ready entries with ?key (and ?ref) (actions:write): at most 1000 a call, their R2 delete and their bytes' release queued. Ci.CachesDeleted {deleted, remaining}; 404 when none matches.",
@@ -770,7 +755,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "DELETE",
     path: "/ci/caches/:cacheId(\\d+)",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Delete one ready entry (actions:write). Ci.CachesDeleted; 404 when there's none.",
@@ -850,10 +835,10 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "GET",
     path: "/ci/variables",
-    accepts: read,
+    accepts: write,
     subrequests: 1,
     summary:
-      "The repository's configuration variables (actions:read): ?limit (at most MAX_PAGE) and ?offset, by name. Ci.Variables {totalCount, variables}.",
+      "The repository's configuration variables (variables:read, and a role here): ?limit (at most MAX_PAGE) and ?offset, by name. Ci.Variables {totalCount, variables}.",
   },
   {
     aspect: "ci",
@@ -862,16 +847,16 @@ const CI_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Create a variable (actions:write): {name, value}. 201; 409 when it exists; 422 for a name GitHub refuses, a value past 48 KB, past 500 variables or 256 KB in all.",
+      "Create a variable (variables:write): {name, value}. 201; 409 when it exists; 422 for a name GitHub refuses, a value past 48 KB, past 500 variables or 256 KB in all.",
   },
   {
     aspect: "ci",
     method: "GET",
     path: "/ci/variables/:name",
-    accepts: read,
+    accepts: write,
     subrequests: 1,
     summary:
-      "One variable (actions:read): Ci.VariableVal; 404 when there's none.",
+      "One variable (variables:read, and a role here): Ci.VariableVal; 404 when there's none.",
   },
   {
     aspect: "ci",
@@ -880,7 +865,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Update a variable (actions:write): {name?, value?}, a name renaming it. 204; 404 when there's none; 409 onto another; 422 as a create's.",
+      "Update a variable (variables:write): {name?, value?}, a name renaming it. 204; 404 when there's none; 409 onto another; 422 as a create's.",
   },
   {
     aspect: "ci",
@@ -888,7 +873,7 @@ const CI_ROUTES: readonly Route[] = [
     path: "/ci/variables/:name",
     accepts: write,
     subrequests: 1,
-    summary: "Delete a variable (actions:write). 204; 404 when there's none.",
+    summary: "Delete a variable (variables:write). 204; 404 when there's none.",
   },
   {
     aspect: "ci",
@@ -911,8 +896,17 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/job/rate",
+    accepts: [job],
+    subrequests: 1,
+    summary:
+      "Charge one API request to the job whose token (GITHUB_TOKEN) this is: {meter, late?}. Its RateState, 1,000 an hour of each of core and graphql and an account's write limits; a refused request isn't counted, a late charge (a conditional read that wasn't a 304) never refused. 401 once the job has ended or its run was run again.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/jobs/:id(\\d+)/rerun",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Re-run one job of its run's latest attempt and the jobs that need it (actions:write). As /rerun; 404 for a job of an earlier attempt.",
@@ -924,13 +918,13 @@ const CI_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Approve a fork's run that waits for approval (actions:write; never the pull's author or its own agents): its approval recorded, its run_approval decisions settled, and its next attempt dispatched as a re-run. 201 {runId, attempt, dispatchId}; 403 when it has no pending approval or the approver is the author's side.",
+      "Approve a run that waits for approval, a fork's whose author can't write here (actions:write, not limited to some paths; never the change's author or their own agents): its approval recorded, its run_approval decisions settled, and its next attempt dispatched as a re-run. 201 {runId, attempt, dispatchId}; 403 when it has no pending approval or the approver is the author's side.",
   },
   {
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/cancel",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Cancel a run (actions:write): its runner stops at its next job report ({cancel: true}), and a re-run still waiting to start is dropped. 202 Ci.RunVal with cancelRequested; 409 for a finished run.",

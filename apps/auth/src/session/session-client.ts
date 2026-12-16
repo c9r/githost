@@ -2,6 +2,7 @@
 // One function per route in routes.ts, each one subrequest. The caller passes the credential the
 // route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
 
+import type * as Inbound from "@githost/lib/inbound";
 import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
 import type * as Account from "../account/account.ts";
@@ -25,6 +26,23 @@ async function stopSession(
   ref: Account.Ref,
 ): Promise<void> {
   await Client.callAccount(access, ref, "DELETE", "/session", null);
+}
+
+/** `PUT /stop`: stop the agent, with a session or without; answers once its home Tenant has it. */
+async function stopAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Stopped> {
+  const response = await Client.callAccount(access, ref, "PUT", "/stop", null);
+  return response.json<Session.Stopped>();
+}
+
+/** `DELETE /stop`: lift its stop, starting no session; answers once its home Tenant has it. */
+async function liftStop(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "DELETE", "/stop", null);
 }
 
 /** `PUT /session/goal`: set or clear its goal. */
@@ -156,6 +174,21 @@ async function getSessionToken(
   return response.json<Session.Token>();
 }
 
+/** `GET /session/ends`: since when the agent shouldn't be running, for its owner's runner. */
+async function getEnds(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Ends> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/ends",
+    null,
+  );
+  return response.json<Session.Ends>();
+}
+
 /** `POST /session/moved`: a runner moved the session (auth `runner-queue/moved`). */
 async function sessionMoved(
   access: Client.AccountAccess,
@@ -165,6 +198,24 @@ async function sessionMoved(
   await Client.callAccount(access, ref, "POST", "/session/moved", {
     json: body,
   });
+}
+
+/** `POST /session/mod`: a repository's mod asked to start the agent (auth `mod-start`). */
+async function startByMod(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.ModStartMessage,
+): Promise<Session.ModStart> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/mod",
+    {
+      json: body,
+    },
+  );
+  return response.json<Session.ModStart>();
 }
 
 /** `POST /session/wake-check`: whether these authors may wake the agent (auth `inbox/wake`). */
@@ -235,6 +286,22 @@ async function claudeUsed(
   });
 }
 
+/** `GET /usage/days`: what the agent used and spent by day. */
+async function getUsageDays(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: { readonly days: number | null },
+): Promise<Session.Days> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/usage/days" + query(q),
+    null,
+  );
+  return response.json<Session.Days>();
+}
+
 /** `GET /transcripts/:session`: a page of a session's transcript. */
 async function getTranscript(
   access: Client.AccountAccess,
@@ -296,6 +363,8 @@ async function appendTranscript(
 export {
   getSessionById,
   startSession,
+  liftStop,
+  stopAgent,
   stopSession,
   setSessionGoal,
   setSessionRole,
@@ -305,11 +374,15 @@ export {
   getReach,
   listSessions,
   getSessionToken,
+  getEnds,
   sessionMoved,
+  startByMod,
   wakeCheck,
   sessionHeard,
   putSessionListed,
   reportUsage,
+  claudeUsed,
+  getUsageDays,
   getTranscript,
   checkTranscript,
   appendTranscript,

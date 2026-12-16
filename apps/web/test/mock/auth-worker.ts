@@ -35,6 +35,8 @@ export const AGENT_SEAL = "v2.seal.builder-1";
 export const AGENT_SESSION = mint("s", BUILDER_ID);
 /** A session past its rate limit (a104's Account verifies it with no seal): every page is 429. */
 export const LIMITED_SESSION = mint("s", 104);
+/** ada's session too, but one a token opened: it makes no token and links no sign-in method. */
+export const TOKEN_SESSION = mint("s", 101);
 /** ada's personal token: the stand-in opens SESSION for it at POST /sessions. */
 export const TOKEN = mint("p", 101);
 
@@ -204,6 +206,20 @@ function tokens(): {
       },
       // old-bot's: revoked, so none live; ada may still read the list.
       [`a${String(AGENT + 3)}`]: { tokens: [], more: false },
+      // x-sync's one token ended yesterday: it's paused.
+      [`a${String(AGENT + 9)}`]: {
+        tokens: [
+          {
+            ...made.view,
+            accountId: AGENT + 9,
+            tokenId: "t9x",
+            name: "x-sync-host",
+            createdAt: at,
+            expiresAt: Date.now() - 86_400_000,
+          },
+        ],
+        more: false,
+      },
     },
     created: made,
   };
@@ -233,6 +249,24 @@ function sessions(): Record<
     endedWhy: "renewed",
     endedBy: 101,
     renewedBy: { id: "s2", startedAt: at - 3_600_000, startedBy: 101 },
+    kept: [
+      {
+        repo: ".",
+        repository: "acceptance/atlas",
+        ref: "ended/ada/builder-1/20261209T090000Z",
+        sha: "0123456789abcdef0123456789abcdef01234567",
+        result: null,
+        notes: [],
+      },
+      {
+        repo: "docs",
+        repository: null,
+        ref: null,
+        sha: null,
+        result: "failed",
+        notes: ["githost refused the push"],
+      },
+    ],
   };
   const s2: Session.Detail = {
     ...base,
@@ -255,8 +289,6 @@ function sessions(): Record<
           uncached: 50_000,
           cached: 120_000,
           output: 3_100,
-          cacheCreation: 8_000,
-          cacheRead: 120_000,
         },
       ],
     },
@@ -362,6 +394,14 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
         VERIFIED_LIMITED: {
           type: "text",
           value: JSON.stringify({ ...verified(), seal: null, rate: null }),
+        },
+        TOKEN_SESSION: { type: "text", value: TOKEN_SESSION },
+        VERIFIED_BY_TOKEN: {
+          type: "text",
+          value: JSON.stringify({
+            ...verified(),
+            viewer: { siteAdmin: true, signedIn: false },
+          }),
         },
         VERIFIED_AGENT: {
           type: "text",

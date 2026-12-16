@@ -145,7 +145,11 @@ function moveMain(
     RefsSql.apply(
       c.sql,
       [{ name: "refs/heads/main", old: from, new: to }],
-      { by: null, kind: "user", reason: "push", session: null, chain: [] },
+      {
+        act: Acts.nobody,
+        reason: "push",
+        session: null,
+      },
       now,
       false,
     );
@@ -352,9 +356,10 @@ describe("code search's index", () => {
       expect(engine.started).toHaveLength(0);
       expect(PacksSql.selectWork(c.sql, "index")).toBeDefined();
       // Its end (a deadline refusal here) sends the build again.
-      const before = queued(c, "packs/index");
+      // The drain took the one this step ran for.
+      c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/index'");
       JobsOps.swap(c, { type: "packs/swap", jobId: "repack-1" });
-      expect(queued(c, "packs/index")).toBe(before + 1);
+      expect(queued(c, "packs/index")).toBe(1);
       await SearchOps.index(c);
       expect(engine.started).toHaveLength(1);
       // The engine was building already: its report says so, and the build goes again a minute on.
@@ -400,7 +405,11 @@ describe("the search action", () => {
         RefsSql.apply(
           c.sql,
           [{ name: "refs/heads/main", old: ZERO_OID, new: oid(5) }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -450,6 +459,33 @@ describe("the search action", () => {
         page: 2,
         per_page: 10,
       });
+    });
+  });
+
+  it("answers fork:only with nothing, and no engine call, where the repository isn't a fork", async () => {
+    const engine = await repository(9306);
+    await inRepo(9306, async (c) => {
+      SearchSql.swap(
+        c.sql,
+        null,
+        { indexed: oid(5), segments: [seg(9306, "a")], stats: {} },
+        Date.now(),
+      );
+      const params = { q: "parseCsv", fork: "only" };
+      for (const action of ["search", "searchCommits"] as const)
+        expect(await readAction(call(c), action, params)).toMatchObject({
+          ok: true,
+          value: { total_count: 0, incomplete_results: false, items: [] },
+        });
+      expect(engine.searched).toHaveLength(0);
+      const fork = { ...c, entity: { ...c.entity, parentId: 1 } };
+      expect(await readAction(call(fork), "search", params)).toMatchObject({
+        ok: true,
+        value: { total_count: 1 },
+      });
+      expect(
+        await readAction(call(c), "search", { q: "x", fork: "no" }),
+      ).toMatchObject({ ok: false, status: 422 });
     });
   });
 

@@ -21,7 +21,7 @@ import { setRateCaps } from "@githost/auth/ratelimit-client";
 import * as Tenant from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
 import { notFound, orgNamed, signedIn, splitAgentLogin } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -55,6 +55,10 @@ export function agentShape(
     agent_owner: { login: owner.login, type: owner.type },
     created_at: iso(a.createdAt),
     revoked: a.key.revoked,
+    // An organization's agent whose creator left it (as its user says, agentTree).
+    stopped: a.creatorLeft
+      ? { reason: "creator_left", org: owner.login }
+      : null,
     // githost's: what it reaches and when it last pushed or acted, in the owner's own list.
     ...(stats === undefined
       ? {}
@@ -105,7 +109,7 @@ export async function listOwnAgents(
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof agentShape>>> {
   const viewer = signedIn(deps);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = keyOf(q, "name") ?? null;
   if (isAgentId(viewer.accountId)) {
     const view = await getAccount(deps.auth, { accountId: viewer.accountId });
@@ -114,7 +118,7 @@ export async function listOwnAgents(
     const page = await listAgents(
       deps.auth,
       { accountId: view.ownerId },
-      { after, limit, creator: viewer.accountId },
+      { after, limit, skip, creator: viewer.accountId },
     );
     return {
       items: page.agents.map((a) =>
@@ -127,7 +131,7 @@ export async function listOwnAgents(
   const page = await listAgents(
     deps.auth,
     { accountId: viewer.accountId },
-    { after, limit, creator: null },
+    { after, limit, skip, creator: null },
   );
   const stats = await statsOf(
     deps,
@@ -156,7 +160,7 @@ export async function listOrgAgents(
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof agentShape>>> {
   signedIn(deps);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = keyOf(q, "name") ?? null;
   if (orgLogin.toLowerCase() === ACCEPTANCE_ORG) throw notFound();
   const org = await orgNamed(deps, orgLogin);
@@ -165,7 +169,7 @@ export async function listOrgAgents(
     page = await listAgents(
       deps.auth,
       { accountId: org.id },
-      { after, limit, creator: null },
+      { after, limit, skip, creator: null },
     );
   } catch (e) {
     // Outside the org reads as no such org, as GitHub hides an org's private lists.

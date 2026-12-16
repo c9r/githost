@@ -1,4 +1,4 @@
-// Push hooks (githost's own, GitHub has none; docs/using/hooks.md): what the repository's
+// Push hooks (githost's own, GitHub has none; docs/using/mods.md): what the repository's
 // .githost/register.ts registered, the day's registrations, and every hook run githost witnessed,
 // newest first. Main's v3-pushhooks.ts shape. The Repo object checks contents:read and the page.
 import { repoByName } from "@githost/directory/read";
@@ -15,6 +15,8 @@ export interface PushHooksShaped {
   readonly body: Readonly<Record<string, unknown>>;
   readonly next: { readonly perPage: number; readonly before: number } | null;
 }
+
+const named = (login: string | null) => (login === null ? null : { login });
 
 /**
  * `GET /repos/:owner/:repo/push-hooks?per_page=&before=` (≤ 100, default 30): the runs older than
@@ -48,6 +50,15 @@ export async function listPushHooks(
               register_sha: reg.bundle,
               hooks: reg.hooks,
               builtins: reg.builtins,
+              // Who its hooks act for: whoever landed register.ts.
+              landed:
+                got.landed === null
+                  ? null
+                  : {
+                      by: named(got.landed.by),
+                      pull_request: got.landed.pull,
+                      problem: got.landed.problem,
+                    },
             },
       // New register.ts files registered today (UTC), of the day's limit.
       registering: {
@@ -57,9 +68,19 @@ export async function listPushHooks(
       },
       runs: runs.map((r) => ({
         id: r.seq,
-        ref: r.ref,
-        before: r.old,
-        after: r.new,
+        // A run no ref update set off has a cause instead.
+        ref: r.ref === "" ? null : r.ref,
+        before: r.old === "" ? null : r.old,
+        after: r.new === "" ? null : r.new,
+        cause:
+          r.cause === undefined
+            ? null
+            : {
+                event: r.cause.event,
+                // What it was about: {type: "issue", id: "12"}, {type: "release", id: "v1.0"}.
+                subject: r.cause.subject,
+                by: { login: r.cause.by.login },
+              },
         hook: r.hook,
         event: r.event,
         outcome: r.outcome,

@@ -6,8 +6,10 @@
 //
 // Subrequests: the caller (CALLER_CALLS: the limiter, auth's verify on a miss), then the rest
 // function's own bound (its BOUNDS), each route's sum in routes.ts.
-import { HttpError } from "@githost/lib/http-error";
-import type { Principal } from "@githost/lib/claims";
+import { credentialed, jobRefused } from "@githost/rest/names";
+import { HttpError, acceptedPermissions } from "@githost/lib/http-error";
+import { recordCredential } from "./credential-http.ts";
+import { isSeal, type Principal } from "@githost/lib/claims";
 import type { Meter } from "@githost/lib/ratelimit";
 import { reads } from "@githost/directory/read";
 import * as RepoClient from "@githost/repo/repo-client";
@@ -20,6 +22,12 @@ import type { MemberRoleFilter } from "@githost/rest/orgs";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import { authenticate, chargeAfter } from "../caller/caller-ops.ts";
+import {
+  authenticateJob,
+  chargeJobAfter,
+  jobReach,
+  type JobClaims,
+} from "../caller/job-caller.ts";
 import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
 import { chargeAddress } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
@@ -95,17 +103,20 @@ function originOf(env: Bindings, url: URL): string {
 /** Who a REST request is: its seal and principal (none for a stranger), its id and clock. */
 interface RestCaller {
   readonly seal: string | undefined;
+  /** The account asking; undefined for a stranger and for a job. */
   readonly principal: Principal | undefined;
+  /** The CI job whose token (GITHUB_TOKEN) `seal` is: no account. */
+  readonly job?: JobClaims | undefined;
   readonly rid: string;
   readonly now: number;
 }
 
-/** GitHub's 401 for a credential refused or one that can't be read. */
-function badCredentials(): HttpError {
+/** GitHub's 401 for a credential refused or one that can't be read; `message` when there's more to say. */
+function badCredentials(message = "Bad credentials"): HttpError {
   return new HttpError({
     status: 401,
     type: "bad_credentials",
-    message: "Bad credentials",
+    message,
   });
 }
 
@@ -128,18 +139,35 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
     enforceRate(request, { kind: "anonymous" }, anonymousRate(ok, now));
     return { seal: undefined, principal: undefined, rid, now };
   }
+  if (isSeal(credential))
+    return await jobCaller(call, credential, meter, { ip, rid, now });
   const who = await authenticate(env, credential, { ip, rid, meter, now });
-  if (who.kind === "refused") throw badCredentials();
+  if (who.kind === "refused") throw badCredentials(who.message);
   if (who.kind === "limited") throw limited(who.retryAfter);
   if (who.kind === "over")
-    refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
+    refuseRate(
+      request,
+      {
+        kind: "account",
+        id: who.principal?.id,
+        login: who.principal?.login,
+        owner: who.principal?.owner,
+      },
+      who.rate,
+    );
+  recordCredential(request, who.caller.principal);
   refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (meter.conditional)
     recordLate(request, () => chargeAfter(env, who.caller.principal, rid));
   if (who.caller.rate !== null)
     recordRate(
       request,
-      { kind: "account", id: who.caller.principal.id },
+      {
+        kind: "account",
+        id: who.caller.principal.id,
+        login: who.caller.principal.login,
+        owner: who.caller.principal.owner,
+      },
       who.caller.rate,
     );
   return {
@@ -151,9 +179,41 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
 }
 
 /**
+ * callerOf for a CI job's token. What it reaches is decided once, by path (jobReach), so a route
+ * that's an account's refuses it without knowing of jobs; a repository's passes its seal on.
+ */
+async function jobCaller(
+  call: RestCall,
+  seal: string,
+  meter: Meter,
+  req: {
+    readonly ip: string | null;
+    readonly rid: string;
+    readonly now: number;
+  },
+): Promise<RestCaller> {
+  const { env, request } = call;
+  const { ip, rid, now } = req;
+  const who = await authenticateJob(env, seal, { ip, meter, now });
+  if (who.kind === "refused") throw badCredentials();
+  if (who.kind === "limited") throw limited(who.retryAfter);
+  if (who.kind === "over") refuseRate(request, { kind: "job" }, who.rate);
+  const { job, rate } = who;
+  if (meter.conditional)
+    recordLate(request, () => chargeJobAfter(env, seal, job));
+  recordRate(request, { kind: "job" }, rate);
+  const reach = jobReach(request.method, call.url.pathname);
+  if (reach === "refused") throw jobRefused();
+  return reach === "stranger"
+    ? { seal: undefined, principal: undefined, rid, now }
+    : { seal, principal: undefined, job, rid, now };
+}
+
+/**
  * A fine-grained token's account- or org-level write, decided here once for every route, as main's
  * v3 router did (auth/can.ts fineGrainedWrite): its repositories and permissions describe
- * repositories, so a write that isn't a repository's is refused 403 unless it opts in. Creating a
+ * repositories, so a write that isn't a repository's is refused 403 unless it opts in. A repository's keys
+ * (/api/repos/:owner/:repo/keys) are its own, and its Repo decides. Creating a
  * repository does with every repository and administration: write (GitHub's rule; the Domain's
  * creator.ts checks it again); the caller's own inbox does. Managing an organization's agents does
  * for a token with its "agents: write", which auth checks against the agent. GraphQL is decided by its
@@ -169,8 +229,14 @@ function refuseFineGrainedWrite(
   if (token === null || request.method === "GET" || request.method === "HEAD")
     return;
   const path = url.pathname;
-  if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
+  // A deleted repository is one still, by its id: its Repo decides, as for a live one.
+  if (/^\/api\/v3\/(repos|repositories|deleted-repos)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
+  // A repository's keys: the Repo decides, by the token's secrets permission and its repositories.
+  if (/^\/api\/repos\/[^/]+\/[^/]+\/keys(\/|$)/.test(path)) return;
+  // An agent saying what it's on changes no account: a fine-grained token is what most agents hold.
+  if (request.method === "POST" && /^\/api\/v3\/user\/statuses\/?$/.test(path))
+    return;
   if (path === "/api/graphql") return;
   if (
     token.agentsOrg !== null &&
@@ -209,12 +275,14 @@ function refuseNarrowCreate(principal: Principal): void {
     type: "forbidden",
     message:
       'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
+    accepted: acceptedPermissions([[["administration", "write"]]]),
   });
 }
 
 /**
  * What @githost/rest takes for `caller`: auth's and repo's objects on the caller's seal (none for
- * a stranger), repo's merged reads with S(api, reads) on the seal, the directory and the origin.
+ * a stranger), repo's merged reads with S(api, reads) on the seal, the directory and the origin. A
+ * job's seal goes to Repo objects alone: auth, the Tenants and the Inboxes are accounts'.
  */
 async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
   const { env, url } = call;
@@ -230,11 +298,12 @@ async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
     caller.now,
   );
   const repo = { RepoDomain: env.RepoDomain, token: seal };
+  const own = caller.job === undefined ? seal : undefined;
   return {
     origin: originOf(env, url),
     directory: reads(env.directory),
-    auth: { AccountDomain: env.AccountDomain, token: seal },
-    tenant: { TenantDomain: env.TenantDomain, token: seal },
+    auth: { AccountDomain: env.AccountDomain, token: own },
+    tenant: { TenantDomain: env.TenantDomain, token: own },
     reads: { RepoService: env.RepoService, token: readsToken },
     repo: { get: async (ref) => await RepoClient.get(repo, ref.repoId) },
     collab: repo,
@@ -252,7 +321,7 @@ async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
         caller.now,
       ),
     }),
-    inbox: { InboxDomain: env.InboxDomain, token: seal },
+    inbox: { InboxDomain: env.InboxDomain, token: own },
     viewer:
       caller.principal === undefined
         ? undefined
@@ -260,6 +329,7 @@ async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
             accountId: caller.principal.id,
             ownerId: caller.principal.owner,
           },
+    job: caller.job !== undefined,
   };
 }
 
@@ -455,12 +525,7 @@ async function postPull(
 ): Promise<Response> {
   const body = await bodyOf(call.request);
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   const pull = await Pulls.createPull(deps, owner, name, body);
   return json(pull, 201, { Location: pull.url });
 }

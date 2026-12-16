@@ -17,6 +17,9 @@
 //!   `register` and `join` do it too, unless given `--no-trust`.
 //! - `githostd run`: pull jobs and reconcile, in the foreground, until SIGINT/SIGTERM. Sessions keep
 //!   running under Claude Code's own supervisor when it stops.
+//! - `githostd container`: the same, as the main process of a container githost started for one
+//!   agent. Configured by its environment; puts the agent's memory back first, saves it as it
+//!   works, and exits when there's nothing to do (`config::Container`, `memory`).
 //! - `githostd status`: sessions, folders and disk, from the runner's own record.
 //! - `githostd credential <get|store|erase> --socket <path> --session <nonce>`: git's credential
 //!   helper for a session (the session's settings name it).
@@ -33,6 +36,44 @@ static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_signal(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
+}
+
+/// The image's browsers (browsers/browsers.ts, where the image has it at GITHOSTD_BROWSERS), started
+/// and kept running for the container's life. They have none of githostd's environment but what they
+/// need, so nothing of the runner's reaches a page.
+fn browsers() {
+    let Some(script) = std::env::var_os("GITHOSTD_BROWSERS") else {
+        return;
+    };
+    let keep: Vec<(String, String)> = [
+        "PATH",
+        "HOME",
+        "USER",
+        "LANG",
+        "TMPDIR",
+        "PLAYWRIGHT_BROWSERS_PATH",
+    ]
+    .iter()
+    .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+    .collect();
+    std::thread::spawn(move || {
+        loop {
+            let started = std::time::Instant::now();
+            let ended = std::process::Command::new("node")
+                .arg(&script)
+                .env_clear()
+                .envs(keep.iter().cloned())
+                .stdin(std::process::Stdio::null())
+                .status();
+            eprintln!("githostd: the browsers ended ({ended:?}); starting them again");
+            // One that ends at once (a broken image) is tried each minute, not in a loop.
+            if started.elapsed() < std::time::Duration::from_secs(10) {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            } else {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+    });
 }
 
 fn die(m: impl std::fmt::Display) -> ! {
@@ -181,10 +222,19 @@ fn main() {
             let cfg = config::Config::load(&home).unwrap_or_default();
             githostd::trust::trust_root(&cfg.root(&home)).unwrap_or_else(|e| die(e));
         }
-        "run" => {
-            let cfg = config::Config::load(&home).unwrap_or_else(|e| die(e));
+        "run" | "container" => {
             let token = config::runner_token(&home).unwrap_or_else(|e| die(e));
-            let r = runner::Runner::new(home, cfg, &token);
+            let (cfg, memory) = if cmd == "run" {
+                let cfg = config::Config::load(&home).unwrap_or_else(|e| die(e));
+                (cfg, None)
+            } else {
+                let cfg = config::Config::in_container(|k| std::env::var(k).ok())
+                    .unwrap_or_else(|e| die(e));
+                let memory = runner::remember(&home, &cfg, &token).unwrap_or_else(|e| die(e));
+                browsers();
+                (cfg, Some(memory))
+            };
+            let r = runner::Runner::new(home, cfg, &token, memory);
             unsafe {
                 libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
                 libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
@@ -194,7 +244,7 @@ fn main() {
                 while !STOP.load(Ordering::Relaxed) {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
-                r2.stopping.store(true, Ordering::Relaxed);
+                r2.stop_by_signal();
             });
             r.run().unwrap_or_else(|e| die(e));
         }
@@ -233,7 +283,7 @@ fn main() {
             }
         }
         _ => die(
-            "usage: githostd <register|join|trust|run|status|credential|token> [--home dir]; see the source's header",
+            "usage: githostd <register|join|trust|run|container|status|credential|token> [--home dir]; see the source's header",
         ),
     }
 }

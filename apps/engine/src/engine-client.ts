@@ -190,7 +190,11 @@ const isOutside = (v: unknown): v is PathsOutside =>
   typeof v.ref === "string" &&
   (v.outside === undefined || isStrings(v.outside)) &&
   (v.count === undefined || typeof v.count === "number") &&
-  (v.unknown === undefined || typeof v.unknown === "boolean");
+  (v.unknown === undefined || typeof v.unknown === "boolean") &&
+  (v.excused === undefined ||
+    (isRecord(v.excused) &&
+      typeof v.excused.base === "string" &&
+      typeof v.excused.path === "string"));
 const isHooks = (v: unknown): v is HookChanges =>
   isRecord(v) && (v.refs === undefined || Array.isArray(v.refs));
 
@@ -461,6 +465,8 @@ export const engineDomain: Pick<
       duplicates: v.duplicates === undefined ? 1 : n(v.duplicates),
       commits: isStrings(v.commits) ? v.commits : [],
       fastForward: v.fastForward === true,
+      tooLarge: v.tooLarge === true,
+      headMissing: v.headMissing === true,
       forgotten: forgottenOf(res),
     };
   },

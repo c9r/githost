@@ -21,6 +21,8 @@ interface RecipientsInput {
   readonly told: readonly {
     readonly accountId: number;
     readonly reason: Inbox.Reason;
+    /** The actor, told of an act a connected app made as them. */
+    readonly mine?: boolean;
   }[];
 }
 
@@ -74,10 +76,22 @@ const TELLS_BY_NAME: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "decisions.reopened",
   "decisions.withdrawn",
   "record.file_changed",
+  "answers.told",
+  "answers.replied",
+  // Its agent's, when stopping it turned this off; anyone else's doing tells nobody.
+  "merge.auto_merge_disabled",
+  "merge_queue.removed",
 ]);
 
-/** Does this event type notify anyone? */
-function notifies(type: Events.Type): boolean {
+/** Of those, the types that are nobody's news when they tell nobody: not even their actor's look. */
+const ONLY_WHEN_TOLD: ReadonlySet<Events.Type> = new Set<Events.Type>([
+  "merge.auto_merge_disabled",
+  "merge_queue.removed",
+]);
+
+/** Does an event of this type, which names `told`, notify anyone? */
+function notifies(type: Events.Type, told: number): boolean {
+  if (ONLY_WHEN_TOLD.has(type) && told === 0) return false;
   return (
     AUTHOR_REASON[type] !== undefined ||
     NAMED_REASON[type] !== undefined ||
@@ -92,7 +106,11 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
     // The first reason given an account is its own: the holder's before a delegator's.
     for (const t of input.told)
       if (!out.has(t.accountId)) out.set(t.accountId, t.reason);
-    if (input.actorId !== null) out.delete(input.actorId);
+    // Never the actor, unless a connected app acted as them (a decision answered from a chat).
+    const mine = input.told.some(
+      (t) => t.mine === true && t.accountId === input.actorId,
+    );
+    if (input.actorId !== null && !mine) out.delete(input.actorId);
     return out;
   }
   const namedReason = NAMED_REASON[input.type];

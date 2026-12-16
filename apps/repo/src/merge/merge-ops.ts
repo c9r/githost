@@ -23,6 +23,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as Protection from "../protection/protection.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
@@ -94,17 +95,27 @@ function gate(
     IssuesSql.selectRow(sql, number) ??
     notFound("pull request " + String(number) + " not found");
   const protection = ruleFor(sql, pull.baseRef);
+  const tip = RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null;
+  const check = MergeSql.selectCheck(sql, number);
+  const opened = ActsSql.select(sql, pull.act);
   return evaluate({
     number,
     protection,
     pull: {
       author: issue.authorId,
+      authorCountsAs: opened.roleFrom,
+      runPeople: ActsSql.runPeopleOf(sql, opened),
       baseRef: pull.baseRef,
       head: pull.headOid,
       revision: pull.revision,
       draft: pull.draft !== 0,
     },
-    tip: RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null,
+    code: ProvenanceSql.standsFor(sql, pull.headOid),
+    tip,
+    hasTipCode:
+      tip !== null &&
+      check?.base != null &&
+      ProvenanceSql.sameCode(sql, check.base, tip),
     ...verdictsOf(sql, number),
     pusher: PullsSql.selectPusher(sql, number, pull.revision),
     // The rule's required contexts, each read exactly, and the other failing ones (CiSql).
@@ -115,7 +126,7 @@ function gate(
       protection?.rule.checks?.runner ?? [],
     ),
     unresolvedThreads: PullsSql.countUnresolvedThreads(sql, number),
-    check: MergeSql.selectCheck(sql, number),
+    check,
     who,
   });
 }
@@ -149,13 +160,16 @@ function requestCompute(
     );
 }
 
-/** A base branch moved: page its open pulls into merge/compute (merge/base), never all at once. */
+/**
+ * A base branch moved: page its open pulls into merge/compute (merge/base), never all at once. A walk
+ * that hasn't started covers this move too, so a busy branch has one waiting.
+ */
 function baseMoved(
   access: Repo.ContextAccess,
   baseRef: string,
   now: number,
 ): void {
-  QueueSql.enqueue(
+  QueueSql.ensure(
     access.context.sql,
     { type: "merge/base", baseRef, after: 0 },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
@@ -185,7 +199,7 @@ function baseStep(
     }
     const last = numbers[BASE_PAGE - 1];
     if (numbers.length > BASE_PAGE && last !== undefined)
-      QueueSql.enqueue(
+      QueueSql.ensure(
         context.sql,
         { type: "merge/base", baseRef, after: last },
         { priority: Queue.PRIORITY_BACKGROUND },
@@ -307,8 +321,11 @@ function merged(access: Repo.ContextAccess, number: number): void {
 
 /**
  * The push path's head move, in one transaction: the pull's new revision (PullsOps.moveHead), its
- * compute, and its auto-merge turned off when someone other than its enabler pushed (GitHub's rule:
- * an enabler arms what they saw).
+ * compute, and its auto-merge turned off when whoever pushed couldn't have landed it themselves
+ * (GitHub's rule: someone without write access here), so nobody's commits ride another's merge past
+ * what they may do. Ours besides: someone held to branches that leave the base out, and a proposal
+ * that changes files its pusher may not. Its enabler's own push keeps it, since the merge asks what
+ * they may do again.
  */
 function headMoved(
   access: Repo.ContextAccess,
@@ -320,12 +337,23 @@ function headMoved(
     PullsOps.moveHead(access, by, move, now);
     requestCompute(access, move.number, now);
     const auto = MergeSql.selectAutoMerge(access.context.sql, move.number);
-    if (auto !== null && by?.actor.accountId !== auto.enabledBy.accountId)
+    const pull = PullsSql.selectRow(access.context.sql, move.number);
+    if (
+      pull !== undefined &&
+      auto !== null &&
+      by?.actor.accountId !== auto.enabledBy.accountId &&
+      !(
+        by !== null &&
+        IssuesOps.atLeast(by, "write") &&
+        !move.pastPaths &&
+        PullsOps.mayJudge(by, pull.baseRef)
+      )
+    )
       disableAutoMerge(
         access,
         null,
         move.number,
-        "new commits were pushed by someone other than its enabler",
+        "new commits were pushed by someone who can't merge it",
         now,
       );
   });
@@ -359,6 +387,9 @@ function emitFor(
       payload,
     },
     now,
+    {
+      act: by === null ? Acts.NOBODY : ActsSql.put(access.context.sql, by.act),
+    },
   );
 }
 
@@ -455,7 +486,9 @@ function enableAutoMerge(
 ): Pulls.AutoMerge {
   const { context } = access;
   if (!context.entity.settings.allowAutoMerge)
-    invalid("auto-merge is turned off for this repository");
+    invalid(
+      "auto-merge is turned off for this repository: an admin of it can turn it on, with allow_auto_merge set to true (PATCH /api/v3/repos/{owner}/{repo})",
+    );
   if (!IssuesOps.atLeast(acting, "write"))
     forbidden("auto-merge needs write access");
   const auto: Pulls.AutoMerge = {
@@ -546,6 +579,47 @@ function disableAutoMerge(
     );
     IssuesSql.update(context.sql, { number, updatedAt: now });
   });
+}
+
+/**
+ * Pull `number`'s auto-merge goes off because the agent that turned it on was stopped, and the agent
+ * is told: it hears when it starts again, and it isn't turned back on then. A no-op when it's off.
+ */
+function standDownAutoMerge(
+  access: Repo.ContextAccess,
+  number: number,
+  stopped: Issues.StoppedAgent,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const prior = MergeSql.selectAutoMerge(context.sql, number);
+    if (prior === null) return;
+    keep(access, null, number, prior, "stopped", now);
+    MergeSql.deleteAutoMerge(context.sql, number);
+    const data: Issues.EventData = {
+      event: "auto_merge_disabled",
+      reason: "the agent that turned it on was stopped",
+      stopped,
+    };
+    IssuesSql.insertEvent(context.sql, number, null, data, now);
+    emitFor(
+      access,
+      null,
+      "merge.auto_merge_disabled",
+      number,
+      { ...data, tell: tellStopped(stopped) },
+      now,
+    );
+    IssuesSql.update(context.sql, { number, updatedAt: now });
+  });
+}
+
+/** Whom an event a stop made tells (notify): the agent, unless it's revoked or retired for good. */
+function tellStopped(stopped: Issues.StoppedAgent): Events.Json {
+  return stopped.by === null
+    ? []
+    : [{ accountId: stopped.accountId, reason: "state_change" }];
 }
 
 /** MergePath refused auto-merge (a push hook, or the enabler's path grants): it's turned off, with why. */
@@ -697,6 +771,8 @@ export {
   checksChanged,
   enableAutoMerge,
   disableAutoMerge,
+  standDownAutoMerge,
+  tellStopped,
   autoMergeIsTheirs,
   autoMergeRefused,
   attemptDue,

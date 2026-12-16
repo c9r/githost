@@ -8,6 +8,7 @@ import * as ServiceClient from "@githost/auth/service-client";
 import type * as Service from "@githost/auth/service";
 import { HttpError } from "@githost/lib/http-error";
 import Button from "../../components/Button.astro";
+import CloneUrl from "../../components/CloneUrl.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
@@ -51,6 +52,8 @@ try {
 const confirmId = Astro.url.searchParams.get("confirm") === "revoke" ? Astro.url.searchParams.get("id") : null;
 const confirming = confirmId === null ? undefined : list.find((c) => c.id === confirmId);
 const note = flash(Astro.url);
+/** githost's MCP server: the one address an app connects to, on this host (docs/using/connect.md). */
+const mcpUrl = `${Astro.url.origin}/mcp`;
 const hostOf = (u: string) => {
   try {
     return new URL(u).host;
@@ -69,6 +72,16 @@ const hostOf = (u: string) => {
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
+    <section aria-labelledby="add-h" class="set-sec">
+      <div class="set-head">
+        <h2 id="add-h">Connect an app</h2>
+      </div>
+      <div class="set-sheet stack-sm">
+        <p>In the app's settings, add a custom connector with this address. The app then sends you here to approve it. <a href="/docs/using/connect">How to connect Claude</a></p>
+        <CloneUrl id="mcp-url" url={mcpUrl} label="MCP server address" copyLabel="Copy the MCP server address" size="md" />
+      </div>
+    </section>
+
     <section aria-labelledby="conn-h" class="set-sec">
       <div class="set-head">
         <h2 id="conn-h">Connected apps</h2>
@@ -76,7 +89,7 @@ const hostOf = (u: string) => {
       </div>
       <div class="set-sheet">
         {list.length === 0 ? (
-          <p class="set-empty"><Icon name="link" /> Nothing is connected. An app asks to connect from its own settings, and you approve it here on githost.</p>
+          <p class="set-empty"><Icon name="link" /> Nothing is connected yet.</p>
         ) : (
           <ul class="set-rows" aria-labelledby="conn-h">
             {list.map((c) => (
@@ -86,10 +99,13 @@ const hostOf = (u: string) => {
                     <span class="set-icon" aria-hidden="true"><Icon name="link" /></span>
                     <div class="set-row-main">
                       <p class="set-row-h">{c.clientName}</p>
-                      <p class="set-row-d">From {hostOf(c.clientId)}, returning to {hostOf(c.redirectUri)}</p>
-                      <p class="set-row-d">
-                        Connected <Time at={c.createdAt} /> · {c.lastUsedAt !== null ? <>Last used <Time at={c.lastUsedAt} /></> : "Not used yet"} · Ends <Time at={c.endsAt} /> unless used
-                      </p>
+                      <dl class="set-facts">
+                        <div><dt>From</dt><dd>{hostOf(c.clientId)}</dd></div>
+                        <div><dt>Returns to</dt><dd>{hostOf(c.redirectUri)}</dd></div>
+                        <div><dt>Ends</dt><dd><Time at={c.endsAt} format="long" />, unless it's used before then</dd></div>
+                        <div><dt>Last used</dt><dd>{c.lastUsedAt !== null ? <Time at={c.lastUsedAt} format="words" /> : "Never"}</dd></div>
+                        <div><dt>Connected</dt><dd><Time at={c.createdAt} format="words" /></dd></div>
+                      </dl>
                     </div>
                   </div>
                   {confirming !== c && <div class="set-row-side"><Button size="sm" href={withQ({ confirm: "revoke", id: c.id })} aria-label={`End the connection to ${c.clientName}`}>End…</Button></div>}

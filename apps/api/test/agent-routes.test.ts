@@ -5,7 +5,8 @@ import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import { fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 
-const world = () => fakeWorld({ account: agentAccount, inbox: messageInbox });
+const world = (inbox = messageInbox) =>
+  fakeWorld({ account: agentAccount, inbox });
 
 describe("REST v3 an agent's budget", () => {
   it("reads it in main's shape, its ledger's people by login, Link to older rows", async () => {
@@ -44,6 +45,31 @@ describe("REST v3 an agent's budget", () => {
     expect(bad.status).toBe(422);
     expect(w.sent.filter((s) => s.path === "/budget/fund")).toHaveLength(1);
   });
+
+  it("sets it to a number from the one its setter saw; changed since, 409 with it as it stands", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "PUT", "/api/v3/users/mona/scout/budget", {
+      auth,
+      body: { budget_usd: 3, was_usd: 5 },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ set: true, budget_usd: 3, back_usd: 0.5 });
+    expect(
+      w.sent.find((s) => s.path === "/budget" && s.method === "PUT")?.body,
+    ).toEqual({ budget: 3_000_000, was: 5_000_000 });
+    const stale = await call(w, "PUT", "/api/v3/users/mona/scout/budget", {
+      auth,
+      body: { budget_usd: 3, was_usd: 4 },
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toMatchObject({ budget_usd: 5 });
+    const bad = await call(w, "PUT", "/api/v3/users/mona/scout/budget", {
+      auth,
+      body: { budget_usd: -1, was_usd: 5 },
+    });
+    expect(bad.status).toBe(422);
+  });
 });
 
 describe("REST v3 adopt", () => {
@@ -78,6 +104,23 @@ describe("REST v3 messages", () => {
     expect(sent?.body).toEqual({ text: "hello", repoId: null });
   });
 
+  it("says who has one sent to a retired agent", async () => {
+    const w = world((s) =>
+      s.path === "/messages"
+        ? {
+            status: 201,
+            body: { messageId: "m-2", to: { id: 101, login: "mona" } },
+          }
+        : undefined,
+    );
+    const r = await call(w, "POST", "/api/v3/users/mona%2Fscout/messages", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { text: "hello" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ to: "mona", retired: "mona/scout" });
+  });
+
   it("refuses empty or oversized text and an unknown recipient", async () => {
     const w = world();
     const auth = "Bearer " + w.accounts.person.token;
@@ -99,5 +142,53 @@ describe("REST v3 messages", () => {
       ).status,
     ).toBe(404);
     expect(w.sent.some((s) => s.path === "/messages")).toBe(false);
+  });
+});
+
+describe("REST v3 whether a message was read", () => {
+  it("asks the recipient's Inbox on the caller's seal and answers in times", async () => {
+    const w = world();
+    const r = await call(w, "GET", "/api/v3/users/mona/messages/0a1b", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({
+      id: "0a1b",
+      to: "mona",
+      sent_at: "2026-12-16T06:00:00.000Z",
+      read_at: null,
+    });
+    expect(w.sent.find((s) => s.path === "/messages/0a1b")?.name).toBe("i101");
+    // An id that can't be one, and someone who isn't there, never reach an Inbox.
+    for (const path of [
+      "/api/v3/users/mona/messages/not-an-id",
+      "/api/v3/users/nobody/messages/0a1b",
+    ])
+      expect(
+        (
+          await call(w, "GET", path, {
+            auth: "Bearer " + w.accounts.person.token,
+          })
+        ).status,
+      ).toBe(404);
+    expect(w.sent.filter((s) => s.path.startsWith("/messages/"))).toHaveLength(
+      1,
+    );
+  });
+});
+
+describe("REST v3 stop", () => {
+  it("stops an agent, saying who and when and the session it's ending, and lifts the stop", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const path = "/api/v3/users/mona/scout/stop";
+    const r = await call(w, "POST", path, { auth });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body).toEqual({
+      stopped: { reason: "stopped", by: "mona", at: "2023-11-14T22:13:20Z" },
+      session: { id: "s-1", state: "stopping" },
+    });
+    expect((await call(w, "DELETE", path, { auth })).status).toBe(204);
+    expect((await call(w, "GET", path, { auth })).status).toBe(405);
   });
 });

@@ -31,8 +31,8 @@ import {
   rmdirSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
-import { randomBytes, randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
 
 type Flags = {
   settings?: string;
@@ -61,8 +61,16 @@ type Row = {
 };
 type Knobs = {
   resumeCopy?: boolean;
+  /** With resumeCopy: no `note:` line, as Claude Code 2.1.348 makes a copy for flags given again. */
+  copyQuietly?: boolean;
   failStart?: boolean;
   skipMcp?: boolean;
+  /** A resumed session writes nothing to its conversation: it has yet to begin a turn. */
+  resumeQuiet?: boolean;
+  /** `claude stop` fails and stops nothing. */
+  failStop?: boolean;
+  /** Every session is listed as running, whatever becomes of its process. */
+  neverGone?: boolean;
   /**
    * The shared daemon's environment, which `claude --bg` sessions take theirs from: whoever first
    * started the daemon (another agent's session, on the owner's second run). Only the settings'
@@ -86,6 +94,8 @@ type Script = {
    * supervisor does for about an hour with a finished, unattached background session.
    */
   stayAlive?: boolean;
+  /** A command it starts when it's told to end, and leaves running. Needs `stayAlive`. */
+  lastAct?: string[];
   /**
    * With `--plugin-dir`, take (and ack) a delivery through githost's MCP server at the turn's
    * start and end, as githost's plugin long-polls `take_delivery` while a session lives. githost
@@ -221,10 +231,23 @@ function trusted(cwd: string): boolean {
     projects?: Record<string, { hasTrustDialogAccepted?: boolean }>;
   }>(join(home, ".claude.json"), {});
   const real = realpathSync(cwd);
+  // A folder inside a git repository takes its trust from the repository, not from a folder above
+  // it: as Claude Code did on run.githost.ai, refusing an agent's folder that had become a clone.
+  let repo: string | undefined;
+  for (let d = real; ; d = dirname(d)) {
+    if (existsSync(join(d, ".git"))) {
+      repo = d;
+      break;
+    }
+    if (dirname(d) === d) break;
+  }
+  const within = (k: string, of: string): boolean =>
+    of === k || of.startsWith(k.endsWith("/") ? k : `${k}/`);
   return Object.entries(j.projects ?? {}).some(
     ([k, v]) =>
       v.hasTrustDialogAccepted === true &&
-      (real === k || real.startsWith(k.endsWith("/") ? k : `${k}/`)),
+      within(k, real) &&
+      (repo === undefined || within(repo, k)),
   );
 }
 
@@ -388,6 +411,7 @@ async function session(id: string): Promise<void> {
   if (row === undefined) return;
   const tp = transcriptPath(row);
   const line = (o: object): void => {
+    if (row.runs > 1 && knobs.resumeQuiet === true) return;
     appendFileSync(
       tp,
       JSON.stringify({
@@ -530,6 +554,17 @@ async function session(id: string): Promise<void> {
         r.status = "idle";
       }
     });
+    const [last = "", ...lastArgs] = script.lastAct ?? [""];
+    if (last !== "")
+      process.on("SIGTERM", () => {
+        const c = spawn(last, lastArgs, {
+          cwd: row.cwd,
+          detached: true,
+          stdio: "ignore",
+        });
+        c.unref();
+        process.exit(0);
+      });
     await new Promise<void>((r) => setTimeout(r, 3_600_000));
   }
   sleepMs(script.idleMs ?? 1500);
@@ -558,7 +593,8 @@ function agents(argv: string[]): number {
         startedAt: r.startedAt,
         name: r.name,
       };
-      if (live) {
+      if (knobs.neverGone === true) o.pid = 1;
+      else if (live) {
         o.pid = r.pid;
         o.status = r.status ?? "busy";
       }
@@ -571,6 +607,10 @@ function agents(argv: string[]): number {
 }
 
 function stop(id: string): number {
+  if (knobs.failStop === true) {
+    process.stderr.write("the daemon didn't answer\n");
+    return 1;
+  }
   const pid = withRoster((rows) => {
     const r = rows.find((x) => x.id === id || x.sessionId === id);
     if (r === undefined) return -1;
@@ -597,6 +637,12 @@ function resume(a: Parsed, target: string): number {
     process.stderr.write(`No conversation found with session ID: ${target}\n`);
     return 1;
   }
+  if (!trusted(process.cwd())) {
+    process.stderr.write(
+      `Workspace not trusted. Run \`claude\` in ${process.cwd()} once and accept the trust prompt, then retry.\n`,
+    );
+    return 1;
+  }
   if (alive(r0.pid)) {
     if (a.configFlags) {
       process.stderr.write(
@@ -613,10 +659,11 @@ function resume(a: Parsed, target: string): number {
   const row = withRoster((rows) => {
     let r: Row = rows.find((x) => x.id === r0.id) ?? r0;
     if (copy) {
+      const sessionId = randomUUID();
       r = {
         ...r,
-        id: randomBytes(4).toString("hex"),
-        sessionId: randomUUID(),
+        id: sessionId.slice(0, 8),
+        sessionId,
         runs: 0,
       };
       rows.push(r);
@@ -624,7 +671,8 @@ function resume(a: Parsed, target: string): number {
     // Launch flags carry over a resume by full id; flags given again replace them.
     r.flags = { ...r.flags, ...a.flags };
     // What it's told on coming back, if anything (a resume after a stop says why).
-    r.next = a.prompt;
+    if (a.prompt === undefined) delete r.next;
+    else r.next = a.prompt;
     r.runs += 1;
     r.state = "working";
     r.status = "busy";
@@ -635,7 +683,8 @@ function resume(a: Parsed, target: string): number {
     const r = rows.find((x) => x.id === row.id);
     if (r !== undefined) r.pid = pid;
   });
-  if (copy)
+  // Claude Code 2.1.348 says nothing of a copy it makes for flags given again.
+  if (copy && knobs.copyQuietly !== true)
     process.stdout.write(
       `note: continuing as a copy, session ${row.sessionId}\n`,
     );
@@ -654,9 +703,10 @@ function start(a: Parsed): number {
     );
     return 1;
   }
+  const sessionId = a.sessionId ?? randomUUID();
   const row: Row = {
-    id: randomBytes(4).toString("hex"),
-    sessionId: a.sessionId ?? randomUUID(),
+    id: sessionId.slice(0, 8),
+    sessionId,
     cwd: process.cwd(),
     kind: "background",
     state: "working",

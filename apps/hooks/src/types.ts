@@ -1,19 +1,44 @@
-// Push hooks (program project/hooks): a repository's `.githost/register.ts` registers hooks that
-// run, sandboxed, inside a push and can refuse it. Named `pushhooks` apart from webhooks (src/hooks/).
+// A repository's `.githost/register.ts` (program projects/hooks) registers hooks that run,
+// sandboxed: inside a push, which they can refuse, or when something has happened. Named
+// `pushhooks` apart from webhooks, which they need none of.
 // The types every piece shares: the engine's answer, the stored registration, a run's record.
+import {
+  WEBHOOK_EVENTS,
+  type WebhookActionName,
+  type WebhookEventName,
+} from "@githost/github-shapes/webhooks";
+
+/** Something that happened: a webhook's event, or one of its actions (`issues.labeled`). */
+export type HappenedName = WebhookEventName | WebhookActionName;
 
 /**
- * The events a hook can register for. `push`: before the ref moves; pass or refuse. `pushed`:
- * after it moved, from the queue, at least once; act through `$` (notebooks/pushed.md).
+ * The events a hook can register for. `pre-receive`: before a ref moves; pass or refuse. The rest
+ * are what githost's webhooks are sent, by the same names: something happened, and the hook acts
+ * through `$`, off the queue, at least once, as whoever landed register.ts (program projects/hooks
+ * notebooks/mods.md). `issues` hears every action, `issues.labeled` that one.
  */
-export type HookEvent = "push" | "pushed";
-export const EVENTS: readonly HookEvent[] = ["push", "pushed"];
+export type HookEvent = "pre-receive" | HappenedName;
+export const EVENTS: readonly string[] = [
+  "pre-receive",
+  ...Object.entries(WEBHOOK_EVENTS).flatMap(([event, actions]) => [
+    event,
+    ...actions.map((a) => `${event}.${a}`),
+  ]),
+];
+
+/** Whether `v` is an event a hook can register for. */
+export const isHookEvent = (v: unknown): v is HookEvent =>
+  typeof v === "string" && EVENTS.includes(v);
+
+/** Whether `h` reacts to `event`: `issues.labeled`, and so `issues`. */
+export const reactsTo = (h: RegisteredHook, event: string): boolean =>
+  h.event === event || h.event === event.split(".")[0];
 
 /** A registered hook's matcher and identity, as stored (register.ts runs once to collect them). */
 export interface RegisteredHook {
   /** The module that registered it: `register.ts` (later: installed modules, each its own identity). */
   module: string;
-  /** Its name: the matcher's `name`, else the function's, else `push#<n>`; unique in the module. */
+  /** Its name: the matcher's `name`, else the function's, else `<event>#<n>`; unique in the module. */
   name: string;
   event: HookEvent;
   /** Refs it covers (exact names or globs, `*` within a segment, `**` across); null: every branch. */
@@ -26,6 +51,16 @@ export interface RegisteredHook {
   partial: boolean;
   /** Has a `.catch` handler. */
   catches: boolean;
+  /**
+   * "anyone": react to what people who can't write here do too. Null: only to what someone who can
+   * write did.
+   */
+  from: "anyone" | null;
+  /**
+   * The agent its `$.start` starts, by login: named outside the function, so whoever merges the file
+   * can see whom it starts without running it. Absent: it starts none.
+   */
+  start?: string | undefined;
 }
 
 /** githost's own hooks, switched on by `.githost/config`'s `builtins:` (globs from the root). */
@@ -73,6 +108,24 @@ export interface Run {
   message: string | null;
   ms: number;
   bundle: string | null;
+  /** What set it off, when that's no ref update: then `ref`, `old` and `new` are empty. */
+  cause?: RunCause | undefined;
+  /** About a release that was a draft: shown only to those who can write here. */
+  draft?: boolean | undefined;
+}
+
+/**
+ * Why something githost did for someone happened: an event in a repository, what it was about, and
+ * who did it. A session a workflow starts records the same, and a wake could ("this comment, by
+ * ines"), so nothing in it is a hook's own.
+ */
+export interface RunCause {
+  /** The event, as GitHub names it: `issues.labeled`. */
+  event: string;
+  /** What it was about: `{type: "issue", id: "12"}`, `{type: "release", id: "v1.0"}`. */
+  subject: { type: string; id: string };
+  /** Who did it, by id and by the login they had. */
+  by: { accountId: number; login: string };
 }
 
 /** What a push hands the Repo DO about its hooks: every run, and the registration it makes. */
@@ -130,7 +183,7 @@ export interface EngineHooks {
   githost?: EngineGithost | undefined;
 }
 
-// ---- what a hook sees (docs/using/hooks.md) ----
+// ---- what a hook sees (docs/using/mods.md) ----
 
 export interface HookChange {
   path: string;
@@ -149,8 +202,9 @@ export interface HookChange {
   omitted?: "size" | "total" | "unreadable";
 }
 
-export interface PushEvent {
-  event: "push";
+/** What a `pre-receive` hook judges. */
+export interface PreReceiveEvent {
+  event: "pre-receive";
   ref: string;
   old: string;
   new: string;
@@ -170,6 +224,8 @@ export interface SandboxRef {
   new: string;
   /** The changes any of `hooks` covers. */
   changes: EngineChange[];
+  /** The hooks (by index) some of whose changes were left out. */
+  cut: number[];
   /** Indices of the registered hooks that matched, in registration order. */
   hooks: number[];
   /** The built-ins' verdict, computed natively: what `next` resolves to beneath the program's hooks. */
@@ -199,13 +255,13 @@ export type SandboxRegisterResult =
     }
   | { error: string };
 
-// ---- `pushed` reactions (program project/hooks notebooks/pushed.md) ----
+// ---- reactions: what happened, and what a hook does about it ----
 
-/** What a `pushed` hook can ask githost to do, returned as data and checked in the gateway. */
+/** What a hook can ask githost to do, returned as data and checked by repo. */
 export type Effect =
   | {
       kind: "notify";
-      /** Logins to tell: at most PUSHED_CAPS.recipients. */
+      /** Logins to tell: at most EFFECT_CAPS.recipients. */
       to: string[];
       /** What the hook says (one line). */
       text: string;
@@ -217,33 +273,29 @@ export type Effect =
       /** A pull request's or a database issue's number. */
       on: { pull: number } | { issue: number };
       body: string;
+    }
+  | {
+      /** Start the agent the hook's matcher names (RegisteredHook.start): which one is never said here. */
+      kind: "start";
+      /** The issue it works on, by number; null: none. */
+      goal: number | null;
+      /** What the hook tells it. */
+      message: string;
     };
 
 /** The caps on a reaction's effects: past one, `$` throws naming it (nothing is cut). */
-export const PUSHED_CAPS = {
+export const EFFECT_CAPS = {
   recipients: 50,
   notices: 5,
   comments: 3,
+  starts: 1,
+  startChars: 4000,
   commentChars: 8192,
   textChars: 500,
   keyChars: 100,
 } as const;
 
-export interface PushedEvent {
-  event: "pushed";
-  ref: string;
-  old: string;
-  new: string;
-  pusher: { name: string; kind: string };
-  /** The ref log's sequence of the update: what retries of one reaction share. */
-  seq: number;
-  changes: HookChange[];
-  truncated: boolean;
-  /** Open pull requests from the ref (`head`) or into it (`base`), newest first, at most PUSHED_PULLS. */
-  pulls: PushedPull[];
-}
-
-/** An open pull request a `pushed` hook sees: one from its ref, or into it. */
+/** An open pull request a `push` hook sees (`e.pulls`): one from its ref, or into it. */
 export interface PushedPull {
   number: number;
   title: string;
@@ -253,22 +305,26 @@ export interface PushedPull {
   draft: boolean;
 }
 
-/** The most open pull requests a `pushed` event lists. */
+/** The most open pull requests a `push` event lists. */
 export const PUSHED_PULLS = 20;
 
-export interface SandboxPushedInput {
-  pusher: { name: string; kind: string };
-  ref: string;
-  old: string;
-  new: string;
-  seq: number;
-  changes: EngineChange[];
-  /** Indices of the registered `pushed` hooks that matched. */
+/** Something that happened, for the hooks that react to it. */
+export interface SandboxEventInput {
+  /** The event, with its action when it has one: `issues.labeled`, `push`. */
+  event: string;
+  /** What it's about, briefly: a notice's key when the hook gives none. */
+  key: string;
+  /** The webhook's body for it, as githost's webhooks send it. */
+  payload: Record<string, unknown>;
+  /** Indices of the registered hooks that matched. */
   hooks: number[];
-  pulls: PushedPull[];
+  /** A push's: the changes any of `hooks` covers, and which of them some were left out for. */
+  changes?: EngineChange[] | undefined;
+  cut?: number[] | undefined;
 }
 
-export interface SandboxPushedResult {
+/** The reactions' answer. */
+export interface SandboxEventResult {
   runs: {
     hook: string;
     outcome: Outcome;
@@ -280,9 +336,3 @@ export interface SandboxPushedResult {
   /** register.ts itself threw: every hook fails with this. */
   error?: string;
 }
-
-/**
- * The actor a `pushed` hook's own writes and notices carry: no account can have it (`[` isn't in
- * a login). Its notices carry the pusher as `by` (events/notify.ts names it as the actor's owner).
- */
-export const HOOK_ACTOR = "register.ts[hook]";

@@ -202,6 +202,8 @@ export interface RepoPermissions {
 export interface RepoDetail {
   /** Has `.githost/config` on the default branch, so a record (the Record tab). Absent until the platform sends it. */
   record?: boolean;
+  /** A new issue here is a file, for someone who may commit: the repository has `.githost/`. */
+  issue_files?: boolean;
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
   name: string;
@@ -247,8 +249,9 @@ export interface LogEntry {
   agent: string;
   kind: Kind;
   ref: string;
-  old: string;
-  new: string;
+  /** null where a later force push or deletion took it back and the viewer can't write. */
+  old: string | null;
+  new: string | null;
   at: number;
   /** `pull_request`: a pull request's head moved (`ref` is refs/pull/<n>/head, `pull_request` its number). */
   reason:
@@ -639,6 +642,8 @@ export interface ReviewPage {
   cursor: string | null;
 }
 export interface Principal {
+  /** An agent's account, where its row came with it. */
+  accountId?: number;
   name: string;
   kind: Kind;
   /** When it joined; null when that isn't known (another owner's agent): the row leaves it out. */
@@ -682,8 +687,9 @@ export type GitEvent = EventBase &
     | ({
         type: "ref.updated";
         ref: string;
-        old: string;
-        new: string;
+        /** Null: a commit the repository took back, for a reader who can't write there. */
+        old: string | null;
+        new: string | null;
         reason: LogEntry["reason"];
         /** It rewrote history: the tip it replaced isn't in the new one's (absent: not known). */
         forced?: boolean;
@@ -752,7 +758,7 @@ export interface CodeSearch {
 
 // The step and its states live in ci.ts, which imports nothing: joblog.ts needs them, and its
 // tests run under Node without this module's Workers graph.
-import type { CiConclusion, CiStatus, CiStep } from "./ci";
+import type { CiConclusion, CiStatus, CiStep, Wait } from "./ci";
 export type { CiConclusion, CiStatus, CiStep } from "./ci";
 export interface CiUser {
   login: string;
@@ -764,6 +770,10 @@ export interface CiWorkflow {
   id: number;
   name: string;
   path: string;
+  /** Whether anything in its file on the default branch starts it. */
+  can_start: boolean;
+  /** The events there that start nothing here: `release`, `pull_request: labeled`. */
+  unsupported_events: readonly string[];
 }
 export interface CiRun {
   id: number;
@@ -786,19 +796,17 @@ export interface CiRun {
   run_started_at: string;
   check_suite_id: number;
   cancel_requested: boolean;
+  /** Ours: why nobody can re-run it, its workflow off or the run past 30 days; null when it can be. */
+  rerun_closed: string | null;
   /** Ours: who approved this run from a fork (it waited: conclusion action_required), and when. */
   approved_by?: { login: string } | null;
   approved_at?: string | null;
-  /** Ours: no runner has taken this run yet; githost keeps trying. */
+  /** Ours: why its jobs get no secrets and a read-only token; null when they have them. */
+  no_secrets: string | null;
   /** A finished run's re-run that hasn't reached a runner (githost's): queued, or refused and why. */
   rerun_waiting?: {
     state: "pending" | "refused" | "failed";
     error: string | null;
-  } | null;
-  waiting_for_runner?: {
-    tries: number;
-    next_try_at: string | null;
-    last_error: string | null;
   } | null;
 }
 export interface CiJob {
@@ -816,6 +824,10 @@ export interface CiJob {
   started_at: string | null;
   completed_at: string | null;
   workflow_name: string | null;
+  /** What the job wrote to GITHUB_STEP_SUMMARY, in bytes; null when it wrote none. */
+  summary_bytes: number | null;
+  /** What a queued job waits for (repo's Ci.Wait); null once it runs. */
+  waits_for: Wait | null;
   steps: CiStep[];
   log: {
     complete: boolean;
@@ -823,15 +835,6 @@ export interface CiJob {
     live_url: string;
     expired_at?: string | null;
   };
-}
-/** One page of a running job's log (`…/jobs/{id}/logs/live?after=`). */
-export interface CiLivePage {
-  job_id: number;
-  status: CiStatus;
-  complete: boolean;
-  parts: number;
-  next: number;
-  text: string;
 }
 /** A check run's note on lines of a file (GitHub's annotation, with the check run it's from). */
 export interface CheckAnnotation {

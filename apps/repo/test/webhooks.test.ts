@@ -17,15 +17,20 @@ import type {
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import { hubSignature } from "@githost/github-shapes/webhooks";
+import * as AuditSql from "@githost/lib/audit-sql";
+import { applyAspectMigrations } from "@githost/lib/migrate";
 import type { Principal, Sub } from "@githost/lib/claims";
 import * as RecordEvent from "../src/events/record.ts";
 import { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Webhooks from "../src/webhooks/webhooks.ts";
 import {
+  ASKS_PER_HOUR,
   DELIVERY_KEEP_MS,
+  FAILING_FOR_MS,
   KEEP_DELIVERIES,
   MAX_HOOKS,
+  OFF_AFTER_FAILURES,
 } from "../src/webhooks/webhooks.ts";
 import {
   BACKOFF,
@@ -151,7 +156,8 @@ async function repository(): Promise<{
             epoch: 1,
             refs: [],
             paths: [],
-            hooks: false,
+            countsAs: null,
+            cappedBy: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -621,6 +627,69 @@ describe("a hook's fields (G-500..G-507)", () => {
     expect((await as(stub, OWNER, "DELETE", path)).status).toBe(404);
   });
 
+  it("writes who sent what where in the audit log, never a path or a secret", async () => {
+    const { stub } = await repository();
+    const id = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    const path = "/webhooks/" + String(id);
+    const url = "https://hooks.example.com/another-path";
+    await as(stub, OWNER, "PATCH", path, { url, secret: SECRET });
+    await as(stub, OWNER, "DELETE", path);
+    const entries = await inObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 10)
+          .map((r) => r.entry)
+          .filter((e) => e.what === "webhook"),
+    );
+    const made = {
+      webhookId: id,
+      host: "hooks.example.com",
+      events: ["push"],
+      active: true,
+      insecureSsl: false,
+      hasSecret: false,
+      version: "1",
+    };
+    const edited = { ...made, hasSecret: true, version: "2" };
+    expect(entries.map((e) => [e.what, e.by?.id, e.before, e.after])).toEqual([
+      ["webhook", OWNER, null, made],
+      ["webhook", OWNER, made, edited],
+      ["webhook", OWNER, edited, null],
+    ]);
+    const text = JSON.stringify(entries);
+    expect(text).not.toContain("path");
+    expect(text).not.toContain(SECRET);
+  });
+
+  it("says which hooks stood when the audit log began, by nobody", async () => {
+    const { stub } = await repository();
+    const id = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    const entries = await inObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const { storage } = state;
+        storage.sql.exec(
+          "DELETE FROM _migrations WHERE aspect = 'webhooks' AND version = 3",
+        );
+        applyAspectMigrations(storage, WebhooksSql.migrations);
+        applyAspectMigrations(storage, WebhooksSql.migrations);
+        // The repository's own making, then the hook's, then what stood.
+        return AuditSql.selectAfter(storage.sql, 0, 10)
+          .map((r) => r.entry)
+          .filter((e) => e.what === "webhook")
+          .slice(1);
+      },
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      by: null,
+      from: { act: null, why: "already-there" },
+      what: "webhook",
+      before: null,
+      after: { webhookId: id, host: "hooks.example.com" },
+    });
+  });
+
   it("holds at most MAX_HOOKS hooks (G-508)", async () => {
     const { stub } = await repository();
     for (let i = 0; i < MAX_HOOKS; i++)
@@ -975,6 +1044,98 @@ describe("redelivery (G-511)", () => {
   });
 });
 
+describe("what keeps a hook from sending at will", () => {
+  it("takes ASKS_PER_HOUR pings and redeliveries a hook an hour, its creation's ping among them, and refuses the next in words", async () => {
+    const { stub, calls } = await repository();
+    const id = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    await recordAndDrain(stub, PUSH);
+    const [m] = calls.sent.filter((x) => x.event === "push");
+    if (m === undefined) throw new Error("nothing sent");
+    await processBatch(env, batchOf([m]).batch, deliveryPorts(ok).ports);
+    const [d] = await deliveries(stub, id);
+    const hook = "/webhooks/" + String(id);
+    const redeliver =
+      hook + "/deliveries/" + String(num(field(d, "deliveryId"))) + "/attempts";
+    // The hook's creation pinged it once.
+    for (let n = 1; n < ASKS_PER_HOUR - 1; n++)
+      expect((await as(stub, OWNER, "POST", hook + "/pings")).status).toBe(204);
+    expect((await as(stub, OWNER, "POST", redeliver)).status).toBe(202);
+    calls.sent.length = 0;
+    for (const path of [hook + "/pings", redeliver]) {
+      const refused = await as(stub, OWNER, "POST", path);
+      expect(refused.status).toBe(429);
+      expect(field(refused.body, "message")).toBe(
+        "a webhook takes at most " +
+          String(ASKS_PER_HOUR) +
+          " pings and redeliveries an hour; this one has had them, so try again within the hour",
+      );
+    }
+    expect(calls.sent).toEqual([]);
+    // Another hook has its own hour; this one's comes round again.
+    const other = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    expect(
+      (await as(stub, OWNER, "POST", "/webhooks/" + String(other) + "/pings"))
+        .status,
+    ).toBe(204);
+    await inObject(stub, (_i: RepoDomain, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "UPDATE webhooks SET asks_from = asks_from - 3600000",
+      );
+    });
+    expect((await as(stub, OWNER, "POST", hook + "/pings")).status).toBe(204);
+  });
+
+  it("turns off a hook whose attempts fail OFF_AFTER_FAILURES times in a row over a day, saying why, until its admin turns it on", async () => {
+    const { stub } = await repository();
+    const id = await hookId(stub, { url: HOOK_URL, events: ["push"] });
+    const t0 = Date.now();
+    const result = (statusCode: number): Webhooks.DeliveryResult => ({
+      message: {
+        repoId: 0,
+        webhookId: id,
+        event: "push",
+        action: null,
+        eventSeq: null,
+        guid: "g",
+        redeliver: null,
+      },
+      attempt: 1,
+      statusCode,
+      status:
+        statusCode === 0 ? "failed to connect" : "HTTP " + String(statusCode),
+      durationMs: 1,
+      request: { headers: {}, payload: "{}" },
+      response: { headers: {}, payload: null },
+    });
+    const sent = (statusCode: number, at: number) =>
+      inObject(stub, (_i: RepoDomain, state: DurableObjectState) => {
+        WebhooksSql.insertDelivery(state.storage.sql, result(statusCode), at);
+      });
+    const read = async () =>
+      (await as(stub, OWNER, "GET", "/webhooks/" + String(id))).body;
+    // Many failures within a day: an outage, not a dead receiver. One success starts the count over.
+    for (let n = 0; n < OFF_AFTER_FAILURES + 10; n++) await sent(503, t0 + n);
+    expect(field(await read(), "active")).toBe(true);
+    await sent(200, t0 + FAILING_FOR_MS + 1);
+    for (let n = 0; n < OFF_AFTER_FAILURES - 1; n++)
+      await sent(0, t0 + FAILING_FOR_MS + 2);
+    await sent(0, t0 + FAILING_FOR_MS + 3);
+    // OFF_AFTER_FAILURES in a row, but not yet for a day.
+    expect(field(await read(), "active")).toBe(true);
+    // Still failing more than a day after the first of them: off.
+    await sent(0, t0 + 3 * FAILING_FOR_MS);
+    const off = await read();
+    expect(field(off, "active")).toBe(false);
+    expect(field(field(off, "lastResponse"), "message")).toBe(
+      WebhooksSql.OFF_MESSAGE,
+    );
+    // Turned on again, it starts over: one more failure doesn't turn it off.
+    await as(stub, OWNER, "PATCH", "/webhooks/" + String(id), { active: true });
+    await sent(0, t0 + 4 * FAILING_FOR_MS);
+    expect(field(await read(), "active")).toBe(true);
+  });
+});
+
 describe("the delivery log's caps (G-510, G-514)", () => {
   it("keeps each hook's newest KEEP_DELIVERIES, none older than 30 days, and pages them", async () => {
     const { stub, repoId } = await repository();
@@ -1082,11 +1243,13 @@ describe("the delivery log's caps (G-510, G-514)", () => {
 
 const OID = { old: "a".repeat(40), new: "b".repeat(40), tip: "c".repeat(40) };
 
-const acting = (accountId: number): Issues.Acting => ({
-  actor: { accountId, ownerId: null },
-  role: "admin",
-  relation: "collaborator",
-});
+const acting = (accountId: number): Issues.Acting =>
+  recorded({
+    actor: { accountId, ownerId: null },
+    role: "admin",
+    relation: "collaborator",
+    act: actOf(accountId, null, { role: "admin" }),
+  });
 
 /** An engine commit. */
 const commit = (oid: string, message: string) => ({
@@ -1277,6 +1440,59 @@ describe("delivery bodies are GitHub's", () => {
     expect(at(deleted?.body, "action")).toBe("deleted");
   });
 
+  it("an edit says what it replaced, whatever was edited", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      const c = IssuesOps.commentOn(
+        access,
+        acting(WRITER),
+        { number: 1, body: "Here too", mentions: [] },
+        3000,
+      );
+      const now = Date.now();
+      IssuesOps.editComment(
+        access,
+        acting(WRITER),
+        { commentId: c.commentId, body: "Here as well", mentions: [] },
+        now,
+      );
+      IssuesOps.editIssue(
+        access,
+        acting(ADMIN),
+        {
+          number: 1,
+          patch: { title: "It still breaks", body: "Very badly" },
+          mentions: [],
+        },
+        now,
+      );
+      const review = PullsOps.submitReview(
+        access,
+        acting(ADMIN),
+        2,
+        { event: "COMMENT", body: "Looks close" },
+        now,
+      );
+      PullsOps.editReview(
+        access,
+        acting(ADMIN),
+        2,
+        review.reviewId,
+        "Looks done",
+        now,
+      );
+    });
+    expect(
+      ds
+        .filter((d) => at(d.body, "action") === "edited")
+        .map((d) => [d.event, at(d.body, "changes")]),
+    ).toEqual([
+      ["issue_comment", { body: { from: "Here too" } }],
+      ["issues", { title: { from: "It breaks" }, body: { from: "Badly" } }],
+      ["pull_request_review", { body: { from: "Looks close" } }],
+    ]);
+  });
+
   it("pull_request: the pull, its fork named in the same read, one closed for a merge", async () => {
     const made = await conversation();
     const ds = await delivered(made, (access) => {
@@ -1407,7 +1623,11 @@ describe("delivery bodies are GitHub's", () => {
       RefsSql.apply(
         access.context.sql,
         [{ name: "refs/heads/main", old: "0".repeat(40), new: OID.new }],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         3000,
         true,
       );
@@ -1484,7 +1704,11 @@ describe("push bodies", () => {
       RefsSql.apply(
         access.context.sql,
         [{ name: "refs/heads/main", old: "0".repeat(40), new: OID.old }],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         3000,
         true,
       );

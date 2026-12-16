@@ -11,9 +11,8 @@ order: 2
 `pnpm build`, or the first `pnpm serve:system`, builds whatever is missing:
 
 - the native engine and CI runner (Rust, release profile with thin LTO);
-- the gateway's WebAssembly (`wire.wasm`, `commit.wasm`);
-- the web UI (Astro);
-- the MCP views.
+- the WebAssembly (`wire.wasm`, `commit.wasm`);
+- the Workers, the web UI (Astro) among them.
 
 They build in parallel. The engine and runner are almost all of the time: about 2½–4 minutes from a cold start on a laptop-class machine. Everything else finishes underneath them. `GITHOST_SKIP_PREBUILD=1` makes the install skip even the copy.
 
@@ -36,7 +35,7 @@ A test suite that starts a serve (the api, web, gh, battery, signin, billing, se
 
 ## What a serve logs
 
-A request that succeeds logs nothing, in the gateway or the engine, except an MCP client's handshake and tool list, which log what the client advertised. Failures, refusals and maintenance jobs (a repack, a reclaim) log a line. For measuring, `GITHOST_ENGINE_TIMINGS=1` makes the engine time each step of a push (receive, check, store), each upload part and each search index run. `GITHOST_AUDIT=1` makes the gateway log each Durable Object invocation's subrequests (ARCHITECTURE.md, subrequest budget).
+A request that succeeds logs nothing, in the gateway or the engine, except an MCP client's handshake and tool list, which log what the client advertised. Failures, refusals and maintenance jobs (a repack, a reclaim) log a line. For measuring, `GITHOST_ENGINE_TIMINGS=1` makes the engine time each step of a push (receive, check, store), each upload part and each search index run. `GITHOST_COUNT_SUBREQUESTS=1` makes `pnpm serve:system` count each request's subrequests, which `tests/system/subrequests.ts` compares with what its route declares.
 
 ## What the gate runs
 

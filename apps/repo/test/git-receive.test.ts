@@ -15,6 +15,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
+import type { SandboxEventInput } from "@githost/hooks/types";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type {
@@ -23,6 +24,7 @@ import type {
   Granted,
   ImportRequest,
   ImportResult,
+  PathsOutside,
   ReceiveAnswer,
   ReceiveHead as EngineReceiveHead,
 } from "@githost/engine/contract";
@@ -31,6 +33,7 @@ import {
   openClaims,
   packsDigest,
   type Principal,
+  type Token as ClaimsToken,
   sealExpiry,
 } from "@githost/lib/claims";
 import { updateRefusal } from "../src/git/git-push-checks.ts";
@@ -49,15 +52,17 @@ import { frame } from "../src/packs/packs-client.ts";
 import type { ReceiveHead } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type { Role } from "../src/repo/actions.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as GitSql from "../src/git/git-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
@@ -68,9 +73,11 @@ import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import {
   MAX_OPEN_IMPORTS,
+  PART,
   TOO_MANY_IMPORT_UPDATES,
 } from "../src/imports/imports.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
@@ -78,6 +85,7 @@ import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
 const TREE = "d".repeat(40);
 
 const OWNER_ID = 11;
@@ -107,8 +115,11 @@ interface Tenant {
   overLimit: boolean;
   role: Role | null;
   paths: readonly string[];
+  /** The branches the caller's grant holds it to; none: any. */
+  refs: readonly string[];
   /** The caller's own grant names `.githost/` (the Tenant's `hooks`). */
-  hooks: boolean;
+  /** Whom a required review counts the caller as (the Tenant's `countsAs`). */
+  countsAs: { readonly accountId: number; readonly login: string } | null;
 }
 
 let next = 950;
@@ -126,7 +137,8 @@ async function repository(
     overLimit: false,
     role: "write",
     paths: [],
-    hooks: false,
+    refs: [],
+    countsAs: null,
   };
   const stub = domain(repoId);
   await runInDurableObject(stub, (instance: RepoDomain) => {
@@ -135,14 +147,24 @@ async function repository(
       crossRefs: NO_CROSS_REFS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
-      runner: NO_RUNNER,
+      jobs: NO_JOBS,
+      planner: NO_PLANNER,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
         role: async () => ({
           role: tenant.role,
           inside: tenant.role !== null,
           epoch: 1,
-          refs: [],
+          refs:
+            tenant.refs.length === 0
+              ? []
+              : [
+                  {
+                    accountId: OTHER_ID,
+                    login: "other",
+                    patterns: tenant.refs,
+                  },
+                ],
           paths:
             tenant.paths.length === 0
               ? []
@@ -153,7 +175,8 @@ async function repository(
                     patterns: tenant.paths,
                   },
                 ],
-          hooks: tenant.hooks,
+          countsAs: tenant.countsAs,
+          cappedBy: null,
           grantVersion: null,
           grant: null,
           teams: [],
@@ -161,7 +184,7 @@ async function repository(
         grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async (_t, r) => {
           tenant.reserved.push(r.bytes);
-          return tenant.overLimit
+          return tenant.overLimit && r.deletes !== true
             ? {
                 ok: false,
                 reason: "over-limit",
@@ -170,6 +193,7 @@ async function repository(
             : { ok: true, reservationId: "res-" + String(repoId) };
         },
         chargeCi: () => Promise.resolve(),
+        places: () => Promise.reject(new Error("no places here")),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           tenant.settles.push({
@@ -184,6 +208,9 @@ async function repository(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        removeStatus: () => Promise.resolve(),
+        markAnswered: () => Promise.resolve(),
+        audit: () => Promise.resolve(),
         unlist: async () => {},
         usage: () =>
           Promise.resolve({
@@ -199,7 +226,8 @@ async function repository(
             warnings: [],
           }),
         teamIds: async () => [],
-        expandTeams: async () => [],
+        expandTeams: async () => ({ members: [], next: null }),
+        owns: async () => false,
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told
       // there's nothing to read, so the drain goes on to the push's own messages.
@@ -231,6 +259,7 @@ async function repository(
         release: async () => {},
         move: async () => "moved" as const,
         ended: async () => new Set<number>(),
+        siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
@@ -302,7 +331,7 @@ async function drain(repoId: number): Promise<void> {
     domain(repoId),
     async (instance: RepoDomain, state: DurableObjectState) => {
       state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 20; i++) {
         await instance.alarm();
         const due = state.storage.sql
           .exec<{ n: number }>(
@@ -593,12 +622,12 @@ describe("RepoService POST /git/receive", () => {
         .map((x) => x.ref),
     );
     expect(log).toEqual(["refs/heads/topic"]);
-    // A ref that is there is still checked: zero to zero against main is stale.
+    // A ref that is there is still checked: zero to zero against topic is stale.
     const stale = JSON.stringify(
       await push(
         await pushClaim(OWNER),
         r.name,
-        [{ ref: "refs/heads/main", old: ZERO_OID, new: ZERO_OID }],
+        [{ ref: "refs/heads/topic", old: ZERO_OID, new: ZERO_OID }],
         engine,
       ),
     );
@@ -642,6 +671,37 @@ describe("RepoService POST /git/receive", () => {
         garbage: s.exec("SELECT reason FROM pack_garbage").toArray(),
       })),
     ).toEqual({ b: undefined, garbage: [{ reason: "storage limit" }] });
+  });
+
+  it("refuses to delete the default branch, that ref alone, even the owner's", async () => {
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ["refs/heads/topic", B],
+    ]);
+    const { engine } = fakeEngine((h) => stored(h));
+    const got = (await push(
+      await pushClaim(OWNER),
+      r.name,
+      [
+        { ref: "refs/heads/main", old: A, new: ZERO_OID },
+        { ref: "refs/heads/topic", old: B, new: ZERO_OID },
+      ],
+      engine,
+    )) as { report: { unpack: string; refs: unknown[] } };
+    expect(got.report.unpack).toBe("ok");
+    expect(got.report.refs).toEqual([
+      {
+        ref: "refs/heads/main",
+        error: "refusing to delete the current branch: refs/heads/main",
+      },
+      { ref: "refs/heads/topic", ok: true },
+    ]);
+    expect(
+      await sql(r.repoId, (s) => ({
+        main: RefsSql.select(s, "refs/heads/main")?.oid,
+        topic: RefsSql.select(s, "refs/heads/topic"),
+      })),
+    ).toEqual({ main: A, topic: undefined });
   });
 
   it("refuses a ref name git wouldn't accept, that ref alone", async () => {
@@ -751,6 +811,40 @@ describe("RepoService POST /git/receive", () => {
             .one().n,
       ),
     ).toBe(1);
+    // Tags made need no word; tags moved or deleted do, once for them all: their earlier events
+    // name what they pointed at (feed_replaced).
+    const told = () =>
+      sql(
+        r.repoId,
+        (s) =>
+          s
+            .exec<{ n: number }>(
+              "SELECT count(*) AS n FROM replication_out WHERE event LIKE '%repo/tags-replaced%'",
+            )
+            .one().n,
+      );
+    expect(await told()).toBe(0);
+    // And the pusher hears until when the old commits are served, and where to end that: once.
+    expect(
+      await push(
+        claim,
+        r.name,
+        tags.map((u) => ({ ref: u.ref, old: A, new: ZERO_OID })),
+        engine,
+      ),
+    ).toMatchObject({
+      report: {
+        links: [
+          {
+            text: expect.stringMatching(
+              /^New clones, and anyone with a SHA, can still get the old commits until \w+ \d+, \d{4}\. An administrator can remove them now$/,
+            ) as unknown,
+            path: "/log",
+          },
+        ],
+      },
+    });
+    expect(await told()).toBe(1);
     // Past the first 20 refs (the default branch apart), events start no runs.
     const branches = Array.from(
       { length: 25 },
@@ -772,7 +866,16 @@ describe("RepoService POST /git/receive", () => {
 
   it("takes a push as a CI job's own seal while its job runs, by its permissions, and not once a re-run replaces it", async () => {
     const r = await repository("private");
-    const { engine } = fakeEngine((h) => stored(h));
+    // The engine's answer for each branch: `plants` adds a workflow.
+    const { engine, calls } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside: h.commands.map(({ ref }) =>
+          ref === "refs/heads/plants" || ref === "refs/tags/v1"
+            ? { ref, outside: [".github/workflows/new.yml"], count: 1 }
+            : { ref },
+        ),
+      }),
+    );
     const actor: Repo.Actor = { accountId: OWNER_ID, ownerId: null };
     const { runId, write, read } = await sql(r.repoId, (s) => {
       const { workflowId } = CiRunsSql.registerWorkflow(
@@ -794,6 +897,8 @@ describe("RepoService POST /git/receive", () => {
           triggeringActor: actor,
           status: "in_progress",
           pulls: [],
+          act: ActsSql.put(s, actBy(actor)),
+          noSecrets: null,
         },
         1,
       );
@@ -851,11 +956,15 @@ describe("RepoService POST /git/receive", () => {
           }),
         },
       });
-    const send = async (claim: string, ref: string): Promise<unknown> => {
+    const send = async (
+      claim: string,
+      ref: string,
+      to = A,
+    ): Promise<unknown> => {
       const { body } = frame(
         {
           repo: { owner: "acme", name: r.name },
-          commands: [{ ref, old: ZERO_OID, new: A }],
+          commands: [{ ref, old: ZERO_OID, new: to }],
           declared: 2048,
           options: {
             atomic: false,
@@ -890,6 +999,36 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
     ).toBeDefined();
+    // As on GitHub, whatever its permissions, it can't create or change a workflow, nor policy.
+    expect(calls[0]?.head.pathGrant).toEqual({
+      s: [],
+      n: [
+        ".github/workflows/",
+        ".githost/workflows/",
+        ".githost/register.ts",
+        ".githost/config",
+      ],
+    });
+    expect(await send(writer, "refs/heads/plants", B)).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          {
+            ref: "refs/heads/plants",
+            error:
+              "a workflow's GITHUB_TOKEN can't create or change .github/workflows/ or .githost/workflows/ or .githost/register.ts or .githost/config; this changes .github/workflows/new.yml",
+            code: "path_limit",
+          },
+        ],
+        // What a program reads: git shows no code of its own.
+        messages: ["githost: refusal code: path_limit"],
+      },
+    });
+    // A release job on an old branch tags the commit it runs on, whatever main's workflows are now: the
+    // commit was accepted here, so nothing in it is the job's.
+    expect(await send(writer, "refs/tags/v1")).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/tags/v1", ok: true }] },
+    });
     // A job has no ended work of its own: refs/heads/ended/* isn't its to write.
     expect(
       await send(writer, "refs/heads/ended/builder-7/20261213T2315Z"),
@@ -900,8 +1039,10 @@ describe("RepoService POST /git/receive", () => {
           {
             ref: "refs/heads/ended/builder-7/20261213T2315Z",
             error: "refs/heads/ended/* takes only an agent's own ended work",
+            code: "ref_reserved",
           },
         ],
+        messages: ["githost: refusal code: ref_reserved"],
       },
     });
     // A job that asked only to read may fetch but not push.
@@ -1393,6 +1534,113 @@ describe("RepoService POST /git/receive", () => {
     ).toMatchObject({ log: null, pushed: { session: null } });
   });
 
+  it("makes the first push's branch the default: main, then master, then the first named; and only the first push's", async () => {
+    const pushed = async (
+      names: readonly string[],
+      then: readonly string[] = [],
+    ) => {
+      const r = await repository("private");
+      const { engine } = fakeEngine((h) => stored(h));
+      const claim = await pushClaim(OWNER);
+      for (const refs of [names, then])
+        if (refs.length > 0)
+          await push(
+            claim,
+            r.name,
+            refs.map((ref) => ({ ref, old: ZERO_OID, new: A })),
+            engine,
+          );
+      return sql(r.repoId, (s) => ({
+        is: RepoSql.select(s)?.defaultBranch,
+        edits: s
+          .exec("SELECT 1 FROM repo_events WHERE type = 'repo.edited'")
+          .toArray().length,
+      }));
+    };
+    const heads = (...names: string[]) => names.map((n) => "refs/heads/" + n);
+    expect(await pushed(heads("master"))).toEqual({ is: "master", edits: 1 });
+    expect(await pushed(heads("dev", "master", "main"))).toEqual({
+      is: "main",
+      edits: 0,
+    });
+    expect((await pushed(heads("dev", "master"))).is).toBe("master");
+    expect((await pushed(heads("trunk", "dev"))).is).toBe("trunk");
+    // Tags alone choose nothing, so the branch pushed next still does.
+    expect(await pushed(["refs/tags/v1"], heads("trunk"))).toEqual({
+      is: "trunk",
+      edits: 1,
+    });
+    // A later push never changes it.
+    expect(await pushed(heads("trunk"), heads("main"))).toEqual({
+      is: "trunk",
+      edits: 1,
+    });
+  });
+
+  it("leaves an empty repository's default alone for a first push that may not choose it", async () => {
+    const after = async (
+      who: Principal,
+      names: readonly string[],
+      first: (r: Awaited<ReturnType<typeof repository>>) => unknown = () =>
+        undefined,
+    ) => {
+      const r = await repository("private");
+      await first(r);
+      const { engine } = fakeEngine((h) => stored(h));
+      await push(
+        await pushClaim(who),
+        r.name,
+        names.map((ref) => ({ ref, old: ZERO_OID, new: A })),
+        engine,
+      );
+      return sql(r.repoId, (s) => ({
+        is: RepoSql.select(s)?.defaultBranch,
+        work: RefsSql.select(s, WORK)?.oid,
+      }));
+    };
+    const WORK = "refs/heads/work";
+    const kept = { is: "main", work: A };
+    // Not an administrator; one held to some branches, or to some folders.
+    expect(await after(OTHER, [WORK])).toEqual(kept);
+    expect(
+      await after(OTHER, [WORK], (r) => {
+        r.tenant.role = "admin";
+        r.tenant.refs = ["refs/heads/work"];
+      }),
+    ).toEqual(kept);
+    expect(
+      await after(OTHER, [WORK], (r) => {
+        r.tenant.role = "admin";
+        r.tenant.paths = ["docs/"];
+      }),
+    ).toMatchObject({ is: "main" });
+    expect(
+      await after(OTHER, [WORK], (r) => {
+        r.tenant.role = "admin";
+      }),
+    ).toEqual({ is: "work", work: A });
+    // A ref of the push was refused: it might have been the one to choose.
+    expect(await after(OWNER, [WORK, "refs/archive/1"])).toEqual(kept);
+    // A rule names the branch that matters.
+    expect(
+      await after(OWNER, [WORK], (r) =>
+        sql(r.repoId, (s) => {
+          Rules.put(
+            s,
+            "main",
+            { ...Protection.MIGRATED, reviews: null },
+            null,
+            1,
+          );
+        }),
+      ),
+    ).toEqual(kept);
+    // An agent's saved work is never a default branch.
+    expect(
+      (await after(OWNER, ["refs/heads/ended/bot/2026-12-15T00-00-00Z"])).is,
+    ).toBe("main");
+  });
+
   it("applies each ref of a push that isn't atomic, and reports a stale one alone", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     const { engine } = fakeEngine((h) => stored(h));
@@ -1415,6 +1663,70 @@ describe("RepoService POST /git/receive", () => {
         ],
       },
     });
+  });
+
+  it("tells the pusher how many Agent-Session trailers linked nothing, and says nothing when all did", async () => {
+    const r = await repository("private");
+    const said = async (
+      ignored: number | undefined,
+      old: string,
+      oid: string,
+    ) => {
+      const { engine } = fakeEngine((h) =>
+        stored(h, { commits: [oid], sessions_ignored: ignored }),
+      );
+      const got = await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/topic", old, new: oid }],
+        engine,
+      );
+      return JSON.stringify(got);
+    };
+    expect(await said(2, ZERO_OID, A)).toContain(
+      "provenance: sessions_ignored=2 (Agent-Session trailers that aren't valid session URLs)",
+    );
+    expect(await said(undefined, A, B)).not.toContain("sessions_ignored");
+  });
+
+  it("marks a pack that holds a refused ref's commits, so no fetch streams it, until a ref reaches them", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) => stored(h));
+    const claim = await pushClaim(OWNER);
+    const strays = () =>
+      sql(r.repoId, (s) => PacksSql.select(s).map((p) => p.stray));
+    const stale = { ref: "refs/heads/main", old: B, new: C };
+    await push(
+      claim,
+      r.name,
+      [stale, { ref: "refs/heads/topic", old: ZERO_OID, new: B }],
+      engine,
+    );
+    expect(await strays()).toEqual([[C]]);
+    expect(
+      await sql(r.repoId, (s) => PacksSql.selectWork(s, "reclaim")),
+      "a scan is due",
+    ).toBeDefined();
+    // The same commit by another ref: nothing in the pack is out of reach.
+    const { engine: none } = fakeEngine((h) => stored(h, { stored: false }));
+    await push(
+      claim,
+      r.name,
+      [{ ref: "refs/heads/again", old: ZERO_OID, new: C }],
+      none,
+    );
+    expect(await strays()).toEqual([undefined]);
+    // Refused before the engine had the push (a ref nobody may write): its tip has no name here.
+    await push(
+      claim,
+      r.name,
+      [
+        { ref: "refs/archive/x", old: ZERO_OID, new: C },
+        { ref: "refs/heads/other", old: ZERO_OID, new: B },
+      ],
+      engine,
+    );
+    expect(await strays()).toEqual([undefined, [PacksSql.UNKNOWN_TIP]]);
   });
 
   it("tells the pusher of other work already changing the paths it changed, in the report's messages", async () => {
@@ -1888,6 +2200,117 @@ describe("RepoService POST /git/receive", () => {
     ]);
   });
 
+  it("keeps whom a required review counts the pusher as, on the pull it opens and each head it pushes", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Add the thing",
+        })),
+      }),
+    );
+    const lead = { accountId: OTHER_ID, login: "other" };
+    const kept = () =>
+      sql(r.repoId, (s) => ({
+        author: ActsSql.select(s, PullsSql.selectAct(s, 1)).roleFrom,
+        pushers: [1, 2].map((n) => PullsSql.selectPusher(s, 1, n)?.countsAs),
+      }));
+    const claim = await pushClaim(OTHER);
+    r.tenant.countsAs = lead;
+    await push(
+      claim,
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: B }],
+      engine,
+    );
+    r.tenant.countsAs = null;
+    await push(
+      claim,
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: C }],
+      engine,
+    );
+    expect(await kept()).toEqual({ author: lead, pushers: [lead, null] });
+  });
+
+  it("keeps another's auto-merge when the pusher may land the change, and turns it off past their branches or paths", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    let paths_outside: PathsOutside[] = [];
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside,
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Add the thing",
+        })),
+      }),
+    );
+    const claim = await pushClaim(OTHER);
+    /** Push `head` to the proposal, and whether its auto-merge is still on. */
+    const keeps = async (head: string) => {
+      const answer = await push(
+        claim,
+        r.name,
+        [{ ref: "refs/for/main", old: ZERO_OID, new: head }],
+        engine,
+      );
+      expect(answer).toMatchObject({
+        report: { refs: [{ ref: "refs/for/main", ok: true }] },
+      });
+      return sql(r.repoId, (s) => ({
+        head: PullsSql.selectRow(s, 1)?.headOid,
+        on: MergeSql.selectAutoMerge(s, 1) !== null,
+      }));
+    };
+    const arm = () =>
+      sql(r.repoId, (s) => {
+        MergeSql.putAutoMerge(
+          s,
+          1,
+          {
+            enabledBy: { accountId: OWNER_ID, ownerId: null },
+            method: "merge",
+            commitTitle: null,
+            commitMessage: null,
+          },
+          actOf(OWNER_ID),
+          Date.now(),
+        );
+      });
+    await keeps(B);
+    await arm();
+    expect(await keeps(C)).toEqual({ head: C, on: true });
+    r.tenant.refs = ["refs/heads/agent/*"];
+    expect(await keeps(D)).toEqual({ head: D, on: false });
+
+    // A proposal may hold anything, so a path-limited pusher's is judged by what it changes.
+    r.tenant.refs = [];
+    r.tenant.paths = ["docs/"];
+    await arm();
+    paths_outside = [{ ref: "refs/for/main" }];
+    expect(await keeps("e".repeat(40))).toEqual({
+      head: "e".repeat(40),
+      on: true,
+    });
+    paths_outside = [{ ref: "refs/for/main", outside: ["src/x.ts"], count: 1 }];
+    expect(await keeps("f".repeat(40))).toEqual({
+      head: "f".repeat(40),
+      on: false,
+    });
+    // Unread paths count as outside.
+    await arm();
+    paths_outside = [];
+    expect(await keeps("9".repeat(40))).toEqual({
+      head: "9".repeat(40),
+      on: false,
+    });
+  });
+
   it("opens a pull request from a push to refs/for/<branch>, titled by the commit, and updates it on the next", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     const subjects = new Map([
@@ -2081,11 +2504,119 @@ describe("RepoService POST /git/receive", () => {
       refused: "forbidden",
     });
     r.tenant.overLimit = true;
+    // As a report, whose words git prints: it shows only the number of a push's own 403.
     expect(await push(await pushClaim(OWNER), r.name, main, engine)).toEqual({
-      refused: "forbidden",
-      message: "acme is over its storage limit",
+      report: {
+        unpack: "acme is over its storage limit",
+        refs: [{ ref: "refs/heads/main", error: "storage limit" }],
+      },
     });
     expect(calls).toEqual([]);
+  });
+
+  it("lets a payer over its limit delete a branch, and refuses a push that also writes one", async () => {
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ["refs/heads/old", A],
+    ]);
+    r.tenant.overLimit = true;
+    const { engine } = fakeEngine((h) =>
+      h.commands.every((c) => c.new === ZERO_OID)
+        ? stored(h, { stored: false, objects: 0, bytes: 0 })
+        : stored(h),
+    );
+    const gone = { ref: "refs/heads/old", old: A, new: ZERO_OID };
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [gone, { ref: "refs/heads/more", old: ZERO_OID, new: B }],
+        engine,
+      ),
+    ).toMatchObject({
+      report: {
+        refs: [{ error: "storage limit" }, { error: "storage limit" }],
+      },
+    });
+    expect(
+      await push(await pushClaim(OWNER), r.name, [gone], engine),
+    ).toMatchObject({ report: { refs: [{ ref: gone.ref, ok: true }] } });
+    expect(r.tenant.reserved.at(-1)).toBe(0);
+  });
+
+  it("holds a token without workflows: write off each path that runs with secrets, and lets one with it through", async () => {
+    const r = await repository("private");
+    const paths = [
+      ".github/workflows/x.yml",
+      ".githost/workflows/x.yml",
+      ".githost/register.ts",
+    ];
+    // The engine finds each branch's one change outside what may change: branch i changes paths[i].
+    const { engine, calls } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside: h.commands.map(({ ref }) => {
+          const path = paths[Number(ref.slice(-1))];
+          return h.pathGrant === null || path === undefined
+            ? { ref }
+            : { ref, outside: [path], count: 1 };
+        }),
+      }),
+    );
+    const withToken = (scopes: ClaimsToken["scopes"]): Principal => ({
+      ...OTHER,
+      token: {
+        id: "t",
+        scopes,
+        repos: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
+      credential: { kind: "token", id: "t", expiresAt: null },
+    });
+    const branches = paths.map((_, i) => ({
+      ref: "refs/heads/b" + String(i),
+      old: ZERO_OID,
+      new: A,
+    }));
+    const narrow = await push(
+      await pushClaim(withToken({ contents: "write" })),
+      r.name,
+      branches,
+      engine,
+    );
+    expect(calls[0]?.head.pathGrant).toEqual({
+      s: [],
+      n: [
+        ".github/workflows/",
+        ".githost/workflows/",
+        ".githost/register.ts",
+        ".githost/config",
+      ],
+    });
+    expect(narrow).toMatchObject({
+      report: {
+        refs: paths.map((path, i) => ({
+          ref: "refs/heads/b" + String(i),
+          error: `this token lacks workflows: write, which changing ${path} takes (create a token with workflows: write)`,
+          code: "token_limit",
+        })),
+      },
+    });
+    const wide = await push(
+      await pushClaim(withToken({ contents: "write", workflows: "write" })),
+      r.name,
+      branches,
+      engine,
+    );
+    // Still held off the repository's config, which takes administration: write.
+    expect(calls[1]?.head.pathGrant).toEqual({ s: [], n: [".githost/config"] });
+    expect(wide).toMatchObject({
+      report: {
+        refs: branches.map(({ ref }) => ({ ref, ok: true })),
+      },
+    });
   });
 
   it("hands a path-limited writer's scopes to the engine and refuses a branch that leaves them", async () => {
@@ -2110,38 +2641,173 @@ describe("RepoService POST /git/receive", () => {
     expect(JSON.stringify(got)).not.toContain('"ok":true');
   });
 
-  it("refuses a writer's change to .githost/register.ts on the default branch, unless an admin's or a grant's names .githost/", async () => {
-    const hooksPush = (h: EngineReceiveHead) =>
-      stored(h, {
-        paths: [{ ref: "refs/heads/main", paths: [".githost/register.ts"] }],
-        hooks: { githost: { ref: "refs/heads/main", outside: false } },
-      });
-    const main = [{ ref: "refs/heads/main", old: ZERO_OID, new: A }];
-    const refusedFor = async (set: (t: Tenant) => void) => {
-      const r = await repository("private");
-      set(r.tenant);
-      const { engine } = fakeEngine(hooksPush);
-      const got = JSON.stringify(
-        await push(await pushClaim(OTHER), r.name, main, engine),
+  it("takes a path-limited writer's proposal whatever it changes, and starts its runs", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    r.tenant.paths = ["docs/"];
+    let paths_outside: PathsOutside[] = [];
+    const { engine, calls } = fakeEngine((h) => stored(h, { paths_outside }));
+    const proposed = async (head: string, outside: PathsOutside[]) => {
+      paths_outside = outside;
+      const got = await push(
+        await pushClaim(OTHER),
+        r.name,
+        [{ ref: "refs/for/main", old: ZERO_OID, new: head }],
+        engine,
       );
-      const ref = await sql(r.repoId, (s) =>
-        RefsSql.select(s, "refs/heads/main"),
+      // Anyone may propose anything: it's never refused for its paths.
+      expect(JSON.stringify(got)).toContain('"ok":true');
+      return sql(r.repoId, (s) =>
+        s
+          .exec<{ body: string }>(
+            "SELECT body FROM ci_dispatches ORDER BY created_at DESC, rowid DESC LIMIT 1",
+          )
+          .toArray()
+          .map((d) => d.body.includes(head)),
       );
-      return { got, moved: ref?.oid === A };
     };
-    const writer = await refusedFor(() => undefined);
-    expect(writer.got).toContain(
-      "only a repository admin, or a grant naming .githost/, can change the hooks",
+    const ref = "refs/for/main";
+    const workflow = [".github/workflows/ci.yml"];
+    expect(await proposed(B, [{ ref, outside: workflow, count: 1 }])).toEqual([
+      true,
+    ]);
+    expect(calls[0]?.head.pathGrant).toEqual({ s: [["docs/"]] });
+    expect(await proposed(C, [{ ref }])).toEqual([true]);
+    expect(await proposed(B, [])).toEqual([true]);
+  });
+
+  it("restores a kept tip for a path-limited writer only to a new ref, and only one a branch or a tag held", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    r.tenant.paths = ["docs/"];
+    // B was a branch's tip, deleted; C was only another ref's, so nobody's access to it was checked.
+    const seqs = await sql(r.repoId, (s) => {
+      const at = (name: string, old: string, next: string, now: number) =>
+        RefsSql.apply(
+          s,
+          [{ name, old, new: next }],
+          {
+            act: actOf(OWNER_ID, null, { login: "octo" }),
+            reason: "push",
+            session: null,
+          },
+          now,
+          true,
+        );
+      at("refs/heads/gone", ZERO_OID, B, 1);
+      at("refs/heads/gone", B, ZERO_OID, Date.now());
+      at("refs/notes/odd", ZERO_OID, C, 1);
+      at("refs/notes/odd", C, ZERO_OID, Date.now());
+      return s
+        .exec<{ seq: number }>("SELECT seq FROM kept_tips ORDER BY seq")
+        .toArray()
+        .map((k) => k.seq);
+    });
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: OTHER,
+    });
+    const restore = (seq: number | undefined, body: unknown) =>
+      domain(r.repoId).fetch(
+        "https://repo/refs/kept/" + String(seq) + "/restore",
+        {
+          method: "POST",
+          headers: { authorization: "Bearer " + seal },
+          body: JSON.stringify(body),
+        },
+      );
+    const refused = await restore(seqs[1], { ref: "refs/heads/again" });
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain(
+      "hasn't been the tip of a branch or a tag",
     );
-    expect(writer.moved).toBe(false);
-    for (const set of [
-      (t: Tenant) => (t.role = "admin"),
-      (t: Tenant) => (t.hooks = true),
-    ]) {
-      const ok = await refusedFor(set);
-      expect(ok.got).toContain('"ok":true');
-      expect(ok.moved).toBe(true);
+    expect((await restore(seqs[0], { ref: "refs/heads/again" })).status).toBe(
+      200,
+    );
+    // Over a ref that's there, even its own: it may undo someone's changes.
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/gone', ?, NULL)",
+        C,
+      );
+    });
+    const over = await restore(seqs[0], {});
+    expect(over.status).toBe(403);
+    expect(await over.text()).toContain("restore this tip to a new ref");
+  });
+
+  it("gives a path-limited writer nothing from a commit in the middle of a push: no branch or tag", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    r.tenant.paths = ["docs/"];
+    let paths_outside: PathsOutside[] = [];
+    const { engine } = fakeEngine((h) => stored(h, { paths_outside }));
+    const claim = await pushClaim(OTHER);
+    const send = async (ref: string, old: string, to: string) =>
+      JSON.stringify(
+        await push(claim, r.name, [{ ref, old, new: to }], engine),
+      );
+    const wasTip = (oid: string) =>
+      sql(r.repoId, (s) => RefsSql.wasTip(s, oid).ok);
+    // One push of B (adds a workflow) and C (takes it out): only C is checked, and only C was a tip.
+    paths_outside = [{ ref: "refs/heads/main" }];
+    expect(await send("refs/heads/main", A, C)).toContain('"ok":true');
+    expect([await wasTip(B), await wasTip(C)]).toEqual([false, true]);
+    // B is in main's history, so the engine finds nothing new in it, and says whose word it took.
+    const excused = { base: B, path: ".github/workflows/ci.yml" };
+    for (const ref of ["refs/heads/x", "refs/tags/v1"]) {
+      paths_outside = [{ ref, excused }];
+      const got = await send(ref, ZERO_OID, B);
+      expect(got).toContain("rebase onto the default branch's latest commit");
+      expect(got).toContain(".github/workflows/ci.yml");
+      expect(await sql(r.repoId, (s) => RefsSql.select(s, ref))).toBe(
+        undefined,
+      );
     }
+    // As a proposal it opens: a pull's head is no branch, so it's no place to start one either.
+    paths_outside = [{ ref: "refs/for/main", excused }];
+    expect(await send("refs/for/main", ZERO_OID, B)).toContain('"ok":true');
+    expect(await wasTip(B)).toBe(false);
+    // A base that was a tip is fine, and a new branch at a tip needs no word from the engine.
+    paths_outside = [{ ref: "refs/heads/y", excused: { ...excused, base: C } }];
+    expect(await send("refs/heads/y", ZERO_OID, "d".repeat(40))).toContain(
+      '"ok":true',
+    );
+    paths_outside = [];
+    expect(await send("refs/heads/z", ZERO_OID, C)).toContain('"ok":true');
+    // Moving a branch there isn't: it may undo what the branch has.
+    expect(await send("refs/heads/y", "d".repeat(40), A)).toContain(
+      "larger than githost checks",
+    );
+  });
+
+  it("refuses a path-limited writer's tag that holds changes outside its paths, or that the engine didn't check", async () => {
+    const tagged = async (paths_outside: PathsOutside[]) => {
+      const r = await repository("private");
+      r.tenant.paths = ["docs/"];
+      const { engine } = fakeEngine((h) => stored(h, { paths_outside }));
+      const got = await push(
+        await pushClaim(OTHER),
+        r.name,
+        [{ ref: "refs/tags/v1", old: ZERO_OID, new: A }],
+        engine,
+      );
+      const ref = await sql(r.repoId, (s) => RefsSql.select(s, "refs/tags/v1"));
+      return { got: JSON.stringify(got), made: ref?.oid === A };
+    };
+    const outside = await tagged([
+      {
+        ref: "refs/tags/v1",
+        outside: [".github/workflows/ci.yml"],
+        count: 1,
+      },
+    ]);
+    expect(outside.got).toContain("this changes .github/workflows/ci.yml");
+    expect(outside.made).toBe(false);
+    const unchecked = await tagged([]);
+    expect(unchecked.got).toContain("larger than githost checks");
+    expect(unchecked.made).toBe(false);
+    const inside = await tagged([{ ref: "refs/tags/v1" }]);
+    expect(inside.got).toContain('"ok":true');
+    expect(inside.made).toBe(true);
   });
 
   it("releases a receive no commit took when it expires, and a late commit is told its window passed", async () => {
@@ -2187,9 +2853,10 @@ describe("push hooks on a push", () => {
   const GITHOST_TREE = "f".repeat(40);
   const HOOK = {
     name: "no-secrets",
-    event: "push",
+    event: "pre-receive",
     ref: null,
     paths: ["**"],
+    from: null,
     content: false,
     partial: false,
     catches: false,
@@ -2218,7 +2885,7 @@ describe("push hooks on a push", () => {
           const result =
             path === "/register"
               ? answers.register
-              : path === "/push" &&
+              : path === "/pre-receive" &&
                   answers.push !== undefined &&
                   body.input !== undefined
                 ? answers.push(body.input)
@@ -2351,7 +3018,7 @@ describe("push hooks on a push", () => {
     expect(fe.calls[0]?.head.hooks).toEqual({
       m: [{ p: ["**"], c: false, b: false }],
     });
-    expect(calls.map((c) => c.path)).toEqual(["/push"]);
+    expect(calls.map((c) => c.path)).toEqual(["/pre-receive"]);
     expect(got.report.refs).toEqual([
       { ref: "refs/heads/topic", error: "refused by hook no-secrets" },
     ]);
@@ -2363,7 +3030,7 @@ describe("push hooks on a push", () => {
     ]);
     const after = await sql(r.repoId, (s) => ({
       ref: RefsSql.select(s, "refs/heads/topic"),
-      runs: PushHooksSql.selectRuns(s, 10, null),
+      runs: PushHooksSql.selectRuns(s, 10, null, true),
     }));
     expect(after.ref).toBeUndefined();
     expect(after.runs.map((x) => [x.agent, x.hook, x.outcome])).toEqual([
@@ -2448,16 +3115,15 @@ describe("push hooks on a push", () => {
     );
     expect(calls).toHaveLength(0);
     const runs = await sql(r.repoId, (s) =>
-      PushHooksSql.selectRuns(s, 10, null),
+      PushHooksSql.selectRuns(s, 10, null, true),
     );
     expect(runs[0]?.outcome).toBe("skipped");
   });
 
-  it("refuses a writer's change to builtins: by name, and lets an admin's .githost/-only push past a broken registration", async () => {
+  it("takes a writer's change to the hooks as any file's, and lets a writer's .githost/-only push repair a registration that doesn't load", async () => {
     const r = await registered();
     const { leaf } = fakeLeaf({ register: { hooks: [HOOK] }, push: () => [] });
-    // register.ts unchanged, keep-comments switched on in .githost/config: the path gate lets
-    // .githost/config through (the record's places are any writer's), and the judge refuses it.
+    // register.ts unchanged, keep-comments switched on in .githost/config.
     const fe = fakeEngine((h) =>
       stored(h, {
         paths: [{ ref: MAIN, paths: [".githost/config"] }],
@@ -2484,10 +3150,11 @@ describe("push hooks on a push", () => {
         leaf,
       ),
     );
-    expect(writer).toContain(
-      '"error":"refused: only an admin can change the hooks"',
-    );
-    expect(writer).toContain("builtins: in .githost/config");
+    expect(writer).toContain('"ok":true');
+    expect(
+      (await sql(r.repoId, (s) => PushHooksSql.selectRegistration(s)))
+        ?.registration.builtins,
+    ).toEqual({ "keep-comments": ["issues/**"] });
     // A registration stored broken (two hooks of one name) refuses every judged update ...
     await sql(r.repoId, (s) =>
       s.exec(
@@ -2513,13 +3180,12 @@ describe("push hooks on a push", () => {
     expect(topic).toContain(
       "the registered hooks are invalid (two hooks are named no-secrets)",
     );
-    // ... but an admin's push that changes only .githost/ on main, which fixes it.
-    r.tenant.role = "admin";
+    // ... but a push that changes only .githost/ on main, which fixes it: the same writer's.
     const fixed = JSON.stringify(
       await push(
-        await pushClaim(OWNER),
+        await pushClaim(OTHER),
         r.name,
-        [{ ref: MAIN, old: A, new: C }],
+        [{ ref: MAIN, old: B, new: C }],
         fakeEngine((h) =>
           stored(h, {
             hooks: {
@@ -2539,7 +3205,7 @@ describe("push hooks on a push", () => {
       ),
     );
     expect(fixed).toContain('"ok":true');
-    expect(fixed).toContain("an admin's push that changes only .githost/");
+    expect(fixed).toContain("a push that changes only .githost/");
     const reg = await sql(r.repoId, (s) => PushHooksSql.selectRegistration(s));
     expect(reg?.registration.bundle).toBe(B);
   });
@@ -2612,11 +3278,11 @@ describe("push hooks on a push", () => {
   });
 });
 
-describe("pushed reactions", () => {
+describe("a push's hooks", () => {
   const MAIN = "refs/heads/main";
   const PUSHED = {
     name: "tell",
-    event: "pushed",
+    event: "push",
     ref: [MAIN],
     paths: null,
     content: false,
@@ -2624,26 +3290,22 @@ describe("pushed reactions", () => {
     catches: false,
   };
 
-  it("runs a ref's pushed hooks off the write: notices to readers only, a comment it can't make recorded, each hook once", async () => {
+  it("runs a ref's `push` hooks off the write: notices to readers only, a comment it can't make recorded, each hook once", async () => {
     const r = await repository("private");
     r.tenant.role = "admin";
-    const pushedCalls: {
-      pusher: { name: string };
-      ref: string;
-      hooks: number[];
-    }[] = [];
+    const reacted: SandboxEventInput[] = [];
     const leaf: HooksService = {
       fetch: async (url, init) => {
         const path = new URL(url).pathname;
         const body = JSON.parse(init.body) as {
-          input?: { pusher: { name: string }; ref: string; hooks: number[] };
+          input?: SandboxEventInput;
         };
-        if (path === "/pushed" && body.input !== undefined)
-          pushedCalls.push(body.input);
+        if (path === "/event" && body.input !== undefined)
+          reacted.push(body.input);
         const result =
           path === "/register"
             ? { hooks: [PUSHED] }
-            : path === "/pushed"
+            : path === "/event"
               ? {
                   runs: [
                     {
@@ -2692,6 +3354,19 @@ describe("pushed reactions", () => {
       instance.ports = {
         ...ports,
         hooks: leaf,
+        // Who wrote register.ts: the commit that landed it, which its pusher pushed.
+        engine: {
+          ...ports.engine,
+          code: async <T>(
+            ...asked: Parameters<Engine.Port["code"]>
+          ): Promise<Engine.Answer<T>> =>
+            asked[1] === "history"
+              ? { ok: true, value: { commits: [{ oid: A }], next: null } as T }
+              : // What a push's webhook body reads: the commits it brought.
+                ["log", "commit", "compare"].includes(asked[1])
+                ? { ok: false, status: 404, message: "not here" }
+                : ports.engine.code<T>(...asked),
+        },
         directory: {
           ...ports.directory,
           logins: async () => new Map([[OWNER_ID, "acme"]]),
@@ -2706,6 +3381,15 @@ describe("pushed reactions", () => {
               ),
             ),
         },
+        webhooks: {
+          ...ports.webhooks,
+          names: async () => ({
+            people: new Map([
+              [OWNER_ID, { id: OWNER_ID, login: "acme", type: "User" }],
+            ]),
+            forks: new Map(),
+          }),
+        },
         tenant: {
           ...ports.tenant,
           roles: async (_t, q) => ({
@@ -2717,7 +3401,7 @@ describe("pushed reactions", () => {
                 role: "read" as const,
               })),
           }),
-        } as typeof ports.tenant,
+        },
         inbox: {
           deliver: async (a, b) => {
             for (const e of b.events)
@@ -2743,8 +3427,9 @@ describe("pushed reactions", () => {
     );
     expect(got).toContain('"ok":true');
     await drain(r.repoId);
-    // The push that registers a hook doesn't run it: it reacts to the pushes after.
-    expect(pushedCalls).toEqual([]);
+    // The push that brings a hook is the first it hears, as a workflow's is.
+    expect(reacted.map((x) => x.payload["after"])).toEqual([A]);
+    delivered.length = 0;
     const next = fakeEngine((h) => stored(h));
     expect(
       JSON.stringify(
@@ -2761,10 +3446,17 @@ describe("pushed reactions", () => {
       ),
     ).toContain('"ok":true');
     await drain(r.repoId);
-    expect(pushedCalls).toEqual([
+    expect(reacted.slice(1)).toEqual([
       expect.objectContaining({
-        pusher: expect.objectContaining({ name: "acme" }),
-        ref: MAIN,
+        event: "push",
+        key: MAIN,
+        payload: expect.objectContaining({
+          ref: MAIN,
+          before: A,
+          after: B,
+          sender: expect.objectContaining({ login: "acme" }) as unknown,
+          pulls: [],
+        }) as unknown,
         hooks: [0],
       }),
     ]);
@@ -2776,70 +3468,205 @@ describe("pushed reactions", () => {
         d.delivery.reason,
       ]),
     ).toEqual([["Hook", "tell|k", "hook"]]);
-    const after = await sql(r.repoId, (s) => ({
-      runs: PushHooksSql.selectRuns(s, 10, null),
-      applied: [
-        ...PushHooksSql.selectPushedApplied(
-          s,
-          `${String(RefsSql.lastLogSeq(s))}:${MAIN}`,
-        ),
-      ],
-    }));
-    expect(after.runs.map((x) => [x.hook, x.event, x.outcome])).toEqual([
-      ["tell", "pushed", "threw"],
+    const after = await sql(r.repoId, (s) =>
+      PushHooksSql.selectRuns(s, 10, null, true),
+    );
+    expect(after.map((x) => [x.hook, x.event, x.outcome, x.new])).toEqual([
+      ["tell", "push", "threw", B],
+      ["tell", "push", "threw", A],
     ]);
-    expect(after.runs[0]?.message).toContain("#99");
-    expect(after.applied).toEqual(["tell"]);
-    // Again (a retry of the same update): the hook already applied, so it doesn't run.
+    expect(after[0]?.message).toContain("#99");
+    // Again (a retry of the same event): the hook already heard it, so it doesn't run.
     await sql(r.repoId, (s) =>
       QueueSql.enqueue(
         s,
         {
-          type: "pushhooks/pushed",
-          event: `${String(RefsSql.lastLogSeq(s))}:${MAIN}`,
-          ref: MAIN,
-          old: A,
-          new: B,
-          pusher: {
-            name: "acme",
-            kind: "user",
-            accountId: OWNER_ID,
-            ownerId: null,
-          },
+          type: "pushhooks/event",
+          seq: s
+            .exec<{ seq: number }>(
+              "SELECT max(seq) AS seq FROM repo_events WHERE type = 'refs.pushed'",
+            )
+            .one().seq,
+          event: "push",
+          action: null,
+          standing: "writer",
           attempt: 1,
         },
         { priority: 0, scheduled: 0 },
       ),
     );
     await drain(r.repoId);
-    expect(pushedCalls).toHaveLength(1);
-    // A write with no login at hand (the merge queue's): the directory names its pusher.
-    await sql(r.repoId, (s) =>
-      QueueSql.enqueue(
-        s,
+    expect(reacted).toHaveLength(2);
+  });
+});
+
+describe("a stopped agent's push", () => {
+  const HELPER_ID = 2 ** 40 + 5;
+  const helper: Principal = {
+    kind: "agent",
+    id: HELPER_ID,
+    login: "helper",
+    owner: OWNER_ID,
+    chain: [OWNER_ID],
+    token: null,
+    credential: { kind: "session" },
+    session: "sess-1",
+    grantVersion: 2,
+  };
+  const stopped: Principal = {
+    ...helper,
+    stopped: { at: 1_700_000_000_000, by: "mona" },
+  };
+  const SAVED = "refs/heads/ended/helper/20261215T2315Z";
+  /** What the write queued that would start something: a workflow, or a `push` hook. */
+  const started = (repoId: number): Promise<string[]> =>
+    sql(repoId, (q) =>
+      q
+        .exec<{ type: string }>(
+          "SELECT type FROM actor_queue WHERE type IN ('ci/dispatch', 'pushhooks/event') ORDER BY type",
+        )
+        .toArray()
+        .map((row) => row.type),
+    );
+  const registered = async (): Promise<
+    Awaited<ReturnType<typeof repository>>
+  > => {
+    const r = await repository("private");
+    await sql(r.repoId, (q) =>
+      PushHooksSql.writeRegistration(
+        q,
         {
-          type: "pushhooks/pushed",
-          event: `999:${MAIN}`,
-          ref: MAIN,
-          old: A,
-          new: B,
-          pusher: {
-            name: null,
-            kind: "user",
-            accountId: OWNER_ID,
-            ownerId: null,
+          ref: "refs/heads/main",
+          registration: {
+            tree: "f".repeat(40),
+            bundle: "e".repeat(40),
+            builtins: { "keep-comments": null },
+            hooks: [
+              {
+                module: "register.ts",
+                name: "tell",
+                event: "push",
+                ref: null,
+                paths: null,
+                content: false,
+                partial: false,
+                catches: false,
+                from: null,
+              },
+            ],
           },
-          attempt: 1,
+          code: "export default 1;",
         },
-        { priority: 0, scheduled: 0 },
+        {
+          act: actOf(OWNER_ID, null, { login: "acme" }),
+          ref: "refs/heads/main",
+          old: "0".repeat(40),
+          new: "a".repeat(40),
+          pull: null,
+        },
+        Date.now(),
       ),
     );
-    await drain(r.repoId);
-    expect(pushedCalls[1]?.pusher.name).toBe("acme");
+    return r;
+  };
+
+  it("saves its work to its own ended/ branch, and that starts no workflow and no push hook", async () => {
+    const r = await registered();
+    const { engine } = fakeEngine((h) => stored(h));
+    const logged = vi.spyOn(console, "log");
+    expect(
+      await push(
+        await pushClaim(stopped),
+        r.name,
+        [{ ref: SAVED, old: ZERO_OID, new: A }],
+        engine,
+      ),
+    ).toEqual({ report: { unpack: "ok", refs: [{ ref: SAVED, ok: true }] } });
+    expect(await sql(r.repoId, (q) => RefsSql.select(q, SAVED))).toBeDefined();
+    expect(await started(r.repoId)).toEqual([]);
+    // The save is audited on its own line: what, where, and under whose stop.
+    const audit = logged.mock.calls
+      .map(([line]: unknown[]) => line)
+      .filter(
+        (line): line is string =>
+          typeof line === "string" && line.includes('"stopped-save"'),
+      )
+      .map((line): unknown => JSON.parse(line));
+    logged.mockRestore();
+    expect(audit).toEqual([
+      expect.objectContaining({
+        event: "stopped-save",
+        repoId: r.repoId,
+        ref: SAVED,
+        commit: A,
+        login: "helper",
+        stoppedBy: "mona",
+        stoppedAt: 1_700_000_000_000,
+      }),
+    ]);
+  });
+
+  it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {
+    const r = await registered();
+    const { engine } = fakeEngine((h) => stored(h));
+    for (const ref of ["refs/heads/topic", "refs/for/main", "refs/tags/v1"])
+      expect(
+        await push(
+          await pushClaim(stopped),
+          r.name,
+          [{ ref, old: ZERO_OID, new: A }],
+          engine,
+        ),
+        ref,
+      ).toMatchObject({
+        report: {
+          refs: [
+            {
+              ref,
+              error: expect.stringContaining("mona stopped you") as unknown,
+            },
+          ],
+        },
+      });
+    expect(await started(r.repoId)).toEqual([]);
+    expect(
+      await push(
+        await pushClaim(helper),
+        r.name,
+        [{ ref: "refs/heads/topic", old: ZERO_OID, new: A }],
+        engine,
+      ),
+    ).toMatchObject({ report: { refs: [{ ok: true }] } });
+    expect(await started(r.repoId)).toEqual(["ci/dispatch", "pushhooks/event"]);
+  });
+
+  it("is refused at a route of its own: an issue, a comment, a merge", async () => {
+    const r = await registered();
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: stopped,
+    });
+    for (const [method, path] of [
+      ["POST", "/issues"],
+      ["POST", "/issues/1/comments"],
+      ["PUT", "/pulls/1/merge"],
+      ["PATCH", "/"],
+    ] as const) {
+      const res = await domain(r.repoId).fetch("https://repo" + path, {
+        method,
+        headers: { Authorization: "Bearer " + seal },
+        body: "{}",
+      });
+      expect(res.status, method + " " + path).toBe(403);
+      expect(await res.json(), path).toMatchObject({ type: "agent-stopped" });
+    }
   });
 });
 
 describe("updateRefusal", () => {
+  const why = (...asked: Parameters<typeof updateRefusal>): string | null =>
+    updateRefusal(...asked)?.error ?? null;
   const rule: Protection.Summary = {
     pattern: "refs/heads/main",
     pr: false,
@@ -2861,74 +3688,41 @@ describe("updateRefusal", () => {
     githost: null,
     changed: new Map(),
   });
+  const none = () => ({ ok: false, why: "" }) as const;
   const update = { ref: "refs/heads/main", old: A, new: B };
 
   it("holds a protected branch's force and linear-history rules, failing closed", () => {
-    expect(updateRefusal(update, facts(false, false), [rule], [])).toBeNull();
-    expect(updateRefusal(update, facts(true, false), [rule], [])).toContain(
+    expect(why(update, facts(false, false), [rule], [], none)).toBeNull();
+    expect(why(update, facts(true, false), [rule], [], none)).toContain(
       "force pushes are not allowed",
     );
     // An admin may force-push past a rule that doesn't enforce admins, as on GitHub; not where it does.
+    expect(why(update, facts(true, false), [rule], [], none, true)).toBeNull();
     expect(
-      updateRefusal(update, facts(true, false), [rule], [], true),
-    ).toBeNull();
-    expect(
-      updateRefusal(
+      why(
         update,
         facts(true, false),
         [{ ...rule, enforceAdmins: true }],
         [],
+        none,
         true,
       ),
     ).toContain("force pushes are not allowed");
-    expect(updateRefusal(update, facts(false, true), [rule], [])).toContain(
+    expect(why(update, facts(false, true), [rule], [], none)).toContain(
       "merge commits are not allowed",
     );
-    expect(updateRefusal(update, facts(false, null), [rule], [])).toContain(
+    expect(why(update, facts(false, null), [rule], [], none)).toContain(
       "couldn't verify linear history",
     );
     expect(
-      updateRefusal(
+      why(
         update,
         { ...facts(false, false), protect: new Map() },
         [rule],
         [],
+        none,
       ),
     ).toContain("more updates than this host checks in one push");
-  });
-
-  it("holds the hooks rule where it applies, on a push that changes .githost/, failing closed", () => {
-    const changing = (
-      paths: string[] | null,
-      truncated = false,
-      githost: string | null = "refs/heads/main",
-    ) => ({
-      ...facts(false, false),
-      githost,
-      changed: new Map([
-        [
-          "refs/heads/main",
-          paths === null
-            ? null
-            : { paths, reverted: [], oids: null, truncated },
-        ],
-      ]),
-    });
-    const refuse = (f: ReturnType<typeof changing>, ruled = true) =>
-      updateRefusal(update, f, [], [], false, ruled);
-    expect(refuse(changing([".githost/register.ts", "README.md"]))).toContain(
-      "only a repository admin, or a grant naming .githost/, can change the hooks",
-    );
-    // Not ruled here (an admin, a grant naming .githost/, or another branch): it lands.
-    expect(refuse(changing([".githost/register.ts"]), false)).toBeNull();
-    // .githost/ changes, but not the hooks: it lands.
-    expect(refuse(changing([".githost/config"]))).toBeNull();
-    // The paths couldn't be read whole: it fails closed, only when .githost/ changes.
-    expect(refuse(changing(null))).toContain("larger than githost checks");
-    expect(refuse(changing(["README.md"], true))).toContain(
-      "larger than githost checks",
-    );
-    expect(refuse(changing(null, false, null))).toBeNull();
   });
 });
 
@@ -3018,6 +3812,12 @@ async function imports(
   );
 }
 
+/** An import's start, declaring `size` bytes. */
+const sized = (size: number) => ({
+  method: "POST",
+  body: JSON.stringify({ size }),
+});
+
 describe("RepoService /imports", () => {
   it("takes a part through RepoService, and applies a bundle's refs on complete", async () => {
     const r = await repository("private");
@@ -3027,7 +3827,10 @@ describe("RepoService /imports", () => {
     const started = await imports(
       claim,
       `acme/${r.name}`,
-      { method: "POST" },
+      sized(
+        encoder.encode("# v2 git bundle\n" + A + " refs/heads/main\n\nPACK")
+          .byteLength,
+      ),
       engine,
     );
     expect(started.status).toBe(201);
@@ -3099,13 +3902,7 @@ describe("RepoService /imports", () => {
   it("asks the engine for a push's checks and holds a protected branch's rules", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     await sql(r.repoId, (s) =>
-      ProtectionSql.put(
-        s,
-        "main",
-        { ...Protection.MIGRATED, reviews: null },
-        null,
-        1,
-      ),
+      Rules.put(s, "main", { ...Protection.MIGRATED, reviews: null }, null, 1),
     );
     const claim = await importClaim(OWNER);
     const { engine, calls } = importEngine((req) =>
@@ -3114,12 +3911,7 @@ describe("RepoService /imports", () => {
       }),
     );
     const complete = async (updates?: unknown) => {
-      const started = await imports(
-        claim,
-        `acme/${r.name}`,
-        { method: "POST" },
-        engine,
-      );
+      const started = await imports(claim, `acme/${r.name}`, sized(4), engine);
       const { id } = await started.json<{ id: string }>();
       const bytes = encoder.encode("PACK");
       const part = await (
@@ -3203,12 +3995,7 @@ describe("RepoService /imports", () => {
         },
       },
     };
-    const started = await imports(
-      claim,
-      `acme/${r.name}`,
-      { method: "POST" },
-      slow,
-    );
+    const started = await imports(claim, `acme/${r.name}`, sized(4), slow);
     const { id } = await started.json<{ id: string }>();
     const bytes = encoder.encode("PACK");
     const put = await imports(
@@ -3238,12 +4025,7 @@ describe("RepoService /imports", () => {
     const { engine } = importEngine((req) =>
       bundled(req, [{ ref: "refs/heads/main", oid: B }]),
     );
-    const started = await imports(
-      claim,
-      `acme/${r.name}`,
-      { method: "POST" },
-      engine,
-    );
+    const started = await imports(claim, `acme/${r.name}`, sized(4), engine);
     const { id } = await started.json<{ id: string }>();
     const bytes = encoder.encode("PACK");
     const put = await imports(
@@ -3315,7 +4097,7 @@ describe("RepoService /imports", () => {
     const reader = await imports(
       await importClaim(OTHER),
       `acme/${r.name}`,
-      { method: "POST" },
+      sized(4),
       engine,
     );
     expect(reader.status).toBe(403);
@@ -3328,12 +4110,7 @@ describe("RepoService /imports", () => {
     const { engine } = importEngine((req) => bundled(req, []));
     const statuses = await Promise.all(
       Array.from({ length: MAX_OPEN_IMPORTS + 3 }, async () => {
-        const res = await imports(
-          claim,
-          `acme/${r.name}`,
-          { method: "POST" },
-          engine,
-        );
+        const res = await imports(claim, `acme/${r.name}`, sized(4), engine);
         await res.body?.cancel();
         return res.status;
       }),
@@ -3346,6 +4123,122 @@ describe("RepoService /imports", () => {
         (s) => s.exec("SELECT * FROM imports").toArray().length,
       ),
     ).toBe(MAX_OPEN_IMPORTS);
+    // The refused starts' reservations are released, each once.
+    await runInDurableObject(
+      domain(r.repoId),
+      (_i, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "DELETE FROM actor_queue WHERE type = 'imports/expire'",
+        );
+      },
+    );
+    await drain(r.repoId);
+    expect(r.tenant.settles.filter((x) => x.bytes === 0)).toHaveLength(3);
+  });
+
+  it("reserves an import's declared size from its start, takes only parts that make it, and releases it when the import goes", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const { engine } = importEngine((req) => bundled(req, []));
+    // A start names its size.
+    const bare = await imports(
+      claim,
+      `acme/${r.name}`,
+      { method: "POST" },
+      engine,
+    );
+    expect(bare.status).toBe(422);
+    await bare.body?.cancel();
+    // Past the payer's storage, it's refused, and nothing is opened.
+    r.tenant.overLimit = true;
+    const over = await imports(
+      claim,
+      `acme/${r.name}`,
+      sized(PART + 1),
+      engine,
+    );
+    expect(over.status).toBe(403);
+    expect(await over.text()).toContain("over its storage limit");
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
+    r.tenant.overLimit = false;
+    const started = await imports(
+      claim,
+      `acme/${r.name}`,
+      sized(PART + 4),
+      engine,
+    );
+    expect(started.status).toBe(201);
+    const { id, size, parts } = await started.json<{
+      id: string;
+      size: number;
+      parts: number;
+    }>();
+    expect([size, parts]).toEqual([PART + 4, 2]);
+    expect(r.tenant.reserved).toEqual([PART + 1, PART + 4]);
+    // Each part is the length the size makes it, and there are as many as it makes.
+    const put = async (n: number, bytes: number): Promise<Response> =>
+      await imports(
+        claim,
+        `acme/${r.name}/${id}/parts/${String(n)}`,
+        { method: "PUT", body: new Uint8Array(bytes), length: bytes },
+        engine,
+      );
+    const short = await put(2, 3);
+    expect(short.status).toBe(400);
+    expect(await short.text()).toContain("part 2 of this import is 4 bytes");
+    const third = await put(3, 4);
+    expect(third.status).toBe(400);
+    expect(await third.text()).toContain("this import has 2 parts");
+    const last = await put(2, 4);
+    expect(last.status).toBe(200);
+    await last.body?.cancel();
+    // Abandoned, it counts until it goes; then its reservation is released.
+    expect(r.tenant.settles).toEqual([]);
+    await drain(r.repoId);
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
+    expect(r.tenant.settles).toEqual([
+      {
+        id: "import:" + id,
+        reservationId: "res-" + String(r.repoId),
+        bytes: 0,
+      },
+    ]);
+  });
+
+  it("hands an import's reservation to its first complete's receive", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const { engine } = importEngine((req) =>
+      bundled(req, [{ ref: "refs/heads/main", oid: A }]),
+    );
+    const { id } = await (
+      await imports(claim, `acme/${r.name}`, sized(4), engine)
+    ).json<{ id: string }>();
+    const bytes = encoder.encode("PACK");
+    const part = await (
+      await imports(
+        claim,
+        `acme/${r.name}/${id}/parts/1`,
+        { method: "PUT", body: bytes, length: bytes.byteLength },
+        engine,
+      )
+    ).json<{ partNumber: number; etag: string }>();
+    const done = await imports(
+      claim,
+      `acme/${r.name}/${id}/complete`,
+      { method: "POST", body: JSON.stringify({ parts: [part] }) },
+      engine,
+    );
+    expect(done.status, await done.clone().text()).toBe(200);
+    await done.body?.cancel();
+    // One reservation, the start's: the receive settled it, and nothing released it twice.
+    expect(r.tenant.reserved).toEqual([4]);
+    await drain(r.repoId);
+    expect(r.tenant.settles.map((x) => x.id)).not.toContain("import:" + id);
   });
 
   it("holds at most MAX_OPEN_IMPORTS open, and refuses more than 5,000 updates before the engine", async () => {
@@ -3354,21 +4247,11 @@ describe("RepoService /imports", () => {
     const { engine, calls } = importEngine((req) => bundled(req, []));
     const ids: string[] = [];
     for (let i = 0; i < MAX_OPEN_IMPORTS; i += 1) {
-      const res = await imports(
-        claim,
-        `acme/${r.name}`,
-        { method: "POST" },
-        engine,
-      );
+      const res = await imports(claim, `acme/${r.name}`, sized(4), engine);
       expect(res.status).toBe(201);
       ids.push((await res.json<{ id: string }>()).id);
     }
-    const fifth = await imports(
-      claim,
-      `acme/${r.name}`,
-      { method: "POST" },
-      engine,
-    );
+    const fifth = await imports(claim, `acme/${r.name}`, sized(4), engine);
     expect(fifth.status).toBe(409);
     expect(await fifth.text()).toContain(
       `at most ${String(MAX_OPEN_IMPORTS)} imports open`,
@@ -3410,7 +4293,7 @@ describe("RepoService /imports", () => {
       bundled(req, [], { error: "missing objects", stored: false }),
     );
     const { id } = await (
-      await imports(claim, `acme/${r.name}`, { method: "POST" }, engine)
+      await imports(claim, `acme/${r.name}`, sized(4), engine)
     ).json<{ id: string }>();
     const bytes = encoder.encode("PACK");
     const part = await (
@@ -3445,7 +4328,7 @@ describe("RepoService /imports", () => {
     const claim = await importClaim(OWNER);
     const { engine } = importEngine((req) => bundled(req, []));
     const { id } = await (
-      await imports(claim, `acme/${r.name}`, { method: "POST" }, engine)
+      await imports(claim, `acme/${r.name}`, sized(4), engine)
     ).json<{ id: string }>();
     await drain(r.repoId);
     expect(

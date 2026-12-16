@@ -4,6 +4,8 @@
 // repositories opened before execution, and one Domain call per source on the caller's seal. What
 // each field may load is fixed in graphql-sources.ts, which graphql-plan.ts charges. Nothing here
 // decides access or changes state on its own: every Domain decides on the seal.
+import { JOB_ID } from "@githost/directory/read";
+import { JOB_USER } from "@githost/github-shapes/users";
 import { Kind, type GraphQLResolveInfo, type SelectionSetNode } from "graphql";
 import {
   accountNodeId,
@@ -37,7 +39,8 @@ import { FORK_VIEW_FIELDS } from "./graphql-sources.ts";
 /** What every resolver reads: the request's data, its plan, and who is asking. */
 interface GraphqlContext {
   readonly origin: string;
-  readonly viewer: Principal;
+  /** The account asking; null for a CI job's token, which acts as github-actions[bot]. */
+  readonly viewer: Principal | null;
   readonly scopes: GraphqlScopes;
   readonly data: GraphqlData;
   readonly plan: GraphqlPlan;
@@ -102,8 +105,9 @@ interface Input<T> {
  * omitted one absent and passes an explicit one as null, and a client can send "". All three mean
  * "not given", as they always have.
  */
-const given = (s: string | null | undefined): string | undefined =>
-  s === undefined || s === null || s === "" ? undefined : s;
+const given = <T extends string | boolean>(
+  v: T | null | undefined,
+): T | undefined => (v === undefined || v === null || v === "" ? undefined : v);
 /** A number argument: absent and null alike are not given. */
 const givenNumber = (n: number | null | undefined): number | undefined =>
   n === undefined || n === null ? undefined : n;
@@ -351,6 +355,7 @@ function actorOf(
 /** The caller, from the seal it verified with: no further call. */
 function viewerOf(ctx: GraphqlContext): ActorNode {
   const p = ctx.viewer;
+  if (p === null) return new ActorNode(ctx, JOB_USER);
   return new ActorNode(ctx, {
     id: p.id,
     login: p.login,
@@ -360,7 +365,7 @@ function viewerOf(ctx: GraphqlContext): ActorNode {
 
 /** Whether `a` is the caller (an agent's own account, not its owner's). */
 const isViewer = (ctx: GraphqlContext, a: Repo.Actor | null): boolean =>
-  a !== null && a.accountId === ctx.viewer.id;
+  a !== null && a.accountId === (ctx.viewer?.id ?? JOB_ID);
 
 // ---- repositories ----
 
@@ -2193,6 +2198,10 @@ interface CreateRepositoryArgs {
   readonly description: string | null | undefined;
   readonly visibility: string;
   readonly template: boolean | null | undefined;
+  readonly homepageUrl: string | null | undefined;
+  readonly hasWikiEnabled: boolean | null | undefined;
+  readonly hasIssuesEnabled: boolean | null | undefined;
+  readonly teamId: string | null | undefined;
 }
 interface CreateIssueArgs {
   readonly repositoryId: string;
@@ -2401,12 +2410,23 @@ const rootValue = {
         "UNPROCESSABLE",
         "template repositories are not supported",
       );
+    if (given(i.teamId) !== undefined)
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "teamId gives a team access to an organization's repository; this creates one for the viewer",
+      );
     const description = given(i.description);
+    const homepage = given(i.homepageUrl);
+    const wiki = given(i.hasWikiEnabled);
+    const issues = given(i.hasIssuesEnabled);
     const made = await ctx.data
       .createRepository(
         {
           name: i.name,
           ...(description === undefined ? {} : { description }),
+          ...(homepage === undefined ? {} : { homepage }),
+          ...(wiki === undefined ? {} : { has_wiki: wiki }),
+          ...(issues === undefined ? {} : { has_issues: issues }),
           visibility: i.visibility === "PUBLIC" ? "public" : "private",
         },
         ctx.createRepo,
@@ -2690,8 +2710,8 @@ const rootValue = {
     };
   },
   /**
-   * GitHub's updatePullRequest: each field given replaces it. A baseRefName other than the pull's
-   * own is refused (changing the base isn't supported yet); gh sends the unchanged one.
+   * GitHub's updatePullRequest: each field given replaces it. gh sends baseRefName with every edit,
+   * unchanged or not.
    */
   async updatePullRequest(
     { input: i }: Input<UpdatePullRequestArgs>,

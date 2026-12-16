@@ -20,8 +20,8 @@ interface ListAsk {
   readonly undated: boolean;
   /** The cursor a page gave as `next`; null for the first page. */
   readonly after: string | null;
-  /** The viewer may write the default branch. */
-  readonly canWrite: boolean;
+  /** Why the viewer can't write a path on a branch; null when they can't write at all. */
+  readonly writes: RecordBoard.Writes | null;
 }
 
 /** Where a card sits: dated (0) or undated (1), then where it begins (its start, else its due), due and path. */
@@ -105,6 +105,7 @@ function readList(
     startKey: RecordBoard.keyOr(schema.start, "start"),
     parentKey: RecordBoard.keyOr(schema.parent, "parent"),
     closed: schema.state.closed,
+    aliases: RecordSchema.aliasesOf(schema.state),
   };
   const under = project === "" ? "" : project + "/";
   const range = [
@@ -126,7 +127,11 @@ function readList(
       diverged: number;
       parent: string | null;
       parent_written: string | null;
-    }>(RecordBoard.BOARD_ALL, ...range, Record_.BOARD_SCAN)
+      state0: string | null;
+      rank0: string | null;
+      who0: string | null;
+      // Issue files alone (null for BOARD_ITEMS' project): a numbered issue has no dates to place.
+    }>(RecordBoard.BOARD_ALL, ...range, null, null, Record_.BOARD_SCAN)
     .toArray();
   const truncated =
     sql
@@ -205,8 +210,7 @@ function readList(
     number: r.number,
     title: r.title,
     state: item.state,
-    column:
-      item.state !== null && listed.includes(item.state) ? item.state : null,
+    column: RecordSchema.columnOf(item.state, listed, keys.aliases),
     start: item.start,
     due: item.due,
     pastDue: pastDue(item),
@@ -221,7 +225,7 @@ function readList(
     children: children.get(r.path) ?? { total: 0, closed: 0, late: 0 },
     assignees: item.assignees,
     labels: item.labels,
-    movable: ask.canWrite && r.branch === null,
+    ...RecordBoard.moves(ask.writes, r),
   }));
   const last = page.at(-1);
   const query = dated.query;

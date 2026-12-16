@@ -18,6 +18,8 @@
 // so the refusal says nothing about whether a login exists.
 
 import type * as Account from "../account/account.ts";
+import type * as Claims from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import type * as Rate from "@githost/lib/ratelimit";
 import type * as Routes from "../routes.ts";
 
@@ -89,6 +91,9 @@ interface TokenLimits {
   readonly paths: readonly string[] | null;
 }
 
+/** The kind of credential a token's maker presented. */
+type MadeWith = Claims.Credential["kind"];
+
 /** What defines a token. Its id is minted with it, so Def extends Ref. */
 interface TokenDef extends TokenRef, TokenLimits {
   /** The organization whose agents it manages ("agents: write"); null: none. Never a full token's. */
@@ -101,6 +106,10 @@ interface TokenDef extends TokenRef, TokenLimits {
   readonly expiresAt: number | null;
   /** A session's: the personal token whose sign-in opened it; null otherwise. */
   readonly openedBy: string | null;
+  /** Who made it: null for a session, or with no principal. */
+  readonly madeBy: number | null;
+  /** What its maker presented: null with no maker, or for a token from before it was kept. */
+  readonly madeWith: MadeWith | null;
 }
 
 interface TokenVal extends TokenDef {
@@ -127,6 +136,8 @@ type TokenRow = {
   readonly createdAt: number;
   readonly openedBy: string | null;
   readonly agentsOrg: number | null;
+  readonly madeBy: number | null;
+  readonly madeWith: string | null;
 };
 
 /** A stored row that doesn't decode: the row is damaged, never the caller's error. */
@@ -174,6 +185,19 @@ function decodeStrings(column: string, text: string | null): string[] | null {
   return strings;
 }
 
+function decodeMadeWith(text: string | null): MadeWith | null {
+  switch (text) {
+    case null:
+    case "signed-in":
+    case "token":
+    case "session":
+    case "connector":
+      return text;
+    default:
+      throw malformed("madeWith");
+  }
+}
+
 /** A row as a token; a row that doesn't decode throws rather than pass for one. */
 function fromTokenRow(row: TokenRow): TokenVal {
   return {
@@ -183,6 +207,7 @@ function fromTokenRow(row: TokenRow): TokenVal {
     repositories: decodeRepositories(row.repositories),
     refs: decodeStrings("refs", row.refs),
     paths: decodeStrings("paths", row.paths),
+    madeWith: decodeMadeWith(row.madeWith),
   };
 }
 
@@ -219,11 +244,51 @@ function parseToken(token: string): ParsedToken | undefined {
   return { kind, version, accountId };
 }
 
-/** The one refusal of a credential: the same body whatever was wrong with it. */
+/**
+ * The refusal of a credential: the same body whatever was wrong with it, but for an ended agent's
+ * own token (endedAgent).
+ */
 const BAD_CREDENTIALS = {
   type: "bad_credentials",
   message: "Bad credentials",
 } as const;
+
+/** The types of endedAgent's refusals. */
+const AGENT_REVOKED = "agent-revoked";
+const AGENT_RETIRED = "agent-retired";
+
+/**
+ * The 401 for a token an ended agent really held, found by its hash: that the agent was revoked or
+ * retired, and when, so it can tell that from a broken token. Never who did it or why, nor that it
+ * followed an agent above it: whoever holds a leaked token reads this too.
+ */
+function endedAgent(entity: {
+  readonly revokedAt: number | null;
+  readonly retiredAt: number | null;
+}): HttpError {
+  const { revokedAt, retiredAt } = entity;
+  const at = new Date(retiredAt ?? revokedAt ?? 0)
+    .toISOString()
+    .replace(/\.\d+Z$/, "Z");
+  return new HttpError({
+    status: 401,
+    type: retiredAt === null ? AGENT_REVOKED : AGENT_RETIRED,
+    message:
+      "This agent was " +
+      (retiredAt === null ? "revoked" : "retired") +
+      " at " +
+      at,
+  });
+}
+
+/** What endedAgent's refusal says, for a front to answer in place of its "bad credentials"; undefined for any other error. */
+function endedAgentMessage(error: unknown): string | undefined {
+  return error instanceof HttpError &&
+    error.status === 401 &&
+    (error.type === AGENT_REVOKED || error.type === AGENT_RETIRED)
+    ? error.message
+    : undefined;
+}
 
 /**
  * What a bearer for POST /verify names, or null when its shape alone refuses it: not this format
@@ -349,7 +414,8 @@ interface CredentialSessionOpened {
 }
 
 /**
- * When a new token stops working: auth's default (DEFAULT_TOKEN_MS, 90 days), a time within a
+ * When a new token stops working: auth's default (DEFAULT_TOKEN_MS, 90 days, for a person's; never
+ * for an agent's, or with the token that gives it), a time within a
  * year (MAX_TOKEN_MS), or never, which an agent's token may be (an agent supervisor runs for months
  * on one token) and a person's fine-grained one (as GitHub's), but never a person's full token.
  */
@@ -381,6 +447,11 @@ interface CredentialFullTokenBody {
   readonly expires: TokenExpiry;
 }
 
+/** POST /tokens' body from auth itself, for a new agent's creator: with what they presented. */
+interface CredentialIssueBody extends CredentialTokenCreateBody {
+  readonly madeWith: MadeWith | null;
+}
+
 /** An agent a token made, issued a token for or changed the grant of, and when it first did. A type, so it is a row. */
 type CredentialTokenAgent = {
   readonly agentId: number;
@@ -394,8 +465,82 @@ interface CredentialTokenAgents {
 }
 
 /** POST /tokens/:tokenId/agents: the agent the token made, issued a token for or changed the grant of. */
+/** The warnings before an agent's tokens run out: a week before, and the day before. */
+type CredentialEndingWarning = "week" | "day";
+
+/** An agent whose last token ends, or ended, at `endsAt`, as it said of itself. */
+interface CredentialEndingAgent {
+  readonly agentId: number;
+  readonly login: string;
+  readonly endsAt: number;
+  readonly madeAt: number;
+  /** When its tokens were last used, as of the warning; null: never. */
+  readonly usedAt: number | null;
+}
+
+/** POST /tokens/ending, at the person an agent answers to: the last of its tokens ends at `endsAt`. */
+interface CredentialEndingBody extends CredentialEndingAgent {
+  /** The agents above it, up to the person, who isn't in it. */
+  readonly chain: readonly number[];
+  readonly warning: CredentialEndingWarning;
+}
+
+/** An agent in the list: being carried on until `until`, or refused, and what its Account said. */
+interface CredentialEndingListed extends CredentialEndingAgent {
+  readonly until: number | null;
+  readonly refused: string | null;
+  /**
+   * A token of this person's that made it, or one above it, or gave one a token, was revoked since, or
+   * is gone: it may be what a stolen token left. Null: none was.
+   */
+  readonly madeWith: "revoked" | "gone" | null;
+}
+
+/** GET /tokens/ending: the agents whose tokens end within a week or have, soonest first. */
+interface CredentialEndingList {
+  readonly agents: readonly CredentialEndingListed[];
+  /** More than the list holds. */
+  readonly more: boolean;
+}
+
+/** Most agents one PUT /tokens/ending carries on, and the list names. */
+const MAX_ENDING = 200;
+
+/** PUT /tokens/ending: the person carries these agents of their list on until `expiresAt`. */
+interface CredentialCarryBody {
+  readonly agents: readonly number[];
+  readonly expiresAt: number;
+}
+
+/** PUT /tokens/end, at an agent, by its owner signed in: its tokens go on until `expiresAt`. */
+interface CredentialEndBody {
+  readonly expiresAt: number;
+}
+
 interface CredentialTokenAgentBody {
   readonly agentId: number;
+}
+
+/** A runner a token registered, and when. A type, so it is a row. */
+type CredentialTokenRunner = {
+  /** Whose runner it is: this person, or an organization. */
+  readonly ownerId: number;
+  readonly runnerId: string;
+  readonly name: string;
+  readonly at: number;
+};
+
+/** GET /tokens/:tokenId/runners: a page by runner id; `next` is the `after` of the next, null: last. */
+interface CredentialTokenRunners {
+  readonly runners: readonly CredentialTokenRunner[];
+  readonly next: string | null;
+}
+
+/** POST /tokens/:tokenId/runners: the runner the token is registering for an organization. */
+interface CredentialTokenRunnerBody {
+  readonly ownerId: number;
+  readonly runnerId: string;
+  readonly name: string;
 }
 
 /** POST /tokens' answer: the token's text, shown once, and the token. */
@@ -454,9 +599,21 @@ export type {
   CredentialSessionOpened as SessionOpened,
   CredentialFullTokenBody as FullTokenBody,
   CredentialTokenCreateBody as TokenCreateBody,
+  CredentialIssueBody as IssueBody,
+  MadeWith,
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
   CredentialTokenAgentBody as TokenAgentBody,
+  CredentialCarryBody as CarryBody,
+  CredentialEndBody as EndBody,
+  CredentialEndingAgent as EndingAgent,
+  CredentialEndingBody as EndingBody,
+  CredentialEndingList as EndingList,
+  CredentialEndingListed as EndingListed,
+  CredentialEndingWarning as EndingWarning,
+  CredentialTokenRunner as TokenRunner,
+  CredentialTokenRunners as TokenRunners,
+  CredentialTokenRunnerBody as TokenRunnerBody,
   TokenExpiry as Expiry,
   CredentialTokenCreated as TokenCreated,
   CredentialTokenRotated as TokenRotated,
@@ -479,11 +636,14 @@ export {
   hashToken as hash,
   verifiable,
   BAD_CREDENTIALS,
+  endedAgent,
+  endedAgentMessage,
   mintToken as mint,
   parseToken as parse,
   isLoginTailed,
   isTokenLive as isLive,
   TOKEN_VERSION as VERSION,
+  MAX_ENDING,
   MAX_TOKEN_MS,
   DEFAULT_TOKEN_MS,
   SESSION_MS,

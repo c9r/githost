@@ -22,10 +22,18 @@ import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import { engineDomain, engineService } from "@githost/engine/client";
 import type { CodeAction, Granted, GrantScope } from "@githost/engine/contract";
-import { mintDispatchClaims, mintPacksGrant, mintRepoSeal } from "./mint.ts";
+import * as PlanClient from "@githost/engine/plan-client";
+import type * as JobsPort from "./jobs-port.ts";
+import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
+import type * as PlanPort from "./plan-port.ts";
 import type * as Repo from "./repo.ts";
-import type * as Runner from "./runner-port.ts";
 import type * as Tenant from "./tenant-port.ts";
+
+/** git's pack of no objects: `PACK`, version 2, a count of 0, and the SHA-1 of those 12 bytes. */
+const EMPTY_PACK = Uint8Array.from(
+  atob("UEFDSwAAAAIAAAAAAp0IgjvYqOq1EK1qx1yCPP0+0x4="),
+  (c) => c.charCodeAt(0),
+);
 
 /** The constraint a rename to a name its owner already has meets (classify's naming). */
 const REPOS_OWNER_NAME = "repos.owner_id, repos.name_lc";
@@ -80,10 +88,19 @@ function tenantPort(env: Env): Tenant.Port {
           ref,
           r,
         );
-        return { ok: true, reservationId: held.reservationId };
+        return {
+          ok: true,
+          reservationId: held.reservationId,
+          notice: held.notice,
+        };
       } catch (error) {
         if (error instanceof HttpError && error.type === "over-limit")
-          return { ok: false, reason: "over-limit", message: error.message };
+          return {
+            ok: false,
+            reason: "over-limit",
+            message: error.message,
+            limit: error.planLimit,
+          };
         throw error;
       }
     },
@@ -98,13 +115,26 @@ function tenantPort(env: Env): Tenant.Port {
         return { ok: true };
       } catch (error) {
         if (error instanceof HttpError && error.type === "over-limit")
-          return { ok: false, reason: "over-limit", message: error.message };
+          return {
+            ok: false,
+            reason: "over-limit",
+            message: error.message,
+            limit: error.planLimit,
+          };
         throw error;
       }
     },
     async usage(tenantId) {
       const ref = { tenantId };
       return TenantClient.usage(await tenantAccess(env, ref, "usage"), ref);
+    },
+    async places(tenantId, body) {
+      const ref = { tenantId };
+      return TenantClient.askPlaces(
+        await tenantAccess(env, ref, "places"),
+        ref,
+        body,
+      );
     },
     async chargeCi(tenantId, body) {
       const ref = { tenantId };
@@ -126,12 +156,47 @@ function tenantPort(env: Env): Tenant.Port {
         body,
       );
     },
-    async unlist(tenantId, repoId) {
+    async removeStatus(homeId, statusId, from) {
+      const ref = { tenantId: homeId };
+      try {
+        await TenantClient.removeStatusFrom(
+          await tenantAccess(env, ref, "status"),
+          ref,
+          statusId,
+          from,
+        );
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) throw error;
+      }
+    },
+    async markAnswered(homeId, statusId, from) {
+      const ref = { tenantId: homeId };
+      try {
+        await TenantClient.markStatusAnswered(
+          await tenantAccess(env, ref, "status"),
+          ref,
+          statusId,
+          from,
+        );
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) throw error;
+      }
+    },
+    async unlist(tenantId, repoId, cause) {
       const ref = { tenantId };
       await TenantClient.unlist(
         await tenantAccess(env, ref, "unlist"),
         ref,
         repoId,
+        cause,
+      );
+    },
+    async audit(tenantId, body) {
+      const ref = { tenantId };
+      await TenantClient.audit(
+        await tenantAccess(env, ref, "audit"),
+        ref,
+        body,
       );
     },
     async teamIds(orgId, slugs) {
@@ -143,14 +208,22 @@ function tenantPort(env: Env): Tenant.Port {
       );
       return answer.teams;
     },
-    async expandTeams(orgId, slugs, actorId) {
+    async expandTeams(orgId, slugs, actorId, after) {
       const ref = { tenantId: orgId };
-      const answer = await TenantClient.expandTeams(
+      return TenantClient.expandTeams(
         await tenantAccess(env, ref, "teams"),
         ref,
-        { slugs, actorId },
+        { slugs, actorId, after },
       );
-      return answer.teams;
+    },
+    async owns(orgId, accountId) {
+      const ref = { tenantId: orgId };
+      const which = await TenantClient.membersWhich(
+        await tenantAccess(env, ref, "members"),
+        ref,
+        { ids: [accountId] },
+      );
+      return which.owners.includes(accountId);
     },
   };
 }
@@ -210,7 +283,8 @@ function directoryPort(env: Env): Directory.Port {
         DirectoryRead.reads(env.directory),
         [
           DirectoryRead.accountsByLoginsQuery(logins),
-          DirectoryRead.agentsByLoginsQuery(agents),
+          // A file that names a retired agent tells who stands in for it: its Inbox passes it on.
+          DirectoryRead.agentsByLoginsQuery(agents, "retired-too"),
           DirectoryRead.accountsByIdsQuery([ownerId]),
         ],
       );
@@ -228,6 +302,20 @@ function directoryPort(env: Env): Directory.Port {
               },
         ids,
       };
+    },
+    async siteAdmins(ownerId) {
+      const [owners, admins] = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          DirectoryRead.accountsByIdsQuery([ownerId]),
+          DirectoryRead.siteAdminsBetweenQuery(
+            "",
+            null,
+            DirectoryRead.MAX_LOOKUP,
+          ),
+        ],
+      );
+      return { owner: owners[0]?.login ?? null, ids: admins.map((a) => a.id) };
     },
     async takenNames(ownerIds, names) {
       if (ownerIds.length === 0 || names.length === 0) return new Set();
@@ -379,6 +467,13 @@ function enginePort(env: Env): Engine.Port {
       );
       return deleted;
     },
+    async receiveNothing(head) {
+      return engineDomain.receivePack(
+        { EngineDomain: env.EngineDomain },
+        head,
+        new Response(EMPTY_PACK).body,
+      );
+    },
     async putPack(granted, key, pack) {
       await engineService.put(
         { EngineService: env.EngineService },
@@ -472,62 +567,88 @@ function engineAnswer<T>(
   });
 }
 
-/**
- * The engine's Runner for a dispatch: `RunnerDomain.getByName(dispatchId)`, whose own name the
- * runner checks against the dispatch. 202 and 409 are taken; a runner's final refusal (FINAL, as
- * main's FINAL_STATUSES: the dispatch is wrong for it) ends it; anything else, thrown or answered,
- * is tried again later, its reason kept.
- */
-/** A runner's answers that mean never (main's FINAL_STATUSES): the dispatch itself is wrong for it. */
-const FINAL: ReadonlySet<number> = new Set([400, 404, 405, 413, 415, 422]);
+/** The runner's final refusal, and a job its object says is over: neither is ever asked again. */
+const REFUSED: ReadonlySet<number> = new Set([400, 404, 405, 409, 413, 422]);
 
-function runnerPort(env: Env): Runner.Port {
+/** One CI job's object in the engine, `<repoId>-<jobId>`, called under repo's `runner.job` claim. */
+function jobsPort(env: Env): JobsPort.Port {
+  const call = async (
+    repoId: number,
+    jobId: number,
+    path: "/job" | "/cancel" | "/stop",
+    body: unknown,
+  ): Promise<Response> => {
+    const seal = await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "runner.job", anonymous: true },
+      aud: ["engine"],
+      rid: crypto.randomUUID(),
+    });
+    return env.JobDomain.getByName(String(repoId) + "-" + String(jobId)).fetch(
+      "https://job" + path,
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + seal,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+  };
   return {
-    async dispatch(dispatch, repoId) {
+    async start(job) {
       try {
-        const token = await mintDispatchClaims(env.SERVICE_KEYS, {
-          repoId,
-          dispatch: dispatch.dispatchId,
-        });
-        const seal = await mintRepoSeal(env.SERVICE_KEYS, {
-          sub: { kind: "service", purpose: "runner.dispatch", anonymous: true },
-          aud: ["engine"],
-          rid: crypto.randomUUID(),
-        });
-        const res = await env.RunnerDomain.getByName(dispatch.dispatchId).fetch(
-          "https://runner/dispatch",
-          {
-            method: "POST",
-            headers: {
-              authorization: "Bearer " + seal,
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({ dispatch, token }),
-          },
-        );
-        const text = await res.text();
-        if (res.status === 202 || res.status === 409) return { kind: "taken" };
-        if (FINAL.has(res.status))
-          return {
-            kind: "refused",
-            error:
-              "the runner answered " +
-              String(res.status) +
-              (text.trim() === "" ? "" : ": " + text.slice(0, 200).trim()),
-          };
+        const res = await call(Number(job.repoId), job.jobId, "/job", job);
+        if (res.status === 202) {
+          const { handed } = await res.json<{ handed: boolean }>();
+          return { kind: "taken", handed };
+        }
+        const { message } = await fromHttpErrorResponse(res);
         return {
-          kind: "retry",
-          error:
-            "runner: " + String(res.status) + " " + text.slice(0, 200).trim(),
+          kind: REFUSED.has(res.status) ? "refused" : "retry",
+          error: message,
         };
       } catch (error) {
         return {
           kind: "retry",
-          error:
-            "runner: " +
-            (error instanceof Error ? error.message : String(error)),
+          error: error instanceof Error ? error.message : String(error),
         };
       }
+    },
+    async cancel(repoId, jobId) {
+      try {
+        const res = await call(repoId, jobId, "/cancel", {});
+        await res.body?.cancel();
+      } catch (error) {
+        console.error(
+          `ci: cancelling ${String(repoId)}-${String(jobId)}: ${String(error)}`,
+        );
+      }
+    },
+    async stop(repoId, jobId) {
+      const res = await call(repoId, jobId, "/stop", {});
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      await res.body?.cancel();
+    },
+  };
+}
+
+/** The engine's planner (EngineService /plan), under repo's `ci.plan` claim. */
+function planPort(env: Env): PlanPort.Port {
+  const access = async (): Promise<PlanClient.Access> => ({
+    EngineService: env.EngineService,
+    seal: await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "ci.plan", anonymous: true },
+      aud: ["engine"],
+      rid: crypto.randomUUID(),
+    }),
+  });
+  return {
+    async start(input) {
+      return PlanClient.start(await access(), input);
+    },
+    async step(input) {
+      return PlanClient.step(await access(), input);
     },
   };
 }
@@ -778,7 +899,8 @@ function portsFromEnv(env: Env, exports?: unknown): Repo.Ports {
     webhooks: WebhooksPort.portFromEnv(env),
     forks: forksPort(env),
     tenant: tenantPort(env),
-    runner: runnerPort(env),
+    planner: planPort(env),
+    jobs: jobsPort(env),
     directory: directoryPort(env),
     engine: enginePort(env),
     inbox: inboxPort(env),

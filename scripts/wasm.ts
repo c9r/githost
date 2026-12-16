@@ -1,4 +1,4 @@
-// The wasm modules the Workers load, built from crates/wire and crates/commit for
+// The wasm modules the Workers load, built from crates/wire, crates/commit and crates/workflow for
 // wasm32-unknown-unknown and staged at apps/<app>/build/<file>; and their place in the bin cache
 // (scripts/bin-cache.ts), keyed by each crate's source hash like the native binaries.
 //
@@ -24,6 +24,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CRATES: Readonly<Record<string, string>> = {
   "githost_wire.wasm": "githost-wire",
   "githost_commit.wasm": "githost-commit",
+  "githost_workflow.wasm": "githost-workflow",
 };
 
 /** The modules, by cargo's output name. */
@@ -41,6 +42,8 @@ const STAGED: readonly (readonly [built: string, file: string, app: string])[] =
     ["githost_commit.wasm", "commit.wasm", "gateway"],
     // repo's RepoDomain makes the commits now (apps/repo/src/commits/commit-wasm.ts).
     ["githost_commit.wasm", "commit.wasm", "repo"],
+    // The engine Worker plans workflow runs (apps/engine/src/plan).
+    ["githost_workflow.wasm", "workflow.wasm", "engine"],
   ];
 
 /**

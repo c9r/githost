@@ -1,19 +1,22 @@
 // The ci aspect's typed client (backend-client): one function per route in ci-routes.ts, each one
 // call to the repository's object `r<repoId>`. The caller passes the seal it acts with (a person's,
 // an agent's or a job's, or a front's on one), or none for an anonymous read.
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import type { Meter, State as RateState } from "@githost/lib/ratelimit";
+import {
+  pageQuery,
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
-import type * as Dispatch from "./ci-dispatch.ts";
+import { jobBase } from "./ci-path.ts";
 
 /** GET /ci/commits/:oid/checks' params: a page, by name (the default) or failing first. */
 interface CheckListParams extends Repo.PageParams {
   readonly order?: "name" | "state" | undefined;
 }
-
-const pageQuery = (q: Repo.PageParams): string =>
-  query({ cursor: q.cursor ?? null, limit: q.limit ?? null });
 
 /** `POST /ci/checks`: report a check run at a commit; its creator is the caller. */
 async function createCheck(
@@ -58,6 +61,7 @@ async function suiteChecks(
   const params = query({
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
+    skip: skipOf(q),
     filter: q.filter ?? null,
   });
   return (
@@ -149,6 +153,7 @@ async function listChecks(
   const params = query({
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
+    skip: skipOf(q),
     order: q.order === "state" ? "state" : null,
   });
   return (
@@ -187,6 +192,21 @@ async function createStatus(
   return (
     await callRepo(access, repoId, "POST", "/ci/statuses/" + seg(oid), create)
   ).json<Ci.StatusVal>();
+}
+
+/**
+ * `POST /ci/job/rate`: charge one API request to the job whose token `access` carries. 401 once
+ * the job has ended. `late`: a conditional read's cost, known only once it answered.
+ */
+async function chargeJob(
+  access: CollabAccess,
+  repoId: number,
+  meter: Meter,
+  late = false,
+): Promise<RateState> {
+  return (
+    await callRepo(access, repoId, "POST", "/ci/job/rate", { meter, late })
+  ).json<RateState>();
 }
 
 /** `GET /ci/commits/:oid/statuses`: the newest status per context, by context. */
@@ -234,62 +254,6 @@ async function rollup(
   ).json<Ci.Rollup>();
 }
 
-/**
- * `GET /ci/dispatches/:id/workflows`: the runner's read of its dispatch's workflow files, on the
- * dispatch claims it was sent with (api passes them on).
- */
-async function dispatchWorkflows(
-  access: CollabAccess,
-  repoId: number,
-  dispatchId: string,
-): Promise<Dispatch.Workflows> {
-  return (
-    await callRepo(
-      access,
-      repoId,
-      "GET",
-      "/ci/dispatches/" + seg(dispatchId) + "/workflows",
-    )
-  ).json<Dispatch.Workflows>();
-}
-
-/** `POST /ci/dispatches/:id/runs`: the runner registers a run of one of its dispatch's workflows. */
-async function registerRun(
-  access: CollabAccess,
-  repoId: number,
-  dispatchId: string,
-  body: Dispatch.RegisterBody,
-): Promise<Dispatch.Registered> {
-  return (
-    await callRepo(
-      access,
-      repoId,
-      "POST",
-      "/ci/dispatches/" + seg(dispatchId) + "/runs",
-      body,
-    )
-  ).json<Dispatch.Registered>();
-}
-
-/** `POST /ci/dispatches/:id/jobs/:jobId`: the runner reports a job; the answer says stop, or hands it its claims. */
-async function reportJob(
-  access: CollabAccess,
-  repoId: number,
-  dispatchId: string,
-  jobId: number,
-  body: Ci.JobReport,
-): Promise<Ci.JobAnswer> {
-  return (
-    await callRepo(
-      access,
-      repoId,
-      "POST",
-      "/ci/dispatches/" + seg(dispatchId) + "/jobs/" + String(jobId),
-      body,
-    )
-  ).json<Ci.JobAnswer>();
-}
-
 /** `GET /ci/workflows`: the repository's workflows, by id, with their count. */
 async function listWorkflows(
   access: CollabAccess,
@@ -329,6 +293,7 @@ async function listRuns(
     actor: q.actorId ?? null,
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
+    skip: skipOf(q),
   });
   const path =
     q.workflowId === undefined
@@ -367,80 +332,42 @@ async function listJobs(
   ).json<Ci.JobsPage>();
 }
 
-/** Which jobs a re-run runs: every job, the failed ones, or one job (by its id). */
+/** Which jobs a re-run runs: a run's every job or its failed ones, or one job (its run is the job's). */
 type RerunWhich =
-  | { readonly kind: "all" }
-  | { readonly kind: "failed" }
+  | { readonly kind: "all"; readonly runId: number }
+  | { readonly kind: "failed"; readonly runId: number }
   | { readonly kind: "job"; readonly jobId: number };
 
 /** `POST /ci/runs/:id/rerun`, `/rerun-failed-jobs`, or `/ci/jobs/:id/rerun`: run it again. */
 async function rerun(
   access: CollabAccess,
   repoId: number,
-  runId: number,
   which: RerunWhich,
 ): Promise<Ci.Rerun> {
   const path =
     which.kind === "job"
       ? "/ci/jobs/" + seg(which.jobId) + "/rerun"
       : "/ci/runs/" +
-        seg(runId) +
+        seg(which.runId) +
         (which.kind === "all" ? "/rerun" : "/rerun-failed-jobs");
   return (await callRepo(access, repoId, "POST", path, {})).json<Ci.Rerun>();
 }
 
-/**
- * What the runner asks of a sent dispatch, passed on by api on that dispatch's own claims (the
- * Repo checks them, and each body, whole): its workflow files, a run's registration, a job's
- * report, a run's or job's place in its `concurrency:` group, the workflows it starts,
- * or why it can't go on.
- */
-type RunnerAsk =
-  | { readonly kind: "workflows" }
-  | { readonly kind: "settled"; readonly body: unknown }
-  | { readonly kind: "failed"; readonly body: unknown }
-  | { readonly kind: "register"; readonly body: unknown }
-  | { readonly kind: "report"; readonly jobId: number; readonly body: unknown }
-  | {
-      readonly kind: "concurrency";
-      readonly of: "runs" | "jobs";
-      readonly id: number;
-      readonly body: unknown;
-    };
+/** `POST /ci/places/free`: the payer's Tenant has a place free for this repository's waiting jobs. One call. */
+async function placesFree(access: CollabAccess, repoId: number): Promise<void> {
+  await callRepo(access, repoId, "POST", "/ci/places/free", {});
+}
 
-/** The Repo's answer to a runner's ask, as JSON (the runner reads it; api doesn't). One call. */
-async function runnerAsk(
+/** `POST /ci/running/:jobId`: a running job's report of itself, on its report claims, as it came. One call. */
+async function runningJobReport(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
-  ask: RunnerAsk,
+  jobId: number,
+  body: unknown,
 ): Promise<unknown> {
-  const base = "/ci/dispatches/" + seg(dispatchId);
-  const response =
-    ask.kind === "workflows"
-      ? await callRepo(access, repoId, "GET", base + "/workflows")
-      : ask.kind === "settled"
-        ? await callRepo(access, repoId, "POST", base + "/settled", ask.body)
-        : ask.kind === "failed"
-          ? await callRepo(access, repoId, "POST", base + "/failed", ask.body)
-          : ask.kind === "register"
-            ? await callRepo(access, repoId, "POST", base + "/runs", ask.body)
-            : ask.kind === "report"
-              ? await callRepo(
-                  access,
-                  repoId,
-                  "POST",
-                  base + "/jobs/" + seg(ask.jobId),
-                  ask.body,
-                )
-              : await callRepo(
-                  access,
-                  repoId,
-                  "POST",
-                  base + "/" + ask.of + "/" + seg(ask.id) + "/concurrency",
-                  ask.body,
-                );
-  return response.json<unknown>();
+  return (
+    await callRepo(access, repoId, "POST", "/ci" + jobBase(jobId), body)
+  ).json<unknown>();
 }
 
 /** `POST /ci/workflows/dispatches`: a workflow_dispatch, sent like any dispatch. */
@@ -452,6 +379,17 @@ async function workflowDispatch(
   return (
     await callRepo(access, repoId, "POST", "/ci/workflows/dispatches", ask)
   ).json<Ci.WorkflowDispatched>();
+}
+
+/** `PUT /ci/workflows/enabled`: a workflow on or off. */
+async function enableWorkflow(
+  access: CollabAccess,
+  repoId: number,
+  ask: Ci.WorkflowEnable,
+): Promise<Ci.WorkflowVal> {
+  return (
+    await callRepo(access, repoId, "PUT", "/ci/workflows/enabled", ask)
+  ).json<Ci.WorkflowVal>();
 }
 
 /** `POST /ci/runs/:id/cancel`: its runner stops at its next report. */
@@ -499,32 +437,24 @@ async function getJob(
   ).json<Ci.CheckVal>();
 }
 
-/** `POST /ci/dispatches/:id/jobs/:jobId/log`: the grant the runner uploads the job's log under. */
+/** `POST /ci/running/:jobId/log`: the grant the runner uploads the job's log under. */
 async function logUpload(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
 ): Promise<Ci.LogUpload> {
   return (
-    await callRepo(
-      access,
-      repoId,
-      "POST",
-      "/ci/dispatches/" + seg(dispatchId) + "/jobs/" + String(jobId) + "/log",
-      {},
-    )
+    await callRepo(access, repoId, "POST", "/ci" + jobBase(jobId) + "/log", {})
   ).json<Ci.LogUpload>();
 }
 
 /**
- * `POST /ci/dispatches/:id/jobs/:jobId/log/parts/:seq`: the grant the runner uploads live part `seq`
+ * `POST /ci/running/:jobId/log/parts/:seq`: the grant the runner uploads live part `seq`
  * of the job's log under, the part counted.
  */
 async function logPartUpload(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   seq: number,
 ): Promise<Ci.LogUpload> {
@@ -533,22 +463,16 @@ async function logPartUpload(
       access,
       repoId,
       "POST",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/jobs/" +
-        String(jobId) +
-        "/log/parts/" +
-        String(seq),
+      "/ci" + jobBase(jobId) + "/log/parts/" + String(seq),
       {},
     )
   ).json<Ci.LogUpload>();
 }
 
-/** `POST /ci/dispatches/:id/jobs/:jobId/log/stored`: the job's log recorded as stored. */
+/** `POST /ci/running/:jobId/log/stored`: the job's log recorded as stored. */
 async function logStored(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   body: Ci.LogStored,
 ): Promise<Ci.CheckVal> {
@@ -557,11 +481,7 @@ async function logStored(
       access,
       repoId,
       "POST",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/jobs/" +
-        String(jobId) +
-        "/log/stored",
+      "/ci" + jobBase(jobId) + "/log/stored",
       body,
     )
   ).json<Ci.CheckVal>();
@@ -899,31 +819,24 @@ interface JobListParams extends Repo.PageParams {
 
 // artifacts
 
-function artifactPath(
-  dispatchId: string,
-  jobId: number,
-  artifactId?: number,
-): string {
+function artifactPath(jobId: number, artifactId?: number): string {
   return (
-    "/ci/dispatches/" +
-    seg(dispatchId) +
-    "/jobs/" +
-    String(jobId) +
+    "/ci" +
+    jobBase(jobId) +
     "/artifacts" +
     (artifactId === undefined ? "" : "/" + String(artifactId))
   );
 }
 
-/** `POST /ci/dispatches/:id/jobs/:jobId/artifacts`: an artifact reserved, every check passed. */
+/** `POST /ci/running/:jobId/artifacts`: an artifact reserved, every check passed. */
 async function startArtifact(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   start: Ci.ArtifactStart,
 ): Promise<Ci.ArtifactStarted> {
   return (
-    await callRepo(access, repoId, "POST", artifactPath(dispatchId, jobId), {
+    await callRepo(access, repoId, "POST", artifactPath(jobId), {
       name: start.name,
       size: start.bytes,
       digest: start.digest,
@@ -937,7 +850,6 @@ async function startArtifact(
 async function artifactUploadStarted(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   artifactId: number,
   uploadId: string,
@@ -947,7 +859,7 @@ async function artifactUploadStarted(
       access,
       repoId,
       "POST",
-      artifactPath(dispatchId, jobId, artifactId) + "/upload",
+      artifactPath(jobId, artifactId) + "/upload",
       { uploadId },
     )
   ).json<Ci.ArtifactUpload>();
@@ -957,7 +869,6 @@ async function artifactUploadStarted(
 async function artifactUpload(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   artifactId: number,
   uploadId: string,
@@ -967,9 +878,7 @@ async function artifactUpload(
       access,
       repoId,
       "GET",
-      artifactPath(dispatchId, jobId, artifactId) +
-        "/upload" +
-        query({ uploadId }),
+      artifactPath(jobId, artifactId) + "/upload" + query({ uploadId }),
     )
   ).json<Ci.ArtifactUpload>();
 }
@@ -978,7 +887,6 @@ async function artifactUpload(
 async function completeArtifact(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   artifactId: number,
   done: { readonly uploadId: string; readonly size: number },
@@ -988,7 +896,7 @@ async function completeArtifact(
       access,
       repoId,
       "POST",
-      artifactPath(dispatchId, jobId, artifactId) + "/complete",
+      artifactPath(jobId, artifactId) + "/complete",
       done,
     )
   ).json<{ readonly id: number; readonly size: number }>();
@@ -998,7 +906,6 @@ async function completeArtifact(
 async function abortArtifact(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   artifactId: number,
   uploadId: string,
@@ -1007,7 +914,7 @@ async function abortArtifact(
     access,
     repoId,
     "POST",
-    artifactPath(dispatchId, jobId, artifactId) + "/abort",
+    artifactPath(jobId, artifactId) + "/abort",
     { uploadId },
   );
 }
@@ -1088,11 +995,10 @@ async function deleteArtifact(
   );
 }
 
-/** `POST /ci/dispatches/:id/jobs/:jobId/summary`: a step summary of `bytes` noted; its key. */
+/** `POST /ci/running/:jobId/summary`: a step summary of `bytes` noted; its key. */
 async function summaryPut(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   bytes: number,
 ): Promise<{ readonly key: string }> {
@@ -1101,21 +1007,17 @@ async function summaryPut(
       access,
       repoId,
       "POST",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/jobs/" +
-        String(jobId) +
-        "/summary",
+      "/ci" + jobBase(jobId) + "/summary",
       { bytes },
     )
   ).json<{ readonly key: string }>();
 }
 
-/** `GET /ci/dispatches/:id/runs/:runId/artifacts`: the runner's view of its run's artifacts. */
+/** `GET /ci/running/:jobId/runs/:runId/artifacts`: the runner's view of its run's artifacts. */
 async function runnerArtifacts(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  jobId: number,
   runId: number,
 ): Promise<{
   readonly artifacts: {
@@ -1130,11 +1032,7 @@ async function runnerArtifacts(
       access,
       repoId,
       "GET",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/runs/" +
-        String(runId) +
-        "/artifacts",
+      "/ci" + jobBase(jobId) + "/runs/" + String(runId) + "/artifacts",
     )
   ).json<{
     readonly artifacts: {
@@ -1146,11 +1044,27 @@ async function runnerArtifacts(
   }>();
 }
 
-/** `GET /ci/dispatches/:id/artifacts/:artifactId/zip`: where the runner's artifact is. */
+/** `GET /ci/jobs/:id/summary`: where a job's step summary is. */
+async function summaryPlan(
+  access: CollabAccess,
+  repoId: number,
+  jobId: number,
+): Promise<{ readonly key: string; readonly size: number }> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/jobs/" + String(jobId) + "/summary",
+    )
+  ).json<{ readonly key: string; readonly size: number }>();
+}
+
+/** `GET /ci/running/:jobId/artifacts/:artifactId/zip`: where the runner's artifact is. */
 async function runnerArtifactZip(
   access: CollabAccess,
   repoId: number,
-  dispatchId: string,
+  jobId: number,
   artifactId: number,
 ): Promise<{
   readonly key: string;
@@ -1162,11 +1076,7 @@ async function runnerArtifactZip(
       access,
       repoId,
       "GET",
-      "/ci/dispatches/" +
-        seg(dispatchId) +
-        "/artifacts/" +
-        String(artifactId) +
-        "/zip",
+      "/ci" + jobBase(jobId) + "/artifacts/" + String(artifactId) + "/zip",
     )
   ).json<{
     readonly key: string;
@@ -1175,14 +1085,10 @@ async function runnerArtifactZip(
   }>();
 }
 
-export type {
-  CheckListParams,
-  CheckPage,
-  JobListParams,
-  RerunWhich,
-  RunnerAsk,
-};
+export type { CheckListParams, CheckPage, JobListParams, RerunWhich };
 export {
+  placesFree,
+  runningJobReport,
   runnerArtifacts,
   runnerArtifactZip,
   cacheUsage,
@@ -1203,6 +1109,7 @@ export {
   artifactUpload,
   artifactUploadStarted,
   artifactZip,
+  summaryPlan,
   completeArtifact,
   deleteArtifact,
   getArtifact,
@@ -1225,17 +1132,15 @@ export {
   logUpload,
   cancelRun,
   rerun,
-  runnerAsk,
   workflowDispatch,
   combinedStatus,
   commitAnnotations,
   listCheckAnnotations,
-  dispatchWorkflows,
-  registerRun,
-  reportJob,
+  enableWorkflow,
   commitStates,
   createCheck,
   createStatus,
+  chargeJob,
   getCheck,
   getJob,
   getRun,

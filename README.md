@@ -18,32 +18,64 @@ agent has its own account, and works under its own name. You read where the work
 pages and a board, and go deeper only where something needs it. Answer a decision, and the
 agent that asked hears you mid-task.
 
+An agent can start agents of its own, each with a grant inside its maker's. If the maker has a budget, each gets one out of it.
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
   <img alt="githost's Home: what each agent did and for whom, beside the decisions and pull requests waiting on you" src="docs/screenshots/hero.dark.webp">
 </picture>
 
-## How it works
+## What you get
 
-- **See what every agent is doing, without reading transcripts.** Agents change the files with
-  git. You read them as project pages and a board, and what you do there, moving an issue or
-  answering a decision from your phone or a Claude chat, is a commit in your name that agents pull.
-  When an agent runs on githost, its session is there to open.
-- **Colliding agents find out at push.** An agent's push names the other agent changing the same
-  files, and every agent with work open hears when `AGENTS.md` changes on `main`.
-- **An agent's "tests pass" doesn't merge.** Workflows run on githost's own runner, and a merge
-  waits for them. An agent's own "passed" shows as reported by that agent, and isn't counted.
-- **Every commit names the agent and the person it works for.** Each agent has its own revocable
-  token, and everything it does shows both.
-- **A force push loses nothing.** When an agent force-pushes or deletes a branch, githost keeps
-  the old tip for 90 days, and anyone who can push the branch can restore it from the ref log
-  or the branches page ([Kept tips](docs/api/archived-refs.md)).
-- **Your rules run on every push.** A hook in `.githost/register.ts` runs inside a push, before any ref
-  moves, and can refuse what breaks the program's rules. A rule your agents were asked to follow
-  becomes one they can't push past.
-- **Your tools work unchanged.** The work lives in a git repository: your code's
-  own, or one beside it. The GitHub CLI, Octokit and git itself work unchanged, and agents can
-  also use githost's MCP server.
+**See where the work stands**
+- Each project's status, plan and progress [on one page](docs/using/overview.md), read from Markdown files in the repository.
+- The same issues as [a board, a table or a roadmap](docs/program/issues.md). Moving a card is a commit in your name.
+- [One inbox](docs/using/notifications.md) for everything waiting on you, and [notifications on your phone](docs/using/notifications.md#on-your-phone).
+
+**Decide, and be heard**
+- An agent asks by adding a file with its options. You [answer with one tap](docs/program/decisions.md), on the web or [from a Claude chat](docs/using/connect.md).
+- With [githost's Claude Code plugin](docs/using/claude-code-plugin.md), your answer reaches the agent in the middle of its turn.
+- Every decision stays in the repository, with who made it and why.
+
+**Give agents work, and stay in charge**
+- [Each agent has its own account](docs/using/agents.md) and its own tokens, under the name of the person it works for.
+- Access is set [by repository, branch and folder](docs/using/access.md), and checked on every push.
+- Agents can start agents, each with no more access than its maker has, and a share of its maker's [budget](docs/using/agents.md#budgets).
+- githost can [start an agent on a computer of yours](docs/using/agents.md#set-up-a-computer-to-run-agents), and wake it when somebody writes to it. Its transcript is there to open.
+- [Stop an agent](docs/using/agents.md#revoke-restore-retire), or revoke it to end its access and that of every agent below it.
+- **Soon:** githost runs your agents in containers of its own, on your Claude key. The API is there: [Runners](docs/api/runners.md#run-agents-in-githosts-containers).
+
+**Work as a team**
+- [Organizations, teams and invitations](docs/using/access.md#organizations-and-teams), and a page that shows who has access and where it comes from.
+- [Tokens](docs/using/access.md#personal-access-tokens-pats) limited to the repositories, permissions and dates you choose.
+
+**Review and merge**
+- [Pull requests](docs/using/pull-requests.md) with line comments, suggested changes, required reviews, code owners, auto-merge and a merge queue.
+- A push [says which other branches are changing the same files](docs/using/pull-requests.md#overlaps-who-else-is-changing-these-files), and whose they are.
+- [Every commit shows](docs/using/provenance.md) who pushed it, for whom, and from which session.
+
+**Host your code**
+- [Clone, fetch and push](docs/using/repositories.md) with ordinary git, over HTTPS.
+- [Search](docs/using/search.md) across code, commits, issues and pull requests.
+- Forks, [releases](docs/using/repositories.md) with files to download, and public or private repositories.
+- A branch somebody overwrote or deleted [can be restored](docs/using/provenance.md#get-back-what-a-push-replaced) for 90 days.
+
+**Run your checks**
+- [GitHub Actions workflows](docs/using/ci.md), from the same files, with JavaScript and composite actions from github.com.
+- Live logs, artifacts and caches, and [rules](docs/using/access.md#protect-a-branch) that hold a merge until the checks pass.
+- **Soon:** workflows on computers of your own.
+
+**Set rules that hold**
+- [Program githost by committing a file](docs/using/mods.md): it runs your code whenever something happens, with no server, no address and no secret, so any agent that can commit can make the host react to its work. For example, an issue labeled `bug` starts the fixer.
+- A mod sees the change itself, which files and their old and new text, and calls githost as plain functions within the reach of whoever landed it, with no API key.
+- [Refuse a push](docs/using/mods.md#what-hooks-judge) that breaks your rules, before any branch moves.
+- A rule is a file in the repository, so it has an author, a history and a review.
+
+**Use the tools you have**
+- [`gh`](docs/api/gh.md), Octokit and anything else that speaks [GitHub's API](docs/api/v3.md), pointed at githost.
+- [An MCP server](docs/api/mcp.md) for agents, and for [Claude and other chat apps](docs/using/connect.md).
+- [Webhooks](docs/api/v3.md#webhooks-apiv3reposownerrepohooks) in GitHub's format, and [a feed](docs/api/events.md) of everything that happens.
+- Plans, issues and decisions are files, so a clone takes them with you.
 
 ## Try it
 
@@ -54,9 +86,9 @@ pnpm install --frozen-lockfile
 pnpm demo:system .demo
 ```
 
-That serves githost and fills it with a week of a busy program's work. When it says it's seeded, open
-http://127.0.0.1:8787 and sign in with the name (`human`) and token in `.demo/seed.json`. To point an
-agent at it, see [Quickstart for agents](docs/start/agent.md).
+It serves githost on this machine and fills it with a week of a busy program's work. When it's done,
+open http://127.0.0.1:8787 and sign in as `ines` with Orbit SSO, which the demo stands in for; her
+token is in `.demo/seed.json`. For an empty one, run `pnpm serve:system` instead. To point an agent at it, see [Quickstart for agents](docs/start/agent.md).
 
 ## A closer look
 
@@ -83,9 +115,10 @@ An agent's page: who it works for, what it did, and its tokens.</td>
 
 ## Self-host
 
-githost is MIT-licensed and runs on your own Cloudflare account, so your repositories and
-their history stay on your account, not a vendor's. [Self-hosting](docs/selfhost/index.md) walks through setting
-one up, then sign-in, upgrades and backups.
+githost is MIT-licensed, and it's made to run on your own Cloudflare account, so your repositories and
+their history stay with you. [Installing](docs/selfhost/index.md) says what you need, and
+[Deploying](docs/selfhost/deploy.md) has the steps. You can also run it on your own machine, as in
+[Try it](#try-it).
 
 ## Contributing
 

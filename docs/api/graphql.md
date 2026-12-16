@@ -27,7 +27,7 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 | Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling               | ≤ 10 (the program holds every route to 10 of the 16-subrequest budget) | `RESOURCE_LIMITS_EXCEEDED`                              |
 | A field that needs its own route call (comments, reviews, a pull request's merge state, status checks) under a list of more than one object | refused                                                                | `RESOURCE_LIMITS_EXCEEDED`                              |
 
-So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. githost's tests hold measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
+So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case. githost's tests hold every operation gh sends to its ceiling. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts.
 
 A pull request asked for by number or id is read in one call to its repository's Repo object, the pull request's view, then one directory batch for the names it holds. The view isn't a REST route: GraphQL is its only reader, and `GET …/pulls/{n}` and the pull request's other REST routes answer GitHub's shapes. It carries:
 
@@ -49,14 +49,14 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 
 `PullRequest.mergedBy` is GitHub's, answered from the pull request (no extra call).
 
-**On the split system** (`apps/api`), also: `Repository.labels` (by name) and `milestones`, a page
+**Also served:** `Repository.labels` (by name) and `milestones`, a page
 each in one call, with `totalCount` from one more call only when the page isn't the whole list;
 `assignedActors` on issues and pull requests; and `updateIssue`, `updateIssueComment`,
 `deleteIssueComment`, `addLabelsToLabelable`, `removeLabelsFromLabelable` (a read and one write,
 however many labels) and `replaceActorsForAssignable` (logins, an agent's as `owner/name`, in one
 directory read); `reopenPullRequest`, `convertPullRequestToDraft`, `markPullRequestReadyForReview`;
-`updatePullRequest` (a `baseRefName` other than the pull's own is refused: changing the base isn't
-supported yet); and `requestReviewsByLogin` (`union: false` replaces the requested set; a
+`updatePullRequest` (a new `baseRefName` changes the base, with
+[what that does to approvals](pulls.md)); and `requestReviewsByLogin` (`union: false` replaces the requested set; a
 `teamSlugs` entry that is an agent's `owner/name` requests that agent, as gh sends one, and teams
 aren't served). `Labelable` and `Assignable` are unions here (GitHub's are interfaces): select their
 fields with `... on Issue` or `... on PullRequest`.
@@ -67,7 +67,7 @@ fields with `... on Issue` or `... on PullRequest`.
 - reactions' users (counts only);
 - `commits` beyond the head commit (use `GET …/pulls/{n}/commits`);
 - creating repositories for an organization (use `POST /orgs/{org}/repos`), template repositories;
-- `projectIds` on `createIssue` (and, on main's gateway, `assigneeIds`), review comments by diff position (use `threads`);
+- `projectIds` on `createIssue`, review comments by diff position (use `threads`);
 - `isRequired` for a pull request other than the one the commit was reached from;
 - check runs and statuses past a head commit's first 100 each;
   GitHub's REST API covers `gh run …`.

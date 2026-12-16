@@ -124,6 +124,50 @@ const capacity = {
   match: ["type"],
 } satisfies Fixture<Runner.Capacity, Runner.View>;
 
+const allowAgent = {
+  name: "a person lets their agent start agents on their computer",
+  method: "PUT",
+  route: "/runners/:id/allowed/:accountId",
+  path: "/runners/r1/allowed/" + String(ACCOUNTS.agent),
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: {
+    createdBy: ACCOUNTS.person,
+    allowed: [
+      { allowedId: ACCOUNTS.agent, addedBy: ACCOUNTS.person, addedAt: 0 },
+    ],
+  },
+  match: ["createdBy"],
+} satisfies Fixture<null, Runner.AllowedList>;
+
+const allowedList = {
+  name: "a person reads who may start agents on their computer",
+  method: "GET",
+  route: "/runners/:id/allowed",
+  path: "/runners/r1/allowed",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { createdBy: ACCOUNTS.person, allowed: [] },
+  match: ["createdBy", "allowed"],
+} satisfies Fixture<null, Runner.AllowedList>;
+
+const disallow = {
+  name: "a person takes someone off their computer's list",
+  method: "DELETE",
+  route: "/runners/:id/allowed/:accountId",
+  path: "/runners/r1/allowed/" + String(ACCOUNTS.agent),
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { createdBy: ACCOUNTS.person, allowed: [] },
+  match: ["createdBy", "allowed"],
+} satisfies Fixture<null, Runner.AllowedList>;
+
 const remove = {
   name: "a person removes their runner",
   method: "DELETE",
@@ -189,6 +233,24 @@ const verifyPersonal = {
   match: ["type", "message"],
 } satisfies Fixture<null, Runner.Verified>;
 
+const verifyNoContainer = {
+  name: "the engine's claim for an agent with no container mints nothing",
+  method: "POST",
+  route: "/runner/container",
+  path: "/runner/container",
+  account: "person",
+  caller: {
+    kind: "service",
+    iss: "engine",
+    purpose: "container",
+    for: "agent",
+  },
+  body: null,
+  status: 401,
+  answer: { type: "bad_credentials", message: "Bad credentials" },
+  match: ["type", "message"],
+} satisfies Fixture<null, Runner.Verified>;
+
 const pick = {
   name: "the owner picks a runner for its agent's session",
   method: "POST",
@@ -196,7 +258,7 @@ const pick = {
   path: "/runners/pick",
   account: "person",
   caller: { kind: "service", iss: "auth", purpose: "session", for: "agent" },
-  body: { agentId: ACCOUNTS.agent, runner: null },
+  body: { agentId: ACCOUNTS.agent, by: ACCOUNTS.person, runner: null },
   status: 200,
   answer: { picked: false, why: "none" },
   match: ["picked", "why"],
@@ -209,7 +271,7 @@ const picked = {
   path: "/runners/pick",
   account: "person",
   caller: { kind: "service", iss: "auth", purpose: "session", for: "agent" },
-  body: { agentId: ACCOUNTS.agent, runner: null },
+  body: { agentId: ACCOUNTS.agent, by: ACCOUNTS.person, runner: null },
   status: 200,
   answer: {
     picked: true,
@@ -219,8 +281,18 @@ const picked = {
     live: 0,
     seenAt: null,
     online: false,
+    container: null,
   },
-  match: ["picked", "id", "name", "capacity", "live", "seenAt", "online"],
+  match: [
+    "picked",
+    "id",
+    "name",
+    "capacity",
+    "live",
+    "seenAt",
+    "online",
+    "container",
+  ],
 } satisfies Fixture<Runner.PickBody, Runner.Pick>;
 
 const pickNotOwned = {
@@ -230,7 +302,7 @@ const pickNotOwned = {
   path: "/runners/pick",
   account: "person",
   caller: { kind: "service", iss: "auth", purpose: "session", for: "stranger" },
-  body: { agentId: ACCOUNTS.stranger, runner: null },
+  body: { agentId: ACCOUNTS.stranger, by: ACCOUNTS.person, runner: null },
   status: 404,
   answer: { type: "not-found", message: "Not an agent of this owner" },
   match: ["type"],
@@ -245,11 +317,15 @@ const RUNNER_FIXTURES = {
   getMissing,
   resize,
   capacity,
+  allowAgent,
+  allowedList,
+  disallow,
   remove,
   verifyRunner,
   verifyOrgRunner,
   verifyRemoved,
   verifyPersonal,
+  verifyNoContainer,
   pick,
   picked,
   pickNotOwned,

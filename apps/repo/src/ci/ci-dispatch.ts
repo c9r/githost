@@ -1,7 +1,8 @@
 // The ci aspect's dispatches: what Repo asks the engine's Runner to do (design/repo.md, ci). The
 // wire shape is the runner's own (crates/runner reads it unchanged, the gateway's `Dispatch`), so
 // the runner's port to the engine needs no translation.
-import type { JobPerms } from "@githost/lib/claims";
+import type * as Acts from "../acts/acts.ts";
+import type * as Plan from "@githost/engine/plan";
 import type * as Repo from "../repo/repo.ts";
 
 /** A pull request's part of a dispatch, as the runner reads it (GitHub's `pull_request` context). */
@@ -42,6 +43,19 @@ interface DispatchWire {
   readonly rerun?: DispatchRerun | undefined;
   readonly vars?: { readonly [name: string]: string } | undefined;
   readonly headTitle?: string | undefined;
+  /**
+   * The workflows this event starts, already judged here (ci-default-ops.ts), for an event that runs
+   * the default branch's: the runner is given no others, and doesn't judge their `on:` again.
+   */
+  readonly workflows?: readonly string[] | undefined;
+  /** That event's own part of `github.event`: GitHub's webhook body, or `{schedule}`. */
+  readonly payload?: { readonly [key: string]: unknown } | undefined;
+  /**
+   * A pull dispatch's `github.event`: GitHub's pull_request body, made when it's sent (ci-dispatch-ops
+   * pullBodyOf). Apart from `payload` because a runner that doesn't know it must still judge the
+   * workflows' `types`: one that reads `payload` would take them as judged and start them all.
+   */
+  readonly pullPayload?: { readonly [key: string]: unknown } | undefined;
   readonly mergeGroup?:
     | { readonly baseRef: string; readonly baseSha: string }
     | undefined;
@@ -62,6 +76,8 @@ interface DispatchDef extends DispatchRef {
   readonly actorId: Repo.AccountId | null;
   /** That actor's owner, for an agent. */
   readonly actorOwnerId: Repo.AccountId | null;
+  /** The act that asked for it (acts.ts): its runs are for whoever did it, and for what set that off. */
+  readonly act: Acts.Id;
 }
 
 type DispatchState = "pending" | "sent" | "refused" | "failed" | "cancelled";
@@ -82,6 +98,7 @@ type DispatchRow = {
   readonly body: string;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
+  readonly act: number;
   readonly state: DispatchState;
   readonly tries: number;
   readonly nextAt: number | null;
@@ -89,13 +106,6 @@ type DispatchRow = {
   readonly error: string | null;
   readonly createdAt: number;
 };
-
-/** What the Runner said to a send: taken (202, or 409: it has it already), or try again later. */
-type DispatchSent =
-  | { readonly kind: "taken" }
-  /** The runner answered that this dispatch is wrong for it (a final 4xx): nothing retries it. */
-  | { readonly kind: "refused"; readonly error: string }
-  | { readonly kind: "retry"; readonly error: string };
 
 /** A dispatch's workflow files at its commit, as the engine reads them (`workflows`, capped). */
 interface DispatchWorkflows {
@@ -105,53 +115,13 @@ interface DispatchWorkflows {
   }[];
   /** Files were left out: past 100, or past 512 KiB each or 4 MiB in all. */
   readonly truncated: boolean;
-}
-
-/** One job of a registration: its key in the workflow, its name, and the keys it needs. */
-interface RegisterJob {
-  readonly key: string;
-  readonly name: string;
-  readonly needs: readonly string[];
-  /** The job's `permissions:` as the runner read them, capped to what a job's claims carry; null for the default. */
-  readonly perms: JobPerms | null;
-}
-
-/** `POST /ci/dispatches/:id/runs`: the run the runner made of one workflow of the dispatch. */
-interface RegisterBody {
-  /** `.github/workflows/<file>`. */
-  readonly workflowPath: string;
-  readonly workflowName: string;
-  readonly jobs: readonly RegisterJob[];
-  /** The run's display title (a push's head commit subject), when the dispatch has none. */
-  readonly title?: string | undefined;
-  /** The workflow's `concurrency:`, as the runner evaluated it (ci-concurrency-ops.ts). */
-  readonly concurrency?:
-    | { readonly group: string; readonly cancelInProgress: boolean }
-    | undefined;
-}
-
-/** What a registration made, or made before: the run and each job's id by key. */
-interface Registered {
-  readonly runId: number;
-  readonly runNumber: number;
-  /** The run's attempt these jobs are: 1, or a re-run's next (GITHUB_RUN_ATTEMPT). */
-  readonly attempt: number;
-  readonly jobs: readonly { readonly key: string; readonly jobId: number }[];
-  /** Start nothing: the run waits for a writer's approval (a fork's author can't write here). */
-  readonly cancelled?: boolean | undefined;
-  /**
-   * The repository's secrets, opened, for this run's steps (the runner masks them in its logs):
-   * none for a fork's pull, nor for a run that waits.
-   */
-  readonly secrets?: { readonly [name: string]: string } | undefined;
-  /** With `concurrency` asked: the run's place in its group (pending: ask again before starting). */
-  readonly concurrency?: "running" | "pending" | "cancelled" | undefined;
+  /** The commit, as GitHub's `github.event.head_commit` has it. */
+  readonly head: Plan.Json;
+  /** What the event changed, when a file asks; null when none does, or it can't be known. */
+  readonly changed: readonly string[] | null;
 }
 
 export type {
-  RegisterJob,
-  RegisterBody,
-  Registered,
   DispatchWorkflows as Workflows,
   DispatchPull as Pull,
   DispatchRerun as Rerun,
@@ -162,5 +132,4 @@ export type {
   DispatchVal as Val,
   DispatchState as State,
   DispatchRow as Row,
-  DispatchSent as Sent,
 };

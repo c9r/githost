@@ -1,4 +1,4 @@
-// `pnpm serve:system`: the split system as acceptance:serve will start it at the switch (program
+// `pnpm serve:system`, and `pnpm acceptance:serve`: githost as it's deployed (program
 // design/worker-config.md). Every Worker in config/workers.ts (less the pending ones) in one
 // Miniflare (scripts/system.ts, scripts/workers.ts) on 127.0.0.1:$PORT, web first, with the
 // native engine standing in for the engine's Container: EngineDomain forwards to it at ENGINE_URL,
@@ -9,13 +9,16 @@
 // containing "ready" once web answers.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
-// (default: a fresh temporary directory per run, removed when serve stops),
-// PUBLIC_ORIGIN (default: http://127.0.0.1:$PORT; the origin its URLs name),
+// (default: a fresh temporary directory per run, removed when serve stops), PUBLIC_ORIGIN (the origin
+// the browser uses, when it isn't http://127.0.0.1:$PORT: docs/selfhost/signin.md, "Locally"),
 // GITHOST_PREBUILT=<dir> (build nothing: start from what `node scripts/prebuild.ts <dir>` made),
+// GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents on loopback by a public name),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
-// ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing).
+// ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing),
+// GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
+// scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…).
 //
-// The CI runner (crates/runner) stands in for RunnerDomain's Container the same way: a native
+// The CI runner (crates/runner) stands in for each JobDomain's Container the same way: a native
 // process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
 // reports to this origin's /api/runner/ci. RUNNER_URL in the environment means someone else's runner
 // (a test's fake): then none is started here. Ours starts after "ready", and its failing doesn't stop
@@ -53,8 +56,10 @@ import {
   systemProjects,
   systemRoles,
 } from "./system.ts";
+import { startClaudeKeyStandIn } from "./claude-key-stand-in.ts";
 import { missingFrom } from "./prebuild.ts";
-import { ghLocalWorker, startWorkers } from "./workers.ts";
+import { vapidKeysIn } from "./vapid-keys.ts";
+import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
 const token = process.env.ACCEPTANCE_TOKEN ?? "";
@@ -235,7 +240,8 @@ const keys = keysIn(join(state, "keys.json"));
 // Every var config fills with the local origin (PUBLIC_ORIGIN, mcp's MCP_ORIGIN) names the origin
 // this serve answers on, so the URLs the host hands out (a repository's clone url) reach it.
 // PUBLIC_ORIGIN names another, for a real sign-in provider that refuses an address (docs/selfhost/signin.md).
-const origin = env("PUBLIC_ORIGIN") ?? `http://127.0.0.1:${String(port)}`;
+const local = `http://127.0.0.1:${String(port)}`;
+const origin = env("PUBLIC_ORIGIN") ?? local;
 const vars: Partial<Record<Role, Readonly<Record<string, string>>>> = {};
 for (const role of systemRoles())
   for (const [name, value] of Object.entries(RESOURCES[role]("local").vars))
@@ -280,35 +286,48 @@ for (const name of [
   if (v !== undefined) billing[name] = v;
 }
 vars.auth = { ...vars.auth, ...signIn, ...billing };
-// Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else the one among
-// this run's keys. repo signs with the pair; api and web hand browsers its public half.
-const vapidKeys = env("GITHOST_VAPID_KEYS");
-if (vapidKeys !== undefined) {
-  const { publicKey } = JSON.parse(vapidKeys) as { publicKey: string };
-  vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
-  vars.api = { ...vars.api, VAPID_PUBLIC_KEY: publicKey };
-  vars.web = { ...vars.web, VAPID_PUBLIC_KEY: publicKey };
-}
+// Claude's API: given, or a stand-in on loopback, so a key can be given and checked with no network.
+const claudeApi =
+  env("GITHOST_CLAUDE_API") ?? (await startClaudeKeyStandIn()).origin;
+vars.auth = { ...vars.auth, CLAUDE_API: claudeApi };
+vars.engine = { ...vars.engine, CLAUDE_API: claudeApi };
+// Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else one kept in the
+// state directory, so a device subscribed before a restart stays subscribed. repo signs with the
+// pair; api and web hand browsers its public half, so push reads as on.
+const vapidKeys =
+  env("GITHOST_VAPID_KEYS") ?? (await vapidKeysIn(join(state, "vapid.json")));
+const vapidPublicKey = (JSON.parse(vapidKeys) as { publicKey: string })
+  .publicKey;
+vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
+// A stand-in push service's origin (tests/push/service.ts), beside the browser vendors'.
+const pushOrigins = env("GITHOST_PUSH_ORIGINS");
+if (pushOrigins !== undefined)
+  vars.repo = { ...vars.repo, PUSH_ORIGINS: pushOrigins };
+vars.api = { ...vars.api, VAPID_PUBLIC_KEY: vapidPublicKey };
+vars.web = { ...vars.web, VAPID_PUBLIC_KEY: vapidPublicKey };
 const projects = systemProjects({
   acceptanceToken: token,
   keys,
   vars,
   from: prebuilt,
-}).map((p) =>
-  p.dir.endsWith("/apps/engine")
-    ? {
-        ...p,
-        dev: {
-          unsafeDirectSockets: [
-            {
-              host: "127.0.0.1",
-              port: egressPort,
-              entrypoint: "EngineEgress",
-            },
-          ],
-        },
-      }
-    : p,
+}).map(
+  (p) =>
+    p.dir.endsWith("/apps/engine")
+      ? {
+          ...p,
+          dev: {
+            unsafeDirectSockets: [
+              {
+                host: "127.0.0.1",
+                port: egressPort,
+                entrypoint: "EngineEgress",
+              },
+            ],
+          },
+        }
+      : p.dir.endsWith("/apps/auth")
+        ? { ...p, outbound: testReceivers() }
+        : p,
 );
 try {
   miniflare = await startWorkers({
@@ -406,7 +425,7 @@ await until(
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);
 
-// ---- the native runner, standing in for RunnerDomain's Container, after "ready" ----
+// ---- the native runner, standing in for each job's Container, after "ready" ----
 
 if (ownRunner) {
   const why =
@@ -424,7 +443,7 @@ if (ownRunner) {
         "--data",
         join(state, "runner"),
         "--gateway",
-        origin,
+        local,
       ],
       {
         env: { ...process.env, GITHOST_RUNNER_SECRET: runnerSecret },

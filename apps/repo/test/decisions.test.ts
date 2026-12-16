@@ -111,22 +111,25 @@ describe("decisions: the rules", () => {
     ...over,
   });
 
-  it("the author's side never approves: the author, an agent it owns, an agent its chain holds; the author's owner may", () => {
+  it("the author never approves; an agent acting for them reviews as itself without counting, and never merges; the author's owner's counts", () => {
     const f = (holder: number): Decisions.Facts => facts({ holder });
     expect(
       DecisionsRules.canDecide(f(AGENT), who(AGENT), "approve"),
     ).toMatchObject({ ok: false, status: 403 });
+    const owned = who(FIFTH, { actor: { accountId: FIFTH, ownerId: AGENT } });
+    const chained = who(AUTHORS_AGENT, { chain: [AGENT, OWNER] });
+    expect(DecisionsRules.canDecide(f(FIFTH), owned, "approve")).toMatchObject({
+      ok: true,
+      counts: false,
+    });
+    expect(
+      DecisionsRules.canDecide(f(AUTHORS_AGENT), chained, "approve"),
+    ).toMatchObject({ ok: true, counts: false });
+    // A merge is githost's own: the author's whole side stays refused.
     expect(
       DecisionsRules.canDecide(
-        f(FIFTH),
-        who(FIFTH, { actor: { accountId: FIFTH, ownerId: AGENT } }),
-        "approve",
-      ).ok,
-    ).toBe(false);
-    expect(
-      DecisionsRules.canDecide(
-        f(AUTHORS_AGENT),
-        who(AUTHORS_AGENT, { chain: [AGENT, OWNER] }),
+        facts({ kind: "merge", holder: AUTHORS_AGENT }),
+        chained,
         "approve",
       ),
     ).toMatchObject({ ok: false, status: 403 });
@@ -340,7 +343,7 @@ describe("decisions: a review", () => {
     ]);
   });
 
-  it("refuses the author's side even when handed to it, or when it reviews directly, and nothing of theirs counts at the gate", async () => {
+  it("keeps an author's agent's review as its own, handed to it or given directly, and nothing of theirs counts at the gate", async () => {
     const out = await withCollab((access) => {
       const n = openPull(access);
       DecisionsOps.askReview(access, writer(OWNER), n, PERSON, T0);
@@ -362,38 +365,39 @@ describe("decisions: a review", () => {
         { action: "delegate", to: AUTHORS_AGENT },
         T0 + 1,
       );
-      const refused = thrown(() =>
-        DecisionsOps.act(
-          access,
-          { ...acting(AUTHORS_AGENT, "write", OWNER), chain: [AGENT, OWNER] },
-          d.id,
-          { action: "approve" },
-          T0 + 2,
-        ),
+      const decided = DecisionsOps.act(
+        access,
+        AS_AGENT,
+        d.id,
+        { action: "approve" },
+        T0 + 2,
       );
-      // A review given directly by an agent the author created: refused too (main's isAuthorish).
-      const direct = thrown(() =>
-        PullsOps.submitReview(
-          access,
-          { ...acting(AUTHORS_AGENT, "write", OWNER), chain: [AGENT, OWNER] },
-          n,
-          { event: "APPROVE" },
-          T0 + 3,
-        ),
+      // Kept as the approval it was, by that agent, as a direct one is (rev-git).
+      const verdict = PullsSql.selectVerdicts(access.context.sql, n).map(
+        (v) => [v.authorId, v.state],
+      );
+      // A review given directly by an agent the author created: kept as its own too.
+      const direct = PullsOps.submitReview(
+        access,
+        AS_AGENT,
+        n,
+        { event: "APPROVE" },
+        T0 + 3,
       );
       return {
         toAuthor,
-        refused,
-        direct: direct.status,
+        decided: decided.state,
+        verdict,
+        direct: direct.state,
         approvals: MergeOps.gate(access, { acting: null, bypass: false }, n)
           .approvals,
       };
     });
     expect(out.toAuthor).toMatchObject({ status: 422 });
     expect(out.toAuthor.message).toMatch(/author can't decide/);
-    expect(out.refused.status).toBe(403);
-    expect(out.refused.message).toMatch(/even when delegated/);
-    expect(out.direct).toBe(422);
+    expect(out.decided).toBe("approved");
+    expect(out.verdict).toEqual([[AUTHORS_AGENT, "APPROVED"]]);
+    expect(out.direct).toBe("APPROVED");
     expect(out.approvals).toEqual([]);
   });
 
@@ -656,5 +660,70 @@ describe("decisions: a merge", () => {
     });
     expect(out.noQuestion.status).toBe(422);
     expect(out.missing.status).toBe(404);
+  });
+});
+
+describe("decisions: a pull's base", () => {
+  it("reopens an approved merge decision when the base changes, so its auto-merge no longer holds", async () => {
+    const out = await withCollab((plain) => {
+      const access = withSettings(plain, { allowAutoMerge: true });
+      const n = openPull(access);
+      const asked = DecisionsOps.ask(
+        access,
+        writer(OWNER),
+        { kind: "merge", subject: n, askedOf: PERSON, question: null },
+        T0,
+      );
+      DecisionsOps.act(
+        access,
+        writer(PERSON),
+        asked.id,
+        { action: "approve" },
+        T0 + 1,
+      );
+      MergeQueueOps.pullEdited(
+        access,
+        MergeQueuePath.unwiredPath,
+        n,
+        { baseBy: PERSON },
+        "dev",
+        T0 + 2,
+      );
+      return {
+        state: DecisionsSql.select(access.context.sql, asked.id)?.state,
+        holds: DecisionsOps.autoMergeHolds(access, n),
+      };
+    });
+    expect(out).toEqual({ state: "open", holds: false });
+  });
+
+  it("refuses a review decision's approval by someone held to other branches, and keeps their feedback as a comment", async () => {
+    const out = await withCollab((access) => {
+      const n = openPull(access);
+      const held: Issues.Acting = onBranches(writer(PERSON), [["dev"]]);
+      DecisionsOps.askReview(access, writer(OWNER), n, PERSON, T0);
+      const asked = only(access, n);
+      const approve = thrown(() =>
+        DecisionsOps.act(access, held, asked.id, { action: "approve" }, T0 + 1),
+      ).status;
+      DecisionsOps.act(
+        access,
+        held,
+        asked.id,
+        { action: "feedback", note: "Split it." },
+        T0 + 2,
+      );
+      return {
+        approve,
+        reviews: PullsSql.selectReviews(
+          access.context.sql,
+          1001,
+          n,
+          0,
+          10,
+        ).items.map((r) => r.state),
+      };
+    });
+    expect(out).toEqual({ approve: 403, reviews: ["COMMENTED"] });
   });
 });

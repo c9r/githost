@@ -2,11 +2,13 @@
 // opened, and what rotating a token ends.
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { credentialHash } from "@githost/lib/claims-cache";
-import { SELF, env } from "cloudflare:test";
+import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
+import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as CredentialSql from "../../src/credential/credential-sql.ts";
 import * as Credential from "../../src/credential/credential.ts";
 import {
   construct,
@@ -55,6 +57,53 @@ async function openAt(seal: string, self: "repo" | "api") {
 }
 
 describe("verify's seal", () => {
+  it("comes from a credential that a fine-grained token can't widen: it makes no token, even for its person's agent", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("agent")).status).toBe(201);
+    const make = async (token: "session" | "fine-grained"): Promise<number> => {
+      const response = await stubOf("agent").fetch("https://auth/tokens", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + (await principalSeal("person", token)),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "wide",
+          full: false,
+          permissions: { contents: "write" },
+          repositories: "all",
+          refs: null,
+          paths: null,
+          agentsOrg: null,
+          expires: { kind: "default" },
+        }),
+      });
+      await response.body?.cancel();
+      return response.status;
+    };
+    expect(await make("fine-grained")).toBe(403);
+    expect(await make("session")).toBe(201);
+  });
+
+  it("carries an administrator's authority only on a full credential", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const end = async (token: "full" | "fine-grained"): Promise<number> => {
+      const response = await stubOf("person").fetch(
+        "https://auth/credentials",
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: "Bearer " + (await principalSeal("admin", token)),
+          },
+        },
+      );
+      await response.body?.cancel();
+      return response.status;
+    };
+    expect(await end("fine-grained")).toBe(403);
+    expect(await end("full")).toBe(200);
+  });
+
   it("opens at the Worker it names, as the person, with no authority in it", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
     const token = await rawToken("person", "personal", "person");
@@ -408,6 +457,65 @@ describe("verify through the service scope", () => {
       refused: null,
     });
     expect((await charge(["repo"])).status).toBe(401);
+  });
+
+  // What git does when a grant is set within a minute of an agent's last request (apps/git
+  // serve.ts identify): the charge says the seal is stale, not that the token is bad, through both
+  // of auth's hops; a second verify gives a seal that's good, or refuses a token revoked since.
+  it("says an agent's cached seal is stale, not its token bad, and a verify settles which", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    expect((await construct("agent")).status).toBe(201);
+    const token = await rawToken("agent", "personal", "agent");
+    const sealed = async () => {
+      const verified = await serviceVerify(token, "verify", ["repo", "auth"]);
+      expect(verified.status).toBe(200);
+      return (await verified.json<{ seal: string }>()).seal;
+    };
+    const charge = async (seal: string) =>
+      await SELF.fetch("https://auth/service/rate/charge", {
+        method: "POST",
+        headers: {
+          Authorization:
+            "Bearer " + (await serviceSeal("git", "rate", { on: seal })),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          meter: {
+            resource: "core",
+            cost: 1,
+            write: false,
+            conditional: false,
+          },
+          credential: await credentialHash(token),
+        }),
+      });
+    const bump = async () =>
+      await runInDurableObject(stubOf("agent"), (_instance, state) => {
+        const held = AgentsSql.selectGrant(state.storage.sql, ACCOUNTS.agent);
+        AgentsSql.upsertGrant(state.storage.sql, ACCOUNTS.agent, {
+          version: (held?.version ?? 0) + 1,
+          grant: held?.grant ?? null,
+        });
+      });
+
+    const before = await sealed();
+    expect((await charge(before)).status).toBe(200);
+    await bump();
+    const stale = await charge(before);
+    expect(stale.status).toBe(401);
+    expect(await stale.json<unknown>()).toMatchObject({ type: "grant-stale" });
+    const after = await sealed();
+    expect((await charge(after)).status).toBe(200);
+
+    // Revoked with the version up, as revoking an agent's token does: stale too, and verify refuses.
+    await bump();
+    await runInDurableObject(stubOf("agent"), (_instance, state) => {
+      CredentialSql.revokeAll(state.storage.sql, ACCOUNTS.agent, Date.now());
+    });
+    expect((await charge(after)).status).toBe(401);
+    expect(
+      (await serviceVerify(token, "verify", ["repo", "auth"])).status,
+    ).toBe(401);
   });
 
   it("takes a front's verify claim and no other purpose", async () => {

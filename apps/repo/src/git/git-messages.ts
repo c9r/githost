@@ -13,7 +13,7 @@ import type {
   RefsRequest,
   RepoName,
 } from "../packs/packs.ts";
-import type { PathScope } from "../repo/path-gate.ts";
+import type { PathNeeds, PathScope } from "../repo/path-gate.ts";
 import { parseVerdict } from "../pushhooks/pushhooks-messages.ts";
 import type {
   ProposeOptions,
@@ -157,10 +157,26 @@ function refReports(v: unknown, name: string): RefReport[] {
   );
 }
 
+/** A limit's permission (path-gate.ts PathNeeds), so a refusal after the pack still names it. */
+function needs(v: unknown, at: string): PathNeeds {
+  if (!isRecord(v)) return contract(at + " must be an object");
+  const code = v.code;
+  if (code !== "token_limit" && code !== "agent_grant")
+    return contract(at + ".code must be token_limit or agent_grant");
+  return {
+    accepted: str(v.accepted, at + ".accepted"),
+    permission: str(v.permission, at + ".permission"),
+    hint: str(v.hint, at + ".hint"),
+    code,
+  };
+}
+
 function scopes(v: unknown): PathScope[] {
   return list(v, "scopes", (s, at) => ({
     source: str(s.source, at + ".source"),
     paths: strings(s.paths, at + ".paths"),
+    ...(s.except === true ? { except: true } : {}),
+    ...(s.needs === undefined ? {} : { needs: needs(s.needs, at + ".needs") }),
   }));
 }
 
@@ -219,6 +235,11 @@ function protects(v: unknown): ProtectCheck[] {
   });
 }
 
+function excusal(v: unknown, at: string): { base: string; path: string } {
+  if (!isRecord(v)) return contract(at + " must be an object");
+  return { base: str(v.base, at + ".base"), path: str(v.path, at + ".path") };
+}
+
 function outsides(v: unknown): PathsOutside[] {
   return list(v, "outcome.outside", (p, at) => ({
     ref: str(p.ref, at + ".ref"),
@@ -229,6 +250,9 @@ function outsides(v: unknown): PathsOutside[] {
     ...(p.unknown === undefined
       ? {}
       : { unknown: bool(p.unknown, at + ".unknown") }),
+    ...(p.excused === undefined
+      ? {}
+      : { excused: excusal(p.excused, at + ".excused") }),
   }));
 }
 
@@ -307,6 +331,7 @@ function outcome(v: unknown): ReceiveOutcome {
     commits: oids(v.commits, "outcome.commits"),
     carriedBy: carriedBy(v.carriedBy, v.commits),
     sessions: strings(v.sessions, "outcome.sessions"),
+    sessionsIgnored: size(v.sessionsIgnored, "outcome.sessionsIgnored"),
     githost: nullableStr(v.githost, "outcome.githost"),
   };
 }
@@ -335,8 +360,10 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     refused: refReports(body.refused, "refused"),
     bypass: strings(body.bypass, "bypass"),
     scopes: scopes(body.scopes),
-    hooksRule: strings(body.hooksRule, "hooksRule"),
     admin: bool(body.admin, "admin"),
+    choosesDefault: bool(body.choosesDefault, "choosesDefault"),
+    act:
+      Acts.parseWhole(body.act) ?? contract("act must be start's, as it came"),
     outcome: outcome(body.outcome),
     hooks: parseVerdict(body.hooks),
     // Absent from an older RepoService: no session named.
