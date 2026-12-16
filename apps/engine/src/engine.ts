@@ -1263,7 +1263,11 @@ export interface CodeActions {
       oid: string;
       kind: MakeObject["kind"];
       /** Null: every object was stored already, and nothing was written. */
-      pack: { key: string; objects: number; bytes: number } | null;
+      pack: {
+        key: string;
+        objects: number;
+        bytes: number;
+      } | null;
       /** The ids it names directly: holding it holds them. */
       names: string[];
       /** The object as its own read answers it (`commit`, `gitTag`, `object`); null for a blob. */

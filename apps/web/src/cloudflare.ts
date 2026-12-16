@@ -56,6 +56,11 @@ export interface Env {
   readonly PUBLIC_ORIGIN: string;
   /** Web Push's VAPID public key, for the browser's subscription; "" when push is off. */
   readonly VAPID_PUBLIC_KEY: string;
+  /**
+   * "on" where the Keys pages are served. Off in production until an agent has used a saved key on a
+   * real service: a key saved before that would sit there doing nothing.
+   */
+  readonly KEYS_PAGES: string;
 }
 
 // `cloudflare:workers` types its `env` as `Cloudflare.Env`, an interface the workers-types
