@@ -85,8 +85,9 @@ async function remove(
   access: KeysAccess,
   home: Keys.Home,
   ref: Keys.Ref,
+  body: Keys.Write,
 ): Promise<void> {
-  await call(access, home, "DELETE", keyPath(ref));
+  await call(access, home, "DELETE", keyPath(ref), body);
 }
 
 const give = async (
@@ -111,12 +112,14 @@ async function takeAway(
   home: Keys.Home,
   ref: Keys.Ref,
   agentId: number,
+  body: Keys.Write,
 ): Promise<void> {
   await call(
     access,
     home,
     "DELETE",
     keyPath(ref) + "/users/" + String(agentId),
+    body,
   );
 }
 

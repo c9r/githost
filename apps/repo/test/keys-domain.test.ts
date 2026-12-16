@@ -8,6 +8,8 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { beforeAll, describe, expect, it } from "vitest";
+import type * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Principal } from "@githost/lib/claims";
 import * as KeyPlace from "@githost/lib/key-place";
 import { openBox } from "@githost/lib/sealed-box";
@@ -340,6 +342,13 @@ async function use(
   );
 }
 
+/** Who Repo says is acting, for a call made to the keys object itself. */
+const actorFor = (id: number): Audit.Actor => ({
+  by: { kind: "user", id, owner: null, chain: [] },
+  through: { kind: "signed-in", id: null, session: null },
+  login: "p" + String(id),
+});
+
 /** Repo's queue, run until nothing more is due. */
 async function settleRepo(repoId: number): Promise<void> {
   for (let i = 0; i < 20; i++)
@@ -666,7 +675,13 @@ describe("the next use is refused once", () => {
       key: TEST_KEYS.repoPrivate,
       sub: { kind: "service", purpose: "keys", for: OWNER },
     });
-    const late = { tenantId: OWNER, generation: 0, ownerId: OWNER };
+    const late = {
+      tenantId: OWNER,
+      generation: 0,
+      actor: actorFor(OWNER),
+      ownerId: OWNER,
+      admin: true,
+    };
     const path = "/keys/" + String(key.number) + "/users/" + String(agent.id);
     expect((await call(keysOf(repoId), token, "PUT", path, late)).status).toBe(
       409,
@@ -813,6 +828,7 @@ describe("changing a key", () => {
         {
           tenantId: OWNER,
           generation: 0,
+          actor: actorFor(by),
           version: (await look()).version,
           ...body,
         },
@@ -1143,6 +1159,156 @@ describe("every key an agent has", () => {
     const two = (await usesOf(agent, person(OWNER), one.next ?? 0)).body;
     expect(two.repos.map((r) => r.repoId)).toEqual(repos.slice(8));
     expect(two.next).toBeNull();
+  });
+});
+
+describe("what's written down", () => {
+  /** The keys object's own log, oldest first. */
+  const logOf = (repoId: number): Promise<readonly Audit.Entry[]> =>
+    runInDurableObject(
+      keysOf(repoId) as DurableObjectStub<KeysDomain>,
+      (_held: KeysDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 100).map((r) => r.entry),
+    );
+  const homesOf = (repoId: number): Promise<readonly number[]> =>
+    runInDurableObject(
+      keysOf(repoId) as DurableObjectStub<KeysDomain>,
+      (_held: KeysDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ home: number }>(
+            "SELECT home FROM audit_out ORDER BY seq, home",
+          )
+          .toArray()
+          .map((r) => r.home),
+    );
+
+  it("every change to a key and to who may use it: by whom, through what, and the whole before and after", async () => {
+    const repoId = await makeRepo();
+    const [a, b] = [await makeAgent(repoId), await makeAgent(repoId)];
+    const key = await save(repoId, { about: "Puts the maps site live" });
+    const path = "/keys/" + String(key.number);
+    const wider = {
+      ...WHERE,
+      calls: [{ name: "deploy", method: "PUT", path: "/**" }],
+    };
+    const moved = await ok(
+      asPerson<Keys.View>(repoId, "PUT", path, {
+        where: wider,
+        version: key.version,
+      }),
+    );
+    const again = await ok(
+      asPerson<Keys.View>(repoId, "PUT", path, {
+        value: "another-" + "z".repeat(32),
+        version: moved.version,
+      }),
+    );
+    // What it's for is a person's own words, and no change to what it does.
+    await ok(
+      asPerson(repoId, "PUT", path, {
+        about: "Something else",
+        version: again.version,
+      }),
+    );
+    for (const agent of [a, b]) await ok(give(repoId, key, agent));
+    // Taken away with a token, then the key itself goes, and with it the other's use.
+    const token = person(OWNER, { kind: "token", id: "tok-1" });
+    await ok(
+      asPerson(
+        repoId,
+        "DELETE",
+        path + "/users/" + String(a.id),
+        undefined,
+        token,
+      ),
+    );
+    await ok(asPerson(repoId, "DELETE", path));
+
+    const log = await logOf(repoId);
+    const on = { kind: "key", id: key.id };
+    const place = (e: Audit.Entry | undefined, side: "before" | "after") =>
+      e?.[side]?.["where"];
+    expect(log.map((e) => [e.what, e.who?.id ?? null])).toEqual([
+      ["key", null],
+      ["key", null],
+      ["key", null],
+      ["key-use", a.id],
+      ["key-use", b.id],
+      ["key-use", a.id],
+      ["key-use", b.id],
+      ["key", null],
+    ]);
+    for (const e of log) {
+      expect(e.on).toEqual(on);
+      expect(e.by).toMatchObject({ kind: "user", id: OWNER });
+    }
+    const [saved, placed, pasted, given, , taken, followed, gone] = log;
+    expect(saved?.before).toBeNull();
+    expect(place(saved, "after")).toEqual(WHERE);
+    expect([place(placed, "before"), place(placed, "after")]).toEqual([
+      WHERE,
+      wider,
+    ]);
+    expect(place(pasted, "before")).toEqual(place(pasted, "after"));
+    expect(pasted?.after?.["version"]).toBe(again.version);
+    expect(pasted?.before?.["version"]).toBe(moved.version);
+    expect(given).toMatchObject({
+      before: null,
+      after: { givenBy: OWNER, until: null, from: null, mayPassOn: false },
+      through: { kind: "signed-in", id: null },
+    });
+    expect(taken).toMatchObject({
+      before: given?.after,
+      after: null,
+      through: { kind: "token", id: "tok-1" },
+    });
+    // One press, one act.
+    expect(followed?.act).toBe(gone?.act);
+    expect(taken?.act).not.toBe(gone?.act);
+    expect(gone?.after).toBeNull();
+    const text = JSON.stringify(log);
+    for (const secret of [VALUE, "another-", "maps site", "Something else"])
+      expect(text).not.toContain(secret);
+    // A copy of each is on its way to the owner's Tenant.
+    expect(await homesOf(repoId)).toEqual(log.map(() => OWNER));
+  });
+
+  it("the uses a transfer ended, for both owners", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const key = await save(repoId);
+    await ok(give(repoId, key, agent));
+    await transfer(repoId, OWNER, WRITER, 1);
+    await settleRepo(repoId);
+    const last = (await logOf(repoId)).at(-1);
+    expect(last).toMatchObject({
+      what: "key-use",
+      who: { kind: "account", id: agent.id },
+      by: null,
+      from: { why: "repository-transferred" },
+      after: null,
+    });
+    expect((await homesOf(repoId)).slice(-2)).toEqual([OWNER, WRITER]);
+  });
+
+  it("or the change isn't made: nothing writes here without saying who", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const key = await save(repoId);
+    await ok(give(repoId, key, agent));
+    await runInDurableObject(
+      keysOf(repoId) as DurableObjectStub<KeysDomain>,
+      (_held: KeysDomain, state: DurableObjectState) => {
+        for (const change of [
+          "DELETE FROM keys_users",
+          "DELETE FROM keys_saved",
+          "UPDATE keys_saved SET box = 'x'",
+          "UPDATE keys_users SET until = 5",
+        ])
+          expect(() => state.storage.sql.exec(change)).toThrow();
+      },
+    );
+    expect((await use(key, agent)).may).toBe(true);
   });
 });
 

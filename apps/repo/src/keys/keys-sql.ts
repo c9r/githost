@@ -5,12 +5,14 @@ import * as KeyPlace from "@githost/lib/key-place";
 import migration0001 from "../../migrations/keys/0001-initial.sql";
 import { UNKNOWN_SHAPE, type Shape } from "@githost/lib/known-keys";
 import migration0002 from "../../migrations/keys/0002-shape.sql";
+import migration0003 from "../../migrations/keys/0003-audit.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
 const migrations: readonly Migration[] = [
   { aspect: "keys", version: 1, name: "initial", sql: migration0001 },
   { aspect: "keys", version: 2, name: "shape", sql: migration0002 },
+  { aspect: "keys", version: 3, name: "audit", sql: migration0003 },
 ];
 
 type KeyRow = {
@@ -72,14 +74,16 @@ function selectOwner(sql: SqlStorage): Keys.Owner | undefined {
     .toArray()[0];
 }
 
-function putOwner(sql: SqlStorage, owner: Keys.Owner): void {
+/** `scope`: the first part of its keys' ids, which the audit log's triggers name them by. */
+function putOwner(sql: SqlStorage, owner: Keys.Owner, scope: string): void {
   sql
     .exec(
-      "INSERT INTO keys_home (one, tenant_id, generation, next) VALUES (1, ?, ?, 1) " +
+      "INSERT INTO keys_home (one, tenant_id, generation, next, scope) VALUES (1, ?, ?, 1, ?) " +
         "ON CONFLICT (one) DO UPDATE SET tenant_id = excluded.tenant_id, " +
         "generation = excluded.generation RETURNING one",
       owner.tenantId,
       owner.generation,
+      scope,
     )
     .toArray();
 }

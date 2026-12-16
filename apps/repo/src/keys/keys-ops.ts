@@ -7,6 +7,8 @@
 //
 // Interleaving: each await here (a seal, the Tenant) lets other requests in. What was read before one is
 // read again after it, and the write or the answer follows in the same synchronous stretch.
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { keyShapeOf } from "@githost/lib/known-keys";
@@ -74,19 +76,36 @@ function actingFor(access: Keys.ContextAccess): number {
  * whoever has it now chose none of the agents given its keys, and that holds if it comes back too.
  * False when Repo said it before a transfer this object has already heard of.
  */
-function settled(context: Keys.Context, owner: Keys.Owner): boolean {
-  const { sql } = context;
+function settled(
+  context: Keys.Context,
+  owner: Keys.Owner,
+  now: number,
+): boolean {
+  const { sql, storage } = context;
   const held = KeysSql.selectOwner(sql);
   if (held !== undefined && owner.generation <= held.generation)
     return owner.generation === held.generation;
-  if (held !== undefined) KeysSql.deleteUsers(sql);
-  KeysSql.putOwner(sql, owner);
+  // An act of its own, by nobody named here: the transfer's entry says who. Both owners get a copy.
+  if (held !== undefined)
+    AuditSql.act(
+      storage,
+      {
+        actor: Audit.NOBODY,
+        now,
+        from: { act: null, why: "repository-transferred" },
+        homes: [held.tenantId, owner.tenantId],
+      },
+      () => {
+        KeysSql.deleteUsers(sql);
+      },
+    );
+  KeysSql.putOwner(sql, owner, Keys.keysName(context.ref));
   return true;
 }
 
 /** Before any write: one sent before the repository changed hands is the last owner's, so it's refused. */
-function settle(context: Keys.Context, owner: Keys.Owner): void {
-  if (!settled(context, owner))
+function settle(context: Keys.Context, owner: Keys.Owner, now: number): void {
+  if (!settled(context, owner, now))
     throw refusal(
       409,
       "repo-moved",
@@ -94,11 +113,35 @@ function settle(context: Keys.Context, owner: Keys.Owner): void {
     );
 }
 
+/**
+ * A person's or an agent's write, in one transaction with the entries that say what they changed: the
+ * triggers write those, and refuse any change made outside one of these.
+ */
+const write = <T>(
+  context: Keys.Context,
+  body: Keys.Write,
+  now: number,
+  change: () => T,
+): T =>
+  context.storage.transactionSync(() => {
+    settle(context, body, now);
+    return AuditSql.act(
+      context.storage,
+      { actor: body.actor, now, homes: [body.tenantId] },
+      change,
+    );
+  });
+
 /** PUT /owner, from Repo at each transfer. One that has no keys has nothing to end. */
-function moved(access: Keys.ContextAccess, owner: Keys.Owner): void {
+function moved(
+  access: Keys.ContextAccess,
+  owner: Keys.Owner,
+  now: number,
+): void {
   const { context } = access;
   context.storage.transactionSync(() => {
-    if (KeysSql.selectOwner(context.sql) !== undefined) settled(context, owner);
+    if (KeysSql.selectOwner(context.sql) !== undefined)
+      settled(context, owner, now);
   });
 }
 
@@ -199,12 +242,11 @@ async function save(
   };
   judge();
   const number = storage.transactionSync(() => {
-    settle(context, body);
+    settle(context, body, now);
     return KeysSql.takeNumber(sql);
   });
   const box = await seal(context, number, body.where, body.value);
-  return storage.transactionSync(() => {
-    settle(context, body);
+  return write(context, body, now, () => {
     judge();
     const key = KeysSql.insertKey(sql, {
       number,
@@ -240,7 +282,7 @@ async function change(
   now: number,
 ): Promise<Keys.View> {
   const { context } = access;
-  const { sql, storage } = context;
+  const { sql } = context;
   const by = actingFor(access);
   const held = KeysSql.selectKey(sql, ref);
   if (held === undefined) throw notFound();
@@ -266,8 +308,7 @@ async function change(
     body.value === null
       ? held.box
       : await seal(context, ref.number, place, body.value);
-  return storage.transactionSync(() => {
-    settle(context, body);
+  return write(context, body, now, () => {
     const current = KeysSql.selectKey(sql, ref);
     if (current === undefined) throw notFound();
     if (current.version !== body.version) throw changedMeanwhile();
@@ -293,9 +334,14 @@ async function change(
 }
 
 /** DELETE /keys/:number: the key and everyone's use of it. The next request with it is refused. */
-function remove(access: Keys.ContextAccess, ref: Keys.Ref): void {
-  const { sql, storage } = access.context;
-  if (!storage.transactionSync(() => KeysSql.deleteKey(sql, ref)))
+function remove(
+  access: Keys.ContextAccess,
+  ref: Keys.Ref,
+  body: Keys.Write,
+  now: number,
+): void {
+  const { context } = access;
+  if (!write(context, body, now, () => KeysSql.deleteKey(context.sql, ref)))
     throw notFound();
 }
 
@@ -366,7 +412,7 @@ async function give(
   now: number,
 ): Promise<Keys.View> {
   const { context } = access;
-  const { sql, storage } = context;
+  const { sql } = context;
   const givenBy = actingFor(access);
   if (body.until !== null && body.until <= now)
     throw invalid("until: a time still to come");
@@ -386,8 +432,7 @@ async function give(
     agentId,
     context.ref.repoId,
   );
-  return storage.transactionSync(() => {
-    settle(context, body);
+  return write(context, body, now, () => {
     const key = KeysSql.selectKey(sql, ref);
     if (key === undefined) throw notFound();
     const at = { number: ref.number, agentId, fromId: 0 };
@@ -417,9 +462,14 @@ function takeAway(
   access: Keys.ContextAccess,
   ref: Keys.Ref,
   agentId: number,
+  body: Keys.Write,
+  now: number,
 ): void {
-  if (!KeysSql.deleteUser(access.context.sql, { ...ref, agentId }))
-    throw notFound();
+  const { context } = access;
+  const taken = write(context, body, now, () =>
+    KeysSql.deleteUser(context.sql, { ...ref, agentId }),
+  );
+  if (!taken) throw notFound();
 }
 
 /** GET /agents/:agentId, from its home: what it was given here, whether or not it may use it now. */
