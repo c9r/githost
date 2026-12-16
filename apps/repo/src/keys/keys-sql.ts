@@ -9,6 +9,7 @@ import migration0003 from "../../migrations/keys/0003-audit.sql";
 import migration0004 from "../../migrations/keys/0004-jobs.sql";
 import migration0005 from "../../migrations/keys/0005-audit-send.sql";
 import migration0006 from "../../migrations/keys/0006-used.sql";
+import migration0007 from "../../migrations/keys/0007-asks.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -19,6 +20,7 @@ const migrations: readonly Migration[] = [
   { aspect: "keys", version: 4, name: "jobs", sql: migration0004 },
   { aspect: "keys", version: 5, name: "audit-send", sql: migration0005 },
   { aspect: "keys", version: 6, name: "used", sql: migration0006 },
+  { aspect: "keys", version: 7, name: "asks", sql: migration0007 },
 ];
 
 type KeyRow = {
@@ -542,8 +544,110 @@ function selectKeysLastSent(
   );
 }
 
+type AskRow = {
+  readonly id: number;
+  readonly agentId: number;
+  readonly ownerId: number;
+  readonly name: string;
+  readonly place: string;
+  readonly why: string;
+  readonly askedAt: number;
+};
+
+const ASK_COLUMNS =
+  "id, agent_id AS agentId, owner_id AS ownerId, name, place, why, asked_at AS askedAt";
+
+function fromAskRow(row: AskRow): Keys.Ask {
+  const place = KeyPlace.readPlace(JSON.parse(row.place));
+  if (typeof place === "string") throw new Error("ask row: " + place);
+  return { ...row, place };
+}
+
+/** An agent's ask, replacing its last for that name. */
+function putAsk(sql: SqlStorage, ask: Omit<Keys.Ask, "id">): Keys.Ask {
+  return fromAskRow(
+    sql
+      .exec<AskRow>(
+        "INSERT INTO keys_asks (agent_id, owner_id, name, place, why, asked_at) VALUES (?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT (agent_id, name) DO UPDATE SET owner_id = excluded.owner_id, place = excluded.place, " +
+          "why = excluded.why, asked_at = excluded.asked_at RETURNING " +
+          ASK_COLUMNS,
+        ask.agentId,
+        ask.ownerId,
+        ask.name,
+        JSON.stringify(ask.place),
+        ask.why,
+        ask.askedAt,
+      )
+      .one(),
+  );
+}
+
+function selectAsk(sql: SqlStorage, id: number): Keys.Ask | undefined {
+  const row = sql
+    .exec<AskRow>("SELECT " + ASK_COLUMNS + " FROM keys_asks WHERE id = ?", id)
+    .toArray()[0];
+  return row === undefined ? undefined : fromAskRow(row);
+}
+
+/** Every open ask, oldest first (at most MAX_ASKS). */
+function selectAsks(sql: SqlStorage): Keys.Ask[] {
+  return sql
+    .exec<AskRow>("SELECT " + ASK_COLUMNS + " FROM keys_asks ORDER BY id")
+    .toArray()
+    .map(fromAskRow);
+}
+
+/** Whether `agentId` has an open ask for `name`, which a new one would replace rather than add to. */
+function hasAsk(sql: SqlStorage, agentId: number, name: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM keys_asks WHERE agent_id = ? AND name = ?",
+        agentId,
+        name,
+      )
+      .toArray().length > 0
+  );
+}
+
+function countAsksBy(sql: SqlStorage, agentId: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT count(*) AS n FROM keys_asks WHERE agent_id = ?",
+      agentId,
+    )
+    .one().n;
+}
+
+function countAsks(sql: SqlStorage): number {
+  return sql
+    .exec<{ readonly n: number }>("SELECT count(*) AS n FROM keys_asks")
+    .one().n;
+}
+
+function deleteAsk(sql: SqlStorage, id: number): boolean {
+  return (
+    sql.exec("DELETE FROM keys_asks WHERE id = ? RETURNING id", id).toArray()
+      .length > 0
+  );
+}
+
+/** No ask stands: the repository changed hands. */
+function deleteAsks(sql: SqlStorage): void {
+  sql.exec("DELETE FROM keys_asks RETURNING id").toArray();
+}
+
 export type { UsedCursor };
 export {
+  countAsks,
+  countAsksBy,
+  deleteAsk,
+  deleteAsks,
+  hasAsk,
+  putAsk,
+  selectAsk,
+  selectAsks,
   countKeys,
   recordUses,
   selectKeysLastSent,

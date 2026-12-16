@@ -155,11 +155,12 @@ void describe("an agent's container", () => {
     ]);
     await w.life.boot(OF);
     assert.equal(w.starts, 1);
-    assert.deepEqual(w.calls, [
-      "POST /api/runner/claude",
+    // May it spend, and the runner as githost has it, are asked together: either may answer first.
+    assert.deepEqual(w.calls.slice(0, 2).toSorted(), [
       "GET /api/runner",
-      "GET /v1/models",
+      "POST /api/runner/claude",
     ]);
+    assert.deepEqual(w.calls.slice(2), ["GET /v1/models"]);
   });
 
   void it("isn't started when the agent may not call Claude, and says why", async () => {

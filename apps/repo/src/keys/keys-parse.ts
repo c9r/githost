@@ -138,6 +138,42 @@ const parseChange = (body: Body): Keys.ChangeBody => ({
   ...readChange(body),
   ...parseWrite(body),
 });
+/** What an agent sends to ask for a key: {name, where, why}. */
+const readAsk = (body: Body): Omit<Keys.AskBody, "ownerId"> => ({
+  name: nameOf(body.name),
+  where: whereOf(body.where),
+  why: aboutOf(body.why ?? ""),
+});
+
+const parseAsk = (body: Body): Keys.AskBody & Keys.Owner => ({
+  ...readAsk(body),
+  ownerId: idOf(body.ownerId, "ownerId"),
+  ...parseOwner(body),
+});
+
+/** What a person sends to answer an ask: {value?, where?, until?}. */
+function readAnswer(
+  body: Body,
+): Omit<Keys.AnswerBody, keyof Keys.Write | "admin"> {
+  const value = body.value ?? null;
+  const where = body.where ?? null;
+  const until = body.until ?? null;
+  return {
+    value: value === null ? null : valueOf(value),
+    where: where === null ? null : whereOf(where),
+    until:
+      until === null || isInt(until)
+        ? until
+        : invalid("until: a time in ms, or null"),
+  };
+}
+
+const parseAnswer = (body: Body): Keys.AnswerBody => ({
+  ...readAnswer(body),
+  ...parseWrite(body),
+  admin: adminOf(body),
+});
+
 const parseGive = (body: Body): Keys.GiveBody => ({
   ...readGive(body),
   ...parseWrite(body),
@@ -202,6 +238,10 @@ export {
   parseGive,
   parseJob,
   parseJobUse,
+  parseAnswer,
+  parseAsk,
+  readAnswer,
+  readAsk,
   parseMoved,
   parseOwner,
   parsePurge,
