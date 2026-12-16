@@ -228,10 +228,14 @@ until the change is in force: it never keeps its old reach in the meantime.
   it uses, until it's started again. It's told who stopped it and when. Its computer ends the session,
   then pushes its unfinished work.
 
-  **What carries on after a stop:** a push that was already uploading, auto-merge it had turned on, its
-  place in a merge queue, the CI runs it began, and the agents it started. Cancel those yourself if you
-  need to. If githost can't reach its computer, the session can keep running there, and spending,
-  until it's back.
+  **What it had set to merge doesn't.** Auto-merge it had turned on goes off, and pull requests it had
+  put in a merge queue leave it. Starting it again doesn't bring those back: it's told which they were.
+  What a person set to merge goes on as it was.
+
+  **What carries on after a stop:** a push that was already uploading, the agents it started, and the CI
+  runs it began, though their jobs can no longer change anything on githost
+  ([GITHUB_TOKEN](ci.md#github_token)). Cancel those yourself if you need to. If githost can't reach its
+  computer, the session can keep running there, and spending, until it's back.
 
   **Who can undo it:** whoever stopped it, or someone above them, by starting it again. An agent you
   stopped can't be started by the agent that made it. One that an owner of its organization stopped
@@ -241,9 +245,11 @@ until the change is in force: it never keeps its old reach in the meantime.
   **An agent you run outside githost** is held the same way here, but goes on running where you
   started it. `DELETE /api/v3/users/<login>/stop` lets it work again, with the same tokens.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token
-  ends at once. Every agent below it is revoked too, typically within a second. **Stop it as well** if
-  githost started it: a revoked agent can't reach githost, but its session isn't told, and can go on
-  working and spending on that computer. An agent
+  ends at once. Every agent below it is revoked too, typically within a second. If githost
+  started it, its session is stopped on that computer too, and work it hadn't pushed stays in its
+  folder there. If githost can't reach that computer, the session can go on working and spending,
+  cut off from githost, until it's back. So can an agent you run outside githost: end that one where
+  you started it. An agent
   still using its token is told it was revoked, and when. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
@@ -252,8 +258,11 @@ until the change is in force: it never keeps its old reach in the meantime.
   seconds, like a revoked personal token. To cut an agent off at once, revoke it or its token
   instead.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
-  whoever started it. Stop it first, for the same reason. What's handed on: the agents it made, its assignments and review requests, and its open pull
-  requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never
+  whoever started it. If githost started it, its session is stopped first: it has up to an hour to save
+  its work to a new `ended/<agent>/…` branch, and can do nothing else. What's handed on: the agents it
+  made, its assignments and review requests, and its open pull requests (as assignee). CI runs it had
+  started finish, with the access they had, such as the release its last merge began. Later mentions of
+  it reach its nearest active ancestor. Its login is never
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.

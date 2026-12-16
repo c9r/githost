@@ -24,7 +24,7 @@ import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsOps from "../views/views-ops.ts";
-import { storedGrant } from "./reach-grant.ts";
+import { isCutOff, storedGrant } from "./reach-grant.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as MadeOps from "./made-ops.ts";
@@ -41,6 +41,8 @@ import {
   MAX_MENTION_TEAMS,
   MAX_TEAM_MENTION_MEMBERS,
   ROLES,
+  type AgentGrant,
+  type AgentStop,
   type BulkAccessBody,
   type GrantAnswer,
   type GrantChange,
@@ -171,7 +173,12 @@ async function role(
   const home =
     q.homeId === null
       ? null
-      : await TenantAuth.homeGrant(context, q.accountId, q.homeId);
+      : await TenantAuth.homeGrant(
+          context,
+          q.accountId,
+          q.homeId,
+          q.writes ? q.repoId : null,
+        );
   if (home !== null && q.homeId !== context.entity.tenantId)
     MadeOps.visited(context, q.repoId, q.accountId, q.chain, home, Date.now());
   return {
@@ -197,8 +204,13 @@ async function role(
 /**
  * `GET /reach/grants/:accountId`: an agent homed here, its grant and version. 404 for any other
  * account, and for an agent whose grant hasn't arrived: the caller refuses it (fail closed).
+ * `writes`: the repository it's asked for a write in; null for a read.
  */
-function grantOf(context: Tenant.Context, accountId: number): GrantAnswer {
+function grantOf(
+  context: Tenant.Context,
+  accountId: number,
+  writes: number | null,
+): GrantAnswer {
   const a = DirectorySql.selectAccount(context.sql, accountId);
   const row =
     a === undefined || a.kind !== "Bot"
@@ -211,7 +223,76 @@ function grantOf(context: Tenant.Context, accountId: number): GrantAnswer {
       "not-found",
       "No such agent here, or no grant for it yet",
     );
-  return { accountId, version: row.version, grant, stopped: row.stopped };
+  return {
+    accountId,
+    version: row.version,
+    grant,
+    stopped: row.stopped,
+    resumedAt: row.resumedAt,
+    retiredAt: row.retiredAt,
+  };
+}
+
+/**
+ * An agent's grant, as its Account's stream delivered it: kept, with when the agent began again if
+ * this ends a stop or a revocation. An older version than the one held changes nothing.
+ */
+function putGrant(
+  context: Tenant.Context,
+  accountId: number,
+  next: {
+    readonly version: number;
+    readonly grant: AgentGrant | null | "unreadable";
+    readonly stopped: AgentStop | null;
+  },
+  now: number,
+): void {
+  const { sql } = context;
+  const { version, stopped } = next;
+  const old = ReachSql.selectGrant(sql, accountId);
+  // A grant that replaces one: the repositories here that hold the old one forget it.
+  if (old !== undefined && version > old.version)
+    ReachAskersOps.changed(context);
+  const wasCutOff =
+    old !== undefined &&
+    isCutOff({ grant: storedGrant(old.limits), stopped: old.stopped });
+  const isNow = isCutOff({
+    grant: next.grant === "unreadable" ? undefined : next.grant,
+    stopped,
+  });
+  const began = wasCutOff && !isNow;
+  ReachSql.putGrant(sql, accountId, {
+    version,
+    // An unreadable grant keeps its version with limits that read as no grant, so the agent is
+    // refused until a readable one arrives.
+    limits: next.grant === null ? null : JSON.stringify(next.grant),
+    stopped,
+    resumedAt: began ? now : (old?.resumedAt ?? null),
+  });
+}
+
+/**
+ * An agent homed here was retired, as its Account's stream says before the grant that closes it. One
+ * that might act until now leaves the runs it set going to finish (GrantAnswer.retiredAt); one
+ * stopped or revoked already had them cut off.
+ */
+function retired(
+  context: Tenant.Context,
+  accountId: number,
+  now: number,
+): void {
+  const { sql } = context;
+  const held = ReachSql.selectGrant(sql, accountId);
+  if (
+    held !== undefined &&
+    !isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped })
+  )
+    ReachSql.setRetired(sql, accountId, now);
+}
+
+/** An agent homed here was revoked: one retired before leaves nothing to finish. */
+function revoked(context: Tenant.Context, accountId: number): void {
+  ReachSql.clearRetired(context.sql, accountId);
 }
 
 /** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */
@@ -2032,6 +2113,9 @@ async function accept(
 }
 
 export {
+  putGrant,
+  retired,
+  revoked,
   answersFor,
   restoreMember,
   assignable,

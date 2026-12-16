@@ -210,7 +210,8 @@ function record(
   event: Events.Val,
   outbox: Notify.Outbox,
 ): void {
-  if (!NotifyRecipients.notifies(event.type)) return;
+  const told = toldOf(event);
+  if (!NotifyRecipients.notifies(event.type, told.length)) return;
   if (event.subject.kind === "file") {
     recordFile(context, event, outbox);
     return;
@@ -229,7 +230,7 @@ function record(
     mentions: mentionsOf(event),
     teamMentions: event.teamMentions ?? [],
     named,
-    told: toldOf(event),
+    told,
   });
   const isPull = row.isPull !== 0;
   const base: Inbox.Delivery = {

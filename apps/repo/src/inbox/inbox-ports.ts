@@ -46,6 +46,7 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
             await tenantAccess(env, home, accountId),
             home,
             accountId,
+            null,
           );
         } catch (error) {
           // No grant at the agent's home: refused, never read as unrestricted (fail closed).

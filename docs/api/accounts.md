@@ -67,9 +67,9 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
 - `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token it has ends, and
   the agent stays revoked: git, the API and MCP answer `401` for it, and say `This agent was revoked
   at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
-  `409 "agent revoked"`. Its name, grants and history stay. A session a runner is running isn't told:
-  it can't reach githost any more, but it can go on working and spending on that computer until you
-  [stop it](runners.md#start-an-agent-on-a-runner).
+  `409 "agent revoked"`. Its name, grants and history stay. A session a runner is running is
+  [stopped](runners.md#start-an-agent-on-a-runner) too, once the runner hears: until then it can go
+  on working and spending on that computer, cut off from githost. What it hadn't pushed stays there.
   **Everything below it is revoked too:** the agents it made, theirs, and so on. The agent
   itself is stopped by the time you see the `204`. Those below it stop just after, 8 at a time on
   each agent's own schedule, every level at once: typically within a second, or a few for a wide
@@ -212,6 +212,8 @@ it; a retired one's can't (`409`).
   `ended/<agent>/…` branch. Anything else is `403` `agent-stopped`, saying who stopped it and when.
   Stopping it again changes nothing, and asks its runner again if the session hasn't ended. `503`
   `grant-undelivered` means the stop stands, and the agent can do nothing until its home has it.
+  `422` for a retired agent: its session is stopped already, and CI runs it started before that finish.
+  Revoke it to cut those off from githost, or cancel them.
 - `GET /api/v3/users/:agent` shows `stopped: {"reason": "stopped", "by", "at"}` while it stands.
 - Starting the agent ([Runners](runners.md#start-an-agent-on-a-runner)) lifts the stop.
   `DELETE /api/v3/users/:agent/stop` → `204` lifts it without starting a session, for an agent that
@@ -251,12 +253,13 @@ it; `409` for a retired agent. At most 7 subrequests.
 ### Retiring an agent
 
 `POST /api/v3/users/:agent/retire` ends one agent for good and moves what it held up to its
-creator. [Stop its session](runners.md#start-an-agent-on-a-runner) first, if it has one: retiring doesn't reach
-the computer it runs on, where it can go on working and spending. Its creator, anyone in its chain, its owner, an owner of the org that owns it, or a site
+creator. If a runner is running its session, that's
+[stopped](runners.md#start-an-agent-on-a-runner) too: it has up to an hour to save its work to a new
+`ended/<agent>/…` branch, and can do nothing else. Its creator, anyone in its chain, its owner, an owner of the org that owns it, or a site
 administrator may retire it (a session or a full-access token; anyone else: `403`; not an agent:
 `404`).
 
-- **At once:** every token of the agent ends (git and the API answer `401`), and it is
+- **At once:** every token of the agent ends, but a stopping session's own (git and the API answer `401`), and it is
   marked `retired_at`. It stays retired: `…/restore` answers `404`, and its login is never freed,
   so its history keeps its name. The answer is `202` with the agent and `retired: true`;
   retiring it again answers the same and changes nothing.
@@ -267,8 +270,8 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     within its own grant. To stop them too, revoke them;
   - its open work, from its own involvement index (`involves:` search), goes to its creator:
     assignments and review requests move to the creator, and a pull request it authored keeps its
-    author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`,
-    reason `enabler retired`); a pull request already in a merge queue stays there. Each event
+    author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`), and a
+    pull request it put in a merge queue leaves it. Each event
     carries `handed_from` (the retired agent, as a user object, on the timeline), and the creator is notified of each (reasons `assign`,
     `review_requested`), even when it's the one retiring the agent. Closed items stay as they were.
     Only where the creator reaches: an assignment needs read on the repository, a review request

@@ -46,7 +46,6 @@ import * as CredentialOps from "../credential/credential-ops.ts";
 import * as RunnerClient from "../runner/runner-client.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService } from "../sign.ts";
-import type * as Stop from "../stop/stop.ts";
 import * as StopOps from "../stop/stop-ops.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
@@ -475,6 +474,7 @@ interface SessionRenewed {
 
 /**
  * Undo a start: the session ended, a renewed one as it was, and a stop it lifted back as it stood.
+ * An agent stopped, revoked or retired meanwhile has its renewed session stopped instead.
  * Synchronous: one transaction.
  */
 function undo(
@@ -485,9 +485,24 @@ function undo(
   now: number,
 ): void {
   context.storage.transactionSync(() => {
+    const { endedBy } = SessionSql.select(context.sql, ref) ?? {};
     SessionSql.move(context.sql, ref, "ended", now, { why });
-    if (renewed !== null)
+    if (renewed !== null) {
       SessionSql.revert(context.sql, renewed.ref, renewed.state, renewed.since);
+      const agent = refreshAgent(context);
+      const stopped = StopOps.factOf(context);
+      if (
+        stopped !== null ||
+        agent.revokedAt !== null ||
+        agent.retiredAt !== null
+      )
+        stopEnded(
+          context,
+          { id: endedBy ?? undefined, login: stopped?.by },
+          now,
+        );
+    }
+    endGrant(context, now);
     if (StopSql.restoreMark(context.sql, ref.accountId, ref.id))
       AgentsOps.bumpGrantVersion(context, now);
     recompact(context);
@@ -498,7 +513,7 @@ function undo(
 
 /** The RunnerQueue access for this agent: a service seal from auth for `purpose`, for the agent. */
 async function runnerQueueAccess(
-  access: Account.ContextAccess,
+  access: RunnerAccess,
   purpose: "session" | "wake",
 ): Promise<RunnerQueue.DomainAccess> {
   const { context } = access;
@@ -1012,7 +1027,7 @@ async function pickRunner(
  * refused; then the runner's stop job (1), queued again when it's
  * asked again, since the first may never have reached the runner. A runner with nothing
  * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that
- * failed is queued, and said (503) after the job is queued.
+ * failed is queued, and said (503) after the job is queued. A retired agent is refused (422).
  */
 async function stopAgent(
   access: Account.ContextAccess,
@@ -1022,32 +1037,33 @@ async function stopAgent(
   const by = await StopOps.standingOf(access);
   const { context } = access;
   const agent = refreshAgent(context);
+  // Its session was stopped as it was retired, and its runs were left to finish: "stopped" would say
+  // they're cut off.
+  if (agent.retiredAt !== null)
+    throw new HttpError({
+      status: 422,
+      type: "revoked",
+      message:
+        "This agent is retired, so there's nothing to stop. CI runs it started before that finish; to cut them off from githost, revoke it, and to end one, cancel it",
+    });
   const open = SessionSql.selectOpen(context.sql, agent.accountId);
   if (open === undefined && params.sessionOnly) throw noSession();
   // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
-  const overdue =
-    open !== undefined &&
-    open.state === "stopping" &&
-    now - open.since >= Session.LAST_HOUR_MS;
+  const overdue = open !== undefined && isOverdue(open, now);
   const changed = context.storage.transactionSync(() => {
     const stopped = StopOps.putStop(context, by, now);
     const stopping = open !== undefined && open.state !== "stopping";
     if (stopping)
       SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
     if (stopped || stopping) AgentsOps.bumpGrantVersion(context, now);
-    if (overdue) {
-      SessionSql.move(context.sql, open, "ended", now, {
-        why: "stopped; its runner didn't finish stopping within the hour",
-      });
-      TranscriptOps.scheduleAfterChange(context);
-    }
+    if (overdue) endOverdue(context, open, now);
     recompact(context);
     return stopped || stopping;
   });
   const delivered = changed
     ? await StreamOps.deliverNow(context, access.rid)
     : "done";
-  if (open !== undefined && !overdue) await queueStop(access, open, by);
+  if (open !== undefined && !overdue) await queueStop(access, open, by.login);
   if (delivered === "failed") throw undelivered("The agent is stopped");
   // Whose stop stands: this one, or one above it made before.
   const stopped = StopOps.factOf(context) ?? { at: now, by: by.login };
@@ -1057,6 +1073,39 @@ async function stopAgent(
     stopped,
     session: last === undefined ? null : { id: last.id, state: last.state },
   };
+}
+
+/** Has its runner had its hour to stop it? Its tokens are done. */
+function isOverdue(session: Session.Val, now: number): boolean {
+  return (
+    session.state === "stopping" && now - session.since >= Session.LAST_HOUR_MS
+  );
+}
+
+/** End a session its runner didn't finish stopping in its hour. Call it in a transaction. */
+function endOverdue(
+  context: Account.Context,
+  session: Session.Val,
+  now: number,
+): void {
+  SessionSql.move(context.sql, session, "ended", now, {
+    why: "stopped; its runner didn't finish stopping within the hour",
+  });
+  recompact(context);
+  TranscriptOps.scheduleAfterChange(context);
+  endGrant(context, now);
+}
+
+/**
+ * A session just ended. A retired agent's home held its grant only so this session could save its
+ * work, so now it hears the empty one (AgentsOps.homeGrant), from the agent's queue. Call it in the
+ * transaction that ends the session.
+ */
+function endGrant(context: Account.Context, now: number): void {
+  const { entity } = context;
+  if (entity.type !== "Bot" || entity.retiredAt === null) return;
+  if (AgentsOps.bumpGrantVersion(context, now))
+    StreamOps.scheduleDelivery(context, now, 0);
 }
 
 /** PUT /stop and DELETE /session: whether a session is what's to stop (404 `no-session` without one). */
@@ -1077,7 +1126,8 @@ const undelivered = (saved: string): HttpError =>
 /**
  * DELETE /stop: let a stopped agent work again without starting a session, as one working outside
  * githost on its own token does. Whoever may start it again may (StopOps.requireMayLift). Its home
- * hears before this answers (1). Nothing when it isn't stopped.
+ * hears before this answers (1). Nothing when it isn't stopped. A retired agent's stays (422): it's
+ * what keeps its last session to saving its work.
  */
 async function liftStop(
   access: Account.ContextAccess,
@@ -1089,6 +1139,7 @@ async function liftStop(
   if (held === undefined) return;
   StopOps.requireMayLift(context, by, held);
   const lifted = context.storage.transactionSync(() => {
+    requireNotRetired(refreshAgent(context));
     StopOps.requireSameStop(context, held);
     const lifted = StopSql.liftMark(context.sql, context.entity.accountId, "");
     if (lifted) AgentsOps.bumpGrantVersion(context, now);
@@ -1096,6 +1147,15 @@ async function liftStop(
   });
   if (lifted && (await StreamOps.deliverNow(context, access.rid)) === "failed")
     throw undelivered("The stop is lifted");
+}
+
+function requireNotRetired(agent: Account.Val): void {
+  if (agent.retiredAt !== null)
+    throw new HttpError({
+      status: 422,
+      type: "revoked",
+      message: "This agent is retired",
+    });
 }
 
 /** A RunnerQueue's refusals of a stop that say there's nothing there to stop. */
@@ -1107,11 +1167,17 @@ const NOTHING_TO_STOP: ReadonlySet<string> = new Set([
   "wrong-owner",
 ]);
 
-/** Queue the stop of `open` on its runner (1), which keeps one waiting; nothing there to stop ends it. */
+/** The agent's own object, and the request it acts in: what a call to its runner's queue needs. */
+type RunnerAccess = Pick<Account.ContextAccess, "context" | "rid">;
+
+/**
+ * Queue the stop of `open` on its runner (1), which keeps one waiting; nothing there to stop ends it.
+ * `by`: the login of who stopped it, undefined when githost did.
+ */
 async function queueStop(
-  access: Account.ContextAccess,
+  access: RunnerAccess,
   open: Session.Val,
-  by: Stop.Standing,
+  by: string | undefined,
 ): Promise<void> {
   const { context } = access;
   const agent = refreshAgent(context);
@@ -1125,7 +1191,7 @@ async function queueStop(
           kind: "stop",
           agent: jobAgentOf(agent, context.env.PUBLIC_ORIGIN),
           session: open.id,
-          by: by.login,
+          by,
         },
         agentId: agent.accountId,
         ownerId: agent.ownerId,
@@ -1139,8 +1205,9 @@ async function queueStop(
     )
       throw error;
     // The runner has no live session to stop (it ended there, or the runner is gone): it's over.
+    const now = Date.now();
     context.storage.transactionSync(() => {
-      SessionSql.move(context.sql, open, "ended", Date.now(), {
+      SessionSql.move(context.sql, open, "ended", now, {
         why:
           "stopped; the runner had nothing to stop (" +
           (error.type ?? "refused") +
@@ -1148,8 +1215,95 @@ async function queueStop(
       });
       recompact(context);
       TranscriptOps.scheduleAfterChange(context);
+      endGrant(context, now);
     });
   }
+}
+
+/**
+ * The agent is revoked or retired: its open session is stopping, and its runner is told from
+ * the agent's queue (session/stop), so it stops working and spending there too. Whether the agent may
+ * still save its work is its token's (Session.mayHoldToken): a retired one's may, a revoked one's
+ * not. Call it in the transaction that ends the account, or that puts a renewed session back after
+ * one did (undo). True when it has an open session.
+ */
+function stopEnded(
+  context: Account.Context,
+  by: {
+    readonly id: number | undefined;
+    readonly login: string | undefined;
+  },
+  now: number,
+): boolean {
+  const open = SessionSql.selectOpen(context.sql, context.entity.accountId);
+  if (open === undefined) return false;
+  if (open.state !== "stopping")
+    SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
+  recompact(context);
+  QueueSql.enqueue(
+    context.sql,
+    { type: "session/stop", session: open.id, by: by.login },
+    { priority: Queue.PRIORITY_FOREGROUND },
+  );
+  return true;
+}
+
+/**
+ * The session/stop message, at the agent: tell the session's runner to stop it (1), unless it has
+ * ended. Must not be lost: whatever the failure, it's tried again with backoff while the session is
+ * open, since it goes on spending until its runner hears. Told, it looks again when the runner's hour
+ * is up, and ends a session still stopping then, telling the runner a last time in case it never
+ * heard. Never throws.
+ */
+async function tellStop(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly by?: string | undefined;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const ref = { accountId: context.entity.accountId, id: message.session };
+  const session = SessionSql.select(context.sql, ref);
+  if (session === undefined || session.state === "ended") return;
+  const stillOpen = (): boolean =>
+    SessionSql.select(context.sql, ref)?.state === "stopping";
+  const overdue = isOverdue(session, Date.now());
+  try {
+    await queueStop({ context, rid: crypto.randomUUID() }, session, message.by);
+    if (!overdue && stillOpen())
+      QueueSql.enqueue(
+        context.sql,
+        { type: "session/stop", session: session.id, by: message.by },
+        {
+          priority: Queue.PRIORITY_FOREGROUND,
+          scheduled: session.since + Session.LAST_HOUR_MS,
+        },
+      );
+    if (!overdue) return;
+  } catch (error) {
+    console.error("session/stop: failed", error);
+  }
+  if (overdue) {
+    context.storage.transactionSync(() => {
+      if (stillOpen()) endOverdue(context, session, Date.now());
+    });
+    return;
+  }
+  const attempt = message.attempt ?? 0;
+  QueueSql.enqueue(
+    context.sql,
+    {
+      type: "session/stop",
+      session: message.session,
+      by: message.by,
+      attempt: attempt + 1,
+    },
+    {
+      priority: Queue.PRIORITY_FOREGROUND,
+      scheduled: Date.now() + Session.listedRetryMs(attempt),
+    },
+  );
 }
 
 /**
@@ -1568,7 +1722,10 @@ async function sessionMoved(
     });
     recompact(context);
     // Ended: its transcript is kept its days from now.
-    if (after?.state === "ended") TranscriptOps.scheduleAfterChange(context);
+    if (after?.state === "ended") {
+      TranscriptOps.scheduleAfterChange(context);
+      endGrant(context, now);
+    }
     return after;
   });
   if (moved?.state !== "asleep" || body.why !== null) return;
@@ -1896,7 +2053,9 @@ export {
   startSession,
   liftStop,
   stopAgent,
+  stopEnded,
   tellLine,
+  tellStop,
   tellListed,
   undoStart,
   wakeCheck,

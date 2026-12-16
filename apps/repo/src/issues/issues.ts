@@ -303,6 +303,16 @@ type IssueHandedFrom = {
 };
 
 /**
+ * Whose stop put down a merge they had arranged: the agent, and the login of who stopped it, or null
+ * when it was revoked or retired. A type, so it's assignable to an event's JSON.
+ */
+type IssueStoppedAgent = {
+  readonly accountId: Repo.AccountId;
+  readonly ownerId: Repo.AccountId | null;
+  readonly by: string | null;
+};
+
+/**
  * A timeline event and its facts, one shape per event, so readers (github-shapes, the pages) switch
  * on `event` and know each key. Accounts are ids.
  */
@@ -387,6 +397,8 @@ type IssueEventData =
       readonly event: "auto_merge_disabled";
       readonly reason: string | null;
       readonly handedFrom?: IssueHandedFrom;
+      /** Who turned it on was stopped: githost turned it off. */
+      readonly stopped?: IssueStoppedAgent;
     }
   | {
       /** A push hook refused auto-merge; the page shows the hook's reason. */
@@ -399,6 +411,8 @@ type IssueEventData =
       readonly code: QueueRemoval;
       /** The hook's lines for BRANCH_PROTECTIONS, else null. */
       readonly detail: string | null;
+      /** Who entered it was stopped: githost took it out. */
+      readonly stopped?: IssueStoppedAgent;
     }
   | {
       /** A review was submitted: the pulls aspect's review, read by id. */
@@ -687,6 +701,7 @@ export type {
   IssueEventVal as EventVal,
   IssueSource as Source,
   IssueHandedFrom as HandedFrom,
+  IssueStoppedAgent as StoppedAgent,
   QueueRemoval,
   IssueTimelineItem as TimelineItem,
   IssueTimelineCursor as TimelineCursor,

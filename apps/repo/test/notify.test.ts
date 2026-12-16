@@ -238,7 +238,14 @@ describe("notify at ingest: the rule", () => {
   });
 
   it("tells no one of an event type outside the rule", () => {
-    expect(NotifyRecipients.notifies("issues.labeled")).toBe(false);
+    expect(NotifyRecipients.notifies("issues.labeled", 0)).toBe(false);
+    // Someone turning auto-merge off tells nobody; a stop that does tells the agent.
+    expect(NotifyRecipients.notifies("merge.auto_merge_disabled", 0)).toBe(
+      false,
+    );
+    expect(NotifyRecipients.notifies("merge.auto_merge_disabled", 1)).toBe(
+      true,
+    );
     expect(
       NotifyRecipients.recipients({ ...base, type: "issues.labeled" }).size,
     ).toBe(0);
