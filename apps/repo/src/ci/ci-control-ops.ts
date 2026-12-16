@@ -9,8 +9,8 @@
 // A cancel marks the run. The runner hears it in the answer to its next job report ({cancel: true})
 // and stops; jobs it never reports stay as they were, as on GitHub when a runner is gone.
 //
-// An approval lets a run that waits for one (a fork's pull whose author can't write here, held at
-// registration) start: it's recorded on the run and in its run_approval decisions, under the
+// An approval lets a run that waits for one (a fork's pull whose author can't write here, held
+// at registration) start: it's recorded on the run and in its run_approval decisions, under the
 // decisions' author rule, and the run's next attempt is dispatched as a re-run of all its jobs.
 import * as ActsSql from "../acts/acts-sql.ts";
 import type * as Acts from "../acts/acts.ts";
@@ -300,7 +300,7 @@ function approve(
       access,
       acting,
       runId,
-      first.body.pr?.number ?? null,
+      CiDispatchOps.changeOf(sql, first.body, run).author?.accountId ?? null,
       now,
     );
     if (refused !== null) fail(403, "forbidden", refused);

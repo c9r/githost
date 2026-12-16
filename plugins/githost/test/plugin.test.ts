@@ -1063,6 +1063,43 @@ void describe("metering", () => {
     assert.equal(counted, 260);
   });
 
+  void test("helpers' tokens count with the main conversation's; what's used after the last turn goes as the session ends", async () => {
+    const sent: Turn[] = [];
+    const m = new Meter(
+      async (_session, turns) => void sent.push(...turns),
+      () => "s1",
+    );
+    m.add(used("claude-opus-5-5", 3), undefined);
+    m.add(used("claude-opus-5-5", 4), undefined);
+    await m.completed();
+    assert.deepEqual(
+      sent.splice(0).map((t) => t.usage.map((u) => [u.model, u.input_tokens])),
+      [[["claude-opus-5-5", 7]]],
+    );
+    m.add(used("claude-opus-5-5", 5), undefined);
+    await m.over();
+    assert.deepEqual(
+      sent.splice(0).map((t) => [t.state, t.usage[0]?.input_tokens]),
+      [["idle", 5]],
+    );
+    await m.over();
+    assert.equal(sent.length, 0);
+  });
+
+  void test("without a total from Claude Code, a turn says no cost", async () => {
+    const sent: Turn[] = [];
+    const m = new Meter(
+      async (_session, turns) => void sent.push(...turns),
+      () => "s1",
+    );
+    await m.follow();
+    m.add(used("claude-opus-5-5"), undefined);
+    await m.measure();
+    await m.completed();
+    assert.equal(sent.length, 1);
+    assert.ok(!("cost_usd" in (sent[0] ?? {})));
+  });
+
   void test("a session no runner started reports nothing, and keeps nothing", async () => {
     let calls = 0;
     const m = new Meter(
