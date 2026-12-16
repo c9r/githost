@@ -26,6 +26,11 @@ use crate::{Cfg, Res, Using, adopt_local, cached, reclaim};
 /// The actions read here when the cache doesn't hold every listed pack.
 pub(crate) const ACTIONS: [&str; 3] = ["blob", "blobs", "contents"];
 
+/// The most ranged gets one read makes: a path of a few trees and a blob, each down its delta
+/// chain, is tens. Past it (a pathological chain), the fill answers: one download, not minutes of
+/// gets one after another.
+const MOST_GETS: usize = 2_000;
+
 /// `action` on `keys` by range → its answer, or None when the fill should answer it.
 pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[String]) -> Res<Option<Out>> {
     let started = std::time::Instant::now();
@@ -47,7 +52,7 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
     }
     let opened = started.elapsed();
     let gateway = ranged::Gateway(cfg);
-    let store = Store::new(packs, &gateway, &cfg.fill.1);
+    let store = Store::new(packs, &gateway, &cfg.fill.1).most_gets(MOST_GETS);
     let out = match action {
         "blob" => blob(&store, o),
         "blobs" => blobs(&store, o),

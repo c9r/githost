@@ -157,6 +157,8 @@ pub(crate) struct Store<'a> {
     cache: &'a Cache,
     gets: AtomicUsize,
     got: AtomicU64,
+    /// The most gets it makes (`most_gets`): past them a read fails.
+    most: usize,
     /// The first read that failed (`failure`).
     failure: OnceLock<String>,
 }
@@ -167,7 +169,13 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl<'a> Store<'a> {
     pub(crate) fn new(packs: Vec<Pack>, ranges: &'a dyn Ranges, cache: &'a Cache) -> Self {
-        Store { packs, ranges, cache, gets: AtomicUsize::new(0), got: AtomicU64::new(0), failure: OnceLock::new() }
+        Store { packs, ranges, cache, gets: AtomicUsize::new(0), got: AtomicU64::new(0), most: usize::MAX, failure: OnceLock::new() }
+    }
+
+    /// At most `n` gets: a read that would make another fails (and `failure` says so).
+    pub(crate) fn most_gets(mut self, n: usize) -> Self {
+        self.most = n;
+        self
     }
 
     /// Ranged gets made so far, and the bytes they read.
@@ -229,6 +237,9 @@ impl<'a> Store<'a> {
             *l = (last + 1 + ahead, ahead);
             l.0
         };
+        if self.gets.load(Ordering::Relaxed) >= self.most {
+            return Err(format!("past {} gets", self.most).into());
+        }
         let from = first * BLOCK;
         let (bytes, len) = self.ranges.read(&pack.key, from, until * BLOCK)?;
         self.gets.fetch_add(1, Ordering::Relaxed);
@@ -787,6 +798,21 @@ mod tests {
         let id = ObjectId::from_hex(tip.as_bytes()).unwrap();
         assert!(s.find(&id, &mut Vec::new()).is_err());
         assert!(s.failure().is_some_and(|e| e.contains("the gateway is away")));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Past its most gets a store reads nothing more, and says so.
+    #[test]
+    fn a_store_past_its_most_gets_fails_its_reads() {
+        let root = scratch("most");
+        let (_, pack, tip) = repository(&root, 3, &[]);
+        let ranges = FileRanges { path: pack.clone(), reads: AtomicUsize::new(0), good: usize::MAX };
+        let cache = Cache::default();
+        let s = Store::new(vec![Pack::new("r/a.pack", index_of(&pack), None)], &ranges, &cache).most_gets(0);
+        let id = ObjectId::from_hex(tip.as_bytes()).unwrap();
+        assert!(s.find(&id, &mut Vec::new()).is_err());
+        assert!(s.failure().is_some_and(|e| e.contains("past 0 gets")), "{:?}", s.failure());
+        assert_eq!(ranges.reads.load(Ordering::Relaxed), 0);
         std::fs::remove_dir_all(&root).ok();
     }
 
