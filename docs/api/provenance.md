@@ -103,9 +103,8 @@ file.
   provenance follows reading the commit (`contents: read`): readers see it; outsiders get 404.
 - The `push` event and webhook (GitHub's `PushEvent`; `pusher` unchanged) gain `provenance:
   {pushed_by, on_behalf_of, session, sessions, sessions_truncated}`: the push's option and its
-  new commits' trailer sessions (≤20). The feed's `ref.updated` rows (`/api/events`,
-  `/api/repos/:repo/events`) carry `agent_id`, `on_behalf_of`, `session` and `sessions`, and
-  `GET /api/repos/:repo/log` rows carry `agent_id`, `on_behalf_of` and `session`. The acceptance
+  new commits' trailer sessions (≤20). The feed (`/api/events`)
+  names who pushed. `GET /api/repos/:repo/log` rows carry `agent_id`, `on_behalf_of` and `session`. The acceptance
   log (`/acceptance/repos/<name>/log`) is unchanged: exactly `agent, ref, old, new`.
 - Each attachment by API emits a `provenance` event (`action: "session_attached"`, the actor,
   `session`, `commits`) in the repository's events, the feed and webhooks (subscribe to
