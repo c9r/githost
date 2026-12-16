@@ -92,6 +92,17 @@ interface Blocker {
   readonly hint: string;
   /** pull: blocks everyone (it decides mergeableState); you: only this caller. */
   readonly scope: "pull" | "you";
+  /**
+   * On a review count's blocker: the approvals that counted so far, one per reviewer, each with who
+   * delegated it to them when it came through a decision. Ids: a front names them in the hint.
+   */
+  readonly counted?: readonly CountedApproval[];
+}
+
+/** An approval the gate counted: its reviewer, and who handed them the decision, in order. */
+interface CountedApproval {
+  readonly by: Repo.AccountId;
+  readonly delegatedBy: readonly Repo.AccountId[];
 }
 
 /** GitHub's mergeable_state. */
@@ -241,6 +252,7 @@ export type {
   Check,
   BlockerRule,
   Blocker,
+  CountedApproval,
   MergeableState,
   Who,
   Gate,

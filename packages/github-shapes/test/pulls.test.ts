@@ -273,6 +273,30 @@ void describe("pull requests", () => {
     });
   });
 
+  void it("names a review count's approvals so far in its hint, each with who delegated it", () => {
+    const j = pullShape(s, draftPull, {
+      mergeableState: "blocked",
+      blockers: [
+        {
+          rule: "required_pull_request_reviews",
+          reason: "approval required",
+          hint: "main is protected: it needs 1 more approving review",
+          scope: "pull",
+          counted: [
+            { by: 22, delegatedBy: [11] },
+            { by: 44, delegatedBy: [] },
+          ],
+        },
+      ],
+    });
+    assert.deepEqual(
+      j.merge_blockers?.map((b) => b.hint),
+      [
+        "main is protected: it needs 1 more approving review. Counted so far: pat (delegated by acme); acme/fixer",
+      ],
+    );
+  });
+
   void it("shows a live fork's head repo, and refuses one it can't name", () => {
     const live = {
       ...deletedHeadPull,

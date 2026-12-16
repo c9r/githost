@@ -298,10 +298,11 @@ async function seenOf(
   deps: Deps,
   d: DirectoryRepo,
   pulls: readonly Pulls.Stored[],
+  more: readonly number[] = [],
 ): Promise<PullsSeen> {
   const forks = pulls.flatMap((p) => forkIdsOf(d, p));
   const [names, found, teams] = await Promise.all([
-    namesOf(deps, forks, pulls.flatMap(accountIdsOf)),
+    namesOf(deps, forks, [...pulls.flatMap(accountIdsOf), ...more]),
     readReadable(deps.reads, {
       names: [],
       ids: [...new Set([d.id, ...forks])],
@@ -518,7 +519,11 @@ export async function pullNow(deps: Deps, d: DirectoryRepo, number: number) {
     getStored(deps.collab, d.id, number),
     readMergeBox(deps.collab, d.id, number),
   ]);
-  const seen = await seenOf(deps, d, [p]);
+  // The approvals a blocker counted, and who delegated them, are named with the pull's people.
+  const counted = box.gate.blockers.flatMap((b) =>
+    (b.counted ?? []).flatMap((a) => [a.by, ...a.delegatedBy]),
+  );
+  const seen = await seenOf(deps, d, [p], counted);
   return pullOf(deps, d, seen, p, box.gate);
 }
 

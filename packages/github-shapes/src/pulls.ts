@@ -381,8 +381,28 @@ export interface GateFacts {
     readonly hint: string;
     /** pull: blocks everyone; you: only this caller. */
     readonly scope: "pull" | "you";
+    /** A review count's approvals so far, each with who delegated it: named in the hint. */
+    readonly counted?: readonly {
+      readonly by: number;
+      readonly delegatedBy: readonly number[];
+    }[];
   }[];
   readonly mergeableState: string;
+}
+
+/**
+ * A blocker's hint, with a review count's approvals so far named, each with its chain
+ * ("ana (delegated by lee)"), as docs/api/decisions.md says the gate cites them.
+ */
+function hintOf(s: Shaping, b: GateFacts["blockers"][number]): string {
+  if (b.counted === undefined || b.counted.length === 0) return b.hint;
+  const named = b.counted.map((a) => {
+    const login = s.people(a.by).login;
+    return a.delegatedBy.length === 0
+      ? login
+      : `${login} (delegated by ${a.delegatedBy.map((id) => s.people(id).login).join(", ")})`;
+  });
+  return `${b.hint}. Counted so far: ${named.join("; ")}`;
 }
 
 /**
@@ -485,7 +505,7 @@ export function pullShape(
           merge_blockers: open.blockers.map((b) => ({
             rule: b.rule,
             reason: b.reason,
-            hint: b.hint,
+            hint: hintOf(s, b),
             scope: b.scope,
           })),
         }),
