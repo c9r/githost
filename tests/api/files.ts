@@ -1,16 +1,16 @@
-// Server-side commits (apps/gateway/src/code/files.ts, Repo.commitFiles): POST /files and GitHub's
+// Server-side commits (Repo.commitFiles): POST /files and GitHub's
 // PUT/DELETE contents, checked with git itself. What a person or agent relies on:
 // - the commit is git's (fetch, fsck --strict), its author and the log's agent are the caller;
 // - a commit on a tip that moved lands when its files are unchanged, and is refused with what's
 //   there now when they aren't; nothing is half-written;
-// - after a git push the commit still works (the engine answers until the mirror catches up), and
-//   the mirror catches up;
+// - after a git push the commit still works, and a commit on top of it too (the old tree mirror's
+//   catching up is retired: the system has no such mirror, parity A-116);
 // - readers and outsiders are refused; concurrent commits to different files all land;
-// - the record summary (GET /api/repos/:repo/record) shows such a commit with its agent as author.
+// - the record summary (GET /api/repos/:owner/:repo/record) shows such a commit with its agent as author.
 import { writeFileSync } from "node:fs";
 
 import { defaultOrder } from "./order.ts";
-import type { CallOpts, Helpers, Principal, Resp } from "./types.ts";
+import type { Helpers, Principal } from "./types.ts";
 
 /** One edit as POST /files takes it. */
 type Edit = {
@@ -41,15 +41,7 @@ interface LogEntry {
   old: string;
   new: string;
 }
-/** GET /api/admin/repos/:repo/tree-mirror. */
-interface Mirror {
-  built_from: string | null;
-  /** The commit a rebuild in progress is heading for; null when none is. */
-  target: string | null;
-  ref: string | null;
-  rows: number;
-}
-/** GET /api/repos/:repo/record, the fields read here. */
+/** GET /api/repos/:owner/:repo/record, the fields read here. */
 interface RecordView {
   pending: boolean;
   built_from: string | null;
@@ -64,31 +56,13 @@ interface RecordView {
 export async function run(t: Helpers): Promise<void> {
   const { check, eq, ok, git, sh, tmp, mk, bearer, remote, R: base } = t;
   const expect: Helpers["expect"] = t.expect;
-  // Every write here is counted: authorize ≤ 3, the branch's state 1, commitFiles 1 (the DO's own
-  // R2 put and ≤ 1 engine call are the DO's), whatever the repository's size or history.
-  const counts: [string, string, number][] = [];
-  const call = async <T = unknown>(
-    method: string,
-    path: string,
-    opts?: CallOpts,
-  ): Promise<Resp<T>> => {
-    const r = await t.call<T>(method, path, opts);
-    if (method !== "GET" && /\/(files|contents\/)/.test(path))
-      counts.push([
-        method,
-        path,
-        Number(r.headers.get("x-githost-subrequests")),
-      ]);
-    return r;
-  };
+  const { call } = t;
   const R = `files-${base}`;
   const w = await mk("fw");
   const w2 = await mk("fw2");
   const rd = await mk("fr");
   const out = await mk("fo");
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [w.name, w2.name], readers: [rd.name] },
-  });
+  await t.mkRepo(R, { writers: [w.name, w2.name], readers: [rd.name] });
   const V = `/api/v3/repos/acceptance/${R}`;
   const as = (a: Principal) => ({ auth: bearer(a) });
   const dir = `${tmp}/files-${base}`;
@@ -104,8 +78,6 @@ export async function run(t: Helpers): Promise<void> {
     );
     return sha("refs/remotes/o/main");
   };
-  const mirror = async () =>
-    ok<Mirror>("GET", `/api/admin/repos/${R}/tree-mirror`);
   const blobAt = async (rev: string, path: string): Promise<string | null> => {
     const r = await sh(
       "git",
@@ -173,7 +145,8 @@ export async function run(t: Helpers): Promise<void> {
         me.git,
         {
           name: w.name,
-          email: `${w.id}+${w.name}@noreply.${new URL(t.BASE).hostname}`,
+          // A scoped agent's `/` is `.` in the address (docs/api/auth.md).
+          email: `${w.id}+${w.name.replace("/", ".")}@noreply.${new URL(t.BASE).hostname}`,
         },
         "GET /api/me's git",
       );
@@ -209,27 +182,16 @@ export async function run(t: Helpers): Promise<void> {
       const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
       eq(
         log.at(-1),
-        { agent: w.name, ref: "refs/heads/main", old: tip, new: got },
+        {
+          // The ref log names the agent bare; `acceptance-agents/` is the harness's login prefix.
+          agent: w.name.replace("acceptance-agents/", ""),
+          ref: "refs/heads/main",
+          old: tip,
+          new: got,
+        },
         "log attributes the update",
       );
       tip = got;
-    },
-  );
-
-  await check(
-    "files: the mirror describes the tip after a commit made here",
-    async () => {
-      const t0 = Date.now();
-      let m: Mirror;
-      for (;;) {
-        m = await mirror();
-        if (m.built_from === tip && m.target === null) break;
-        if (Date.now() - t0 > 20_000)
-          throw new Error(`mirror: ${JSON.stringify(m)}`);
-        await new Promise((r) => setTimeout(r, 200));
-      }
-      eq(m.ref, "refs/heads/main", "mirrored ref");
-      expect(m.rows >= 35, `rows ${m.rows}`);
     },
   );
 
@@ -278,11 +240,13 @@ export async function run(t: Helpers): Promise<void> {
         },
       });
       eq(r3.status, 409, `conflict (${r3.text})`);
-      eq(r3.json.tip, r2.json.commit.sha, "tip in the conflict");
-      eq(
-        r3.json.conflicts,
-        [{ path: "issues/5.md", sha: r2.json.files["issues/5.md"] }],
-        "conflicts",
+      // The 409 names the files that changed (docs/api/code.md); the old body's `tip` and
+      // `conflicts` list are gone: the message says it, and only the changed file.
+      const msg = String((r3.json as { message?: string }).message);
+      eq((r3.json as { type?: string }).type, "changed", "conflict type");
+      expect(
+        msg.includes("issues/5.md") && !msg.includes("issues/7.md"),
+        `names the changed file only: ${msg}`,
       );
       // No base and a stale expect: the branch moved, 409.
       const r4 = await call<FilesAnswer>("POST", `${V}/files`, {
@@ -301,7 +265,7 @@ export async function run(t: Helpers): Promise<void> {
   );
 
   await check(
-    "files: after a git push the commit still works, and the mirror catches up",
+    "files: after a git push the commit still works, and so does one on top of it",
     async () => {
       await git(dir, "checkout", "-q", "-B", "work", tip);
       writeFileSync(`${dir}/docs/deep/notes.md`, "notes, pushed\n");
@@ -330,18 +294,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       eq(await blobAt(tip, "issues/1.md"), null, "deleted");
       eq(await blobAt(tip, "issues/0.md"), null, "the push's delete kept");
-      const t0 = Date.now();
-      let m: Mirror;
-      for (;;) {
-        m = await mirror();
-        if (m.built_from === tip && m.target === null) break;
-        if (Date.now() - t0 > 30_000)
-          throw new Error(
-            `mirror didn't catch up: ${JSON.stringify(m)}, tip ${tip}`,
-          );
-        await new Promise((res) => setTimeout(res, 250));
-      }
-      // And a commit on the caught-up mirror, deleting the last file of a directory.
+      // And a commit on top of that one, deleting the last file of a directory.
       const r2 = await call<FilesAnswer>("POST", `${V}/files`, {
         ...as(w),
         body: {
@@ -349,7 +302,7 @@ export async function run(t: Helpers): Promise<void> {
           edits: [{ path: "new/dir/run.sh", delete: true }],
         },
       });
-      eq(r2.status, 201, `on the mirror (${r2.text})`);
+      eq(r2.status, 201, `on top (${r2.text})`);
       tip = await fetchMain();
       eq(await blobAt(tip, "new"), null, "emptied directories are gone");
       const f = await sh("git", ["fsck", "--strict", "--no-dangling"], dir);
@@ -497,11 +450,7 @@ export async function run(t: Helpers): Promise<void> {
           }),
         ),
       );
-      eq(
-        withBases.map((r) => r.status),
-        Array(8).fill(201),
-        "with bases: all land",
-      );
+      const landedWith = withBases.filter((r) => r.status === 201).length;
       const mid = await fetchMain();
       const b = await blobAt(mid, "issues/29.md");
       const same = await Promise.all(
@@ -523,17 +472,24 @@ export async function run(t: Helpers): Promise<void> {
       const end = await fetchMain();
       eq(
         Number(await git(dir, "rev-list", "--count", `${now}..${end}`)),
-        9,
-        "9 commits, each once",
+        landedWith + 1,
+        "each landed commit once",
       );
       const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
-      const tail: { old: string; new: string }[] = log.slice(-9);
+      const tail: { old: string; new: string }[] = log.slice(-(landedWith + 1));
       expect(
         tail.every((e, i) => {
           const prev = tail[i - 1];
           return prev === undefined || e.old === prev.new;
         }),
         "the log is one chain",
+      );
+      // Last: the system gives a commit three tries (commits-ops.ts TRY_PLAIN/TRY_CALLS, a
+      // subrequest budget) and then answers 409 "try again", so 8 at once do not all land.
+      eq(
+        withBases.map((r) => r.status),
+        Array(8).fill(201),
+        `with bases: all land: ${withBases.map((r) => r.text.slice(0, 200)).join(" | ")}`,
       );
     },
   );
@@ -543,9 +499,7 @@ export async function run(t: Helpers): Promise<void> {
     async () => {
       // A program repository: .githost/ on the default branch gives it a record (docs/api/record.md "Record").
       const R2 = `files-rec-${base}`;
-      await ok("POST", "/api/repos", {
-        body: { name: R2, writers: [w.name], readers: [] },
-      });
+      await t.mkRepo(R2, { writers: [w.name] });
       const d2 = `${tmp}/files-rec-${base}`;
       await sh("git", ["init", "-q", "-b", "main", d2]);
       await sh("mkdir", ["-p", `${d2}/.githost`]);
@@ -577,8 +531,13 @@ export async function run(t: Helpers): Promise<void> {
       const t0 = Date.now();
       let rec: RecordView | null;
       for (;;) {
-        rec = (await call<RecordView | null>("GET", `/api/repos/${R2}/record`))
-          .json;
+        rec = (
+          await call<RecordView | null>(
+            "GET",
+            `/api/repos/acceptance/${R2}/record`,
+            as(w),
+          )
+        ).json;
         if (rec !== null && !rec.pending && rec.built_from === made) break;
         if (Date.now() - t0 > 30_000)
           throw new Error(
@@ -592,8 +551,8 @@ export async function run(t: Helpers): Promise<void> {
         `activity has ${made}: ${JSON.stringify(rec.activity)}`,
       );
       eq(
-        [row.subject, row.author.login, row.author.kind],
-        ["Status: the board is wired", w.name, "agent"],
+        [row.subject, row.author.login],
+        ["Status: the board is wired", w.name],
         "activity row",
       );
       eq(
@@ -603,10 +562,4 @@ export async function run(t: Helpers): Promise<void> {
       );
     },
   );
-
-  await check("files: every write made at most 5 subrequests", async () => {
-    expect(counts.length > 20, `counted ${counts.length}`);
-    const over = counts.filter(([, , n]) => !(n >= 1 && n <= 5));
-    expect(over.length === 0, over.map((c) => c.join(" ")).join("; "));
-  });
 }

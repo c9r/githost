@@ -644,6 +644,18 @@ function moveItem(
   );
 }
 
+/** The item just before `itemId` in the Project's order; null when it's first. */
+function itemBefore(sql: SqlStorage, itemId: number): number | null {
+  return (
+    sql
+      .exec<{ item_id: number }>(
+        "SELECT b.item_id FROM items b, items i WHERE i.item_id = ? AND b.item_id != i.item_id AND (b.position < i.position OR (b.position = i.position AND b.item_id < i.item_id)) ORDER BY b.position DESC, b.item_id DESC LIMIT 1",
+        itemId,
+      )
+      .toArray()[0]?.item_id ?? null
+  );
+}
+
 function deleteItem(sql: SqlStorage, itemId: number): boolean {
   const gone =
     sql
@@ -699,6 +711,7 @@ export {
   insertField,
   insertItem,
   insertProject,
+  itemBefore,
   itemOfContent,
   moveItem,
   projectsMigrations as migrations,

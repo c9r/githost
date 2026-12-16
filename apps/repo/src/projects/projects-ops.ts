@@ -108,22 +108,19 @@ const callerOf = (ctx: ProjectContext): Projects.ProjectPerson =>
 
 // ---- the Project ----
 
-/** GitHub's default Status options, as a new Project has them. */
-const STATUS_OPTIONS: readonly Projects.FieldOption[] = [
+/** GitHub's default Status options, as a new Project has them (each Project's own ids: statusOptions). */
+const STATUS_OPTIONS: readonly Omit<Projects.FieldOption, "id">[] = [
   {
-    id: "f75ad846",
     name: "Todo",
     color: "GREEN",
     description: "This item hasn't been started",
   },
   {
-    id: "47fc9ee4",
     name: "In Progress",
     color: "YELLOW",
     description: "This is actively being worked on",
   },
   {
-    id: "98236657",
     name: "Done",
     color: "PURPLE",
     description: "This has been completed",
@@ -161,7 +158,10 @@ function create(
       {
         name: f.name,
         dataType: f.dataType,
-        options: f.name === "Status" ? STATUS_OPTIONS : [],
+        options:
+          f.name === "Status"
+            ? STATUS_OPTIONS.map((o) => ({ ...o, id: newId() }))
+            : [],
         iteration: null,
       },
       now,
@@ -567,6 +567,11 @@ async function addItem(
   await allowed(ctx, "write");
   const creator = callerOf(ctx);
   const issue = await ctx.ports.issue(add.repoId, add.number);
+  // Until the cutover turns issue files into issues, a file is no item (product-head's wording).
+  if (issue.file !== undefined)
+    invalid(
+      "issue files can't be Project items; it becomes an issue at the cutover",
+    );
   const had = ProjectsSql.itemOfContent(ctx.sql, add.repoId, issue.number);
   if (had !== undefined) return withItem(ctx, had);
   roomForItem(ctx.sql);
@@ -690,14 +695,87 @@ function storedOf(
   }
 }
 
-/** PATCH /items/:id: values, archived, a draft's own title and body. */
+/** An item changed since the caller read it (githost's web's `expect`): the item as it is now. */
+class ItemConflict extends Error {
+  readonly now: WithItem;
+  constructor(now: WithItem) {
+    super("This item changed since you read it");
+    this.name = "ItemConflict";
+    this.now = now;
+  }
+}
+
+/** The item, or 404; with `expect` given and not its updatedAt, ItemConflict. */
+function itemExpected(
+  ctx: ProjectContext,
+  itemId: number,
+  expect: number | null,
+): Projects.ItemVal {
+  const had = ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound();
+  if (expect !== null && expect !== had.updatedAt)
+    throw new ItemConflict(withItem(ctx, itemId));
+  return had;
+}
+
+/** A stored value as the ValueSet that puts it back. */
+function valueSetOf(v: Projects.ItemValue): Projects.ValueSet["value"] {
+  switch (v.kind) {
+    case "text":
+      return { text: v.text };
+    case "number":
+      return { number: v.number };
+    case "date":
+      return { date: v.date };
+    case "option":
+      return { optionId: v.optionId };
+    case "iteration":
+      return { iterationId: v.iterationId };
+  }
+}
+
+/** What `fieldIds` held on `had`, and the item before it: the write's ItemBefore. */
+function beforeOf(
+  ctx: ProjectContext,
+  had: Projects.ItemVal,
+  fieldIds: readonly number[],
+): Projects.ItemBefore {
+  return {
+    values: fieldIds.map((fieldId) => {
+      const v = had.values.find((x) => x.fieldId === fieldId);
+      return { fieldId, value: v === undefined ? null : valueSetOf(v) };
+    }),
+    after: ProjectsSql.itemBefore(ctx.sql, had.itemId),
+  };
+}
+
+/** Moves `itemId` after `after` (null: the top), checking `after` is an item here. */
+function moveTo(
+  ctx: ProjectContext,
+  itemId: number,
+  after: number | null,
+): void {
+  if (after !== null && ProjectsSql.selectItem(ctx.sql, after) === undefined)
+    invalid(`no item ${String(after)} here`);
+  if (after !== itemId)
+    ProjectsSql.moveItem(ctx.sql, itemId, after ?? undefined);
+}
+
+/**
+ * PATCH /items/:id: values, archived, a draft's own title and body; for githost's web, a move in the
+ * same write (a board's drop) and `expect`. The answer says what it changed, as it was.
+ */
 async function patchItem(
   ctx: ProjectContext,
   itemId: number,
   p: Projects.ItemPatch,
-): Promise<WithItem> {
+): Promise<Projects.ChangedItem> {
   await allowed(ctx, "write");
-  const had = ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound();
+  const had = itemExpected(ctx, itemId, p.expect);
+  const before = beforeOf(
+    ctx,
+    had,
+    p.values.map((v) => v.fieldId),
+  );
   const byId = new Map(
     ProjectsSql.selectFields(ctx.sql).map((f) => [f.fieldId, f]),
   );
@@ -741,27 +819,25 @@ async function patchItem(
         ctx.now,
       );
   }
+  if (p.position !== null) moveTo(ctx, itemId, p.position.after);
   ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return withItem(ctx, itemId);
+  return { ...withItem(ctx, itemId), before };
 }
 
-/** updateProjectV2ItemPosition: after `afterId`, or first for undefined. */
+/** updateProjectV2ItemPosition: after an item, or first for null. */
 async function moveItem(
   ctx: ProjectContext,
   itemId: number,
-  afterId: number | undefined,
-): Promise<WithItem> {
+  move: Projects.ItemMove,
+): Promise<Projects.ChangedItem> {
   await allowed(ctx, "write");
-  if (ProjectsSql.selectItem(ctx.sql, itemId) === undefined) notFound();
-  if (
-    afterId !== undefined &&
-    ProjectsSql.selectItem(ctx.sql, afterId) === undefined
-  )
-    invalid(`no item ${String(afterId)} here`);
-  if (afterId !== itemId) ProjectsSql.moveItem(ctx.sql, itemId, afterId);
+  const had = itemExpected(ctx, itemId, move.expect);
+  const before = beforeOf(ctx, had, []);
+  moveTo(ctx, itemId, move.after);
+  ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return withItem(ctx, itemId);
+  return { ...withItem(ctx, itemId), before };
 }
 
 async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
@@ -778,6 +854,7 @@ export type {
   WithItem,
 };
 export {
+  ItemConflict,
   STATUS_OPTIONS,
   addDraft,
   addItem,
