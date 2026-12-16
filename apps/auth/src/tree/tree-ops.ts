@@ -19,6 +19,7 @@ import { setRevoked } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import { excessOf } from "@githost/lib/grant";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -163,7 +164,8 @@ async function revoke(
   const { context } = access;
   const already = context.entity.revokedAt;
   const revokedAt = already ?? now;
-  const bumped = context.storage.transactionSync(() => {
+  const actor = AccountOps.actorOf(access);
+  const bumped = AuditSql.act(context.storage, { actor, now, admin }, () => {
     let bumped = false;
     // An administrator's revoke outranks an owner's, before or after it; an owner's never lowers it.
     if (admin) TreeSql.setRevokedByAdmin(context.sql, true);
@@ -281,16 +283,20 @@ async function restore(
       tokenId,
       agent.accountId,
     );
-  const bumped = context.storage.transactionSync(() => {
+  const actor = AccountOps.actorOf(access);
+  const bumped = AuditSql.act(context.storage, { actor, now }, () => {
     // Again, in the stretch that writes: a retirement or an administrator's revoke may have landed
     // while this waited.
     requireRevoked(context.entity);
     if (!revokedByAdmin && TreeSql.selectState(context.sql).revokedByAdmin)
       throw outranked();
-    context.entity = AccountSql.update(context.sql, {
-      accountId: agent.accountId,
-      revokedAt: null,
-    });
+    context.entity = AccountOps.recordEnd(
+      context,
+      AccountSql.update(context.sql, {
+        accountId: agent.accountId,
+        revokedAt: null,
+      }),
+    );
     TreeSql.setRevokedByAdmin(context.sql, false);
     TreeSql.markListed(context.sql, now);
     queueStep(context, now);
@@ -349,7 +355,8 @@ async function retire(
   await requireRetirer(access);
   const already = context.entity.retiredAt;
   const retiredAt = already ?? now;
-  const bumped = context.storage.transactionSync(() => {
+  const actor = AccountOps.actorOf(access);
+  const bumped = AuditSql.act(context.storage, { actor, now }, () => {
     let bumped = false;
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);

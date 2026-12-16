@@ -10,6 +10,8 @@ export interface Org {
   readonly login: string;
   /** The profile's display name; "" for none. */
   readonly name: string;
+  /** The profile's bio, which is the organization's description; "" for none. */
+  readonly description: string;
   readonly createdAt: number;
 }
 
@@ -41,7 +43,7 @@ export function orgShape(origin: string, a: Org, view: OrgStanding) {
     members_url: api + "/members{/member}",
     public_members_url: api + "/public_members{/member}",
     avatar_url: origin + "/avatars/" + encodeURIComponent(a.login),
-    description: null,
+    description: textOrNull(a.description),
     name: textOrNull(a.name),
     company: null,
     blog: "",

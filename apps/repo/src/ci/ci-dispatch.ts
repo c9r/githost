@@ -36,6 +36,8 @@ interface DispatchWire {
   /** The login the run is for (`github.actor`), read when sent. */
   readonly actor: string;
   readonly pr?: DispatchPull | undefined;
+  /** GitHub's action for an event whose types aren't a pull's (`release`'s), judged against `types`. */
+  readonly action?: string | undefined;
   readonly inputs?:
     | { readonly [key: string]: string | number | boolean }
     | undefined;
@@ -50,12 +52,6 @@ interface DispatchWire {
   readonly workflows?: readonly string[] | undefined;
   /** That event's own part of `github.event`: GitHub's webhook body, or `{schedule}`. */
   readonly payload?: { readonly [key: string]: unknown } | undefined;
-  /**
-   * A pull dispatch's `github.event`: GitHub's pull_request body, made when it's sent (ci-dispatch-ops
-   * pullBodyOf). Apart from `payload` because a runner that doesn't know it must still judge the
-   * workflows' `types`: one that reads `payload` would take them as judged and start them all.
-   */
-  readonly pullPayload?: { readonly [key: string]: unknown } | undefined;
   readonly mergeGroup?:
     | { readonly baseRef: string; readonly baseSha: string }
     | undefined;
