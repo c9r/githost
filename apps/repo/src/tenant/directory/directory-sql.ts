@@ -471,7 +471,7 @@ const AGENTS_MADE_BY =
 
 /** How many of those there are, counting at most `limit`: the same range. */
 const COUNT_MADE_BY =
-  "SELECT COUNT(*) AS n FROM (SELECT 1 FROM accounts WHERE chain IS NOT NULL AND retired_at IS NULL " +
+  "SELECT COUNT(*) AS n FROM (SELECT 1 FROM accounts WHERE chain IS NOT NULL AND retired_at IS NULL AND revoked_at IS NULL " +
   "AND json_extract(chain, '$[0]') = ? AND kind = 'Bot' AND +owner_id = ? LIMIT ?)";
 
 function countAgentsMadeBy(
