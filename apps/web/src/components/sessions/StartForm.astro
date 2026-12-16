@@ -51,9 +51,11 @@ const asksKey = githost && !hasKey;
 // Nobody's asked to type a key who can't give it: they're told whose it is.
 const keyWhose = owner.mine ? "You have" : `${owner.login} has`;
 const noKeyNote = containers && !hasKey && !mayGiveKey;
-const choices: { value: string; label: string; detail: string; on: boolean }[] = [
-  ...(githost ? [{ value: ON_GITHOST, label: "On githost", detail: hasKey ? `With ${owner.mine ? "your" : `${owner.login}’s`} Claude key. Nothing to keep running.` : "With a Claude API key, pasted below. Nothing to keep running.", on: true }] : []),
-  ...computers.map(({ r, on }) => ({ value: r.id, label: `On ${r.name}`, detail: on ? `With the Claude Code signed in there. Connected now, up to ${r.capacity} at once.` : `Offline. It starts when ${r.name} next connects.`, on })),
+const keyBilled = `At Anthropic’s prices, billed to ${owner.mine ? "your" : `${owner.login}’s`} key. It stops there with its work saved, and you can give it more.`;
+const computerBilled = (n: string) => `At Anthropic’s prices, billed to whoever ${n}’s Claude is signed in as. It stops there with its work saved, and you can give it more.`;
+const choices: { value: string; label: string; detail: string; on: boolean; spend: string }[] = [
+  ...(githost ? [{ value: ON_GITHOST, label: "On githost", detail: hasKey ? `With ${owner.mine ? "your" : `${owner.login}’s`} Claude key. Nothing to keep running.` : "With a Claude API key, pasted below. Nothing to keep running.", on: true, spend: keyBilled }] : []),
+  ...computers.map(({ r, on }) => ({ value: r.id, label: `On ${r.name}`, detail: on ? `With the Claude Code signed in there. Connected now, up to ${r.capacity} at once.` : `Offline. It starts when ${r.name} next connects.`, on, spend: computerBilled(r.name) })),
 ];
 const valid = (v: string | null | undefined) => v !== null && v !== undefined && choices.some((c) => c.value === v);
 // What was sent, else the last choice, else githost, else an online computer, else the first.
@@ -66,9 +68,7 @@ const keyFirst = asksKey && chosen === ON_GITHOST;
 const label = (n: number, withKey: boolean) => `${withKey ? "Save the key and start" : "Start"}, up to ${amountWords(n)}`;
 const keyPage = owner.org ? `/orgs/${encodeURIComponent(owner.login)}/settings/runners#claude` : "/settings/runners#claude";
 const computersPage = owner.org ? `/orgs/${encodeURIComponent(owner.login)}/settings/runners?new=1` : "/settings/runners?new=1";
-const spendHint = chosen === ON_GITHOST || (choices.length === 1 && githost)
-  ? `At Anthropic’s prices, billed to ${owner.mine ? "your" : `${owner.login}’s`} key. It stops there with its work saved, and you can give it more.`
-  : "At Anthropic’s prices, as its sessions report them. It stops there with its work saved, and you can give it more.";
+const spendHint = choices.find((c) => c.value === chosen)?.spend ?? keyBilled;
 const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? refused.why : undefined);
 ---
 <form method="post" action={action} class="set-sheet sf" aria-labelledby="start-h" data-start-form>
@@ -96,7 +96,7 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
         <legend>Where it runs</legend>
         {choices.map((c) => (
           <label class="sf-choice">
-            <input type="radio" name="where" value={c.value} checked={c.value === chosen} />
+            <input type="radio" name="where" value={c.value} checked={c.value === chosen} data-spend={c.spend} />
             <span><strong>{c.label}</strong><span class="sf-detail">{c.detail}</span></span>
           </label>
         ))}
@@ -127,7 +127,7 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
           <input id="start-amount" name="amount" type="text" inputmode="decimal" class="mono" value={amountShown.replace(/^\$/, "")} autocomplete="off" required aria-describedby={at("amount") !== undefined ? "start-amount-why start-amount-hint" : "start-amount-hint"} aria-invalid={at("amount") !== undefined ? "true" : undefined} {...(at("amount") !== undefined ? { "data-focus-on-load": "" } : {})} />
         </div>
         {at("amount") !== undefined && <span class="sf-why" id="start-amount-why">{at("amount")}</span>}
-        <span class="hint" id="start-amount-hint">{spendHint}{left !== null && left > 0 ? ` It has ${amountWords(centsUp(left))} of its budget left.` : ""}</span>
+        <span class="hint" id="start-amount-hint"><span data-sf-spend>{spendHint}</span>{left !== null && left > 0 ? ` It has ${amountWords(centsUp(left))} of its budget left.` : ""}</span>
       </div>
     )}
   </div>
@@ -155,6 +155,9 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
       const where = form.querySelector<HTMLInputElement>("input[name=where]:checked")?.value ?? form.querySelector<HTMLInputElement>("input[name=where]")?.value ?? "githost";
       const withKey = key !== null && where === "githost";
       if (key !== null) key.hidden = where !== "githost";
+      const spend = form.querySelector<HTMLInputElement>("input[name=where]:checked")?.dataset.spend;
+      const said = form.querySelector<HTMLElement>("[data-sf-spend]");
+      if (spend !== undefined && said !== null) said.textContent = spend;
       const head = withKey ? "Save the key and start" : "Start";
       go.textContent = n === null || n <= 0 ? head : `${head}, up to ${words(n)}`;
     };
