@@ -392,7 +392,8 @@ function grantWhole(
 }
 
 /**
- * A repository here was just made by an owned agent: the agent and its chain's agents become its
+ * A repository here was just made by an owned agent (`makers`: the agent, then its chain, creator
+ * first, up to the person): the agent and its chain's agents become its
  * admins, in the transaction that lists it (ingest's `repo/made`, right behind `repo/created`). Only
  * this account's own agents: ownership gives them no role, so this is the one they hold.
  */
@@ -402,7 +403,7 @@ function made(
   makers: readonly number[],
   now: number,
 ): void {
-  const [maker, ...above] = makers;
+  const [maker, ...chain] = makers;
   const by: Audit.By | null =
     maker === undefined
       ? null
@@ -410,7 +411,7 @@ function made(
           kind: "agent",
           id: maker,
           owner: context.entity.tenantId,
-          chain: above.toReversed(),
+          chain,
         };
   const own = makers
     .filter(
@@ -1038,19 +1039,22 @@ function shutOutOf(
  * stays in: a grant is what lets an agent back in.
  */
 function restoreShutOut(
-  context: Tenant.Context,
+  access: Tenant.ContextAccess,
   repoId: number,
   accountId: number,
+  now: number,
 ): void {
+  const { context } = access;
   requireRepo(context, repoId);
   if (!isAgentId(accountId))
     refuse(400, "contract", "Only an agent is shut out: role can't be null");
-  context.storage.transactionSync(() => {
+  const change = () => {
     if (ReachSql.selectAccess(context.sql, repoId, accountId) !== undefined)
       return;
     if (ReachSql.shutOut(context.sql, repoId, accountId))
       ReachAskersOps.changed(context);
-  });
+  };
+  AuditActs.byCaller(access, now, change, "restored");
 }
 
 /**

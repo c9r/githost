@@ -8174,6 +8174,13 @@ describe("a role change holds on the next read of every repository that held the
 });
 
 describe("the record of who was given access", () => {
+  beforeEach(buildWorld);
+  const api: Caller = {
+    kind: "service",
+    iss: "api",
+    purpose: "admin",
+    for: "stranger",
+  };
   const t = (): string => tenantName("org");
   const log = async (object: string): Promise<Audit.Entry[]> =>
     runInDurableObject(
@@ -8361,6 +8368,92 @@ describe("the record of who was given access", () => {
     expect(left).toMatchObject([
       { what: "member", by: { id: A.member }, after: null },
     ]);
+  });
+
+  it("names the agent that made a repository, and its chain up to the person", async () => {
+    const repoId = REPOS.orgRepo + 900;
+    const above = [A.orgAgent + 60, A.orgAgent + 61, A.person];
+    const given = await added(() =>
+      deliver(t(), { kind: "repo", id: repoId }, [
+        {
+          type: "repo/created",
+          seq: 1,
+          at: 0,
+          repoId,
+          name: "made",
+          ownerId: A.org,
+          visibility: "private",
+        },
+        {
+          type: "repo/made",
+          seq: 2,
+          at: 0,
+          repoId,
+          makers: [A.orgAgent, ...above],
+        },
+      ]),
+    );
+    // Only this account's own agents get the role, never the person or an agent unknown here.
+    expect(short(given)).toEqual([
+      [
+        "role",
+        "account",
+        A.orgAgent,
+        "repository",
+        repoId,
+        null,
+        whole("admin"),
+      ],
+    ]);
+    expect(given[0]).toMatchObject({
+      by: { kind: "agent", id: A.orgAgent, owner: A.org, chain: above },
+      from: { act: null, why: "repository-made" },
+    });
+  });
+
+  it("says who shut an agent out again in a restore", async () => {
+    const id = A.orgAgent + 50;
+    const path = "/reach/restore/" + String(REPOS.orgRepo) + "/" + String(id);
+    const shut = await added(() => ok(t(), "PUT", path, api, { role: null }));
+    expect(shut).toMatchObject([
+      {
+        what: "shut-out",
+        who: { kind: "account", id },
+        on: { kind: "repository", id: REPOS.orgRepo },
+        from: { act: null, why: "restored" },
+      },
+    ]);
+    expect(shut[0]?.by).not.toBeNull();
+    expect(
+      await added(() => ok(t(), "PUT", path, api, { role: null })),
+    ).toEqual([]);
+  });
+
+  it("drops a person's name once the directory no longer has them, not before it first did", async () => {
+    // Nobody here is in the directory: as its copy may be, just behind an account's creation.
+    const step = (): Promise<string | null> =>
+      runInDurableObject(
+        env.TenantDomain.getByName(t()),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          const { sql } = state.storage;
+          sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+          return AuditSql.nameAt(sql, "account", A.person, Date.now() + 1000);
+        },
+      );
+    await env.directory
+      .prepare("DELETE FROM accounts WHERE id = ?")
+      .bind(A.person)
+      .run();
+    expect(await step()).toBe("mona");
+    // A day on, it was asked before, and still has no such account.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE logins SET refreshed_at = 1");
+      },
+    );
+    expect(await step()).toBeNull();
   });
 
   it("says what a purge took away, and that nobody did it by hand", async () => {

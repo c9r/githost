@@ -471,6 +471,18 @@ function staleMemberLogins(
     .map((r) => r.accountId);
 }
 
+/** Whether the directory was asked for this login before. */
+function loginAsked(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM logins WHERE account_id = ? AND refreshed_at > 0",
+        accountId,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** A person's login as the directory has it now (null: the directory doesn't know it). */
 function setMemberLogin(
   sql: SqlStorage,
@@ -1842,6 +1854,7 @@ export {
   listMembers,
   listMembersByLogin,
   oldestMemberLogin,
+  loginAsked,
   selectLoginsDue,
   setLoginsDue,
   setMemberLogin,

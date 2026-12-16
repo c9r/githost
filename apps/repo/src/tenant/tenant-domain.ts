@@ -1197,9 +1197,10 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (body.role === null) {
           ReachOps.restoreShutOut(
-            context,
+            access,
             param(params, "repoId"),
             param(params, "accountId"),
+            now,
           );
           return noContent();
         }

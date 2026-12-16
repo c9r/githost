@@ -56,6 +56,10 @@ async function step(context: Tenant.Context, now: number): Promise<void> {
     context.storage.transactionSync(() => {
       for (const id of ids) {
         const login = found.get(id)?.login ?? null;
+        // Gone from the directory, and not only too new for the copy of it that was read: a name
+        // removed from the audit log never comes back.
+        if (!found.has(id) && ReachSql.loginAsked(sql, id))
+          AuditSql.removeNames(sql, "account", id, "account-deleted", now);
         ReachSql.setMemberLogin(sql, id, login, now);
         // The audit log's names: a rename is heard here, up to a day late.
         if (login !== null) AuditSql.noteName(sql, "account", id, login, now);
