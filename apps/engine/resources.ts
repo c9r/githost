@@ -29,14 +29,7 @@ export const resources: ResourcesOf = (mode) => ({
             buildContext: "../..",
           },
           {
-            name: "githost-runner",
-            className: "RunnerDomain",
-            key: "runner",
-            dockerfile: "../../crates/runner/Dockerfile",
-            buildContext: "../..",
-          },
-          {
-            // The same image: each job's own (job-domain.ts).
+            // One for each CI job (job-domain.ts).
             name: "githost-job",
             className: "JobDomain",
             key: "runner",
@@ -45,7 +38,7 @@ export const resources: ResourcesOf = (mode) => ({
           },
         ]
       : [],
-  // RUNNER_SECRET: the runner's door, and its Container's environment (runner-domain.ts).
+  // RUNNER_SECRET: the runner's door, and its Container's environment (job-domain.ts).
   secrets: ["SERVICE_KEYS", "RUNNER_SECRET"],
   required: ["SERVICE_KEYS", "RUNNER_SECRET"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.

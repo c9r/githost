@@ -293,10 +293,10 @@ export class JobDomain extends DurableObject<EngineEnv> {
       : await container.getTcpPort(PORT).fetch("http://runner" + path, init);
   }
 
-  /** Whose door secret it is: no dispatch's id has a slash, so never one of theirs. */
+  /** Whose door secret it is: this job's. */
   private door(): string {
     const { repoId, jobId } = this.job();
-    return `job/${String(repoId)}-${String(jobId)}`;
+    return `${String(repoId)}-${String(jobId)}`;
   }
 
   /** On the internet, as on GitHub; its calls home through JobEgress, which knows the job from here. */
@@ -324,7 +324,6 @@ export class JobDomain extends DurableObject<EngineEnv> {
           image: container.images["runner"],
           secret: this.env.RUNNER_SECRET,
           door: this.door(),
-          gateway: this.env.RUNNER_GATEWAY,
         }),
       idleMs: RUNNER_IDLE_MS,
       healthy: async () =>

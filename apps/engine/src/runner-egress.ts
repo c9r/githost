@@ -1,27 +1,22 @@
-// RunnerEgress: a runner Container's way to githost (the gateway's RunnerEgress, ported; docs/using/ci.md,
-// "One address for githost's own calls"). Its image calls http://gateway.internal, which RunnerDomain
-// intercepts for this, with the dispatch it serves in the props. What the runner itself calls
+// JobEgress: the way to githost from a Container with one CI job in it (job-domain.ts; docs/using/ci.md,
+// "One address for githost's own calls"). Its image calls http://gateway.internal, which JobDomain
+// intercepts for this, with the job it serves in the props. What the runner itself calls
 // (crates/runner gateway.rs and git.rs) goes on to RUNNER_GATEWAY, the instance's public origin, and
-// nothing else does. A job reaches the rest of the world, githost's public address included, over the
-// internet, with whatever its own token allows there:
-//   /api/runner/ci/dispatches/<this dispatch>/…   its reports, logs, artifacts and caches
-//   POST /<owner>/<name>/git-upload-pack          its checkout
-// Another dispatch's path is refused whatever token comes with it: a runner has no business there.
+// nothing else does. The job reaches the rest of the world, githost's public address included, over
+// the internet, with whatever its own token allows there:
+//   /api/runner/ci/jobs/<its repository>/<its job>[/…]   its reports, logs, artifacts and caches
+//   POST /<owner>/<name>/git-upload-pack                 its checkout, on the token it was given
+// A call home is rebuilt here from its parts, and carries a credential made here for this one call (a
+// report claim, good for a minute), in place of whatever the Container sent. So the job, root in
+// there, never holds what its reports are trusted by, and can't report for another.
 //
 // At most two subrequests a request: the call itself, both ways streamed (a redirect is handed back,
-// never followed), and, when it was one of the dispatch's own and githost accepted it, telling
-// RunnerDomain, which keeps the Container from being stopped as idle while a job runs (runner-start.ts
+// never followed), and, when it was one of the job's own and githost accepted it, telling JobDomain,
+// which keeps the Container from being stopped as idle while the job runs (runner-start.ts
 // RUNNER_IDLE_MS). Nothing else counts. A job's code can call this address too: were a refused call or
 // a public repository's checkout enough, a process it left behind could keep its machine for ever.
-// githost refuses a dispatch's token 15 minutes after its last run ends, so its Container stops then.
-//
-// JobEgress is the same for a Container that has one job to itself (job-domain.ts). It knows which job
-// from its props, never from the job: a call home goes only to that job's own address,
-//   /api/runner/ci/jobs/<its repository>/<its job>/…
-// rebuilt here from its parts, and carries a credential made here for this one call (a report claim,
-// good for a minute), in place of whatever the Container sent. So the job, root in there, never holds
-// what its reports are trusted by, and can't report for another. Once the job is over githost refuses
-// them all, so its Container is no longer heard and stops, were nothing else to stop it.
+// Once the job is over githost refuses its calls, so its Container is no longer heard and stops, were
+// nothing else to stop it.
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 
@@ -41,25 +36,13 @@ const HEADERS = [
   "x-githost-upload-id",
 ] as const;
 
-/** A dispatch's calls under `/api/runner/ci/dispatches/<id>/`. api's routes say which there are. */
+/** The methods a job's own calls have. api's routes say which there are. */
 const CI_METHODS: ReadonlySet<string> = new Set(["GET", "POST", "PUT"]);
-const CI =
-  /^\/api\/runner\/ci\/dispatches\/([A-Za-z0-9-]+)(?:\/[A-Za-z0-9-]+)+$/;
 /** What may follow a job's own address: the same plain segments, and none at all for its report. */
 const OWN = /^(?:\/[A-Za-z0-9-]+)*$/;
 const FETCH = /^\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/git-upload-pack$/;
 
-/** Whether a runner serving `dispatch` may make this call. The path is the parsed URL's. */
-function allowed(method: string, url: URL, dispatch: string): boolean {
-  // The patterns take no percent-encoding and no empty segment, and parsing has resolved any dots:
-  // what's matched here is what the origin routes by.
-  if (url.hostname !== RUNNER_EGRESS_HOST) return false;
-  if (method === "POST" && url.search === "" && FETCH.test(url.pathname))
-    return true;
-  return CI_METHODS.has(method) && CI.exec(url.pathname)?.[1] === dispatch;
-}
-
-/** The answer to a call that isn't a runner's: which ones are. */
+/** The answer to a call that isn't a job's own: which ones are. */
 async function refuse(req: Request, message: string): Promise<Response> {
   await req.body?.cancel();
   return toHttpErrorResponse(
@@ -98,30 +81,6 @@ async function said(heard: Promise<void>): Promise<void> {
   }
 }
 
-/** A runner Container's call out, for the dispatch it serves, sent to `gateway` by `send`. */
-async function runnerEgress(
-  req: Request,
-  to: {
-    dispatch: string | undefined;
-    gateway: string;
-    /** The runner of `dispatch` made a call of its own, and githost accepted it. */
-    heard: (dispatch: string) => Promise<void>;
-    send: (req: Request) => Promise<Response>;
-  },
-): Promise<Response> {
-  const url = new URL(req.url);
-  if (to.dispatch === undefined || !allowed(req.method, url, to.dispatch))
-    return refuse(
-      req,
-      "gateway.internal takes only a CI runner's own calls, for its own run's reports and checkouts; call githost by its public address",
-    );
-  const answer = await to.send(
-    passedOn(req, { gateway: to.gateway, path: url.pathname + url.search }),
-  );
-  if (answer.ok && CI.test(url.pathname)) await said(to.heard(to.dispatch));
-  return answer;
-}
-
 /** The job a Container has to itself. */
 interface EgressJob {
   readonly repoId: number;
@@ -155,6 +114,8 @@ async function jobEgress(
 ): Promise<Response> {
   const url = new URL(req.url);
   const { job } = to;
+  // `OWN` and `FETCH` take no percent-encoding and no empty segment, and parsing has resolved any dots:
+  // what's matched here is what the origin routes by.
   if (job !== undefined && url.hostname === RUNNER_EGRESS_HOST) {
     if (req.method === "POST" && url.search === "" && FETCH.test(url.pathname))
       return to.send(
@@ -186,4 +147,4 @@ async function jobEgress(
 }
 
 export type { EgressJob };
-export { RUNNER_EGRESS_HOST, jobEgress, runnerEgress };
+export { RUNNER_EGRESS_HOST, jobEgress };

@@ -532,6 +532,8 @@ async function planOne(
         mergeGroup: d.body.mergeGroup,
         inputs: d.body.inputs,
         vars: CiSecretsOps.varsOf(context),
+        runAttempt: attemptOf(sql, repoId, d.body),
+        serverUrl: context.env.PUBLIC_ORIGIN.replace(/\/+$/, ""),
       },
       commit: head,
       ...(d.body.rerun !== undefined && named !== undefined
@@ -567,6 +569,17 @@ async function planOne(
     if (made.length > 0) CiDispatchSql.markSent(sql, d, at);
     else CiDispatchSql.markEnded(sql, d, "cancelled", NOTHING_STARTS);
   });
+}
+
+/** Which attempt of its run this dispatch makes: a re-run's next, else the first. */
+function attemptOf(
+  sql: Repo.Context["sql"],
+  repoId: number,
+  { rerun }: Dispatch.Body,
+): number {
+  return rerun === undefined
+    ? 1
+    : (CiRunsSql.selectRun(sql, repoId, rerun.runId)?.attempt ?? 0) + 1;
 }
 
 /** What a run is made of when its file, or every file together, can't be planned. */
@@ -616,6 +629,19 @@ function headBranchOf(body: Dispatch.Body): string | null {
 }
 
 /**
+ * A run as planned, its id and number where the planner, which plans before there are any, left its
+ * marks (crates/workflow plan.rs RUN_ID, RUN_NUMBER): in its group, its jobs' names and matrices, and
+ * its `github`. So `group: ${{ github.run_id }}` is a group of the run's own.
+ */
+function withRun(planned: Plan.Run, run: Ci.RunVal): Plan.Run {
+  return JSON.parse(
+    JSON.stringify(planned)
+      .replaceAll("\u{e000}run_id\u{e000}", String(run.runId))
+      .replaceAll("\u{e000}run_number\u{e000}", String(run.runNumber)),
+  ) as Plan.Run;
+}
+
+/**
  * One of a dispatch's workflows starts: its run and its jobs, queued, with what the run goes on with
  * (ci_plans), in the dispatch's transaction. A re-run's is its run's next attempt. Whether there's
  * a run: a disabled workflow starts none.
@@ -623,7 +649,7 @@ function headBranchOf(body: Dispatch.Body): string | null {
 function registerRun(
   access: Repo.ContextAccess,
   d: Dispatch.Val,
-  planned: Plan.Run,
+  answer: Plan.Run,
   source: string,
   own: Own,
   forkWaits: boolean,
@@ -647,7 +673,7 @@ function registerRun(
     const workflow = CiRunsSql.registerWorkflow(
       sql,
       repoId,
-      { path: planned.path, name: CiJobsOps.clip(planned.name) },
+      { path: answer.path, name: CiJobsOps.clip(answer.name) },
       now,
     );
     if (workflow.state !== "active") return false;
@@ -658,7 +684,7 @@ function registerRun(
         workflowId: workflow.workflowId,
         title:
           d.body.pr?.title ??
-          (planned.title === undefined ? null : CiJobsOps.clip(planned.title)),
+          (answer.title === undefined ? null : CiJobsOps.clip(answer.title)),
         event: d.body.event,
         headOid: d.body.sha,
         headBranch: headBranchOf(d.body),
@@ -683,6 +709,7 @@ function registerRun(
     };
   }
   const { runId, attempt } = run;
+  const planned = withRun(answer, run);
   CiDispatchSql.insertRegistration(sql, d, planned.path, runId, attempt, now);
   // A fork's waits unless its author writes here. A re-run doesn't: it's an approval, or follows one.
   if (last === undefined && forkWaits) {
@@ -717,12 +744,7 @@ function registerRun(
     attempt,
     path: planned.path,
     source,
-    github: {
-      ...(isRecord(planned.github) ? planned.github : {}),
-      run_id: String(runId),
-      run_number: String(run.runNumber),
-      run_attempt: String(attempt),
-    },
+    github: isRecord(planned.github) ? planned.github : {},
     inputs: planned.inputs,
     branch: d.body.pr === undefined ? headBranchOf(d.body) : null,
     trusted,

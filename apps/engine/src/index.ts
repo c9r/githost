@@ -1,6 +1,5 @@
 // The engine Worker (config/workers.ts; program design/repo-packs.md): EngineDomain, which fronts
-// each repository's Container; RunnerDomain, each CI dispatch's runner Container; EngineEgress and
-// RunnerEgress, those Containers' only ways out; and the default entry,
+// each repository's Container; JobDomain, each CI job's Container; EngineEgress and JobEgress, those Containers' only ways out; and the default entry,
 // EngineService, which repo calls for streams and storage. It binds nothing in the platform.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -21,13 +20,12 @@ import {
 } from "./logs.ts";
 import { planRoute } from "./plan-route.ts";
 import { mintReportClaims } from "./report-claims.ts";
-import { type EgressJob, jobEgress, runnerEgress } from "./runner-egress.ts";
+import { type EgressJob, jobEgress } from "./runner-egress.ts";
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
 export { JobDomain } from "./job-domain.ts";
-export { RunnerDomain } from "./runner-domain.ts";
 
 /** What EngineDomain gives each Container start: the repository it serves. */
 interface EgressProps {
@@ -52,34 +50,12 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
   }
 }
 
-/** What RunnerDomain gives each Container start: the dispatch it serves. */
-interface RunnerEgressProps {
-  readonly dispatch?: string | undefined;
-}
-
-/** A runner Container's egress (runner-egress.ts): per request, one call to the public origin, and one to say it was accepted. */
-export class RunnerEgress extends WorkerEntrypoint<
-  EngineEnv,
-  RunnerEgressProps
-> {
-  override fetch(req: Request): Promise<Response> {
-    return runnerEgress(req, {
-      dispatch: this.ctx.props.dispatch,
-      gateway: this.env.RUNNER_GATEWAY,
-      heard: async (dispatch) => {
-        await this.env.RunnerDomain.getByName(dispatch).heard();
-      },
-      send: (r) => fetch(r),
-    });
-  }
-}
-
 /** What a job's object gives its Container's start: the job it has to itself. */
 interface JobEgressProps {
   readonly job?: EgressJob | undefined;
 }
 
-/** The egress of a Container with one job to itself (runner-egress.ts): per request, one call to the public origin, and one to say it was accepted. */
+/** A job's Container's egress (runner-egress.ts): per request, one call to the public origin, and one to say it was accepted. */
 export class JobEgress extends WorkerEntrypoint<EngineEnv, JobEgressProps> {
   override fetch(req: Request): Promise<Response> {
     return jobEgress(req, {

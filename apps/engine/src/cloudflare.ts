@@ -7,12 +7,10 @@ import type {
 } from "@cloudflare/workers-types";
 import type { EngineDomain } from "./engine-domain.ts";
 import type { JobDomain } from "./job-domain.ts";
-import type { RunnerDomain } from "./runner-domain.ts";
 
 interface EngineEnv {
   readonly EngineDomain: DurableObjectNamespace<EngineDomain>;
   readonly JobDomain: DurableObjectNamespace<JobDomain>;
-  readonly RunnerDomain: DurableObjectNamespace<RunnerDomain>;
   /** Packs, archives, CI logs and artifacts: this Worker is their only writer of packs. */
   readonly packs: R2Bucket;
   /** Pack-job reports, to repo's consumer. */
@@ -36,7 +34,7 @@ interface EngineEnv {
    * (runner-start.ts); "": no runner.
    */
   readonly RUNNER_SECRET: string;
-  /** The instance's public origin: where RunnerEgress sends a runner's calls, and what jobs are told. */
+  /** The instance's public origin: where JobEgress sends a job's own calls. */
   readonly RUNNER_GATEWAY: string;
 }
 

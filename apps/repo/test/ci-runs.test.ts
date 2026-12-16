@@ -532,6 +532,36 @@ describe("concurrency", () => {
     );
   });
 
+  it("holds no run for another when its group is its own, named by the run's id", async () => {
+    const w = await world();
+    // As the planner leaves `${{ github.head_ref || github.run_id }}` before there's a run.
+    w.files = [
+      workflow({
+        concurrency: {
+          group: "ci-\u{e000}run_id\u{e000}",
+          cancelInProgress: true,
+        },
+      }),
+    ];
+    await pushed(w, "refs/heads/a", ZERO, A);
+    await pushed(w, "refs/heads/b", ZERO, B);
+    await drive(w);
+    expect(w.started).toHaveLength(2);
+    expect(w.cancelled).toEqual([]);
+    expect(
+      w.started.map((j) => [j.github["run_id"], j.github["run_number"]]),
+    ).toEqual(
+      expect.arrayContaining([
+        [String((await runNow(w, 1)).runId), "1"],
+        [String((await runNow(w, 2)).runId), "2"],
+      ]),
+    );
+    expect(w.started[0]?.github).toMatchObject({
+      run_attempt: "1",
+      server_url: env.PUBLIC_ORIGIN,
+    });
+  });
+
   it("stops the one that holds the group with cancel-in-progress, at once when nothing of it runs", async () => {
     const w = await world();
     w.files = [workflow({ concurrency: group(true) })];
