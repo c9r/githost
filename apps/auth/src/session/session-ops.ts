@@ -807,6 +807,7 @@ async function startSession(
   if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
   if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
+  // With no budget of its own, the budget above it is asked again before it may start (at most 7).
   const asked = body.goal === null ? null : await keptDays(access, body.goal);
   // The role asked, else the one the renewed or resumed session has, read again as its program has
   // it now: a resumed conversation still needs its instructions after its next compaction.
@@ -973,6 +974,8 @@ function requireRunnable(
 }
 
 /**
+  context: Account.Context,
+    ? undefined
  * Refuse (422) to have an agent run when nothing is left of the budget it spends from, whoever asks:
  * funding it comes first. It says how much of its own it handed to other agents, which it didn't spend.
  */
