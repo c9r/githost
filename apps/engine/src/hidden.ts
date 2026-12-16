@@ -124,6 +124,15 @@ function isZlib(head: Uint8Array): boolean {
   );
 }
 
+/** The encodings a content-encoding header names, lowercased, with the no-op `identity` dropped. */
+function encodingsOf(encoding: string): string[] {
+  return encoding
+    .toLowerCase()
+    .split(",")
+    .map((token) => token.trim())
+    .filter((token) => token !== "" && token !== "identity");
+}
+
 /**
  * How to read a body with these first bytes and this content-encoding. Whether to decode turns on whether
  * the service declared a `content-encoding` — a way of sending, to be undone — never on the bytes alone:
@@ -142,15 +151,6 @@ function isZlib(head: Uint8Array): boolean {
  *   unknown token), and a chain of more than one encoding, of which we'd undo only the outer and search the
  *   rest while they're still compressed. Refusing is a 502 the caller sees, never a key searched blind.
  */
-/** The encodings a content-encoding header names, lowercased, with the no-op `identity` dropped. */
-function encodingsOf(encoding: string): string[] {
-  return encoding
-    .toLowerCase()
-    .split(",")
-    .map((token) => token.trim())
-    .filter((token) => token !== "" && token !== "identity");
-}
-
 function readOf(head: Uint8Array, encoding: string): HiddenRead {
   const named = encodingsOf(encoding);
   if (named.length === 0) return { how: "as-is" };
