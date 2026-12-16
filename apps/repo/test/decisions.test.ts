@@ -372,6 +372,10 @@ describe("decisions: a review", () => {
         { action: "approve" },
         T0 + 2,
       );
+      // Kept as the approval it was, by that agent, as a direct one is (rev-git).
+      const verdict = PullsSql.selectVerdicts(access.context.sql, n).map(
+        (v) => [v.authorId, v.state],
+      );
       // A review given directly by an agent the author created: kept as its own too.
       const direct = PullsOps.submitReview(
         access,
@@ -383,6 +387,7 @@ describe("decisions: a review", () => {
       return {
         toAuthor,
         decided: decided.state,
+        verdict,
         direct: direct.state,
         approvals: MergeOps.gate(access, { acting: null, bypass: false }, n)
           .approvals,
@@ -391,6 +396,7 @@ describe("decisions: a review", () => {
     expect(out.toAuthor).toMatchObject({ status: 422 });
     expect(out.toAuthor.message).toMatch(/author can't decide/);
     expect(out.decided).toBe("approved");
+    expect(out.verdict).toEqual([[AUTHORS_AGENT, "APPROVED"]]);
     expect(out.direct).toBe("APPROVED");
     expect(out.approvals).toEqual([]);
   });
