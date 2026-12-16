@@ -625,6 +625,63 @@ describe("restore", () => {
     );
   });
 
+  it("takes rows before the ones they reference, and refuses one whose reference never comes", async () => {
+    const src = await repository("private");
+    await sql(src.repoId, (s) => {
+      s.exec(
+        "INSERT INTO releases (release_id, repo_id, tag, target, author_id, created_at) VALUES (5, ?, 'v1', 'main', ?, 1)",
+        src.repoId,
+        OWNER_ID,
+      );
+      s.exec(
+        "INSERT INTO release_assets (asset_id, repo_id, release_id, name, content_type, bytes, state, uploader_id, created_at, updated_at) VALUES (6, ?, 5, 'a.zip', 'application/zip', 1, 'uploaded', ?, 1, 1)",
+        src.repoId,
+        OWNER_ID,
+      );
+    });
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    type Page = { columns: string[]; rows: unknown[][] };
+    const page = async (table: string): Promise<Page> =>
+      body<Page>(await call(src.name, "GET", `/${m.id}/tables/${table}`));
+    const assets = await page("release_assets");
+    const releases = await page("releases");
+
+    /** Restore `tables` in order into a new repository; the commit's answer, and its assets after. */
+    const into = async (
+      tables: Readonly<Record<string, Page>>,
+    ): Promise<{ status: number; assets: unknown[] }> => {
+      const dst = await repository("private");
+      await payer(dst.repoId);
+      const { id } = await body<{ id: string }>(
+        await restore(dst.name, "POST", "", { manifest: m }),
+        201,
+      );
+      for (const [table, p] of Object.entries(tables))
+        await body(
+          await restore(dst.name, "POST", `/${id}/tables/${table}`, {
+            columns: p.columns,
+            rows: p.rows,
+          }),
+        );
+      const done = await restore(dst.name, "POST", `/${id}/commit`);
+      await done.body?.cancel();
+      return {
+        status: done.status,
+        assets: await sql(dst.repoId, (s) =>
+          s.exec("SELECT asset_id, release_id FROM release_assets").toArray(),
+        ),
+      };
+    };
+    expect(await into({ release_assets: assets, releases })).toEqual({
+      status: 200,
+      assets: [{ asset_id: 6, release_id: 5 }],
+    });
+    expect(await into({ release_assets: assets })).toEqual({
+      status: 409,
+      assets: [],
+    });
+  });
+
   it("restores only on the githost version that wrote it: an older or a newer export is refused", async () => {
     const src = await repository("private");
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
