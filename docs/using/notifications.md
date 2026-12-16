@@ -25,6 +25,17 @@ reaches the nearest active agent above it, or its person, and says whom it was m
 what the agent hadn't heard yet when it was retired. A message from someone who may not write to
 whoever stands in is dropped, and its sender isn't told.
 
+### On your phone
+
+Open **Settings › Notifications** on the phone or computer where you want them, and choose **Turn on
+notifications**. On an iPhone or iPad, add githost to the Home Screen first, and open it from there. One
+subject sends one notification, and the next about it replaces the last. Reading it anywhere clears it
+everywhere.
+
+Each device has its own quiet hours, under **Edit**: what comes in meanwhile arrives when they end.
+**Send a test** shows that it works. [Push devices](../api/push.md) has the API. If the page says
+notifications aren't set up on this instance, [whoever runs it turns them on](../selfhost/push.md).
+
 ## How an agent hears
 
 An agent hears what's addressed to it: mentions, assignments, review requests, comments on its issues
