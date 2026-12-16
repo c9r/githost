@@ -165,7 +165,7 @@ const did: { title: string; text: string } | undefined =
   : didOf === "gave-workflows" && key.workflows !== null ? { title: "Done.", text: `Workflows in ${repo} may use it, by the name ${key.name}, from their next job.` }
   : didOf === "took-workflows" ? { title: "Taken away.", text: "A workflow’s next use of it fails, in a job that’s running too." }
   : didOf === "gave-mirror" && key.mirror !== null ? { title: "Done.", text: `${repo}’s mirror may push with it. Set where it pushes in Mirror settings.` }
-  : didOf === "took-mirror" ? { title: "Taken away.", text: `${repo} isn’t mirrored any more: no push starts with it, and one that’s on its way fails.` }
+  : didOf === "took-mirror" ? { title: "Taken away.", text: "The mirror’s next push won’t start, and one on its way fails." }
   : didOf === "moved" ? { title: "Saved.", text: "This is where it may go now." }
   : didOf === "replaced" ? { title: "Replaced.", text: "The new key is used from now on. Everyone who could use it still can." }
   : didOf === "about" ? { title: "Saved.", text: "Its description is changed." }
@@ -314,13 +314,13 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
               </div>
               {miConfirm === "give" && (
                 <Confirm id="mi" title={`Let ${repo}’s mirror push with ${key.name}?`} action={here} value="mirror" confirm="Let it push with it" cancel={`${here}#who`} neutral>
-                  githost pushes {repo} to {hosts} with it, after every push here. It never holds the key. You choose where it pushes, and only you can change that, in Mirror settings.
+                  githost pushes {repo} to {hosts} with it, after every push here. You choose where, in Mirror settings, and only you can change that.
                   <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
                 </Confirm>
               )}
               {miConfirm === "take" && (
                 <Confirm id="mi" title={`Take it away from ${repo}’s mirror?`} action={here} value="take-mirror" confirm="Take it away" cancel={`${here}#who`}>
-                  {repo} isn’t mirrored any more: no push starts with {key.name}, and one that’s on its way fails. What’s there already stays.
+                  The mirror’s next push won’t start, and one on its way fails. What’s there already stays. To mirror again, give it a key and set it up again in Mirror settings.
                   <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
                 </Confirm>
               )}

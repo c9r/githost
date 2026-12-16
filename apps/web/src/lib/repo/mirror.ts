@@ -29,6 +29,8 @@ export interface MirrorPage {
   readonly remote: Mirror.Remote;
   /** The saved key it pushes with, and its number here (undefined when there's no key by that name now). */
   readonly key: { readonly name: string; readonly number: number | undefined };
+  /** Whether that key is given to the mirror now: taken away, or given again by someone else, no push starts. */
+  readonly keyGiven: boolean;
   readonly refs: readonly string[];
   /** Who set it up: the key's giver, the one person who can change where it pushes. */
   readonly setBy: string | undefined;
@@ -63,6 +65,12 @@ export async function readMirror(
       name: m.key.name,
       number: keys.keys.find((k) => k.name === m.key.name)?.number,
     },
+    keyGiven: keys.keys.some(
+      (k) =>
+        k.name === m.key.name &&
+        k.mirror !== null &&
+        k.mirror.givenBy === m.setBy,
+    ),
     refs: m.refs,
     setBy: login(m.setBy),
     setByViewer: m.setBy === s.viewerId,

@@ -137,12 +137,17 @@ const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/
         )
       ) : (
         <>
+          {!mirror.keyGiven && (
+            <Flash variant="attention" title="It can’t push now.">
+              {mirror.key.number === undefined ? <>The key it pushes with, <code>{mirror.key.name}</code>, is gone.</> : <><code>{mirror.key.name}</code> isn’t given to the mirror by {mirror.setByViewer ? "you" : (mirror.setBy ?? "whoever set it up")} any more.</>} No push starts until {mirror.setByViewer ? "you give it a key on the key’s page and set it up again here" : "someone gives it a key and sets it up again"}.
+            </Flash>
+          )}
           <section class="set-sec" aria-labelledby="mi-h">
             <h2 id="mi-h">Where it pushes</h2>
             <div class="set-sheet">
               <div class="set-body">
                 <p class="mi-remote"><Icon name="repo" /> <code>{mirror.remote.host}/{mirror.remote.path}</code></p>
-                <p class="key-plain">{reached}, after every push here.</p>
+                <p class="key-plain">Pushes {reached}, after every push here.</p>
                 <p class="key-plain">With {mirror.key.number === undefined ? <code>{mirror.key.name}</code> : <a href={`${repoSettingsPath(name, "keys")}/${String(mirror.key.number)}`}><code>{mirror.key.name}</code></a>}, {mirror.setByViewer ? "your key" : <>{mirror.setBy === undefined ? "the key of someone who’s gone" : <><a href={accountPath(mirror.setBy)}>{mirror.setBy}</a>’s key</>}</>}. {mirror.setByViewer ? "Only you can change where it pushes." : `Only ${who(mirror.setBy, false)} can change where it pushes.`}</p>
                 <p class="mi-facts">{mirror.pending ? <><Icon name="clock" /> A push is on its way.</> : mirror.lastPush === null ? "Not pushed yet." : mirror.lastPush.ok ? <>Pushed <Time at={mirror.lastPush.at} /> · {mirror.lastPush.sha === null ? "nothing new" : <a href={commitPath(name, mirror.lastPush.sha)}><code>{short(mirror.lastPush.sha)}</code></a>} · OK</> : <>Tried <Time at={mirror.lastPush.at} /> · didn’t go{mirror.lastPush.error !== null && <>: {mirror.lastPush.error}</>}</>}</p>
               </div>
@@ -166,7 +171,8 @@ const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/
 )}
 <style>
   .mi-remote { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-weight: 600; overflow-wrap: anywhere; }
-  .mi-facts { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .mi-facts { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .mi-facts .octicon { vertical-align: text-bottom; margin-inline-end: var(--space-1); }
   .key-plain { margin: 0; }
   .set-foot form { display: contents; }
 </style>
