@@ -37,7 +37,11 @@ async function charge(context: Account.Context): Promise<void> {
         key: "device:" + String(context.entity.accountId),
       })
     ).success;
-  } catch {
+  } catch (error) {
+    // Open when the limiter fails: it isn't something a caller can knock over. Said, so it's seen.
+    console.error(
+      JSON.stringify({ event: "device-limiter-failed", error: String(error) }),
+    );
     ok = true;
   }
   if (!ok)

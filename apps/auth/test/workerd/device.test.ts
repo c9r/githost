@@ -121,7 +121,11 @@ describe("gh's device flow", () => {
       repositories: "all",
     });
     expect(approved.status).toBe(200);
-    expect(text(approved.body, "tokenName")).toMatch(/^gh, approved /);
+    // The token row is the lasting record of what was approved (kept 90 days past its end): its
+    // name says when, and where it was asked from.
+    expect(text(approved.body, "tokenName")).toMatch(
+      /^gh, approved \d{4}-\d{2}-\d{2}, asked from 203\.0\.113\.9$/,
+    );
 
     const taken = await poll(deviceCode);
     expect(taken.status).toBe(200);
