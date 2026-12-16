@@ -16,6 +16,7 @@ import type { IssuerName, Principal } from "@githost/lib/claims";
 import { blockOf } from "@githost/directory/read";
 import * as QueueOps from "@githost/lib/queue-ops";
 import { addAccount, applyDirectory } from "./directory.ts";
+import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
@@ -4315,6 +4316,100 @@ describe("the feed and reviews, as a reader sees them", () => {
       expect(refused.status).toBe(400);
       await refused.text();
     }
+  });
+
+  it("replaces a comment's words on the row that posted it, for a stranger and in its agent's activity", async () => {
+    const home = tenantName("person");
+    const org = tenantName("org");
+    const now = Date.now();
+    const SECRET = "hunter2";
+    const posted = (repoId: number): Ingest.StreamEvent => ({
+      type: "feed/event",
+      seq: 2,
+      at: now,
+      repoId,
+      actorId: A.agent,
+      actorHome: A.person,
+      kind: "issues.comment_created",
+      payload: { issue: 1, excerpt: { text: SECRET, truncated: false } },
+      involved: [],
+      subject: { kind: "issue-comment", id: "9" },
+      title: "Item",
+    });
+    const says = (
+      seq: number,
+      repoId: number,
+      text: string,
+      id = "9",
+    ): Ingest.StreamEvent => ({
+      type: "feed/reworded",
+      seq,
+      at: now,
+      repoId,
+      subject: { kind: "issue-comment", id },
+      authorId: A.agent,
+      authorHome: A.person,
+      excerpt: { text, truncated: false },
+    });
+    const here = { kind: "repo" as const, id: REPOS.personRepo };
+    const sendHome = (): Promise<void> =>
+      runInDurableObject(
+        env.TenantDomain.getByName(org),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+        },
+      );
+    const excerpts = async (path: string, who: Account): Promise<string[]> =>
+      eventsOf(await ok(home, "GET", path, as(who))).events.map((e) => {
+        const text: unknown = Reflect.get(Object(e.payload.excerpt), "text");
+        return String(text);
+      });
+    const feedAt = "/feed/events";
+    const activityAt = "/views/activity?accountId=" + String(A.agent);
+    // The same comment id in two repositories: each change reaches its own.
+    await deliver(home, here, [posted(REPOS.personRepo)]);
+    await deliver(org, orgStream, [posted(REPOS.orgRepo)]);
+    await sendHome();
+    expect(await excerpts(feedAt, "stranger")).toEqual([SECRET]);
+    expect(await excerpts(activityAt, "person")).toEqual([SECRET, SECRET]);
+
+    await deliver(home, here, [
+      says(3, REPOS.personRepo, "unrelated", "10"),
+      says(4, REPOS.personRepo, "never mind"),
+    ]);
+    expect(await excerpts(feedAt, "stranger")).toEqual(["never mind"]);
+    expect(new Set(await excerpts(activityAt, "person"))).toEqual(
+      new Set([SECRET, "never mind"]),
+    );
+    await deliver(home, here, [says(5, REPOS.personRepo, "")]);
+    expect(await excerpts(feedAt, "stranger")).toEqual([""]);
+    await deliver(org, orgStream, [says(3, REPOS.orgRepo, "")]);
+    await sendHome();
+    expect(await excerpts(activityAt, "person")).toEqual(["", ""]);
+
+    // One row by its index, however much the feed holds.
+    const plans = await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_: TenantDomain, state: DurableObjectState) =>
+        ["feed_events WHERE", "actor_feed WHERE account_id = 1 AND"].map(
+          (from) =>
+            state.storage.sql
+              .exec<{ detail: string }>(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM " +
+                  from +
+                  " repo_id = 1 AND subject_kind = 'issue-comment' AND subject_id = '9' AND " +
+                  POSTED_SQL,
+              )
+              .toArray()
+              .map((r) => r.detail)
+              .join("; "),
+        ),
+    );
+    expect(plans[0]).toContain(
+      "feed_events_posted (repo_id=? AND subject_kind=?",
+    );
+    expect(plans[1]).toContain("actor_feed_posted (account_id=? AND repo_id=?");
   });
 
   it("keeps an agent's activity at its home, wherever it acted, newest first and for 90 days", async () => {

@@ -175,7 +175,6 @@ interface Involved {
   readonly kind: "issue" | "pull" | "commit" | "file" | "session";
   readonly key: string;
   readonly title: string;
-  readonly body: string;
   readonly authorId: number | null;
   readonly updatedAt: number;
 }
@@ -412,14 +411,7 @@ interface InvolvedQuery {
 }
 
 interface InvolvedAnswer {
-  /**
-   * `body` is an excerpt, its first 1,024 characters, and `truncated` says whether there was more;
-   * search finds words in the whole.
-   */
-  readonly items: readonly (Involved & {
-    readonly repoId: number;
-    readonly truncated: boolean;
-  })[];
+  readonly items: readonly (Involved & { readonly repoId: number })[];
   readonly next: string | null;
 }
 

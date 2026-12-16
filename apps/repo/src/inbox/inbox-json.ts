@@ -293,7 +293,6 @@ function involvedOf(v: unknown): Inbox.Involved | undefined {
     kind === undefined ||
     !isStr(v.key) ||
     !isStr(v.title) ||
-    !isStr(v.body) ||
     !isIntOrNull(v.authorId) ||
     !isInt(v.updatedAt)
   )
@@ -302,7 +301,6 @@ function involvedOf(v: unknown): Inbox.Involved | undefined {
     kind,
     key: v.key,
     title: v.title,
-    body: v.body,
     authorId: v.authorId,
     updatedAt: v.updatedAt,
   };
