@@ -45,7 +45,7 @@ statuses too.
 ### Workflows
 
 - `GET …/actions/workflows` → `{"total_count", "workflows": [{id, name, path, state, created_at, updated_at, url, html_url, badge_url}]}`: the workflows that have run at least once, and every one in the default branch's latest push, so one that only runs by hand is listed before it has.
-  **Ours**, read from the default branch's file: `unsupported_events` names what it asks for that never starts a workflow here (`release`, `merge_group: destroyed`), and `can_start` is false when that's all it asks for.
+  **Ours**, read from the default branch's file: `unsupported_events` names what it asks for that never starts a workflow here (`workflow_run`, `merge_group: destroyed`), and `can_start` is false when that's all it asks for.
 - `GET …/actions/workflows/:workflow_id` (id or file name).
 - `POST …/actions/workflows/:workflow_id/dispatches` `{"ref": "main", "inputs": {…}}` → 204. Runs the workflow file (`.github/workflows/<file>`, even one that hasn't run before) at the tip of `ref` (a branch or tag), if it has a `workflow_dispatch` trigger. 422 for an unknown ref. The run shows at once, `queued` (named after the file until the runner reads it).
 - `PUT …/actions/workflows/:workflow_id/disable` and `…/enable` → 204 (`actions: write`). While a workflow is off nothing starts it, and its runs can't be re-run. `state` says why it's off: `disabled_manually`, `disabled_inactivity` (its schedules, after 60 days without activity in a public repository) or `disabled_fork`; `enable` turns on any of them.

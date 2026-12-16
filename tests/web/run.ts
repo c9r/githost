@@ -8743,7 +8743,7 @@ jobs:
       );
       const one = await get(gave.location!);
       expect(
-        text(one.html).includes("From you") &&
+        text(one.html).includes("Given by you") &&
           one.html.includes(">ada/ada-bot<"),
         "the key's page doesn't say who may use it",
       );
@@ -8786,7 +8786,12 @@ jobs:
         wfAsking.status === 200 &&
           text(wfAsking.html).includes(
             "Let workflows in ada/e2e-new use TIDEWATER_KEY?",
-          ),
+          ) &&
+          // What it means for people, counted exactly and linked to who they are.
+          /Anyone who can push to ada\/e2e-new can write a workflow that uses it: \d+ (person|people)( and \d+ agents?)? today\./.test(
+            text(wfAsking.html),
+          ) &&
+          wfAsking.html.includes('href="/ada/e2e-new/settings/access"'),
         `confirming workflows: ${wfAsking.status}`,
       );
       await audited(wfAsk, wfAsking.html);
@@ -8813,7 +8818,7 @@ jobs:
       expect(
         wfTook.status === 303 &&
           wfTook.location!.includes("did=took-workflows") &&
-          (await get(page)).html.includes("confirm=workflows"),
+          /You took it away/.test(text((await get(page)).html)),
         `taking from workflows: ${wfTook.status}`,
       );
 
@@ -8963,9 +8968,13 @@ jobs:
       expect(id !== undefined, "no way to take it away");
       const took = await post(page, { action: "take", agent: id });
       expect(took.status === 303, `take away: ${took.status}`);
+      // Said as what happened, not as if nobody ever had it: whose use, who took it, when.
+      const tookPage = text((await get(page)).html);
       expect(
-        (await get(page)).html.includes("No agent may use it yet."),
-        "ada-bot still has it",
+        tookPage.includes(
+          "No agent may use it now. You took it away from ada/ada-bot",
+        ),
+        `ada-bot still has it, or the page doesn't say it was taken away: ${tookPage.slice(tookPage.indexOf("Who may use it"), tookPage.indexOf("Who may use it") + 400)}`,
       );
       const gone = await post(page, { action: "remove" });
       expect(
