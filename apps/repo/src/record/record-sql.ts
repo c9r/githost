@@ -1473,19 +1473,43 @@ function selectAssignedBy(
   );
 }
 
-/** `assignee` of `path` was assigned by `by` (a name assigned again replaces who did it before). */
+/**
+ * `assignee` of `path` was assigned by `by`, whose act that was (a name assigned again replaces who
+ * did it before).
+ */
 function putAssignedBy(
   sql: SqlStorage,
   path: string,
   assignee: string,
-  by: Repo.AccountId,
+  by: {
+    readonly accountId: Repo.AccountId;
+    readonly act: Acts.Id;
+  },
 ): void {
   sql.exec(
-    "INSERT OR REPLACE INTO record_assigned (path, assignee, assigned_by) VALUES (?, ?, ?)",
+    "INSERT OR REPLACE INTO record_assigned (path, assignee, assigned_by, act) VALUES (?, ?, ?, ?)",
     path,
     assignee,
-    by,
+    by.accountId,
+    by.act,
   );
+}
+
+/** Who assigned each of an issue file's assignees, and the act that did. */
+function selectAssignedWith(
+  sql: SqlStorage,
+  path: string,
+): {
+  readonly assignee: string;
+  readonly by: Repo.AccountId;
+  readonly act: Acts.Id;
+}[] {
+  return sql
+    .exec<{ assignee: string; by: number; act: number }>(
+      "SELECT assignee, assigned_by AS by, act FROM record_assigned WHERE path = ?",
+      path,
+    )
+    .toArray();
 }
 
 /** Forget who assigned whom `path` no longer names (all of them for a file deleted: `keep` empty). */
@@ -1529,6 +1553,7 @@ export {
   countComments,
   selectAssignedBy,
   putAssignedBy,
+  selectAssignedWith,
   keepAssignedBy,
   moveAssignedBy,
   pruneAssignedBy,

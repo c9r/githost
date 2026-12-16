@@ -3319,6 +3319,8 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 /// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`;
 /// `not`, the oids the request's `deepen-not` refs name (the gateway resolves them), in order.
 fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, req: tiny_http::Request) {
+    // Timed from here, after the view's fill (logged by ensure_packs when it cost anything).
+    let timer = std::time::Instant::now();
     let fail = |req: tiny_http::Request, status: u16, e: String| respond_json(req, status, &serde_json::json!({"error": e}));
     // A request git's own server refuses gets its `ERR` line, which git prints as
     // "remote error: <msg>".
@@ -3503,10 +3505,16 @@ fn upload_pack(view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: 
         .and_then(|()| Ok(out.flush()?))
         .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out))
         .and_then(|()| Ok(out.flush()?));
+    // One line a pack, sent or not: a clone that stalls is otherwise silent until it fails
+    // (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at all).
+    let (wants, common) = (spec.wants.len(), spec.common.len());
     match sent {
-        Ok(()) => Chunked::end(out, true),
+        Ok(()) => {
+            eprintln!("upload-pack {repo}: sent, {wants} wants, {common} common, in {:?}", timer.elapsed());
+            Chunked::end(out, true);
+        }
         Err(e) => {
-            eprintln!("engine: upload-pack {repo}: {e}");
+            eprintln!("engine: upload-pack {repo}: {e} ({wants} wants, {common} common, after {:?})", timer.elapsed());
             Chunked::end(out, false);
         }
     }

@@ -254,7 +254,8 @@ const START: Block = {
       <nav aria-label="Site">
         <ul>
           <li><a href="/docs">Docs</a></li>
-          {priced && <li><a href="/pricing">Pricing</a></li>}
+          {/* /pricing has the whole list on every instance; without plans it has no price to name. */}
+          <li><a href="/pricing">{priced ? "Pricing" : "What you get"}</a></li>
           <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
       </nav>
@@ -343,9 +344,9 @@ const START: Block = {
       <section class="tools" aria-labelledby="tools-title">
         <h2 id="tools-title">With the tools you already use.</h2>
         <ul aria-label="Works with">
-          <li><code>git</code></li><li><code>gh</code></li><li>Octokit</li><li>any MCP client</li><li>Claude Code</li>
+          <li><code>git</code></li><li><code>gh</code></li><li>Octokit</li><li>any MCP client</li><li>Claude Code</li><li>GitHub Actions</li>
         </ul>
-        <p>githost speaks git, GitHub’s REST and GraphQL API, and MCP. Your code can stay where it is: a repository here can hold only the program’s plans, issues, questions and status, beside code that lives on GitHub.</p>
+        <p>githost speaks git, GitHub’s REST and GraphQL API, and MCP, and runs your GitHub Actions workflows as they are: <a href="https://githost.ai/githost/plain-actions/actions/runs/1">this run</a> used checkout, setup-node, actions/cache, <code>npm ci</code>, a marketplace action and upload-artifact, and was green 16 seconds after the push. Your code can stay where it is: a repository here can hold only the program’s plans, issues, questions and status, beside code that lives on GitHub.</p>
       </section>
 
       <section class="close" aria-labelledby="close-title">
