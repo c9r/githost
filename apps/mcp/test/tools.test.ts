@@ -507,6 +507,7 @@ function accountAnswer(s: Sent): Answer {
             goal: "mona/kiosk#7",
             depth: 1,
             children: 0,
+            mayStart: true,
           },
         ],
         next: null,
@@ -1248,8 +1249,23 @@ const SINCE = {
   retainedSince: 0,
 };
 
+/** Scout's newest session, failed at its start clone, as its owner's Tenant has it. */
+const SCOUT_FAILED = {
+  agentId: 2 ** 40 + 1,
+  now: {
+    session: "0123456789abcdef0123",
+    moment: "failed",
+    why: "start",
+    until: null,
+    detail: "git clone: could not read from remote repository",
+    at: Date.UTC(2026, 11, 16, 9),
+  },
+};
+
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path.startsWith("/feed/agents"))
+    return { status: 200, body: { agents: [SCOUT_FAILED] } };
   if (s.path === "/statuses/since") return { status: 200, body: SINCE };
   return s.method === "POST"
     ? {
@@ -1516,10 +1532,12 @@ describe("the tool table", () => {
         account: accountAnswer,
       });
       const { connector, person, agent } = w.accounts;
-      // Some tools call elsewhere for an agent than for a person.
-      for (const { token } of CONNECTOR_TOOLS.includes(t)
-        ? [connector]
-        : [person, agent])
+      // Some tools call elsewhere for an agent than for a person, or for a person's connection.
+      const ofAgents = AGENT_TOOLS.includes(t) || SUPERVISOR_TOOLS.includes(t);
+      for (const { token } of [
+        ...(CONNECTOR_TOOLS.includes(t) ? [connector] : []),
+        ...(ofAgents ? [person, agent] : []),
+      ])
         await callTool(w, token, t.name, argsFor(t));
       const r = await refusedOf(t.name, w.repoCalls());
       // Each call's rate charge at the caller's Account, too.
@@ -1556,6 +1574,15 @@ describe("the tool table", () => {
       "project",
       "board",
       "search",
+      "issue",
+      "comment",
+      "agents",
+      "agent",
+      "statuses",
+      "timeline",
+      "send",
+      "receipts",
+      "start_agent",
     ]);
     // The connector's tool set has no Inbox tools: calling one is an unknown tool.
     const r = await callTool(
@@ -3554,7 +3581,11 @@ describe("the merge tools", () => {
 
 describe("the supervisor tools", () => {
   it("agents reads the tree below the caller: a person's from the top, an agent's below it, or below `under`", async () => {
-    const w = fakeWorld({ account: accountAnswer, reads: answerFor });
+    const w = fakeWorld({
+      account: accountAnswer,
+      reads: answerFor,
+      tenant: tenantAnswer,
+    });
     const r = await callTool(w, w.accounts.person.token, "agents", {});
     expect(at(r.body, "result", "structuredContent")).toMatchObject({
       agents: [
@@ -3565,6 +3596,14 @@ describe("the supervisor tools", () => {
           children: 0,
           state: "running",
           on: "mona/kiosk#7",
+          may_start: true,
+          // Why it isn't running, in the runner's own words, from its owner's Tenant.
+          now: {
+            moment: "failed",
+            why: "start",
+            detail: "git clone: could not read from remote repository",
+            at: "2026-12-16T09:00:00.000Z",
+          },
         },
       ],
       next: null,
@@ -3653,6 +3692,7 @@ describe("the supervisor tools", () => {
         };
       },
       reads: answerFor,
+      tenant: tenantAnswer,
     });
     const r = await callTool(w, w.accounts.person.token, "agents", {});
     expect(
@@ -3926,6 +3966,54 @@ describe("the supervisor tools", () => {
     repositories: ["mona/kiosk"],
     budget_usd: 4,
   };
+
+  it("a person's connection restarts an agent that exists, and never makes one", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const token = w.accounts.connector.token;
+    // A grant isn't an argument it takes: refused before any call.
+    const made = await callTool(w, token, "start_agent", {
+      agent: "scout",
+      grant: GRANT,
+    });
+    expect(at(made.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toEqual([]);
+    await callTool(w, token, "start_agent", {
+      agent: "scout",
+      message: "go on",
+      fresh: true,
+    });
+    const calls = w.repoCalls();
+    expect(calls.filter((c) => c.path === "/agents")).toEqual([]);
+    expect(
+      calls
+        .filter((c) => c.path === "/session" && c.method === "POST")
+        .map((c) => c.body),
+    ).toEqual([
+      {
+        runner: null,
+        goal: null,
+        message: "go on",
+        role: null,
+        fresh: false,
+        resume: false,
+      },
+    ]);
+  });
+
+  it("a person's connection says, before they send, who else reads what they send an agent", async () => {
+    const w = fakeWorld();
+    const r = await rpc(w, {
+      token: w.accounts.connector.token,
+      method: "tools/list",
+    });
+    const tools: unknown = at(r.body, "result", "tools");
+    const send: unknown = Array.isArray(tools)
+      ? tools.find((t: unknown) => at(t, "name") === "send")
+      : undefined;
+    const said = String(at(send, "description"));
+    expect(said).toContain("It isn't private");
+    expect(said).not.toContain("Private to you");
+  });
 
   it("start_agent with a grant makes the agent at its maker's owner, then starts it, in its bound", async () => {
     const w = making();
