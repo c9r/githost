@@ -1,8 +1,8 @@
 // One scheduled backup of this instance, as its backup Container runs it (docs/selfhost/backup.md,
 // "Scheduled backups"; the engine's BackupDomain starts it): the whole instance backed up with
 // backup.ts, each repository's export verified, then the lot uploaded to the backup bucket with its
-// index.json entry written last (backup-upload.ts). It exits 0 only when the entry is written, so
-// a backup that isn't whole never counts as one.
+// index.json entry written last (backup-upload.ts). It exits 0 only when every repository exported
+// and the entry is written, so a backup that isn't whole never counts as one.
 //
 // Configuration is its environment, so what it holds is the Worker's to give and swap:
 //   GITHOST_URL     where its export requests go: `http://githost.internal`, which its Durable Object
@@ -10,11 +10,12 @@
 //   BACKUP_HOST     the instance's name in the bucket (`githost.ai`)
 //   BACKUP_SHA      the githost commit deployed, which a restore deploys first
 //   BACKUP_DIR      the scratch folder (default /backup)
-//   and the bucket's credentials, as backup-upload.ts reads them.
+//   BACKUP_R2_*     the bucket's endpoint, name and a token for it alone (backup-upload.ts's
+//                   targetFromEnv): it can write the backups and nothing of githost
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { backupAll, client, verifyExport } from "./backup.ts";
-import { uploadBackup } from "./backup-upload.ts";
+import { targetFromEnv, upload } from "./backup-upload.ts";
 import { env } from "./env.ts";
 
 const log = (s: string) => process.stderr.write(`[scheduled-backup] ${s}\n`);
@@ -36,6 +37,11 @@ if (!/^[0-9a-f]{40}$/.test(sha)) {
   log(`BACKUP_SHA is a full commit id, not ${sha}`);
   process.exit(2);
 }
+const target = targetFromEnv(env);
+if (Array.isArray(target)) {
+  log(`${target.join(", ")} not set`);
+  process.exit(2);
+}
 const dir = join(env("BACKUP_DIR") ?? "/backup", "run");
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });
@@ -43,23 +49,23 @@ mkdirSync(dir, { recursive: true });
 const t0 = Date.now();
 // No token: the egress adds the instance-export seal to each request (BackupEgress).
 const b = await backupAll(client(url, ""), dir);
-const problems = b.failed.map((f) => `backup: ${JSON.stringify(f)}`);
-for (const name of b.done)
-  for (const p of await verifyExport(join(dir, ...name.split("/"))))
-    problems.push(`${name}: ${p}`);
 log(
-  `${b.done.length} repositories, ${b.accounts ?? 0} accounts, ${problems.length} problems, ${Math.round((Date.now() - t0) / 1000)} s`,
+  `exported ${b.done.length} repositories and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, in ${Math.round((Date.now() - t0) / 1000)} s`,
 );
-// A backup with problems is still uploaded, so it can be looked at, but its index entry says it
-// isn't verified, and the deploy's check passes only a verified one with nothing failed.
-await uploadBackup({
-  dir,
-  host,
-  sha,
-  verified: problems.length === 0,
-  repositories: b.done.length,
-  failed: problems.length,
-});
-for (const p of problems) log(p);
-log(`uploaded in ${Math.round((Date.now() - t0) / 1000)} s`);
-process.exit(problems.length === 0 ? 0 : 1);
+for (const f of b.failed) log(`failed: ${JSON.stringify(f)}`);
+// upload verifies every repository's files against its export's checksums first and sends nothing
+// if any differ: a copy that isn't what githost served is worse than none. A backup in which some
+// repositories failed to export is still sent, as what there is, but its index entry counts them,
+// and a deploy's check and a download pass over an entry with failures.
+try {
+  const u = await upload(dir, host, sha, target, verifyExport);
+  log(
+    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all`,
+  );
+} catch (e) {
+  log(`not uploaded: ${(e as Error).message}`);
+  process.exit(1);
+}
+// The scratch folder holds a whole copy of the instance: it goes with the run.
+rmSync(dir, { recursive: true, force: true });
+process.exit(b.failed.length === 0 ? 0 : 1);

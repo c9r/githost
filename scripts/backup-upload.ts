@@ -217,6 +217,32 @@ export function s3Target(config: S3Config): Target {
   };
 }
 
+/**
+ * The bucket named by the environment: BACKUP_R2_ENDPOINT (R2's S3 API for the account, or any S3
+ * endpoint), BACKUP_R2_BUCKET, BACKUP_R2_ACCESS_KEY_ID and BACKUP_R2_SECRET_ACCESS_KEY (a token for
+ * that bucket alone), and BACKUP_R2_REGION ("auto", R2's, if unset). The names it lacks, or the
+ * bucket.
+ */
+export function targetFromEnv(
+  get: (name: string) => string | undefined,
+): Target | string[] {
+  const names = [
+    "BACKUP_R2_ENDPOINT",
+    "BACKUP_R2_BUCKET",
+    "BACKUP_R2_ACCESS_KEY_ID",
+    "BACKUP_R2_SECRET_ACCESS_KEY",
+  ] as const;
+  const missing = names.filter((n) => get(n) === undefined);
+  if (missing.length > 0) return missing;
+  return s3Target({
+    endpoint: get("BACKUP_R2_ENDPOINT")!,
+    bucket: get("BACKUP_R2_BUCKET")!,
+    accessKeyId: get("BACKUP_R2_ACCESS_KEY_ID")!,
+    secretAccessKey: get("BACKUP_R2_SECRET_ACCESS_KEY")!,
+    region: get("BACKUP_R2_REGION") ?? "auto",
+  });
+}
+
 /** Run `each` over `items`, `width` at a time. */
 async function pool<T>(
   items: T[],

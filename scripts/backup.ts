@@ -37,7 +37,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   download as downloadCopy,
-  s3Target,
+  targetFromEnv,
   upload as uploadCopy,
   type Target,
 } from "./backup-upload.ts";
@@ -1268,26 +1268,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   };
   // The bucket a copy goes to (backup-upload.ts): R2's S3 API, or any S3-compatible one.
   const bucket = (): Target => {
-    const endpoint = env("BACKUP_S3_ENDPOINT"),
-      name = env("BACKUP_S3_BUCKET"),
-      accessKeyId = env("BACKUP_S3_ACCESS_KEY_ID"),
-      secretAccessKey = env("BACKUP_S3_SECRET_ACCESS_KEY");
-    if (
-      endpoint === undefined ||
-      name === undefined ||
-      accessKeyId === undefined ||
-      secretAccessKey === undefined
-    )
-      die(
-        "set BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY (a token for that bucket alone)",
-      );
-    return s3Target({
-      endpoint,
-      bucket: name,
-      accessKeyId,
-      secretAccessKey,
-      region: env("BACKUP_S3_REGION") ?? "auto",
-    });
+    const t = targetFromEnv(env);
+    if (Array.isArray(t))
+      die(`set ${t.join(", ")} (a token for that bucket alone)`);
+    return t;
   };
   try {
     if (cmd === "export" && a !== undefined && b !== undefined)
