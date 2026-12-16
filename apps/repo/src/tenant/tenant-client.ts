@@ -277,8 +277,8 @@ async function tenantTeamsWhich(
 }
 
 /**
- * `POST /reach/teams/expand` (repo `teams`): each named team's members now, ≤50 a team with
- * `truncated` past it, for ≤10 slugs in one call, when the writer is the org's member. 422 `too-many-slugs`.
+ * `POST /reach/teams/expand` (repo `teams`): whom ≤10 named teams hold between them now, a
+ * page of ≤100 after `after`, when the writer is the org's member. 422 `too-many-slugs`.
  */
 async function expandTenantTeams(
   access: Tenant.DomainAccess,

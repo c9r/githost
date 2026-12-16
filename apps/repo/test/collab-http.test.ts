@@ -55,6 +55,8 @@ interface Fakes {
   /** What the fake Inbox was delivered: `<accountId> <reason or look>`, in order. */
   readonly told: string[];
   readonly ports: Repo.Ports;
+  /** Set to make the Tenant's team expansion throw. */
+  readonly failing: { teams: boolean };
 }
 
 function fakes(
@@ -70,9 +72,11 @@ function fakes(
 ): Fakes {
   const calls: string[] = [];
   const told: string[] = [];
+  const failing = { teams: false };
   return {
     calls,
     told,
+    failing,
     ports: {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
@@ -142,15 +146,19 @@ function fakes(
             warnings: [],
           }),
         teamIds: async () => [],
-        expandTeams: async (_t, slugs) => {
-          calls.push(`expandTeams ${slugs.join(",")}`);
-          if (slugs.includes("down")) throw new Error("the Tenant is down");
-          return slugs.flatMap((slug, i) => {
-            const members = teams.get(slug);
-            return members === undefined
-              ? []
-              : [{ slug, teamId: i + 1, members, truncated: false }];
-          });
+        expandTeams: async (_t, slugs, _actor, after) => {
+          calls.push(
+            `expandTeams ${slugs.join(",")}${after === 0 ? "" : " after " + String(after)}`,
+          );
+          if (failing.teams) throw new Error("the Tenant is down");
+          const all = [...new Set(slugs.flatMap((l) => teams.get(l) ?? []))]
+            .filter((id) => id > after)
+            .sort((x, y) => x - y);
+          const members = all.slice(0, 100);
+          return {
+            members,
+            next: all.length > 100 ? (members.at(-1) ?? null) : null,
+          };
         },
         deliver: async (_t, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
@@ -547,26 +555,77 @@ describe("team mentions over HTTP", () => {
     ).toEqual({ status: 200, ...once });
   });
 
-  it("goes ahead without team mentions when they can't be expanded, and asks nothing in an agent's repository", async () => {
+  it("tells everyone on a big team, the write's own call the first page and the rest from the queue", async () => {
+    const big = Array.from({ length: 250 }, (_, i) => 5000 + i);
+    // Some are on both teams, and one is mentioned by name too: each is told once.
+    const f = fakes(
+      new Map(),
+      new Map([
+        ["big", big],
+        ["core", [OTHER, ...big.slice(90, 110)]],
+      ]),
+    );
+    const { stub } = await repo("public", f);
+    const named = big[200] ?? 0;
+    const opened = await call(stub, OWNER, "POST", "/issues", {
+      title: "Ask everyone",
+      mentions: [named],
+      mentionedTeams: ["big", "core"],
+    });
+    expect(opened.status).toBe(201);
+    expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([
+      "expandTeams big,core",
+    ]);
+    for (let i = 0; i < 60 && f.told.length < 252; i++)
+      await runDurableObjectAlarm(stub);
+    expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([
+      "expandTeams big,core",
+      "expandTeams big,core after 5098",
+      "expandTeams big,core after 5198",
+    ]);
+    expect([...f.told].sort()).toEqual(
+      [
+        `${String(OWNER)} look`,
+        `${String(named)} mention`,
+        ...[OTHER, ...big.filter((id) => id !== named)].map(
+          (id) => `${String(id)} team_mention`,
+        ),
+      ].sort(),
+    );
+  });
+
+  it("goes ahead when a team can't be expanded, and tells it once it can; asks nothing in an agent's repository", async () => {
     const f = fakes(new Map([[OWNER, "admin"]]), new Map([["core", [OTHER]]]));
     const { stub } = await repo("public", f);
+    f.failing.teams = true;
     const down = await call(stub, OWNER, "POST", "/issues", {
-      title: "Ask @acme/down",
-      mentionedTeams: ["down"],
+      title: "Ask @acme/core",
+      mentionedTeams: ["core"],
     });
     expect(down.status).toBe(201);
+    /** Run the queue now, whatever is scheduled later included. */
+    const drain = () =>
+      runInDurableObject(stub, async (instance: RepoDomain, state) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      });
+    await drain();
+    expect(f.told.filter((t) => t.endsWith("team_mention"))).toEqual([]);
+    f.failing.teams = false;
+    for (let i = 0; i < 3; i++) await drain();
+    expect(f.told.filter((t) => t.endsWith("team_mention"))).toEqual([
+      `${String(OTHER)} team_mention`,
+    ]);
+
+    f.calls.length = 0;
     const agents = await repo("public", f, AGENT_OWNED);
     const opened = await call(agents.stub, OWNER, "POST", "/issues", {
       title: "Ask @bot/core",
       mentionedTeams: ["core"],
     });
     expect(opened.status).toBe(201);
-    expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([
-      "expandTeams down",
-    ]);
-    while (await runDurableObjectAlarm(stub));
     while (await runDurableObjectAlarm(agents.stub));
-    expect(f.told.filter((t) => t.endsWith("team_mention"))).toEqual([]);
+    expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([]);
   });
 });
 

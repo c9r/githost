@@ -438,7 +438,7 @@ async function routePulls(
       // the hunks, after which nothing may wait (withHunks).
       const teamMentions =
         asked.event === undefined
-          ? []
+          ? NotifyTeams.NONE
           : await NotifyTeams.expand(
               access.context,
               teamsOfReview(asked),

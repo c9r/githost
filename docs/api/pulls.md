@@ -115,7 +115,8 @@ the actor is left out).
 the repository is the organization's and the writer is its member. It counts in an issue's or a pull
 request's body, a comment, a review and its line comments; a pending review tells no one until it's
 submitted. An edited body tells only the teams it adds, and an edited comment tells no one. One text
-tells at most 10 teams, and 50 members of each: in a bigger team, the rest aren't told yet.
+tells at most 10 teams, and everyone on them: the first 100 people with the write, the rest within
+moments.
 
 ### Issues
 
