@@ -130,11 +130,17 @@ describe("POST /tree/making", () => {
     await maker(OWN);
     const wider: [Partial<Agents.Grant>, string][] = [
       [{ scopes: { issues: "write" } }, "issues: write (yours: read)"],
-      [{ scopes: { administration: "read" } }, "administration: read (yours: none)"],
+      [
+        { scopes: { administration: "read" } },
+        "administration: read (yours: none)",
+      ],
       [{ repos: [501, 999] }, "repos: 999"],
       [{ repos: "all" }, "repos: all"],
       [{ refs: null }, "refs: every ref (yours: refs/heads/work/*)"],
-      [{ refs: ["refs/heads/main"] }, "refs: refs/heads/main (yours: refs/heads/work/*)"],
+      [
+        { refs: ["refs/heads/main"] },
+        "refs: refs/heads/main (yours: refs/heads/work/*)",
+      ],
       [{ paths: null }, "paths: every path (yours: src/)"],
       [{ paths: ["docs/"] }, "paths: docs/ (yours: src/)"],
       [

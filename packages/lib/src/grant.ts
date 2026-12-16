@@ -74,10 +74,13 @@ function excessOf(current: GrantLimits, next: GrantLimits): string[] {
     const yours = " (yours: " + held.join(", ") + ")";
     const given = next[field];
     if (given === null)
-      excess.push(field + ": every " + (field === "refs" ? "ref" : "path") + yours);
+      excess.push(
+        field + ": every " + (field === "refs" ? "ref" : "path") + yours,
+      );
     else
       for (const entry of given)
-        if (!liesIn(field, entry, held)) excess.push(field + ": " + entry + yours);
+        if (!liesIn(field, entry, held))
+          excess.push(field + ": " + entry + yours);
   }
   if (
     current.expiresAt !== null &&
