@@ -4417,6 +4417,30 @@ describe("whoami", () => {
     expect(at(out, "around_error")).toMatch(/couldn't be read/);
   });
 
+  it("says which commit githost runs and since when, or null where no deploy tagged it", async () => {
+    const deployed = fakeWorld({
+      account: accountAnswer,
+      repo: repoAnswer,
+      version: { tag: "997da5bd4", timestamp: "2026-12-16T09:40:00.123456Z" },
+    });
+    const r = await callTool(
+      deployed,
+      deployed.accounts.agent.token,
+      "whoami",
+      {},
+    );
+    expect(at(r.body, "result", "structuredContent", "githost")).toEqual({
+      commit: "997da5bd4",
+      deployed_at: "2026-12-16T09:40:00.123Z",
+    });
+    const local = fakeWorld({ account: accountAnswer, repo: repoAnswer });
+    const l = await callTool(local, local.accounts.agent.token, "whoami", {});
+    expect(at(l.body, "result", "structuredContent", "githost")).toEqual({
+      commit: null,
+      deployed_at: null,
+    });
+  });
+
   it("says what the agent is on and those around it, without what it can't read or when that was said", async () => {
     const status = (
       agentId: number,

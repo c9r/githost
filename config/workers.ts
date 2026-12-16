@@ -136,6 +136,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     // Both answer, with no redirect between them: a client drops Authorization crossing hosts.
     apex: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
     binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
+    // whoami says which commit the instance runs, and since when: agents guess it otherwise.
+    version: true,
   },
   {
     role: "git",
