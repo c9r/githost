@@ -18,6 +18,7 @@
 //! user of its own), or GITHOST_RUNNER_ALLOW_UNISOLATED=1 (unisolated).
 //!
 //! Environment: GITHOST_RUNNER_SECRET (required), GITHOST_GATEWAY (default for --gateway),
+//! GITHOST_PUBLIC_URL (what jobs are told githost's address is, when it isn't the gateway's),
 //! GITHOST_RUNNER_ISOLATION (container: without a sandbox, the container is the boundary),
 //! GITHOST_RUNNER_ALLOW_UNISOLATED (1: run jobs even without a sandbox, unisolated),
 //! GITHOST_RUNNER_NETWORK (1 lets sandboxed jobs reach beyond loopback),
@@ -131,15 +132,21 @@ fn main() {
         data,
         sandbox,
         limits: Limits::default(),
+        actions_url: "https://github.com".into(),
         path: std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
         name: format!("githost-runner-{}", hostname()),
         kill_grace: Duration::from_millis(2500),
         heartbeat: Duration::from_secs(30),
         concurrency_poll: Duration::from_secs(2),
     });
+    let gw = Http::new(&gateway, &secret);
+    let gw = match std::env::var("GITHOST_PUBLIC_URL").ok().filter(|u| !u.is_empty()) {
+        Some(u) => gw.public(&u),
+        None => gw,
+    };
     let shared = Arc::new(Shared {
         cfg,
-        gw: Arc::new(Http::new(&gateway, &secret)),
+        gw: Arc::new(gw),
         slots: Slots::new(jobs),
         runs: Arc::default(),
         cancelled: Arc::default(),
