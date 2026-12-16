@@ -59,6 +59,53 @@ entries, or 7 MB of them.
 `{"sha", "node_id", "size", "url", "content", "encoding": "base64"}`. `Accept:
 application/vnd.github.raw` returns the bytes. Above 100 MB, either way, 403 `too_large`.
 
+### Making a commit from its parts (writers)
+GitHub's git database, for clients that write without git: Octokit, release tools, most bots. Make
+the blobs, a tree over the branch's, and a commit, then point a ref at it:
+
+```bash
+api=https://githost.example/api/v3/repos/acme/web/git
+post() { curl -sf -H "Authorization: Bearer $TOKEN" "$api/$1" -d "$2"; }
+main=$(curl -sf -H "Authorization: Bearer $TOKEN" "$api/ref/heads/main" | jq -r .object.sha)
+tree=$(post trees "{\"base_tree\": \"$main\", \"tree\": [
+  {\"path\": \"docs/hello.md\", \"mode\": \"100644\", \"type\": \"blob\", \"content\": \"Hello\\n\"}]}" | jq -r .sha)
+commit=$(post commits "{\"message\": \"Say hello\", \"tree\": \"$tree\", \"parents\": [\"$main\"]}" | jq -r .sha)
+post refs "{\"ref\": \"refs/heads/hello\", \"sha\": \"$commit\"}"
+```
+
+Each answers 201 with the object, and `Location`.
+
+- `POST …/git/blobs` `{"content", "encoding"?: "utf-8"|"base64"}` → `{"sha", "url"}`.
+- `POST …/git/trees` `{"tree": [{"path", "mode", "type"?, "sha" | "content"}], "base_tree"?}` → the
+  tree, as `GET …/git/trees/{sha}` lists it. Paths may be nested. With `base_tree`, everything not
+  named stays, and `"sha": null` takes a path out; without it, the tree holds only what you name.
+- `POST …/git/commits` `{"message", "tree", "parents"?, "author"?, "committer"?, "signature"?}` → the
+  commit. The author is you unless you name one (`{"name", "email", "date"?}`), and the committer is
+  the author. `GET …/git/commits/{sha}` reads one back.
+- `POST …/git/tags` `{"tag", "message", "object", "type", "tagger"?}` → an annotated tag's object. Its
+  `refs/tags/…` is a `POST …/git/refs` of its own.
+
+**A ref you write is a push.** `POST …/git/refs` `{"ref": "refs/heads/…", "sha"}` makes one, and
+`PATCH …/git/refs/{ref}` `{"sha", "force"?}` moves one, with `{ref}` as `heads/main` or `tags/v1`.
+Branch protection, path limits and push hooks decide it as they would a push, it starts the same
+workflows, and a tip it replaces [is kept](archived-refs.md). 422 says why not: `Reference already
+exists`, `Reference does not exist`, `Update is not a fast forward` (without `force`), `Object does not
+exist`, or what a push would have been told. `DELETE …/git/refs/{ref}` deletes one, and
+`GET …/git/ref/{ref}`, `…/git/matching-refs/{prefix}` and `…/git/refs` read them.
+
+**What you may name.** A commit, as a ref's `sha`, a parent or a `base_tree`, must be one this
+repository's own branches, tags, pull requests or kept tips reach, or one you just made. A commit
+that only another repository of its fork network has doesn't exist here. In a history of hundreds of
+thousands of commits, one too far back to find in time reads the same way: push it with git instead.
+
+**What nothing points at goes.** An object is kept for 7 days after it's made, and for good once a
+ref reaches it. It counts toward the owner's storage meanwhile. A repository holds at most 50,000
+objects or 1 GiB of them that nothing has come to point at; past that, making another is 422 until
+a ref reaches some or they expire.
+
+**Sizes.** A blob's or a tree's request is at most 6 MiB, about 4 MiB of content in Base64; 413 past
+it. GitHub takes blobs of 100 MB here: githost doesn't yet, so push larger files with git.
+
 ### `GET /api/v3/repos/{owner}/{repo}/commits?sha=<ref>&path=<path>&per_page=30&page=1`
 GitHub commit objects, newest first, filtered by `path` as in history by path above.
 `per_page` is at most 100. Follow the `Link: rel="next"` header: it carries a cursor, so each
