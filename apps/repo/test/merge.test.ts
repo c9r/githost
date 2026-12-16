@@ -436,6 +436,90 @@ describe("merge: the gate", () => {
     expect(g.blockers.map((b) => b.rule)).toEqual(["conflict"]);
     expect(g.mergeableState).toBe("dirty");
   });
+
+  // Each holds an otherwise mergeable pull by itself, and lets it go once it's met.
+  const bare = {
+    ...Protection.MIGRATED,
+    reviews: null,
+    checks: null,
+    conversationResolution: false,
+    mergeQueue: null,
+  } satisfies Protection.Rule;
+  const reasons = (
+    input: Partial<Parameters<typeof evaluate>[0]>,
+    rule: Partial<Protection.Rule>,
+  ) =>
+    evaluate({
+      ...base,
+      ...input,
+      protection: protectedBy({ ...bare, ...rule }),
+    }).blockers.map((b) => b.reason);
+
+  it("blocks on requested changes, even with the approvals the rule asks for", () => {
+    const rule = {
+      reviews: {
+        ...(Protection.MIGRATED.reviews ?? never()),
+        count: 1,
+      },
+    };
+    expect(reasons({ verdicts: [approved(OTHER)] }, rule)).toEqual([]);
+    expect(
+      reasons(
+        {
+          verdicts: [
+            approved(OTHER),
+            { ...approved(OWNER), state: "CHANGES_REQUESTED" },
+          ],
+        },
+        rule,
+      ),
+    ).toEqual(["changes requested"]);
+  });
+
+  it("blocks on unresolved conversations where the rule wants them resolved", () => {
+    const rule = { conversationResolution: true };
+    expect(reasons({ unresolvedThreads: 0 }, rule)).toEqual([]);
+    expect(reasons({ unresolvedThreads: 1 }, rule)).toEqual([
+      "conversations unresolved",
+    ]);
+    expect(reasons({ unresolvedThreads: 1 }, {})).toEqual([]);
+  });
+
+  it("blocks a head behind its base where the rule is strict, and not one that contains it", () => {
+    const strict = { checks: { strict: true, contexts: [], runner: [] } };
+    const ahead: Merge.MethodState = { ...clean, state: "fast-forward" };
+    expect(reasons({}, strict)).toEqual(["behind"]);
+    expect(reasons({}, { checks: { ...strict.checks, strict: false } })).toEqual(
+      [],
+    );
+    expect(
+      reasons(
+        { check: { ...base.check, methods: { ...methods, merge: ahead } } },
+        strict,
+      ),
+    ).toEqual([]);
+  });
+
+  it("merges nobody's pull past the base's merge queue, and still calls it clean", () => {
+    const gate = evaluate({
+      ...base,
+      protection: protectedBy({
+        ...bare,
+        mergeQueue: {
+          timeout: 60,
+          grouping: "ALLGREEN",
+          maxBuild: 5,
+          maxMerge: 5,
+          minMerge: 1,
+          minWait: 0,
+          method: "MERGE",
+        },
+      }),
+      who: { acting: acting(OTHER, "write"), bypass: false },
+    });
+    expect(gate.blockers.map((b) => b.rule)).toEqual(["merge_queue"]);
+    expect(gate.mergeableState).toBe("clean");
+  });
 });
 
 describe("merge: code owners' resolution", () => {
