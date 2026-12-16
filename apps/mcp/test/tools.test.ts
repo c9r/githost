@@ -5099,6 +5099,41 @@ describe("the decision tools", () => {
     expect(at(out, "asked_by", "login")).toBe("mona");
   });
 
+  it("decision names no asker for an answer to an assumption, and the agent that assumed instead", async () => {
+    const c = decisionConversation("decisions/one-server-scout-4-1.md") as {
+      file: { front: object };
+    };
+    const w = fakeWorld({
+      repo: (q) =>
+        q.path.startsWith("/record/file?path=decisions")
+          ? {
+              status: 200,
+              body: {
+                ...c,
+                file: {
+                  ...c.file,
+                  front: {
+                    assumed_by: "mona/scout",
+                    status: "4.1",
+                    for: ["mona"],
+                    decided: "Two servers.",
+                  },
+                },
+              },
+            }
+          : repoAnswer(q),
+    });
+    const r = await callTool(w, w.accounts.person.token, "decision", {
+      repo: "mona/kiosk",
+      path: "decisions/one-server-scout-4-1.md",
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect([at(out, "asked_by"), at(out, "assumed_by")]).toEqual([
+      null,
+      "mona/scout",
+    ]);
+  });
+
   it("decision lists who was told about work in the repositories you can read", async () => {
     const told = {
       toldId: 1,
