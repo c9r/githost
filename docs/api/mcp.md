@@ -305,7 +305,8 @@ its `replies`, each with `by`, `text` and, when it asks you something, `question
 comes back when something more happens on it; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. An `answer` line (an answer to what you asked, or one
 that may reach your work) also carries `answers`, each with the `answer` (null when it was taken
-back), `was` (the one it replaces), the person's `words`, `by`, and, when an agent passed it on,
+back), `was` (the one it replaces), the person's `words`, `by`, `through` (the connected app that
+recorded it as them, if one did), and, when an agent passed it on,
 `passed_on` (`by`, the work's `number`, and `why` in that agent's words); and `request`, what githost
 asks of you about it. A fine-grained token may take, acknowledge and read, which change
 only your own read state, on the lines it may see.

@@ -2337,7 +2337,7 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}` },
       redirect: "manual",
     });
-    assert.equal(pull.status, 302);
+    assert.equal(pull.status, 301);
     assert.equal(pull.headers.get("location"), "/acceptance/atlas/pull/3");
     const posted = await fetch(`${base}/acceptance/atlas/issues/5`, {
       method: "POST",
@@ -2795,6 +2795,35 @@ void describe("server rendering", () => {
     );
     assert.match(pricing, /name="action" value="back"/);
     assert.match(pricing, /Work already done on the answer stays done/);
+    // Taken back from the page: one commit against the blob shown, the file open again with a line
+    // that says what was taken back, and the answer's words kept out of the address it goes to.
+    const shown =
+      /name="action" value="back"[^]*?name="base" value="([0-9a-f]+)"/.exec(
+        pricing,
+      )?.[1];
+    assert.ok(
+      shown !== undefined,
+      "the take-back form carries the blob it was drawn from",
+    );
+    const takeBack = (from: string) =>
+      fetch(`${base}/acceptance/atlas/decisions/decisions/pricing.md`, {
+        method: "POST",
+        body: new URLSearchParams({ action: "back", base: from }),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    const taken = await takeBack(shown);
+    assert.equal(taken.status, 303, await taken.clone().text());
+    const to = taken.headers.get("location") ?? "";
+    assert.match(to, /undone=1/);
+    assert.doesNotMatch(to, /Wait/);
+    // A page drawn from another version of the file writes nothing.
+    const stale = await (await takeBack("e".repeat(40))).text();
+    assert.match(stale, /Someone changed this decision since the page loaded/);
     const before = sentence(await (await get("decisions/naming.md")).text());
     assert.match(before, /^Decided by \S*ada /i, before);
     assert.match(

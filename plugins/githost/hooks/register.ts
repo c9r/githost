@@ -398,7 +398,7 @@ const MAX_WORDS = 2000;
  */
 function renderAnswer(a: Answer): string[] {
   const app =
-    a.through === undefined ? "" : ` (through ${flat(a.through, 80)})`;
+    a.through === undefined ? "" : `, through ${flat(a.through, 80)},`;
   const by = flat(a.by, 80) + app;
   const choice = flat(a.answer ?? "", MAX_WORDS);
   if (a.toAssumption && a.answer !== undefined) {
