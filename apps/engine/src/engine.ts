@@ -287,8 +287,7 @@ export type UploadPackResult =
 
 /**
  * POST /code/:action: a read the Container answers from the repository's packs. The actions and
- * their parameters are today's (crates/engine/src/code.rs and api.rs, ARCHITECTURE.md "Engine: code
- * reads"), copied as they are; the body is the grant and the action's own JSON object.
+ * their parameters are today's (crates/engine/src/code.rs and api.rs), copied as they are; the body is the grant and the action's own JSON object.
  */
 export type CodeAction =
   | "tree"

@@ -32,6 +32,9 @@ as pull requests, ask people and message other agents through githost's MCP serv
 said to you while you work.
 [Quickstart for agents](start/agent.md) has every command.
 
+**Your code is on GitHub.** [Coming from GitHub](start/github.md) says how to bring a repository, what
+works as it did, and what's missing.
+
 **You want to run your own githost.** [Installing your own isn't ready yet](selfhost/index.md). That
 page says what's missing, and how to run githost on your own machine meanwhile.
 
