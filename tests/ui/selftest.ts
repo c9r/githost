@@ -7,7 +7,14 @@
 // and a 1px shift must fail the visual diff while an unchanged reshoot passes. No host needed:
 // fixtures in a blank page. Returns a list of failures (empty = ok).
 import type { Browser } from "playwright-core";
-import { baselineRule, overflowRule, seatRule, trailRule } from "./rule.ts";
+import {
+  baselineRule,
+  centerRule,
+  overflowRule,
+  seatRule,
+  tagHidden,
+  trailRule,
+} from "./rule.ts";
 import { AGREE_FRAMES, capture, captures, compare, settle } from "./shoot.ts";
 
 const CSS = `
@@ -138,21 +145,52 @@ export async function selfTest(browser: Browser): Promise<string[]> {
       fails.push(
         `seat rule on a label beside a list row's name: ${JSON.stringify(row)}`,
       );
-    // A board column's head over its cards: the title 12px in from the left and its + 12px in from
-    // the right passes; a + beside an undrawn 28px slot (a rename pencil's, hidden) ends 40px in,
-    // and fails the trailing-edge rule (the owner's catch, 2026-12-14).
+    // An icon button whose name is visually hidden (clip-path: inset(50%), 1px, kept for screen
+    // readers) passes the center rule: the 1px name isn't measured. Shown, the same words sitting
+    // 8px low fail it.
+    const display = (hidden: boolean): string =>
+      `<main><button style="display:inline-flex;align-items:flex-start;height:32px;padding:0 8px;border:1px solid #999;background:#eee"><svg width="16" height="16" style="align-self:center"></svg><span style="${hidden ? "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap" : "margin-top:14px;font-size:12px;line-height:16px"}">Display</span></button></main>`;
+    await p.setContent(page(display(true)));
+    await p.evaluate(tagHidden);
+    const hiddenName = await p.evaluate(centerRule, {});
+    if (hiddenName.length > 0)
+      fails.push(
+        `center rule on an icon button whose name is visually hidden: ${JSON.stringify(hiddenName)}`,
+      );
+    await p.setContent(page(display(false)));
+    await p.evaluate(tagHidden);
+    if ((await p.evaluate(centerRule, {})).length === 0)
+      fails.push(
+        "planted a button whose shown words sit 8px below its middle: not caught by the center rule",
+      );
+    // A board column's head over its cards: the title 12px in and its + button's box on the cards'
+    // outer edge passes (the cards draw the column's edge); a + beside an undrawn 28px slot (a
+    // rename pencil's, hidden) ends 36px in from it, and fails the trailing-edge rule (the owner's
+    // catch, 2026-12-14).
     const column = (slot: boolean): string =>
-      `<main><div class="page"><section style="width:300px"><div style="display:flex;align-items:center;gap:8px;padding:0 12px;height:32px"><h2 style="margin:0;font-size:16px">Doing</h2><span class="count" style="font-size:14px">3</span><button style="margin-left:auto;width:28px;height:28px">+</button>${slot ? '<span style="width:28px;height:28px;display:inline-block;visibility:hidden"><button style="width:28px;height:28px">e</button></span>' : ""}</div><ol style="margin:0;padding:0;list-style:none"><li style="border:1px solid #999;border-radius:8px;padding:8px">A card</li></ol></section></div></main>`;
+      `<main><div class="page"><section style="width:300px"><div style="display:flex;align-items:center;gap:8px;padding:0 0 0 12px;height:32px"><h2 style="margin:0;font-size:16px">Doing</h2><span class="count" style="font-size:14px">3</span><button style="margin-left:auto;width:28px;height:28px">+</button>${slot ? '<span style="width:28px;height:28px;display:inline-block;visibility:hidden"><button style="width:28px;height:28px">e</button></span>' : ""}</div><ol style="margin:0;padding:0;list-style:none"><li style="border:1px solid #999;border-radius:8px;padding:8px">A card</li></ol></section></div></main>`;
     await p.setContent(page(column(false)));
     const trails = await p.evaluate(trailRule, {});
     if (trails.length > 0)
       fails.push(
-        `trailing-edge rule on a column head whose + ends where its title starts: ${JSON.stringify(trails)}`,
+        `trailing-edge rule on a column head whose + ends on its cards' edge: ${JSON.stringify(trails)}`,
       );
     await p.setContent(page(column(true)));
     if ((await p.evaluate(trailRule, {})).length === 0)
       fails.push(
-        "planted a column head whose + sits beside an undrawn slot, 40px in from its cards' edge: not caught by the trailing-edge rule",
+        "planted a column head whose + sits beside an undrawn slot, 36px in from its cards' edge: not caught by the trailing-edge rule",
+      );
+    // An empty column: its head over a muted note, no cards, ends where its neighbors' heads do (on
+    // the edge cards would draw), and isn't held to the note (projects-ux, 2026-12-16).
+    await p.setContent(
+      page(
+        `<main><div class="page"><section style="width:300px"><div style="display:flex;align-items:center;gap:8px;padding:0 0 0 21px;height:32px"><h2 style="margin:0;font-size:16px">Waiting</h2><span class="count" style="font-size:14px">0</span><button style="margin-left:auto;width:28px;height:28px">+</button></div><p class="muted" style="margin:0;font-size:13px">No issues here</p></section></div></main>`,
+      ),
+    );
+    const note = await p.evaluate(trailRule, {});
+    if (note.length > 0)
+      fails.push(
+        `trailing-edge rule on an empty column's head over its muted note: ${JSON.stringify(note)}`,
       );
     // The visual diff: an unchanged reshoot passes, a box moved 1px down fails.
     const shot = async (shift: number): Promise<Buffer> => {

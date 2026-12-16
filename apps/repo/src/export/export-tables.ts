@@ -269,6 +269,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   pack_job_roots: "the running rewrite's roots: pack jobs in flight",
   pack_work: "the pack aspect's marks and cursors: restore arms its own",
   pack_garbage: "packs awaiting deletion",
+  commit_removals:
+    "removals of a commit in flight: each holds the commit it removes, which a backup must not carry",
   pack_live:
     "the reclaim scan's findings: the next scan records them again from the restored packs",
 
