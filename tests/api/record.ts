@@ -113,6 +113,9 @@ interface McpCard {
   due: string | null;
   parent?: string;
   branch?: string;
+  past_due?: boolean;
+  children?: { total: number; closed: number; late: number };
+  diverged?: boolean;
 }
 interface McpBoard {
   schema: {
@@ -276,6 +279,10 @@ export async function run(t: Helpers) {
       labels: c.labels,
       branch: c.branch ?? null,
       parent: c.parent,
+      // MCP's brief card leaves these out where they don't apply (docs/api/issues.md "Due dates").
+      past_due: c.past_due ?? false,
+      children: c.children ?? null,
+      diverged: c.diverged ?? false,
     });
     const columns: Board["columns"] = [];
     for (const c of top.structured.columns) {
@@ -1178,7 +1185,7 @@ export async function run(t: Helpers) {
           "dates as written, and not a date is none",
         );
         // docs/api/issues.md "Due dates": a card carries past_due (open, and its date has passed) and a
-        // parent's `children.late`; MCP's brief card leaves both out, and `issue` has no due at all.
+        // parent's `children.late`; MCP's brief card says `past_due: true` and `children` where they apply.
         const dated = (p: string) => {
           const k = card(p);
           return [k?.due, k?.past_due, k?.children?.late ?? null];
@@ -1614,10 +1621,12 @@ export async function run(t: Helpers) {
         404,
         "an outsider doesn't read it",
       );
+      // The file is its `# Title` heading alone: MCP's issue says that as `title`, and its `body` is
+      // the text after the heading (docs/api/issues.md "Opening"), here none.
       eq(
         v.opening,
-        "# Pick the palette\n",
-        "its body as the opening entry (MCP's issue: `body`)",
+        "",
+        "its body as the opening entry (MCP's issue: `body`, the text after the title)",
       );
     },
   );
@@ -1686,6 +1695,16 @@ export async function run(t: Helpers) {
     },
   );
 
+  // The later checks need the config naming each project's branch, and the stranger's authorship of it.
+  await git(work, "checkout", "-q", "main");
+  put(
+    ".githost/config",
+    "status: STATUS.md\nbranch: project/{name}\nissues: issues/\nboard:\n  column: state\n  order: rank\n",
+  );
+  const configured = await commit("config", stranger);
+  await git(work, "push", "-q", remote(R, sync), "main");
+  await indexed(configured, "the config");
+
   await check(
     "record: a branched project's issues are its branch and the default branch, unioned by path against where they last met",
     async () => {
@@ -1740,8 +1759,8 @@ export async function run(t: Helpers) {
         after,
         "both changed u-edit: the branch's; each side's deletion since they met wins; main's new file shows",
       );
-      // "marked diverged: true" (docs/api/issues.md "The board"): MCP's brief card has no `diverged`
-      // (apps/mcp/src/tools/board-tools.ts `brief`), so the mark stays failing.
+      // "marked diverged: true" (docs/api/issues.md "The board"): MCP's brief card says `diverged: true`
+      // where it applies and leaves it out otherwise (apps/mcp/src/tools/board-tools.ts `brief`).
       const marks = (await readBoard(full, "projects/alpha")).json.columns
         .flatMap((c) => c.cards)
         .filter((k) => k.path.startsWith(`${dir}/u-`))

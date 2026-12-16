@@ -407,3 +407,17 @@ function listed(xs: readonly string[]): string {
   const rest = xs.slice(0, -1).join(", ");
   return `${rest}${xs.length > 2 ? "," : ""} and ${last}`;
 }
+
+/**
+ * How much of the board is in order, after the first line: said whenever an open card isn't, so a
+ * reader can judge whether the order is the one they hold. githost/program's own board once had one
+ * ranked card of 132 open, ranked long before the work under way, and the page named it first without
+ * a word (back-page). Null when every open card is in order, or none is.
+ */
+export function orderWords(ranked: number, open: number): string | null {
+  if (ranked === 0 || ranked >= open) return null;
+  const word = numbers(open);
+  return ranked === 1
+    ? `It's the only one of ${word(open)} open cards with a place in the order.`
+    : `${capital(word(ranked))} of ${word(open)} open cards have a place in the order.`;
+}

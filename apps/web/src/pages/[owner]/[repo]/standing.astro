@@ -21,7 +21,7 @@ import { boardPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import { readStanding } from "../../../lib/standing/read";
 import { runOf } from "../../../lib/standing/run";
-import type { NamedIssue } from "../../../lib/standing/standing";
+import { orderWords, type NamedIssue } from "../../../lib/standing/standing";
 
 const name = repoParam(Astro.params);
 const found = await repoPage(Astro, name);
@@ -43,6 +43,8 @@ const names = (ids: readonly number[]) => [...new Set(ids.map((id) => { const u 
 
 const folded = assuming.slice(OPEN);
 
+/** How much of the board is in order, whenever some open card isn't. */
+const inOrder = orderWords(rows.length, rows.length + unranked);
 const by = putBy === null || putBy.who === null ? null : putByViewer ? "You" : putBy.who.login;
 const ready = pulls.length;
 const nothing = rows.length === 0 && also.length === 0 && quiet.length === 0 && revoked.length === 0 && ready === 0;
@@ -65,8 +67,12 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           {by !== null && putBy !== null
             ? <>{by} put <a href={issueFilePath(name, first.path)}>{first.title}</a> first, {relativeWords(putBy.at)}.</>
             : <>First on the board is <a href={issueFilePath(name, first.path)}>{first.title}</a>.</>}
+          {inOrder !== null && <> {inOrder}</>}
           {words !== null && <> {words}</>}
         </p>
+      )}
+      {first !== null && unranked > 0 && (
+        <p class="st-order ink-links"><a href={boardPath(name)}>Change the order on the board</a>.</p>
       )}
       {tied.length > 0 && (
         <p class="st-lede ink-links">{tied.map((c, i) => <>{i > 0 && (i === tied.length - 1 ? " and " : ", ")}<a href={issueFilePath(name, c.path)}>{c.title}</a></>)} share first place on the board.</p>
@@ -189,6 +195,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   /* One narrow column, read from the top down, as a letter is. */
   .st { max-width: 44rem; margin: var(--space-5) auto var(--space-8); display: flex; flex-direction: column; gap: var(--space-8); }
   .st-head h1 { margin: 0; font-size: var(--text-title); letter-spacing: var(--tracking-title); line-height: 1.2; }
+  .st-order { margin: var(--space-2) 0 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .st-lede { margin: var(--space-3) 0 0; font-size: var(--text-lg); line-height: var(--lh-normal); color: var(--fg-muted); text-wrap: pretty; overflow-wrap: anywhere; }
   .st-sec { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   /* Every line of words starts where the sheets' words do, as heads over sheets do everywhere. */

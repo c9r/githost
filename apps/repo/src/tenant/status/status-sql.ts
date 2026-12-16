@@ -302,7 +302,11 @@ const EARLIER =
 
 /**
  * For each agent's newest status (the caller bounds them) that named an issue and no longer says what it
- * was assuming, its agent's last one there that did: one index seek each.
+ * was assuming, its agent's last one there that did: one index seek each. None where its guesses
+ * were asked about: insertStatus asks about a dropped belief exactly when the agent's very next status is
+ * on the same issue, and the agent says how it turned out in its own words (the status after, or
+ * `answers`). What's left is a guess dropped without being asked about, as when the agent spoke of
+ * another issue in between: the case this exists for (one more index seek each).
  */
 function selectEarlier(
   sql: SqlStorage,
@@ -319,7 +323,34 @@ function selectEarlier(
       JSON.stringify([...latest.values()].map((s) => s.id)),
     )
     .toArray();
-  return new Map(rows.map(fromRow).map((e) => [e.agentId, e] as const));
+  return new Map(
+    rows
+      .map(fromRow)
+      .flatMap((e) => (askedAbout(sql, e) ? [] : [[e.agentId, e] as const])),
+  );
+}
+
+/** Whether `e`'s dropped beliefs were asked about: the agent's next status after it is on the same issue. */
+function askedAbout(sql: SqlStorage, e: Status.Val): boolean {
+  const next = sql
+    .exec<{
+      repoId: number | null;
+      number: number | null;
+      path: string | null;
+    }>(
+      "SELECT issue_repo_id AS repoId, issue_number AS number, issue_path AS path FROM status " +
+        "INDEXED BY status_agent WHERE agent_id = ? AND seq > ? ORDER BY seq LIMIT 1",
+      e.agentId,
+      e.id,
+    )
+    .toArray()[0];
+  const { issue } = e;
+  if (next === undefined || issue === null) return false;
+  return (
+    next.repoId === issue.repoId &&
+    next.number === ("number" in issue ? issue.number : null) &&
+    next.path === ("path" in issue ? issue.path : null)
+  );
 }
 
 export {

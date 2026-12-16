@@ -3119,7 +3119,8 @@ async function fakeRepo(
         oid: "c".repeat(40),
       } satisfies Refs.KeptRestored,
     };
-  // A commit (commits-http.ts): a path named gone.md isn't there; changed.md changed since its base.
+  // A commit (commits-http.ts): a path named gone.md isn't there; changed.md changed since its base;
+  // already.md is there as asked.
   if (s.method === "POST" && s.path === "/commits") {
     const edits = field(s.body, "edits");
     const paths = Array.isArray(edits)
@@ -3138,13 +3139,16 @@ async function fakeRepo(
           message: "changed since you read it: changed.md",
         },
       };
+    // already.md is already as asked (a retry whose first try landed): the tip, nothing written.
+    const already = paths.includes("already.md");
     return {
       status: 201,
       body: {
-        commit: "c".repeat(40),
+        commit: already ? "a".repeat(40) : "c".repeat(40),
         tree: "d".repeat(40),
         old: "a".repeat(40),
         blobs: Object.fromEntries(paths.map((p) => [p, "b".repeat(40)])),
+        ...(already ? { already: true } : {}),
       } satisfies Commits.Committed,
     };
   }

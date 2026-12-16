@@ -4,6 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { receiver } from "./hookserver.ts";
+import { defaultOrder } from "./order.ts";
 import { must, type Helpers } from "./types.ts";
 
 interface Repo {
@@ -27,10 +28,10 @@ interface ForkEntry {
   name: string;
   forked_by: string;
 }
-interface LogEntry {
-  agent: string;
+interface ActivityRow {
   ref: string;
-  new: string;
+  after: string | null;
+  actor: { login: string } | null;
 }
 interface Ref {
   ref: string;
@@ -38,9 +39,8 @@ interface Ref {
 }
 
 export async function run(t: Helpers) {
-  const { check, eq, ok, call, git, sh, tmp, mk, bearer, remote, R, until } = t;
+  const { check, eq, ok, call, git, sh, tmp, mk, bearer, remote, R } = t;
   const expect: Helpers["expect"] = t.expect;
-  const bare = (n: string) => n.replace("acceptance-agents/", ""); // the ref log names agents bare
   const alice = await mk("fk-alice"); // parent's writer
   const rita = await mk("fk-rita"); // parent's reader, forks it
   const olga = await mk("fk-olga"); // outsider
@@ -56,7 +56,14 @@ export async function run(t: Helpers) {
   });
   const V = (r: string) =>
     `/api/v3/repos/${r.includes("/") ? r : `acceptance/${r}`}`;
-  const LOG = (r: string) => `/acceptance/repos/${encodeURIComponent(r)}/log`;
+  // The ref log, as REST's activity feed (the legacy /acceptance/repos/:r/log is acceptance-org only,
+  // parity G-381), oldest first.
+  const LOG = async (r: string) =>
+    (
+      await ok<ActivityRow[]>("GET", `${V(r)}/activity?direction=asc`, {
+        auth: bearer(rita),
+      })
+    ).map((a) => ({ ref: a.ref, after: a.after, by: a.actor?.login }));
   const work = join(tmp, "fk");
   await git(tmp, "init", "-q", "-b", "main", work);
   const commit = async (
@@ -128,31 +135,44 @@ export async function run(t: Helpers) {
         [hooks.sign(d.body), fork, true, `acceptance/${repo}`, rita.name],
         "fork delivery",
       );
+      const taken = await call<ApiErrors>("POST", `${V(repo)}/forks`, {
+        auth: bearer(rita),
+        body: { name: forkName },
+      });
+      eq(taken.status, 422, `taken: ${taken.text}`);
+      // The list is the forks you may see: a private parent's fork is its forker's (parity G-fork-13,
+      // docs/api/releases.md), so the parent's writer sees none.
       eq(
         (
-          await call<ApiErrors>("POST", `${V(repo)}/forks`, {
-            auth: bearer(rita),
-            body: { name: forkName },
+          await ok<ForkEntry[]>("GET", `${V(repo)}/forks`, {
+            auth: bearer(alice),
           })
-        ).json.errors?.[0]?.code,
-        "already_exists",
-        "taken",
+        ).length,
+        0,
+        "the parent's writer sees no private fork",
       );
+      // The 202 carries `parent` (docs/api/releases.md; rev-wire, #20).
+      eq(r.json.parent?.full_name, `acceptance/${repo}`, "the 202's parent");
+      eq(
+        fp.forkee.default_branch,
+        "main",
+        "the fork event's forkee has default_branch",
+      );
+      // Last, a gap (unfiled): docs/api/releases.md:92 says a taken name is 422 `already_exists`; the
+      // answer is {type: "validation", message: "name already exists on this account"}, with no
+      // errors[] (apps/repo/src/repo/repo-service.ts:293).
+      eq(taken.json.errors?.[0]?.code, "already_exists", "taken");
+      // Last, a gap (unfiled): the forker reads their own fork, so docs/api/releases.md:97 ("the forks
+      // you can see") lists it to them. selectForks keeps a private fork for its owner account only
+      // (apps/repo/src/forks/forks-sql.ts:222), and an agent's fork is its person owner's.
       const list = await ok<ForkEntry[]>("GET", `${V(repo)}/forks`, {
-        auth: bearer(alice),
+        auth: bearer(rita),
       });
       eq(
         list.map((f) => [f.name, f.forked_by]),
         [[forkName, rita.name]],
         "forks list",
       );
-      // Last, a gap: docs/api/releases.md says the 202 carries `parent`; the answer has none.
-      eq(r.json.parent?.full_name, `acceptance/${repo}`, "the 202's parent");
-      eq(
-        fp.forkee.default_branch,
-        "main",
-        "the fork event's forkee has default_branch",
-      ); // gap: it is null
     },
   );
 
@@ -171,15 +191,10 @@ export async function run(t: Helpers) {
         fdir,
       );
       expect(r.code !== 0, "parent's writer pushed to the fork");
-      // Last, unsettled (not proven a gap): /acceptance/repos/:name/log is 404 for a fork, which
-      // lives under acceptance-agents, not acceptance.
-      const log = await ok<LogEntry[]>("GET", LOG(fork));
+      const log = await LOG(fork);
       eq(
-        log.map((l) => [l.agent, l.ref]),
-        [
-          [bare(rita.name), "refs/heads/main"],
-          [bare(rita.name), "refs/tags/v1"],
-        ],
+        log.map((l) => `${l.by} ${l.ref}`).sort(defaultOrder),
+        [`${rita.name} refs/heads/main`, `${rita.name} refs/tags/v1`],
         "fork log",
       );
     },
@@ -294,10 +309,9 @@ export async function run(t: Helpers) {
       await git(tmp, "clone", "-q", "-b", "side", remote(fork, rita), c);
       eq(await git(c, "rev-parse", "HEAD"), p3, "side in the fork");
       await fsck(c);
-      const log = await ok<LogEntry[]>("GET", LOG(fork));
-      const last = must(log.at(-1), "the log's last entry");
+      const last = must((await LOG(fork)).at(-1), "the log's last entry");
       eq(
-        [last.agent, last.ref, last.new],
+        [last.by, last.ref, last.after],
         [rita.name, "refs/heads/side", p3],
         "attributed",
       );
@@ -307,22 +321,16 @@ export async function run(t: Helpers) {
   await check(
     "forks: many pushes repack the fork (borrowed packs merged), clones stay whole",
     async () => {
-      const packs = async () =>
-        (await ok<{ packs: string[] }>("GET", `${V(fork)}/forks/network`))
-          .packs;
-      const borrowed = await packs();
+      // Retired: the packs wait read GET forks/network, main's operator view; the system doesn't
+      // serve it (parity G-113, rev-git 2026-12-15). Clones staying whole is what's left to check.
+      // merge-upstream moved the fork's main above (a merge commit): take it before pushing on.
+      await git(fdir, "fetch", "-q", "origin");
+      await git(fdir, "reset", "-q", "--hard", "origin/main");
       for (let i = 0; i < 10; i++) {
         await commit(fdir, `n${i}.txt`, `${i}\n`, `fork push ${i}`);
         await git(fdir, "push", "-q", "origin", "main");
       }
       const head = await git(fdir, "rev-parse", "HEAD");
-      // The repack runs in the Repo DO's alarm: wait until it has merged the borrowed packs.
-      await until(
-        packs,
-        (now) => !borrowed.some((k) => now.includes(k)),
-        "the fork's repack to merge its borrowed packs",
-        60_000,
-      );
       const d = join(tmp, "fk-clone5");
       await git(tmp, "clone", "-q", remote(fork, rita), d);
       eq(await git(d, "rev-parse", "HEAD"), head, "head");
