@@ -150,7 +150,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "main's organization create (scripts/backup.ts's restore), {login | name, fullName?, bio?, baseRole?, owners?}: a person or a site administrator (403). After the caller: auth's site-admin (1); an administrator's owners on the directory's primary (≤1); auth's POST /service/accounts on the caller's seal (1), ownerless for an administrator who names no owner; the base role when it isn't the Tenant's own, PUT /reach/base on the owner's seal or PUT /reach/restore/base with S(api, admin) (≤1). 201 {login, id, type, baseRole, owners, invited}; 400 a bad login or body, 409 taken, 422 owners not people (or not the caller).",
+      "main's organization create (scripts/backup.ts's restore), {login | name, fullName?, bio?, baseRole?, owners?}: a person or a site administrator (403). After the caller: auth's site-admin (1); an administrator's owners on the directory's primary (≤1); auth's POST /service/accounts on the caller's seal (1), ownerless only for an administrator's `owners: []`; the base role when it isn't the Tenant's own, PUT /reach/base on the owner's seal or PUT /reach/restore/base with S(api, admin) (≤1). 201 {login, id, type, baseRole, owners, invited}; 400 a bad login or body, 409 taken, 422 owners not people (or not the caller).",
   },
   {
     aspect: "admin",
