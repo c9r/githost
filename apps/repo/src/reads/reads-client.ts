@@ -1,7 +1,7 @@
 // The merged reads' typed client, for the fronts (api, mcp, web) over repo's service binding, and
 // for the root's `sources` child over ctx.exports. One function per route in reads-routes.ts.
 
-import { queryString as query } from "../client-url.ts";
+import { queryString as query, skipOf } from "../client-url.ts";
 import {
   fetchDomain,
   formatAuthorization,
@@ -48,6 +48,7 @@ async function readRepos(
           sort: q.sort === "updated" || q.sort === "pushed" ? q.sort : null,
           cursor: q.cursor,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Reads.ReposAnswer>();

@@ -879,8 +879,8 @@ describe("forks", () => {
       });
     await insert(990_001, "public");
     await insert(990_002, "private");
-    const listed = async (p: Principal | null): Promise<number[]> => {
-      const res = await domain(parentId).fetch("https://repo/forks", {
+    const listed = async (p: Principal | null, q = ""): Promise<number[]> => {
+      const res = await domain(parentId).fetch("https://repo/forks" + q, {
         headers:
           p === null
             ? {}
@@ -911,6 +911,11 @@ describe("forks", () => {
     };
     expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
     expect(await listed(null)).toEqual([990_001]);
+    // A numbered page counts the forks its reader sees.
+    expect(await listed(user(PARENT, "openly"), "?per_page=1&skip=1")).toEqual([
+      990_001,
+    ]);
+    expect(await listed(null, "?per_page=1&skip=1")).toEqual([]);
     expect(await listed(narrow)).toEqual([990_001]);
     const snapshot = await domain(parentId).fetch(
       "https://repo/forks/snapshot",

@@ -375,6 +375,7 @@ export function deletedReposQuery(
   ownerId: number,
   before: DeletedCursor | undefined,
   limit: number,
+  skip = 0,
 ): Query<DeletedRepoRow[]> {
   const at = before?.at ?? Number.MAX_SAFE_INTEGER;
   const id = before?.id ?? Number.MAX_SAFE_INTEGER;
@@ -383,8 +384,8 @@ export function deletedReposQuery(
       "SELECT r.id, r.owner_id, r.name, r.created_at, r.at, r.deleted_by, a.login AS deleted_by_login " +
       "FROM repos r LEFT JOIN accounts a ON a.id = r.deleted_by " +
       "WHERE r.owner_id = ? AND r.state = 'deleted' AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
-      "ORDER BY r.at DESC, r.id DESC LIMIT ?",
-    params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1],
+      "ORDER BY r.at DESC, r.id DESC LIMIT ? OFFSET ?",
+    params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1, skip],
   };
 }
 
@@ -400,9 +401,10 @@ export async function deletedRepos(
   ownerId: number,
   before: DeletedCursor | undefined,
   limit: number,
+  skip = 0,
 ): Promise<DeletedPage> {
   const n = Math.min(limit, MAX_LOOKUP);
-  const rows = await query(r, deletedReposQuery(ownerId, before, n));
+  const rows = await query(r, deletedReposQuery(ownerId, before, n, skip));
   const items = rows.slice(0, n).map((x) => ({
     id: x.id,
     ownerId: x.owner_id,
