@@ -73,7 +73,9 @@ describe("stream plans", () => {
     expect(planStream(packs, [B], [A])?.packs).toEqual([shown]);
     // A ref moved (a restore) and the hidden pack is marked: the visible packs may lack what the
     // ref needs, so the engine builds the clone.
-    expect(planClone([shown, { ...hidden, stray: ["unknown"] }])).toBeUndefined();
+    expect(
+      planClone([shown, { ...hidden, stray: ["unknown"] }]),
+    ).toBeUndefined();
   });
 
   it("an incremental fetch up to MAX_STREAM_BYTES streams", () => {
