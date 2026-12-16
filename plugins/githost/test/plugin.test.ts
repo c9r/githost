@@ -31,6 +31,7 @@ import {
   parseBudget,
   parseSession,
   renderLow,
+  renderSpent,
   renderGoal,
   mark,
   parseDelivery,
@@ -1730,6 +1731,11 @@ void describe("the budget", () => {
       renderLow(b, 0.4, at + 5_000),
       /^githost budget: ines lowered your budget to \$1\.60\. About \$0\.40 of your \$1\.60 is left/,
     );
+    assert.equal(
+      renderSpent(b, at + 5_000),
+      SPENT + " ines lowered its budget to $1.60.",
+    );
+    assert.equal(renderSpent(b, at + 3_600_000), SPENT);
     // An hour on, the end is near for the spending, not the lowering.
     assert.match(
       renderLow(b, 0.4, at + 3_600_000),

@@ -1053,6 +1053,17 @@ export const SPENT =
 export const HELPER_STOPPED =
   "Stopped before finishing: the agent's budget is spent. Whatever was already written to files is still there.";
 
+/**
+ * What a refused request answers when the budget is spent: SPENT, then who lowered it when that's
+ * why, which the transcript keeps for whoever reads it (the model hears nothing more). SPENT comes
+ * first, since githostd knows a held session by its first words.
+ */
+export function renderSpent(b: Budget, now = Date.now()): string {
+  if (b.lowered === undefined || now - b.lowered.at >= LOWERED_RECENT_MS)
+    return SPENT;
+  return `${SPENT} ${b.lowered.by} lowered its budget to ${asSet(b.budget)}.`;
+}
+
 /** A lowering this recent is named in the warning as the reason it's near the end. */
 const LOWERED_RECENT_MS = 600_000;
 
@@ -1199,7 +1210,7 @@ export class Purse {
     const b = this.budget;
     if (b === null || b === undefined) return undefined;
     const left = this.left(b);
-    if (left <= 0) return helper ? HELPER_STOPPED : SPENT;
+    if (left <= 0) return helper ? HELPER_STOPPED : renderSpent(b, this.now());
     const low = this.low(b);
     if (left > low) this.said = false;
     else if (!helper && !this.said) {
