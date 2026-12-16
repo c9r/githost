@@ -234,6 +234,32 @@ describe("fetch", () => {
     expect(line).toMatch(/^ERR /);
   });
 
+  it("says on band 3 why a pack broke after it started, so git names the cause", async () => {
+    const parts = fetchStream.response.map((l) =>
+      typeof l === "string" ? raw(l) : enc.encode(`${JSON.stringify(l)}\n`),
+    );
+    // The head, the pack's first bytes, then the connection drops: on a later read, as it does.
+    const sent = [...parts.slice(0, -1), PACK.subarray(0, 8)];
+    const broken = new ReadableStream<Uint8Array>({
+      pull(c) {
+        const next = sent.shift();
+        if (next === undefined) c.error(new Error("Network connection lost."));
+        else c.enqueue(next);
+      },
+    });
+    const out = await all(
+      renderFetch(new Framed(broken), {
+        v2: true,
+        caps: fetchStream.request.head.caps,
+        done: true,
+        max: 65515,
+      }),
+    );
+    expect(pkts(out, true).at(-1)).toBe(
+      "3|githost: the pack was cut short (Network connection lost.); fetch again\n",
+    );
+  });
+
   it("refuses a line from repo that isn't a FetchLine", async () => {
     const s = renderFetch(
       new Framed(answer([{ stream: { acks: "no" } }], raw)),

@@ -24,6 +24,9 @@ const QUEUE_DRAIN_MAX = 50;
 const ALARM_GRACE_MS = 10_000;
 
 /** What a drain runs messages with. */
+/** How long a message that can never fit an invocation's budget is held between its loud logs. */
+const OVER_BUDGET_HOLD_MS = 5 * 60_000;
+
 interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
   /** Names the object in logs: `repo:acme/web`. */
   readonly entity: string;
@@ -41,6 +44,12 @@ interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
    * counter (architect, 2026-12-14).
    */
   readonly budgetLeft: () => number;
+  /**
+   * The whole invocation's budget, when it has one (drainBudget). A message whose type costs more can
+   * never run in any invocation: it's held OVER_BUDGET_HOLD_MS at a time and logged as an error, never
+   * dropped, so the deploy that fixes its cost runs it.
+   */
+  readonly budget?: number | undefined;
   /** The wait before a failed message's next attempt, from its attempts and its type's retry policy. */
   readonly retryAfter: (attempts: number, retry: Queue.Retry) => number;
 }
@@ -160,6 +169,20 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
     // A stored type this code doesn't know (rolled back, or written by a newer version) has no
     // policy: it throws below, as the skill's dispatch does, and is bounded like any other.
     const policy = policyOf(message.type);
+    if (
+      policy !== undefined &&
+      params.budget !== undefined &&
+      policy.cost > params.budget
+    ) {
+      QueueSql.release(context.sql, message, {
+        heldUntil: now() + OVER_BUDGET_HOLD_MS,
+        ran: false,
+      });
+      console.error(
+        `NEVER RUNS ${params.entity} ${message.type} #${String(message.messageId)}: its type costs ${String(policy.cost)} subrequests, more than an invocation's whole budget of ${String(params.budget)}. Held until code whose cost fits is deployed.`,
+      );
+      continue;
+    }
     if (policy !== undefined && policy.cost > params.budgetLeft()) {
       QueueSql.release(context.sql, message, {
         heldUntil: undefined,
@@ -256,7 +279,7 @@ function drainBudget<C extends Queue.Context, M extends Queue.Message>(
   budget: number,
   policies: Queue.Policies<M>,
   receive: (access: Queue.ReceiveAccess<C>, message: M) => Promise<void>,
-): Pick<QueueDrainParams<C, M>, "receive" | "budgetLeft"> {
+): Pick<QueueDrainParams<C, M>, "receive" | "budgetLeft" | "budget"> {
   const costs = new Map<string, number>(
     Object.entries<Queue.TypePolicy>(policies).map(([type, p]) => [
       type,
@@ -265,6 +288,7 @@ function drainBudget<C extends Queue.Context, M extends Queue.Message>(
   );
   let spent = 0;
   return {
+    budget,
     budgetLeft: () => budget - spent,
     receive: async (access, message) => {
       // The drain runs only types with a policy, so every message here has its cost.
@@ -288,6 +312,7 @@ export type {
   QueueFailure as Failure,
 };
 export {
+  OVER_BUDGET_HOLD_MS,
   drainQueue as drain,
   drainBudget,
   maxCost,

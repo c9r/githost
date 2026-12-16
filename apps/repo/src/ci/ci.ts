@@ -462,6 +462,22 @@ interface CiLogRetentionSet {
   readonly days: number;
 }
 
+/**
+ * Whether pull_request_target runs (GET/PUT /ci/pull-target): `allowed` as an admin set it, `held`
+ * when its runs are held for want of it (a public repository's), and the default branch's workflow
+ * files that ask for it, which run as the repository's own for anyone's pull once it's allowed.
+ */
+interface CiPullTarget {
+  readonly allowed: boolean;
+  readonly held: boolean;
+  readonly workflows: readonly string[];
+}
+
+/** PUT /ci/pull-target's body. */
+interface CiPullTargetSet {
+  readonly allowed: boolean;
+}
+
 /** The runner's word that a job's log is stored, with the size the engine answered. */
 interface CiLogStored {
   readonly bytes: number;
@@ -650,6 +666,8 @@ export type {
   CiLogStored as LogStored,
   CiLogRetention as LogRetention,
   CiLogRetentionSet as LogRetentionSet,
+  CiPullTarget as PullTarget,
+  CiPullTargetSet as PullTargetSet,
   CiLogPage as LogPage,
   CiLiveLog as LiveLog,
   CiLogDownload as LogDownload,

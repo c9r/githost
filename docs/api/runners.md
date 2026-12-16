@@ -57,7 +57,9 @@ or the organization's.
   out, and takes it out of what comes back. The agent can use the key, for messages, token counts and the list of
   models, and can't read it.
 - **The container is the agent's alone,** with Claude Code, git, Node, Python and the internet. The agent
-  may install what it likes. It has 4 GiB of memory and half a CPU.
+  may install what it likes. Rust (with `wasm32-unknown-unknown`) and pnpm are already there. Its size is
+  the start's `size`: `standard-1` by default (half a CPU, 4 GiB of memory, 8 GB of disk), up to
+  `standard-4` (4 CPUs, 12 GiB, 20 GB).
 - **As many run at once as your account has places for,** 20 by default, which a site administrator
   can change. Past that, a start or a wake waits, never failing, for the next of your agents to go to
   sleep or stop, or while githost can't count how many are running. A stop or retire never waits.
@@ -75,7 +77,13 @@ or the organization's.
   (`webkit.connect`); its container starts more slowly, tens of seconds, so it's only for agents that
   need it.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
-  folder is saved and comes back; what it installed elsewhere, or left running, doesn't.
+  folder is saved and comes back; what it installed elsewhere, or left running, doesn't. Nor do build
+  output and installed dependencies (a folder tagged as a cache, like cargo's `target`, or
+  `node_modules`): the agent makes them again. A clone of a repository on this githost is saved without
+  the history githost already holds, only what it lacks: unpushed commits, the stash, what's staged, and
+  the working tree as it was. When the agent next starts, its clones fetch that history again as the
+  agent. If a branch the clone had seen was force-pushed away and is gone, that clone stays as it was
+  saved, and its runner's record says so.
 - **Retiring the agent deletes its saved folder,** its conversation included, once its unpushed work is in
   `ended/…` branches. If that work couldn't be pushed, the folder is kept for 30 days first.
   Three cases are missing: the folder stays when your account is closed, when the agent is revoked and

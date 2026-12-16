@@ -48,6 +48,16 @@ const REPO_ROUTES: readonly Route[] = [
   // repo
   {
     aspect: "repo",
+    method: "GET",
+    path: "/version",
+    // As the Tenant's: no seal, and only a commit prefix told.
+    accepts: [anonymous],
+    subrequests: 0,
+    summary:
+      "Which upload of the repo Worker this object runs: {tag, id} from its version metadata, null where there is none. Answered whatever the repository's state, before anything is read; code older than this route answers 404, which the deploy reads as not yet.",
+  },
+  {
+    aspect: "repo",
     method: "POST",
     path: "/",
     accepts: [service(["repo"], "construct")],
@@ -63,6 +73,15 @@ const REPO_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The owner's Tenant, when a role there changes: the answers held from it go, so a removal or a lowered role holds on the next read. 204.",
+  },
+  {
+    aspect: "repo",
+    method: "POST",
+    path: "/hand-back",
+    accepts: [service(["auth"], "retire")],
+    subrequests: 1,
+    summary:
+      "auth's retire saga, for a retired agent ({agentId, ownerId, to: {accountId, ownerId, chain}}): its assignments, review requests and its open pull requests go to `to`, its creator, at most 25 of each, each event naming the agent (handedFrom), done with the role the Tenant gives `to` here (1). Where `to` may not be assigned here, the agent is only taken off. {handed, unreached, more}: visit again while more.",
   },
   {
     aspect: "repo",
@@ -212,6 +231,33 @@ const REPO_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Removals of kept tips before they expired, newest first: who, when, and which ref's (null: every one's), never the ids. Paged by `before` (contents:write).",
+  },
+  {
+    aspect: "refs",
+    method: "POST",
+    path: "/refs/kept/removals",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Remove a commit for good, by the repository's administrator (members:admin): `{commit}`, its full id. 202 the removal, looking: a look at what's in the way follows as the repository's pack job. 409 while another is under way.",
+  },
+  {
+    aspect: "refs",
+    method: "GET",
+    path: "/refs/kept/removals/:id",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "A removal's state (members:admin): looking, shown (what's in the way, named), counting, ready (what confirming lets go of, named), confirmed, stopped, removing, refused or failed. 404 for no such removal.",
+  },
+  {
+    aspect: "refs",
+    method: "POST",
+    path: "/refs/kept/removals/:id/confirm",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Confirm a ready removal, by the repository's administrator (members:admin), recorded with who: rounds let go of every kept tip, closed or merged pull and made object that holds the commit, then it's removed with the kept tips removed for good. 202; 409 unless ready.",
   },
   {
     aspect: "refs",

@@ -23,6 +23,7 @@ import {
 import {
   edgesIn,
   serviceBinding,
+  VERSION_BINDING,
   workerSpec,
   type Mode,
   type Role,
@@ -148,6 +149,8 @@ export function workerConfig(
   }
   // Push hooks run in the hooks Worker's Loader, on every instance (lead's call: no switch).
   if (role === "hooks") env.HookLoader = bindings.workerLoader();
+  // Which upload it runs, in both modes (Miniflare binds one locally, untagged).
+  if (spec.version === true) env[VERSION_BINDING] = bindings.versionMetadata();
 
   for (const [k, v] of Object.entries(own.vars)) env[k] = bindings.text(v);
   if (production) {

@@ -10,13 +10,14 @@
 // 2. A setup it accepts gets as far as the account and no further: `cf` here points at a port
 //    nothing answers on, so it fails there, having written nothing to the secrets folder.
 // 3. The unit tests of its modules (scripts/selfhost/*.test.ts): deploy order, DNS, the checkout
-//    lock, image builds, key rotation, the version check, zones, the secrets folder.
+//    lock, image builds, key rotation, the version check, zones, the secrets folder; and `pnpm
+//    backup`'s (tests/backup/*.test.ts): where an export keeps its objects, and its client's limits.
 // 4. Image tags, and the images workflow against every image a Worker's resources name.
 //
 // What it doesn't prove: `--plan` and the deploy themselves. They read a real account from their
 // first step, and the API stand-in (scripts/selfhost/dry-api.ts) has none of KV, API tokens, DNS
 // records or image listings, which they read; a plan also builds all eight Workers, minutes each.
-// The suite used to drive the one-Worker script (scripts/selfhost.ts --dry-run) against that
+// The suite used to drive the old one-Worker deploy script (removed with the gateway) against that
 // stand-in. `pnpm selfhost` no longer runs it, and it can't deploy this tree (the web UI's config
 // needs the split system's instance), so testing it proved nothing about what operators run.
 //
@@ -274,20 +275,28 @@ await check(
 
 // 3. Its modules' own tests.
 
-await check("the unit tests of pnpm selfhost's modules", () => {
-  try {
-    execFileSync(
-      process.execPath,
-      ["--test", "--test-reporter=dot", "scripts/selfhost/*.test.ts"],
-      { cwd: root, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" },
-    );
-  } catch (x) {
-    const e = x as Error & { stdout: string; stderr: string };
-    throw new Error(
-      `${e.stdout}\n${e.stderr}`.trim().split("\n").slice(-30).join("\n"),
-    );
-  }
-});
+await check(
+  "the unit tests of pnpm selfhost's modules and pnpm backup's",
+  () => {
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          "--test",
+          "--test-reporter=dot",
+          "scripts/selfhost/*.test.ts",
+          "tests/backup/*.test.ts",
+        ],
+        { cwd: root, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" },
+      );
+    } catch (x) {
+      const e = x as Error & { stdout: string; stderr: string };
+      throw new Error(
+        `${e.stdout}\n${e.stderr}`.trim().split("\n").slice(-30).join("\n"),
+      );
+    }
+  },
+);
 
 // 4. Images.
 
