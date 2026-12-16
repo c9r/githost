@@ -72,4 +72,10 @@ export type {
   OutboxItem,
   Recipients,
 };
-export { inboxDest };
+/**
+ * The most of an item's earlier commenters one event tells, the latest first: as on GitHub, who took
+ * part hears what follows, and a long thread's count stays the cap, not its length.
+ */
+const MAX_PARTICIPANTS = 25;
+
+export { MAX_PARTICIPANTS, inboxDest };

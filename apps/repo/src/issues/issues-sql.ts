@@ -1653,6 +1653,23 @@ function selectCommenters(
     .map((r) => r.accountId);
 }
 
+/** Who has commented on an issue, the latest first, at most `limit` (notify's participants). */
+function selectParticipants(
+  sql: SqlStorage,
+  number: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT author_id AS accountId FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "GROUP BY author_id ORDER BY MAX(comment_id) DESC LIMIT ?",
+      number,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 /** What an account has authored here: pull requests, and how many of them merged (author_association). */
 type AuthorHistory = { readonly pulls: number; readonly mergedPulls: number };
 
@@ -2493,6 +2510,7 @@ export {
   selectLastCommentAt,
   selectAuthorHistory,
   selectCommenters,
+  selectParticipants,
   selectReactionCounts,
   selectReactions,
   insertReaction,

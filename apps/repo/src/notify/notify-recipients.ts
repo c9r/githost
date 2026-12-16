@@ -1,7 +1,7 @@
 // Who an issue or pull request event notifies, and why (the gateway's rule, issues/store.ts
 // record()): the author, each assignee and each mention, with the event's own reason in place of
 // the author's where it has one, the one it names (an assignee, a requested reviewer) last, and
-// the actor never. One reason per account and event: ranking across events is the Inbox's (slots).
+// the actor never. Those who commented hear later comments and changes of state, as on GitHub. One reason per account and event: ranking across events is the Inbox's (slots).
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import type * as Notify from "./notify.ts";
@@ -13,6 +13,8 @@ interface RecipientsInput {
   readonly authorId: number;
   readonly assignees: readonly number[];
   readonly mentions: readonly number[];
+  /** Who commented on it before, the latest first (Notify.MAX_PARTICIPANTS at most). */
+  readonly participants: readonly number[];
   /** The members of the teams it mentions: told only where nothing else tells them. */
   readonly teamMentions: readonly number[];
   /** The account the event names: an assigned account, or a requested reviewer. */
@@ -118,6 +120,10 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
     out.set(input.authorId, authorReason);
     for (const a of input.assignees) out.set(a, "assign");
     for (const m of input.mentions) out.set(m, "mention");
+    // Who took part hears what's said and done next; not an edit, an assignment or a push.
+    if (authorReason === "comment" || authorReason === "state_change")
+      for (const p of input.participants)
+        if (!out.has(p)) out.set(p, "comment");
   }
   if (input.named !== null && namedReason !== undefined)
     out.set(input.named, namedReason);

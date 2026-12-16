@@ -121,6 +121,37 @@ describe("notify at ingest: the recorder", () => {
     });
   });
 
+  it("tells who commented before of a later comment, as on GitHub", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        agent,
+        { create: { title: "Theirs" }, mentions: [] },
+        T0,
+      ).number;
+      IssuesOps.commentOn(
+        access,
+        person,
+        { number: n, body: "Change of plan.", mentions: [] },
+        T0 + 1,
+      );
+      const after = EventsSql.lastSeq(access.context.sql);
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "Done.", mentions: [] },
+        T0 + 2,
+      );
+      return recordAll(access, after);
+    });
+    const c = out.find((e) => e.type === "issues.comment_created");
+    expect(told(c?.puts ?? [])).toEqual({
+      ["inbox:" + String(AGENT)]: "comment",
+      ["inbox:" + String(PERSON)]: "comment",
+      ["inbox:" + String(OWNER)]: "look",
+    });
+  });
+
   it("says how a comment asked each agent it mentions to hear it, a reader's `now` only sent", async () => {
     const reaches = async (by: ReturnType<typeof acting>): Promise<unknown> => {
       const out = await withCollab((access) => {
@@ -194,10 +225,36 @@ describe("notify at ingest: the rule", () => {
     authorId: PERSON,
     assignees: [OTHER],
     mentions: [],
+    participants: [],
     teamMentions: [],
     told: [],
     named: AGENT,
   };
+
+  it("tells who commented before of a reply and a close, not of an edit, and never the actor", () => {
+    const thread = {
+      ...base,
+      named: null,
+      actorId: AGENT,
+      participants: [77, OTHER, AGENT],
+    };
+    expect([
+      ...NotifyRecipients.recipients({
+        ...thread,
+        type: "issues.comment_created",
+      }),
+    ]).toEqual([
+      [PERSON, "comment"],
+      [OTHER, "assign"],
+      [77, "comment"],
+    ]);
+    expect(
+      NotifyRecipients.recipients({ ...thread, type: "pulls.merged" }).get(77),
+    ).toBe("comment");
+    expect(
+      NotifyRecipients.recipients({ ...thread, type: "issues.edited" }).has(77),
+    ).toBe(false);
+  });
 
   it("tells a mentioned team's members only where nothing else tells them, and never the actor", () => {
     expect([

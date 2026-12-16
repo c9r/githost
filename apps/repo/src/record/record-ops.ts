@@ -29,6 +29,7 @@ import type {
 import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as AnswersOps from "../answers/answers-ops.ts";
+import * as Notify from "../notify/notify.ts";
 import * as NotifyState from "../notify/notify-state.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -1435,6 +1436,8 @@ function tellsOf(
       // A moved issue's comments come with it: no one wrote them now.
       if (!moved.has(subject)) entry.comments += 1;
       tell([...holders, ...(filer === null ? [] : [filer])], "comment");
+      // Who commented before hears it too, as on GitHub (Notify.MAX_PARTICIPANTS, the latest first).
+      tell(participantsOf(sql, subject), "comment");
       // A comment githost wrote: how each agent it mentions hears it, as judged then.
       for (const [id, c] of IssuesReach.choicesOf(
         RecordSql.selectCommentReach(sql, f.path),
@@ -1956,6 +1959,20 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
 }
 
 // ---- reads ----
+
+/** An issue file's earlier commenters, by account, the latest first. */
+function participantsOf(sql: SqlStorage, issue: string): number[] {
+  const out = new Set<number>();
+  for (const by of RecordSql.selectCommentAuthors(
+    sql,
+    issue,
+    Notify.MAX_PARTICIPANTS,
+  )) {
+    const id = parseWho(by)?.accountId ?? null;
+    if (id !== null) out.add(id);
+  }
+  return [...out];
+}
 
 function parseWho(json: string | null): Record_.Who | null {
   return json === null ? null : (JSON.parse(json) as Record_.Who);

@@ -3,7 +3,7 @@
 // reviewers from DO SQL, computes the recipients, and puts one notification per recipient on the
 // outbox, with the actor's own look beside them. It makes no call. Its writes are bounded by the
 // item's caps: the author, MAX_ASSIGNEES assignees, one named account and the mentions one text
-// resolved (MAX_LOOKUP at most). Only the teams it mentions have no cap: their first page is told
+// resolved (MAX_LOOKUP at most), and its latest MAX_PARTICIPANTS commenters. Only the teams it mentions have no cap: their first page is told
 // here, and the rest a page a message (notify-actor.ts).
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -136,6 +136,8 @@ function recordFile(
     authorId: 0,
     assignees: [],
     mentions: [],
+    // A file's commenters are in its tells, from the record pass (record-ops.ts tellsOf).
+    participants: [],
     // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
     teamMentions: [],
     named: null,
@@ -292,6 +294,11 @@ function deliver(
     authorId: row.authorId,
     assignees: IssuesSql.selectAssignees(sql, number),
     mentions: mentionsOf(event),
+    participants: IssuesSql.selectParticipants(
+      sql,
+      number,
+      Notify.MAX_PARTICIPANTS,
+    ),
     teamMentions,
     named,
     told,

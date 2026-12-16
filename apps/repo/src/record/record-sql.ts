@@ -1184,6 +1184,26 @@ function selectComments(
     .toArray();
 }
 
+/**
+ * Who wrote `issue`'s comment files, as each file's first commit says (added_by, JSON), the latest
+ * first, at most `limit` of them: notify's participants on an issue file.
+ */
+function selectCommentAuthors(
+  sql: SqlStorage,
+  issue: string,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ by: string }>(
+      "SELECT added_by AS by FROM record_files WHERE issue = ? AND kind = 'comment' AND added_by IS NOT NULL " +
+        "GROUP BY added_by ORDER BY MAX(added_at) DESC LIMIT ?",
+      issue,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.by);
+}
+
 /** How many comment files the index holds on `issue` (record_files_issue's range). */
 function countComments(sql: SqlStorage, issue: string): number {
   return sql
@@ -1527,6 +1547,7 @@ export {
   selectCommentById,
   settleParents,
   countComments,
+  selectCommentAuthors,
   selectAssignedBy,
   putAssignedBy,
   keepAssignedBy,
