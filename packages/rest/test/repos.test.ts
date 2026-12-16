@@ -41,7 +41,27 @@ void describe("getRepo", () => {
     // A repository with refs names its default branch; the protected patterns come as Repo has them.
     assert.equal(a.repository.default_branch, "main");
     assert.deepEqual(a.repository.protected_refs, ["main", "release/*"]);
+    // A writer isn't shown how pulls may be merged; GitHub shows that to an administrator.
+    assert.equal("allow_auto_merge" in a.repository, false);
     within(counts, BOUNDS.getRepo, 2);
+  });
+
+  void it("shows an administrator the merge settings an edit sets, so they can read back what they set", async () => {
+    const { deps } = world(mona);
+    const a = await getRepo(deps, "hubber", "blank");
+    assert.equal(a.redirected, false);
+    assert.equal(a.repository.role_name, "admin");
+    const r: Readonly<Record<string, unknown>> = a.repository;
+    assert.deepEqual(
+      [
+        r["allow_merge_commit"],
+        r["allow_squash_merge"],
+        r["allow_rebase_merge"],
+        r["allow_auto_merge"],
+        r["delete_branch_on_merge"],
+      ],
+      [true, true, true, false, false],
+    );
   });
   void it("answers an empty repository's default branch as null, as GitHub does", async () => {
     const { deps, counts } = world(mona);
