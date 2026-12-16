@@ -15,10 +15,15 @@ class Lines {
   private readonly reader: ReadableStreamDefaultReader<unknown>;
   private buffered = "";
   private ended = false;
+  private readonly max: number;
 
-  /** A stub's body is untyped: each chunk is checked to be bytes as it's read. */
-  constructor(body: ReadableStream<unknown>) {
+  /**
+   * A stub's body is untyped: each chunk is checked to be bytes as it's read. `max`: the longest
+   * line taken, MAX_LINE_BYTES unless the answer's lines are known to run longer.
+   */
+  constructor(body: ReadableStream<unknown>, max: number = MAX_LINE_BYTES) {
     this.reader = body.getReader();
+    this.max = max;
   }
 
   /** The next line, parsed (unchecked), or null when the answer has ended. */
@@ -44,10 +49,7 @@ class Lines {
       } else if (read.value instanceof Uint8Array)
         this.buffered += decoder.decode(read.value, { stream: true });
       else throw new Error("repo's fetch answer has a chunk that isn't bytes");
-      if (
-        this.buffered.length > MAX_LINE_BYTES &&
-        !this.buffered.includes("\n")
-      )
+      if (this.buffered.length > this.max && !this.buffered.includes("\n"))
         throw new Error("repo's fetch answer has a line too long");
     }
   }

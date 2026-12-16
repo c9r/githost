@@ -857,6 +857,9 @@ try {
     env: {
       GITHOST_PLANS: JSON.stringify(PLANS),
       GITHOST_RUNNER_ALLOW_UNISOLATED: "1",
+      // run.ts's fake runner is in this environment; this host's jobs need serve's own.
+      RUNNER_URL: "",
+      RUNNER_SECRET: "",
     },
   });
   try {
