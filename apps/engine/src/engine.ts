@@ -2053,3 +2053,13 @@ export interface EngineServiceClient {
     req: LogsDeleteRequest,
   ): Promise<{ deleted: number }>;
 }
+
+/**
+ * The length of POST /packs/concat's answer over packs of these stored sizes: one 12-byte header for
+ * all, each pack's entries (its own header and 20-byte trailer left out), one new 20-byte trailer.
+ * repo sends it to git as the pack's `bytes`, which git counts what it relays against, so it must be
+ * the concat's length exactly (test/concat-workerd.test.ts holds it to service.ts concatenated).
+ */
+export function concatBytes(sizes: readonly number[]): number {
+  return 12 + sizes.reduce((n, b) => n + b - 32, 0) + 20;
+}

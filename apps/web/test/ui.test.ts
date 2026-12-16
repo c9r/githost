@@ -3225,6 +3225,66 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("Tell someone else passes an answer on from its page, only to work the viewer can read", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/decisions/launch.md`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /Who this was sent to/);
+    assert.match(page, /<summary[^>]*>Tell someone else<\/summary>/);
+    assert.match(page, /name="action" value="tell"/);
+    // Whoever writes is told first who reads their sentence elsewhere.
+    assert.match(page, /everyone who reads that repository reads it/);
+    const tell = (fields: Record<string, string>) =>
+      fetch(`${base}/acceptance/atlas/decisions/launch.md`, {
+        method: "POST",
+        body: new URLSearchParams({ action: "tell", ...fields }),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    const why = "The widget counts any outage with no end as still down.";
+    // In another repository the viewer reads: sent, and the address names the work, never the sentence.
+    const there = await tell({
+      work: "https://githost.ai/ada/notes/pull/3",
+      why,
+    });
+    assert.equal(there.status, 303, await there.clone().text());
+    const to = there.headers.get("location") ?? "";
+    assert.match(to, /told=ada%2Fnotes%233/);
+    assert.match(to, /how=told/);
+    assert.doesNotMatch(to, /widget/i);
+    const done = await (
+      await fetch(new URL(to, base), {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(done, /Sent to whoever has ada\/notes#3\./);
+    // Here, by number, already told: said so, nothing more sent.
+    const again = await tell({ work: "#9", why });
+    assert.match(again.headers.get("location") ?? "", /how=already/);
+    // A repository they can't read reads as one that isn't there, and the form keeps what they wrote.
+    const hidden = await (await tell({ work: "someone/secret#2", why })).text();
+    assert.match(
+      hidden,
+      /someone\/secret isn(?:'|&#39;)t there, or you can(?:'|&#39;)t read it\./,
+    );
+    assert.match(hidden, /The widget counts any outage/);
+    // Without the sentence, or naming nothing, it says what's missing.
+    assert.match(
+      await (await tell({ work: "#3", why: "" })).text(),
+      /Say in a sentence what in their work rests on this\./,
+    );
+    assert.match(
+      await (await tell({ work: "not work", why })).text(),
+      /Name a pull request or issue/,
+    );
+  });
+
   void test("New issue opens one on repo and goes to it", async () => {
     const form = await (
       await fetch(`${base}/acceptance/atlas/issues/new`, {
