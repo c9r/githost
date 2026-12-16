@@ -214,9 +214,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/tokens/replace",
     accepts: [principal],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "At an agent: one new full token, shown once, in place of its every personal token, the web sessions they opened and its connected apps; its children, roles and grant stay, and so does a session its runner holds. Its person owner or an owner of its organization (its Tenant says, 1), on a full credential or a token with agents: write for that organization when the agent's grant fits inside it. 409 revoked or retired: it never restores. Recorded under the caller's token (their Account, 1); its new grant version goes to its home Tenant (1), and the token is answered even if that's queued.",
+      "At an agent: one new full token, shown once, in place of its every personal token, the web sessions they opened and its connected apps; its children, roles and grant stay, and so does a session its runner holds. Its person owner or an owner of its organization (its Tenant says, 1), on a full credential or a token with agents: write for that organization when the agent's grant fits inside it and neither it nor an agent below it has been given a saved key (403 agent-has-keys; its home says, 1). 409 revoked or retired: it never restores. Recorded under the caller's token (their Account, 1); its new grant version goes to its home Tenant (1), and the token is answered even if that's queued.",
   },
   {
     aspect: "credential",
@@ -531,6 +531,33 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "runner",
+    method: "GET",
+    path: "/runners/:id/allowed",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Who may start agents on a computer: whoever registered it (createdBy) and its list. The runners' readers (whichMembers, 1).",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/runners/:id/allowed/:accountId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Let an account start agents on a computer: only whoever registered it, whatever their role (whichMembers, 1). Recorded with who, through what and when.",
+  },
+  {
+    aspect: "runner",
+    method: "DELETE",
+    path: "/runners/:id/allowed/:accountId",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Take an account off a computer's list: whoever registered it, or an org owner (whichMembers, 1, and again for an owner, 1). What it started there goes on.",
+  },
+  {
+    aspect: "runner",
     method: "POST",
     path: "/runner/verify",
     accepts: [raw],
@@ -589,7 +616,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/runners/pick",
     accepts: [service(["auth"], "session")],
     subrequests: 0,
-    summary: "Choose a runner for an owned agent's session, at the owner.",
+    summary:
+      "Choose a runner for an owned agent's session, at the owner: the one named, resumed or renewed, or the owner's pick, and a computer only for whoever registered it or its list (`not-allowed` with whose it is).",
   },
   {
     aspect: "session",
@@ -598,7 +626,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 9,
     summary:
-      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A stopped agent's is started by whoever may undo the stop (403 stopped), which lifts it and reaches its home Tenant (1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and a role's guide is read from its program on the starter's seal (the directory 1, the Repo's GET /record/guide 1; 422 no-role). A refused enqueue is undone here.",
+      "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A stopped agent's is started by whoever may undo the stop (403 stopped), which lifts it and reaches its home Tenant (1): the owner's /runners/pick (1), which keeps a computer to whoever registered it and its list, then RunnerQueue's enqueue. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and a role's guide is read from its program on the starter's seal (the directory 1, the Repo's GET /record/guide 1; 422 no-role). A refused enqueue is undone here.",
   },
   {
     aspect: "session",
