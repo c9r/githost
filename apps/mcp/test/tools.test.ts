@@ -13,10 +13,27 @@ import {
 } from "../src/tools/tools.ts";
 import { type Tool, named } from "../src/tools/tool.ts";
 import type * as Account from "@githost/auth/account";
+import type { CodeActions, CodeDiffFile } from "@githost/engine/contract";
+import type * as Agents from "@githost/auth/agents";
+import type * as Budget from "@githost/auth/budget";
+import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
 import type * as Session from "@githost/auth/session";
+import type * as Answers from "@githost/repo/answers";
+import type * as Commits from "@githost/repo/commits";
 import type * as Inbox from "@githost/repo/inbox";
 import type * as Issues from "@githost/repo/issues";
+import type * as Merge from "@githost/repo/merge";
+import type * as MergeQueue from "@githost/repo/merge-queue";
+import type * as Overlap from "@githost/repo/overlap";
+import type { CodeAnswered, Refused } from "@githost/repo/packs";
 import type * as Pulls from "@githost/repo/pulls";
+import type * as Reads from "@githost/repo/reads";
+import type * as Record_ from "@githost/repo/record";
+import type * as Refs from "@githost/repo/refs";
+import type * as Repo from "@githost/repo/repo";
+import type * as Said from "@githost/repo/said";
+import type * as Tenant from "@githost/repo/tenant";
+import type * as Watches from "@githost/repo/watches";
 import {
   parseDelivery,
   render,
@@ -190,33 +207,69 @@ const argsFor = (t: Tool) =>
 
 const SCOUT = DIRECTORY.agents[0].id;
 
+/** An index file at the root, as the record answers it: what `f` says, and nothing else known. */
+const recordFile = (
+  f: Pick<Record_.File, "path" | "kind" | "title"> & Partial<Record_.File>,
+): Record_.File => ({
+  oid: null,
+  project: "",
+  number: null,
+  id: null,
+  issue: null,
+  front: {},
+  state: null,
+  branch: null,
+  diverged: false,
+  added: null,
+  changed: null,
+  edited: false,
+  ...f,
+});
+
+/** The record's read of `file`: no comments, history, parent or children; a viewer who may do all. */
+const conversation = (
+  file: Record_.FileFull,
+  decision: Record_.DecisionFacts | null,
+): Record_.Conversation => ({
+  file,
+  decision,
+  after: null,
+  comments: [],
+  commentsMore: false,
+  commentsTotal: 0,
+  history: [],
+  parent: null,
+  children: null,
+  schema: null,
+  viewer: { admin: true, write: true, comment: true, triage: true },
+});
+
 /** The record's read of a decision file, as correct_assumption reads its answer back. */
-function decisionConversation(path: string): unknown {
-  return {
-    file: {
-      path,
-      oid: "d".repeat(40),
-      project: "",
-      kind: "decision",
-      title: "Ship it?",
-      front: { options: ["yes", "no"], recommend: "yes" },
-      added: {
-        sha: HEAD,
-        at: Date.UTC(2026, 11, 3),
-        author: { accountId: 101, name: "Mona" },
-      },
-      changed: null,
+function decisionConversation(path: string): Record_.Conversation {
+  return conversation(
+    {
+      ...recordFile({
+        path,
+        oid: "d".repeat(40),
+        kind: "decision",
+        title: "Ship it?",
+        front: { options: ["yes", "no"], recommend: "yes" },
+        added: {
+          sha: HEAD,
+          at: Date.UTC(2026, 11, 3),
+          author: { accountId: 101, name: "Mona" },
+        },
+      }),
       body: "# Ship it?\n\nWhy.\n",
       bodyTruncated: false,
     },
-    decision: {
+    {
       oid: "d".repeat(40),
       decided: null,
       known: true,
       feedback: null,
     },
-    viewer: { admin: true, write: true, comment: true, triage: true },
-  };
+  );
 }
 
 /** Issue 7 of mona/kiosk, as the Repo answers it: by mona, assigned to her agent scout. */
@@ -479,48 +532,102 @@ const FIVE_DOLLARS = {
   exhaustedAt: null,
 };
 
+/** PUT /grant's grant, as auth stores it: null is none; anything else is read field by field. */
+function grantOf(v: unknown): Agents.Grant | null {
+  if (typeof v !== "object" || v === null) return null;
+  const strings = (x: unknown): string[] | null =>
+    Array.isArray(x) && x.every((e) => typeof e === "string") ? x : null;
+  const scopes = at(v, "scopes");
+  const repos = at(v, "repos");
+  const expiresAt = at(v, "expiresAt");
+  return {
+    scopes:
+      typeof scopes === "object" && scopes !== null
+        ? Object.fromEntries(
+            Object.entries(scopes).filter(
+              (e): e is [string, "read" | "write"] =>
+                e[1] === "read" || e[1] === "write",
+            ),
+          )
+        : {},
+    repos:
+      repos === "all"
+        ? "all"
+        : Array.isArray(repos) && repos.every((e) => typeof e === "number")
+          ? repos
+          : [],
+    refs: strings(at(v, "refs")),
+    paths: strings(at(v, "paths")),
+    expiresAt: typeof expiresAt === "number" ? expiresAt : null,
+    makesRepos: at(v, "makesRepos") === true,
+  };
+}
+
+/** PUT /session/goal's goal, as auth keeps it: an issue, an issue file, or null for anything else. */
+function goalOf(v: unknown): Session.View["goal"] {
+  const repo = at(v, "repo");
+  const number = at(v, "number");
+  const path = at(v, "path");
+  if (typeof repo !== "string") return null;
+  if (typeof number === "number") return { repo, number };
+  if (typeof path === "string") return { repo, path };
+  return null;
+}
+
+/** scout as its owner's Account lists it in the tree: running, on issue 7, with $5. */
+const SCOUT_IN_TREE: Agents.TreePage["agents"][number] = {
+  key: {
+    accountId: SCOUT,
+    ownerId: 101,
+    name: "scout",
+    login: "mona/scout",
+    revoked: false,
+  },
+  displayName: "Scout",
+  createdAt: 0,
+  creatorId: 101,
+  creatorLeft: false,
+  session: {
+    state: "running",
+    since: Date.UTC(2026, 11, 3),
+    session: SCOUT_SESSION.id,
+  },
+  usage: null,
+  budget: FIVE_DOLLARS,
+  goal: "mona/kiosk#7",
+  depth: 1,
+  children: 0,
+  mayStart: true,
+};
+
 function accountAnswer(s: Sent): Answer {
   if (s.path === "/whoami") return { status: 200, body: WHO };
   if (s.path.startsWith("/agents?"))
     return {
       status: 200,
       body: {
-        agents: [
-          {
-            key: {
-              accountId: SCOUT,
-              ownerId: 101,
-              name: "scout",
-              login: "mona/scout",
-            },
-            displayName: "Scout",
-            createdAt: 0,
-            creatorId: 101,
-            creatorLeft: false,
-            session: {
-              state: "running",
-              since: Date.UTC(2026, 11, 3),
-              session: SCOUT_SESSION.id,
-            },
-            usage: null,
-            budget: FIVE_DOLLARS,
-            goal: "mona/kiosk#7",
-            depth: 1,
-            children: 0,
-            mayStart: true,
-          },
-        ],
+        agents: [SCOUT_IN_TREE],
         next: null,
-      },
+      } satisfies Agents.TreePage,
     };
   if (s.path.startsWith("/session/list"))
-    return { status: 200, body: { sessions: [SCOUT_SESSION], next: null } };
+    return {
+      status: 200,
+      body: {
+        sessions: [{ ...SCOUT_SESSION, usage: null, renewedBy: null }],
+        next: null,
+        prunedBefore: null,
+      } satisfies Session.List,
+    };
   if (s.path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
   if (s.path === "/stop" && s.method === "PUT")
     return {
       status: 200,
-      body: { stopped: { at: 1_700_000_000_000, by: "mona" }, session: null },
+      body: {
+        stopped: { at: 1_700_000_000_000, by: "mona", why: "" },
+        session: null,
+      } satisfies Session.Stopped,
     };
   if (s.path === "/retire" && s.method === "POST")
     return { status: 202, body: null };
@@ -529,8 +636,15 @@ function accountAnswer(s: Sent): Answer {
       status: 200,
       body:
         s.method === "PUT"
-          ? { grant: at(s.body, "grant"), version: 3 }
-          : { grant: null, version: 2, covers: null },
+          ? ({
+              grant: grantOf(at(s.body, "grant")),
+              version: 3,
+            } satisfies Agents.GrantView)
+          : ({
+              grant: null,
+              version: 2,
+              covers: null,
+            } satisfies Agents.GrantAnswer),
     };
   if (s.path === "/session" || s.path === "/session/goal")
     return {
@@ -538,19 +652,28 @@ function accountAnswer(s: Sent): Answer {
       body: {
         ...SCOUT_SESSION,
         goal:
-          s.path === "/session/goal" ? at(s.body, "goal") : SCOUT_SESSION.goal,
-      },
+          s.path === "/session/goal"
+            ? goalOf(at(s.body, "goal"))
+            : SCOUT_SESSION.goal,
+      } satisfies Session.View,
     };
   if (s.path.startsWith("/transcripts/"))
     return {
       status: 200,
-      body: { from: 0, text: '{"type":"user"}\n', next: null, final: false },
+      body: {
+        from: 0,
+        text: '{"type":"user"}\n',
+        next: null,
+        final: false,
+      } satisfies Session.TranscriptPage,
     };
   if (s.path.startsWith("/budget?"))
     return {
       status: 200,
       body: {
         state: FIVE_DOLLARS,
+        pace: { perHour: 0, lastDay: 0 },
+        lowAt: null,
         ledger: [
           {
             id: "fund:3",
@@ -586,7 +709,9 @@ function accountAnswer(s: Sent): Answer {
           },
         ],
         next: null,
-      },
+        funded: [{ by: 101, part: 5_000_000 }],
+        spendsFrom: 101,
+      } satisfies Budget.View,
     };
   if (s.path === "/budget" && s.method === "PUT")
     return at(s.body, "was") === 5_000_000
@@ -598,9 +723,15 @@ function accountAnswer(s: Sent): Answer {
             floor: false,
             back: 1_000_000,
             resumed: false,
-          },
+          } satisfies Budget.SetAnswer,
         }
-      : { status: 200, body: { set: false, state: FIVE_DOLLARS } };
+      : {
+          status: 200,
+          body: {
+            set: false,
+            state: FIVE_DOLLARS,
+          } satisfies Budget.SetAnswer,
+        };
   if (s.path === "/budget/fund")
     return {
       status: 200,
@@ -610,7 +741,7 @@ function accountAnswer(s: Sent): Answer {
           budget: 5_000_000 + Number(at(s.body, "amount")),
         },
         resumed: true,
-      },
+      } satisfies Budget.Funded,
     };
   if (s.path === "/session/usage")
     return {
@@ -623,7 +754,8 @@ function accountAnswer(s: Sent): Answer {
           unpriced: [],
           exhaustedAt: 5,
         },
-      },
+        lowered: { by: 101, at: Date.UTC(2026, 11, 3) },
+      } satisfies Session.UsageRecorded,
     };
   return { status: 404, body: { type: "not-found", message: "Not Found" } };
 }
@@ -634,7 +766,7 @@ const BLOCKED = "b".repeat(40);
 const MERGED = "c".repeat(40);
 
 /** The gate's one blocker, as the merge box says it. */
-const REVIEWS_BLOCKER = {
+const REVIEWS_BLOCKER: Merge.Blocker = {
   rule: "required_pull_request_reviews",
   reason: "1 approving review is required",
   hint: "Ask someone with write access to review it",
@@ -643,15 +775,16 @@ const REVIEWS_BLOCKER = {
 
 /** The Repo's answers to the issue, pull and merge tools' calls. */
 /** A root record page, as the repository object answers it (one branch past the list). */
-const RECORD_COMMIT = {
+const RECORD_COMMIT: Record_.Commit = {
   sha: HEAD,
   subject: "Wrap the header",
   at: Date.UTC(2026, 11, 3),
   author: { accountId: 101, name: "Mona" },
 };
-const RECORD_PROJECT = {
+const RECORD_PROJECT: Record_.ProjectPage = {
   path: "web",
   name: "web",
+  title: null,
   parent: "",
   statusPath: "web/STATUS.md",
   statusLine: "Shipping the header.",
@@ -661,7 +794,16 @@ const RECORD_PROJECT = {
   branch: null,
   below: 2,
 };
-const RECORD = {
+const RECORD_STATUS: Record_.Doc = {
+  path: "STATUS.md",
+  branch: "refs/heads/main",
+  markdown: "# Kiosk",
+  html: "<h1>Kiosk</h1>",
+  truncated: false,
+  tooLarge: null,
+  last: RECORD_COMMIT,
+};
+const RECORD: Record_.Summary = {
   pending: false,
   computedAt: Date.UTC(2026, 11, 3),
   config: {
@@ -677,15 +819,7 @@ const RECORD = {
   builtFrom: HEAD,
   configError: null,
   configWarnings: [],
-  status: {
-    path: "STATUS.md",
-    branch: "refs/heads/main",
-    markdown: "# Kiosk",
-    html: "<h1>Kiosk</h1>",
-    truncated: false,
-    tooLarge: null,
-    last: RECORD_COMMIT,
-  },
+  status: RECORD_STATUS,
   plan: null,
   projectsTruncated: false,
   notes: [],
@@ -713,24 +847,17 @@ const RECORD = {
   decisions: {
     open: [
       {
-        path: "decisions/width.md",
-        project: "",
-        kind: "decision",
-        number: null,
-        id: null,
-        issue: null,
-        title: "Header width",
-        front: { for: "@mona", options: ["wrap", "clip"] },
-        state: null,
-        branch: null,
-        diverged: false,
-        added: {
-          sha: HEAD,
-          at: RECORD_COMMIT.at,
-          author: RECORD_COMMIT.author,
-        },
-        changed: null,
-        edited: false,
+        ...recordFile({
+          path: "decisions/width.md",
+          kind: "decision",
+          title: "Header width",
+          front: { for: "@mona", options: ["wrap", "clip"] },
+          added: {
+            sha: HEAD,
+            at: RECORD_COMMIT.at,
+            author: RECORD_COMMIT.author,
+          },
+        }),
         decision: { oid: null, decided: null, known: true, feedback: null },
       },
     ],
@@ -742,8 +869,68 @@ const RECORD = {
   issues: { assigned: [], assignedMore: false },
 };
 
+/** A board's card, as the Repo answers it: an open issue file at the root, with what `c` says. */
+const card = (
+  c: Pick<Record_.Card, "path" | "title"> & Partial<Record_.Card>,
+): Record_.Card => ({
+  project: "",
+  number: null,
+  column: null,
+  state: null,
+  rank: null,
+  assignees: [],
+  labels: [],
+  changedAt: null,
+  branch: null,
+  diverged: false,
+  comments: 0,
+  due: null,
+  pastDue: false,
+  start: null,
+  fields: {},
+  parent: null,
+  children: null,
+  movable: true,
+  held: null,
+  schema: null,
+  ...c,
+});
+
+/** A board's column of `count` cards, the first `cards` of them, as the schema lists it. */
+const column = (
+  value: string,
+  count: number,
+  cards: readonly Record_.Card[],
+): Record_.Column => ({
+  value,
+  count,
+  cards,
+  unlisted: false,
+  color: null,
+  description: null,
+  limit: null,
+  sums: {},
+});
+
+/** A board read whole from a built index, with `b`'s project, columns and the rest it says. */
+const board = (
+  b: Pick<Record_.Board, "project" | "columns"> & Partial<Record_.Board>,
+): Record_.Board => ({
+  schema: null,
+  due: null,
+  pending: false,
+  builtFrom: null,
+  outside: [],
+  outsideMore: false,
+  truncated: false,
+  query: null,
+  description: null,
+  columnsEditable: false,
+  ...b,
+});
+
 /** Status 4 of mona/scout's, as mona/kiosk keeps it: one belief, about issue 7 there. */
-const SCOUT_STATUS = {
+const SCOUT_STATUS: Said.Val = {
   homeId: 101,
   statusId: 4,
   agentId: 2 ** 40 + 1,
@@ -755,16 +942,88 @@ const SCOUT_STATUS = {
   removed: null,
 };
 
+/** A body's string, or `or` for anything else. */
+const textOr = <T>(v: unknown, or: T): string | T =>
+  typeof v === "string" ? v : or;
+
+/** A body's number, or `or` for anything else. */
+const numberOr = (v: unknown, or: number): number =>
+  typeof v === "number" ? v : or;
+
+/** A body's strings, or none for anything else. */
+const stringsOf = (v: unknown): readonly string[] =>
+  Array.isArray(v) ? v.filter((e) => typeof e === "string") : [];
+
+/** A merge method as asked: squash or rebase, or merge for anything else. */
+const methodOf = (v: unknown): Pulls.MergeMethod =>
+  v === "squash" || v === "rebase" ? v : "merge";
+
+/** A watched thing as asked (`issue/7`); `issue/0` for anything else. */
+function thingOf(v: unknown): Watches.Thing {
+  const [kind = "", id = ""] = typeof v === "string" ? v.split("/", 2) : [];
+  return (kind === "run" ||
+    kind === "commit" ||
+    kind === "issue" ||
+    kind === "pull") &&
+    id !== ""
+    ? `${kind}/${id}`
+    : "issue/0";
+}
+
+/** What a viewer may do with an issue, allowed. */
+const ALLOWED = { allowed: true, reason: null, hint: null };
+
+/** Issue 7's page, as the Repo answers mona: its one comment, and pickers with nothing in them. */
+function issuePage(path: string): Issues.PageRead {
+  return {
+    issue: ISSUE,
+    viewer: {
+      account: PERSON.id,
+      role: "admin",
+      can: {
+        comment: ALLOWED,
+        edit: ALLOWED,
+        close: ALLOWED,
+        triage: ALLOWED,
+        lock: ALLOWED,
+        react: ALLOWED,
+      },
+      reactions: [],
+    },
+    timeline: {
+      total: 1,
+      head: [{ kind: "comment", comment: COMMENT }],
+      headNext: null,
+      // As the Repo answers an offset into a timeline that fits whole: the slice lies between
+      // the head and the tail, so it's empty, and the items are the head's.
+      middle: path.includes("timeline_from=")
+        ? { from: 1, items: [], next: null }
+        : null,
+      tailFrom: 1,
+      tail: [],
+    },
+    labels: { items: [], total: 0 },
+    milestones: { items: [], total: 0 },
+  };
+}
+
 function repoAnswer(s: Sent): Answer {
   if (s.path === "/statuses/101/4" && s.method === "GET")
     return { status: 200, body: SCOUT_STATUS };
-  if (s.path.startsWith("/answers/beliefs")) return { status: 200, body: [] };
+  if (s.path.startsWith("/answers/beliefs"))
+    return { status: 200, body: [] satisfies readonly Answers.About[] };
   if (s.path.startsWith("/statuses"))
     return s.method === "POST"
-      ? { status: 201, body: { visibility: "private" } }
+      ? {
+          status: 201,
+          body: { visibility: "private" } satisfies Said.Readers,
+        }
       : s.method === "DELETE"
         ? { status: 204, body: null }
-        : { status: 200, body: { statuses: [], next: null } };
+        : {
+            status: 200,
+            body: { statuses: [], next: null } satisfies Said.List,
+          };
   if (s.path.startsWith("/record/file?path=decisions"))
     return {
       status: 200,
@@ -776,22 +1035,19 @@ function repoAnswer(s: Sent): Answer {
   if (s.path === "/record/board?project=app")
     return {
       status: 200,
-      body: {
+      body: board({
         project: "app",
-        schema: null,
         columns: [
-          { value: "todo", count: 4, cards: [] },
-          {
-            value: "doing",
-            count: 7,
-            cards: [
-              { title: "Wrap", path: "issues/wrap.md", assignees: ["mona"] },
-            ],
-          },
+          column("todo", 4, []),
+          column("doing", 7, [
+            card({
+              title: "Wrap",
+              path: "issues/wrap.md",
+              assignees: ["mona"],
+            }),
+          ]),
         ],
-        outside: [],
-        query: null,
-      },
+      }),
     };
   if (s.path.startsWith("/record/board?layout=list"))
     return {
@@ -849,14 +1105,13 @@ function repoAnswer(s: Sent): Answer {
           read: 30,
         },
         truncated: false,
-      },
+      } satisfies Record_.BoardList,
     };
   if (s.path.startsWith("/record/board"))
     return {
       status: 200,
-      body: {
+      body: board({
         project: "projects/web",
-        schema: null,
         pending: true,
         query: s.path.includes("q=")
           ? {
@@ -875,29 +1130,25 @@ function repoAnswer(s: Sent): Answer {
             }
           : null,
         columns: [
-          {
-            value: "todo",
-            count: 9,
-            cards: Array.from({ length: 9 }, (_, i) => ({
-              path: `issues/a${String(i)}.md`,
-              number: i + 1,
-              title: `Card ${String(i)}`,
-              rank: null,
-              assignees: [],
-              labels: [],
-              due: i === 1 ? "2026-01-01" : null,
-              pastDue: i === 1,
-              parent: null,
-              children: i === 1 ? { total: 2, closed: 0, late: 1 } : null,
-              branch: i === 1 ? "plan" : null,
-              diverged: i === 1,
-              comments: 0,
-            })),
-          },
-          { value: "done", count: 0, cards: [] },
+          column(
+            "todo",
+            9,
+            Array.from({ length: 9 }, (_, i) =>
+              card({
+                path: `issues/a${String(i)}.md`,
+                number: i + 1,
+                title: `Card ${String(i)}`,
+                due: i === 1 ? "2026-01-01" : null,
+                pastDue: i === 1,
+                children: i === 1 ? { total: 2, closed: 0, late: 1 } : null,
+                branch: i === 1 ? "plan" : null,
+                diverged: i === 1,
+              }),
+            ),
+          ),
+          column("done", 0, []),
         ],
-        outside: [],
-      },
+      }),
     };
   if (s.path.startsWith("/record/schema"))
     return {
@@ -914,24 +1165,51 @@ function repoAnswer(s: Sent): Answer {
         start: "start",
         sums: [],
         warnings: [],
-      },
+      } satisfies Record_.Schema,
     };
   if (s.path.startsWith("/record/file?"))
     return {
       status: 200,
-      body: { file: { path: "issues/a.md", oid: "f".repeat(40) } },
+      body: conversation(
+        {
+          ...recordFile({
+            path: "issues/a.md",
+            oid: "f".repeat(40),
+            kind: "issue",
+            title: "A",
+          }),
+          body: "",
+          bodyTruncated: false,
+        },
+        null,
+      ),
     };
   if (s.path === "/issues/7/promote")
-    return { status: 201, body: { number: 12, path: null, commit: null } };
+    return {
+      status: 201,
+      body: {
+        number: 12,
+        path: null,
+        commit: null,
+      } satisfies Issues.Promoted,
+    };
   if (s.path === "/issues/8/promote")
     return {
       status: 201,
-      body: { number: 13, path: "issues/do-it.md", commit: "c".repeat(40) },
+      body: {
+        number: 13,
+        path: "issues/do-it.md",
+        commit: "c".repeat(40),
+      } satisfies Issues.Promoted,
     };
   if (s.path === "/record/promote")
     return {
       status: 201,
-      body: { path: "issues/do-it.md", commit: "c".repeat(40), number: null },
+      body: {
+        path: "issues/do-it.md",
+        commit: "c".repeat(40),
+        number: null,
+      } satisfies Record_.Written,
     };
   if (s.path.startsWith("/overlaps?"))
     return {
@@ -948,7 +1226,7 @@ function repoAnswer(s: Sent): Answer {
           },
         ],
         more: true,
-      },
+      } satisfies Overlap.Page,
     };
   if (s.path === "/commits" && s.method === "POST")
     return {
@@ -958,7 +1236,7 @@ function repoAnswer(s: Sent): Answer {
         tree: "d".repeat(40),
         old: HEAD,
         blobs: { "NOTES.md": "e".repeat(40) },
-      },
+      } satisfies Commits.Committed,
     };
   if (s.path === "/pulls/7/merge" && s.method === "PUT")
     return at(s.body, "sha") === BLOCKED
@@ -972,31 +1250,58 @@ function repoAnswer(s: Sent): Answer {
         }
       : {
           status: 200,
-          body: { ok: true, oid: MERGED, method: "merge", merged: true },
+          body: {
+            ok: true,
+            oid: MERGED,
+            method: "merge",
+            merged: true,
+            bypass: null,
+          } satisfies Merge.Done,
         };
   if (s.path === "/pulls/7/merge")
     return {
       status: 200,
       body: {
-        gate: { blockers: [REVIEWS_BLOCKER], mergeableState: "blocked" },
+        gate: {
+          number: 7,
+          pattern: "main",
+          approvals: [],
+          required: 1,
+          strict: false,
+          checked: true,
+          head: HEAD,
+          code: null,
+          tip: BASE,
+          bypassed: [],
+          blockers: [REVIEWS_BLOCKER],
+          failing: [],
+          requiredChecks: [],
+          mergeableState: "blocked",
+          methods: null,
+        },
         allowed: ["merge", "squash"],
         autoMerge: null,
         canMerge: false,
-      },
+        canAutoMerge: false,
+      } satisfies Merge.MergeBox,
     };
   if (s.path === "/pulls/7/queue" && s.method === "PUT")
     return {
       status: 200,
       body: {
         number: 7,
+        title: PULL.issue.title,
+        author: PULL.issue.author,
         base: "main",
         position: 2,
         state: "QUEUED",
         enqueuer: { accountId: 101, ownerId: null },
         jump: false,
         enqueuedAt: Date.UTC(2026, 11, 3),
-        head: at(s.body, "expectedHead") ?? HEAD,
-      },
+        head: textOr(at(s.body, "expectedHead"), HEAD),
+        group: null,
+        checks: null,
+      } satisfies MergeQueue.EntryVal,
     };
   if (
     (s.path === "/pulls/7/auto-merge" || s.path === "/pulls/7/queue") &&
@@ -1008,10 +1313,10 @@ function repoAnswer(s: Sent): Answer {
       status: 200,
       body: {
         enabledBy: { accountId: 101, ownerId: null },
-        method: at(s.body, "method"),
-        commitTitle: at(s.body, "commitTitle") ?? null,
+        method: methodOf(at(s.body, "method")),
+        commitTitle: textOr(at(s.body, "commitTitle"), null),
         commitMessage: null,
-      },
+      } satisfies Pulls.AutoMerge,
     };
   if (s.path.startsWith("/refs?")) {
     const prefix = new URLSearchParams(s.path.slice(6)).get("prefix") ?? "";
@@ -1024,29 +1329,47 @@ function repoAnswer(s: Sent): Answer {
           .slice(0, 1)
           .map((name) => ({ name, oid: HEAD, peeled: null })),
         next: null,
-      },
+      } satisfies Repo.Page<Refs.Val>,
     };
   }
   if (s.path === "/pulls" || s.path === "/pulls/7")
     return { status: s.method === "POST" ? 201 : 200, body: PULL };
   if (s.method === "GET" && s.path.startsWith("/pulls/7/reviews?"))
-    return { status: 200, body: { items: [SENT_BACK], next: "3" } };
+    return {
+      status: 200,
+      body: {
+        items: [SENT_BACK],
+        next: "3",
+      } satisfies Repo.Page<Pulls.ReviewVal>,
+    };
   if (s.method === "GET" && s.path.startsWith("/pulls/7/threads?"))
-    return { status: 200, body: { items: [THREAD], next: null } };
+    return {
+      status: 200,
+      body: {
+        items: [THREAD],
+        next: null,
+      } satisfies Repo.Page<Pulls.ReviewThreadVal>,
+    };
   if (s.method === "POST" && s.path === "/pulls/7/comments")
     return {
       status: 201,
       body: {
-        commentId: 12,
+        ...lineComment(12, PERSON.id, textOr(at(s.body, "body"), "")),
+        reviewId: null,
+        inReplyTo: null,
         path: "src/a.ts",
         line: 4,
+        commitOid: HEAD,
         createdAt: Date.UTC(2026, 11, 3),
-      },
+      } satisfies Pulls.ReviewCommentVal,
     };
   if (s.path === "/pulls/comments/11/resolution")
     return { status: 204, body: null };
   if (s.method === "GET" && s.path === "/pulls/comments/11")
-    return { status: 200, body: { commentId: 11, pull: 7 } };
+    return {
+      status: 200,
+      body: lineComment(11, 102, "This breaks callers."),
+    };
   if (s.path === "/pulls/comments/14/resolution")
     return { status: 503, body: { type: "unavailable", message: "later" } };
   if (s.path === "/pulls/comments/13/resolution")
@@ -1066,9 +1389,11 @@ function repoAnswer(s: Sent): Answer {
         state: "APPROVED",
         body: "",
         commitOid: HEAD,
+        revision: 1,
         submittedAt: Date.UTC(2026, 11, 3),
+        delegatedBy: [],
         version: "v1",
-      },
+      } satisfies Pulls.ReviewVal,
     };
   if (s.path === "/record?project=app")
     return {
@@ -1080,7 +1405,7 @@ function repoAnswer(s: Sent): Answer {
           path: "app",
           plan: { path: "app/PLAN.md", heading: "Plan" },
         },
-        status: { ...RECORD.status, markdown: "# App\n\nShipping the app.\n" },
+        status: { ...RECORD_STATUS, markdown: "# App\n\nShipping the app.\n" },
         projectActivity: [
           {
             ...RECORD_COMMIT,
@@ -1097,37 +1422,21 @@ function repoAnswer(s: Sent): Answer {
             project: "app",
           },
         ],
-      },
+      } satisfies Record_.Summary,
     };
   if (s.path === "/record" || s.path.startsWith("/record?"))
     return { status: 200, body: RECORD };
   if (s.path.startsWith("/issues?"))
     return {
       status: 200,
-      body: { items: [ISSUE], next: null, counts: { open: 1, closed: 0 } },
+      body: {
+        items: [ISSUE],
+        next: null,
+        counts: { open: 1, closed: 0 },
+      } satisfies Issues.List<Issues.Val>,
     };
   if (s.path.startsWith("/issues/7/page"))
-    return {
-      status: 200,
-      body: {
-        issue: ISSUE,
-        viewer: {},
-        timeline: {
-          total: 1,
-          head: [{ kind: "comment", comment: COMMENT }],
-          headNext: null,
-          // As the Repo answers an offset into a timeline that fits whole: the slice lies between
-          // the head and the tail, so it's empty, and the items are the head's.
-          middle: s.path.includes("timeline_from=")
-            ? { from: 1, items: [], next: null }
-            : null,
-          tailFrom: 1,
-          tail: [],
-        },
-        labels: { items: [], total: 0 },
-        milestones: { items: [], total: 0 },
-      },
-    };
+    return { status: 200, body: issuePage(s.path) };
   if (s.path.startsWith("/issues/comments/9"))
     return s.method === "DELETE"
       ? { status: 204, body: null }
@@ -1136,11 +1445,19 @@ function repoAnswer(s: Sent): Answer {
   if (s.path === "/issues")
     return {
       status: 201,
-      body: { ...ISSUE, number: 8, kept: "no-files", refused: null },
+      body: {
+        ...ISSUE,
+        number: 8,
+        kept: "no-files",
+        refused: null,
+      } satisfies Issues.Opened,
     };
   if (s.path === "/issues/7") return { status: 200, body: ISSUE };
   if (s.path === "/issues/9" && s.method === "GET")
-    return { status: 200, body: { ...ISSUE, number: 9, parent: 3 } };
+    return {
+      status: 200,
+      body: { ...ISSUE, number: 9, parent: 3 } satisfies Issues.Val,
+    };
   if (s.path === "/issues/4/sub_issues" && s.method === "POST")
     return at(s.body, "sub_issue_id") === 8
       ? {
@@ -1150,14 +1467,16 @@ function repoAnswer(s: Sent): Answer {
             message: "#4 has 100 sub-issues, the most an issue can have",
           },
         }
-      : { status: 201, body: { ...ISSUE, number: 4 } };
+      : { status: 201, body: { ...ISSUE, number: 4 } satisfies Issues.Val };
   if (/^\/issues\/\d+\/sub_issues?$/.test(s.path))
     return { status: s.method === "POST" ? 201 : 200, body: ISSUE };
   if (s.path === "/watches/fix/once")
     return at(s.body, "thing") === "issue/7"
       ? {
           status: 200,
-          body: { done: { what: "closed as completed", how: "", by: null } },
+          body: {
+            done: { what: "closed as completed", how: "", by: null },
+          } satisfies Watches.OnceAnswer,
         }
       : {
           status: 201,
@@ -1168,15 +1487,15 @@ function repoAnswer(s: Sent): Answer {
               ref: null,
               paths: [],
               once: {
-                thing: at(s.body, "thing"),
-                why: at(s.body, "why"),
+                thing: thingOf(at(s.body, "thing")),
+                why: textOr(at(s.body, "why"), ""),
                 expiresAt: 0,
               },
               createdAt: 0,
               updatedAt: 0,
             },
             waitsFor: "2 builds of the commit to finish",
-          },
+          } satisfies Watches.OnceAnswer,
         };
   if (s.path === "/watches/agents")
     return s.method === "DELETE"
@@ -1188,19 +1507,19 @@ function repoAnswer(s: Sent): Answer {
               accountId: PERSON.id,
               watchId: "agents",
               ref: null,
-              paths: at(s.body, "paths"),
+              paths: stringsOf(at(s.body, "paths")),
               createdAt: 0,
               updatedAt: 0,
             },
             created: true,
-          },
+          } satisfies Watches.PutAnswer,
         };
   return { status: 404, body: { type: "not-found", message: "Not Found" } };
 }
 
 /** Answers a Domain gives each tool's call, as its client decodes them. */
 /** What an agent said, as its home Tenant keeps it. */
-const SAID = {
+const SAID: Tenant.Status.Val = {
   id: 4,
   at: Date.UTC(2026, 11, 3),
   agentId: SCOUT,
@@ -1223,7 +1542,7 @@ const SAID = {
 };
 
 /** What the home answers `status_since`: the status above, and a push and an issue opened since. */
-const SINCE = {
+const SINCE: Tenant.Status.Since = {
   own: SAID,
   acted: [
     {
@@ -1248,8 +1567,14 @@ const SINCE = {
 };
 
 /** Scout's newest session, failed at its start clone, as its owner's Tenant has it. */
-const SCOUT_FAILED = {
+const SCOUT_FAILED: Tenant.Feed.AgentStats = {
   agentId: 2 ** 40 + 1,
+  events: 0,
+  lastAt: null,
+  lastPushAt: null,
+  repos: 0,
+  shared: [],
+  sharedMore: false,
   now: {
     session: "0123456789abcdef0123",
     moment: "failed",
@@ -1260,18 +1585,139 @@ const SCOUT_FAILED = {
   },
 };
 
+/** A status's issue as sent: by number or by path in a repository found by id; null for anything else. */
+function statusIssueOf(v: unknown): Tenant.Status.Val["issue"] {
+  const repoId = at(v, "repoId");
+  const repo = at(v, "repo");
+  const number = at(v, "number");
+  const path = at(v, "path");
+  if (typeof repoId !== "number" || typeof repo !== "string") return null;
+  if (typeof number === "number") return { repoId, repo, number };
+  if (typeof path === "string") return { repoId, repo, path };
+  return null;
+}
+
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
   if (s.path.startsWith("/feed/agents"))
-    return { status: 200, body: { agents: [SCOUT_FAILED] } };
+    return {
+      status: 200,
+      body: { agents: [SCOUT_FAILED] } satisfies Tenant.Feed.AgentsAnswer,
+    };
   if (s.path === "/statuses/since") return { status: 200, body: SINCE };
   return s.method === "POST"
     ? {
         status: 201,
-        body: { ...SAID, issue: at(s.body, "issue"), dropped: [] },
+        body: {
+          ...SAID,
+          issue: statusIssueOf(at(s.body, "issue")),
+          dropped: [],
+        } satisfies Tenant.Status.Said,
       }
-    : { status: 200, body: { statuses: [SAID], next: 4 } };
+    : {
+        status: 200,
+        body: { statuses: [SAID], next: 4 } satisfies Tenant.Status.List,
+      };
 }
+
+/** mona/kiosk, as the merged reads answer it to mona. */
+const KIOSK: Reads.ReposAnswer["repos"][number] = {
+  repoId: 501,
+  name: "kiosk",
+  ownerId: 101,
+  ownerLogin: "mona",
+  visibility: "public",
+  createdAt: 0,
+  description: null,
+  defaultBranch: "main",
+  parentId: null,
+  updatedAt: 0,
+  pushedAt: null,
+  lastPush: null,
+  refs: 1,
+  openPulls: 0,
+  role: "admin",
+};
+
+/** A thread on the caller's Inbox, as the Inbox lists it: read, with nothing more said of it. */
+const inboxThread = (
+  t: Pick<Inbox.Thread, "threadId" | "reason"> & Partial<Inbox.Thread>,
+): Inbox.Thread => ({
+  repo: null,
+  subject: { type: "Issue", number: 1, title: "", url: "" },
+  unread: false,
+  updatedAt: 0,
+  lastReadAt: null,
+  actor: null,
+  relation: null,
+  role: null,
+  retiredMentionId: null,
+  watch: null,
+  reach: null,
+  change: null,
+  text: null,
+  ...t,
+});
+
+/** The caller's Inbox's threads: a watch's, a mention off any repository, and two in mona/kiosk. */
+const THREADS: readonly Inbox.Thread[] = [
+  inboxThread({ threadId: 1, reason: "watch" }),
+  inboxThread({ threadId: 2, reason: "mention" }),
+  inboxThread({
+    threadId: 3,
+    reason: "goal_closed",
+    repo: { repoId: 501, tenantId: 1, visibility: "public" },
+    subject: { type: "Issue", number: 9, title: "Ship 1.0", url: "" },
+    updatedAt: Date.UTC(2026, 11, 1),
+  }),
+  inboxThread({
+    threadId: 4,
+    reason: "mention",
+    repo: { repoId: 501, tenantId: 1, visibility: "public" },
+    subject: { type: "Issue", number: 12, title: "Which font?", url: "" },
+    updatedAt: Date.UTC(2026, 11, 2),
+  }),
+];
+
+/** An open pull request of scout's in mona/kiosk, as the merged reads list it to mona. */
+const reviewListed = (
+  number: number,
+  title: string,
+  updatedAt: number,
+  waitingOn: Pulls.Stored["waitingOn"],
+): Reads.ReviewsAnswer["reviews"][number] => ({
+  repoId: 501,
+  number,
+  kind: "pull",
+  state: "open",
+  title,
+  authorId: SCOUT,
+  involved: [],
+  createdAt: updatedAt,
+  updatedAt,
+  closedAt: null,
+  mergedAt: null,
+  comments: 0,
+  pull: {
+    baseRef: "main",
+    draft: false,
+    reviewState: "none",
+    mergeable: "clean",
+    waitingOn,
+    additions: 1,
+    deletions: 0,
+    changedFiles: 1,
+    revision: 1,
+    failingRequired: [],
+    failingUrls: [],
+    checks: null,
+    myVerdict: null,
+  },
+  queue: null,
+  labels: [],
+  role: "admin",
+  waitingSince: updatedAt,
+});
 
 function answerFor(s: Sent): Answer {
   if (s.method === "POST" && s.path === "/repos")
@@ -1279,16 +1725,16 @@ function answerFor(s: Sent): Answer {
       status: 201,
       body: {
         repoId: 503,
-        name: String(at(s.body, "name")),
-        owner: { id: Number(at(s.body, "owner", "id")) },
-      },
+        name: textOr(at(s.body, "name"), ""),
+        owner: { id: numberOr(at(s.body, "owner", "id"), 0) },
+      } satisfies Repo.Created,
     };
   if (s.path === "/reads/readable")
     return {
       status: 200,
       body: {
-        found: [{ asked: "mona/kiosk", repo: { repoId: 501, name: "kiosk" } }],
-      },
+        found: [{ asked: "mona/kiosk", repo: KIOSK }],
+      } satisfies Reads.ReadableAnswer,
     };
   const code = /^\/code\/(\w+)$/.exec(s.path)?.[1];
   if (code !== undefined && at(s.body, "params", "path") === "app/PLAN.md")
@@ -1298,94 +1744,64 @@ function answerFor(s: Sent): Answer {
       headers: { "x-githost-oid": "f".repeat(40) },
     };
   if (s.path.startsWith("/marks/"))
-    return { status: 200, body: { previous: Date.UTC(2026, 11, 3) } };
+    return {
+      status: 200,
+      body: { previous: Date.UTC(2026, 11, 3) } satisfies Inbox.MarkAnswer,
+    };
   if (code !== undefined) return codeAnswer(code);
   if (s.path.startsWith("/reads/repos"))
     return {
       status: 200,
       body: {
-        repos: [
-          {
-            repoId: 501,
-            name: "kiosk",
-            ownerId: 101,
-            ownerLogin: "mona",
-            visibility: "public",
-          },
-        ],
+        repos: [KIOSK],
         cursor: "c1",
-      },
+      } satisfies Reads.ReposAnswer,
     };
   if (s.path.startsWith("/threads?"))
     return {
       status: 200,
       body: {
-        threads: [
-          { threadId: 1, reason: "watch" },
-          { threadId: 2, reason: "mention", repo: null },
-          {
-            threadId: 3,
-            reason: "goal_closed",
-            repo: { repoId: 501, tenantId: 1, visibility: "public" },
-            subject: { type: "Issue", number: 9, title: "Ship 1.0", url: "" },
-            updatedAt: Date.UTC(2026, 11, 1),
-          },
-          {
-            threadId: 4,
-            reason: "mention",
-            repo: { repoId: 501, tenantId: 1, visibility: "public" },
-            subject: {
-              type: "Issue",
-              number: 12,
-              title: "Which font?",
-              url: "",
-            },
-            updatedAt: Date.UTC(2026, 11, 2),
-          },
-        ],
+        threads: THREADS,
         next: "n",
-      },
+      } satisfies Inbox.ThreadsAnswer,
     };
   if (s.path.startsWith("/reads/reviews"))
     return {
       status: 200,
       body: {
         reviews: [
-          {
-            repoId: 501,
-            number: 7,
-            kind: "pull",
-            state: "open",
-            title: "Fix",
-            authorId: SCOUT,
-            updatedAt: Date.UTC(2026, 11, 3),
-            pull: { waitingOn: { kind: "reviewers", accounts: [PERSON.id] } },
-          },
-          {
-            repoId: 501,
-            number: 8,
-            kind: "pull",
-            state: "open",
-            title: "Not yours",
-            authorId: SCOUT,
-            updatedAt: Date.UTC(2026, 11, 6),
-            pull: { waitingOn: { kind: "author", accounts: [SCOUT] } },
-          },
+          reviewListed(7, "Fix", Date.UTC(2026, 11, 3), {
+            kind: "reviewers",
+            accounts: [PERSON.id],
+          }),
+          reviewListed(8, "Not yours", Date.UTC(2026, 11, 6), {
+            kind: "author",
+            accounts: [SCOUT],
+          }),
         ],
         cursor: null,
-      },
+      } satisfies Reads.ReviewsAnswer,
     };
   if (s.path.startsWith("/watches"))
-    return { status: 200, body: { watches: [], next: null } };
+    return {
+      status: 200,
+      body: { watches: [], next: null } satisfies Inbox.WatchesAnswer,
+    };
   if (s.path === "/deliveries/take")
-    return { status: 200, body: { delivery: null } };
+    return {
+      status: 200,
+      body: { delivery: null } satisfies Inbox.TakeAnswer,
+    };
   if (s.path === "/messages")
-    return { status: 200, body: { messageId: "m-" + s.name } };
+    return {
+      status: 200,
+      body: { messageId: "m-" + s.name } satisfies Inbox.MessageAnswer,
+    };
   return { status: 204, body: null };
 }
 
 /** A diff's file, its patch over main's 8,000 characters. */
-const LONG_FILE = {
+const LONG_FILE: CodeDiffFile = {
   path: "src/a.ts",
   oldPath: null,
   status: "modified",
@@ -1400,9 +1816,12 @@ const LONG_FILE = {
 
 /** RepoService's code surface, by action, for mona/kiosk. */
 function codeAnswer(action: string): Answer {
-  const ok = (value: unknown): Answer => ({
+  const ok = <A extends keyof CodeActions>(
+    _action: A,
+    value: CodeActions[A]["answer"],
+  ): Answer => ({
     status: 200,
-    body: { ok: true, status: 200, value },
+    body: { ok: true, value } satisfies CodeAnswered<CodeActions[A]["answer"]>,
   });
   switch (action) {
     case "blob":
@@ -1412,7 +1831,7 @@ function codeAnswer(action: string): Answer {
         headers: { "x-githost-oid": "c".repeat(40), "x-githost-size": "9" },
       };
     case "tree":
-      return ok({
+      return ok("tree", {
         ref: "main",
         commit: "a".repeat(40),
         path: "src",
@@ -1421,12 +1840,12 @@ function codeAnswer(action: string): Answer {
         total: 0,
       });
     case "history":
-      return ok({ commits: [], next: "k2", scanned: 3 });
+      return ok("history", { commits: [], next: "k2", scanned: 3 });
     case "log":
-      return ok([]);
+      return ok("log", []);
     case "compare":
     case "diff":
-      return ok({
+      return ok(action, {
         base: "a",
         head: "b",
         mergeBase: null,
@@ -1436,7 +1855,7 @@ function codeAnswer(action: string): Answer {
         filesTruncated: false,
       });
     case "search":
-      return ok({
+      return ok("search", {
         total_count: 1,
         incomplete_results: false,
         items: [
@@ -1460,7 +1879,7 @@ function codeAnswer(action: string): Answer {
     default:
       return {
         status: 200,
-        body: { refused: "not-found", message: "Not Found" },
+        body: { refused: "not-found", message: "Not Found" } satisfies Refused,
       };
   }
 }
@@ -1604,16 +2023,7 @@ describe("each tool", () => {
       "/reads/repos?cursor=c0&limit=100",
     ]);
     expect(at(r.body, "result", "structuredContent")).toEqual({
-      repositories: [
-        {
-          full_name: "mona/kiosk",
-          repoId: 501,
-          name: "kiosk",
-          ownerId: 101,
-          ownerLogin: "mona",
-          visibility: "public",
-        },
-      ],
+      repositories: [{ full_name: "mona/kiosk", ...KIOSK }],
       next_after: "c1",
     });
     const bad = await callTool(w, w.accounts.person.token, "repos", {
@@ -1624,12 +2034,21 @@ describe("each tool", () => {
   });
 
   it("status asks once about a belief it dropped, to be answered in the next status", async () => {
-    const dropped = [{ status: 3, n: 2, belief: "Nobody calls it." }];
+    const dropped: Tenant.Status.Said["dropped"] = [
+      { status: 3, n: 2, belief: "Nobody calls it." },
+    ];
     const w = fakeWorld({
       reads: answerFor,
       tenant: (s) =>
         s.method === "POST" && s.path === "/statuses"
-          ? { status: 201, body: { ...SAID, issue: null, dropped } }
+          ? {
+              status: 201,
+              body: {
+                ...SAID,
+                issue: null,
+                dropped,
+              } satisfies Tenant.Status.Said,
+            }
           : tenantAnswer(s),
       repo: repoAnswer,
     });
@@ -1770,7 +2189,10 @@ describe("each tool", () => {
 
   it("status refuses, with how to say it, an issue off its form, one in a repository unseen, and a person", async () => {
     const w = fakeWorld({
-      reads: () => ({ status: 200, body: { found: [] } }),
+      reads: () => ({
+        status: 200,
+        body: { found: [] } satisfies Reads.ReadableAnswer,
+      }),
       tenant: tenantAnswer,
     });
     const refusal = async (who: "agent" | "person", issue: string) => {
@@ -1809,6 +2231,7 @@ describe("each tool", () => {
           text: "Moving the carriers",
           issue: "mona/kiosk#7",
           assuming: ["One server runs it; I haven't checked."],
+          // The home keeps which repository answered, never the decision file's path.
           answered: [
             {
               assuming: "One server runs it; I haven't checked.",
@@ -1857,7 +2280,7 @@ describe("each tool", () => {
           ],
           next: 3,
           readsIssues: true,
-        },
+        } satisfies Tenant.Status.Beside,
       }),
     });
     const r = await callTool(w, w.accounts.agent.token, "statuses", {
@@ -1900,7 +2323,7 @@ describe("each tool", () => {
                   },
                 ],
                 next: 4,
-              },
+              } satisfies Said.List,
             }
           : repoAnswer(s),
     });
@@ -1945,14 +2368,18 @@ describe("each tool", () => {
       ["i101", "GET", "/threads?all=true&limit=50"],
     ]);
     expect(at(r.body, "result", "structuredContent")).toEqual({
-      threads: [{ threadId: 1, reason: "watch" }],
+      threads: THREADS.filter((t) => t.reason === "watch"),
       next: "n",
     });
     // What the Inbox kept back is passed on.
     const held = fakeWorld({
       inbox: () => ({
         status: 200,
-        body: { threads: [], next: null, withheld: ["issues"] },
+        body: {
+          threads: [],
+          next: null,
+          withheld: ["issues"],
+        } satisfies Inbox.ThreadsAnswer,
       }),
     });
     const quiet = await callTool(
@@ -2317,14 +2744,22 @@ describe("the issue tools", () => {
   });
 
   it("issue names a cross-reference's source where the caller reads it, and only says so where it doesn't", async () => {
-    const xref = (eventId: number, repoId: number, number: number) => ({
+    const xref = (
+      eventId: number,
+      repoId: number,
+      number: number,
+    ): Issues.TimelineItem => ({
       kind: "event",
       event: {
         eventId,
         issue: 7,
         actor: null,
         at: Date.UTC(2026, 11, 2),
-        data: { event: "cross-referenced" },
+        data: {
+          event: "cross-referenced",
+          sourceRepoId: repoId,
+          sourceNumber: number,
+        },
         source: {
           repoId,
           number,
@@ -2338,15 +2773,12 @@ describe("the issue tools", () => {
     });
     const w = fakeWorld({
       repo: (s) => {
-        const a = repoAnswer(s);
-        if (s.path !== "/issues/7/page") return a;
-        const page: object =
-          typeof a.body === "object" && a.body !== null ? a.body : {};
+        if (s.path !== "/issues/7/page") return repoAnswer(s);
         const items = [xref(1, 501, 3), xref(2, 502, 4), xref(3, 999, 5)];
         return {
-          ...a,
+          status: 200,
           body: {
-            ...page,
+            ...issuePage(s.path),
             timeline: {
               total: items.length,
               head: items,
@@ -2355,7 +2787,7 @@ describe("the issue tools", () => {
               tailFrom: items.length,
               tail: [],
             },
-          },
+          } satisfies Issues.PageRead,
         };
       },
       reads: (s) =>
@@ -2365,11 +2797,18 @@ describe("the issue tools", () => {
               body: {
                 found: [
                   {
-                    asked: 502,
-                    repo: { repoId: 502, ownerLogin: "hubot", name: "kiosk" },
+                    // An id is answered by the repository's name.
+                    asked: "hubot/kiosk",
+                    repo: {
+                      ...KIOSK,
+                      repoId: 502,
+                      ownerId: 102,
+                      ownerLogin: "hubot",
+                      role: "read",
+                    },
                   },
                 ],
-              },
+              } satisfies Reads.ReadableAnswer,
             }
           : answerFor(s),
     });
@@ -2450,7 +2889,11 @@ describe("the issue tools", () => {
   });
 
   it("issue shows each agent's newest status and its earlier guesses, not one removed, and answers without them", async () => {
-    const said = (statusId: number, text: string, assuming: string[] = []) => ({
+    const said = (
+      statusId: number,
+      text: string,
+      assuming: string[] = [],
+    ): Said.Val => ({
       homeId: 101,
       statusId,
       agentId: SCOUT,
@@ -2465,7 +2908,7 @@ describe("the issue tools", () => {
         path: null,
         byId: null,
       })),
-      removed: null as { by: number; at: number } | null,
+      removed: null,
     });
     const read = async (
       answer: Answer,
@@ -2492,7 +2935,7 @@ describe("the issue tools", () => {
             { ...said(2, ""), removed: { by: 101, at: 9 } },
           ],
           next: null,
-        },
+        } satisfies Said.List,
       }),
     ).toEqual([
       { agent: "mona/scout", at: "2026-12-05T00:00:00.000Z", text: "Done" },
@@ -2513,7 +2956,10 @@ describe("the issue tools", () => {
     const failed = { status: 403, body: { type: "forbidden", message: "no" } };
     expect(await read(failed)).toBeUndefined();
     expect(await read(failed, "statuses_error")).toMatch(/couldn't be read/);
-    const none = { status: 200, body: { statuses: [], next: null } };
+    const none = {
+      status: 200,
+      body: { statuses: [], next: null } satisfies Said.List,
+    };
     expect(await read(none, "statuses_error")).toBeUndefined();
   });
 
@@ -2797,7 +3243,7 @@ describe("the watch tools", () => {
                 subscribed: at(s.body, "subscribed") === true,
                 reason: "manual",
                 at: 1,
-              },
+              } satisfies Issues.Subscription,
             }
           : repoAnswer(s),
     });
@@ -3079,7 +3525,7 @@ describe("comments on a pull request's lines", () => {
   });
 
   it("review_pull_request keeps a review pending without an event, telling nobody, and submits it by its id", async () => {
-    const DRAFT = {
+    const DRAFT: Pulls.ReviewVal = {
       repoId: 501,
       reviewId: 9,
       pull: 7,
@@ -3088,7 +3534,9 @@ describe("comments on a pull request's lines", () => {
       state: "PENDING",
       body: "@mona/scout, a look?",
       commitOid: HEAD,
+      revision: null,
       submittedAt: null,
+      delegatedBy: [],
       version: "v1",
     };
     const w = fakeWorld({
@@ -3102,13 +3550,14 @@ describe("comments on a pull request's lines", () => {
               review: DRAFT,
               comments: [
                 {
+                  commentId: 1,
                   path: "src/a.ts",
                   line: 4,
                   side: "RIGHT",
                   body: "@mona/scout again",
                 },
               ],
-            },
+            } satisfies Pulls.PendingReviewVal,
           };
         if (
           s.method === "POST" &&
@@ -3119,15 +3568,32 @@ describe("comments on a pull request's lines", () => {
             body: {
               review: DRAFT,
               comments: [
-                { path: "src/a.ts", line: 4, side: "RIGHT", body: "x" },
-                { path: "src/b.ts", line: 2, side: "RIGHT", body: "y" },
+                {
+                  commentId: 1,
+                  path: "src/a.ts",
+                  line: 4,
+                  side: "RIGHT",
+                  body: "x",
+                },
+                {
+                  commentId: 2,
+                  path: "src/b.ts",
+                  line: 2,
+                  side: "RIGHT",
+                  body: "y",
+                },
               ],
-            },
+            } satisfies Pulls.PendingReviewVal,
           };
         if (s.path === "/pulls/7/reviews/pending/events")
           return {
             status: 200,
-            body: { ...DRAFT, state: "APPROVED", submittedAt: 1 },
+            body: {
+              ...DRAFT,
+              state: "APPROVED",
+              revision: 1,
+              submittedAt: 1,
+            } satisfies Pulls.ReviewVal,
           };
         return repoAnswer(s);
       },
@@ -3640,7 +4106,15 @@ describe("the supervisor tools", () => {
       account: accountAnswer,
       tenant: (s) =>
         s.path.startsWith("/timeline?")
-          ? { status: 200, body: { events: [], next: null, retainedSince: 0 } }
+          ? {
+              status: 200,
+              body: {
+                events: [],
+                next: null,
+                retainedSince: 0,
+                unheard: null,
+              } satisfies Tenant.Timeline.Page,
+            }
           : tenantAnswer(s),
     });
     await callTool(t, t.accounts.person.token, "timeline", { org: "acme" });
@@ -3666,18 +4140,16 @@ describe("the supervisor tools", () => {
   it("agents shows what an agent is on only where the caller reads its repository", async () => {
     const w = fakeWorld({
       // The goal is on mona/secret, which the caller doesn't read (answerFor finds mona/kiosk only).
-      account: (s) => {
-        const answer = accountAnswer(s);
-        if (!s.path.startsWith("/agents?")) return answer;
-        const [agent] = [at(answer.body, "agents")].flat();
-        return {
-          ...answer,
-          body: {
-            agents: [{ ...Object(agent), goal: "mona/secret#4" }],
-            next: null,
-          },
-        };
-      },
+      account: (s) =>
+        s.path.startsWith("/agents?")
+          ? {
+              status: 200,
+              body: {
+                agents: [{ ...SCOUT_IN_TREE, goal: "mona/secret#4" }],
+                next: null,
+              } satisfies Agents.TreePage,
+            }
+          : accountAnswer(s),
       reads: answerFor,
       tenant: tenantAnswer,
     });
@@ -3693,7 +4165,7 @@ describe("the supervisor tools", () => {
   });
 
   it("timeline reads the tree below the caller in one read at its home, leaving out pushes it can't read", async () => {
-    const events = {
+    const events: Tenant.Timeline.Page = {
       events: [
         {
           id: "m3",
@@ -3736,12 +4208,6 @@ describe("the supervisor tools", () => {
           after: { goal: "mona/kiosk#7" },
         },
         {
-          id: "z1",
-          at: Date.UTC(2026, 11, 1, 6),
-          agentId: SCOUT,
-          kind: "later",
-        },
-        {
           id: "p1.1",
           at: Date.UTC(2026, 11, 1),
           agentId: SCOUT,
@@ -3754,13 +4220,29 @@ describe("the supervisor tools", () => {
       ],
       next: "1.1.1.1",
       retainedSince: 0,
+      unheard: null,
+    };
+    // With a kind newer than this tool among them: off Timeline.Event on purpose, as a newer Tenant
+    // would send it.
+    const later = {
+      ...events,
+      events: [
+        ...events.events.slice(0, 4),
+        {
+          id: "z1",
+          at: Date.UTC(2026, 11, 1, 6),
+          agentId: SCOUT,
+          kind: "later",
+        },
+        ...events.events.slice(4),
+      ],
     };
     const w = fakeWorld({
       account: accountAnswer,
       reads: answerFor,
       tenant: (s) =>
         s.path.startsWith("/timeline?")
-          ? { status: 200, body: events }
+          ? { status: 200, body: later }
           : tenantAnswer(s),
     });
     const r = await callTool(w, w.accounts.person.token, "timeline", {});
@@ -3803,7 +4285,10 @@ describe("the supervisor tools", () => {
       account: accountAnswer,
       tenant: (s) =>
         s.path.startsWith("/timeline?")
-          ? { status: 200, body: { ...events, events: [] } }
+          ? {
+              status: 200,
+              body: { ...events, events: [] } satisfies Tenant.Timeline.Page,
+            }
           : tenantAnswer(s),
     });
     await callTool(one, one.accounts.person.token, "timeline", {
@@ -3926,8 +4411,11 @@ describe("the supervisor tools", () => {
           revoked: false,
         },
         chain: [SCOUT, 101],
-        token: { token: "gha_first" },
-      },
+        token: {
+          token: "gha_first",
+          view: CREDENTIAL_FIXTURES.makeAFineGrainedToken.answer.view,
+        },
+      } satisfies Agents.Created,
     },
     started?: Answer,
   ) =>
@@ -3937,9 +4425,9 @@ describe("the supervisor tools", () => {
         body: {
           found:
             at(s.body, "names", 0, "name") === "kiosk"
-              ? [{ asked: "mona/kiosk", repo: { repoId: 501 } }]
+              ? [{ asked: "mona/kiosk", repo: KIOSK }]
               : [],
-        },
+        } satisfies Reads.ReadableAnswer,
       }),
       account: (s) =>
         s.path === "/agents" && s.method === "POST"
@@ -4104,7 +4592,7 @@ describe("the supervisor tools", () => {
   });
 
   it("an agent funds its report out of its own headroom, and hears what's left when it's short", async () => {
-    const allot = (answer: unknown) =>
+    const allot = (answer: Budget.Allotted) =>
       fakeWorld({
         account: (s) =>
           s.path.startsWith("/budget/children/")
@@ -4294,7 +4782,10 @@ describe("send", () => {
     const passed = fakeWorld({
       inbox: () => ({
         status: 201,
-        body: { messageId: "m-9", to: { id: 101, login: "mona" } },
+        body: {
+          messageId: "m-9",
+          to: { id: 101, login: "mona" },
+        } satisfies Inbox.MessageAnswer,
       }),
     });
     const on = await callTool(passed, passed.accounts.agent.token, "send", {
@@ -4327,7 +4818,7 @@ describe("receipts", () => {
                   s.name === "i" + String(SCOUT)
                     ? Date.UTC(2026, 11, 16, 7)
                     : null,
-              },
+              } satisfies Inbox.MessageState,
             },
     });
     const r = await callTool(w, w.accounts.agent.token, "receipts", {
@@ -4447,7 +4938,7 @@ describe("whoami", () => {
       text: string,
       repoId: number | null,
       at: number,
-    ) => ({
+    ): Tenant.Status.Val => ({
       ...SAID,
       id: at,
       agentId,
@@ -4477,7 +4968,7 @@ describe("whoami", () => {
           maker: { accountId: 101, status: null },
           beside: { agents: beside, total: 15, capped: false },
           made: { agents: [], total: 0, capped: false },
-        },
+        } satisfies Tenant.Status.Around,
       }),
     });
     const r = await callTool(w, w.accounts.agent.token, "whoami", {});
@@ -4530,22 +5021,29 @@ describe("whoami", () => {
 });
 
 describe("what an agent sees of those around it", () => {
-  const val = (agentId: number, repoId: number | null) => ({
+  const val = (agentId: number, repoId: number | null): Tenant.Status.Val => ({
     ...SAID,
     agentId,
     text: "said by " + String(agentId),
     issue: repoId === null ? null : { repoId, repo: "mona/kiosk", number: 7 },
   });
-  const NONE = { agents: [], total: 0, capped: false };
-  const group = (agentId: number, repoId: number | null) => ({
+  const NONE: Tenant.Status.Around["made"] = {
+    agents: [],
+    total: 0,
+    capped: false,
+  };
+  const group = (
+    agentId: number,
+    repoId: number | null,
+  ): Tenant.Status.Around["made"] => ({
     agents: [{ agentId, status: val(agentId, repoId) }],
     total: 1,
     capped: false,
   });
   const look = async (
-    body: Readonly<Record<string, unknown>>,
+    body: Partial<Tenant.Status.Around>,
     as: Partial<Principal> = {},
-    visibility = "private",
+    visibility: (typeof KIOSK)["visibility"] = "private",
   ): Promise<unknown> => {
     const { bindings } = fakeWorld({
       tenant: () => ({
@@ -4558,13 +5056,13 @@ describe("what an agent sees of those around it", () => {
           beside: NONE,
           made: NONE,
           ...body,
-        },
+        } satisfies Tenant.Status.Around,
       }),
       reads: () => ({
         status: 200,
         body: {
-          found: [{ asked: "mona/kiosk", repo: { repoId: 501, visibility } }],
-        },
+          found: [{ asked: "mona/kiosk", repo: { ...KIOSK, visibility } }],
+        } satisfies Reads.ReadableAnswer,
       }),
     });
     const a = await around({
@@ -5014,7 +5512,6 @@ describe("commit_files' replace", () => {
         status: 200,
         body: {
           ok: true,
-          status: 200,
           value: {
             files: [at(s.body, "params", "paths")]
               .flat()
@@ -5025,7 +5522,7 @@ describe("commit_files' replace", () => {
                   : { path, oid: OID, text: files[path] },
               ),
           },
-        },
+        } satisfies CodeAnswered<CodeActions["blobs"]["answer"]>,
       }),
     });
   const commit = (
