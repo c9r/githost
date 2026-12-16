@@ -495,7 +495,6 @@ async function commitReceive(
   return report;
 }
 
-  req: ReceiveCommit,
 /**
  * A receive's commit, its caller's claim already checked: git's push (commitReceive), api's import
  * (imports-ops.ts), which checks and stores its pack as a push does, or a ref pointed at an object
