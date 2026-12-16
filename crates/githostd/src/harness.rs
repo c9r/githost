@@ -4,8 +4,10 @@
 //! the runner starts, wakes, stops and lists, and doesn't supervise.
 
 use serde::Deserialize;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 pub type Res<T> = Result<T, String>;
@@ -116,19 +118,43 @@ pub(crate) fn run(
         c.current_dir(d);
     }
     let mut child = c.spawn().map_err(|e| format!("{program}: {e}"))?;
-    // Read both pipes on threads so a chatty child can't block on a full pipe.
-    let mut out = child.stdout.take().unwrap();
-    let mut err = child.stderr.take().unwrap();
-    let to = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = std::io::Read::read_to_string(&mut out, &mut s);
-        s
-    });
-    let te = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = std::io::Read::read_to_string(&mut err, &mut s);
-        s
-    });
+    // Read both pipes on threads so a chatty child can't block on a full pipe. What they read is
+    // shared as it comes: a process the child leaves behind (Claude Code's daemon, or one it
+    // starts) can hold the pipes open for ever, and its end must never wait on that.
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let err = Arc::new(Mutex::new(Vec::new()));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    for (pipe, into) in [
+        (
+            child
+                .stdout
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+            out.clone(),
+        ),
+        (
+            child
+                .stderr
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+            err.clone(),
+        ),
+    ] {
+        let done = done_tx.clone();
+        std::thread::spawn(move || {
+            if let Some(mut pipe) = pipe {
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = pipe.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    into.lock().unwrap().extend_from_slice(&buf[..n]);
+                }
+            }
+            let _ = done.send(());
+        });
+    }
+    drop(done_tx);
     let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
@@ -145,12 +171,23 @@ pub(crate) fn run(
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    Ok((
-        status.code().unwrap_or(-1),
-        to.join().unwrap_or_default(),
-        te.join().unwrap_or_default(),
-    ))
+    // It has exited: what it wrote is in the pipes. Both readers finish at once unless something
+    // it left running still holds them; then what was read by now is the answer.
+    let pipes_by = Instant::now() + PIPES_AFTER_EXIT;
+    for _ in 0..2 {
+        if done_rx
+            .recv_timeout(pipes_by.saturating_duration_since(Instant::now()))
+            .is_err()
+        {
+            break;
+        }
+    }
+    let text = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap()).into_owned();
+    Ok((status.code().unwrap_or(-1), text(&out), text(&err)))
 }
+
+/// How long a finished child's pipes are read for: a process it left running may hold them open.
+const PIPES_AFTER_EXIT: Duration = Duration::from_secs(3);
 
 impl Claude {
     /// Flags that Claude Code doesn't restore on a plain resume.
@@ -362,6 +399,31 @@ fn last_lines(a: &str, b: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `claude --bg` exits at once, and what it started may hold its output open for as long as
+    /// the container lives: a start on githost.ai waited on that for ever, its session "starting".
+    #[test]
+    fn a_child_that_leaves_its_pipes_held_is_answered_when_it_exits() {
+        let began = Instant::now();
+        let (code, out, _) = run(
+            "/bin/sh",
+            &[
+                "-c".into(),
+                "echo backgrounded; (sleep 60 &) ; exit 0".into(),
+            ],
+            None,
+            &[("PATH".into(), "/usr/bin:/bin".into())],
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "backgrounded");
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "waited {:?} on a pipe its grandchild held",
+            began.elapsed()
+        );
+    }
 
     fn row(status: Option<&str>, state: Option<&str>) -> Row {
         serde_json::from_value(serde_json::json!({ "status": status, "state": state })).unwrap()

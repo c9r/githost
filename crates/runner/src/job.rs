@@ -1646,12 +1646,10 @@ impl Runner<'_> {
     /// Anything more (another repository or ref, submodules, LFS, part of the tree, another
     /// credential) is for the real actions/checkout.
     fn can_checkout(&self, with: &Value) -> bool {
-        let g = &self.env.github;
         let s = |k: &str| Self::with_str(with, k);
         let on = |k: &str| s(k).is_some_and(|v| !v.eq_ignore_ascii_case("false"));
-        let this_ref = |r: &str| ["sha", "ref", "ref_name", "head_ref"].iter().any(|k| expr::to_string(&g[*k]) == r) || format!("refs/heads/{r}") == expr::to_string(&g["ref"]);
         s("repository").is_none_or(|r| r.eq_ignore_ascii_case(&self.env.repo))
-            && s("ref").is_none_or(|r| this_ref(&r))
+            && s("ref").is_none_or(|r| names_the_runs_commit(&self.env.github, &r))
             && s("token").is_none_or(|t| self.env.token.as_deref() == Some(t.as_str()))
             && !["submodules", "lfs", "sparse-checkout", "filter", "ssh-key", "fetch-tags", "github-server-url"].iter().any(|k| on(k))
     }
@@ -1804,6 +1802,16 @@ fn passed_env(names: Option<&str>, get: impl Fn(&str) -> Option<String>) -> Vec<
     names.unwrap_or("").split_whitespace().filter(|k| seen.insert(*k)).filter_map(|k| get(k).map(|v| (k.to_string(), v))).collect()
 }
 
+/// Whether checkout's `ref` names the commit the job runs at, which the built-in checks out. Under
+/// pull_request_target the job runs at the default branch's tip, and `head_ref` names the pull's
+/// branch: that goes to the real checkout, which a fork's head can't reach (githost lends these jobs
+/// none of a fork's commits).
+fn names_the_runs_commit(g: &Value, r: &str) -> bool {
+    let target = expr::to_string(&g["event_name"]) == "pull_request_target";
+    let ours: &[&str] = if target { &["sha", "ref", "ref_name"] } else { &["sha", "ref", "ref_name", "head_ref"] };
+    ours.iter().any(|k| expr::to_string(&g[*k]) == r) || format!("refs/heads/{r}") == expr::to_string(&g["ref"])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1846,6 +1854,16 @@ mod tests {
         assert_eq!(t(&[here, ("GH_TOKEN", "a"), ("GH_ENTERPRISE_TOKEN", "c")]), None);
         assert_eq!(t(&[("GH_HOST", "github.com"), ("GH_TOKEN", "a")]), None);
         assert_eq!(authority("https://u@Git.example.com:8443/x?y"), "Git.example.com:8443");
+    }
+
+    #[test]
+    fn pull_request_target_checks_out_its_own_commit_only() {
+        let pull = serde_json::json!({"event_name": "pull_request", "sha": "h", "ref": "refs/pull/1/head", "ref_name": "1/head", "head_ref": "fix"});
+        assert!(names_the_runs_commit(&pull, "fix"));
+        let target = serde_json::json!({"event_name": "pull_request_target", "sha": "t", "ref": "refs/heads/main", "ref_name": "main", "head_ref": "fix"});
+        assert!(names_the_runs_commit(&target, "main"));
+        assert!(names_the_runs_commit(&target, "t"));
+        assert!(!names_the_runs_commit(&target, "fix"), "the pull's branch isn't the commit it runs at");
     }
 
     #[test]

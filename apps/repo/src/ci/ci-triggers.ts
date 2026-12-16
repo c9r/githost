@@ -162,9 +162,16 @@ function startsOn(top: Record<string, unknown>, e: TriggerEvent): boolean {
 
 /**
  * The events that run the default branch's workflows at its tip, whatever they're about, with the
- * types GitHub starts them for when a workflow names none: all of them.
+ * types GitHub starts them for when a workflow names none: all of them, but pull_request_target's,
+ * which are a pull's (opened, synchronize, reopened). pull_request_target is recorded at its pull's
+ * event (ci-dispatch-ops.ts targetDispatchFor), and judged by the planner, which reads its branch and
+ * path filters too.
  */
-const DEFAULT_BRANCH_EVENTS = ["issues", "issue_comment"] as const;
+const DEFAULT_BRANCH_EVENTS = [
+  "issues",
+  "issue_comment",
+  "pull_request_target",
+] as const;
 type DefaultBranchEvent = (typeof DEFAULT_BRANCH_EVENTS)[number];
 
 /** A workflow of the default branch: what it listens for there besides pushes and pulls. */
@@ -232,7 +239,19 @@ function listeningOf(content: string): Listening | null {
     (event): Ask => [event, typesOf(record(map[event])?.["types"])],
   );
   const events = DEFAULT_BRANCH_EVENTS.flatMap((event) =>
-    asks.flatMap(([name, types]) => (name === event ? [{ event, types }] : [])),
+    asks.flatMap(([name, types]) =>
+      name !== event
+        ? []
+        : [
+            {
+              event,
+              types:
+                types === null && event === "pull_request_target"
+                  ? PULL_TYPES
+                  : types,
+            },
+          ],
+    ),
   );
   const asked = asks.some(([event]) => event === "schedule");
   if (!asked) return { name, asks, events, schedules: [], problem: null };

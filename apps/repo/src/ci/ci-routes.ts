@@ -895,6 +895,24 @@ const CI_ROUTES: readonly Route[] = [
   },
   {
     aspect: "ci",
+    method: "GET",
+    path: "/ci/pull-target",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Whether pull_request_target runs (members:admin, which is administration: write): Ci.PullTarget {allowed, held, workflows}, the default branch's workflow files that ask for it. A public repository holds its runs until it's allowed.",
+  },
+  {
+    aspect: "ci",
+    method: "PUT",
+    path: "/ci/pull-target",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Allow pull_request_target, or stop allowing it (members:admin): {allowed}, else 422. As of the next pull event. Ci.PullTarget.",
+  },
+  {
+    aspect: "ci",
     method: "POST",
     path: "/ci/job/rate",
     accepts: [job],
