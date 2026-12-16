@@ -14,6 +14,7 @@ import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
@@ -55,6 +56,12 @@ function applyRefs(
     write,
     now,
     atomic,
+  );
+  PacksSql.reachStray(
+    access.context.sql,
+    commands.flatMap((c, i) =>
+      results[i]?.ok === true && c.new !== ZERO_OID ? [c.new] : [],
+    ),
   );
   // The repository's row at the payer's Tenant follows every write that moved a ref: pushed_at
   // first (a push's, which GitHub's `pushed` order reads), then its facts.

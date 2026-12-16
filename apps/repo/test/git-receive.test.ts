@@ -1417,6 +1417,46 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+  it("marks a pack that holds a refused ref's commits, so no fetch streams it, until a ref reaches them", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) => stored(h));
+    const claim = await pushClaim(OWNER);
+    const strays = () =>
+      sql(r.repoId, (s) => PacksSql.select(s).map((p) => p.stray));
+    const stale = { ref: "refs/heads/main", old: B, new: C };
+    await push(
+      claim,
+      r.name,
+      [stale, { ref: "refs/heads/topic", old: ZERO_OID, new: B }],
+      engine,
+    );
+    expect(await strays()).toEqual([[C]]);
+    expect(
+      await sql(r.repoId, (s) => PacksSql.selectWork(s, "reclaim")),
+      "a scan is due",
+    ).toBeDefined();
+    // The same commit by another ref: nothing in the pack is out of reach.
+    const { engine: none } = fakeEngine((h) => stored(h, { stored: false }));
+    await push(
+      claim,
+      r.name,
+      [{ ref: "refs/heads/again", old: ZERO_OID, new: C }],
+      none,
+    );
+    expect(await strays()).toEqual([undefined]);
+    // Refused before the engine had the push (a ref nobody may write): its tip has no name here.
+    await push(
+      claim,
+      r.name,
+      [
+        { ref: "refs/archive/x", old: ZERO_OID, new: C },
+        { ref: "refs/heads/other", old: ZERO_OID, new: B },
+      ],
+      engine,
+    );
+    expect(await strays()).toEqual([undefined, [PacksSql.UNKNOWN_TIP]]);
+  });
+
   it("tells the pusher of other work already changing the paths it changed, in the report's messages", async () => {
     const r = await repository("private", [
       ["refs/heads/main", A],

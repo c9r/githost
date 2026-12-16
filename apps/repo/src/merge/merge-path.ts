@@ -795,6 +795,8 @@ async function queueGroup(
           agent: String(by),
           cut: null,
           merged: null,
+          // The group's ref, or its base at the landing, reaches it; dropped before, nothing does.
+          stray: [out.oid],
         },
         PacksSql.UNCOUNTED,
         at,
