@@ -7,7 +7,6 @@ import * as PushHooksSql from "./pushhooks-sql.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Events from "../events/events.ts";
-import { isEnded } from "../refs/refs.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 import { nameOf } from "./pushhooks-about.ts";
 import type * as PushHooksEvents from "./pushhooks-events.ts";
@@ -114,8 +113,6 @@ function recorded(
 ): void {
   if (event.actor === null || event.actor.accountId <= 0) return;
   const { ref } = event.payload;
-  // Saved work starts nothing (refs.ts isEnded), as it starts no build.
-  if (typeof ref === "string" && isEnded(ref)) return;
   const happened = WebhooksOps.githubEvents(event);
   if (happened.length === 0) return;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
