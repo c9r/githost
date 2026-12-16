@@ -1008,6 +1008,7 @@ void describe("metering", () => {
     output_tokens: 1,
     cache_read_input_tokens: 0,
     cache_creation_input_tokens: 0,
+    ephemeral_1h_input_tokens: 0,
   });
 
   void test("a turn's requests summed by model; a failed report waits for the next, the same turn ids", async () => {
@@ -1401,7 +1402,9 @@ void describe("in Claude Code", () => {
             input_tokens: 10,
             output_tokens: 2,
             cache_read_input_tokens: 100,
-            cache_creation_input_tokens: 0,
+            cache_creation_input_tokens: 40,
+            ephemeral_5m_input_tokens: 10,
+            ephemeral_1h_input_tokens: 30,
           },
         };
       }
@@ -1434,7 +1437,8 @@ void describe("in Claude Code", () => {
           input_tokens: 20,
           output_tokens: 4,
           cache_read_input_tokens: 200,
-          cache_creation_input_tokens: 0,
+          cache_creation_input_tokens: 80,
+          ephemeral_1h_input_tokens: 60,
         },
         {
           model: "claude-haiku-5-5",
@@ -1442,7 +1446,8 @@ void describe("in Claude Code", () => {
           input_tokens: 10,
           output_tokens: 2,
           cache_read_input_tokens: 100,
-          cache_creation_input_tokens: 0,
+          cache_creation_input_tokens: 40,
+          ephemeral_1h_input_tokens: 30,
         },
       ]);
 
