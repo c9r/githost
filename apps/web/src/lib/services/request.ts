@@ -198,6 +198,7 @@ export function services(init: ServicesInit): Services {
         };
         return codeReads({
           client,
+          viewer: viewerId === null ? undefined : { accountId: viewerId },
           access: {
             RepoService: e.RepoService,
             claim: await claim("repo", "code"),
