@@ -37,6 +37,8 @@ interface World {
   readonly tenant: string[];
   /** The root directory's rows by commit, as the engine would read them. */
   readonly roots: Map<string, Rows>;
+  /** Commits stored that no tip of this repository reaches. */
+  readonly strangers: Set<string>;
 }
 
 function world(
@@ -46,9 +48,19 @@ function world(
   const calls: string[] = [];
   const tenant: string[] = [];
   const roots = new Map<string, Rows>();
+  const strangers = new Set<string>();
   const engine: Engine.Port = {
     ...noEngine,
     code<T>(_granted: Granted, action: CodeAction, params: Engine.Params) {
+      if (action === "reach") {
+        const oid = String(params["oid"]);
+        const found: CodeActions["reach"]["answer"] = {
+          kind: roots.has(oid) ? "commit" : null,
+          known: !strangers.has(oid),
+          forward: null,
+        };
+        return Promise.resolve({ ok: true, value: found as T });
+      }
       if (action !== "dirs")
         return Promise.reject(new Error("unexpected engine call: " + action));
       const commit = String(params["commit"]);
@@ -81,6 +93,7 @@ function world(
     calls,
     tenant,
     roots,
+    strangers,
     access: {
       ...base,
       context: {
@@ -111,6 +124,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       login: "octo",
       kind: "user",
       chain: [],
+      app: null,
     },
     pushes: true,
     withheld: [],
@@ -341,6 +355,7 @@ describe("POST /commits", () => {
                   content: false,
                   partial: false,
                   catches: false,
+                  from: null,
                 },
               ],
               builtins: { "keep-comments": null },
@@ -485,6 +500,7 @@ describe("POST /commits", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -683,6 +699,31 @@ describe("POST /commits", () => {
     expect([out.tip, out.named, out.unlimited]).toEqual([null, null, null]);
   });
 
+  it("starts no branch at a commit only another repository of the network has", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const other = "6".repeat(40);
+      w.roots.set(other, w.roots.get(one.commit) ?? []);
+      w.strangers.add(other);
+      const start = (from: string) =>
+        refused(
+          CommitsOps.commitFiles(w.access, owner(), {
+            branch: "x",
+            from,
+            message: "x\n",
+            edits: [edit("a.md", "a\n", null)],
+          }),
+        );
+      const none = "5".repeat(40);
+      return [
+        (await start(other)).message.replace(other, "ID"),
+        (await start(none)).message.replace(none, "ID"),
+      ];
+    });
+    expect(out).toEqual(["from: no commit ID here", "from: no commit ID here"]);
+  });
+
   it("a push that lands during the put makes the pack garbage and builds again on the new tip", async () => {
     const out = await withCollab(async (base) => {
       let w: World | undefined;
@@ -759,6 +800,7 @@ describe("POST /commits", () => {
                     content: false,
                     partial: false,
                     catches: false,
+                    from: null,
                   },
                 ],
                 builtins: { "keep-comments": null },

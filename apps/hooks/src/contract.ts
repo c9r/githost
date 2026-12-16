@@ -1,11 +1,15 @@
-// The hooks Worker's three routes, as their callers and it agree on them (JSON in and out; program
+// The hooks Worker's four routes, as their callers and it agree on them (JSON in and out; program
 // design/hooks-runtime.md). repo's push path calls them through client.ts; the hooks Worker loads
 // the repository's register.ts beside the runtime (sandbox.ts) and returns what it answered,
 // unchecked: repo checks every answer (the gateway's pushhooks/check.ts), never trusting it.
 //
 // Additive only across deploys (carrier.md, "How a route changes shape"): a field is added, never
 // renamed or retyped, and a reader ignores what it doesn't know.
-import type { SandboxInput, SandboxPushedInput } from "./types.ts";
+import type {
+  SandboxInput,
+  SandboxEventInput,
+  SandboxPushedInput,
+} from "./types.ts";
 
 /** Which repository's register.ts, and its code: the Loader caches by key, bundle and runtime. */
 export interface HooksBundle {
@@ -25,6 +29,10 @@ export interface PushRequest extends HooksBundle {
 
 export interface PushedRequest extends HooksBundle {
   readonly input: SandboxPushedInput;
+}
+
+export interface EventRequest extends HooksBundle {
+  readonly input: SandboxEventInput;
 }
 
 /** Why a call didn't run: the wall clock, or the Loader or runtime failing. */
@@ -51,6 +59,7 @@ export const ROUTES = {
   register: "/register",
   push: "/push",
   pushed: "/pushed",
+  event: "/event",
 } as const;
 
 /** The wall clock a call gets, Loader start included, before it's answered as timed out. */

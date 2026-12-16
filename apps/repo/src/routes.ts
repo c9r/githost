@@ -8,6 +8,7 @@ import type { Consumer, Route } from "@githost/lib/route-table";
 import { CI_ROUTES, CI_SERVICE_ROUTES } from "./ci/ci-routes.ts";
 import { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES } from "./code/code-table.ts";
 import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
+import { OBJECTS_ROUTES } from "./objects/objects-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import {
   IMPORTS_OBJECT_ROUTES,
@@ -63,6 +64,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,
     ...COMMITS_ROUTES,
+    ...OBJECTS_ROUTES,
     ...RELEASES_ROUTES,
     ...WATCHES_ROUTES,
     ...OVERLAP_ROUTES,
@@ -98,8 +100,8 @@ const SERVICE_ROUTES: readonly Route[] = [
  * message type (test/alarms.test.ts), or that message would never run.
  */
 const ALARM_BUDGETS = {
-  /** Its costliest messages are a `pushed` hook's comment on an issue file and `Closes #n` for issue files (14 each); the rest wait for the next alarm. */
-  RepoDomain: 14,
+  /** Its costliest message is a hook's comment on an issue file (17); the rest wait for the next alarm. */
+  RepoDomain: 17,
   /** Its views' deliveries (1 each). */
   TenantDomain: 4,
   /** Its outbox's sends (1 each). */
@@ -119,7 +121,7 @@ const CONSUMERS: readonly Consumer[] = [
 ];
 
 /** The production subrequest limit every invocation stays comfortably within (charter). */
-const SUBREQUEST_CEILING = 16;
+const SUBREQUEST_CEILING = 17;
 
 function maxSubrequests(): number {
   return Math.max(

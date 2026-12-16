@@ -11,6 +11,7 @@ import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergeOwners from "../src/merge/merge-owners.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import type * as Merge from "../src/merge/merge.ts";
+import type * as Issues from "../src/issues/issues.ts";
 import * as Overlap from "../src/overlap/overlap.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -27,6 +28,7 @@ import {
   AGENT,
   OTHER,
   OWNER,
+  PERSON,
   T0,
   acting,
   eventTypes,
@@ -685,43 +687,78 @@ describe("merge: the hooks", () => {
     expect(out.due).toBeNull();
   });
 
-  it("a push by the enabler keeps auto-merge, anyone else's turns it off; both queue a compute", async () => {
+  it("auto-merge outlives a push by its enabler or by a writer who may land on the base, and nobody else's", async () => {
     const out = await withCollab((plain) => {
       const access = withEngine(plain, noEngine, { allowAutoMerge: true });
       const n = openPull(access);
-      const owner = acting(OWNER, "admin");
-      MergeOps.enableAutoMerge(access, owner, n, { method: "merge" }, T0);
-      const move = (head: string) => ({
-        number: n,
-        head,
-        base: A,
-        forced: false,
-        changedPaths: [],
-        keepApprovals: false,
-      });
+      const writer = acting(AGENT, "write", OWNER);
+      let at = 0;
+      /** Whether auto-merge, turned on by the owner, is still on after `by` pushes. */
+      const keeps = (by: Issues.Acting | null, pastPaths = false): boolean => {
+        at += 1;
+        const head = at.toString(16).padStart(40, "c");
+        MergeOps.enableAutoMerge(
+          access,
+          acting(OWNER, "admin"),
+          n,
+          { method: "merge" },
+          T0 + at,
+        );
+        MergeOps.headMoved(
+          access,
+          by,
+          {
+            number: n,
+            head,
+            base: A,
+            forced: false,
+            pastPaths,
+            changedPaths: [],
+            keepApprovals: false,
+            act: by?.act ?? Acts.nobody,
+          },
+          T0 + at,
+        );
+        return MergeSql.selectAutoMerge(access.context.sql, n) !== null;
+      };
       MergeSql.clearCompute(access.context.sql, n);
-      MergeOps.headMoved(access, owner, move("c".repeat(40)), T0 + 1);
-      const kept = MergeSql.selectAutoMerge(access.context.sql, n);
+      const enabler = keeps(acting(OWNER, "admin"));
       const computes = queued(access).filter(
         (m) => m.type === "merge/compute",
       ).length;
-      MergeOps.headMoved(
-        access,
-        acting(AGENT, "write", OWNER),
-        move("e".repeat(40)),
-        T0 + 2,
-      );
       return {
-        kept: kept?.method,
+        enabler,
         computes,
-        after: MergeSql.selectAutoMerge(access.context.sql, n),
+        writer: keeps(writer),
+        ontoBase: keeps(onBranches(writer, [["refs/heads/main"]])),
+        // Held to other branches: they may push this head, and never land it.
+        elsewhere: keeps(onBranches(writer, [["refs/heads/agent/*"]])),
+        // One of two limits leaves the base out.
+        oneOfTwo: keeps(
+          onBranches(writer, [["refs/heads/main"], ["refs/heads/agent/*"]]),
+        ),
+        // A proposal that changes files they may not: they may open it, and never land it.
+        pastPaths: keeps(writer, true),
+        reader: keeps(acting(PERSON, "read")),
+        // A fork's pusher, whose role here isn't known.
+        fork: keeps(acting(PERSON, null)),
+        nobody: keeps(null),
         head: PullsSql.selectRow(access.context.sql, n)?.headOid,
       };
     });
-    expect(out.kept).toBe("merge");
     expect(out.computes).toBeGreaterThan(0);
-    expect(out.after).toBeNull();
-    expect(out.head).toBe("e".repeat(40));
+    expect(out).toMatchObject({
+      enabler: true,
+      writer: true,
+      ontoBase: true,
+      elsewhere: false,
+      oneOfTwo: false,
+      pastPaths: false,
+      reader: false,
+      fork: false,
+      nobody: false,
+      head: "9".padStart(40, "c"),
+    });
   });
 
   it("a moved base computes its open pulls and drops a closed one from its list", async () => {

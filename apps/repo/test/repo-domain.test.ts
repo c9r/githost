@@ -147,7 +147,14 @@ function fakes(
         },
       },
       // Listed two at a time, so a purge takes more than one page.
-      engine: enginePacks(stored, packCalls, 2),
+      engine: {
+        ...enginePacks(stored, packCalls, 2),
+        // A new default branch's hooks: none, with nothing in `.githost/`.
+        code: async <A>() => ({
+          ok: true as const,
+          value: { refs: [] } as A,
+        }),
+      },
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,

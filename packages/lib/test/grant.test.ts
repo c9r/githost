@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { excessOf, type Limits } from "../src/grant.ts";
+import { excessOf, excessOfToken, type Limits } from "../src/grant.ts";
 
 const held: Limits = {
   scopes: { contents: "write", issues: "read" },
@@ -66,6 +66,16 @@ void describe("what a grant allows beyond another", () => {
     );
   });
 
+  void it("holds a grant to a token whenever either ends, and to everything else it lists", () => {
+    const token = { ...held, agentsOrg: null, expiresAt: 1 };
+    assert.deepEqual(excessOfToken(token, held), []);
+    assert.deepEqual(excessOfToken(token, { ...held, expiresAt: null }), []);
+    assert.deepEqual(
+      excessOfToken(token, { ...held, repos: "all", expiresAt: null }),
+      ["repos: all"],
+    );
+  });
+
   void it("is only permissions where nothing else is limited", () => {
     const open: Limits = {
       scopes: { contents: "read" },
@@ -75,5 +85,15 @@ void describe("what a grant allows beyond another", () => {
       expiresAt: null,
     };
     assert.deepEqual(excessOf(open, held), ["contents: write", "issues: read"]);
+  });
+});
+
+void describe("what a person's token may give", () => {
+  const leads = { ...held, scopes: { agents: "write" } } as const;
+  void it("includes agents: write only when it manages an organization's agents", () => {
+    assert.deepEqual(excessOfToken({ ...held, agentsOrg: null }, leads), [
+      "agents: write",
+    ]);
+    assert.deepEqual(excessOfToken({ ...held, agentsOrg: 5 }, leads), []);
   });
 });

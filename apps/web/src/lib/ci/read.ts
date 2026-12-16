@@ -5,16 +5,23 @@
 //
 // Bounds, in subrequests: runsPage 3 (the workflows, a page of runs, the people they name), 4 with
 // an actor (its login looked up first);
-// runPage 3 (the run, a page of its jobs, the people); jobPage 3 (the job, its run, the people);
+// runPage 4 (the run, a page of its jobs, its artifacts, the people); jobPage 3 (the job, its run,
+// the people); jobSummary 1 to 4 (a job's step summary, then its Markdown rendered, at most 3);
 // commitChecks 3 to 5 (a page of check runs and the combined status, then the people; +1 the slice
 // Load more opened, +1 the roll-up past one page); commitMarks 1 (a page of commits' states);
-// commitAnnotations 1 (a commit's annotations, its newest check run per name).
+// commitAnnotations 1 (a commit's annotations, its newest check run per name);
+// jobLogRange 1 and jobLiveLog 1; jobLogTick 2 (the job, its live log's page).
 // Each carries the viewer's seal (lib/repo/collab.ts onRepo).
 
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import type * as Ci from "@githost/repo/ci";
 import { HttpError } from "@githost/lib/http-error";
+import {
+  dispatchInputsOf,
+  type DispatchInput,
+} from "@githost/repo/ci-triggers";
 import * as CiClient from "@githost/repo/ci-client";
+import { downloadJobSummary } from "@githost/repo/ci-service-client";
 import type {
   CheckAnnotation,
   CheckRun,
@@ -25,11 +32,14 @@ import type {
   CommitCheckState,
   CommitStatus,
 } from "../api";
+import { ApiError } from "../api-error";
 import type { CiConclusion } from "../ci";
-import { jobPath, repoPath } from "../format";
+import { jobPath, repoPath, settledSteps } from "../format";
+import { type LogProgress, logProgress } from "../joblog";
 import { exactly, type Tally } from "../paging";
 import { namedOf } from "../reviews/read";
-import { onRepo, people, type People } from "../repo/collab";
+import { bodyOf } from "../code/shape";
+import { bodies, onRepo, people, type People } from "../repo/collab";
 import type { Services } from "../services/request";
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -123,6 +133,7 @@ export function jobOf(c: Ci.CheckVal): CiJob {
     started_at: isoOrNull(c.startedAt),
     completed_at: isoOrNull(c.completedAt),
     workflow_name: c.workflowName,
+    summary_bytes: c.summaryBytes,
     steps: c.steps.map((s) => ({
       number: s.number,
       name: s.name,
@@ -258,7 +269,20 @@ export async function runsPage(
 /** How many jobs a run's page lists. */
 export const JOBS_LISTED = 100;
 
-/** A run and a page of one attempt's jobs (the latest's without `attempt`). */
+/** How many artifacts a run's page lists (a run keeps at most 500; the API pages the rest). */
+export const ARTIFACTS_LISTED = 100;
+
+/** An artifact as the run's page lists it. */
+export interface RunArtifact {
+  readonly id: number;
+  readonly name: string;
+  readonly bytes: number;
+  readonly attempt: number;
+  readonly expired: boolean;
+  readonly expiresAt: number;
+}
+
+/** A run and a page of one attempt's jobs (the latest's without `attempt`), and its artifacts. */
 export async function runPage(
   s: Services,
   repoId: number,
@@ -270,6 +294,7 @@ export async function runPage(
   jobs: CiJob[];
   next: string | null;
   total: number;
+  artifacts: { listed: RunArtifact[]; total: number };
   /** Why the run waits for approval, in repo's words (its one stand-in job says), else null. */
   heldFor: string | null;
 }> {
@@ -281,12 +306,19 @@ export async function runPage(
     attempt !== undefined && attempt >= 1 && attempt < run.attempt
       ? attempt
       : undefined;
-  const [jobs, who] = await Promise.all([
+  const [jobs, artifacts, who] = await Promise.all([
     onRepo(s, "repo ci jobs", (a) =>
       CiClient.listJobs(a, repoId, runId, {
         attempt: asked,
         cursor,
         limit: JOBS_LISTED,
+      }),
+    ),
+    onRepo(s, "repo ci artifacts", (a) =>
+      CiClient.listArtifacts(a, repoId, {
+        runId,
+        perPage: ARTIFACTS_LISTED,
+        page: 1,
       }),
     ),
     people(s, runIds(run)),
@@ -296,11 +328,61 @@ export async function runPage(
     jobs: jobs.items.map(jobOf),
     next: jobs.next,
     total: jobs.total,
+    artifacts: {
+      listed: artifacts.artifacts.map((x) => ({
+        id: x.artifactId,
+        name: x.name,
+        bytes: x.bytes,
+        attempt: x.attempt,
+        expired: x.state === "expired",
+        expiresAt: x.expiresAt,
+      })),
+      total: artifacts.total,
+    },
     heldFor:
       run.conclusion === "action_required"
         ? (jobs.items[0]?.output.summary ?? null)
         : null,
   };
+}
+
+/** The longest step summary a job's page draws; a longer one is a link to the whole. */
+const SUMMARY_DRAWN = 128 * 1024;
+
+/** A job's step summary as its page shows it: drawn, or only linked when it's long. */
+export type JobSummary =
+  | { readonly text: string; readonly html: string | undefined }
+  | { readonly tooLong: number };
+
+/**
+ * What `job` wrote to GITHUB_STEP_SUMMARY, its Markdown rendered as a comment's is; null when it
+ * wrote none (no call).
+ */
+export async function jobSummary(
+  s: Services,
+  repo: { readonly repoId: number; readonly full: string },
+  job: CiJob,
+): Promise<JobSummary | null> {
+  if (job.summary_bytes === null || job.summary_bytes === 0) return null;
+  if (job.summary_bytes > SUMMARY_DRAWN) return { tooLong: job.summary_bytes };
+  const { RepoService } = await s.env();
+  let text: string;
+  try {
+    const summary = await s.withSeal((on) => {
+      s.budget.spend("repo ci job summary");
+      return downloadJobSummary(
+        { RepoService, token: on ?? undefined },
+        repo.repoId,
+        job.id,
+      );
+    });
+    text = await new Response(bodyOf(summary.body)).text();
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return null;
+    throw e;
+  }
+  const [html] = await bodies(s, repo, [text]);
+  return { text, html };
 }
 
 /** A job, and the run it's part of (none for a check that isn't a job's). */
@@ -567,23 +649,101 @@ export async function jobLogRange(
 }
 
 /**
- * A running job's live log from its first part: the parts its runner has posted, and the part to
- * ask after next (one call). Null when the job has none (it isn't running, or its log is stored).
+ * A job's live log from part `after`: the parts its runner has posted, and the part to ask after
+ * next (one call). Null when the job has no live log to read (no such job, or its log expired).
  */
 export async function jobLiveLog(
   s: Services,
   repoId: number,
   jobId: number,
+  after = 0,
 ): Promise<Ci.LiveLog | null> {
   try {
     return await onRepo(s, "repo ci job live log", (a) =>
-      CiClient.liveLog(a, repoId, jobId),
+      CiClient.liveLog(a, repoId, jobId, after),
     );
   } catch (e) {
     if (e instanceof HttpError && (e.status === 404 || e.status === 410))
       return null;
     throw e;
   }
+}
+
+/** What the job page's island polls (pages/[owner]/[repo]/actions/jobs/[id]/live.ts). */
+export interface JobLogTick {
+  readonly job: Pick<
+    CiJob,
+    "id" | "status" | "conclusion" | "steps" | "started_at" | "completed_at"
+  >;
+  /** The log's text since `after`, and the part to ask for next. */
+  readonly text: string;
+  readonly next: number;
+  readonly progress: LogProgress;
+  /** More parts are posted already: ask again at once. */
+  readonly behind: boolean;
+}
+
+/** A job and its live log from part `after` (two calls, in parallel). Null when it has none. */
+export async function jobLogTick(
+  s: Services,
+  repoId: number,
+  jobId: number,
+  after: number,
+): Promise<JobLogTick | null> {
+  const [val, page] = await Promise.all([
+    onRepo(s, "repo ci job", (a) => CiClient.getJob(a, repoId, jobId)),
+    jobLiveLog(s, repoId, jobId, after),
+  ]);
+  if (page === null) return null;
+  const job = jobOf(val);
+  return {
+    job: {
+      id: job.id,
+      status: job.status,
+      conclusion: job.conclusion,
+      steps: settledSteps(job),
+      started_at: job.started_at,
+      completed_at: job.completed_at,
+    },
+    text: page.text,
+    next: page.next,
+    progress: logProgress(job, { ...page, after }, Date.now()),
+    behind: page.next < page.parts,
+  };
+}
+
+/**
+ * What running the workflow at `path` by hand asks for, from its file on the default branch (one
+ * call); null when it can't be: no such file there now, or no `workflow_dispatch` in its `on:`.
+ */
+export async function manualInputs(
+  s: Services,
+  repo: string,
+  branch: string,
+  path: string,
+): Promise<readonly DispatchInput[] | null> {
+  const code = await s.code();
+  try {
+    const file = await code.blob(repo, { ref: branch, path });
+    return file.content === null ? null : dispatchInputsOf(file.content);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+/**
+ * Run a workflow by hand at a branch or tag: one call. A refusal comes back as repo's HttpError (422
+ * for a ref that names nothing or a disabled workflow; 403 not a writer).
+ */
+export async function runWorkflow(
+  s: Services,
+  repoId: number,
+  ask: Ci.WorkflowDispatchAsk,
+): Promise<void> {
+  await onRepo(s, "repo ci workflow dispatch", (a) =>
+    CiClient.workflowDispatch(a, repoId, ask),
+  );
 }
 
 /** What a writer asks of a run from its page. */

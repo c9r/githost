@@ -264,7 +264,7 @@ async function postReceive(
       hooksRule: s.hooksRule,
       admin: s.admin,
       choosesDefault: s.choosesDefault,
-      countsAs: s.countsAs,
+      act: s.act,
       outcome:
         engineAnswer === STALLED
           ? { kind: "stalled", error: PUSH_STALLED }
@@ -552,4 +552,4 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export { watched, STALLED, routeGitService, changedOf, outcomeOf };
+export { watched, STALLED, routeGitService, changedOf, judgePush, outcomeOf };

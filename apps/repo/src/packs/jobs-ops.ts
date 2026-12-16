@@ -72,6 +72,9 @@ function noteInsert(sql: SqlStorage, now: number): void {
   if (PacksSql.selectUnsettled(sql, REPACK_MAX_BYTES / 2))
     ReclaimOps.markReclaim(sql, now);
   else if (PacksSql.selectUnsettled(sql, 0)) ReclaimOps.noteReclaim(sql, now);
+  // A borrowed pack's is its owner's to drop.
+  if (ownPacks(sql).some((p) => p.stray !== undefined))
+    ReclaimOps.noteStray(sql, now);
   noteRepack(sql, now);
 }
 
@@ -277,7 +280,10 @@ function swapRepack(
     refuse(context, job.jobId, "the engine stored " + value.key, now);
     return;
   }
-  const cut = mergedCut(live, new Set(job.inputs));
+  const inputs = new Set(job.inputs);
+  const cut = mergedCut(live, inputs);
+  // A merge drops no object, so it holds every stray tip its inputs did.
+  const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
   for (const k of job.inputs) {
     PacksSql.deletePack(sql, k);
     PacksSql.insertGarbage(sql, k, PacksSql.REPACKED, now);
@@ -298,6 +304,7 @@ function swapRepack(
         agent: "githost",
         cut,
         merged: job.inputs,
+        stray,
       },
       {
         kind: "counted",
