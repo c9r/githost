@@ -2917,7 +2917,6 @@ describe("record: issue files by number", () => {
                 front: { state: "todo" },
                 body: "",
                 body_truncated: false,
-                branch: null,
                 diverged: false,
                 added_by: { ...who, author },
                 changed_by: { ...who, author },
