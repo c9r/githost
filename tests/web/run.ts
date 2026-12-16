@@ -8704,6 +8704,36 @@ jobs:
           tokens.html.includes("give=1"),
         `with a token: ${tokens.status}`,
       );
+      // An agent never saves or gives a key, even one that administers the repository: keeper
+      // administers atlas, and its token is refused at the key API, with nothing saved.
+      const asKeeper = {
+        authorization: `Bearer ${keeper.token}`,
+        "content-type": "application/json",
+      };
+      const keyByAgent = `${BASE}/api/repos/acceptance/atlas/keys/E2E_AGENT_KEY`;
+      const agentSave = await fetch(keyByAgent, {
+        method: "PUT",
+        headers: asKeeper,
+        body: JSON.stringify({
+          value: "made-up-" + randomBytes(12).toString("hex"),
+          where: {
+            hosts: ["api.example.com"],
+            headers: [{ header: "authorization", how: "bearer" }],
+            calls: null,
+          },
+        }),
+      });
+      const agentSaid = await agentSave.text();
+      expect(
+        agentSave.status === 403 && agentSaid.includes("sign-in-needed"),
+        `an agent saving a key: ${agentSave.status} ${agentSaid.slice(0, 200)}`,
+      );
+      const unsaved = await fetch(keyByAgent, { headers: asKeeper });
+      await unsaved.body?.cancel();
+      expect(
+        unsaved.status === 404,
+        `the key an agent tried to save: ${unsaved.status}`,
+      );
       const give = { action: "give", agent: "ada/ada-bot", until: "" };
       const gave = clean("a token's give", await token.post(page, give));
       expect(
@@ -8732,6 +8762,61 @@ jobs:
       expect(
         text((await get(list)).html).includes("Never used"),
         "the list doesn't say the key was never used",
+      );
+
+      // An agent asks for a key it lacks, at a host that isn't the service's own: the list shows the
+      // ask, and its page fills in the service's host and says so first, naming both; declining it is
+      // one press.
+      const asker = await principal(adaClaimed.session, {
+        kind: "agent",
+        name: "ada-asker",
+        ownerToken: ada.token,
+      });
+      await api(
+        "PUT",
+        `/api/v3/repos/ada/e2e-new/collaborators/${encodeURIComponent(asker.name)}`,
+        { auth: `Bearer ${adaClaimed.token}`, body: { permission: "push" } },
+      );
+      const asked = await api<{ id: number }>(
+        "POST",
+        "/api/repos/ada/e2e-new/keys/asks",
+        {
+          auth: `Bearer ${asker.token}`,
+          body: {
+            name: "CLOUDFLARE_API_TOKEN",
+            where: {
+              hosts: ["api.cloudflare.com.example.net"],
+              headers: [{ header: "authorization", how: "bearer" }],
+              calls: null,
+            },
+            why: "To purge the cache after a deploy.",
+          },
+        },
+      );
+      const withAsk = await get(list);
+      expect(
+        text(withAsk.html).includes("asks for CLOUDFLARE_API_TOKEN") &&
+          text(withAsk.html).includes("To purge the cache after a deploy."),
+        "the list doesn't show the ask",
+      );
+      const askPage = `${list}/asks/${String(asked.id)}`;
+      const answering = await get(askPage);
+      expect(
+        answering.status === 200 &&
+          /asks to use it at api\.cloudflare\.com\.example\.net ?; this key is for api\.cloudflare\.com\b/.test(
+            text(answering.html),
+          ) &&
+          /id="key-hosts"[^>]*(value="api\.cloudflare\.com"|>api\.cloudflare\.com<)/.test(
+            answering.html,
+          ),
+        `the answer page doesn't fill in the service's host first: ${answering.status}`,
+      );
+      await audited(askPage, answering.html);
+      const declined = await post(askPage, { action: "decline" });
+      expect(
+        declined.status === 303 &&
+          (declined.location ?? "").includes("did=declined"),
+        `decline: ${declined.status}`,
       );
       await audited(page, one.html);
 
@@ -9875,7 +9960,10 @@ jobs:
         r.html.includes("Stopped.") && r.html.includes("Start it again"),
         `${home}: the stopped agent offers no Start it again`,
       );
-      v = await audit(`${home}?confirm=again`, (await b.get(`${home}?confirm=again`)).html);
+      v = await audit(
+        `${home}?confirm=again`,
+        (await b.get(`${home}?confirm=again`)).html,
+      );
       expect(v.length === 0, `${home}?confirm=again: ${v.join("\n    ")}`);
 
       const one = `${list}/${id}`;

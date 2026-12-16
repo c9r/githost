@@ -95,7 +95,7 @@ rhythm (each week).
 - **A webhook** to a service the program already runs, on `push`, does the same from the other
   direction.
 - **A hook can tell it.** A `push` hook on `main` can `$.notify` the evaluator, and a comment that
-  mentions it reaches it as any comment does ([Hooks](../using/hooks.md#react-to-what-happens)).
+  mentions it reaches it as any comment does ([Mods](../using/mods.md#react-to-what-happens)).
 - **A schedule:** a workflow with `on: schedule` runs each week, say
   ([CI and workflows](../using/ci.md#schedules-and-issues)). To start an agent, it needs a token
   you keep as a secret: a job's own token reaches only its repository.
@@ -176,7 +176,7 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program's reposito
 
 1. **True to main: met, with one finding.** evals.md describes ref-pattern grants as on main;
    they are (`PUT /api/v3/repos/:owner/:repo/collaborators/:username` with `refs`, [Access](../using/access.md)).
-   index.md says a hook can refuse a push, as [Hooks](../using/hooks.md) says.
+   index.md says a hook can refuse a push, as [Mods](../using/mods.md) says.
    Finding: status-and-plans.md says the Overview tab shows how far a project's branch is
    behind the default branch; the Overview tab shows only what isn't on the default branch yet.
    → /acme/githost/commit/<landing-sha>
