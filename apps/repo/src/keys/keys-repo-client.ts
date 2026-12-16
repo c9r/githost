@@ -4,7 +4,10 @@ import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Keys from "./keys.ts";
 
 /** What a person sends: the same bodies, less whose the repository is, which Repo adds. */
-type Save = Omit<Keys.SaveBody, keyof Keys.Write>;
+/** `workflows` may be left out: then it isn't given to workflows. */
+type Save = Omit<Keys.SaveBody, keyof Keys.Write | "workflows"> & {
+  readonly workflows?: boolean;
+};
 type Change = Pick<Keys.ChangeBody, "version"> &
   Partial<Omit<Keys.ChangeBody, keyof Keys.Owner | "version">>;
 /** `admin` is Repo's to say, from its can(). */
@@ -103,7 +106,7 @@ const used = async (
   repoId: number,
   key: Keys.Ref | string,
   after: string | null = null,
-): Promise<Keys.UsedAnswer> =>
+): Promise<Keys.RunsUsedAnswer> =>
   (
     await callRepo(
       access,
@@ -113,7 +116,7 @@ const used = async (
         "/uses" +
         (after === null ? "" : "?after=" + encodeURIComponent(after)),
     )
-  ).json<Keys.UsedAnswer>();
+  ).json<Keys.RunsUsedAnswer>();
 
 /** An agent asks for a key it lacks: {name, where, why}. */
 const ask = async (
@@ -167,6 +170,25 @@ const giveNamed = async (
     await callRepo(access, repoId, "PUT", namedUserPath(name, agentId), body)
   ).json<Keys.View>();
 
+/** Let the repository's workflows use the key `name`. */
+const giveWorkflowsNamed = async (
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+  body: Omit<Keys.WorkflowsBody, keyof Keys.Write>,
+): Promise<Keys.View> =>
+  (
+    await callRepo(access, repoId, "PUT", namedPath(name) + "/workflows", body)
+  ).json<Keys.View>();
+
+async function takeWorkflowsNamed(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", namedPath(name) + "/workflows");
+}
+
 async function takeNamed(
   access: CollabAccess,
   repoId: number,
@@ -185,6 +207,7 @@ export {
   change,
   give,
   giveNamed,
+  giveWorkflowsNamed,
   list,
   putNamed,
   remove,
@@ -192,6 +215,7 @@ export {
   save,
   takeAway,
   takeNamed,
+  takeWorkflowsNamed,
   used,
   view,
   viewNamed,
