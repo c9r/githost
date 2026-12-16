@@ -101,6 +101,8 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/issues/index.astro": 11,
   "[owner]/[repo]/issues/new.astro": 8,
   "[owner]/[repo]/log.astro": 8, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
+  "[owner]/[repo]/log/removals/index.astro": 5, // the shell's 2, the repository (2), and on a POST the ask (1) before the redirect
+  "[owner]/[repo]/log/removals/[id].astro": 6, // the shell's 2, the repository (2), then a GET's removal and its commit (2), or a POST's confirm (1)
   "[owner]/[repo]/pull/[n]/commits.astro": 9, // 5, +1 the last page (the newest), +1 the slice Load more opened
   "[owner]/[repo]/pull/[n]/files.astro": 9, // +1 a later page of line comments (comments_page, only then); +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
   "[owner]/[repo]/pull/[n]/index.astro": 20, // at most, however much it holds: the shell's 2, the repository (2), the pull's page (1), its merge box, the decision held on it, GET pull, the other work on its files (4), its head's checks (2, and 1 their roll-up past 100), the people all of it names (1), its bodies as HTML (3), which other repositories it names (1), who may be assigned (1), what its author is assuming (1), and what someone said to that (1, left out beside a roll-up unless the viewer just sent it). run.ts's "where the work stands" drives all of it at once
@@ -189,6 +191,8 @@ export const CEILINGS: Record<string, number> = {
   // Pricing: public, one instance read (its name, whether joining is open, its plans). Its header
   // is the docs' island, counted on its own.
   "pricing.astro": 1,
+  // /features: public, one instance read (its name), like /pricing.
+  "features.astro": 1,
   // The docs: public, the same for everyone, and no API call at all. The pages are prerendered
   // (static assets: no Worker invocation, so no header; see PRERENDERED); search runs in the Worker
   // over an index bundled with it, and an address with no page gets the docs 404.
