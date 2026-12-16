@@ -2,6 +2,7 @@
 //! runner executes. Parsing checks structure and every `${{ }}` expression's syntax up front, so
 //! a broken file fails at once with its line, not halfway through a run.
 
+pub mod action;
 pub mod expr;
 pub mod filter;
 pub mod hashfiles;
@@ -433,14 +434,9 @@ impl P {
     }
 
     fn shell(&mut self, n: &Node) -> Option<String> {
-        let s = self.string(n, "shell")?;
-        match s.as_str() {
-            "bash" | "sh" => Some(s),
-            other => {
-                self.err(n.line, format!("shell {other:?} isn't supported by githost's runner: use bash or sh"));
-                None
-            }
-        }
+        // Which shells there are is the runner's to say when the step runs: an action's step for
+        // another system names a shell this one lacks, and never runs here.
+        self.string(n, "shell")
     }
 
     fn ref_filter(&mut self, key: &str, v: &Node, f: &mut RefFilter) -> bool {
@@ -774,7 +770,7 @@ impl P {
                         _ => self.err(v.line, format!("jobs.{id}.steps must be a list")),
                     }
                 }
-                "container" | "services" => j.unsupported = Some(format!("jobs.{id}.{key} isn't supported by githost's runner (no containers inside jobs); remove it and install what the job needs in a step")),
+                "container" | "services" => j.unsupported = Some(format!("jobs.{id}.{key}: githost's runner can't start containers for a job yet; remove it and install what the job needs in a step")),
                 "uses" | "with" | "secrets" => j.unsupported = Some(format!("jobs.{id}.{key}: reusable workflows aren't supported by githost's runner yet; inline the called workflow's jobs")),
                 "concurrency" => j.concurrency = self.concurrency(v, &format!("jobs.{id}.concurrency")),
                 "permissions" => j.permissions = self.permissions(v, &format!("jobs.{id}.permissions")),
@@ -912,7 +908,7 @@ pub fn is_checkout(action: &str) -> bool {
     builtin(action) == Some(Builtin::Checkout)
 }
 
-/// The actions githost runs itself, whatever version a workflow names.
+/// The actions githost runs itself, whatever version a workflow names; every other is fetched (action.rs).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Builtin {
     Checkout,
