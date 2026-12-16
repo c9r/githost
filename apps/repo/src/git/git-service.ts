@@ -157,10 +157,11 @@ async function postFetch(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
-        // No `accept: LINES`: a clone with no cover ready has the engine build it, while one is
-        // asked for, rather than waiting on it. A repository pushed to faster than a cover is built
-        // (program, on githost.ai) never got one, and its clones failed. The relay stays (waited),
-        // for when a cover survives the pushes made while it's built.
+        // No `accept: LINES` yet: a clone with no base and rest ready has the engine build it while
+        // they're asked for (cover-ops.ts), rather than waiting on them. A wait that ends with a rest
+        // failed or superseded ends in an error line, and a busy repository's rests aren't measured
+        // yet; lines come back once such a wait falls back to the engine instead. The relay stays
+        // (waited).
       },
       body: JSON.stringify(head),
     },
@@ -397,7 +398,9 @@ async function postReceive(
   const s = started.started;
   const engineAnswer = await received(env, engine, s, rest);
   const verdict =
-    engineAnswer === STALLED ? null : await judgePush(hooks, s, engineAnswer);
+    engineAnswer === STALLED
+      ? null
+      : await judgePush(hooks, s, engineAnswer);
   const committed = await (
     await call("commit", {
       id: s.id,
@@ -449,7 +452,10 @@ async function received(
   engine: EnginePort,
   s: Started,
   pack: ReadableStream<Uint8Array>,
-): Promise<(ReceiveAnswer & { staged: boolean }) | typeof STALLED> {
+): Promise<
+  | (ReceiveAnswer & { staged: boolean })
+  | typeof STALLED
+> {
   const head = s.engine;
   const staged = s.uploadId !== null;
   // Held to progress, not to a total time (main's push-deadline.ts): each chunk re-arms the watch.
