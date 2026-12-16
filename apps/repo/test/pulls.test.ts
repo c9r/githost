@@ -343,7 +343,7 @@ describe("pulls: reviews", () => {
     ]);
   });
 
-  it("takes a verdict on the maker's pull request only from an agent given a role of its own, and keeps whom each counts as", async () => {
+  it("takes a verdict on the maker's pull request from its agents, each as theirs, keeping whom each counts as, and refuses only the maker's own", async () => {
     const LEAD = 2 ** 40 + 1;
     const lead = { accountId: LEAD, login: "ines/lead" };
     const worker = (id: number, roleFrom: typeof lead | null): Issues.Acting =>
@@ -368,21 +368,28 @@ describe("pulls: reviews", () => {
         PullsOps.readPullPage(access, by, n, {}).viewer.pull.approve.allowed;
       const unassigned = worker(LEAD + 1, lead);
       const reviewer = worker(LEAD + 2, null);
+      const maker = acting(LEAD, "write", OWNER);
       return {
-        allowed: [allowed(unassigned), allowed(reviewer)],
-        refused: thrown(() => approve(unassigned)),
-        state: approve(reviewer).state,
+        allowed: [allowed(unassigned), allowed(reviewer), allowed(maker)],
+        refused: thrown(() => approve(maker)),
+        states: [approve(unassigned).state, approve(reviewer).state],
         kept: PullsSql.selectVerdicts(access.context.sql, n).map((v) => [
           v.authorId,
           v.countsAs,
         ]),
       };
     });
-    expect(out.allowed).toEqual([false, true]);
+    expect(out.allowed).toEqual([true, true, false]);
     expect(out.refused.status).toBe(422);
-    expect(out.refused.message).toContain("your review counts as ines/lead's");
-    expect(out.state).toBe("APPROVED");
-    expect(out.kept).toEqual([[LEAD + 2, null]]);
+    expect(out.refused.message).toBe(
+      "you can't approve or request changes on your own pull request",
+    );
+    expect(out.states).toEqual(["APPROVED", "APPROVED"]);
+    // The merge gate decides what counts: the unassigned one's approval counts as ines/lead's.
+    expect(out.kept).toEqual([
+      [LEAD + 1, lead],
+      [LEAD + 2, null],
+    ]);
   });
 
   it("decides on approval, waits on a merger, and dismisses the approval when the head moves", async () => {
@@ -1897,7 +1904,7 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
 });
 
 describe("pulls: verdicts from the author's side", () => {
-  it("refuses an approval or a change request from an agent the author owns or whose chain holds the author, submitted or pending", async () => {
+  it("records an approval or a change request from an agent acting for the author as theirs, submitted or pending, and refuses only the author's own", async () => {
     const out = await withCollab((access) => {
       const n = PullsOps.openPull(
         access,
@@ -1916,21 +1923,20 @@ describe("pulls: verdicts from the author's side", () => {
       const delegated = withAct(acting(OTHER, "write", PERSON), {
         chain: [OWNER],
       });
-      const approve = (who: Issues.Acting) =>
-        thrown(() =>
-          PullsOps.submitReview(access, who, n, { event: "APPROVE" }, T0 + 1),
-        ).status;
-      const owned = approve(agent);
-      const chained = approve(delegated);
-      const changes = thrown(() =>
-        PullsOps.submitReview(
-          access,
-          agent,
-          n,
-          { event: "REQUEST_CHANGES", body: "No." },
-          T0 + 2,
-        ),
-      ).status;
+      const owned = PullsOps.submitReview(
+        access,
+        agent,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      ).state;
+      const chained = PullsOps.submitReview(
+        access,
+        delegated,
+        n,
+        { event: "REQUEST_CHANGES", body: "Not yet." },
+        T0 + 2,
+      ).state;
       // A pending review, then its submission as a verdict.
       PullsOps.submitReview(
         access,
@@ -1939,34 +1945,39 @@ describe("pulls: verdicts from the author's side", () => {
         { comments: [{ path: "b.ts", line: 2, body: "Note." }] },
         T0 + 3,
       );
-      const pending = thrown(() =>
-        PullsOps.submitPending(access, agent, n, "APPROVE", undefined, T0 + 4),
-      ).status;
-      // Commenting is still theirs, and anyone else's verdict stands.
-      const commented = PullsOps.submitReview(
+      const pending = PullsOps.submitPending(
         access,
-        delegated,
+        agent,
         n,
-        { event: "COMMENT", body: "Looks right." },
-        T0 + 5,
+        "APPROVE",
+        undefined,
+        T0 + 4,
       ).state;
+      const own = thrown(() =>
+        PullsOps.submitReview(access, owner, n, { event: "APPROVE" }, T0 + 5),
+      );
       return {
         owned,
         chained,
-        changes,
         pending,
-        commented,
-        page: PullsOps.readPullPage(access, agent, n, {}).viewer.pull.approve
-          .allowed,
+        own: own.status,
+        reviewers: PullsSql.selectVerdicts(access.context.sql, n)
+          .map((v) => v.authorId)
+          .sort((a, b) => a - b),
+        page: [agent, owner].map(
+          (who) =>
+            PullsOps.readPullPage(access, who, n, {}).viewer.pull.approve
+              .allowed,
+        ),
       };
     });
     expect(out).toEqual({
-      owned: 422,
-      chained: 422,
-      changes: 422,
-      pending: 422,
-      commented: "COMMENTED",
-      page: false,
+      owned: "APPROVED",
+      chained: "CHANGES_REQUESTED",
+      pending: "APPROVED",
+      own: 422,
+      reviewers: [OTHER, agent.actor.accountId].sort((a, b) => a - b),
+      page: [true, false],
     });
   });
 });
