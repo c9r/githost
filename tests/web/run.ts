@@ -6670,7 +6670,7 @@ jobs:
         assignee: AGENT_LOGIN("builder"),
         labels: "copy, launch",
       });
-      const there = await b.get(made.location ?? page);
+      const there = await issueAt(b, made.location ?? page);
       expect(
         made.status === 303 &&
           (made.location ?? "").startsWith(
