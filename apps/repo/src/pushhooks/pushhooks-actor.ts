@@ -1,14 +1,16 @@
 // register.ts's hooks' messages, in this Domain's actor queue: what happened, for the hooks that
-// react to it (pushhooks-events.ts), and what each asked for (pushhooks-effects.ts). Nothing here runs inside the write that set a hook off.
+// react to it (pushhooks-events.ts), what each asked for (pushhooks-effects.ts), the agents they start (pushhooks-start.ts). Nothing here runs inside the write that set a hook off.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as PushHooksEffects from "./pushhooks-effects.ts";
 import * as PushHooksEvents from "./pushhooks-events.ts";
+import * as PushHooksStart from "./pushhooks-start.ts";
 
 type PushHooksMessage =
   | PushHooksEffects.CommentFileMessage
   | PushHooksEffects.EffectsMessage
-  | PushHooksEvents.EventMessage;
+  | PushHooksEvents.EventMessage
+  | PushHooksStart.StartMessage;
 
 function receivePushHooksMessage(
   receive: Queue.ReceiveAccess<Repo.Context>,
@@ -26,12 +28,15 @@ function receivePushHooksMessage(
       return PushHooksEffects.receiveEffects(access, message);
     case "pushhooks/comment-file":
       return PushHooksEffects.receiveCommentFile(access, message);
+    case "pushhooks/start":
+      return PushHooksStart.receiveStart(access, message);
   }
 }
 
 const pushHooksPolicies: Queue.Policies<PushHooksMessage> = {
   ...PushHooksEvents.policies,
   ...PushHooksEffects.policies,
+  ...PushHooksStart.policies,
 };
 
 export type { PushHooksMessage as Message };

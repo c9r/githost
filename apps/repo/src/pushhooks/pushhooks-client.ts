@@ -23,4 +23,17 @@ async function listPushHooks(
   ).json<Listing>();
 }
 
-export { listPushHooks };
+/** `POST /push-hooks/start-answer`: auth's answer to a hook's `$.start`, recorded on its run (auth `pushhooks/start`). */
+async function startAnswer(
+  access: CollabAccess,
+  repoId: number,
+  answer: {
+    readonly key: string;
+    readonly session: string | null;
+    readonly why: string | null;
+  },
+): Promise<void> {
+  await callRepo(access, repoId, "POST", "/push-hooks/start-answer", answer);
+}
+
+export { listPushHooks, startAnswer };

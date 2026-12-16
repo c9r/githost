@@ -796,6 +796,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.wakeCheck,
     call: (sent) => CALLS["POST /session/wake-check"](SessionF.wakeCheck, sent),
   },
+  mod: {
+    f: SessionF.mod,
+    call: (sent) => CALLS["POST /session/mod"](SessionF.mod, sent),
+  },
   listed: {
     f: SessionF.listed,
     call: (sent) => CALLS["PUT /session/listed"](SessionF.listed, sent),
@@ -853,6 +857,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   belowAsk: {
     f: SessionF.belowAsk,
     call: (sent) => CALLS["POST /budget/below/ask"](SessionF.belowAsk, sent),
+  },
+  above: {
+    f: SessionF.above,
+    call: (sent) => CALLS["POST /budget/above"](SessionF.above, sent),
   },
   sessionById: {
     f: SessionF.sessionById,
