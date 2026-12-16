@@ -295,6 +295,16 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         "transcript: {t}"
     );
 
+    // The agent made its folder a repository of its own, as agents do (`git init`, or a clone into
+    // `.`): trust in the agents' root no longer covers it, and Claude Code refuses an untrusted one.
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&folder)
+            .status()
+            .unwrap()
+            .success()
+    );
     // Wake: resumed by full id, and the MCP came back (no wake-check warning).
     fake.push_job(json!({ "id": "j2", "kind": "wake", "agent": { "login": "alice" }, "session": "s-alice-1" }));
     let a = ack_of(&fake, "j2", 60);
@@ -321,6 +331,7 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     assert_eq!(t_len(&fake), 2, "the woken session didn't connect to MCP");
+    std::fs::remove_dir_all(folder.join(".git")).unwrap();
 
     // Stop: the unpushed work is on ended/alice/<time>.
     fake.push_job(json!({ "id": "j3", "kind": "stop", "agent": { "login": "alice" }, "session": "s-alice-1", "by": "owner" }));

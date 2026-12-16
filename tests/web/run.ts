@@ -2788,6 +2788,61 @@ try {
   );
 
   await check(
+    "repository settings: a branch rule's merge queue turns on and off from its page, and a rule with no checks explains none",
+    async () => {
+      // A pattern no branch has, so no other check sees its rule.
+      const path = "/acceptance/atlas/settings/branches/queue-look";
+      const before = await b.get(path);
+      expect(
+        before.html.includes("Merge queue") &&
+          !before.html.includes('id="rq-help"'),
+        "rule page: no queue section, or a sources hint under no checks",
+      );
+      const on = await b.post(path, {
+        action: "queue",
+        queue: "on",
+        "q-method": "SQUASH",
+        "q-maxBuild": "3",
+        "q-minMerge": "1",
+        "q-minWait": "0",
+        "q-maxMerge": "2",
+        "q-timeout": "30",
+      });
+      expect(on.status === 303, `queue on: status ${on.status}`);
+      const shown = await b.get(path);
+      expect(
+        /id="mq-on"[^>]*checked/.test(shown.html) &&
+          /value="SQUASH"[^>]*selected/.test(shown.html) &&
+          /id="q-maxMerge"[^>]*value="2"/.test(shown.html),
+        "the queue as saved isn't what the page shows",
+      );
+      const bad = await b.post(path, {
+        action: "queue",
+        queue: "on",
+        "q-method": "SQUASH",
+        "q-maxBuild": "0",
+        "q-minMerge": "1",
+        "q-minWait": "0",
+        "q-maxMerge": "2",
+        "q-timeout": "30",
+      });
+      expect(
+        bad.status === 200 && bad.html.includes("a whole number from 1 to 100"),
+        `queue out of range: status ${bad.status}`,
+      );
+      const off = await b.post(path, { action: "queue" });
+      expect(off.status === 303, `queue off: status ${off.status}`);
+      const after = await b.get(path);
+      expect(
+        !/id="mq-on"[^>]*checked/.test(after.html),
+        "the queue is still on after turning it off",
+      );
+      const v = await audit(path, after.html);
+      expect(v.length === 0, `rule page: ${v.join("\n    ")}`);
+    },
+  );
+
+  await check(
     "Danger zone: an admin sees it on General, an acceptance repository can't be deleted, a writer sees no settings",
     async () => {
       const g = await b.get("/acceptance/atlas/settings");
@@ -5871,10 +5926,10 @@ try {
           rec.html.includes("Warm the tiles"),
         "the project's Record links its board, and For you lists the issue assigned to ada",
       );
-      // A project with issues reads as a project: its name as the page's one h1 with how much is
+      // A project with issues reads as a project: its title (its status heading) as the page's one h1 with how much is
       // open, the status kept short, then what's being worked, each open column's top card Next.
       expect(
-        /<h1[^>]*>launch<\/h1>/.test(rec.html) &&
+        /<h1[^>]*>Launch<\/h1>/.test(rec.html) &&
           !/<h1[^>]*class="[^"]*repo-title/.test(rec.html) &&
           /3 open · 1 in doing · updated/.test(rec.html) &&
           /class="btn[^"]*"[^>]*href="\/acceptance\/brd\/projects\/launch"|href="\/acceptance\/brd\/projects\/launch"[^>]*class="btn/.test(

@@ -592,6 +592,105 @@ describe("an agent with nothing left of its budget", () => {
     expect(await jobs()).toHaveLength(count + 1);
   });
 
+  it("with none of its own, isn't started or woken while the budget it spends from is spent", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    const HOLDER = 1_099_511_799_999;
+    await Money.holder(HOLDER, 5_000_000);
+    await inAccount(HOLDER, (c) => {
+      Money.spent(c, 5_000_000);
+    });
+    await inAccount(AGENT, (c) => {
+      Money.spendsFrom(c, HOLDER);
+    });
+    const above = {
+      status: 422,
+      body: {
+        type: "budget",
+        message:
+          "mona/scout has no budget of its own, and the budget above it that it spends from is spent: fund that one, or give mona/scout a budget of its own",
+      },
+    };
+    const count = (await jobs()).length;
+    expect(
+      await call(AGENT, await seal("person"), "POST", "/session/wake", null),
+    ).toMatchObject(above);
+    expect(await start({ fresh: true })).toMatchObject(above);
+    expect(await jobs()).toHaveLength(count);
+    // A budget of its own, and it goes on.
+    await fund();
+    expect(
+      (await call(AGENT, await seal("person"), "POST", "/session/wake", null))
+        .status,
+    ).toBe(204);
+  });
+
+  it("a raise above wakes it only when money stopped it: not one a person stopped or retired", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    const HOLDER = 1_099_511_799_999;
+    await Money.holder(HOLDER, 5_000_000);
+    await inAccount(AGENT, (c) => {
+      Money.spendsFrom(c, HOLDER);
+    });
+    const spentAbove = (): Promise<void> =>
+      inAccount(HOLDER, (c) => {
+        const { budget, spent } = Money.stateOf(c);
+        Money.spent(c, (budget ?? 0) - spent, { agentId: AGENT });
+      });
+    const raise = async (): Promise<void> => {
+      await inAccount(HOLDER, (c) => {
+        Money.given(c, 4_000_000);
+      });
+      const answer = await call(
+        AGENT,
+        await serviceSeal("auth", "budget", { for: HOLDER }),
+        "POST",
+        "/budget/above",
+        { budgetId: HOLDER, left: 4_000_000 },
+      );
+      expect(answer.status).toBe(204);
+    };
+    const funded = async (): Promise<number> =>
+      (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter(
+        (s) =>
+          s.path === "/deliver" &&
+          JSON.stringify(s.body).includes(
+            "the budget you spend from was raised",
+          ),
+      ).length;
+    // Stopped for money, then raised: told, and the delivery may wake it.
+    await spentAbove();
+    expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
+    await raise();
+    expect(await funded()).toBe(1);
+    expect(await wakeCheck({})).toMatchObject({ wake: true, session: id });
+    // Stopped by a person, and the money runs out meanwhile: a raise tells it, but nothing it hears
+    // wakes it, as it has no live session; only a start lifts the stop.
+    await spentAbove();
+    const stop = await call(AGENT, await seal("person"), "PUT", "/stop", null);
+    expect(stop.status).toBe(200);
+    await move(moveOf(id, 2, "ended", { why: "stopped" }));
+    await raise();
+    expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
+    // Retired: not even told.
+    await spentAbove();
+    const told = await funded();
+    await inAccount(AGENT, (c) => {
+      AccountSql.update(c.sql, { accountId: AGENT, retiredAt: Date.now() });
+    });
+    await runInDurableObject(
+      env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+      (instance) => {
+        if (instance instanceof AccountDomain) instance.context = undefined;
+      },
+    );
+    await raise();
+    expect(await funded()).toBe(told);
+  });
+
   it("is refused when the spend lands during the owner's pick", async () => {
     await world();
     const refused = await startDuringPick(spendAll);
@@ -683,20 +782,22 @@ describe("starting", () => {
     expect(admin.body).toMatchObject({ startedBy: ACCOUNTS.admin });
   });
 
-  it("is undone when the runner refuses or its queue is down: it ends, and nothing stays live", async () => {
+  it("is undone when the runner refuses or its queue is down: no session is left, and the next start goes", async () => {
     await world();
     await nextEnqueue({ refuse: "busy" });
     const refused = await start();
     expect(refused.status).toBe(409);
     expect(field(refused.body, "type")).toBe("busy");
-    expect(await newest()).toMatchObject({ state: "ended" });
-    expect(text(await newest(), "endedWhy")).toContain("busy");
+    const none = async (): Promise<unknown> =>
+      field(
+        (await call(AGENT, await seal("person"), "GET", "/session/list", null))
+          .body,
+        "sessions",
+      );
+    expect(await none()).toEqual([]);
     await nextEnqueue("down");
     expect((await start()).status).toBe(503);
-    expect(await newest()).toMatchObject({
-      state: "ended",
-      endedWhy: "refused by the runner: unavailable",
-    });
+    expect(await none()).toEqual([]);
     await nextEnqueue({ refuse: "wrong-owner" });
     expect((await start()).status).toBe(422);
     // Nothing live: the next start goes.
@@ -3319,7 +3420,14 @@ describe("each route's calls, within its row", () => {
       if (key === "PUT /session/goal") await move(moveOf(id, 1, "asleep"));
       const calls = await counted(admin, run);
       expect(calls, key).toEqual(expected);
-      const d1 = { "POST /session": 2, "PUT /session/role": 1 }[key] ?? 0;
+      // Not made here: the directory's (D1), and an agent with no budget of its own asking its
+      // chain again for the budget above (at most 7, counted in spend.test.ts).
+      const d1 =
+        {
+          "POST /session": 2 + 7,
+          "POST /session/wake": 7,
+          "PUT /session/role": 1,
+        }[key] ?? 0;
       expect(calls.length + d1, key).toBe(ceiling(key));
     }
   });

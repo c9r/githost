@@ -18,7 +18,11 @@ import {
   type Token as ClaimsToken,
 } from "@githost/lib/claims";
 import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
-import { HttpError, type RefusalCode } from "@githost/lib/http-error";
+import {
+  HttpError,
+  acceptedPermissions,
+  type RefusalCode,
+} from "@githost/lib/http-error";
 import { ENDED, isEnded } from "../refs/refs.ts";
 import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
@@ -155,11 +159,13 @@ function refuse(
   message: string,
   hint?: string,
   code?: RefusalCode,
+  accepted?: string,
 ): never {
   throw new HttpError({
     status,
     type,
     code,
+    accepted,
     message: hint === undefined ? message : `${message} (${hint})`,
   });
 }
@@ -1184,8 +1190,16 @@ async function canAs(
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
+  // What the action takes, in GitHub's header, so the holder learns what to ask for.
   if (lacks !== null)
-    refuse(403, "forbidden", lacks.message, lacks.hint, lacks.code);
+    refuse(
+      403,
+      "forbidden",
+      lacks.message,
+      lacks.hint,
+      lacks.code,
+      acceptedPermissions([rule.token]),
+    );
   if (f.stopped !== null) checkStopped(f, f.stopped, action, params);
   if (rank(role) < rank(rule.min)) {
     const readOnly =

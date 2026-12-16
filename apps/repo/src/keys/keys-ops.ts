@@ -260,6 +260,7 @@ function list(access: Keys.ContextAccess): Keys.Answer {
         name: key.name,
         about: key.about,
         where: key.place,
+        version: key.version,
         users: first.map(userView),
         userCount: first[0]?.count ?? 0,
       };
