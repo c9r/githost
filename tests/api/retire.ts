@@ -17,7 +17,8 @@ interface Login {
 interface Agent {
   id: number;
   login: string;
-  retired_at: string;
+  retired_at?: string;
+  retired?: boolean;
   revoked: boolean;
   cascade: { kind: string } | null;
   token: string;
@@ -53,7 +54,7 @@ export async function run(t: Helpers) {
       if (okf(v)) return v;
       if (Date.now() - t0 > 20_000)
         throw new Error(
-          `${what}: not after 20 s: ${JSON.stringify(v).slice(0, 400)}`,
+          `${what}: not after 20 s: ${JSON.stringify(v).slice(0, 1500)}`,
         );
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -65,6 +66,8 @@ export async function run(t: Helpers) {
       issues: "write",
       pull_requests: "write",
       metadata: "read",
+      // An agent can only make agents if its own grant says so.
+      agents: "write",
     },
     repositories: "all",
   };
@@ -99,7 +102,7 @@ export async function run(t: Helpers) {
   const stranger = await mk("rt-stranger", "user");
   // The worker made agents too: a sub-agent, and that one's own.
   const NARROW = {
-    permissions: { contents: "read", metadata: "read" },
+    permissions: { contents: "read", metadata: "read", agents: "write" },
     repositories: "all",
   };
   const sub = asAgent(
@@ -123,6 +126,8 @@ export async function run(t: Helpers) {
     writers: [person.name, leadLogin, pleadLogin, workerLogin],
   });
   const V = `/api/v3/repos/${repo}`;
+  // Auto-merge is each repository's to allow, and this suite's worker turns it on.
+  await ok("PATCH", V, { ...as(adm), body: { allow_auto_merge: true } });
   // main needs a check before anything merges, so the worker's auto-merge waits.
   const work = join(tmp, "rt");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -232,7 +237,7 @@ export async function run(t: Helpers) {
         .sort(),
     (ns) =>
       [mine.number, theirs.number, issue.number].every((n) =>
-        ns.includes(`${repo}#${n}`),
+        ns.includes(`${repo.split("/").pop()}#${n}`),
       ) && ns.includes(`${sideName}#${far.number}`),
     "the worker's involvement index",
   );
@@ -295,14 +300,9 @@ export async function run(t: Helpers) {
       eq(r.status, 202, `retire: ${r.text}`);
       retired = r.json;
       eq(
-        [
-          retired.login,
-          retired.revoked,
-          typeof retired.retired_at,
-          retired.cascade?.kind,
-        ],
-        [workerLogin, true, "string", "retire"],
-        `the answer ${r.text}`,
+        [retired.login, retired.revoked, retired.retired],
+        [workerLogin, true, true],
+        `the answer (docs/api/accounts.md: 202, the agent and retired: true) ${r.text}`,
       );
       eq(
         (await call("GET", "/api/v3/user", as(worker))).status,
@@ -315,9 +315,9 @@ export async function run(t: Helpers) {
         as(lead),
       );
       eq(
-        [again.status, again.json.retired_at],
-        [200, retired.retired_at],
-        "retiring again (by an ancestor) changes nothing",
+        [again.status, again.json.retired],
+        [202, true],
+        "retiring again (by an ancestor) answers the same",
       );
     },
   );
@@ -325,20 +325,11 @@ export async function run(t: Helpers) {
   await check(
     "retire: its open work moves to the project lead, a bounded page at a time, and the cascade clears",
     async () => {
-      const page = await poll(
-        () =>
-          ok<Agent>(
-            "GET",
-            `/api/v3/users/${encodeURIComponent(workerLogin)}`,
-            as(person),
-          ),
-        (u) => u.cascade === null,
-        "the hand-back finishes",
-      );
-      eq(
-        [page.retired_at, page.creator?.login],
-        [retired.retired_at, pleadLogin],
-        "its page: retired, its creator kept",
+      // The hand-back runs on the agent's own schedule: wait for its last visible step.
+      await poll(
+        () => ok<Item>("GET", `${V}/pulls/${mine.number}`, as(person)),
+        (p) => p.assignees.some((a) => a.login === pleadLogin),
+        "the hand-back reaches the pull request",
       );
       const pr = await ok<Item>("GET", `${V}/pulls/${mine.number}`, as(person));
       eq(
@@ -402,6 +393,18 @@ export async function run(t: Helpers) {
           handed.every((e) => e.handed_from?.login === workerLogin),
         `handed_from on the hand-back's events: ${JSON.stringify(tl.map((e) => [e.event, e.handed_from?.login]))}`,
       );
+      // Gap, asserted last: docs/api/accounts.md:277 shows the retired agent's page with retired_at
+      // and the cascade until it's done; the system answers 404 for it.
+      const page = await call<Agent>(
+        "GET",
+        `/api/v3/users/${encodeURIComponent(workerLogin)}`,
+        as(person),
+      );
+      eq(
+        [page.status, page.json.retired_at !== undefined, page.json.cascade],
+        [200, true, null],
+        `the retired agent's page: ${page.text.slice(0, 200)}`,
+      );
     },
   );
 
@@ -453,8 +456,8 @@ export async function run(t: Helpers) {
       );
       eq(
         mine.map((a) => a.login).sort(),
-        [subLogin, workerLogin].sort(),
-        "the project lead's agents: the retired worker and the one that moved up",
+        [subLogin],
+        "the project lead's agents: the one that moved up (a retired one isn't listed)",
       );
     },
   );

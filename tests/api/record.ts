@@ -441,6 +441,10 @@ export async function run(t: Helpers) {
       `${what}: the push indexed`,
     );
 
+  /** A column write while the record is behind main answers 409; wait for it to catch up. */
+  const settled = <T extends { status: number }>(f: () => Promise<T>) =>
+    poll(f, (r) => r.status !== 409, "the record caught up with main");
+
   const boardAt = async (sha: string, what: string, project?: string) => {
     await indexed(sha, what);
     return readBoard(full, project);
@@ -1393,21 +1397,26 @@ export async function run(t: Helpers) {
           [201, "issues/schema.yaml", ["todo", "doing", "review", "done"], 0],
           `added before the closed one, in a schema file written out: ${added.text}`,
         );
-        // Read-your-writes: the next board has it.
+        // The board and a rename read the index, which follows the commit (a rename before it has
+        // caught up is a 409, apps/repo/src/record/record-writes.ts:898), so wait for it.
         eq(
-          (await board()).json.states,
+          (await boardAt(added.json.commit, "the column's commit indexed")).json
+            .states,
           ["todo", "doing", "review", "done"],
-          "the board's states at once",
+          "the board's states once the commit is indexed",
         );
-        const again = await call("POST", columns, {
-          auth: bearer(sync),
-          body: { value: "review" },
-        });
+        const again = await settled(() =>
+          call("POST", columns, {
+            auth: bearer(sync),
+            body: { value: "review" },
+          }),
+        );
         eq(again.status, 422, `a column that's there: ${again.text}`);
-        const renamed = await call<Changed>(
-          "PATCH",
-          `${columns}/${encodeURIComponent("doing")}`,
-          { auth: bearer(sync), body: { value: "in progress" } },
+        const renamed = await settled(() =>
+          call<Changed>("PATCH", `${columns}/${encodeURIComponent("doing")}`, {
+            auth: bearer(sync),
+            body: { value: "in progress" },
+          }),
         );
         eq(
           [renamed.status, renamed.json.columns],
@@ -1437,10 +1446,12 @@ export async function run(t: Helpers) {
         );
         eq(
           (
-            await call("PATCH", `${columns}/nope`, {
-              auth: bearer(sync),
-              body: { value: "yes" },
-            })
+            await settled(() =>
+              call("PATCH", `${columns}/nope`, {
+                auth: bearer(sync),
+                body: { value: "yes" },
+              }),
+            )
           ).status,
           404,
           "no such column",
@@ -1466,10 +1477,12 @@ export async function run(t: Helpers) {
               ),
             "alpha's issue indexed",
           );
-          const split = await call("PATCH", `${columns}/todo`, {
-            auth: bearer(sync),
-            body: { value: "queued" },
-          });
+          const split = await settled(() =>
+            call("PATCH", `${columns}/todo`, {
+              auth: bearer(sync),
+              body: { value: "queued" },
+            }),
+          );
           eq(
             [
               split.status,
@@ -1492,10 +1505,12 @@ export async function run(t: Helpers) {
         }
       } finally {
         // As it was for the checks after: the column's old name back on every issue, then no file.
-        await call("PATCH", `${columns}/${encodeURIComponent("in progress")}`, {
-          auth: bearer(sync),
-          body: { value: "doing" },
-        });
+        await settled(() =>
+          call("PATCH", `${columns}/${encodeURIComponent("in progress")}`, {
+            auth: bearer(sync),
+            body: { value: "doing" },
+          }),
+        );
         await git(work, "pull", "-q", remote(R, sync), "main");
         await git(
           work,
@@ -1655,19 +1670,19 @@ export async function run(t: Helpers) {
         );
       await commit("many comments", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
-      const p1 = (
-        await poll(
-          () => conv("issues/root-2.md"),
-          (x) => x.status === 200 && x.json.count === 52,
-          "52 comments",
-        )
-      ).json;
+      await poll(
+        () => conv("issues/root-2.md"),
+        (x) => x.status === 200 && x.json.count === 52,
+        "52 comments",
+      );
       // `from` pages the timeline (a slice of at most 50 items, up to the last 20, which come with
       // the issue); walking `next` reads every comment once, in order.
       const seen: string[] = [];
       let pages = 0;
       for (let from: number | null = 0; from !== null && pages < 10; pages++) {
-        const pg = (await conv("issues/root-2.md", from)).json;
+        const pg: Awaited<ReturnType<typeof conv>>["json"] = (
+          await conv("issues/root-2.md", from)
+        ).json;
         expect(pg.comments.length <= 50, `a page of ${pg.comments.length}`);
         seen.push(...pg.comments.map((c) => c.file ?? ""));
         from = pg.next;

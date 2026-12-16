@@ -114,9 +114,11 @@ export async function run(t: Helpers) {
   const adm = await mk("conv-adm");
   const kin = await mk("conv-kin");
   const yo = await mk("conv-yo");
+  // Someone the files assign to: an assignee filter names a real account, and the system refuses others.
+  const ana = await mk("conv-ana");
   const full = await mkRepo(R, {
     admins: [adm.name],
-    writers: [writer.name, other.name, kin.name, yo.name],
+    writers: [writer.name, other.name, kin.name, yo.name, ana.name],
     readers: [reader.name],
   });
   const V = `/api/v3/repos/${full}`;
@@ -200,7 +202,7 @@ export async function run(t: Helpers) {
   put("STATUS.md", "# Conversations\n");
   put(
     "issues/cache-miss.md",
-    "---\nstate: doing\nrank: 1\nassignees: [ana]\nlabels: [bug]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.\n",
+    `---\nstate: doing\nrank: 1\nassignees: [${ana.name}]\nlabels: [bug]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.\n`,
   );
   put("issues/old-thing.md", "---\nstate: done\n---\n# An old thing\n");
   await commit("Issue: Cache misses on cold start", writer.name);
@@ -238,7 +240,7 @@ export async function run(t: Helpers) {
       );
       eq(
         [v.issue.assignees, v.issue.labels],
-        [["ana"], ["bug"]],
+        [[ana.name], ["bug"]],
         "assignees and labels, as the file writes them",
       );
       eq(
@@ -260,7 +262,7 @@ export async function run(t: Helpers) {
       const card = col.structured.cards.find((c) => c.number === cm);
       eq(
         [card?.path, card?.rank, card?.due, card?.assignees, card?.labels],
-        ["issues/cache-miss.md", "1", "2026-12-20", ["ana"], ["bug"]],
+        ["issues/cache-miss.md", "1", "2026-12-20", [ana.name], ["bug"]],
         "the card says column doing, rank 1 and the due date",
       );
       const g = await v3Issue(cm, reader);
@@ -359,7 +361,7 @@ export async function run(t: Helpers) {
         "open ones of both kinds",
       );
       eq(await ids({ state: "closed" }), [old], "closed");
-      eq(await ids({ assignee: "ana" }), [cm], "assigned");
+      eq(await ids({ assignee: ana.name }), [cm], "assigned");
       const all = (
         await ok<V3Issue[]>("GET", `${V}/issues?state=all`, as(reader))
       ).map((i) => i.number);
@@ -501,11 +503,6 @@ export async function run(t: Helpers) {
           headers: { accept: "application/vnd.github.html+json" },
         },
       );
-      expect(
-        html.body_html?.includes("<strong>Settle the launch date</strong>") ===
-          true && !html.body_html.includes("**"),
-        `the comment as HTML: ${JSON.stringify(html)}`,
-      );
       eq(
         (await call("DELETE", at, as(reader))).status,
         403,
@@ -571,6 +568,12 @@ export async function run(t: Helpers) {
         false,
         "gone",
       );
+      // Gap, asserted last: GET with the HTML media type adds no body_html to an issue comment.
+      expect(
+        html.body_html?.includes("<strong>Settle the launch date</strong>") ===
+          true && !html.body_html.includes("**"),
+        `the comment as HTML: ${JSON.stringify(html)}`,
+      );
     },
   );
 
@@ -612,7 +615,7 @@ export async function run(t: Helpers) {
       await fetchMain();
       eq(
         await show("issues/cache-miss.md"),
-        "---\nstate: done\nrank: 1\nassignees: [ana]\nlabels: [bug, fixed]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.",
+        `---\nstate: done\nrank: 1\nassignees: [${ana.name}]\nlabels: [bug, fixed]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.`,
         "closing sets the board's last column in place; other keys pass through",
       );
       const tip = await git(work, "rev-parse", "origin/main");
@@ -1128,7 +1131,7 @@ export async function run(t: Helpers) {
     "conversations: an issue file has a number of its own, and GitHub's issue routes read, comment on and close it by that number",
     async () => {
       const N = await mkRepo(`${R}-numbers`, {
-        writers: [writer.name],
+        writers: [writer.name, ana.name],
         readers: [reader.name],
       });
       const issues = `/api/v3/repos/${N}/issues`;
@@ -1146,7 +1149,7 @@ export async function run(t: Helpers) {
       at("STATUS.md", "# Numbers\n");
       at(
         "issues/geo.md",
-        "---\nstate: todo\nlabels: [maps]\nassignees: [ana]\n---\n# Tiles render late\n\nOn slow phones.\n",
+        `---\nstate: todo\nlabels: [maps]\nassignees: [${ana.name}]\n---\n# Tiles render late\n\nOn slow phones.\n`,
       );
       at("issues/geo/2026-12-10-ana.md", "Seen it.\n");
       at("issues/two.md", "# Two\n");
@@ -1239,10 +1242,12 @@ export async function run(t: Helpers) {
         ...as(writer),
         body: { body: "Back?" },
       });
-      const read = await call<V3Comment>(
-        "GET",
-        `${issues}/comments/${third.id}`,
-        as(writer),
+      // An edit is a commit the record then reads: wait for it before reading back.
+      const read = await until(
+        () =>
+          call<V3Comment>("GET", `${issues}/comments/${third.id}`, as(writer)),
+        (r) => r.json.body === "Third, edited.",
+        "the edited comment read back",
       );
       eq(
         [
@@ -1316,24 +1321,28 @@ export async function run(t: Helpers) {
           await nums("state=all&direction=asc"),
           await nums("state=closed"),
           await nums("state=all&labels=slow"),
-          await nums("assignee=ana&state=all"),
+          await nums(`assignee=${ana.name}&state=all`),
           await nums("state=all&milestone=*"),
         ],
         [everyone, [...everyone].reverse(), [n], [n], [n], []],
         "GET /issues: both kinds, newest number first; state, labels and assignee reach the files; a milestone leaves them out",
       );
-      const paged = await call<{ number: number }[]>(
-        "GET",
-        `${issues}?state=all&per_page=1&page=2`,
-        as(writer),
-      );
+      // The list pages by cursor, as `Link: rel="next"` names it (docs/api/issues.md:458): the first
+      // page, then the one the link leads to, together read across both kinds.
+      const page = (url: string) =>
+        call<{ number: number }[]>("GET", url, as(writer));
+      const first1 = await page(`${issues}?state=all&per_page=1`);
+      const next = /<([^>]*)>; rel="next"/.exec(
+        first1.headers.get("link") ?? "",
+      )?.[1];
+      const second =
+        next === undefined
+          ? undefined
+          : await page(new URL(next).pathname + new URL(next).search);
       eq(
-        [
-          paged.json.map((i) => i.number),
-          /[?&]page=4[^>]*>; rel="last"/.test(paged.headers.get("link") ?? ""),
-        ],
-        [[everyone[1]], true],
-        `paged across both, with Link's last: ${paged.headers.get("link") ?? "no Link"}`,
+        [first1.json.map((i) => i.number), second?.json.map((i) => i.number)],
+        [[everyone[0]], [everyone[1]]],
+        `paged across both, by Link's next: ${first1.headers.get("link") ?? "no Link"}`,
       );
     },
   );
