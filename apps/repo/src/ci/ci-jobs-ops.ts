@@ -315,13 +315,12 @@ function writeJob(
     before.startedAt ??
     (report.status === "in_progress" ? now : null);
   // Ending before it started, it says why on its check run, as the person reads it: the caller's
-  // words, or that its run was stopped first.
+  // words, or that its run was stopped first. A job that ran keeps what its own run wrote there.
   const unstarted = completed && started === null;
-  const output =
-    said ??
-    (unstarted && report.conclusion === "cancelled"
-      ? CANCELLED_UNSTARTED
-      : undefined);
+  const output = unstarted
+    ? (said ??
+      (report.conclusion === "cancelled" ? CANCELLED_UNSTARTED : undefined))
+    : undefined;
   const after = CiRunsSql.updateJob(
     sql,
     repoId,
