@@ -250,6 +250,25 @@ export function renderFetch(
   const progress = !call.caps.includes("no-progress");
   let max = call.max;
   let pack = false;
+  // The pack's length when repo said it, and how much of it has gone to git.
+  let expected: number | null = null;
+  let relayed = 0;
+  /** The pack broke after it started: said on band 3, git prints why and stops. */
+  const cutShort = (
+    c: { enqueue(chunk: Uint8Array): void; close(): void },
+    why: string,
+  ): void => {
+    c.enqueue(
+      sideband(
+        encoder.encode(
+          `githost: the pack was cut short (${oneLine(why)}); fetch again\n`,
+        ),
+        max,
+        3,
+      ),
+    );
+    c.close();
+  };
   return new ReadableStream<Uint8Array>(
     {
       // Each pull enqueues or closes before it returns: a pull that only read a line (progress
@@ -264,22 +283,27 @@ export function renderFetch(
               // The pack broke after it started (the engine stopped, its connection dropped). Said on
               // band 3, git prints why and stops, where a bare end is "early EOF" or "bad pack header".
               if (max === 0) throw error;
-              const why =
-                error instanceof Error ? error.message : String(error);
-              c.enqueue(
-                sideband(
-                  encoder.encode(
-                    `githost: the pack was cut short (${oneLine(why)}); fetch again\n`,
-                  ),
-                  max,
-                  3,
-                ),
+              return cutShort(
+                c,
+                error instanceof Error ? error.message : String(error),
               );
-              return c.close();
             }
             if (chunk === null) {
+              // Ended, but short of the length repo gave: a hop closed early, which no read error
+              // said. Without a sideband there's no way to say so: the missing flush is the end.
+              if (expected !== null && relayed !== expected) {
+                const why = `${String(relayed)} of ${String(expected)} bytes`;
+                if (max === 0) throw new Error(`pack cut short: ${why}`);
+                return cutShort(c, why);
+              }
               if (max > 0) c.enqueue(FLUSH);
               return c.close();
+            }
+            relayed += chunk.byteLength;
+            if (expected !== null && relayed > expected) {
+              const why = `more than its ${String(expected)} bytes`;
+              if (max === 0) throw new Error(`pack too long: ${why}`);
+              return cutShort(c, why);
             }
             return c.enqueue(sideband(chunk, max));
           }
@@ -312,6 +336,7 @@ export function renderFetch(
             return c.enqueue(await answer.bytes(line.engine.bytes));
           }
           pack = true;
+          expected = line.bytes ?? null;
         }
       },
       async cancel(reason) {
@@ -747,7 +772,14 @@ export function isFetchLine(v: unknown): v is FetchLine {
   if ("refused" in v) return isRefused(v);
   if ("error" in v) return typeof v.error === "string";
   if ("progress" in v) return typeof v.progress === "string";
-  if ("pack" in v) return v.pack === true;
+  if ("pack" in v)
+    return (
+      v.pack === true &&
+      (v.bytes === undefined ||
+        (typeof v.bytes === "number" &&
+          Number.isSafeInteger(v.bytes) &&
+          v.bytes >= 0))
+    );
   if ("stream" in v) {
     const s = v.stream;
     return (
