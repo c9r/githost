@@ -414,6 +414,7 @@ describe("merge: the gate", () => {
       sets: [
         {
           pattern: "/src/",
+          names: ["@acme/core"],
           accounts: [],
           teams: [7],
           unresolved: [],
@@ -433,6 +434,9 @@ describe("merge: the gate", () => {
     expect(unmet.blockers.map((b) => b.reason)).toEqual([
       "code owner review required",
     ]);
+    expect(unmet.blockers[0]?.hint).toBe(
+      "approval needed from @acme/core (for /src/)",
+    );
     const met = evaluate({
       ...base,
       protection: rule,
@@ -650,6 +654,7 @@ describe("merge: code owners' resolution", () => {
     expect(resolved.sets).toEqual([
       {
         pattern: "*",
+        names: ["@Ada", "@acme/web", "@acme/bot", "ops@acme.example"],
         accounts: [11, 12],
         teams: [7],
         unresolved: ["ops@acme.example"],

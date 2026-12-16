@@ -80,6 +80,7 @@ function resolveOwners(
     }
     return {
       pattern: set.pattern,
+      names: set.owners,
       accounts,
       teams: teamsOf,
       unresolved,
