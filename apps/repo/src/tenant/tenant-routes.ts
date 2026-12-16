@@ -377,7 +377,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/teams",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of the teams granted a repository, by team id (?after, ?limit ≤100), with their roles and next (a repository maintainer, or a site administrator's backup through api).",
@@ -386,7 +387,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/grants",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of a repository's direct grants as written, by account id (?after, ?limit ≤100): {grants: [{accountId, role, refs, paths}], next}, for its export (a repository admin, or a site administrator's backup through api).",
@@ -395,7 +397,8 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/repos/:repoId/shut-out",
-    accepts: [principal, service(["api"], "admin")],
+    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
+    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
     subrequests: 1,
     summary:
       "A page of the agents shut out of a repository, by account id (?after, ?limit ≤100): {accountIds, next}, for its export (a repository admin, or a site administrator's backup through api).",

@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./bytes": "./src/bytes.ts",
+    "./sealed-box": "./src/sealed-box.ts",
     "./subrequest-budget": "./src/subrequest-budget.ts",
     "./front-matter": "./src/front-matter.ts",
     "./git-identity": "./src/git-identity.ts",

@@ -36,6 +36,13 @@ interface AuthEnv {
   /** auth's principal public keys, `{kid: jwk}`, and every issuer's service ones, `{role: {kid: jwk}}`. */
   readonly PRINCIPAL_PUBLIC_KEYS: string;
   readonly SERVICE_PUBLIC_KEYS: string;
+  /**
+   * What a Claude key is sealed to as it's given, `{kid: jwk}`: the engine holds the private half, and
+   * auth can't open what it keeps. "": this instance keeps none, so it runs no agents itself.
+   */
+  readonly CLAUDE_PUBLIC_KEYS: string;
+  /** The account whose agents run on the engine's CLAUDE_TOKEN (claude.ts runsOnToken), or "". */
+  readonly CLAUDE_TOKEN_ACCOUNT: string;
   /** Sign-in providers, each on when both of its pair are set (providers.ts). */
   readonly GITHUB_CLIENT_ID?: string | undefined;
   readonly GITHUB_CLIENT_SECRET?: string | undefined;
