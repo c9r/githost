@@ -39,14 +39,20 @@ export interface Token {
   createdAt: number | null;
 }
 /** What a fine-grained token may do at `access`, by the form's labels: "Contents, Pull requests". */
-export const permitted = (t: Pick<Token, "permissions">, access: Access): string =>
+export const permitted = (
+  t: Pick<Token, "permissions">,
+  access: Access,
+): string =>
   TOKEN_PERMISSIONS.filter((p) => t.permissions[p.key] === access)
     .map((p) => p.label)
     .join(", ");
 
 /** A fine-grained token in one line: "3 permissions in all repositories". */
 export function reach(
-  t: Pick<Token, "permissions" | "repositories" | "deleted" | "unread" | "agentsOrg">,
+  t: Pick<
+    Token,
+    "permissions" | "repositories" | "deleted" | "unread" | "agentsOrg"
+  >,
 ): string {
   const may =
     TOKEN_PERMISSIONS.filter((p) => t.permissions[p.key] !== undefined).length +

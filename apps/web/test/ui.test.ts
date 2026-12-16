@@ -3172,7 +3172,10 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(mine, /No expiration/);
     // Every token ends on a date; in its last two weeks the row warns, and says how to replace it.
-    assert.match(mine, /Expires<\/dt>[\s\S]{0,300}?<time[^>]*>in\u00a06\u00a0days<\/time>/);
+    assert.match(
+      mine,
+      /Expires<\/dt>[\s\S]{0,300}?<time[^>]*>in\u00a06\u00a0days<\/time>/,
+    );
     assert.match(mine, /generate its replacement first/);
     assert.match(
       await (await get("/settings/tokens?for=ada/builder-1")).text(),
