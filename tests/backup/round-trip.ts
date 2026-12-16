@@ -141,6 +141,8 @@ export async function exportRestoreCheck({
     base: string;
     admin: string;
     adminSession: string;
+    /** Its ACCEPTANCE_TOKEN, for /acceptance/*. */
+    acceptance: string;
     stop: () => Promise<void>;
   }>;
 }): Promise<string[]> {
@@ -193,8 +195,16 @@ export async function exportRestoreCheck({
   await c.json("PUT", "/api/admin/signin", {
     body: { join: "domains", domains: ["example.com"], verifiedEmail: true },
   });
+  // upid's invite, already used by upid, as a restore gives it (by logins: docs/selfhost/backup.md),
+  // since nobody signs up here. later@example.com's stays open, so the export has one of each.
   await c.json("POST", "/api/admin/signin/invites", {
-    body: { email: "upid@example.com" },
+    body: {
+      email: "upid@example.com",
+      invitedBy: "root",
+      createdAt: 1_700_000_000_000,
+      usedBy: "upid",
+      usedAt: 1_700_000_050_000,
+    },
   });
   await c.json("POST", "/api/admin/signin/invites", {
     body: { email: "later@example.com" },
@@ -297,7 +307,24 @@ export async function exportRestoreCheck({
   try {
     const o = client(other.base, other.admin);
     const signedIn = client(other.base, other.adminSession);
+    // The acceptance interface's own accounts aren't restored: it makes them, as on any instance
+    // that serves it, and its first agent brings its org into being for upa to restore under.
+    const iface = client(other.base, other.acceptance);
+    const fromInterface = new Map<string, string>();
+    const byInterface = async (login: string): Promise<string> => {
+      const had = fromInterface.get(login);
+      if (had !== undefined) return had;
+      const { token } = await iface.json<{ token: string }>(
+        "POST",
+        "/acceptance/agents",
+        { body: { name: login.slice(login.lastIndexOf("/") + 1) } },
+      );
+      fromInterface.set(login, token);
+      return token;
+    };
+    await byInterface("acceptance-agents/bot-a");
     const r = await restoreAll(o, all);
+    const leftOut = new Set(r.accounts?.leftOut ?? []);
     for (const f of r.failed)
       problems.push(`restore-all: ${JSON.stringify(f)}`);
     for (const name of b.done)
@@ -318,7 +345,14 @@ export async function exportRestoreCheck({
       lines(join(work, "accounts-other.jsonl")).map((a) => [a.login, a]),
     );
     for (const a of lines(join(all, "accounts.jsonl")))
-      if (!theirs.has(a.login))
+      // Left out (the interface's own), or there already (root, who claimed each instance): neither
+      // is the backup's to set.
+      if (
+        leftOut.has(a.login) ||
+        r.accounts?.existing.includes(a.login) === true
+      )
+        continue;
+      else if (!theirs.has(a.login))
         problems.push(`accounts: ${a.login} not restored`);
       else if (strip(a) !== strip(theirs.get(a.login)!))
         problems.push(
@@ -400,6 +434,9 @@ export async function exportRestoreCheck({
           { body: { login: p.name } },
         );
         token = (await signInByLink(other.base, url, p.name, p.name)).token;
+      } else if (leftOut.has(p.name)) {
+        // The interface's own agent: the interface made it here, and gives its token.
+        token = await byInterface(p.name);
       } else {
         const at = p.name.lastIndexOf("/");
         const path = `/api/v3/agents/${encodeURIComponent(p.name.slice(0, at))}/${encodeURIComponent(p.name.slice(at + 1))}`;
@@ -429,11 +466,13 @@ export async function exportRestoreCheck({
     for (const d of differences(want, thereUpa))
       problems.push(`restored on another instance: ${d}`);
     // An org repository's team grant came back by slug (regrant).
-    const svc = await o.json<{ repo: string }[]>(
-      "GET",
-      "/api/orgs/uporg/teams/core/repos",
-    );
-    if (!svc.some((x) => x.repo.toLowerCase() === "uporg/svc"))
+    // Read as hal, uporg's owner: an administrator who isn't a member sees no org's teams.
+    const halThere = principals.hal;
+    if (halThere === undefined) throw new Error("no restored principal hal");
+    const svc = await client(other.base, halThere.token).json<
+      { full_name: string }[]
+    >("GET", "/api/v3/orgs/uporg/teams/core/repos");
+    if (!svc.some((x) => x.full_name.toLowerCase() === "uporg/svc"))
       problems.push(
         `restored on another instance: team core has no grant on uporg/svc (${JSON.stringify(svc)})`,
       );
