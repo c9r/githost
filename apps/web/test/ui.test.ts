@@ -493,6 +493,8 @@ void describe("server rendering", () => {
     );
     assert.match(stream, /Making the index load faster/);
     assert.match(stream, /Started a session/);
+    // Who stopped it, named in the page's one names call.
+    assert.match(stream, /Stopped<\/a> by you/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
     assert.match(
@@ -2711,6 +2713,11 @@ void describe("server rendering", () => {
       /title="ada\/builder-1"[^>]*>builder-1<\/a>/,
     );
     assert.doesNotMatch(page, /A hidden mention/);
+    // The owner's issue types are the sidebar's Type picker, none picked yet.
+    const typed = /id="side-type"[\s\S]*?<\/form>/.exec(page)?.[0] ?? "";
+    assert.match(typed, /No type/);
+    assert.match(typed, /name="type" value="Bug"/);
+    assert.match(typed, /Apply type/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
     assert.match(

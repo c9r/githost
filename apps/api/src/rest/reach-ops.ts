@@ -2,7 +2,7 @@
 // projects/runner/notebooks/design.md, "The commenter chooses"; docs/api/runners.md, "Reaching an
 // agent"), ported from the gateway's runners/reach-routes.ts:
 //
-//   GET /api/v3/users/:agent/reach?repo=owner/name → {state, goal, owner, funder, may_now, default, manage}
+//   GET /api/v3/users/:agent/reach?repo=owner/name → {state, goal, owner, funder, may_now, manage}
 //
 // Judged for the viewer on the repository the comment is in. The agent's Account says what its own
 // rows hold (its tree by id, its live session, whether its budget is spent, and `manage` from the
@@ -55,20 +55,19 @@ interface Reach {
   readonly owner: string;
   readonly funder: string;
   readonly may_now: boolean;
-  readonly default: "now" | "send";
   readonly manage: boolean;
 }
 
 const lc = (s: string): string => s.toLowerCase();
 
-/** The state and default, from what's stored and who's asking (no I/O; exported for its tests). */
+/** The state, and whether the viewer may reach it now, from what's stored and who's asking (no I/O; exported for its tests). */
 function judge(r: {
   readonly session: Session.Reach["session"];
   readonly exhausted: boolean;
   readonly here: string;
   readonly tree: boolean;
   readonly writers: boolean;
-}): { state: ReachState; mayNow: boolean; default: "now" | "send" } {
+}): { state: ReachState; mayNow: boolean } {
   const s = r.session;
   const state: ReachState = r.exhausted
     ? "exhausted"
@@ -81,9 +80,7 @@ function judge(r: {
           : "working";
   const mayNow =
     state !== "stopped" && state !== "exhausted" && (r.tree || r.writers);
-  // Working or elsewhere: now. Asleep: now only for its tree (a wake spends someone else's budget).
-  const now = mayNow && (state !== "asleep" || r.tree);
-  return { state, mayNow, default: now ? "now" : "send" };
+  return { state, mayNow };
 }
 
 const ROLES = TenantClient.Reach.ROLES;
@@ -224,7 +221,6 @@ async function getReach(call: RestCall, agentLogin: string): Promise<Response> {
     // Whose budget it spends: the agent that made it, else its person or organization.
     funder: creator ?? owner,
     may_now: j.mayNow,
-    default: j.default,
     manage: agentView.manage,
   };
   return json(out);

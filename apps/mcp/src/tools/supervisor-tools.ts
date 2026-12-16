@@ -19,7 +19,7 @@ import {
   agentImagesSaid,
   isAgentImage,
 } from "@githost/lib/agent-image";
-import type * as Budget from "@githost/auth/budget";
+import * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as Session from "@githost/auth/session";
@@ -1340,6 +1340,13 @@ const fund: Tool = {
         exclusiveMinimum: 0,
         description: "US dollars to add.",
       },
+      key: {
+        type: "string",
+        minLength: 1,
+        maxLength: 255,
+        description:
+          "Any text naming this funding, so asking again (after a timeout, say) adds it once: the same key and amount for the same agent answers what the first did. Optional.",
+      },
     },
     ["agent", "amount_usd"],
   ),
@@ -1354,6 +1361,12 @@ const fund: Tool = {
       return badArguments("amount_usd is a positive number");
     const amount = micro(usd);
     if (amount < 1) return badArguments("amount_usd is too small to add");
+    const key = a.key;
+    if (
+      key !== undefined &&
+      (typeof key !== "string" || !Budget.IDEMPOTENCY_KEY.test(key))
+    )
+      return badArguments("key is 1 to 255 printable ASCII characters");
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const funded = await ctx.call("auth", (token) =>
@@ -1362,14 +1375,23 @@ const fund: Tool = {
         ctx.principal,
         { accountId: report.id },
         amount,
+        undefined,
+        key,
       ),
     );
     const view = budgetView(funded.state);
     const headroom = view.headroom_usd;
     return toolResult(
       false,
-      { agent: report.login, ...view, resumed: funded.resumed },
-      "Funded " +
+      {
+        agent: report.login,
+        ...view,
+        resumed: funded.resumed,
+        ...(funded.replayed === true ? { already: true } : {}),
+      },
+      (funded.replayed === true
+        ? "Already funded under that key, nothing added: "
+        : "Funded ") +
         report.login +
         (typeof headroom === "number"
           ? ": " + down(headroom) + " to spend"

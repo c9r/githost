@@ -15,6 +15,7 @@
 // names its agent by login, and one this instance has no agent of that login for is dropped and listed:
 // it's never given to anyone the restore picks.
 import * as Audit from "@githost/lib/audit";
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { openedOf } from "../issues/issues-http.ts";
 import * as Keys from "../keys/keys.ts";
@@ -242,6 +243,12 @@ async function restorePart(
         ": restore it there, or save the keys again",
     });
   const who = (login: Login): number => idOf(login) ?? GHOST_ID;
+  /** An agent's login is `owner/name`; one this instance has is an agent's id too. */
+  const savedByAgent = (login: Login): boolean => {
+    if (login === null) return false;
+    const id = idOf(login);
+    return login.includes("/") || (id !== undefined && isAgentId(id));
+  };
   const home = { repoId: context.entity.repoId };
   const write: Keys.Write = {
     tenantId: context.entity.tenantId,
@@ -256,10 +263,13 @@ async function restorePart(
     });
   const dropped = new Set<string>();
   if (part === "keys") {
+    const kept = read.filter((r) => !savedByAgent(r.savedBy));
     const answer = await KeysClient.restoreKeys(keys, home, {
       ...write,
       source: source.id,
-      keys: read.map((r) => ({
+      // A key an agent saved comes back only when its saver saves it again (keys-export.ts). Known here by
+      // its saver, whatever the export's `byAgent` says, so an edited export can't make it a person's.
+      keys: kept.map((r) => ({
         ...r.row,
         savedBy: who(r.savedBy),
         changedBy: who(r.changedBy),
@@ -268,7 +278,11 @@ async function restorePart(
           : r.row.workflows,
       })),
     });
-    return { ...answer, dropped: [] };
+    return {
+      ...answer,
+      skipped: answer.skipped + (read.length - kept.length),
+      dropped: [],
+    };
   }
   if (part === "users") {
     const users = read.flatMap((r) => {

@@ -759,6 +759,7 @@ async function page(
     timeline: windowOf(context, f, params),
     labels: { items: [], total: 0 },
     milestones: { items: [], total: 0 },
+    types: [],
   };
 }
 

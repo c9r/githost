@@ -176,8 +176,11 @@ type AuditWhat =
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
-  /** `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. */
-  readonly kind: "account" | "team" | "everyone" | "workflows";
+  /**
+   * `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. `mirror`:
+   * its mirror (githost's own push of it to GitHub), by the same scope, given a key.
+   */
+  readonly kind: "account" | "team" | "everyone" | "workflows" | "mirror";
   readonly id: number | string;
 }
 

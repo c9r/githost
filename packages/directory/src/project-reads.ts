@@ -17,6 +17,11 @@ export interface DirectoryProject {
   readonly closed: boolean;
   /** The folder it's the board of, `<repoId>:<path>`; undefined for none. */
   readonly folder: string | undefined;
+  readonly shortDescription: string | undefined;
+  readonly readme: string | undefined;
+  /** Its items not archived, and its fields (0011-project-facts.sql). */
+  readonly items: number;
+  readonly fields: number;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -31,12 +36,16 @@ interface ProjectRow {
   public: number;
   closed: number;
   folder: string | null;
+  short_description: string | null;
+  readme: string | null;
+  items: number;
+  fields: number;
   created_at: number;
   updated_at: number;
 }
 
 const COLUMNS =
-  "p.id, p.owner_id, a.login, a.type, p.number, p.title, p.public, p.closed, p.folder, p.created_at, p.updated_at";
+  "p.id, p.owner_id, a.login, a.type, p.number, p.title, p.public, p.closed, p.folder, p.short_description, p.readme, p.items, p.fields, p.created_at, p.updated_at";
 
 const project = (r: ProjectRow): DirectoryProject => ({
   id: r.id,
@@ -48,6 +57,10 @@ const project = (r: ProjectRow): DirectoryProject => ({
   public: r.public === 1,
   closed: r.closed === 1,
   folder: r.folder ?? undefined,
+  shortDescription: r.short_description ?? undefined,
+  readme: r.readme ?? undefined,
+  items: r.items,
+  fields: r.fields,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });

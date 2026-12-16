@@ -2112,12 +2112,17 @@ const CASES: readonly Case[] = [
       ["GET", "/uses", undefined],
       ["PUT", "/workflows", { until: null }],
       ["DELETE", "/workflows", undefined],
+      ["PUT", "/mirror", {}],
+      ["DELETE", "/mirror", undefined],
     ] as const
   ).map(([method, below, body]): Case => ({
     method,
     route:
       "/api/repos/:owner/:repo/keys/:name" +
-      (below === "" || below === "/uses" || below === "/workflows"
+      (below === "" ||
+      below === "/uses" ||
+      below === "/workflows" ||
+      below === "/mirror"
         ? below
         : "/agents/:login"),
     name: "a signed-in caller's key, by name: " + method + below,
@@ -3966,6 +3971,7 @@ describe("each route's subrequest bound", () => {
       "/api/repos/:owner/:repo/keys/asks/:id": 3 + 2,
       "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "/api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "/api/repos/:owner/:repo/keys/:name/mirror": 3 + 2,
       "/api/repos/:owner/:repo/mirror": 3 + 2,
       "/api/repos/:owner/:repo/mirror/push": 3 + 2,
     });
@@ -4437,6 +4443,8 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "PUT /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
       "DELETE /api/repos/:owner/:repo/keys/:name/workflows": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name/mirror": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/:name/mirror": 3 + 2,
       "GET /api/repos/:owner/:repo/mirror": 3 + 2,
       "PUT /api/repos/:owner/:repo/mirror": 3 + 2,
       "DELETE /api/repos/:owner/:repo/mirror": 3 + 2,

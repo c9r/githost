@@ -1,7 +1,8 @@
 // A repository's keys, by name, for programs: Repo's `/keys/named/:name` on the caller's seal. Repo decides who
 // may (secrets:write; to save, change or give, a person who chose to: signed in, or on a token they made
-// signed in) and opens a value sealed to the repository's public key (GET actions/secrets/public-key), as
-// `gh secret set` seals one. A key's value is never answered, nor its box.
+// signed in; or an agent on its own token, which gives only a key it saved, only below itself) and opens a
+// value sealed to the repository's public key (GET actions/secrets/public-key), as `gh secret set` seals one.
+// A key's value is never answered, nor its box.
 //
 // Subrequests: the caller (CALLER_CALLS), the directory's repository (1), an agent by login (1, to give or
 // take away), the Repo (1).
@@ -74,7 +75,7 @@ function untilOf(body: unknown): number | null {
 }
 
 /**
- * @route /api/repos/:owner/:repo/keys/:name, and /agents/:login and /workflows below it
+ * @route /api/repos/:owner/:repo/keys/:name, and /agents/:login, /workflows and /mirror below it
  */
 async function routeRepoKeys(
   call: RestCall,
@@ -136,6 +137,20 @@ async function routeRepoKeys(
       }
       case "DELETE":
         await KeysClient.takeWorkflowsNamed(deps.collab, repoId, name);
+        return new Response(null, { status: 204 });
+      default:
+        return notAllowed();
+    }
+  }
+  if (area === "mirror" && login === undefined) {
+    const repoId = await repoIdOf(deps, owner, repo);
+    switch (method) {
+      case "PUT":
+        return json(
+          await KeysClient.giveMirrorNamed(deps.collab, repoId, name),
+        );
+      case "DELETE":
+        await KeysClient.takeMirrorNamed(deps.collab, repoId, name);
         return new Response(null, { status: 204 });
       default:
         return notAllowed();
