@@ -140,6 +140,7 @@ const job = (
   },
   log: "stored",
   logParts: 3,
+  annotationsExpiredAt: null,
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,

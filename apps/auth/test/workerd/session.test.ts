@@ -15,6 +15,8 @@ import {
   type Principal,
 } from "@githost/lib/claims";
 import type * as Inbound from "@githost/lib/inbound";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import {
   env,
   runDurableObjectAlarm,
@@ -957,6 +959,58 @@ describe("an agent revoked or retired while its session runs", () => {
     expect((await jobs()).at(-1)).toEqual(stopJob(id, "mona"));
     await move(moveOf(id, 2, "ended", { why: "stopped" }));
     expect(await newest()).toMatchObject({ id, state: "ended" });
+  });
+
+  it("revoked, is stopped on its runner in the same drain while a billing event is held on Stripe", async () => {
+    const { id } = await running();
+    const HOUR_MS = 3_600_000;
+    // A Stripe event whose receiver threw, held for six hours as at its later attempts.
+    await inAccount(AGENT, (c) => {
+      QueueSql.enqueue(
+        c.sql,
+        {
+          type: "billing/stripe",
+          event: {
+            id: "evt_held",
+            type: "customer.subscription.updated",
+            customer: "cus_held",
+            subscription: "sub_held",
+          },
+        },
+        { priority: Queue.PRIORITY_FOREGROUND },
+      );
+      const held = QueueSql.claim(c.sql, Date.now());
+      if (held?.type !== "billing/stripe") throw new Error("not claimed");
+      QueueSql.release(c.sql, held, {
+        heldUntil: Date.now() + 6 * HOUR_MS,
+        ran: true,
+      });
+    });
+    const answer = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/revoke",
+      null,
+    );
+    expect(answer.status).toBe(200);
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await jobs()).at(-1)).toEqual(stopJob(id, "mona"));
+    // Billing's lane waits out its hold; the stop's own follow-up, scheduled for later, isn't held.
+    const now = Date.now();
+    expect(
+      await inAccount(AGENT, (c) =>
+        c.sql
+          .exec<{ type: string; heldUntil: number | null; scheduled: number }>(
+            "SELECT type, heldUntil, scheduled FROM actor_queue ORDER BY messageId",
+          )
+          .toArray()
+          .map((r) => [r.type, r.heldUntil !== null, r.scheduled > now]),
+      ),
+    ).toEqual([
+      ["billing/stripe", true, false],
+      ["session/stop", false, true],
+    ]);
   });
 
   it("retired, is stopped on its runner, and until then its token may only save its work", async () => {

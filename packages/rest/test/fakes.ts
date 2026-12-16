@@ -987,6 +987,7 @@ function ci(
         annotationsDropped: 0,
       },
       log: "none",
+      annotationsExpiredAt: null,
       logExpiresAt: null,
       workflowName: null,
       runEvent: null,
