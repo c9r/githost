@@ -8,7 +8,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FactsOps from "../facts/facts-ops.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
-import { grantOf } from "../reach/reach-grant.ts";
+import { grantOf, stopOf } from "../reach/reach-grant.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
 import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
@@ -241,13 +241,18 @@ function parseEvent(v: unknown): StreamEvent | null {
     }
     case "account/grant": {
       const grant = grantOf(v.grant);
+      const stopped = stopOf(v.stopped);
       return isInt(v.accountId) && isInt(v.version) && v.version >= 0
         ? {
             ...base,
             type: v.type,
             accountId: v.accountId,
             version: v.version,
-            grant: grant === undefined ? "unreadable" : grant,
+            grant:
+              grant === undefined || stopped === undefined
+                ? "unreadable"
+                : grant,
+            stopped: stopped ?? null,
           }
         : null;
     }
@@ -485,6 +490,7 @@ function applyEvent(
         e.accountId,
         e.version,
         e.grant === null ? null : JSON.stringify(e.grant),
+        e.stopped,
       );
       return e.grant !== "unreadable";
     }

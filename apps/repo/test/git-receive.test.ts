@@ -2852,7 +2852,10 @@ describe("a stopped agent's push", () => {
     session: "sess-1",
     grantVersion: 2,
   };
-  const stopped: Principal = { ...helper, stopped: { at: 1_700_000_000_000 } };
+  const stopped: Principal = {
+    ...helper,
+    stopped: { at: 1_700_000_000_000, by: "mona" },
+  };
   const SAVED = "refs/heads/ended/helper/20261215T2315Z";
   /** What the write queued that would start something: a workflow, or a `pushed` hook. */
   const started = (repoId: number): Promise<string[]> =>
@@ -2928,7 +2931,7 @@ describe("a stopped agent's push", () => {
         ref,
       ).toMatchObject({
         report: {
-          refs: [{ ref, error: expect.stringContaining("was stopped") }],
+          refs: [{ ref, error: expect.stringContaining("mona stopped you") }],
         },
       });
     expect(await started(r.repoId)).toEqual([]);

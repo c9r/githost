@@ -313,9 +313,10 @@ const MAX_PRINCIPAL_JSON =
   // grantVersion: an agent's, at its longest (a person's or connector's null is shorter).
   '"grantVersion":'.length +
   JSON_ID +
-  // stopped: when, at its longest.
-  '"stopped":{"at":},'.length +
+  // stopped: when and by whom, at its longest.
+  '"stopped":{"at":,"by":},'.length +
   JSON_ID +
+  jsonStrings(1, MAX_LOGIN) +
   // Every key, brace, bracket and colon of sub and token, and the kind's name: about 220 bytes.
   256;
 
@@ -430,16 +431,17 @@ interface ClaimsPrincipal {
    */
   readonly grantVersion: number | null;
   /**
-   * Set when what was presented has been stopped, an agent's session so far: it may read, and save
+   * Set while an agent is stopped, whichever of its tokens was presented: it may read, and save
    * its work, and nothing else (getAuthClaims, repo's can()). Absent: not stopped. auth alone says
    * it, in the one function that signs a principal.
    */
   readonly stopped?: ClaimsStopped;
 }
 
-/** When a stop began, ms since the epoch. */
+/** An agent's stop: when, ms since the epoch, and the login of who stopped it. */
 interface ClaimsStopped {
   readonly at: number;
+  readonly by: string;
 }
 
 /** A CI job's GITHUB_TOKEN: its repository, run and capped permissions. repo's to state. */
@@ -933,11 +935,14 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
 function parseStopped(value: unknown): ClaimsStopped | undefined | null {
   if (value === undefined) return undefined;
   return isRecord(value) &&
-    hasOnly(value, ["at"]) &&
+    hasOnly(value, ["at", "by"]) &&
     typeof value.at === "number" &&
     Number.isSafeInteger(value.at) &&
-    value.at >= 0
-    ? { at: value.at }
+    value.at >= 0 &&
+    typeof value.by === "string" &&
+    value.by !== "" &&
+    value.by.length <= MAX_LOGIN
+    ? { at: value.at, by: value.by }
     : null;
 }
 
@@ -1386,38 +1391,42 @@ async function getAuthClaims(
     self: params.self,
     now: params.now ?? Date.now(),
   });
-  const stopped = stoppedOf(opened.claims);
+  const stopped = stoppedPrincipal(opened.claims);
   if (
-    stopped !== undefined &&
+    stopped?.stopped !== undefined &&
     request.method !== "GET" &&
     request.method !== "HEAD" &&
     params.whileStopped?.(request.method, new URL(request.url).pathname) !==
       true
   )
-    throw stoppedRefusal(stopped);
+    throw stoppedRefusal(stopped.login, stopped.stopped);
   return opened;
 }
 
-/** The stop on the principal `claims` are for: its own, or the one a service claim acts on. */
-function stoppedOf(claims: Claims): ClaimsStopped | undefined {
+/** The stopped principal `claims` are for: themselves, or the one a service claim acts on. */
+function stoppedPrincipal(claims: Claims): ClaimsPrincipal | undefined {
   const c =
     claims.kind === "service" && claims.acting.kind === "on"
       ? claims.acting.claims
       : claims;
-  return c.kind === "user" || c.kind === "agent" || c.kind === "connector"
-    ? c.stopped
+  return (c.kind === "user" || c.kind === "agent" || c.kind === "connector") &&
+    c.stopped !== undefined
+    ? c
     : undefined;
 }
 
-/** What a stopped agent hears for anything but reading and saving its work. */
-function stoppedRefusal(stopped: ClaimsStopped): HttpError {
+/** What a stopped agent hears for anything but reading and saving its work (getAuthClaims, repo's can()). */
+function stoppedRefusal(login: string, stopped: ClaimsStopped): HttpError {
   return new HttpError({
     status: 403,
     type: "agent-stopped",
     message:
-      "This agent's session was stopped at " +
+      stopped.by +
+      " stopped you at " +
       new Date(stopped.at).toISOString().replace(/\.\d+Z$/, "Z") +
-      ". It can read, and save its work to ended/<agent>/<time>; everything else waits until it's started again",
+      ". You can read, and save your work to a new branch under ended/" +
+      login.toLowerCase() +
+      "/. Everything else waits until you're started again",
   });
 }
 
@@ -1714,6 +1723,7 @@ export type {
   ClaimsRingKeys as RingKeys,
   ClaimsRunner as Runner,
   ClaimsSealed as Sealed,
+  ClaimsStopped as Stopped,
   ClaimsSealPayload as SealPayload,
   ClaimsService as Service,
   ClaimsServiceAnonymousSub as ServiceAnonymousSub,
@@ -1776,6 +1786,7 @@ export {
   GRANT_PENDING_RETRY_S,
   formatSeal,
   getAuthClaims,
+  stoppedRefusal,
   parsePrincipalClaims,
   importIssuerKeys,
   isIssuerName,
