@@ -304,6 +304,15 @@ interface FactsTold {
   readonly issue: Issues.Val;
 }
 
+/** An item's Status option, as its issue's Repo keeps it (project-items); null for none. */
+type ItemStatus = { readonly optionId: string; readonly name: string } | null;
+
+/** PUT /items/facts's answer: the item, and its Status after the workflows ran. */
+interface FactsAnswer {
+  readonly itemId: number;
+  readonly status: ItemStatus;
+}
+
 /** POST /drafts. */
 interface DraftAdd {
   readonly title: string;
@@ -415,7 +424,9 @@ interface ProjectAccess {
 export type {
   Archived,
   ContentFacts,
+  FactsAnswer,
   FactsTold,
+  ItemStatus,
   CustomFieldType,
   DraftAdd,
   DraftFacts,

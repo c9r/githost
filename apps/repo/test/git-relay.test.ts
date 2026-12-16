@@ -140,7 +140,7 @@ describe("RepoService's relay of a clone's wait", () => {
     affinity: "r1",
   };
 
-  it("relays the engine's pack, with no length, when the plan after the wait is the engine's", async () => {
+  it("relays the engine's pack, with its own pack line, when the plan after the wait is the engine's", async () => {
     const got = await read(
       waited(
         linesOf(
@@ -148,7 +148,11 @@ describe("RepoService's relay of a clone's wait", () => {
           ENGINE,
         ),
         noConcat,
-        () => Promise.resolve(streamOf("PACK this clone's")),
+        // builtPack's answer carries its pack line: a flight's follow says it after its count.
+        () =>
+          Promise.resolve(
+            streamOf(JSON.stringify({ pack: true }) + "\nPACK this clone's"),
+          ),
       ),
     );
     expect(got).toEqual({

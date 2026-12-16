@@ -11,7 +11,7 @@
 //   leaves the rest for the next alarm, so no invocation's subrequests grow with the number of
 //   Projects. A burst of changes is one message per Project, since a waiting one reads them all.
 // - A Project that answers 404 (deleted, or the item gone) ends the membership here; otherwise it
-//   answers its item's id, which the membership keeps.
+//   answers its item's id and Status, which the membership keeps.
 //
 // How stale an item's copy can be: one queue hop, normally under a second after the write; while a
 // Project is unreachable, as long as the queue's retries (Queue.QUEUE_RETRY, about two minutes).
@@ -137,6 +137,7 @@ async function factsStep(
       ProjectItemsSql.rejoin(sql, message.number, {
         projectId: message.projectId,
         itemId: told.itemId,
+        status: told.status,
       });
   });
 }

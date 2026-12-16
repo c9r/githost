@@ -281,35 +281,21 @@ function budgetOut(b: Budget.State) {
 
 // ---- bodies ----
 
-/** `goal`: undefined when left out, null to clear, else an issue or an issue file (422). */
+/**
+ * `goal`: undefined when left out, null to clear, else an issue, an issue file, or words, an issue's
+ * or file's with words too (auth's readGoal; 422).
+ */
 function goalOf(b: Record<string, unknown>): Session.Goal | null | undefined {
   if (!("goal" in b)) return undefined;
   const v = b["goal"];
   if (v === null) return null;
-  if (typeof v === "object" && !Array.isArray(v)) {
-    const repo: unknown = Reflect.get(v, "repo");
-    const number: unknown = Reflect.get(v, "number");
-    const path: unknown = Reflect.get(v, "path");
-    if (typeof repo === "string" && REPO.test(repo)) {
-      if (
-        typeof number === "number" &&
-        Number.isInteger(number) &&
-        number >= 1 &&
-        path === undefined
-      )
-        return { repo, number };
-      if (
-        typeof path === "string" &&
-        path !== "" &&
-        path.length <= 500 &&
-        number === undefined
-      )
-        return { repo, path };
-    }
-  }
+  const goal = Session.readGoal(v);
+  if (goal !== undefined) return goal;
   throw fail(
     422,
-    'goal is an issue: {"repo": "owner/name", "number"} or an issue file {"repo", "path"}',
+    'goal is an issue {"repo": "owner/name", "number"}, an issue file {"repo", "path"}, or words {"text"} (up to ' +
+      String(Session.MAX_GOAL_TEXT) +
+      " characters), and an issue or file may take text too",
   );
 }
 
@@ -368,7 +354,13 @@ function roleOf(
       422,
       "role is a role's name: the file roles/<role>.md in its program",
     );
-  const repo = typeof program === "string" ? program : (fallback ?? goal?.repo);
+  const repo =
+    typeof program === "string"
+      ? program
+      : (fallback ??
+        (goal === null || goal === undefined
+          ? undefined
+          : Session.goalRepo(goal)));
   if (repo === undefined)
     throw fail(
       422,

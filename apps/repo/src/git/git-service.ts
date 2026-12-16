@@ -68,7 +68,7 @@ import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
 import { SKIP_OPTION } from "../pushhooks/pushhooks.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
 import { answer, answerAfter, type Part } from "./git-answer.ts";
-import { followPack } from "./follow.ts";
+import { followAnswer } from "./follow.ts";
 import { HEAD_CALLS } from "@githost/engine/flights";
 import { Lines, LINES } from "./git-lines.ts";
 import {
@@ -249,13 +249,15 @@ async function built(
   const lines = [
     line({ engine: { bytes: r.lines.byteLength, sideband: r.sideband } }),
     r.lines,
-    line({ pack: true }),
   ];
-  if (r.kind === "stream") return [...lines, r.pack];
+  if (r.kind === "stream") return [...lines, line({ pack: true }), r.pack];
   return [...lines, flightPack(env, engine, repo, head, b.served, r.flight)];
 }
 
-/** A flight's pack, followed from R2, going back for the parts not there yet to whoever built it. */
+/**
+ * A flight's pack line and pack, followed from R2, going back for the parts not there yet to
+ * whoever built it. The pack line comes from the follow, after the engine's count of what goes in it.
+ */
 function flightPack(
   env: Env,
   engine: EnginePort,
@@ -274,15 +276,39 @@ function flightPack(
           hash: flight.hash,
           from,
         });
-  return followPack({ bucket: env.packs, repo, plan: flight, open });
+  return followAnswer(
+    { bucket: env.packs, repo, plan: flight, open },
+    {
+      progress: (text) => line({ progress: text }),
+      pack: line({ pack: true }),
+    },
+  );
+}
+
+/** `first`, then `rest`; a failure in `rest` aborts the whole. */
+function prefixed(
+  first: Uint8Array,
+  rest: ReadableStream<Uint8Array>,
+): ReadableStream<Uint8Array> {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const w = writable.getWriter();
+  void w
+    .write(first)
+    .then(() => {
+      w.releaseLock();
+      return rest.pipeTo(writable);
+    })
+    .catch(() => undefined);
+  return readable;
 }
 
 /**
  * The engine's pack for a clone that waited for a cover none could serve (the cover failed, or the
- * repository moved on past the builds one clone waits for): only its pack, since the negotiation
- * went first, from the wait. The engine's own protocol lines are a full clone's, the same, and are
- * dropped. A `whole` answer has them inside its body, so it can't follow a negotiation already sent:
- * said as an error, as is a full reader pool. Subrequests: build's HEAD_CALLS, then the follow's.
+ * repository moved on past the builds one clone waits for): its pack line and pack, since the
+ * negotiation went first, from the wait. The engine's own protocol lines are a full clone's, the
+ * same, and are dropped. A `whole` answer has them inside its body, so it can't follow a negotiation
+ * already sent: said as an error, as is a full reader pool. Subrequests: build's HEAD_CALLS, then
+ * the follow's.
  */
 async function builtPack(
   env: Env,
@@ -302,7 +328,7 @@ async function builtPack(
         "githost: the engine answered this clone whole, after its negotiation; try again",
     };
   }
-  if (r.kind === "stream") return r.pack;
+  if (r.kind === "stream") return prefixed(packLine(undefined), r.pack);
   return flightPack(env, engine, repo, head, b.served, r.flight);
 }
 
@@ -464,7 +490,7 @@ function waited(
           await w.close();
           return;
         }
-        await w.write(packLine(undefined));
+        // Its pack line comes with it (builtPack).
         w.releaseLock();
         writer = null;
         await built.pipeTo(writable);
