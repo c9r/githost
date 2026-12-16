@@ -1998,6 +1998,9 @@ fn image_runs_docker() {
     );
     let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
     githost_runner::dockerd::on_demand().unwrap();
+    // The mirror has Hub's images, for anyone who asks: else every pull would quietly be Hub's.
+    let mirror = githost_runner::dockerd::mirror(githost_runner::dockerd::MIRROR).unwrap();
+    assert_eq!(ureq::get(format!("{mirror}/v2/library/alpine/manifests/3.22")).header("accept", "application/vnd.oci.image.index.v1+json").call().unwrap().status(), 200);
     for (i, (job, want)) in [
         ("plain", &["no-docker-yet", "pull-run-ok"][..]),
         ("services", &["redis=+PONG", "pg=open", "args=Nora input=Nora extra=set in=/github/workspace home=/github/home", "from-the-workspace", "said=hi-Nora", "post kept=yes", "image-step from-the-workspace", "built-ok", "Log of the service redis"][..]),

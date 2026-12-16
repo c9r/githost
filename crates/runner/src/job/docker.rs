@@ -179,8 +179,9 @@ impl Runner<'_> {
         let mut pull = vec!["docker".to_string()];
         pull.extend(signed_in);
         pull.extend(["pull".into(), s.image.clone()]);
-        self.pull(&s.image, &pull, deadline)?;
+        let pulled = self.pull(&s.image, &pull, deadline);
         std::fs::remove_dir_all(&config).ok();
+        pulled?;
 
         let network = self.containers.network.clone().unwrap_or_default();
         let mut argv: Vec<String> = ["create", "--network", &network].map(String::from).to_vec();
