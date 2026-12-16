@@ -84,6 +84,7 @@ import {
   gitIdentity,
   gitToken,
   untilAllPass,
+  watchPushes,
 } from "./selfhost/live-check.ts";
 import { buildAndPush, buildProblem } from "./selfhost/build-image.ts";
 import {
@@ -1282,6 +1283,14 @@ for (const d of d1s) {
   say(`  ${d.name}: ${said(r).trim().split("\n").at(-1) ?? "applied"}`);
 }
 
+// With --check-repo, pushes run through the changeover from here (scripts/selfhost/live-check.ts):
+// the end check below says whether any failed while the Workers and objects stood on two versions.
+const checkRepo = flags["check-repo"];
+const pushWatch =
+  checkRepo !== undefined && gitToken(host) !== undefined
+    ? watchPushes(host, checkRepo, gitIdentity(root), 10_000)
+    : undefined;
+
 step("Deploy");
 // Each version carries the commit it's from, so what serves afterwards can be checked against it.
 const commit = ((): string => {
@@ -1417,7 +1426,7 @@ step("As an agent: a push, MCP's whoami and a write");
 {
   // scripts/selfhost/live-check.ts: until all three pass, since Durable Objects keep their old code
   // for minutes after a deploy, and a push across the two can fail while everything else answers.
-  const repo = flags["check-repo"];
+  const repo = checkRepo;
   const token = repo !== undefined ? gitToken(host) : undefined;
   if (repo === undefined)
     say(
@@ -1434,7 +1443,7 @@ step("As an agent: a push, MCP's whoami and a write");
       async () => {
         const stamp = `${commit} ${new Date().toISOString()}`;
         return [
-          checkPush(host, repo, stamp, identity),
+          await checkPush(host, repo, stamp, identity),
           await checkWhoami(host, token, commit),
           await checkWrite(host, token, repo, stamp),
         ];
@@ -1450,6 +1459,20 @@ step("As an agent: a push, MCP's whoami and a write");
     say(
       `  all three passed, ${Math.round((Date.now() - startedAt) / 1000)} s after the check began`,
     );
+  }
+  if (pushWatch !== undefined) {
+    // Through the changeover: every push from before the upload until now, small and large.
+    const samples = await pushWatch.stop();
+    const failed = samples.filter((p) => !p.checked.ok);
+    say(
+      `  through the changeover: ${samples.length - failed.length} of ${samples.length} pushes landed`,
+    );
+    for (const p of failed)
+      say(`    FAILED at ${p.at}: ${p.checked.name}, ${p.checked.detail}`);
+    if (failed.length > 0)
+      say(
+        "  !! pushes failed during the changeover: send the times to whoever owns receive (the git and repo Workers' logs have the rays)",
+      );
   }
 }
 

@@ -12,8 +12,9 @@
 // The credential is the deploying agent's own, from git's credential helper for the host, and is
 // held in memory for the requests only: never printed, logged or written.
 
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -174,43 +175,66 @@ export function gitIdentity(dir: string): readonly string[] {
   ];
 }
 
-/** A git push of one fresh commit, forced onto the scratch repository's check branch. */
-export function checkPush(
+/** Above this a push's body is sent chunked, with no Content-Length (git's floor for http.postBuffer). */
+const CHUNKED_ABOVE = 65_520;
+
+/** A large push's file: past CHUNKED_ABOVE, and past the 256 KiB a receive streams without staging. */
+export const LARGE_PUSH_BYTES = 320 * 1024;
+
+/**
+ * A git push of one fresh commit, forced onto `branch` of the scratch repository: an empty commit, or
+ * with `bytes` one file of that many random bytes (incompressible, so the pack is as large), sent
+ * chunked as git sends a large body.
+ */
+export async function checkPush(
   host: string,
   repo: string,
   stamp: string,
   identity: readonly string[],
-): Checked {
-  const name = "git push";
+  options: {
+    readonly branch?: string | undefined;
+    readonly bytes?: number | undefined;
+  } = {},
+): Promise<Checked> {
+  const branch = options.branch ?? CHECK_BRANCH;
+  const bytes = options.bytes ?? 0;
+  const name =
+    bytes > 0
+      ? `git push (${Math.round(bytes / 1024)} KiB, chunked)`
+      : "git push";
   const dir = mkdtempSync(join(tmpdir(), "selfhost-check-"));
   const git = (...args: string[]) =>
-    spawnSync("git", [...identity, "-C", dir, ...args], {
-      encoding: "utf8",
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-      timeout: 120_000,
-    });
+    run("git", [
+      ...identity,
+      "-c",
+      `http.postBuffer=${CHUNKED_ABOVE}`,
+      "-C",
+      dir,
+      ...args,
+    ]);
   try {
+    if (bytes > 0) writeFileSync(join(dir, "payload.bin"), randomBytes(bytes));
     for (const args of [
-      ["init", "-q", "-b", CHECK_BRANCH],
+      ["init", "-q", "-b", branch],
+      ["add", "-A"],
       ["commit", "-q", "--allow-empty", "-m", `selfhost: end check ${stamp}`],
     ]) {
-      const r = git(...args);
-      if (r.status !== 0)
+      const r = await git(...args);
+      if (!r.ok)
         return {
           name,
           ok: false,
           detail: `git ${args[0]}: ${r.stderr.trim()}`,
         };
     }
-    const push = git(
+    const push = await git(
       "push",
       "-q",
       "--force",
       `https://${host}/${repo}.git`,
-      `HEAD:refs/heads/${CHECK_BRANCH}`,
+      `HEAD:refs/heads/${branch}`,
     );
-    if (push.status === 0)
-      return { name, ok: true, detail: `to ${repo}@${CHECK_BRANCH}` };
+    if (push.ok) return { name, ok: true, detail: `to ${repo}@${branch}` };
     const why =
       /HTTP \d+|fatal: .*|error: .*/.exec(push.stderr)?.[0] ??
       push.stderr.trim().slice(-200);
@@ -218,6 +242,73 @@ export function checkPush(
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** Runs a command to its end: whether it exited 0, and its stderr. */
+function run(
+  command: string,
+  args: readonly string[],
+): Promise<{ readonly ok: boolean; readonly stderr: string }> {
+  return new Promise((done) => {
+    execFile(
+      command,
+      [...args],
+      {
+        encoding: "utf8",
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        timeout: 120_000,
+        maxBuffer: 1 << 20,
+      },
+      (error, _stdout, stderr) => done({ ok: error === null, stderr }),
+    );
+  });
+}
+
+/** One push the watch made: when it began, and how it went. */
+export interface PushSample {
+  readonly at: string;
+  readonly checked: Checked;
+}
+
+/**
+ * Pushes through a deploy's changeover, from before its upload until `stop`: a small push and a large
+ * chunked one, by turns, every `everyMs`, to their own branch of the scratch repository. A deploy
+ * that cuts pushes while its Workers and Durable Objects stand on two versions shows here, with the
+ * times, where a check made after it settles can't see it.
+ */
+export function watchPushes(
+  host: string,
+  repo: string,
+  identity: readonly string[],
+  everyMs: number,
+): { readonly stop: () => Promise<readonly PushSample[]> } {
+  const samples: PushSample[] = [];
+  // An object, so the loop reads what `stop` set (a closed-over `let` reads as never changing).
+  const state: { stopped: boolean } = { stopped: false };
+  let wake: (() => void) | undefined;
+  const loop = (async () => {
+    for (let i = 0; !state.stopped; i++) {
+      const at = new Date().toISOString();
+      const large = i % 2 === 1;
+      const checked = await checkPush(host, repo, at, identity, {
+        branch: large ? `${CHECK_BRANCH}-large` : `${CHECK_BRANCH}-small`,
+        bytes: large ? LARGE_PUSH_BYTES : 0,
+      });
+      samples.push({ at, checked });
+      await new Promise<void>((done) => {
+        wake = done;
+        setTimeout(done, everyMs);
+      });
+    }
+  })();
+  return {
+    stop: async () => {
+      state.stopped = true;
+      wake?.();
+      await loop;
+      return samples;
+    },
+  };
 }
 
 /** Runs `round` until every check in it passes or `deadline` (ms since the epoch) passes. */
