@@ -15,6 +15,7 @@ import {
   type SandboxInput,
   type SandboxRefResult,
   type SandboxRegisterResult,
+  type Schedule,
   type Verdict,
 } from "./types.ts";
 
@@ -63,6 +64,8 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
     from: "anyone" | null;
     /** A login, or the event's assignee or requested reviewer among agents its globs match. */
     start: string | { assignee: string[] } | { reviewer: string[] } | null;
+    /** A `schedule` hook's: when, its `at` filled in. */
+    schedule: Schedule | null;
     fn: HookFn;
     onError: CatchFn | null;
   }
@@ -166,6 +169,26 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
     return by === "assignee" ? { assignee: globs } : { reviewer: globs };
   };
 
+  // As types.ts scheduleProblem says it (this ships as source); repo checks the answer again.
+  /** A `schedule` matcher's `every` and `at`, checked, with `at`'s default filled in. */
+  const scheduleOf = (m: Record<string, unknown>): Schedule => {
+    const every = m.every;
+    if (every !== "hour" && every !== "day" && every !== "week")
+      throw new Error(
+        'on("schedule", {every, at?}, hook): every is "hour", "day" or "week" (an hour at the shortest)',
+      );
+    const at = m.at === undefined ? (every === "hour" ? ":00" : "00:00") : m.at;
+    if (every === "hour") {
+      if (typeof at !== "string" || !/^:[0-5][0-9]$/.test(at))
+        throw new Error('at: for every: "hour", the minute past it, as ":15"');
+    } else if (
+      typeof at !== "string" ||
+      !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(at)
+    )
+      throw new Error(`at: for every: "${every}", a UTC time, as "07:00"`);
+    return { every, at };
+  };
+
   /** Run register(on), collecting the hooks in order. */
   const collect = async (mod: ProgramModule): Promise<Entry[]> => {
     if (typeof mod.register !== "function")
@@ -180,7 +203,9 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
           ? ["ref", "paths", "content", "partial", "name"]
           : event === "push"
             ? ["ref", "paths", "content", "partial", "work", "start", "name"]
-            : ["from", "start", "name"];
+            : event === "schedule"
+              ? ["every", "at", "start", "name"]
+              : ["from", "start", "name"];
       const fn = b === undefined ? a : b;
       const m = (b === undefined ? {} : (a ?? {})) as Record<string, unknown>;
       if (typeof fn !== "function")
@@ -199,6 +224,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
           'from: "anyone", or left out for only people who can write here',
         );
       const start = startOf(event, m.start);
+      const schedule = event === "schedule" ? scheduleOf(m) : null;
       const given =
         typeof m.name === "string" && m.name !== ""
           ? m.name
@@ -218,6 +244,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
         work: m.work === true,
         from: m.from === "anyone" ? "anyone" : null,
         start,
+        schedule,
         fn: fn as HookFn,
         onError: null,
       };
@@ -495,6 +522,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
             catches: e.onError !== null,
             from: e.from,
             ...(e.start === null ? {} : { start: e.start }),
+            ...(e.schedule === null ? {} : { schedule: e.schedule }),
           })),
         };
       } catch (e) {
@@ -609,6 +637,7 @@ export function sandboxRuntime(events: readonly string[]): Runtime {
           : {
               // Each hook gets its own copy: freezing one must not reach the next.
               ...structuredClone(input.payload),
+              ...structuredClone(input.each?.[String(i)] ?? {}),
               ...(changes === undefined
                 ? {}
                 : {
