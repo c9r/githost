@@ -2,7 +2,7 @@
 // billing.md, rate-limits.md), as main's gateway answered them (api/v3-orgs.ts), so gh and Octokit
 // callers keep working:
 //
-//   PATCH  /orgs/:org {default_repository_permission}       → the org            (owners)
+//   PATCH  /orgs/:org {name, description, default_repository_permission, …} → the org (owners)
 //   PUT    /orgs/:org/memberships/:username {role}          → the membership     (owners)
 //   DELETE /orgs/:org/members/:username, /memberships/:u    → 204                (owners; self)
 //   POST   /orgs/:org/teams {name}                          → 201 the team       (owners)
@@ -19,6 +19,7 @@
 //
 // Subrequests beyond the caller's (routes.ts adds CALLER_CALLS) are each function's BOUNDS.
 
+import { updateProfile } from "@githost/auth/account-client";
 import { getPlanUsage } from "@githost/auth/plan-client";
 import { setRateCaps } from "@githost/auth/ratelimit-client";
 import {
@@ -54,7 +55,7 @@ import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
 
 /** Each route's subrequests beyond the caller's. */
 const BOUNDS = {
-  patchOrg: 2 + Orgs.BOUNDS.getOrg,
+  patchOrg: 3 + Orgs.BOUNDS.getOrg,
   putMembership: 2,
   deleteMember: 2,
   postTeam: 2,
@@ -142,22 +143,106 @@ function baseOf(v: unknown): TenantClient.Reach.Role | null {
   );
 }
 
-/** @route PATCH /api/v3/orgs/:org */
+/** Why members can't make an organization's repositories: githost's rule, which no setting changes. */
+const OWNERS_CREATE =
+  "only an organization's owners make its repositories on githost";
+
+/**
+ * GitHub's organization settings that githost holds fixed: the one value each takes (what the
+ * organization's answer shows), and why. Sending that value changes nothing and isn't refused, so a
+ * client that sends back what it read succeeds.
+ */
+const FIXED_SETTINGS: ReadonlyMap<
+  string,
+  { readonly value: unknown; readonly why: string }
+> = new Map([
+  ["members_can_create_repositories", { value: false, why: OWNERS_CREATE }],
+  [
+    "members_can_create_public_repositories",
+    { value: false, why: OWNERS_CREATE },
+  ],
+  [
+    "members_can_create_private_repositories",
+    { value: false, why: OWNERS_CREATE },
+  ],
+  [
+    "members_can_create_internal_repositories",
+    { value: false, why: OWNERS_CREATE },
+  ],
+  [
+    "members_allowed_repository_creation_type",
+    { value: "none", why: OWNERS_CREATE },
+  ],
+]);
+
+/** A profile text field: a string, or null to clear it. */
+function profileText(
+  body: Readonly<Record<string, unknown>>,
+  field: string,
+): string | undefined {
+  const v = body[field];
+  if (v === undefined) return undefined;
+  if (v === null) return "";
+  return typeof v === "string"
+    ? v
+    : unprocessable(
+        "Validation Failed: " + field + " must be a string or null",
+      );
+}
+
+/**
+ * @route PATCH /api/v3/orgs/:org
+ *
+ * GitHub's organization settings, by an owner: `name` (its display name) and `description` at the
+ * organization's Account in auth, which keeps them as its profile's name and bio, and
+ * `default_repository_permission` at its Tenant, whose audit log keeps who changed it. The whole
+ * body is checked before anything changes, so a refused field leaves everything as it was. A field
+ * githost doesn't keep is refused and named, never dropped: whoever sent it would think it took.
+ */
 async function patchOrg(call: RestCall, login: string): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
   const body = await bodyOf(call.request);
-  const unknown = Object.keys(body).filter(
-    (k) => k !== "default_repository_permission",
-  );
-  if (unknown.length > 0)
-    unprocessable("unsupported fields: " + unknown.join(", "));
+  const refused: string[] = [];
+  for (const [field, v] of Object.entries(body)) {
+    if (
+      field === "name" ||
+      field === "description" ||
+      field === "default_repository_permission"
+    )
+      continue;
+    const fixed = FIXED_SETTINGS.get(field);
+    if (fixed === undefined)
+      refused.push(field + " isn't kept for an organization on githost");
+    else if (v !== fixed.value)
+      refused.push(
+        field +
+          " can only be " +
+          JSON.stringify(fixed.value) +
+          ": " +
+          fixed.why,
+      );
+  }
+  if (refused.length > 0)
+    unprocessable("Validation Failed: " + refused.join("; "));
+  const name = profileText(body, "name");
+  const bio = profileText(body, "description");
+  const base =
+    "default_repository_permission" in body
+      ? { base: baseOf(body["default_repository_permission"]) }
+      : undefined;
   const org = await orgNamed(deps, login);
-  if ("default_repository_permission" in body)
-    await TenantClient.putBase(
-      deps.tenant,
-      { tenantId: org.id },
-      { base: baseOf(body["default_repository_permission"]) },
+  // auth admits an owner of the organization (its Tenant says) and checks the lengths.
+  if (name !== undefined || bio !== undefined)
+    await updateProfile(
+      deps.auth,
+      { accountId: org.id },
+      {
+        ...(name === undefined ? {} : { name }),
+        ...(bio === undefined ? {} : { bio }),
+      },
     );
+  if (base !== undefined)
+    await TenantClient.putBase(deps.tenant, { tenantId: org.id }, base);
   return json(await Orgs.getOrg(deps, org.login));
 }
 

@@ -50,13 +50,60 @@ describe("an organization's settings and people at GitHub's paths", () => {
       bound("PATCH", "/api/v3/orgs/:org"),
     );
     for (const body of [
-      { name: "Acme" },
-      { default_repository_permission: "triage" },
+      { billing_email: "pay@example.com" },
+      { name: "Acme", members_can_create_repositories: true },
+      { description: "Ours", default_repository_permission: "triage" },
+      { name: 7 },
     ]) {
       const r = await asPerson("PATCH", ORG, body);
-      expect(r.status).toBe(422);
+      expect(r.status, JSON.stringify(body)).toBe(422);
+      // Nothing changes when any field is refused.
       expect(domainCalls(r.w)).toEqual([]);
     }
+    const named = await asPerson("PATCH", ORG, {
+      billing_email: "x",
+      company: "y",
+    });
+    expect(String(Reflect.get(Object(named.body), "message"))).toMatch(
+      /^Validation Failed: billing_email isn't kept .*; company isn't kept/,
+    );
+    const fixed = await asPerson("PATCH", ORG, {
+      members_can_create_repositories: true,
+    });
+    expect(String(Reflect.get(Object(fixed.body), "message"))).toContain(
+      "members_can_create_repositories can only be false: only an organization's owners make its repositories",
+    );
+  });
+
+  it("sets the name and description at the organization's Account, and takes back the fixed settings as they read", async () => {
+    const { w } = await asPerson("PATCH", ORG, {
+      name: "Acceptance",
+      description: "Where the battery runs",
+      default_repository_permission: "read",
+      members_can_create_repositories: false,
+      members_allowed_repository_creation_type: "none",
+    });
+    // The answer is getOrg's, which this fake's Tenant can't serve (tests/api/org-edit.ts reads it).
+    expect(domainCalls(w).slice(0, 2)).toEqual([
+      [
+        "account",
+        "PATCH",
+        "/",
+        { name: "Acceptance", bio: "Where the battery runs" },
+      ],
+      ["tenant", "PUT", "/reach/base", { base: "read" }],
+    ]);
+    expect(w.subrequests()).toBeLessThanOrEqual(
+      bound("PATCH", "/api/v3/orgs/:org"),
+    );
+    // null clears a description, as GitHub's does.
+    const cleared = await asPerson("PATCH", ORG, { description: null });
+    expect(domainCalls(cleared.w)[0]).toEqual([
+      "account",
+      "PATCH",
+      "/",
+      { bio: "" },
+    ]);
   });
 
   it("invites with PUT memberships, admin as the owner role, and answers GitHub's pending membership", async () => {
