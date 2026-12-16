@@ -115,6 +115,22 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.openOidcSession(access, ref);
   },
+  "POST /browser/code": (
+    f: Fixture<Credential.BrowserCodeBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.browserCode(access, ref, f.body);
+  },
+  "POST /browser/sessions": (
+    f: Fixture<Credential.BrowserSignInBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.openBrowser(access, ref, f.body);
+  },
   "DELETE /sessions/current": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
