@@ -217,6 +217,11 @@ export function shots(s: Seed): Shot[] {
       title: "Users and agents in an org you belong to",
       path: "/agents?org=routing",
     },
+    {
+      id: "agents-stopped",
+      title: "Your agents that aren't running, why, and Restart",
+      path: "/agents/stopped",
+    },
     { id: "orgs", title: "Your organizations", path: "/orgs" },
     {
       id: "settings-sign-in",
