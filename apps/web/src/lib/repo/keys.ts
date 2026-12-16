@@ -189,6 +189,8 @@ export interface KeyPage {
   readonly taken: KeyTaken | null;
   /** When anyone last sent a request with it; null: never. */
   readonly lastUsedAt: number | null;
+  /** Came back from a backup and not saved again since: it works only on the githost it was saved on. */
+  readonly restored: boolean;
 }
 
 const actOf = (s: Services, n: Named, by: number, at: number): KeyAct => ({
@@ -255,6 +257,7 @@ export async function keyPage(
             transferred: k.taken.why === "repository-transferred",
           },
     lastUsedAt: k.lastUsedAt,
+    restored: k.restored,
   };
 }
 

@@ -1940,6 +1940,7 @@ const CASES: readonly Case[] = [
         ["GET", "/:id"],
         ["DELETE", "/:id"],
         ["GET", "/:id/tables/:table"],
+        ["GET", "/:id/keys/:part"],
         ["GET", "/:id/collaborators"],
         ["GET", "/:id/teams"],
         ["GET", "/:id/shut-out"],
@@ -1957,7 +1958,10 @@ const CASES: readonly Case[] = [
           w,
           method,
           base +
-            suffix.replace(":id", EXPORT_ID).replace(":table", "refs") +
+            suffix
+              .replace(":id", EXPORT_ID)
+              .replace(":table", "refs")
+              .replace(":part", "keys") +
             (suffix.endsWith("/object")
               ? "?path=packs%2F%7Bkey%7D%2F1.pack"
               : ""),
@@ -1978,6 +1982,7 @@ const CASES: readonly Case[] = [
         ["POST", ""],
         ["DELETE", "/:id"],
         ["POST", "/:id/tables/:table"],
+        ["POST", "/:id/keys/:part"],
         ["POST", "/:id/commit"],
         ["PUT", "/:id/object"],
         ["POST", "/:id/uploads"],
@@ -1998,6 +2003,7 @@ const CASES: readonly Case[] = [
             suffix
               .replace(":id", EXPORT_ID)
               .replace(":table", "refs")
+              .replace(":part", "keys")
               .replace(":upload", EXPORT_ID)
               .replace(":n", "1"),
           { auth: "Bearer " + w.accounts.person.token },
@@ -4353,7 +4359,7 @@ describe("each route's subrequest bound", () => {
       "GET /acceptance/repos/:name/log": 2,
       "GET /api/admin/repos": 5,
       "POST /api/admin/repos": 6,
-      "GET /api/admin/export/accounts": 5,
+      "GET /api/admin/export/accounts": 6,
       "POST /api/admin/repos/:repo/kept/expire": 6,
       "GET /api/admin/repos/:repo/reclaim": 6,
       "POST /api/admin/repos/:repo/reclaim": 6,
@@ -4468,14 +4474,15 @@ describe("each route's subrequest bound", () => {
         ),
       ),
       // Export and restore: the caller, auth's site-admin (a site administrator's backup goes on
-      // S(api, admin)), then RepoService.
+      // S(api, admin)), then RepoService; a backup token's start is recorded at auth (1).
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/export", "/api/repos/:repo/export"].flatMap(
           (p) => [
-            ["POST " + p, 3 + 2],
+            ["POST " + p, 3 + 3],
             ["GET " + p + "/:id", 3 + 2],
             ["DELETE " + p + "/:id", 3 + 2],
             ["GET " + p + "/:id/tables/:table", 3 + 2],
+            ["GET " + p + "/:id/keys/:part", 3 + 2],
             ["GET " + p + "/:id/collaborators", 3 + 4],
             ["GET " + p + "/:id/teams", 3 + 3],
             ["GET " + p + "/:id/shut-out", 3 + 4],
@@ -4491,6 +4498,7 @@ describe("each route's subrequest bound", () => {
               "POST ",
               "DELETE /:id",
               "POST /:id/tables/:table",
+              "POST /:id/keys/:part",
               "POST /:id/commit",
               "PUT /:id/object",
               "POST /:id/uploads",
