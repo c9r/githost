@@ -393,4 +393,4 @@ folded into the merge's dry run when it makes one.
 
 **The hooks.** `.githost/register.ts` is a file like any other: a path-limited writer changes it only
 when every grant takes in `.githost/` or names the file, and anyone else who may push to the branch
-may change it ([Hooks](../using/hooks.md#who-may-change-hooks)).
+may change it ([Mods](../using/mods.md#who-may-change-hooks)).
