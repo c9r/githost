@@ -1013,6 +1013,23 @@ describe("moves", () => {
   });
 });
 
+describe("a wake its runner refused", () => {
+  it("isn't the session going to sleep: the Inbox isn't told, so its wakes keep their backoff", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    await move(moveOf(id, 2, "running"));
+    await move(
+      moveOf(id, 3, "asleep", { why: "failed: the disk is nearly full" }),
+    );
+    expect(await newest()).toMatchObject({ state: "asleep" });
+    const told = (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter(
+      (s) => s.path === "/asleep",
+    );
+    expect(told).toHaveLength(1);
+  });
+});
+
 describe("the wake check", () => {
   it("wakes an asleep session for its tree; asks once about anyone else; a teammate is trusted", async () => {
     await world();

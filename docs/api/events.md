@@ -33,7 +33,7 @@ the repository's: `GET /api/v3/repos/:owner/:repo/events` has its newest 300 eve
 state, then follow the feed from the returned `cursor`. A cursor is a position in one feed:
 the caller's own (without `repo=`) or the repository owner's (with it). A cursor from another
 feed gets the same `410`, as does one stored before the feeds moved from one index to one per
-org or user (ARCHITECTURE.md, "Tenant"). Site administrators and the administrator
+org or user. Site administrators and the administrator
 token read the built-in `acceptance` org's feed.
 
 Every `GET` works with only the `githost_session` cookie, so browsers can load the feed and

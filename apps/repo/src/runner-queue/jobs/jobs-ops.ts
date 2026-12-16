@@ -215,9 +215,15 @@ function finish(
       );
       break;
     case "wake":
-      // A wake that failed leaves the session asleep, to be woken again.
+      // A wake that failed leaves the session asleep, to be woken again. Its why tells that from a
+      // session that just went to sleep, whose Inbox wakes it at once for what waits.
       moved.push(
-        move(context, j.session, result.ok ? "running" : "asleep", now, opts),
+        result.ok
+          ? move(context, j.session, "running", now, opts)
+          : move(context, j.session, "asleep", now, {
+              ...opts,
+              why: failed(result),
+            }),
       );
       break;
     case "fresh":
