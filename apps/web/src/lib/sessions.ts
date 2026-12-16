@@ -1,9 +1,11 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
 import { ApiError, type Api } from "./api";
-import { usd, usdExact, usdRow } from "./money";
+import type { LedgerEntry, LedgerState } from "./ledger.ts";
+import { usd, usdDown, usdExact, usdRow } from "./money";
 
-export { usd, usdExact, usdRow };
+export { usd, usdDown, usdExact, usdRow };
+export { ledgerChange, type LedgerEntry, type LedgerState } from "./ledger.ts";
 
 type Json = Record<string, unknown>;
 
@@ -161,18 +163,14 @@ export interface Budget {
   unpriced: string[];
 }
 
-export interface LedgerEntry {
-  id: string;
-  at: number;
-  kind: "set" | "spend" | "allot" | "release" | "fund" | "return" | "returned";
-  amount: number;
-  by: string | null;
-  session: string | null;
-  agent: string | null;
-  /** The state after it. */
-  budget: number | null;
-  spent: number;
-  allotted: number;
+function ledgerStateOf(v: unknown): LedgerState | null {
+  if (typeof v !== "object" || v === null) return null;
+  const b = v as Json;
+  return {
+    budget: dollars(b.budget_usd),
+    spent: dollars(b.spent_usd) ?? 0,
+    allotted: dollars(b.allotted_usd) ?? 0,
+  };
 }
 
 const dollars = (v: unknown): number | null =>
@@ -226,6 +224,7 @@ function ledgerOf(v: unknown): LedgerEntry[] {
       budget: dollars(e.budget_usd),
       spent: dollars(e.spent_usd) ?? 0,
       allotted: dollars(e.allotted_usd) ?? 0,
+      before: ledgerStateOf(e.before),
     }));
 }
 
@@ -242,10 +241,10 @@ export function budgetWords(b: Budget): {
   const gone = b.spent + b.allotted;
   const over = gone > total;
   return {
-    spent: `${usd(b.spent)} spent of ${usd(total)}`,
+    spent: `${usdDown(b.spent)} spent of ${usdExact(total)}`,
     rest: over
       ? `${usd(gone - total)} over`
-      : `${usd(b.headroom ?? total - gone)} left`,
+      : `${usdDown(b.headroom ?? total - gone)} left`,
     over,
   };
 }
@@ -673,6 +672,21 @@ export function goalWords(g: Goal): string {
   return "number" in g
     ? `${repo}#${g.number}`
     : `${repo}: ${g.path.split("/").at(-1) ?? g.path}`;
+}
+
+/** A goal as auth keys its spend (goalKey): `owner/repo#12` or `owner/repo:path`; undefined if neither. */
+export function goalOfKey(key: string): Goal | undefined {
+  const n = /^([^/\s#:]+\/[^/\s#:]+)#(\d+)$/.exec(key);
+  if (n !== null) return { repo: n[1]!, number: Number(n[2]) };
+  const p = /^([^/\s#:]+\/[^/\s#:]+):(.+)$/.exec(key);
+  return p === null ? undefined : { repo: p[1]!, path: p[2]! };
+}
+
+/** What an agent spent on each goal, in dollars, as its Sessions tab lists it. */
+export interface GoalSpend {
+  goal: Goal;
+  spent: number;
+  lastAt: number;
 }
 
 /**

@@ -86,11 +86,13 @@ const READ_METER: Meter = {
   conditional: false,
 };
 
-const limited = (retryAfter: number): HttpError =>
+const limited = (retryAfter: number, verify = false): HttpError =>
   new HttpError({
     status: 429,
     type: "rate-limited",
-    message: "API rate limit exceeded",
+    message: verify
+      ? "Too many new credentials were checked from this address in the last minute; try again shortly. Your own rate limit isn't spent."
+      : "API rate limit exceeded",
     retryAfter,
   });
 
@@ -143,7 +145,8 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
     return await jobCaller(call, credential, meter, { ip, rid, now });
   const who = await authenticate(env, credential, { ip, rid, meter, now });
   if (who.kind === "refused") throw badCredentials(who.message);
-  if (who.kind === "limited") throw limited(who.retryAfter);
+  if (who.kind === "limited")
+    throw limited(who.retryAfter, who.verify === true);
   if (who.kind === "over")
     refuseRate(
       request,

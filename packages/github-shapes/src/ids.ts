@@ -66,6 +66,26 @@ export function nodeId(
 }
 
 /** The node an id names, or undefined for anything that isn't one of ours. */
+/**
+ * An issue type's node id (`IT_`): an organization's, so it names the owner by login and the type
+ * by its id there, and needs no repository. A renamed owner's old ids name nothing, as a repository's do.
+ */
+export function issueTypeNodeId(owner: string, typeId: number): string {
+  return `IT_${b64u(`${owner}:${typeId}`)}`;
+}
+
+/** The owner and type an issue type's node id names, or undefined for anything else. */
+export function parseIssueTypeNodeId(
+  id: string,
+): { readonly owner: string; readonly typeId: number } | undefined {
+  const [, payload] = /^IT_([A-Za-z0-9_-]+)$/.exec(id) ?? [];
+  const s = payload === undefined ? undefined : unb64u(payload);
+  const [, owner, typeId] =
+    (s === undefined ? undefined : /^([^/:]+):(\d+)$/.exec(s)) ?? [];
+  if (owner === undefined || typeId === undefined) return undefined;
+  return { owner, typeId: Number(typeId) };
+}
+
 export function parseNodeId(id: string): NodeRef | undefined {
   const [, prefix, payload] = /^([A-Z]+)_([A-Za-z0-9_-]+)$/.exec(id) ?? [];
   const type = prefix === undefined ? undefined : TYPE_OF.get(prefix);

@@ -3,6 +3,10 @@
 // reserve, grant), pipes the pack to the engine's receive-pack (here a fake answering as
 // apps/engine/test/fixtures do), and has RepoDomain commit what it answered. The Tenant is a fake
 // port, so the reservation and the settle can be watched.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import { actBy, actOf } from "./fixtures/acts.ts";
+import * as Acts from "../src/acts/acts.ts";
+import { JOB_ID } from "@githost/directory/read";
 import { runInDurableObject } from "cloudflare:test";
 import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
@@ -16,6 +20,7 @@ import type {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
 import type { SandboxEventInput } from "@githost/hooks/types";
+import * as OverlapOps from "../src/overlap/overlap-ops.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -229,6 +234,7 @@ async function repository(
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
         owns: async () => false,
+        issueTypes: async () => [],
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told
       // there's nothing to read, so the drain goes on to the push's own messages.
@@ -1000,6 +1006,24 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
     ).toBeDefined();
+    // Its update is github-actions[bot]'s in the ref log, as a job's commits over the API are: by
+    // JOB_ID and that login, so /activity and the acceptance log name it (not a null actor).
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{ agent_id: number; act: number }>(
+            "SELECT agent_id, act FROM ref_log WHERE ref = ?",
+            "refs/heads/from-job",
+          )
+          .toArray()
+          .map((x) => {
+            const act = ActsSql.select(s, x.act);
+            return [x.agent_id, act.login, Acts.kindOf(act), act.job];
+          }),
+      ),
+    ).toEqual([
+      [JOB_ID, "github-actions[bot]", "agent", { runId, jobId: write }],
+    ]);
     // As on GitHub, whatever its permissions, it can't create or change a workflow, nor policy.
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],
@@ -1735,13 +1759,22 @@ describe("RepoService POST /git/receive", () => {
       ["refs/heads/main", A],
       ["refs/heads/maps", C],
     ]);
-    await sql(r.repoId, (s) =>
+    await sql(r.repoId, (s) => {
       s.exec(
         "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
         OTHER_ID,
-        Date.now() - 60_000, // pushed within the week: open work
-      ),
-    );
+        Date.now() - 300_000, // pushed within the week: open work
+      );
+      // Who pushed it, as their push kept their login: the line names them.
+      s.exec(
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at, act) VALUES ('refs/heads/maps', ?, ?, ?, NULL, ?, ?)",
+        ZERO_OID,
+        C,
+        OTHER_ID,
+        Date.now() - 300_000,
+        ActsSql.put(s, actOf(OTHER_ID, null, { login: "octo/mapper" })),
+      );
+    });
     const { engine } = fakeEngine((h) =>
       stored(h, {
         paths: [
@@ -1763,13 +1796,26 @@ describe("RepoService POST /git/receive", () => {
       report: {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
-        messages: ["overlap: src/map.ts also changing on maps"],
+        messages: [
+          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+        ],
         link: {
           text: "overlap: see maps compared with main",
           path: "/compare?base=main&head=maps",
         },
       },
     });
+  });
+
+  it("never cuts a name to fit a line: when goes first, then who", () => {
+    const tail = { who: ", by octo/mapper", when: ", pushed 5 min ago" };
+    const at = (n: number): string => "x".repeat(n);
+    expect(OverlapOps.fitted(at(100), tail)).toBe(
+      at(100) + ", by octo/mapper, pushed 5 min ago",
+    );
+    expect(OverlapOps.fitted(at(180), tail)).toBe(at(180) + ", by octo/mapper");
+    expect(OverlapOps.fitted(at(190), tail)).toBe(at(190));
+    expect(OverlapOps.fitted(at(250), tail)).toBe(at(199) + "…");
   });
 
   it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
@@ -1787,7 +1833,7 @@ describe("RepoService POST /git/receive", () => {
           "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
           `refs/heads/${n}`,
           OTHER_ID,
-          Date.now() - 60_000 + i, // within the week, o24 the newest
+          Date.now() - 330_000 + i, // within the week, o24 the newest
         ),
       );
     });
@@ -1809,7 +1855,8 @@ describe("RepoService POST /git/receive", () => {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
         messages: ["o24", "o23", "o22", "o21"].map(
-          (n) => `overlap: src/map.ts also changing on ${n}`,
+          // No push of theirs kept a login here: only when.
+          (n) => `overlap: src/map.ts also changing on ${n}, pushed 5 min ago`,
         ),
         link: {
           text: "overlap: 20 other branches change them; the newest is o24 compared with main",

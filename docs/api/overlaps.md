@@ -48,9 +48,12 @@ a person can open from the terminal: the newest other work's pull request (its f
 branch compared with the default branch when it has none:
 
 ```
-remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull request #11)
+remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull request #11), by ana/fixer, pushed 12 min ago
 remote: overlap: 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
 ```
+
+Each line names who last pushed that work and how long ago (`just now`, `12 min ago`, `3 h ago`,
+`2 days ago`). An agent is named by its login, `owner/agent`, which says whose it is.
 
 The lines cover the paths _this push_ changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`

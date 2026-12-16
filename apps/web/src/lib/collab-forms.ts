@@ -6,7 +6,6 @@ import { ApiError, type Api } from "./api";
 import { formText } from "./form";
 import type { ReactionContent } from "./collab";
 import { REACTIONS } from "./collab";
-import { reachChoices, type Choice } from "./reach";
 
 export type Outcome = { done: string; anchor?: string | undefined };
 
@@ -32,8 +31,8 @@ export interface IssueUpdate {
  * client (lib/repo/collab-writes.ts), or the gateway's for a page not yet ported.
  */
 export interface IssueWrites {
-  /** A comment, and how each agent it mentions hears it (`reach`, from the reach line: lib/reach.ts). */
-  comment(body: string, reach: Record<string, Choice>): Promise<{ id: number }>;
+  /** A comment. Who it mentions is read from its text; who wrote it decides how each agent hears it. */
+  comment(body: string): Promise<{ id: number }>;
   update(patch: IssueUpdate): Promise<void>;
   /** A conversation comment's new text, or null to delete it. */
   changeComment(entry: string, markdown: string | null): Promise<void>;
@@ -47,7 +46,7 @@ export function gatewayIssueWrites(
   n: string,
 ): IssueWrites {
   return {
-    comment: (body, reach) => api.issueComment(repo, n, body, reach),
+    comment: (body) => api.issueComment(repo, n, body),
     update: async (patch) => {
       await api.updateIssue(repo, n, patch);
     },
@@ -262,12 +261,10 @@ export async function issueAction(
 ): Promise<Outcome | null> {
   const action = formText(form, "action");
   const body = formText(form, "body").trim();
-  // How each mentioned agent hears the comment, when the reach line was there (lib/reach.ts).
-  const reach = reachChoices(form);
   switch (action) {
     case "comment": {
       if (body === "") throw new ApiError(422, "A comment needs some text.");
-      const c = await w.comment(body, reach);
+      const c = await w.comment(body);
       return { done: "Comment posted.", anchor: `issuecomment-${c.id}` };
     }
     case "close":
@@ -277,7 +274,7 @@ export async function issueAction(
         formText(form, "reason") === "not_planned"
           ? "not_planned"
           : "completed";
-      if (body !== "") await w.comment(body, reach);
+      if (body !== "") await w.comment(body);
       await w.update({
         state: "closed",
         ...(noun === "issue" ? { state_reason: reason } : {}),
@@ -292,7 +289,7 @@ export async function issueAction(
       };
     }
     case "reopen": {
-      if (body !== "") await w.comment(body, reach);
+      if (body !== "") await w.comment(body);
       await w.update({ state: "open" });
       return { done: "Reopened." };
     }
