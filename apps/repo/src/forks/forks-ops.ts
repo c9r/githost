@@ -86,7 +86,8 @@ function lent(sql: SqlStorage): Forks.Pack[] {
     objects: p.objects,
     bytes: p.bytes,
     duplicates: p.duplicates,
-    stray: p.stray !== undefined,
+    // A hidden pack holds what the fork has no root for: lent, it's never streamed.
+    stray: p.stray !== undefined || p.hidden,
   }));
 }
 
@@ -831,7 +832,7 @@ function keptBy(sql: SqlStorage, base: number): Forks.Pack[] {
       objects: p.objects,
       bytes: p.bytes,
       duplicates: p.duplicates,
-      stray: p.stray !== undefined,
+      stray: p.stray !== undefined || p.hidden,
     }));
 }
 
