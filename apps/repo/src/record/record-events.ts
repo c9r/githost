@@ -598,4 +598,4 @@ async function receive(
 }
 
 export type { RecordEventsMessage as Message, Raised };
-export { eventsOf, queue, receive };
+export { eventsOf, isForeign, queue, receive };

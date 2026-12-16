@@ -51,7 +51,7 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   labels: {},
   issue_labels: {},
   milestones: { creator_id: "account", creator_owner_id: "account" },
-  issue_assignees: { account_id: "account" },
+  issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
   issue_comments: {
     author_id: "account",
