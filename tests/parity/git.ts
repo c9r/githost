@@ -26,7 +26,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:603",
     check:
       "A claims seal presented from outside is refused before anything reads the request.",
-    system: "apps/git/src/serve.ts:589",
+    system: "apps/git/src/serve.ts:598",
     anchor: "if (isSeal(credential))",
     status: "different",
     how: "[G-git-1] As strong since git-caller-auth-1 (49c9c465b) and git-job-seal-1 (364a07459): identify refuses any seal presented from outside with git's 401 challenge before the body is read, except a job's seal, which is the system's job token (main's ghs_) and goes to repo to be verified whole and held to its live job (can.ts); a Basic, Bearer or token credential past 256 characters is refused by auth (422), which git now answers with the same 401 challenge, never a 500.",
@@ -37,10 +37,10 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/index.ts:615",
     check: "Declared Content-Length over 100 MB gets 413.",
-    system: "apps/git/src/serve.ts:411",
+    system: "apps/git/src/serve.ts:420",
     anchor: "refsForInfo(route.repo, service, v2),",
-    status: "same",
-    how: "[G-git-2] Same 100 MB cap and the same text.",
+    status: "different",
+    how: '[G-git-2] Same 100 MB cap. Main answered a 413 whose text git never shows (it prints "RPC failed; HTTP 413"); the system reads the command list and the rest of the body, then refuses in report-status, so git prints the cap and each ref rejected, and a client without report-status still gets the 413. On githost.ai the edge\'s own 413 comes first (notebooks/push-limits.md).',
     owner: "plat-d1",
   },
   {
@@ -48,10 +48,10 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/git.ts:482",
     check: "A chunked push body is counted and refused past 100 MB.",
-    system: "apps/git/src/serve.ts:416",
+    system: "apps/git/src/serve.ts:425",
     anchor: "if (isRefusedResult(r)) return refusedResponse(r, caller);",
     status: "same",
-    how: "[G-git-3] Both count the raw (pre-gunzip) bytes.",
+    how: "[G-git-3] Both count the raw (pre-gunzip) bytes; the refusal is G-2's.",
     owner: "plat-d1",
   },
   {
@@ -98,7 +98,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:230",
     check:
       "info/refs takes only `service=git-upload-pack` or `git-receive-pack`; anything else is 403.",
-    system: "apps/git/src/serve.ts:289",
+    system: "apps/git/src/serve.ts:298",
     anchor: "repo: { owner: first, name: second },",
     status: "same",
     how: "[G-git-7] ",
@@ -109,7 +109,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/index.ts:239",
     check: "Wrong method or path is 404.",
-    system: "apps/git/src/serve.ts:289",
+    system: "apps/git/src/serve.ts:298",
     anchor: "repo: { owner: first, name: second },",
     status: "same",
     how: "[G-git-8] Status 405 instead of 404. Harmless.",
@@ -121,7 +121,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:89",
     check:
       'Credential places: Bearer, `token`, Basic, session cookie, and the ACCEPTANCE_TOKEN admin bearer. A malformed Authorization header is "invalid", so 401.',
-    system: "apps/git/src/serve.ts:553",
+    system: "apps/git/src/serve.ts:562",
     anchor: "if (credential === MALFORMED) return challenge();",
     status: "different",
     how: "[G-git-9] As strong since git-caller-auth-1 (49c9c465b): git reads Basic, `Bearer <t>` and `token <t>`, and a header nothing reads (another scheme, bad base64, a blank token) gets the 401 challenge, never anonymous service. Differences, none adding authority: a Basic pair without `:` is taken as a token alone (main refused it 401), so it still has to verify; a session cookie is not read over git, so its caller is anonymous (public reads only, which dropping the cookie gets anyway); the acceptance admin bearer has no git path and is challenged (stricter; nothing in the battery clones with it).",
@@ -192,7 +192,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:275",
     check:
       "Anonymous git: GitLimiter per IP (IPv6 /64), 200 per 10 s, 429 with Retry-After in plain words, charged only once the request is served.",
-    system: "apps/git/src/serve.ts:566",
+    system: "apps/git/src/serve.ts:575",
     anchor: "await deps.admitAnonymous(ip, start)",
     status: "different",
     how: "[G-git-15] Anonymous git has its own limits per IP (IPv6 /64), answered 429 with Retry-After, as main; both now split them (main alike): a GET info/refs begins a conversation, 100 per 10 s (GitStartLimiter), where git prints the refusal's words, and the POSTs that follow, 300 per 10 s (GitLimiter). Stricter: the system charges every anonymous request at identify, including git's credential-less probe and requests that end in a challenge or 404, so on one address authenticated git's probes can spend the bucket; main never charged a challenged probe.",
@@ -238,7 +238,7 @@ const GIT: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/auth/can.ts:608",
     check: "Anonymous callers only read; a push needs a credential.",
-    system: "apps/git/src/serve.ts:304",
+    system: "apps/git/src/serve.ts:313",
     anchor: 'case "forbidden":',
     status: "same",
     how: "[G-git-19] ",
@@ -344,7 +344,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/git.ts:731",
     check: "Duplicate ref in one push.",
-    system: "apps/repo/src/git/git-receive.ts:347",
+    system: "apps/repo/src/git/git-receive.ts:353",
     anchor: "const refused: RefReport[] = [];",
     status: "same",
     how: "[G-git-28] ",
@@ -367,7 +367,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/policy.ts:43",
     check:
       "refs/for/* checks (bad target, no delete, must be a commit) open or update a pull request.",
-    system: "apps/repo/src/git/git-receive.ts:356",
+    system: "apps/repo/src/git/git-receive.ts:367",
     anchor: "c.ref.startsWith(FOR) && Pulls.proposalTarget(c.ref) === null",
     status: "same",
     how: "[G-git-30] ",
@@ -378,7 +378,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/git.ts:772",
     check: "At most 20 refs/for refs per push.",
-    system: "apps/repo/src/git/git-receive.ts:343",
+    system: "apps/repo/src/git/git-receive.ts:349",
     anchor: "req.commands.filter((c) => c.ref.startsWith(FOR)).length >",
     status: "same",
     how: "[G-git-31] ",
@@ -569,7 +569,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/git.ts:784",
     check: "Atomic push: any refusal refuses all.",
-    system: "apps/repo/src/git/git-receive.ts:368",
+    system: "apps/repo/src/git/git-receive.ts:379",
     anchor: "if (allowed.length === 0 || (req.atomic && refused.length > 0))",
     status: "same",
     how: "[G-git-48] ",
@@ -591,7 +591,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5239",
     check: "Packs rewritten during the push give stale info.",
-    system: "apps/repo/src/git/git-receive.ts:503",
+    system: "apps/repo/src/git/git-receive.ts:514",
     anchor:
       "if (!more.ok) return applyReceive(access, req, overLimitWords(more));",
     status: "same",
@@ -604,7 +604,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1382",
     check:
       "Command list at most 1 MiB, refused as report-status `unpack <reason>` so git prints it.",
-    system: "apps/git/src/serve.ts:475",
+    system: "apps/git/src/serve.ts:484",
     anchor:
       'if (e instanceof ListTooLong && e.capabilities.includes("report-status"))',
     status: "same",
@@ -617,7 +617,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:1387",
     check: "At most 5,000 ref updates per push.",
-    system: "apps/repo/src/git/git-receive.ts:312",
+    system: "apps/repo/src/git/git-receive.ts:318",
     anchor: 'admin = answer.role === "admin";',
     status: "same",
     how: "[G-git-52] Known item, fixed (plat-d1, fa2a10e2f): refused whole, before any ref check or reservation.",
@@ -665,7 +665,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:495",
     check:
       "Storage admission at push start: refused once storage is past the plan's refusal point.",
-    system: "apps/repo/src/git/git-receive.ts:365",
+    system: "apps/repo/src/git/git-receive.ts:376",
     anchor: "if (checked.bypass) bypass.push(c.ref);",
     status: "same",
     how: "[G-git-56] R1 fixed in 41efebf2f (push-reserve-1): a push reserves its declared length, or 16 MiB when chunked, at the owner's Tenant before the engine runs, refused past the plan's refusal point; main reserved at admitPush. A chunked push's overrun is the stored-bytes row.",
@@ -690,7 +690,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:666",
     check:
       "A stored pack bigger than the storage left is refused whole after the engine answers.",
-    system: "apps/repo/src/git/git-receive.ts:503",
+    system: "apps/repo/src/git/git-receive.ts:514",
     anchor:
       "if (!more.ok) return applyReceive(access, req, overLimitWords(more));",
     status: "same",
@@ -728,7 +728,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:208",
     check:
       "The upload-pack request is parsed by crates/wire; malformed gives 400.",
-    system: "apps/git/src/serve.ts:379",
+    system: "apps/git/src/serve.ts:388",
     anchor: "return answer;",
     status: "same",
     how: "[G-git-61] SYSTEM is slightly stricter on `deepen`.",
@@ -776,7 +776,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5299",
     check:
       "Fan-out per push: tags get no events past 3 in one push, other refs past 5,000, and only the first 20 refs start workflows; the pusher is told.",
-    system: "apps/repo/src/git/git-receive.ts:826",
+    system: "apps/repo/src/git/git-receive.ts:859",
     anchor: "const fanout = pushFanout(",
     status: "same",
     how: "[G-git-65] Same since push-fanout-2 (e9bae55b7): a push of more than 3 tags records no events for its tags, refs past the first 20 (the default branch apart) get events marked workflowsSkipped that start no run, and the pusher is told; main's 5,000-ref event cap is met by the 5,000-update cap (MAX_REF_UPDATES).",
@@ -2485,7 +2485,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:750",
     check: "At most 20 refs of one push start runs.",
-    system: "apps/repo/src/git/git-receive.ts:1106",
+    system: "apps/repo/src/git/git-receive.ts:1139",
     anchor: "let left = MAX_PUSH_WORKFLOWS;",
     status: "same",
     how: "[G-ci-39] Same since push-fanout-2 (e9bae55b7): past a push's first 20 refs (the default branch apart) refs.pushed carries workflowsSkipped and ci-dispatch-ops dispatchFor starts no run for it.",
@@ -2939,7 +2939,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:467",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:477",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2951,7 +2951,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:425",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:435",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2964,7 +2964,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:409",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:419",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -2976,7 +2976,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:84",
     check:
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:296",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:304",
     anchor: 'error: cutStr(body, "error", MAX_ERROR),',
     status: "same",
     how: "[G-ci-81] main's per-field numbers: native_id 200, workdir 1000, repo/ref 300, sha 64, reclaimed path 1000, kept/swept 50; error 2000, why 500, notes 3×300 and command 500 are cut as main kept them. Ours refuses an identifier past its cap (400) where main dropped it: stricter, never storing more.",
@@ -2988,7 +2988,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:349",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:357",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3011,7 +3011,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:264",
     check: "state is running or asleep, for a session on this runner.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:318",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:326",
     anchor: "function parseState(body: Json): StateBody {",
     status: "same",
     how: "[G-ci-84] ",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1933",
+    system: "apps/auth/src/session/session-ops.ts:1951",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3165,7 +3165,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:333",
+    system: "apps/auth/src/session/session-ops.ts:337",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, or a",
     status: "same",

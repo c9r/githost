@@ -793,7 +793,7 @@ class InboxDomain extends DurableObject<Env> {
         if (principal === undefined) return notFound();
         const messageId = idParam(params, "messageId", MESSAGE_ID);
         return json(
-          SlotsOps.messageState(context, principal.id, messageId) ?? notFound(),
+          SlotsOps.messageState(context, principal, messageId) ?? notFound(),
         );
       }
       case "POST /marks/:thing": {
