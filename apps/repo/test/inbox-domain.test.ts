@@ -2126,6 +2126,41 @@ describe("taking without the channel, and a narrowed token", () => {
     ]);
   });
 
+  it("keeps a waiting answer when its repository is muted, and lets nothing else named like one through", async () => {
+    const name = await fresh("agent");
+    const done = { what: "closed", how: "", askedAt: 0, why: "then merge #3" };
+    await deliver(
+      name,
+      delivery(1, {
+        event: "n1",
+        reason: "watch_done",
+        state: { v: 5, now: { done: JSON.stringify(done) }, was: { done: "" } },
+      }),
+    );
+    await ok(
+      name,
+      "PUT",
+      "/mutes/repo/" + String(REPOS.personRepo),
+      as("agent"),
+      { label: "mona/kiosk", until: null },
+    );
+    await deliver(
+      name,
+      delivery(1, {
+        event: "n2",
+        subject: {
+          type: "File",
+          id: "answer:notes.md",
+          title: "answer:notes.md",
+          url: "/mona/kiosk/blob?path=answer%3Anotes.md",
+        },
+      }),
+    );
+    await settle(name, 10_000);
+    const { threads } = await threadsOf(name, "agent");
+    expect(threads.map((t) => t.reason)).toEqual(["watch_done"]);
+  });
+
   it("shows a token narrowed to some repositories only their notifications", async () => {
     const name = await fresh("person");
     await deliver(name, delivery(1, { event: "s1" }));

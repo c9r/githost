@@ -201,15 +201,16 @@ function subjectKey(
  * going on with the subject.
  */
 function keyOf(d: Inbox.Delivery): string {
-  return d.reason === "watch_done" && d.repo !== null
-    ? String(d.repo.repoId) + "|" + d.subject.type + "|" + ANSWER + d.event
+  return isAnswer(d.reason) && d.repo !== null
+    ? String(d.repo.repoId) + "|" + d.subject.type + "|answer:" + d.event
     : subjectKey(d.repo, d.subject, d.watch);
 }
 
-/** What a watch's answer's key has where another's has its subject's id. */
-const ANSWER = "answer:";
-const isAnswer = (key: string): boolean =>
-  key.split("|", 3)[2]?.startsWith(ANSWER) === true;
+/**
+ * Whether it's a watch's answer, which a mute lets through. By its reason, which only the watch's
+ * repository gives: another slot's key can hold a name someone chose, such as a file's.
+ */
+const isAnswer = (reason: string | null): boolean => reason === "watch_done";
 
 /** What a delivery says of the subject's state; one with none changes by its event alone. */
 function stateOf(d: Inbox.Delivery): Inbox.SlotState {
@@ -931,7 +932,7 @@ async function settle(
       }
       // Muted while it waited (by any path): dropped, as unreadable is.
       const repoId = stored(r.repo, repoRefOf)?.repoId ?? null;
-      if (!isAnswer(r.key) && MutesSql.isMuted(sql, r.key, repoId, t)) {
+      if (!isAnswer(r.reason) && MutesSql.isMuted(sql, r.key, repoId, t)) {
         SlotsSql.drop(sql, r.key);
         continue;
       }
@@ -1138,7 +1139,7 @@ function ack(
         SlotsSql.heardSoFar(sql, r.key, seen, more ? t : null);
         again ||= more && r.due === null;
       }
-      if (r.repoId === null || isAnswer(r.key)) {
+      if (r.repoId === null || isAnswer(r.reason)) {
         SlotsSql.heard(sql, r.key);
         ThreadsSql.readKeys(sql, [r.key], t);
       }

@@ -1155,7 +1155,8 @@ describe("the wake check", () => {
       wake: true,
       ask: null,
     });
-    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.stranger });
+    // It asked, so the wake is its own, not the stranger's.
+    expect(await newest()).toMatchObject({ wokenBy: AGENT });
     expect(
       await wakeCheck({
         authors: [ACCOUNTS.stranger],

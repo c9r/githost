@@ -77,7 +77,7 @@ function deliverIn(
     // Muted: nothing waits, nothing is told, but for what they asked for by name.
     const key = SlotsOps.keyOf(d);
     if (
-      !SlotsOps.isAnswer(key) &&
+      !SlotsOps.isAnswer(d.reason) &&
       MutesSql.isMuted(sql, key, d.repo?.repoId ?? null, t)
     )
       return;
