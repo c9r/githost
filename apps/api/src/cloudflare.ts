@@ -10,6 +10,7 @@ import type {
   RateLimit,
 } from "@cloudflare/workers-types";
 import type { D1Like } from "@githost/directory/read";
+import type { VersionMetadata } from "@githost/lib/code-version";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import type { StreamAccess } from "@githost/repo/refs-client";
@@ -88,6 +89,8 @@ interface ApiBindings {
   /** Optional in the type: an instance without the acceptance interface doesn't set it. */
   readonly ACCEPTANCE_TOKEN?: string | undefined;
   readonly PRINCIPAL_PUBLIC_KEYS: string;
+  /** This version's metadata: its tag is the commit /api/instance answers as `version`. */
+  readonly VERSION?: VersionMetadata | undefined;
   readonly SERVICE_PUBLIC_KEYS: string;
   readonly PUBLIC_ORIGIN: string;
   readonly MCP_ORIGIN: string;
