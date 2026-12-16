@@ -221,9 +221,9 @@ describe("closes #n", () => {
         ],
         calls,
       );
+      move(access, PERSON, "refs/heads/main", ZERO, A);
       move(access, PERSON, "refs/heads/feature", ZERO, A);
       move(access, PERSON, "refs/heads/feature", A, B);
-      move(access, PERSON, "refs/heads/main", ZERO, A);
       move(access, PERSON, "refs/heads/main", A, C);
       await drain(access);
       const state = (n: number) => IssuesSql.selectRow(access.context.sql, n);
