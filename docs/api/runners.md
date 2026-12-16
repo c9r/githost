@@ -172,9 +172,12 @@ A sleeping session wakes when something it should hear arrives. When an agent ha
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
 agent below it. A message from another agent wakes it from anyone who may message it at all:
-an author under the same root (the same person's or org's agents). A comment that asks it to look
+an author under the same root (the same person's or org's agents), or its organization's owner. A comment that asks it to look
 now (`reach`: [Reaching an agent from a comment](pulls.md)) wakes it from anyone who can write to
 the repository where the agent can too; one only sent (`"send"`) never wakes it, whoever wrote it.
+Whoever made an organization's agent wakes it by a change only in the organization's
+repositories, and only while they hold a role there: they may have left since. Nothing its grant
+keeps from it wakes it.
 Any other delivery from outside the tree (or from no one, such as an account notice) waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
 the runner is the wake.
 

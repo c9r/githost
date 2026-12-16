@@ -150,8 +150,34 @@ function markReclaim(sql: SqlStorage, at: number): void {
   QueueSql.enqueue<ReclaimMessage>(
     sql,
     { type: "packs/reclaim" },
-    { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
+    { priority: stepPriority(sql), scheduled: at },
   );
+}
+
+/** pack_work's mark while a person waits for reclaim: set by askReclaim, cleared as it settles. */
+const ASKED = "reclaim-asked";
+
+/**
+ * A person took something back and waits for it to go (a kept tip removed, an administrator's
+ * expiry): reclaim is due now, and each of its steps goes ahead of the queue's background work until
+ * it settles, however much of that is waiting. The message is sent whether or not reclaim was due
+ * already, since the one sent for that may be behind it all.
+ */
+function askReclaim(sql: SqlStorage, now: number): void {
+  PacksSql.setWork(sql, ASKED, now);
+  PacksSql.setWork(sql, "reclaim", now);
+  QueueSql.enqueue<ReclaimMessage>(
+    sql,
+    { type: "packs/reclaim" },
+    { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
+  );
+}
+
+/** A reclaim step's priority, and that of a job's swap it may wait on: foreground while it's asked for. */
+function stepPriority(sql: SqlStorage): number {
+  return PacksSql.selectWork(sql, ASKED) === undefined
+    ? Queue.PRIORITY_BACKGROUND
+    : Queue.PRIORITY_FOREGROUND;
 }
 
 /**
@@ -172,7 +198,7 @@ function afterJob(sql: SqlStorage, now: number): void {
     QueueSql.enqueue<ReclaimMessage>(
       sql,
       { type: "packs/reclaim" },
-      { priority: Queue.PRIORITY_BACKGROUND, scheduled: Math.max(now, due) },
+      { priority: stepPriority(sql), scheduled: Math.max(now, due) },
     );
 }
 
@@ -206,6 +232,9 @@ function next(sql: SqlStorage, repoId: number, now: number): void {
     markReclaim(sql, now);
     return;
   }
+  // Asked for again while this step ran: the mark is still due, and that pass settles it.
+  const due = PacksSql.selectWork(sql, "reclaim");
+  if (due === undefined || due > now) PacksSql.clearWork(sql, ASKED);
   console.info(`packs: r${String(repoId)} reclaim settled: ${v.why}`);
 }
 
@@ -318,7 +347,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId: def.jobId },
-      { priority: Queue.PRIORITY_BACKGROUND, scheduled: def.deadline },
+      { priority: stepPriority(sql), scheduled: def.deadline },
     );
     return { def, job, packs, rootsKey, count };
   });
@@ -529,6 +558,8 @@ export {
   RECLAIM_EVERY_MS,
   RECLAIM_RETRY_MS,
   afterJob,
+  askReclaim,
+  stepPriority,
   copyRoots,
   markReclaim,
   noteReclaim,
