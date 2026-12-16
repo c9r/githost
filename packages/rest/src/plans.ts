@@ -48,21 +48,23 @@ export function planShape(account: string, u: Plan.Usage) {
       level: w.level,
       message: w.message,
     })),
-    // An administrator's view only: the engine minutes and the plan set for the account.
-    ...(u.engineMinutes !== null ? { engine_minutes: u.engineMinutes } : {}),
-    ...(u.assignment !== null
-      ? {
-          assignment: {
-            plan: u.assignment.plan,
-            source: u.assignment.source,
-            reason: u.assignment.reason,
-            changed_at:
-              u.assignment.changedAt === null
-                ? null
-                : isoAt(u.assignment.changedAt),
+  };
+}
+
+/** An administrator's view of an account's plan: the account's own, and the plan set for it (null: the default). */
+export function adminPlanShape(account: string, u: Plan.Usage) {
+  const a = u.assignment;
+  return {
+    ...planShape(account, u),
+    assignment:
+      a === null
+        ? null
+        : {
+            plan: a.plan,
+            source: a.source,
+            reason: a.reason,
+            changed_at: a.changedAt === null ? null : isoAt(a.changedAt),
           },
-        }
-      : {}),
   };
 }
 

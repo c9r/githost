@@ -20,6 +20,7 @@ import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import { writableLogJob } from "./ci-logs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** A part of an artifact's upload, at most: 64 MiB (main's ARTIFACT_PART). */
 const ARTIFACT_PART = 64 * 2 ** 20;
@@ -192,12 +193,7 @@ async function startArtifact(
     bytes: start.bytes,
     use: "artifact",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   return context.storage.transactionSync(() => {
     // Checked again: the reserve awaited.
     const current = writableLogJob(context, ref, jobId, false);

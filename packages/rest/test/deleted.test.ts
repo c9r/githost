@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
-import { BOUNDS, listDeletedRepos } from "../src/deleted.ts";
+import {
+  BOUNDS,
+  listDeletedRepos,
+  purgeDeletedRepo,
+  restoreDeletedRepo,
+  viewerDeletedRepos,
+} from "../src/deleted.ts";
 import {
   DELETED,
   HUBOT,
@@ -81,5 +87,33 @@ void describe("listDeletedRepos", () => {
         return true;
       },
     );
+  });
+
+  void it("lists the caller's own without naming them, and none for an agent", async () => {
+    const { deps, counts } = world(mona);
+    const page = await viewerDeletedRepos(deps, {});
+    assert.deepEqual(
+      page.items.map((r) => r.full_name),
+      ["mona/site"],
+    );
+    assert.equal(total(counts), BOUNDS.viewerDeletedRepos);
+    const bot = world({ accountId: HUBOT, ownerId: mona.accountId });
+    assert.deepEqual((await viewerDeletedRepos(bot.deps, {})).items, []);
+  });
+
+  void it("restores and deletes for good by id, the Repo deciding; an anonymous caller signs in first", async () => {
+    const w = world(mona);
+    await purgeDeletedRepo(w.deps, DELETED.monaSite);
+    assert.deepEqual(
+      w.collabCalls.map((c) => [c.object, c.method, c.path]),
+      [["r" + String(DELETED.monaSite), "POST", "/purge"]],
+    );
+    assert.ok(total(w.counts) <= BOUNDS.purgeDeletedRepo);
+    const back = world(mona);
+    const repo = await restoreDeletedRepo(back.deps, DELETED.monaSite);
+    assert.equal(repo.full_name.endsWith("/" + repo.name), true);
+    assert.ok(total(back.counts) <= BOUNDS.restoreDeletedRepo);
+    for (const act of [restoreDeletedRepo, purgeDeletedRepo])
+      await assert.rejects(act(world().deps, 1), (e) => status(e) === 401);
   });
 });
