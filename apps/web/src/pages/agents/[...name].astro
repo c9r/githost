@@ -297,6 +297,7 @@ const haltRunner = live === undefined ? null : (() => {
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} halted={halt !== null} />}
+  {a !== null && !isSelf && !revoked && <p slot="aside" class="pf-talk"><Button size="sm" icon="comment" href={`${agentPath(name)}/talk`}>Talk with {short}</Button></p>}
   {a?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {a.stopped.org}, so {who} can do nothing there. An owner of {a.stopped.org} can adopt it to bring it back.
@@ -591,6 +592,7 @@ const haltRunner = live === undefined ? null : (() => {
   }
   :global(.profile-flash) { margin-bottom: var(--space-4); }
   .halt-at { display: flex; flex-direction: column; gap: var(--space-3); }
+  .pf-talk { margin: 0; }
   .pf { display: flex; flex-direction: column; gap: var(--space-6); }
   .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .pf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }

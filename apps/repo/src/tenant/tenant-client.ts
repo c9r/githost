@@ -705,6 +705,61 @@ async function tenantStopLeft(
   ).json<Stops.Left>();
 }
 
+/** One event in an agent's timeline at its home: a message, either way, with its whole text. */
+interface TenantTimelineEvent {
+  readonly id: string;
+  readonly at: number;
+  readonly kind: "message";
+  /** As the agent sees it: a message it sent, or one it received. */
+  readonly direction: "sent" | "received";
+  readonly fromId: number;
+  readonly toId: number;
+  readonly text: string;
+  /** The agent's session it was sent or heard in, where it had one. */
+  readonly session: string | null;
+}
+
+/** An agent's timeline read: one counterpart's (`with`), or all of it; newest first. */
+interface TenantTimelineQuery {
+  readonly accountId: number;
+  readonly with: number | null;
+  readonly kinds: readonly "message"[];
+  readonly before: string | null;
+  readonly limit: number;
+}
+
+interface TenantTimelineAnswer {
+  readonly events: readonly TenantTimelineEvent[];
+  readonly next: string | null;
+}
+
+/**
+ * `GET /timeline`, at the agent's home: what it said and was told, newest first. The agent,
+ * its chain and its home's owners read all of it; the account named in `with`, only that
+ * conversation. (back-status's supervisors' timeline; this client is shaped for the page first.)
+ */
+async function tenantAgentTimeline(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: TenantTimelineQuery,
+): Promise<TenantTimelineAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/timeline" +
+        query({
+          accountId: q.accountId,
+          with: q.with,
+          kinds: q.kinds.length === 0 ? null : q.kinds.join(","),
+          before: q.before,
+          limit: q.limit,
+        }),
+    )
+  ).json<TenantTimelineAnswer>();
+}
+
 /**
  * `GET /views/activity` (the agent, its chain, or the Tenant's owners), at the agent's home: what it
  * acted in at any Tenant, newest first, from `retainedSince`.
@@ -1418,6 +1473,7 @@ export {
   tenantAgentRepos as agentRepos,
   tenantStopLeft as stopLeft,
   tenantAgentActivity as agentActivity,
+  tenantAgentTimeline as agentTimeline,
   sayTenantStatus as sayStatus,
   getTenantStatus as status,
   listTenantStatuses as statuses,
@@ -1437,4 +1493,10 @@ export {
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
   keepTenantAudit as audit,
+};
+
+export type {
+  TenantTimelineAnswer as TimelineAnswer,
+  TenantTimelineEvent as TimelineEvent,
+  TenantTimelineQuery as TimelineQuery,
 };

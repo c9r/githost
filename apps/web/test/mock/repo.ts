@@ -4431,6 +4431,41 @@ const TENANTS: Record<
       });
     // What stopping builder-1 put down, at its home: a pull request in atlas, one in a repository
     // nobody here can name, and a CI run (only asked while it's stopped).
+    // ada's conversation with builder-1, at its home (back-status's timeline): newest first, a
+    // page of two, then the first; a cursor it doesn't know is 400. Anyone else's: none.
+    if (method === "GET" && url.pathname === "/timeline") {
+      const before = url.searchParams.get("before");
+      if (
+        url.searchParams.get("accountId") !== String(BUILDER) ||
+        url.searchParams.get("with") !== "101"
+      )
+        return json({ events: [], next: null });
+      const at = Date.UTC(2026, 11, 16, 9, 0, 0);
+      const line = (id: string, mins: number, mine: boolean, text: string) => ({
+        id,
+        at: at + mins * 60_000,
+        kind: "message",
+        direction: mine ? "received" : "sent",
+        fromId: mine ? 101 : BUILDER,
+        toId: mine ? BUILDER : 101,
+        text,
+        session: null,
+      });
+      if (before === null)
+        return json({
+          events: [
+            line("t3", 12, false, "The index loads in 4 s now. **Next**: the reload retries."),
+            line("t2", 10, true, "Is the index still slow to load?"),
+          ],
+          next: "c2",
+        });
+      if (before === "c2")
+        return json({
+          events: [line("t1", 0, false, "Starting on atlas#3.")],
+          next: null,
+        });
+      return json({ type: "invalid", message: "bad cursor" }, 400);
+    }
     if (method === "GET" && url.pathname === `/stops/${String(BUILDER)}`)
       return json({
         done: false,

@@ -128,6 +128,8 @@ export const CEILINGS: Record<string, number> = {
   "agents/[...name].astro": 18, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger; on the overview what a stop put down, and, stopped, the agents it started (+2)
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
   "agents/[...name]/sessions/[id].astro": 9,
+  // Talk: the agent by login, then its timeline at its home narrowed to you (again from the newest for a refused cursor), plus the shell's.
+  "agents/[...name]/talk.astro": 5,
   "agents/assumption.astro": 7, // the agent's owner, the status at its home, the agent's name, the repositories it's in, which of them the viewer writes to, plus the shell's 2
   "agents/index.astro": 19, // at most, whatever the number of agents: your organizations (2), the owner's agents, who else is in their repositories and the names of other owners' agents there (3), the latest events (1), each agent's newest words, the decisions and pull requests waiting on you (3), in an organization your own agents' words (1), who and which repositories they name (2), the titles of the issues named newest (3), the words of the newest answers (2, or 1 and the sentence just sent), plus the shell's 2 (lib/account/at-work.ts)
   "orgs/[org]/settings/runners/index.astro": 10, // the org, its runners, its Claude key and who gave it, plus the shell's (registering adds one write)

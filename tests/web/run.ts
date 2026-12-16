@@ -9869,6 +9869,25 @@ jobs:
         r.html.includes("Stopped by ada"),
         `${tab}: the session doesn't say who stopped it`,
       );
+      // Talk with it: ada's messages with ada-runs, at its worst case (a cursor its home refuses
+      // reads the newest page again), and the box sends.
+      const talk = `${home}/talk`;
+      r = await b.get(`${talk}?before=stale`);
+      expect(
+        r.status === 200 && r.html.includes("Talk with ada-runs"),
+        `${talk}: ${r.status}`,
+      );
+      v = await audit(talk, r.html);
+      expect(v.length === 0, `${talk}: ${v.join("\n    ")}`);
+      const said = await b.post(talk, { text: "Where did the index work get to?", action: "send" });
+      expect(
+        said.status === 303 && said.location === `${talk}#latest`,
+        `talk: ${said.status} ${said.location}`,
+      );
+      expect(
+        (await b.get(talk)).html.includes("Where did the index work get to?"),
+        `${talk}: what ada sent isn't in the conversation`,
+      );
       // Stopped, and Start it again lifts it, resuming the conversation.
       r = await b.get(home);
       expect(

@@ -1,0 +1,110 @@
+---
+// Talk: your conversation with one agent, at its page plus "talk" (product-head's "The owner talking
+// to the lead", projects/product/notebooks/supervising-on-githost.md). Both sides are `send`'s
+// messages, oldest first, with a box to write; it's the agent's timeline read narrowed to you
+// (lib/account/talk.ts). Those who answer for the agent may read it too, and the box says so.
+//
+// Calls: the directory and the timeline, 2 (3 for a refused cursor), plus the shell's. A POST 2
+// (the message: the directory, then the agent's Inbox), then the page again.
+import { HttpError } from "@githost/lib/http-error";
+import Button from "../../../components/Button.astro";
+import Comment from "../../../components/collab/Comment.astro";
+import Flash from "../../../components/Flash.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Layout from "../../../layouts/Layout.astro";
+import type { User } from "../../../lib/collab";
+import { agentPath, agentsPath, loginParam } from "../../../lib/format";
+import { unwrap } from "../../../lib/markdown";
+import { flash, load } from "../../../lib/page";
+import { talkRead, talkSend } from "../../../lib/account/talk";
+
+const name = loginParam(Astro.params.name);
+const s = Astro.locals.services;
+const { me } = Astro.locals;
+if (me === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: Astro.url.pathname })}`, 303);
+const here = `${agentPath(name)}/talk`;
+const short = name.slice(name.indexOf("/") + 1);
+
+// Sending: the conversation again, at its newest; refused, the page says why and keeps what was typed.
+let failed: string | null = null;
+let draft = "";
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const text = String(form.get("text") ?? "");
+  if (text.trim() === "") failed = "Write something to send.";
+  else {
+    try {
+      await talkSend(s, name, text);
+      return Astro.redirect(`${here}#latest`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      draft = text;
+      failed = e.status === 404 ? `${short} can't be reached from you: githost lets you write to your own agents, and to anyone who works in a repository you work in.` : e.message;
+      Astro.response.status = e.status;
+    }
+  }
+}
+
+const before = Astro.url.searchParams.get("before");
+const read = await load(Astro, () => talkRead(s, name, before === "" ? null : before));
+if (read instanceof Response) return read;
+const { agent, lines, older } = read;
+const note = failed !== null ? { kind: "bad" as const, text: failed } : flash(Astro.url);
+const you: User = { login: me.name, type: "User" };
+const them: User = { login: agent.login, type: "Bot", agent_owner: { login: agent.owner, type: agent.ownerType === "Organization" ? "Organization" : "User" } };
+// An agent of yours is "builder-1"; someone else's, "builder-1 for ines".
+const forWhom = agent.owner.toLowerCase() !== me.name.toLowerCase() ? agent.owner : undefined;
+const at = (ms: number) => new Date(ms).toISOString();
+---
+<Layout title={`Talk with ${name}`} section="agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name, href: agentPath(name) }, { label: "Talk" }]} narrow>
+  <PageHeader title={`Talk with ${short}`}>
+    <Fragment slot="description">Your messages with <a href={agentPath(name)}>{name}</a>, oldest first. It hears each one as you send it.</Fragment>
+  </PageHeader>
+  {note && <div class="talk-note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Sent." : "Not sent."} focus>{note.text}</Flash></div>}
+  <div class="talk">
+    {older !== null && <p class="talk-older"><a href={`${here}?${new URLSearchParams({ before: older })}`}>Earlier messages</a></p>}
+    {lines.length === 0 ? (
+      <p class="talk-empty">{before === null ? `Nothing said between you and ${short} yet.` : "Nothing earlier."}</p>
+    ) : (
+      <ol class="talk-lines" aria-label={`Messages between you and ${short}, oldest first`}>
+        {lines.map((l, i) => (
+          <li id={i === lines.length - 1 ? "latest" : undefined}>
+            <Comment id={`m-${l.id}`} user={l.mine ? you : them} at={at(l.at)} verb="wrote" body={unwrap(l.text)} forWhom={l.mine ? undefined : forWhom} />
+          </li>
+        ))}
+      </ol>
+    )}
+    <section class="talk-box" aria-labelledby="talk-h">
+      <h2 id="talk-h" class="talk-h">Write to {short}</h2>
+      <form method="post" class="stack">
+        <div class="field">
+          <label for="talk-text" class="sr-only">Your message to {short}</label>
+          <textarea id="talk-text" name="text" rows="5" required maxlength="16384" aria-describedby="talk-hint" data-send>{draft}</textarea>
+          <span class="hint" id="talk-hint">{short} gets it whole. Those who answer for {short} can read this conversation too. Plain text; ⌘ or Ctrl + Enter sends.</span>
+        </div>
+        <div class="talk-actions">
+          <Button type="submit" name="action" value="send" variant="primary">Send</Button>
+        </div>
+      </form>
+    </section>
+  </div>
+</Layout>
+<script>
+  // ⌘ or Ctrl + Enter sends, as in a chat; without JavaScript, the button does.
+  for (const ta of document.querySelectorAll<HTMLTextAreaElement>("textarea[data-send]")) {
+    ta.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+      e.preventDefault();
+      ta.form?.requestSubmit(ta.form.querySelector<HTMLButtonElement>('button[value="send"]'));
+    });
+  }
+</script>
+<style>
+  .talk-note { margin-bottom: var(--space-4); }
+  .talk { display: grid; gap: var(--space-5); }
+  .talk-lines { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
+  .talk-older, .talk-empty { margin: 0; color: var(--fg-muted); }
+  .talk-box { display: flex; flex-direction: column; gap: var(--space-2); }
+  .talk-h { margin: 0; padding-inline: var(--head-inset); font-size: var(--text-md); }
+  .talk-actions { display: flex; justify-content: flex-end; }
+</style>

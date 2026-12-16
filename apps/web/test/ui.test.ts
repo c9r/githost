@@ -661,6 +661,54 @@ void describe("server rendering", () => {
     assert.doesNotMatch((await page()).html, /id="halt-h"/);
   });
 
+  void test("Talk: your messages with an agent, oldest first, older pages by cursor, and a box that sends", async (t) => {
+    if (await skipPending(t, "/agents/ada/builder-1/talk")) return;
+    const headers = { cookie: `githost_session=${SESSION}` };
+    const get = (path: string) => fetch(`${base}${path}`, { headers, redirect: "manual" });
+    // The agent's page offers it.
+    assert.match(
+      await (await get("/agents/ada/builder-1")).text(),
+      /href="\/agents\/ada\/builder-1\/talk"[^>]*>[\s\S]*?Talk with builder-1/,
+    );
+    const res = await get("/agents/ada/builder-1/talk");
+    assert.equal(res.status, 200);
+    // The directory and the timeline, plus the shell's.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 5);
+    const page = await res.text();
+    assert.match(page, /<h1[^>]*>Talk with builder-1</);
+    // Oldest first: ada's question, then builder-1's answer, as plain text, as the Inbox shows a
+    // message; the last is #latest.
+    const asked = page.indexOf("Is the index still slow to load?");
+    const answered = page.indexOf("The index loads in 4 s now.");
+    assert.ok(asked > 0 && answered > asked, "the messages aren't oldest first");
+    assert.match(page, /\*\*Next\*\*: the reload retries\./);
+    assert.match(page, /id="latest"[\s\S]*?The index loads in 4 s now\./);
+    assert.match(page, /href="\/agents\/ada\/builder-1\/talk\?before=c2"[^>]*>Earlier messages</);
+    // The box, and who else may read it.
+    assert.match(page, /Those who answer for builder-1 can read this conversation too\./);
+    // The page before: the first message, and nothing earlier to ask for.
+    const first = await (await get("/agents/ada/builder-1/talk?before=c2")).text();
+    assert.match(first, /Starting on atlas#3\./);
+    assert.doesNotMatch(first, /Earlier messages/);
+    // A cursor its home refuses reads the newest page.
+    const stale = await get("/agents/ada/builder-1/talk?before=zz");
+    assert.equal(stale.status, 200);
+    assert.match(await stale.text(), /Is the index still slow to load\?/);
+    // Sending: back at the newest, at the last message; an empty one is refused on the page.
+    const post = (text: string) =>
+      fetch(`${base}/agents/ada/builder-1/talk`, {
+        method: "POST",
+        body: new URLSearchParams({ text, action: "send" }),
+        headers: { ...headers, origin: base, "content-type": "application/x-www-form-urlencoded" },
+        redirect: "manual",
+      });
+    const sent = await post("Good. Then the reload retries.");
+    assert.equal(sent.status, 303);
+    assert.equal(sent.headers.get("location"), "/agents/ada/builder-1/talk#latest");
+    const empty = await post("   ");
+    assert.match(await empty.text(), /Write something to send\./);
+  });
+
   void test("a person creates an organization they own, and a refused name is the form's error", async (t) => {
     if (await skipPending(t, "/organizations/new")) return;
     const cookie = `githost_session=${SESSION}`;
