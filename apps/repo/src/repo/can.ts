@@ -401,6 +401,64 @@ async function cutOffAgent(
     : "The agent that started this run was stopped after it began";
 }
 
+/** Whether what an agent did at `at` came before it last began again: a stop between them ended it. */
+const isBefore = (at: number, resumedAt: number | null): boolean =>
+  resumedAt !== null && at <= resumedAt;
+
+/** How long a page may go on an agent's home's answer about its stop; what acts for it always asks. */
+const STANDING_HELD_MS = ROLE_HELD_MS;
+interface HeldStanding {
+  readonly at: number;
+  readonly answer: Reach.GrantAnswer;
+}
+/** Each Repo DO's answers about agents' stops, by its state: for pages alone. */
+const standingBy = new WeakMap<object, Map<Repo.AccountId, HeldStanding>>();
+
+/**
+ * Whose stop ended what `actor` arranged here at `at` (an auto-merge, a place in a merge queue), or
+ * undefined while it may go on: the agent is stopped, revoked or retired now, or has begun again
+ * since, which doesn't bring back what it had arranged. A person's is never ended so. An agent's home
+ * says (1), and this throws when it can't. `page`: for a page, which may go on an answer it had in the
+ * last minute.
+ */
+async function arrangementEnded(
+  access: Repo.ContextAccess,
+  actor: Repo.Actor,
+  at: number,
+  page = false,
+): Promise<Issues.StoppedAgent | undefined> {
+  const { accountId, ownerId } = actor;
+  if (!isAgentId(accountId)) return undefined;
+  if (ownerId === null) return noGrant();
+  const { state } = access.context;
+  const held = standingBy.get(state) ?? new Map<Repo.AccountId, HeldStanding>();
+  standingBy.set(state, held);
+  const now = Date.now();
+  const kept = page ? held.get(accountId) : undefined;
+  // One heard before `at` says nothing of it: the agent may have begun again in between.
+  const answer =
+    kept !== undefined && at < kept.at && now - kept.at < STANDING_HELD_MS
+      ? kept.answer
+      : await readHomeGrant(access, ownerId, accountId);
+  if (held.size >= REACH_HELD) held.clear();
+  if (kept?.answer !== answer) held.set(accountId, { at: now, answer });
+  return isCutOff(answer) || isBefore(at, answer.resumedAt)
+    ? { accountId, ownerId, by: answer.stoppedBy }
+    : undefined;
+}
+
+/** "githost/pd-tryall is capped by githost/sh-sysdog, who has no role here" (RoleAnswer.cappedBy). */
+function cappedWords(subject: CanSubject, capped: Reach.CappedBy): string {
+  return (
+    (subject.login ?? "this agent") +
+    " is capped by " +
+    capped.login +
+    ", who has " +
+    (capped.role === null ? "no role" : "only " + capped.role) +
+    " here"
+  );
+}
+
 /**
  * How long a read may use the owner's Tenant's answer for one caller; a write always asks. The
  * Tenant counts on it to know who may still hold one (tenant/reach/reach-askers-ops.ts).
@@ -1221,7 +1279,26 @@ async function canAs(
       refuse(403, "forbidden", outside.message, undefined, outside.code);
     return notFound(role === null ? undefined : outside);
   }
-  if (role === null) return notFound();
+  const capped = f.reach?.cappedBy ?? null;
+  // An agent its chain leaves nothing here is told who, not that there's no such repository, only
+  // where its grant names this one: it was told of it. Any wider grant (all, or none) would let it
+  // probe for private names its chain can't see (rev-authority), so that stays a 404.
+  if (role === null) {
+    if (
+      capped !== null &&
+      f.grant !== null &&
+      f.grant.repos !== "all" &&
+      f.grant.repos.includes(repo.repoId)
+    )
+      refuse(
+        403,
+        "forbidden",
+        cappedWords(subject, capped),
+        "whoever gives " + capped.login + " a role here unblocks it",
+        "role_required",
+      );
+    return notFound();
+  }
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
@@ -1242,7 +1319,8 @@ async function canAs(
     refuse(
       403,
       "forbidden",
-      `${rule.does} needs the ${rule.min} role (you have ${role})`,
+      `${rule.does} needs the ${rule.min} role (you have ${role})` +
+        (capped === null ? "" : ": " + cappedWords(subject, capped)),
       readOnly
         ? "open a pull request or ask an admin for write access"
         : undefined,

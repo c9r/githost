@@ -177,7 +177,7 @@ export async function accessView(
                   ? null
                   : (named(maker)?.login ?? `account ${String(maker)}`),
               // The direct grant's own role, which the row changes; the highest is People's.
-              permission: PERMISSION[source?.role ?? p.role],
+              permission: PERMISSION[source?.role ?? p.role ?? "read"],
               refPatterns: p.refs === null ? null : [...p.refs],
               paths: p.paths === null ? null : [...p.paths],
               // An agent's owner ranking below its grant caps it (null: the owner has no role).
