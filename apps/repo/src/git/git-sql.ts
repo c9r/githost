@@ -8,8 +8,10 @@ type AdvertisedRow = {
   readonly peeled: string | null;
 };
 
-/** ls-refs' ref-prefix arguments the advertisement narrows by at most; past them, every ref. */
-/** Most ref-prefixes narrowed: a query binds at most 100 values in a Durable Object, and this one 1 + 2 each. */
+/**
+ * ls-refs' ref-prefix arguments the advertisement narrows by at most; past them, every ref. A query
+ * binds at most 100 values in a Durable Object, and this one 1 + 2 for each.
+ */
 const MAX_PREFIXES = 49;
 
 /** Past every ref name that starts with a prefix: the prefix with the highest code point after it. */
