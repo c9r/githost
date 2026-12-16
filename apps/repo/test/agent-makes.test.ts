@@ -293,7 +293,7 @@ describe("an agent that makes a repository", () => {
     },
   );
 
-  it("is its admin when another agent started it, and so is that agent: a role is the lowest over the chain", async () => {
+  it("is its admin when another agent started it; the agent above it is neutral there and reaches it only by its own role", async () => {
     const child = agent(CHILD, PERSON, [AGENT, PERSON]);
     const made = await make(child, "/repos", {
       owner: { id: PERSON },
@@ -302,7 +302,7 @@ describe("an agent that makes a repository", () => {
     });
     expect(made.status).toBe(201);
     expect(await roleOn(made.repoId, child)).toBe("admin");
-    expect(await roleOn(made.repoId, scout)).toBe("admin");
+    expect(await roleOn(made.repoId, scout)).toBe(404);
   });
 
   it.each(["private", "public"])(
@@ -423,7 +423,7 @@ describe("an agent that makes a repository", () => {
     expect(theirs.status).toBe(201);
   });
 
-  it("named repositories, it reaches what it makes, and so does the agent that started it", async () => {
+  it("named repositories, it reaches what it makes, and the agent that started it doesn't", async () => {
     const LIST: Reach.AgentGrant = {
       scopes: { contents: "write" },
       repos: [999_998],
@@ -450,7 +450,7 @@ describe("an agent that makes a repository", () => {
     });
     expect(made.status).toBe(201);
     expect(await roleOn(made.repoId, child)).toBe("admin");
-    expect(await roleOn(made.repoId, listed)).toBe("admin");
+    expect(await roleOn(made.repoId, listed)).toBe(404);
     // auth sends the grant again, naming only what it gave: what they made stays theirs.
     const resend = (seq: number, version: number, grant: Reach.AgentGrant) =>
       fromAuth(PERSON, "/replication/deliver", "replication", {
@@ -469,7 +469,7 @@ describe("an agent that makes a repository", () => {
       });
     await resend(3, 0, LIST);
     expect(await roleOn(own.repoId, listed)).toBe("admin");
-    expect(await roleOn(made.repoId, listed)).toBe("admin");
+    expect(await roleOn(made.repoId, listed)).toBe(404);
     // Told it may no longer make them (a narrowing: auth bumps the version), it reaches only what
     // it was given, on a seal of the new version.
     await resend(4, 1, { ...LIST, makesRepos: false });
@@ -509,7 +509,7 @@ describe("an agent that makes a repository", () => {
     expect(JSON.parse(lists)).toMatchObject({ repos: [999_998] });
   });
 
-  it("in its organization, holds what its grant gives on what it makes, and so does the agent above it", async () => {
+  it("in its organization, holds what its grant gives on what it makes; the agent above it holds nothing there", async () => {
     // pd-tryall's case: an organization's agent another agent started, whose grants write. Its
     // grant is its role there (no collaborator role, no base): write, theirs alike.
     const WRITES: Reach.AgentGrant = {
@@ -531,7 +531,7 @@ describe("an agent that makes a repository", () => {
     });
     expect(made.status).toBe(201);
     expect(await roleOn(made.repoId, worker)).toBe("write");
-    expect(await roleOn(made.repoId, lead)).toBe("write");
+    expect(await roleOn(made.repoId, lead)).toBe(404);
   });
 
   it("reads a grant from before makesRepos as what it could do then", () => {

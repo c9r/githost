@@ -68,6 +68,15 @@ interface PackVal {
 
 /** A stray tip nobody can name: only a scan or a rewrite clears it. */
 const UNKNOWN_TIP = "unknown";
+/**
+ * A deletion's or forced update's mark (ReclaimOps.noteHidden): the old tip is reached now only by
+ * its kept tip, which no clone may be streamed, so the pack is stray to streaming as UNKNOWN_TIP is.
+ * But what a kept tip reaches may be read by its id (a kept tip is a staying root, and the scan's set
+ * holds what it reaches), so a pack marked only this is still one a read by id may be given
+ * (selectReadable). Without it, every force-push or deletion on a busy repository made every commit
+ * pushed since the last scan unreadable by id until the next: a CI checkout of a main that had moved on.
+ */
+const MOVED_TIP = "moved";
 /** More stray tips than this aren't named: every fetch reads the row. */
 const MAX_STRAY = 64;
 
@@ -230,12 +239,18 @@ function insertPack(
 /**
  * Mark packs as holding what a clone mustn't be given, until reclaim's scan says they don't
  * (replaceLive) or its rewrite splits it off: every pack (`all`, after a deletion or a forced
- * update), or the hidden ones (after a ref moved to something they may hold).
+ * update, or an administrator's expiry of kept tips), or the hidden ones (after a ref moved to
+ * something they may hold). `mark`: MOVED_TIP where a read by id may still be given what they hold,
+ * UNKNOWN_TIP (the default) where it mayn't.
  */
-function markUnknown(sql: SqlStorage, which: "all" | "hidden"): void {
+function markUnknown(
+  sql: SqlStorage,
+  which: "all" | "hidden",
+  mark: typeof UNKNOWN_TIP | typeof MOVED_TIP = UNKNOWN_TIP,
+): void {
   sql.exec(
     `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0${which === "hidden" ? " AND hidden = 1" : ""}`,
-    UNKNOWN_TIP,
+    mark,
   );
 }
 
@@ -705,8 +720,9 @@ function setReach(sql: SqlStorage, reach: Reach, now: number): void {
 /**
  * What a read by id is checked against (engine.ts Readable, less its ids): the set in force, and the
  * packs whose every object may be read: those listed since it that hold no tip a ref refused or a
- * move may have let go (stray) and that it doesn't judge alone. Before any set, every pack that isn't
- * stray. Bounded by the packs listed, never by history.
+ * move may have let go (stray; MOVED_TIP alone isn't, since what a kept tip reaches may be read by
+ * id) and that it doesn't judge alone. Before any set, every such pack. Bounded by the packs listed,
+ * never by history.
  */
 function selectReadable(sql: SqlStorage): {
   reach: string | null;
@@ -715,8 +731,9 @@ function selectReadable(sql: SqlStorage): {
   const reach = selectReach(sql);
   const fresh = sql
     .exec<{ key: string }>(
-      "SELECT key FROM packs WHERE stray IS NULL AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
+      "SELECT key FROM packs WHERE (stray IS NULL OR stray = ?2) AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
       reach?.seq ?? null,
+      MOVED_TIP,
     )
     .toArray()
     .map((r) => r.key);
@@ -1612,6 +1629,7 @@ export {
   selectRootsPage,
   nameStray,
   markUnknown,
+  MOVED_TIP,
   hasHidden,
   reachStray,
   replaceInPlace,
