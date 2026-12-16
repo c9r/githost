@@ -31,6 +31,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
 import { allows, type Answer as CanAnswer } from "../src/repo/can.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -65,6 +66,8 @@ interface World {
   readonly logs: Map<string, Uint8Array>;
   /** The roles the payer's Tenant answers, by account; anyone else's read is a mistake here. */
   readonly roles: Map<number, Reach.RoleAnswer["role"]>;
+  /** Accounts whose writes are limited to docs/. */
+  readonly limited: Set<number>;
   /** An agent's grant version at its home, by account; none: unversioned. */
   readonly versions: Map<number, number>;
   readonly repoId: number;
@@ -116,6 +119,7 @@ async function world(): Promise<World> {
     engineCalls: [],
     logs: new Map(),
     roles: new Map(),
+    limited: new Set(),
     versions: new Map(),
     repoId,
     runner: { kind: "taken" },
@@ -150,7 +154,15 @@ async function world(): Promise<World> {
                   q.chain.every((id) => w.roles.get(id) !== null),
                 epoch: 1,
                 refs: [],
-                paths: [],
+                paths: w.limited.has(q.accountId)
+                  ? [
+                      {
+                        accountId: q.accountId,
+                        login: "limited",
+                        patterns: ["docs/"],
+                      },
+                    ]
+                  : [],
                 hooks: false,
                 countsAs: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
@@ -3390,7 +3402,26 @@ describe("artifacts", () => {
         "UPDATE ci_artifacts SET expires_at = 1 WHERE artifact_id = ?",
         s.artifactId,
       );
+      // Another, uploaded since, whose expiry the one message covers too: the step queues it.
+      const later = Date.now() + 86_400_000;
+      a.context.sql.exec(
+        "INSERT INTO ci_artifacts (repo_id, run_id, attempt, job_id, name, bytes, state, created_at, " +
+          "updated_at, expires_at) SELECT repo_id, run_id, attempt, job_id, 'later', 1, 'uploading', 1, 1, ? " +
+          "FROM ci_artifacts WHERE artifact_id = ?",
+        later,
+        s.artifactId,
+      );
+      a.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'ci/expire-artifacts'",
+      );
       expect(CiArtifactsOps.expireArtifacts(a.context, Date.now())).toBe(false);
+      expect(
+        a.context.sql
+          .exec<{ scheduled: number }>(
+            "SELECT scheduled FROM actor_queue WHERE type = 'ci/expire-artifacts'",
+          )
+          .toArray(),
+      ).toEqual([{ scheduled: later }]);
     });
     const expired = await w.stub.fetch(
       "https://repo/ci/artifacts/" + String(s.artifactId),

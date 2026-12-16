@@ -15,7 +15,7 @@
 //
 // BATTERY_FLOWS=real drives the host as a stranger and an operator do, never through /acceptance:
 // the first administrator claims the instance through a mock IdP (tests/signin/claim.ts; with
-// --serve, or BATTERY_ADMIN_TOKEN for a host already running), makes the owner, the owner makes
+// --serve, or BATTERY_ADMIN_SESSION for a host already running), makes the owner, the owner makes
 // agents and repositories and grants collaborators, and attribution is read from the repository's
 // activity (GET /api/v3/repos/<o>/<r>/activity, paged by Link). The checks are the same either way.
 // Exit status is 0 only if every check passes.
@@ -58,7 +58,7 @@ const REAL =
 if (
   !SERVE &&
   ((env("PORT") === "" && URL_ === "") ||
-    (REAL ? env("BATTERY_ADMIN_TOKEN") : env("ACCEPTANCE_TOKEN")) === "")
+    (REAL ? env("BATTERY_ADMIN_SESSION") : env("ACCEPTANCE_TOKEN")) === "")
 ) {
   console.error(
     "usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       BATTERY_URL=<https://host> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.ts --serve",
@@ -139,8 +139,8 @@ const REAL_STATE: {
    */
   people?: Map<string, string>;
 } =
-  REAL && env("BATTERY_ADMIN_TOKEN") !== ""
-    ? { signedIn: 0, admin: env("BATTERY_ADMIN_TOKEN") }
+  REAL && env("BATTERY_ADMIN_SESSION") !== ""
+    ? { signedIn: 0, admin: env("BATTERY_ADMIN_SESSION") }
     : { signedIn: 0 };
 let IDP: {
   env: Readonly<Record<string, string>>;
@@ -438,11 +438,13 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const field = (v: unknown, k: string): unknown =>
   typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
 
-/** Real flows: the first administrator's token, claimed once. */
+/** Real flows: the first administrator's signed-in session, claimed once: a sign-in link takes one. */
 async function realAdmin(): Promise<string> {
   if (REAL_STATE.admin === undefined) {
-    const { claimFirstAdmin } = await import("../signin/claim.ts");
-    REAL_STATE.admin = await claimFirstAdmin(BASE, CLAIM_CODE, FIRST_ADMIN);
+    const { claimFirstAdminSession } = await import("../signin/claim.ts");
+    REAL_STATE.admin = (
+      await claimFirstAdminSession(BASE, CLAIM_CODE, FIRST_ADMIN)
+    ).session;
   }
   return REAL_STATE.admin;
 }
