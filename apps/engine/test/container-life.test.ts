@@ -102,8 +102,14 @@ class World {
           this.calls.push(`${request.method} ${pathname}`);
           if (pathname === "/api/runner/ended")
             void request.json().then((sent: unknown) => {
-              const body: Record<string, unknown> = { ...Object(sent) };
-              const { ran_from: from, ran_to: to, ...rest } = body;
+              const body = new Map<string, unknown>(
+                Object.entries(Object(sent) as object),
+              );
+              const from = body.get("ran_from");
+              const to = body.get("ran_to");
+              body.delete("ran_from");
+              body.delete("ran_to");
+              const rest = Object.fromEntries(body);
               this.ran.push({ from, to });
               this.reports.push(rest);
             });
