@@ -240,13 +240,13 @@ void describe("access taken away holds on the next request", () => {
     );
     const text = "Is the den ready?";
     strictEqual(await write(text), 201);
-    // It reaches the agent, which is told whose it isn't.
+    // It reaches the agent, among what has no repository: GitHub's list holds only what has one.
     const until = Date.now() + 20_000;
     let heard = "";
     while (!heard.includes(text) && Date.now() < until) {
       await new Promise((r) => setTimeout(r, 250));
       heard = JSON.stringify(
-        await did(scout, "GET", "/api/v3/notifications?all=true"),
+        await did(scout, "GET", "/api/v3/user/notices?all=true"),
       );
     }
     ok(heard.includes(text), heard.slice(0, 600));
