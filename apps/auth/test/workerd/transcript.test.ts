@@ -882,7 +882,9 @@ describe("merging small parts", () => {
           .one().n,
     );
     expect(large).toBe(1);
-  });
+    // 111 appends and 12 merges through R2: about 4 s alone, past vitest's 5 s default when the
+    // machine is busy (a full run beside a build), so its own limit.
+  }, 30_000);
 
   it("loses no append made during a merge, and a reader mid-merge reads the same bytes", async () => {
     await world();
