@@ -457,9 +457,71 @@ describe("restore", () => {
         A,
       );
       s.exec(
-        "INSERT INTO watches (account_id, watch_id, ref, paths, created_at, updated_at) VALUES (?, 'w1', 'main', '[]', 1, 1)",
+        `INSERT INTO watches (account_id, watch_id, ref, paths, created_at, updated_at) VALUES (?, 'w1', 'main', '["src/**"]', 1, 1)`,
         OWNER_ID,
       );
+      // What derived tables are built again from: an open pull approved and then commented on, a
+      // closed one, a check run again and a job that never ended, a status posted twice.
+      for (const [n, state] of [
+        [1, "open"],
+        [2, "closed"],
+      ] as const) {
+        s.exec(
+          "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'pull', 1)",
+          n,
+        );
+        s.exec(
+          "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 1, 't', ?, 'OWNER', ?, 1, 1)",
+          n,
+          OWNER_ID,
+          state,
+        );
+        s.exec(
+          "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (?, 'refs/heads/x', ?, ?, 'refs/heads/main', ?, 0)",
+          n,
+          A,
+          src.repoId,
+          A,
+        );
+      }
+      for (const [id, state] of [
+        [1, "APPROVED"],
+        [2, "COMMENTED"],
+      ] as const)
+        s.exec(
+          "INSERT INTO reviews (review_id, number, author_id, author_relation, state, revision, commit_oid, submitted_at, updated_at, act) VALUES (?, 1, ?, 'OWNER', ?, 1, ?, 1, 1, 0)",
+          id,
+          OWNER_ID,
+          state,
+          A,
+        );
+      s.exec(
+        "INSERT INTO ci_suites (suite_id, head_oid, creator_id, created_at, updated_at) VALUES (1, ?, ?, 1, 1)",
+        A,
+        OWNER_ID,
+      );
+      for (const [id, name, kind, status, conclusion] of [
+        [1, "test", "check", "completed", "failure"],
+        [2, "test", "check", "completed", "success"],
+        [3, "build", "job", "in_progress", null],
+      ] as const)
+        s.exec(
+          "INSERT INTO ci_checks (check_id, kind, suite_id, head_oid, name, status, conclusion, creator_id, created_at, updated_at) VALUES (?, ?, 1, ?, ?, ?, ?, ?, 1, 1)",
+          id,
+          kind,
+          A,
+          name,
+          status,
+          conclusion,
+          OWNER_ID,
+        );
+      for (const state of ["success", "failure"])
+        s.exec(
+          "INSERT INTO ci_statuses (oid, context, state, creator_id, created_at) VALUES (?, 'lint', ?, ?, 1)",
+          A,
+          state,
+          OWNER_ID,
+        );
       s.exec(
         "INSERT INTO packs (key, objects, bytes, agent, at, merged) VALUES (?, 1, 4, 'git/2.50', 1, ?)",
         srcKey + "/1-x.pack",
@@ -591,6 +653,17 @@ describe("restore", () => {
       repo: s
         .exec("SELECT repo_id, name, description, default_branch FROM repo")
         .toArray(),
+      checks: s
+        .exec("SELECT name, check_id, rank FROM ci_check_latest ORDER BY name")
+        .toArray(),
+      statuses: s
+        .exec("SELECT context, status_id, rank FROM ci_status_latest")
+        .toArray(),
+      verdicts: s
+        .exec("SELECT number, review_id FROM review_verdicts")
+        .toArray(),
+      open: s.exec("SELECT number, base_ref FROM merge_open").toArray(),
+      globs: s.exec("SELECT ref, glob, watch_id FROM watch_globs").toArray(),
       edited: s
         .exec(
           "SELECT actor_id, json_extract(payload, '$.restore') AS restore FROM repo_events WHERE type = 'repo.edited'",
@@ -615,6 +688,16 @@ describe("restore", () => {
           default_branch: "trunk",
         },
       ],
+      // Built again, as no export carries them. The job that never ended ends cancelled: failing.
+      checks: [
+        { name: "build", check_id: 3, rank: 0 },
+        { name: "test", check_id: 2, rank: 2 },
+      ],
+      statuses: [{ context: "lint", status_id: 2, rank: 0 }],
+      // The approval stands under the later remark, as the review's own write keeps it.
+      verdicts: [{ number: 1, review_id: 1 }],
+      open: [{ number: 1, base_ref: "refs/heads/main" }],
+      globs: [{ ref: "main", glob: "src/**", watch_id: "w1" }],
       edited: [{ actor_id: OTHER_ID, restore: 1 }],
       staging: [],
     });

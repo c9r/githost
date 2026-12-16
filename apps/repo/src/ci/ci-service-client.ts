@@ -167,6 +167,27 @@ async function downloadJobLog(
   return { body: response.body, size };
 }
 
+/**
+ * `GET /ci/:repoId/jobs/:jobId/summary`: what a job wrote to GITHUB_STEP_SUMMARY, markdown of at
+ * most 1 MiB. One subrequest (RepoService makes 2). 404 when it wrote none.
+ */
+async function downloadJobSummary(
+  access: CiServiceReadAccess,
+  repoId: number,
+  jobId: number,
+): Promise<{ readonly body: ReadableStream; readonly size: number }> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" + String(repoId) + "/jobs/" + String(jobId) + "/summary",
+    { method: "GET", headers: formatAuthorization(access.token) },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  const size = Number(response.headers.get("content-length"));
+  if (response.body === null || !Number.isSafeInteger(size))
+    throw new Error("RepoService's summary answered no body or length");
+  return { body: response.body, size };
+}
+
 /** A run's logs ZIP's file name, as GitHub's Content-Disposition names it. */
 function runLogsFilename(runId: number): string {
   return "logs_" + String(runId) + ".zip";
@@ -361,6 +382,7 @@ export {
   artifactUploadCall,
   downloadArtifact,
   downloadJobLog,
+  downloadJobSummary,
   downloadRunLogs,
   runLogsFilename,
   uploadJobLog,

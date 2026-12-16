@@ -294,7 +294,15 @@ describe("connecting an OAuth client to mcp", () => {
       purpose: "collab",
       acting: {
         kind: "on",
-        claims: { kind: "connector", id: ACCOUNTS.person },
+        claims: {
+          kind: "connector",
+          id: ACCOUNTS.person,
+          // The app as they approved it: its cleaned name, and the host its document is from.
+          credential: {
+            kind: "connector",
+            app: `Example Client (${new URL(CLIENT_ID).hostname})`,
+          },
+        },
       },
     });
 

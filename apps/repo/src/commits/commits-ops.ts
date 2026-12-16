@@ -25,13 +25,15 @@
 // Subrequests, a fixed bound: can() 1, the Tenant's reserve 1, the directory's login 1 when the seal
 // has none, and the tries' ≤ TRY_CALLS (10): each the engine's dirs 1, putPack 1, and the hooks' ≤ 3
 // (judgeWrite: the engine's push-hooks 1, the leaf's /register 1 and /push 1), none when nothing could
-// match. So commitFiles makes ≤ 12 (COMMIT_CALLS), and with can() a route ≤ 13.
+// match. So commitFiles makes ≤ 12 (COMMIT_CALLS), and with can() a route ≤ 13; a commit id in `from` is
+// looked for first, the engine's reach 1.
 //
 // Not here yet, plainly: a tree mirror (each try reads its directories from the engine).
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions } from "@githost/engine/contract";
+import { JOB_USER } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -41,17 +43,20 @@ import { storageKey } from "../git/git-fetch.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { reachOf } from "../objects/objects-own.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import { authorOf } from "../repo/acting.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
 import * as Commits from "./commits.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** A try's calls: the engine's dirs and putPack, and with push hooks that could match, judging's 3. */
 const TRY_PLAIN = 2;
@@ -61,7 +66,10 @@ const TRY_JUDGED = 5;
  * it: three tries, or two once push hooks judge them.
  */
 const TRY_CALLS = 2 * TRY_JUDGED;
-/** commitFiles' most subrequests: the Tenant's reserve, the caller's login, and its tries. */
+/**
+ * commitFiles' most subrequests: the Tenant's reserve, the caller's login, and its tries. One more
+ * for a commit id in `from`.
+ */
 const COMMIT_CALLS = 2 + TRY_CALLS;
 /** A `few` request's tries: two, or one once push hooks judge it. */
 const FEW_TRY_CALLS = TRY_JUDGED + TRY_PLAIN;
@@ -269,14 +277,23 @@ async function commitFiles(
     );
     if (!paths.ok) fail(403, "forbidden", paths.reason);
   }
+  // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
+  const actor = authorOf(answer);
   const id = answer.subject.accountId;
-  if (id === null)
-    fail(403, "forbidden", "a commit needs an account to make it");
-  const actor: Repo.Actor = { accountId: id, ownerId: answer.subject.ownerId };
   const login =
-    answer.subject.login ??
-    (await context.ports.directory.logins([id])).get(id) ??
-    fail(403, "forbidden", "a commit needs an account with a login");
+    id === null
+      ? JOB_USER.login
+      : (answer.subject.login ??
+        (await context.ports.directory.logins([id])).get(id) ??
+        fail(403, "forbidden", "a commit needs an account with a login"));
+
+  // A commit id in `from` must be this repository's own, as a ref written over the API's must.
+  if (
+    req.from !== undefined &&
+    OID.test(req.from) &&
+    (await reachOf(context, id, req.from))?.kind !== "commit"
+  )
+    fail(422, "validation", "from: no commit " + req.from + " here");
 
   const repo = context.entity;
   const bytes = req.edits.reduce((n, e) => n + (e.content?.length ?? 0), 0);
@@ -285,7 +302,7 @@ async function commitFiles(
     bytes,
     use: "push",
   });
-  if (!held.ok) fail(403, "over-limit", held.message);
+  if (!held.ok) throw overLimit(held);
   committer ??= new Committer();
 
   let receive: PacksSql.Receive | undefined;
@@ -337,7 +354,12 @@ async function commitFiles(
           );
       }
       const now = Date.now();
-      const who = identityOf(login, id, context.env.PUBLIC_ORIGIN, now);
+      const who = identityOf(
+        login,
+        id ?? JOB_USER.id,
+        context.env.PUBLIC_ORIGIN,
+        now,
+      );
       const built = committer.files(
         {
           parent,
@@ -435,20 +457,27 @@ async function commitFiles(
             },
           };
         }
+        const under =
+          req.noCode === true && tip !== null
+            ? (ProvenanceSql.standsFor(sql, tip) ?? { oid: tip, since: 0 })
+            : undefined;
         const write: Refs.Write = {
-          by: actor,
-          kind: actor.ownerId === null ? "user" : "agent",
+          // githost commits an issue's file for someone who can't push here, as what they are here.
+          act: {
+            ...answer.act,
+            login,
+            ...(req.role === undefined ? {} : { role: req.role }),
+          },
           reason: "push",
           session: null,
           chain: answer.subject.chain,
           countsAs: answer.countsAs,
+          refs: answer.refs,
           choosesDefault: RefsOps.mayChoose(answer),
-          login,
-          // Its edits are inside the caller's paths, and its parent is or was a tip.
-          accepted: true,
-          ...(req.hook === undefined ? {} : { hook: req.hook }),
           ...(req.as === undefined ? {} : { as: req.as }),
-          ...(req.role === undefined ? {} : { role: req.role }),
+          ...(under === undefined
+            ? {}
+            : { standsFor: { oid: under.oid, since: under.since + 1 } }),
         };
         const [result] = RefsOps.apply(
           access,
@@ -509,7 +538,13 @@ async function commitFiles(
           PushHooksWrite.commitWrite(
             access,
             judged.verdict,
-            { write, ref, old: tip ?? ZERO_OID, new: out.commit },
+            {
+              act: write.act,
+              ref,
+              old: tip ?? ZERO_OID,
+              new: out.commit,
+              pull: null,
+            },
             at,
           );
         // As a push records it (git-receive): the one recorder, which feeds the payer's Tenant (the
@@ -530,6 +565,7 @@ async function commitFiles(
             },
           },
           at,
+          { act: ActsSql.put(sql, write.act) },
         );
         return {
           end: "committed",
@@ -622,4 +658,12 @@ function release(
 }
 
 export type { Onto };
-export { COMMIT_CALLS, FEW_CALLS, MAX_DIR_ROWS, commitFiles, dirsOn };
+export {
+  COMMIT_CALLS,
+  FEW_CALLS,
+  MAX_DIR_ROWS,
+  commitFiles,
+  dirsOn,
+  hold,
+  release,
+};

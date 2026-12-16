@@ -8,19 +8,20 @@
 // asks can() for the pulls action instead (reading the row first costs no subrequest).
 import type { OpenedClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import { listVersions } from "@githost/lib/versions";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
-import { actingOf, readerOf } from "../repo/acting.ts";
+import { actingOf, actingWithJob, readerOf } from "../repo/acting.ts";
 import type { Action } from "../repo/actions.ts";
 import { allows, can } from "../repo/can.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordNumbers from "../record/record-numbers.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
-import type * as Issues from "./issues.ts";
+import * as Issues from "./issues.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as Path from "../merge-queue/merge-queue-path.ts";
@@ -76,6 +77,14 @@ async function writer(
   action: Action,
 ): Promise<Issues.Acting> {
   return actingOf(access, await can(access, action));
+}
+
+/** writer, for a write a CI job's token may make too (actingWithJob). */
+async function writerOrJob(
+  access: Repo.ContextAccess,
+  action: Action,
+): Promise<Issues.Acting> {
+  return actingWithJob(access, await can(access, action));
 }
 
 /**
@@ -230,7 +239,10 @@ async function routeFile(
           access,
           f,
           last === undefined
-            ? { offset: Parse.queryAfter(url), limit: limit() }
+            ? {
+                offset: Parse.queryAfter(url) + skipParam(url),
+                limit: limit(),
+              }
             : { last },
         ),
       );
@@ -360,6 +372,7 @@ async function routeIssues(
             access,
             query,
             Parse.queryLimit(url, DEFAULT_LIMIT),
+            skipParam(url),
           ),
         );
       return json(
@@ -368,13 +381,14 @@ async function routeIssues(
           repoId,
           query,
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
     case "POST /issues": {
       const open = Parse.parseIssueOpen(await readBody(request));
       const answer = await can(access, "issues:write");
-      const acting = actingOf(access, answer);
+      const acting = actingWithJob(access, answer);
       await mustAssign(access, "assignees", open.create.assignees);
       const filed = await RecordNumbers.open(access, answer, open.create, now);
       if (filed !== undefined) return json(filed, 201);
@@ -422,19 +436,27 @@ async function routeIssues(
       );
     }
     case "PATCH /issues/:number(\\d+)": {
-      const { patch, mentions } = Parse.parseIssuePatch(
+      const { patch, mentions, teams } = Parse.parseIssuePatch(
         await readBody(request),
       );
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:write", "pulls:write"),
       );
       await mustAssign(access, "assignees", patch.assignees);
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        NotifyTeams.newlyMentioned(
+          patch.body === undefined ? [] : teams,
+          IssuesSql.selectRow(sql, number())?.body ?? "",
+        ),
+        acting.actor.accountId,
+      );
       const edited = access.context.storage.transactionSync(() => {
         const e = IssuesOps.editIssue(
           access,
           acting,
-          { number: number(), patch, mentions },
+          { number: number(), patch, mentions, teamMentions },
           now,
         );
         // A pull closed through its issue part turns its auto-merge off; reopened, it's listed
@@ -459,15 +481,20 @@ async function routeIssues(
       return json(edited);
     }
     case "POST /issues/:number(\\d+)/promote": {
-      const { promotion, mentions } = Parse.parsePromotion(
+      const { promotion, mentions, teams } = Parse.parsePromotion(
         await readBody(request),
       );
       const acting = await writer(access, "issues:write");
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        teams,
+        acting.actor.accountId,
+      );
       return json(
         IssuesOps.promoteItem(
           access,
           acting,
-          { number: number(), promotion, mentions },
+          { number: number(), promotion, mentions, teamMentions },
           now,
         ),
         201,
@@ -485,7 +512,7 @@ async function routeIssues(
     }
     case "PUT /issues/:number(\\d+)/lock": {
       const lock = Parse.parseLock(await readBody(request));
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -493,7 +520,7 @@ async function routeIssues(
       return noContent();
     }
     case "DELETE /issues/:number(\\d+)/lock": {
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -503,7 +530,7 @@ async function routeIssues(
     case "POST /issues/:number(\\d+)/labels":
     case "PUT /issues/:number(\\d+)/labels": {
       const names = Parse.parseLabelNames(await readBody(request));
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -521,7 +548,7 @@ async function routeIssues(
       );
     }
     case "DELETE /issues/:number(\\d+)/labels/:name": {
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -539,7 +566,7 @@ async function routeIssues(
     case "POST /issues/:number(\\d+)/assignees":
     case "DELETE /issues/:number(\\d+)/assignees": {
       const accounts = Parse.parseAccounts(await readBody(request));
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -574,6 +601,7 @@ async function routeIssues(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -581,7 +609,7 @@ async function routeIssues(
       const { body, mentions, reach, teams } = Parse.parseText(
         await readBody(request),
       );
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:write", "pulls:write"),
       );
@@ -633,6 +661,7 @@ async function routeIssues(
           repoId,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -648,6 +677,7 @@ async function routeIssues(
         number(),
         Parse.queryAfter(url),
         Parse.queryLimit(url, DEFAULT_LIMIT),
+        skipParam(url),
       );
       return json({
         ...page,
@@ -663,7 +693,7 @@ async function routeIssues(
     }
     case "PATCH /issues/comments/:commentId(\\d+)": {
       const { body, mentions } = Parse.parseText(await readBody(request));
-      const acting = await writer(access, "issues:write");
+      const acting = await writerOrJob(access, "issues:write");
       return json(
         IssuesOps.editComment(
           access,
@@ -674,7 +704,7 @@ async function routeIssues(
       );
     }
     case "DELETE /issues/comments/:commentId(\\d+)": {
-      const acting = await writer(access, "issues:write");
+      const acting = await writerOrJob(access, "issues:write");
       IssuesOps.deleteComment(access, acting, commentId(), now);
       return noContent();
     }
@@ -693,6 +723,10 @@ async function routeIssues(
           subjectId,
           Parse.queryLimit(url, DEFAULT_LIMIT),
           Parse.reactionsCursor(url),
+          {
+            skip: skipParam(url),
+            content: Parse.queryOneOf(url, "content", Issues.REACTIONS),
+          },
         ),
       );
     }
@@ -744,6 +778,7 @@ async function routeIssues(
           repoId,
           url.searchParams.get("cursor") ?? undefined,
           limit,
+          skipParam(url),
         ),
       );
     }
@@ -759,11 +794,11 @@ async function routeIssues(
         Parse.param(params, "name"),
         await readBody(request),
       );
-      const acting = await writer(access, "issues:triage");
+      const acting = await writerOrJob(access, "issues:triage");
       return json(IssuesOps.saveLabel(access, acting, save, now));
     }
     case "DELETE /labels/:name": {
-      const acting = await writer(access, "issues:triage");
+      const acting = await writerOrJob(access, "issues:triage");
       IssuesOps.deleteLabel(access, acting, Parse.param(params, "name"), now);
       return noContent();
     }
@@ -789,6 +824,7 @@ async function routeIssues(
           state,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -805,14 +841,14 @@ async function routeIssues(
         route.method === "POST" ? undefined : number(),
         await readBody(request),
       );
-      const acting = await writer(access, "issues:triage");
+      const acting = await writerOrJob(access, "issues:triage");
       return json(
         IssuesOps.saveMilestone(access, acting, save, now),
         route.method === "POST" ? 201 : 200,
       );
     }
     case "DELETE /milestones/:number(\\d+)": {
-      const acting = await writer(access, "issues:triage");
+      const acting = await writerOrJob(access, "issues:triage");
       IssuesOps.deleteMilestone(access, acting, number(), now);
       return noContent();
     }
@@ -850,6 +886,7 @@ export {
   readBody,
   openedOf,
   writer,
+  writerOrJob,
   mustAssign,
   mustReach,
   versionsOf,

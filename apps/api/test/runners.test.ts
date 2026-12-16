@@ -45,6 +45,7 @@ function queue(s: Sent): Answer | undefined {
         sessions: [],
         folders: [],
         jobs: [],
+        openJobs: 0,
         jobsPrunedBefore: null,
       },
     };

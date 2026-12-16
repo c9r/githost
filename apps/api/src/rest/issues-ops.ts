@@ -5,6 +5,7 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), each
 // route's sum in routes.ts.
+import { credentialed } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "@githost/rest/deps";
 import * as Collaborators from "@githost/rest/collaborators";
@@ -24,6 +25,7 @@ import {
   notModifiedResponse,
   pageQueryOf,
   pageResponse,
+  tellingLeftOut,
 } from "./rest-http.ts";
 
 const notFound = (): HttpError =>
@@ -42,12 +44,7 @@ async function writing(
   call: RestCall,
 ): Promise<{ readonly deps: Deps; readonly body: Issues.Body }> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   return { deps, body: await bodyOf(call.request) };
 }
 
@@ -59,7 +56,11 @@ async function postIssue(
 ): Promise<Response> {
   const { deps, body } = await writing(call);
   const issue = await Issues.createIssue(deps, owner, name, body);
-  return json(issue, 201, { Location: issue.url });
+  return tellingLeftOut(
+    json(issue, 201, { Location: issue.url }),
+    owner + "/" + name,
+    [body["body"]],
+  );
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/issues/:number */
@@ -91,7 +92,8 @@ async function patchIssue(
 ): Promise<Response> {
   const n = numberOf(number);
   const { deps, body } = await writing(call);
-  return json(await Issues.editIssue(deps, owner, name, n, body), 200);
+  const issue = await Issues.editIssue(deps, owner, name, n, body);
+  return tellingLeftOut(json(issue, 200), owner + "/" + name, [body["body"]]);
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/issues/:number/comments */
@@ -123,7 +125,11 @@ async function postComment(
   const n = numberOf(number);
   const { deps, body } = await writing(call);
   const comment = await Issues.createComment(deps, owner, name, n, body);
-  return json(comment, 201, { Location: comment.url });
+  return tellingLeftOut(
+    json(comment, 201, { Location: comment.url }),
+    owner + "/" + name,
+    [body["body"]],
+  );
 }
 
 /**
@@ -186,12 +192,7 @@ async function labelsBodyOf(call: RestCall): Promise<{
   readonly body: Issues.Body;
 }> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   const text = await call.request.text();
   let value: unknown = undefined;
   try {

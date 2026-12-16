@@ -61,6 +61,7 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as GitSql from "../src/git/git-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
@@ -81,6 +82,7 @@ import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
 const TREE = "d".repeat(40);
 
 const OWNER_ID = 11;
@@ -177,7 +179,7 @@ async function repository(
         grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async (_t, r) => {
           tenant.reserved.push(r.bytes);
-          return tenant.overLimit
+          return tenant.overLimit && r.deletes !== true
             ? {
                 ok: false,
                 reason: "over-limit",
@@ -215,7 +217,8 @@ async function repository(
             warnings: [],
           }),
         teamIds: async () => [],
-        expandTeams: async () => [],
+        expandTeams: async () => ({ members: [], next: null }),
+        owns: async () => false,
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told
       // there's nothing to read, so the drain goes on to the push's own messages.
@@ -2158,6 +2161,81 @@ describe("RepoService POST /git/receive", () => {
     expect(await kept()).toEqual({ author: lead, pushers: [lead, null] });
   });
 
+  it("keeps another's auto-merge when the pusher may land the change, and turns it off past their branches or paths", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    let paths_outside: PathsOutside[] = [];
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside,
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Add the thing",
+        })),
+      }),
+    );
+    const claim = await pushClaim(OTHER);
+    /** Push `head` to the proposal, and whether its auto-merge is still on. */
+    const keeps = async (head: string) => {
+      const answer = await push(
+        claim,
+        r.name,
+        [{ ref: "refs/for/main", old: ZERO_OID, new: head }],
+        engine,
+      );
+      expect(answer).toMatchObject({
+        report: { refs: [{ ref: "refs/for/main", ok: true }] },
+      });
+      return sql(r.repoId, (s) => ({
+        head: PullsSql.selectRow(s, 1)?.headOid,
+        on: MergeSql.selectAutoMerge(s, 1) !== null,
+      }));
+    };
+    const arm = () =>
+      sql(r.repoId, (s) => {
+        MergeSql.putAutoMerge(
+          s,
+          1,
+          {
+            enabledBy: { accountId: OWNER_ID, ownerId: null },
+            method: "merge",
+            commitTitle: null,
+            commitMessage: null,
+          },
+          actOf(OWNER_ID),
+          Date.now(),
+        );
+      });
+    await keeps(B);
+    await arm();
+    expect(await keeps(C)).toEqual({ head: C, on: true });
+    r.tenant.refs = ["refs/heads/agent/*"];
+    expect(await keeps(D)).toEqual({ head: D, on: false });
+
+    // A proposal may hold anything, so a path-limited pusher's is judged by what it changes.
+    r.tenant.refs = [];
+    r.tenant.paths = ["docs/"];
+    await arm();
+    paths_outside = [{ ref: "refs/for/main" }];
+    expect(await keeps("e".repeat(40))).toEqual({
+      head: "e".repeat(40),
+      on: true,
+    });
+    paths_outside = [{ ref: "refs/for/main", outside: ["src/x.ts"], count: 1 }];
+    expect(await keeps("f".repeat(40))).toEqual({
+      head: "f".repeat(40),
+      on: false,
+    });
+    // Unread paths count as outside.
+    await arm();
+    paths_outside = [];
+    expect(await keeps("9".repeat(40))).toEqual({
+      head: "9".repeat(40),
+      on: false,
+    });
+  });
+
   it("opens a pull request from a push to refs/for/<branch>, titled by the commit, and updates it on the next", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     const subjects = new Map([
@@ -2351,11 +2429,44 @@ describe("RepoService POST /git/receive", () => {
       refused: "forbidden",
     });
     r.tenant.overLimit = true;
+    // As a report, whose words git prints: it shows only the number of a push's own 403.
     expect(await push(await pushClaim(OWNER), r.name, main, engine)).toEqual({
-      refused: "forbidden",
-      message: "acme is over its storage limit",
+      report: {
+        unpack: "acme is over its storage limit",
+        refs: [{ ref: "refs/heads/main", error: "storage limit" }],
+      },
     });
     expect(calls).toEqual([]);
+  });
+
+  it("lets a payer over its limit delete a branch, and refuses a push that also writes one", async () => {
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ["refs/heads/old", A],
+    ]);
+    r.tenant.overLimit = true;
+    const { engine } = fakeEngine((h) =>
+      h.commands.every((c) => c.new === ZERO_OID)
+        ? stored(h, { stored: false, objects: 0, bytes: 0 })
+        : stored(h),
+    );
+    const gone = { ref: "refs/heads/old", old: A, new: ZERO_OID };
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [gone, { ref: "refs/heads/more", old: ZERO_OID, new: B }],
+        engine,
+      ),
+    ).toMatchObject({
+      report: {
+        refs: [{ error: "storage limit" }, { error: "storage limit" }],
+      },
+    });
+    expect(
+      await push(await pushClaim(OWNER), r.name, [gone], engine),
+    ).toMatchObject({ report: { refs: [{ ref: gone.ref, ok: true }] } });
+    expect(r.tenant.reserved.at(-1)).toBe(0);
   });
 
   it("hands a path-limited writer's scopes to the engine and refuses a branch that leaves them", async () => {

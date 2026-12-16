@@ -283,4 +283,11 @@ function commitWrite(
 }
 
 export type { Switch, Write, WriteJudged };
-export { commitSwitch, commitWrite, judgeSwitch, judgeWrite, writeJudged };
+export {
+  commitSwitch,
+  commitWrite,
+  judgeSwitch,
+  judgeWrite,
+  leafOf,
+  writeJudged,
+};

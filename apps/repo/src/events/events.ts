@@ -1,6 +1,8 @@
 // The events aspect: what happened in the repository, appended in the transaction of the write it
 // records. Repo's own shape: `<aspect>.<action>` and the subject's id. GitHub's event names and
 // webhook payloads are built from these by @githost/github-shapes, never here.
+import type * as Acts from "../acts/acts.ts";
+import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** A JSON value as an event's payload holds it. */
@@ -200,9 +202,10 @@ interface EventDef {
   readonly mentions?: readonly Repo.AccountId[] | undefined;
   /**
    * The members of the teams it mentions, as the org's Tenant answered at the write: notify tells
-   * them (team_mention) as it records the event. Not kept in the log: only notify reads it.
+   * the first page (team_mention) as it records the event, and the rest from the queue. Not kept in
+   * the log: only notify reads it.
    */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
 /**

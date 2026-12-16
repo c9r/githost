@@ -2,7 +2,6 @@
 // wire shape is the runner's own (crates/runner reads it unchanged, the gateway's `Dispatch`), so
 // the runner's port to the engine needs no translation.
 import type { JobPerms } from "@githost/lib/claims";
-import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** A pull request's part of a dispatch, as the runner reads it (GitHub's `pull_request` context). */
@@ -43,6 +42,13 @@ interface DispatchWire {
   readonly rerun?: DispatchRerun | undefined;
   readonly vars?: { readonly [name: string]: string } | undefined;
   readonly headTitle?: string | undefined;
+  /**
+   * The workflows this event starts, already judged here (ci-default-ops.ts), for an event that runs
+   * the default branch's: the runner is given no others, and doesn't judge their `on:` again.
+   */
+  readonly workflows?: readonly string[] | undefined;
+  /** That event's own part of `github.event`: GitHub's webhook body, or `{schedule}`. */
+  readonly payload?: { readonly [key: string]: unknown } | undefined;
   readonly mergeGroup?:
     | { readonly baseRef: string; readonly baseSha: string }
     | undefined;

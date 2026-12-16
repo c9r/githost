@@ -20,6 +20,7 @@ import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import { writableLogJob } from "./ci-logs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** A part of an artifact's upload, at most: 64 MiB (main's ARTIFACT_PART). */
 const ARTIFACT_PART = 64 * 2 ** 20;
@@ -192,12 +193,7 @@ async function startArtifact(
     bytes: start.bytes,
     use: "artifact",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   return context.storage.transactionSync(() => {
     // Checked again: the reserve awaited.
     const current = writableLogJob(context, ref, jobId, false);
@@ -486,6 +482,20 @@ function summaryPut(
   });
 }
 
+/**
+ * GET /ci/jobs/:id/summary: where a job's step summary is, for RepoService's one R2 get, and its
+ * size; 404 for no such job, or one that wrote none.
+ */
+function summaryPlan(
+  access: Repo.ContextAccess,
+  jobId: number,
+): { readonly key: string; readonly size: number } {
+  const { sql, entity } = access.context;
+  const size = ArtifactsSql.selectSummary(sql, jobId);
+  if (size === undefined) return notFound();
+  return { key: summaryKey(entity.repoId, jobId), size };
+}
+
 /** A row with its run's head, as the API shows it. */
 function shown(
   context: Repo.Context,
@@ -645,6 +655,7 @@ export {
   receiveExpiry,
   MAX_SUMMARY,
   summaryKey,
+  summaryPlan,
   summaryPut,
   ARTIFACT_PART,
   MAX_ARTIFACT,

@@ -24,6 +24,7 @@ const VIEW = {
   endedAt: null,
   endedWhy: null,
   unheardAt: null,
+  wakeRefused: null,
   goalSetAt: 1000,
   goalSetBy: 101,
   goalVersion: 0,

@@ -10,6 +10,7 @@ import type {
   DurableObjectState,
   DurableObjectStub,
 } from "@cloudflare/workers-types";
+import { JOB_ID } from "@githost/directory/read";
 import { importIssuerKeys, openClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
@@ -19,6 +20,7 @@ import type { LogGet, LogPut } from "../src/ci/ci-service.ts";
 import * as CiArtifactsOps from "../src/ci/ci-artifacts-ops.ts";
 import * as CiCachesOps from "../src/ci/ci-caches-ops.ts";
 import * as CiControlOps from "../src/ci/ci-control-ops.ts";
+import * as CiDefaultOps from "../src/ci/ci-default-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
 import * as CiChargeOps from "../src/ci/ci-charge-ops.ts";
@@ -29,6 +31,7 @@ import * as CiSql from "../src/ci/ci-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -79,6 +82,12 @@ interface World {
   reserve: Tenant.Reserved;
   /** The workflow files the engine answers at any commit; null: the engine fails. */
   files: Dispatch.Workflows["files"] | null;
+  /** What it answers at these commits instead. */
+  readonly filesAt: Map<string, Dispatch.Workflows["files"]>;
+  /** Runs once in the Repo while the engine reads, before it answers. */
+  onCode: ((context: Repo.Context) => void) | null;
+  /** Accounts the directory doesn't know. */
+  readonly gone: Set<number>;
   /** What the runner does before it answers a dispatch (the real one starts on it at once). */
   onDispatch: OnDispatch | null;
 }
@@ -132,12 +141,27 @@ async function world(): Promise<World> {
         content: "on: [push, pull_request, merge_group]",
       },
     ],
+    filesAt: new Map(),
+    onCode: null,
+    gone: new Set(),
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
-      webhooks: NO_WEBHOOKS,
+      webhooks: {
+        ...NO_WEBHOOKS,
+        names: (ids) =>
+          Promise.resolve({
+            people: new Map(
+              ids.map((id) => [
+                id,
+                { id, login: "u" + String(id), type: "User" as const },
+              ]),
+            ),
+            forks: new Map(),
+          }),
+      },
       forks: unusedForks,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
@@ -199,17 +223,20 @@ async function world(): Promise<World> {
             warnings: [],
           }),
         teamIds: () => Promise.resolve([]),
-        expandTeams: () => Promise.resolve([]),
+        expandTeams: () => Promise.resolve({ members: [], next: null }),
+        owns: async () => false,
       },
       directory: {
         ...unusedDirectory,
         logins: (ids: readonly number[]) =>
           Promise.resolve(
             new Map(
-              ids.map((id): [number, string] => [
-                id,
-                id === OWNER ? "acme" : "u" + String(id),
-              ]),
+              ids
+                .filter((id) => !w.gone.has(id))
+                .map((id): [number, string] => [
+                  id,
+                  id === OWNER ? "acme" : "u" + String(id),
+                ]),
             ),
           ),
       },
@@ -240,14 +267,19 @@ async function world(): Promise<World> {
           for (const k of keys) w.logs.delete(k);
           return Promise.resolve(keys.length);
         },
-        code: <T>(_g: unknown, action: string, params: unknown) => {
+        code: async <T>(_g: unknown, action: string, params: unknown) => {
           w.engineCalls.push([action, params]);
-          if (w.files === null)
-            return Promise.reject(new Error("the engine is down"));
-          return Promise.resolve({
+          if (w.files === null) throw new Error("the engine is down");
+          const { commit } = params as { readonly commit?: string };
+          const files = w.filesAt.get(commit ?? "") ?? w.files;
+          const during = w.onCode;
+          w.onCode = null;
+          if (during !== null && instance.context !== undefined)
+            during(instance.context);
+          return {
             ok: true as const,
-            value: { files: w.files, truncated: false } as T,
-          });
+            value: { files, truncated: false } as T,
+          };
         },
       },
       runner: {
@@ -515,6 +547,15 @@ describe("ci/dispatch", () => {
     expect(await rows(w)).toMatchObject([
       { state: "refused", error: "acme has used 2,000 CI minutes" },
     ]);
+    // Never silent: the run it would have started is there, failed, with the plan's words.
+    const ended = await runInDurableObject(
+      w.stub,
+      (_instance: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec("SELECT status, conclusion FROM ci_runs WHERE attempt = 1")
+          .toArray(),
+    );
+    expect(ended).toEqual([{ status: "completed", conclusion: "failure" }]);
   });
 
   it("tries again with backoff while no runner takes it, then fails it past the horizon", async () => {
@@ -1484,6 +1525,7 @@ const ownerAnswer: CanAnswer = {
     login: null,
     kind: "user",
     chain: [],
+    app: null,
   },
   pushes: true,
   withheld: [],
@@ -2747,6 +2789,23 @@ describe("job logs", () => {
   });
 });
 
+const registerIn = async (w: World, id: string, jobs: unknown) => {
+  const seal = await testSeal({
+    iss: "repo",
+    key: TEST_KEYS.repoPrivate,
+    sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+  });
+  return w.stub.fetch("https://repo/ci/dispatches/" + id + "/runs", {
+    method: "POST",
+    headers: { authorization: "Bearer " + seal },
+    body: JSON.stringify({
+      workflowPath: ".github/workflows/ci.yml",
+      workflowName: "CI",
+      jobs,
+    }),
+  });
+};
+
 describe("a fork's runs", () => {
   const STRANGER: Repo.Actor = { accountId: 77, ownerId: null };
   const WRITER: Repo.Actor = { accountId: 78, ownerId: null };
@@ -2816,23 +2875,6 @@ describe("a fork's runs", () => {
     );
   }
 
-  const register = async (w: World, id: string, jobs: unknown) => {
-    const seal = await testSeal({
-      iss: "repo",
-      key: TEST_KEYS.repoPrivate,
-      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
-    });
-    return w.stub.fetch("https://repo/ci/dispatches/" + id + "/runs", {
-      method: "POST",
-      headers: { authorization: "Bearer " + seal },
-      body: JSON.stringify({
-        workflowPath: ".github/workflows/ci.yml",
-        workflowName: "CI",
-        jobs,
-      }),
-    });
-  };
-
   const acting = (actor: Repo.Actor): Issues.Acting => ({
     actor,
     role: "write",
@@ -2849,7 +2891,7 @@ describe("a fork's runs", () => {
       { key: "build", name: "build", permissions: { contents: "write" } },
     ];
     // Registered, and held: nothing to start, and the runner hears so.
-    const held = await register(w, id, jobs);
+    const held = await registerIn(w, id, jobs);
     expect(held.status, await held.clone().text()).toBe(201);
     const reg = await held.json<Dispatch.Registered>();
     expect(reg).toMatchObject({ attempt: 1, jobs: [], cancelled: true });
@@ -2871,7 +2913,7 @@ describe("a fork's runs", () => {
     );
     expect(asked.map((d) => d.holder)).toEqual([OWNER]);
     // The same registration again: still held.
-    const again = await register(w, id, jobs);
+    const again = await registerIn(w, id, jobs);
     expect(again.status).toBe(200);
     expect(await again.json()).toMatchObject({ jobs: [], cancelled: true });
     // A re-run isn't the way in, and the author can't approve their own run.
@@ -2916,7 +2958,7 @@ describe("a fork's runs", () => {
 
     // Sent and registered: attempt 2 runs its jobs, with read-only tokens.
     await step(w);
-    const started = await register(w, approved.dispatchId, jobs);
+    const started = await registerIn(w, approved.dispatchId, jobs);
     expect(started.status, await started.clone().text()).toBe(201);
     const run2 = await started.json<Dispatch.Registered>();
     expect(run2.attempt).toBe(2);
@@ -2945,7 +2987,7 @@ describe("a fork's runs", () => {
   };
 
   const startedWith = async (w: World, dispatchId: string, jobs: unknown) => {
-    const res = await register(w, dispatchId, jobs);
+    const res = await registerIn(w, dispatchId, jobs);
     const text = await res.text();
     expect(res.status, text).toBe(201);
     const reg = JSON.parse(text) as Dispatch.Registered & {
@@ -2982,7 +3024,7 @@ describe("a fork's runs", () => {
     await withSecret(w);
     w.roles.set(WRITER.accountId, "write");
     const id = await forkPull(w, WRITER);
-    const res = await register(w, id, [
+    const res = await registerIn(w, id, [
       { key: "build", name: "build", permissions: { contents: "write" } },
     ]);
     expect(res.status, await res.clone().text()).toBe(201);
@@ -3011,7 +3053,7 @@ describe("a fork's runs", () => {
     w.roles.set(agent.accountId, "write");
     w.roles.set(STRANGER.accountId, null);
     const id = await forkPull(w, agent, [agent.accountId, STRANGER.accountId]);
-    const res = await register(w, id, [{ key: "build", name: "build" }]);
+    const res = await registerIn(w, id, [{ key: "build", name: "build" }]);
     expect(res.status, await res.clone().text()).toBe(201);
     // Held, as a stranger's would be: the agent writes here, its chain doesn't.
     expect(await res.json<Dispatch.Registered>()).toMatchObject({
@@ -3027,7 +3069,7 @@ describe("a fork's runs", () => {
     w.versions.set(agent.accountId, 5);
     const held = async (version: number | null): Promise<boolean> => {
       const id = await forkPull(w, agent, [agent.accountId], version);
-      const res = await register(w, id, [{ key: "build", name: "build" }]);
+      const res = await registerIn(w, id, [{ key: "build", name: "build" }]);
       expect(res.status, await res.clone().text()).toBe(201);
       return (await res.json<Dispatch.Registered>()).cancelled === true;
     };
@@ -3608,6 +3650,27 @@ describe("artifacts", () => {
       "ci/r" + String(w.repoId) + "/summaries/" + String(r.build),
     );
     expect(await stored?.text()).toBe("# done\n");
+    // Read back by whoever reads the repository's Actions: the job says it has one, and how long.
+    const job = await w.stub.fetch("https://repo/ci/jobs/" + String(r.build), {
+      headers: { authorization: "Bearer " + (await ownerToken()) },
+    });
+    expect(await job.json()).toMatchObject({ summaryBytes: 7 });
+    const read = await service(
+      w,
+      "GET",
+      "/jobs/" + String(r.build) + "/summary",
+      await ownerToken(),
+    );
+    expect(read.status, await read.clone().text()).toBe(200);
+    expect(read.headers.get("content-type")).toContain("text/markdown");
+    expect(await read.text()).toBe("# done\n");
+    const none = await service(
+      w,
+      "GET",
+      "/jobs/999999/summary",
+      await ownerToken(),
+    );
+    expect(none.status).toBe(404);
   });
 });
 
@@ -3639,6 +3702,18 @@ const allRuns = (w: World) =>
     expect(counted).toBe(ids.length);
     return ids.map((r) => CiRunsSql.selectRun(sql, w.repoId, r.runId));
   });
+
+/** What a run's annotations say. */
+const why = (w: World, runId: number) =>
+  runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
+    state.storage.sql
+      .exec<{ message: string }>(
+        "SELECT a.message FROM ci_annotations a JOIN ci_checks c ON c.check_id = a.check_id WHERE c.run_id = ?",
+        runId,
+      )
+      .toArray()
+      .map((r) => r.message),
+  );
 
 const dispatchId = (w: World) =>
   runInDurableObject(
@@ -3702,6 +3777,38 @@ describe("a dispatch's runs, queued before any runner takes it", () => {
     expect(w.sent).toHaveLength(2);
     expect(w.engineCalls).toEqual([["workflows", { commit: A }]]);
     expect(await allRuns(w)).toHaveLength(3);
+  });
+
+  it("lists every workflow a push to the default branch holds, one that only runs by hand too; another branch's adds none", async () => {
+    const w = await world();
+    w.files = [
+      { path: ".github/workflows/ci.yml", content: "on: push" },
+      {
+        path: ".github/workflows/deploy.yml",
+        content: "name: Deploy\non: workflow_dispatch",
+      },
+    ];
+    const listed = () =>
+      runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ path: string; name: string }>(
+            "SELECT path, name FROM ci_workflows ORDER BY path",
+          )
+          .toArray(),
+      );
+    await pushed(w, "refs/heads/topic", ZERO, A);
+    await step(w);
+    expect((await listed()).map((x) => x.path)).toEqual([
+      ".github/workflows/ci.yml",
+    ]);
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    expect(await listed()).toEqual([
+      { path: ".github/workflows/ci.yml", name: ".github/workflows/ci.yml" },
+      { path: ".github/workflows/deploy.yml", name: "Deploy" },
+    ]);
+    // Listed, not run.
+    expect(await allRuns(w)).toHaveLength(2);
   });
 
   it("becomes the run the runner registers, keeps its number, and the runner's settled list drops the rest", async () => {
@@ -4254,17 +4361,6 @@ describe("a workflow that can't run", () => {
         body: JSON.stringify(body),
       });
   }
-  const why = (w: World, runId: number) =>
-    runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
-      state.storage.sql
-        .exec<{ message: string }>(
-          "SELECT a.message FROM ci_annotations a JOIN ci_checks c ON c.check_id = a.check_id WHERE c.run_id = ?",
-          runId,
-        )
-        .toArray()
-        .map((r) => r.message),
-    );
-
   it("takes the keys and text the runner sends: a matrix's, its own, a long subject", async () => {
     const w = await world();
     const post = await sent(w);
@@ -4397,5 +4493,672 @@ describe("a workflow that can't run", () => {
       attempt: 3,
       dispatch: { state: "failed", error: "refused again" },
     });
+  });
+});
+
+// What runs the default branch's workflows at its last commit: schedule, issues and issue_comment.
+describe("the default branch's events", () => {
+  const NIGHTLY = ".github/workflows/nightly.yml";
+  const TRIAGE = ".github/workflows/triage.yml";
+  const nightly = (cron: string) =>
+    "name: Nightly\non:\n  schedule:\n    - cron: '" + cron + "'\n";
+  const at = (iso: string): number => Date.parse(iso);
+
+  /** A world whose default branch is at `A`, with `files`. */
+  async function withFiles(
+    files: readonly { path: string; content: string }[],
+  ): Promise<World> {
+    const w = await world();
+    w.files = files;
+    await moveMain(w, A);
+    return w;
+  }
+
+  /** `ref` at `oid` by `by`, and its line in the log, with no event. */
+  const setRef = (w: World, ref: string, oid: string, by: Repo.Actor | null) =>
+    withAccess(w, (a) => {
+      writeRef(a.context, ref, oid, by);
+    });
+
+  function writeRef(
+    { sql }: Repo.Context,
+    ref: string,
+    oid: string,
+    by: Repo.Actor | null,
+  ): void {
+    sql.exec(
+      "INSERT INTO refs (name, oid, peeled) VALUES (?, ?, NULL) ON CONFLICT (name) DO UPDATE SET oid = excluded.oid",
+      ref,
+      oid,
+    );
+    sql.exec(
+      "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at) VALUES (?, ?, ?, ?, ?, 1)",
+      ref,
+      A,
+      oid,
+      by?.accountId ?? null,
+      by?.ownerId ?? null,
+    );
+  }
+
+  /** The default branch moved to `oid` by `by`, as a push does. */
+  async function moveMain(
+    w: World,
+    oid: string,
+    by: Repo.Actor | null = person,
+  ): Promise<void> {
+    await setRef(w, "refs/heads/main", oid, by);
+    await pushed(w, "refs/heads/main", A, oid, by);
+  }
+
+  const C = "c".repeat(40);
+  const who = (accountId: number): Repo.Actor => ({ accountId, ownerId: null });
+
+  /** Run the queued ci/learn, ci/trigger and ci/schedule due by `now`, as the alarm would; how many. */
+  async function drain(w: World, now: number): Promise<number> {
+    return runInDurableObject(w.stub, async (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      let n = 0;
+      for (; n < 100; n++) {
+        const row = context.sql
+          .exec<{ payload: string }>(
+            "DELETE FROM actor_queue WHERE messageId = (SELECT messageId FROM actor_queue " +
+              "WHERE type IN ('ci/learn', 'ci/trigger', 'ci/schedule') AND scheduled <= ? ORDER BY scheduled, messageId LIMIT 1) RETURNING payload",
+            now,
+          )
+          .toArray()[0];
+        if (row === undefined) return n;
+        const m = JSON.parse(row.payload) as CiDefaultOps.Message;
+        if (m.type === "ci/learn")
+          await CiDefaultOps.receiveLearn(context, m, now);
+        else if (m.type === "ci/trigger")
+          await CiDefaultOps.receiveTrigger(context, m, now);
+        else CiDefaultOps.fireDue(context, m, now);
+      }
+      throw new Error("the queue never ran dry");
+    });
+  }
+
+  interface Made {
+    readonly event: string;
+    readonly sha: string;
+    readonly ref: string;
+    readonly actor: number | null;
+    readonly workflows: readonly string[];
+    readonly title: string | undefined;
+    readonly payload: { readonly [key: string]: unknown };
+  }
+
+  /** The dispatches these events made. */
+  const made = (w: World): Promise<Made[]> =>
+    withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ body: string; actor: number | null }>(
+          "SELECT body, actor_id AS actor FROM ci_dispatches ORDER BY created_at, rowid",
+        )
+        .toArray()
+        .flatMap((r) => {
+          const b = JSON.parse(r.body) as Dispatch.Body;
+          return b.payload === undefined
+            ? []
+            : [
+                {
+                  event: b.event,
+                  sha: b.sha,
+                  ref: b.ref,
+                  actor: r.actor,
+                  workflows: b.workflows ?? [],
+                  title: b.headTitle,
+                  payload: b.payload,
+                },
+              ];
+        }),
+    );
+
+  const nextRuns = (w: World) =>
+    withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ path: string; actor: number | null; next: number | null }>(
+          "SELECT path, actor_id AS actor, next_at AS next FROM ci_schedules ORDER BY path, cron",
+        )
+        .toArray()
+        .map((r) => ({
+          ...r,
+          next: r.next === null ? null : new Date(r.next).toISOString(),
+        })),
+    );
+
+  const stateOf = (w: World, path: string) =>
+    withAccess(
+      w,
+      (a) => CiRunsSql.workflowAt(a.context.sql, w.repoId, path)?.state,
+    );
+
+  const set = (w: World, path: string, enabled: boolean, now: number) =>
+    withAccess(w, (a) =>
+      CiControlOps.enableWorkflow(a, { workflow: path, enabled }, now),
+    );
+
+  const acting = (accountId: number): Issues.Acting => ({
+    actor: { accountId, ownerId: null },
+    relation: "none",
+    role: "read",
+    refs: [],
+    countsAs: null,
+  });
+
+  const open = (w: World, title: string, by = 77) =>
+    withAccess(
+      w,
+      (a) =>
+        IssuesOps.openIssue(
+          a,
+          acting(by),
+          { create: { title }, mentions: [] },
+          Date.now(),
+        ).number,
+    );
+
+  it("runs a schedule at the default branch's last commit, as who last changed it, with one call a push and none a run", async () => {
+    const w = await withFiles([
+      { path: NIGHTLY, content: nightly("30 2 * * *") },
+    ]);
+    const t0 = at("2031-03-01T00:00:00Z");
+    await drain(w, t0);
+    expect(w.engineCalls.map(([a]) => a)).toEqual(["workflows"]);
+    expect(await nextRuns(w)).toEqual([
+      { path: NIGHTLY, actor: OWNER, next: "2031-03-01T02:30:00.000Z" },
+    ]);
+    // Someone else's push that leaves the schedule alone leaves it theirs.
+    await moveMain(w, B, { accountId: 78, ownerId: null });
+    await drain(w, t0);
+    expect((await nextRuns(w))[0]?.actor).toBe(OWNER);
+    expect(await made(w)).toEqual([]);
+    const calls = w.engineCalls.length;
+    await drain(w, at("2031-03-01T02:30:10Z"));
+    expect(await made(w)).toEqual([
+      {
+        event: "schedule",
+        sha: B,
+        ref: "refs/heads/main",
+        actor: OWNER,
+        workflows: [NIGHTLY],
+        title: "Nightly",
+        payload: { schedule: "30 2 * * *" },
+      },
+    ]);
+    expect(w.engineCalls).toHaveLength(calls);
+    // Asleep for a week: one late run, then the next on time.
+    await drain(w, at("2031-03-08T12:00:00Z"));
+    expect(await made(w)).toHaveLength(2);
+    expect((await nextRuns(w))[0]?.next).toBe("2031-03-09T02:30:00.000Z");
+    // One clock, however often it was set.
+    expect(
+      await withAccess(w, (a) =>
+        a.context.sql
+          .exec("SELECT 1 FROM actor_queue WHERE type = 'ci/schedule'")
+          .toArray(),
+      ),
+    ).toHaveLength(1);
+    // Changed, it's the changer's; gone from the file, it's gone.
+    w.files = [{ path: NIGHTLY, content: nightly("0 4 * * *") }];
+    await moveMain(w, A, { accountId: 78, ownerId: null });
+    await drain(w, at("2031-03-08T12:00:00Z"));
+    expect(await nextRuns(w)).toEqual([
+      { path: NIGHTLY, actor: 78, next: "2031-03-09T04:00:00.000Z" },
+    ]);
+    w.files = [];
+    await moveMain(w, B);
+    await drain(w, at("2031-03-10T12:00:00Z"));
+    expect(await nextRuns(w)).toEqual([]);
+    expect(await made(w)).toHaveLength(2);
+  });
+
+  it("gives each schedule to whoever pushed it, however many pushes wait to be read", async () => {
+    const t0 = at("2031-03-01T00:00:00Z");
+    // 77's schedule, then, before anything is read, 78's unrelated push, or a job's.
+    for (const later of [who(78), null, who(JOB_ID)]) {
+      const w = await withFiles([]);
+      await drain(w, t0);
+      w.files = [{ path: NIGHTLY, content: nightly("0 4 * * *") }];
+      await moveMain(w, B, who(77));
+      await moveMain(w, C, later);
+      await drain(w, t0);
+      expect(await nextRuns(w)).toEqual([
+        { path: NIGHTLY, actor: 77, next: "2031-03-01T04:00:00.000Z" },
+      ]);
+      expect(await allRuns(w)).toEqual([]);
+    }
+  });
+
+  it("gives a schedule to its own pusher when another push lands while it's being read", async () => {
+    const t0 = at("2031-03-01T00:00:00Z");
+    const w = await withFiles([]);
+    await drain(w, t0);
+    w.filesAt.set(B, [{ path: NIGHTLY, content: nightly("0 4 * * *") }]);
+    w.filesAt.set(C, [
+      { path: NIGHTLY, content: nightly("0 4 * * *") },
+      { path: TRIAGE, content: nightly("0 5 * * *") },
+    ]);
+    await moveMain(w, B, who(77));
+    w.onCode = (context) => writeRef(context, "refs/heads/main", C, who(78));
+    await drain(w, t0);
+    expect((await nextRuns(w)).map((s) => [s.path, s.actor])).toEqual([
+      [NIGHTLY, 77],
+      [TRIAGE, 78],
+    ]);
+  });
+
+  it("reads one author's pushes in a row once, at the last", async () => {
+    const t0 = at("2031-03-01T00:00:00Z");
+    const w = await withFiles([]);
+    await drain(w, t0);
+    const calls = w.engineCalls.length;
+    for (const oid of [B, C, A, B]) await moveMain(w, oid, who(77));
+    await moveMain(w, C, who(78));
+    await drain(w, t0);
+    expect(
+      w.engineCalls
+        .slice(calls)
+        .map(([, p]) => (p as { readonly commit: string }).commit),
+    ).toEqual([B, C]);
+  });
+
+  it("never runs a schedule a job pushed, says so once, and runs it when a person changes it", async () => {
+    const t0 = at("2031-03-01T00:00:00Z");
+    for (const job of [null, who(JOB_ID)]) {
+      const w = await withFiles([]);
+      await drain(w, t0);
+      w.files = [{ path: NIGHTLY, content: nightly("0 4 * * *") }];
+      await moveMain(w, B, job);
+      await drain(w, t0);
+      const none = [{ path: NIGHTLY, actor: null, next: null }];
+      expect(await nextRuns(w)).toEqual(none);
+      const [run] = await allRuns(w);
+      expect((await why(w, run?.runId ?? 0))[0]).toMatch(/a job pushed it/);
+      // Not the next pusher's either, and turning it off and on doesn't start it.
+      await moveMain(w, C, who(78));
+      await drain(w, t0);
+      await set(w, "nightly.yml", false, t0);
+      await set(w, "nightly.yml", true, t0);
+      await drain(w, at("2031-03-03T00:00:00Z"));
+      expect(await nextRuns(w)).toEqual(none);
+      expect(await made(w)).toEqual([]);
+      expect(await allRuns(w)).toHaveLength(1);
+      w.files = [{ path: NIGHTLY, content: nightly("0 5 * * *") }];
+      await moveMain(w, A, who(78));
+      await drain(w, at("2031-03-03T00:00:00Z"));
+      expect(await nextRuns(w)).toEqual([
+        { path: NIGHTLY, actor: 78, next: "2031-03-03T05:00:00.000Z" },
+      ]);
+    }
+  });
+
+  it("gives another default branch's schedules to who chose it, and later ones to their pushers", async () => {
+    const t0 = at("2031-03-01T00:00:00Z");
+    const w = await withFiles([
+      { path: NIGHTLY, content: nightly("0 4 * * *") },
+    ]);
+    await drain(w, t0);
+    w.filesAt.set(B, [{ path: TRIAGE, content: nightly("0 5 * * *") }]);
+    await setRef(w, "refs/heads/dev", B, who(77));
+    await runInDurableObject(w.stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      context.entity = { ...context.entity, defaultBranch: "dev" };
+      context.storage.transactionSync(() =>
+        RecordEvent.event(
+          context,
+          {
+            type: "repo.edited",
+            actor: who(78),
+            subject: { kind: "repo", id: String(w.repoId) },
+            payload: { defaultBranchFrom: "main" },
+          },
+          t0,
+        ),
+      );
+    });
+    // Pushed after the switch, before the read: still its pusher's.
+    w.filesAt.set(C, [
+      { path: TRIAGE, content: nightly("0 5 * * *") },
+      { path: NIGHTLY, content: nightly("0 6 * * *") },
+    ]);
+    await setRef(w, "refs/heads/dev", C, who(79));
+    await pushed(w, "refs/heads/dev", B, C, who(79));
+    await drain(w, t0);
+    expect((await nextRuns(w)).map((s) => [s.path, s.actor])).toEqual([
+      [NIGHTLY, 79],
+      [TRIAGE, 78],
+    ]);
+  });
+
+  it("reads a long history it never read only as it stands, as the owner's", async () => {
+    const w = await world();
+    w.files = [{ path: NIGHTLY, content: nightly("0 4 * * *") }];
+    for (let i = 0; i < 51; i++)
+      await setRef(w, "refs/heads/main", A, who(77 + (i % 2)));
+    const calls = w.engineCalls.length;
+    await open(w, "It breaks");
+    await drain(w, Date.now());
+    expect(w.engineCalls).toHaveLength(calls + 1);
+    expect((await nextRuns(w))[0]?.actor).toBe(OWNER);
+  });
+
+  it("goes on past a push it can't read for 6 hours, its schedules nobody's", async () => {
+    const t0 = at("2031-03-01T00:00:00Z");
+    const w = await withFiles([]);
+    await drain(w, t0);
+    w.files = null;
+    await moveMain(w, B, who(77));
+    await moveMain(w, C, who(78));
+    for (let m = 0; m <= 366; m += 5) await drain(w, t0 + m * 60_000);
+    w.files = [{ path: NIGHTLY, content: nightly("0 4 * * *") }];
+    await drain(w, t0 + 7 * 3600_000);
+    expect(await nextRuns(w)).toEqual([
+      { path: NIGHTLY, actor: null, next: null },
+    ]);
+  });
+
+  it("fails a run whose account is gone after a few tries, saying so", async () => {
+    const w = await withFiles([
+      { path: NIGHTLY, content: nightly("0 4 * * *") },
+    ]);
+    w.gone.add(OWNER + 1);
+    await withAccess(w, (a) => a.context.sql.exec("DELETE FROM ci_dispatches"));
+    await pushed(w, "refs/heads/x", A, B, who(OWNER + 1));
+    const t0 = Date.now();
+    for (let i = 0; i < 4; i++) await step(w, t0 + i * 10 * 60_000);
+    expect(await rows(w)).toMatchObject([
+      { state: "failed", error: "The account it would run as doesn't exist" },
+    ]);
+    expect(w.sent).toEqual([]);
+  });
+
+  it("keeps sooner and later schedules on one clock, each with its own cron", async () => {
+    const w = await withFiles([
+      { path: NIGHTLY, content: nightly("0 4 * * *") },
+      { path: TRIAGE, content: nightly("*/30 * * * *") },
+    ]);
+    await drain(w, at("2031-03-01T03:00:30Z"));
+    for (let m = 1; m <= 180; m++)
+      await drain(w, at("2031-03-01T03:00:30Z") + m * 60_000);
+    const ran = (await made(w)).map((d) => d.workflows[0]);
+    expect(ran.filter((p) => p === TRIAGE)).toHaveLength(6);
+    expect(ran.filter((p) => p === NIGHTLY)).toHaveLength(1);
+    expect((await made(w)).map((d) => d.payload["schedule"])).toEqual(
+      ran.map((p) => (p === TRIAGE ? "*/30 * * * *" : "0 4 * * *")),
+    );
+  });
+
+  it("shows a schedule it can't read as a failed run that says why, once a commit", async () => {
+    const w = await withFiles([{ path: NIGHTLY, content: nightly("@daily") }]);
+    await drain(w, Date.now());
+    await drain(w, Date.now());
+    const [run, ...rest] = await allRuns(w);
+    expect(rest).toEqual([]);
+    expect(run).toMatchObject({ conclusion: "failure", headOid: A });
+    expect((await why(w, run?.runId ?? 0))[0]).toMatch(
+      /nightly\.yml: on\.schedule: .*@daily/s,
+    );
+  });
+
+  it("tries the read again when the engine fails, and then has the schedule", async () => {
+    const w = await withFiles([]);
+    w.files = null;
+    const t0 = at("2031-03-01T00:00:00Z");
+    await withAccess(w, (a) =>
+      a.context.sql.exec("UPDATE actor_queue SET scheduled = ?", t0),
+    );
+    await drain(w, t0);
+    expect(await nextRuns(w)).toEqual([]);
+    w.files = [{ path: NIGHTLY, content: nightly("0 4 * * *") }];
+    expect(await drain(w, t0 + 14_000)).toBe(0);
+    await drain(w, t0 + 15_000);
+    expect(await nextRuns(w)).toHaveLength(1);
+  });
+
+  it("starts the workflows that listen for an issue's or a comment's event, with GitHub's body", async () => {
+    const w = await withFiles([
+      {
+        path: TRIAGE,
+        content: "name: Triage\non:\n  issues:\n    types: [opened]",
+      },
+      { path: ".github/workflows/all.yml", content: "on: [issues]" },
+      { path: ".github/workflows/talk.yml", content: "on: issue_comment" },
+      { path: ".github/workflows/ci.yml", content: "on: push" },
+    ]);
+    await drain(w, Date.now());
+    const calls = w.engineCalls.length;
+    const number = await open(w, "It breaks");
+    await drain(w, Date.now());
+    const [opened] = await made(w);
+    expect(opened).toMatchObject({
+      event: "issues",
+      sha: A,
+      ref: "refs/heads/main",
+      actor: 77,
+      workflows: [".github/workflows/all.yml", TRIAGE],
+      title: "It breaks",
+      payload: {
+        action: "opened",
+        issue: { number, title: "It breaks", user: { login: "u77" } },
+        sender: { login: "u77" },
+      },
+    });
+    await withAccess(w, (a) =>
+      IssuesOps.commentOn(
+        a,
+        acting(78),
+        { number, body: "Here too", mentions: [] },
+        Date.now(),
+      ),
+    );
+    await drain(w, Date.now());
+    expect((await made(w))[1]).toMatchObject({
+      event: "issue_comment",
+      actor: 78,
+      workflows: [".github/workflows/talk.yml"],
+      payload: { action: "created", comment: { body: "Here too" } },
+    });
+    // Nothing read again: what they listen for is known.
+    expect(w.engineCalls).toHaveLength(calls);
+    // Opened by a job: nothing, as on GitHub.
+    await open(w, "From a job", JOB_ID);
+    await drain(w, Date.now());
+    expect(await made(w)).toHaveLength(2);
+  });
+
+  it("gives the runner only the workflows judged here, and shows them queued by name", async () => {
+    const w = await withFiles([
+      { path: TRIAGE, content: "name: Triage\non: issues" },
+      { path: ".github/workflows/ci.yml", content: "on: push" },
+    ]);
+    await drain(w, Date.now());
+    await step(w); // the push
+    w.sent.length = 0;
+    await open(w, "It breaks");
+    await drain(w, Date.now());
+    const calls = w.engineCalls.length;
+    await step(w);
+    expect(w.sent).toMatchObject([
+      { event: "issues", actor: "u77", payload: { action: "opened" } },
+    ]);
+    expect(w.engineCalls).toHaveLength(calls);
+    const id = w.sent[0]?.dispatchId ?? "";
+    const files = await withAccess(w, (a) =>
+      CiDispatchOps.workflows(a.context, { dispatchId: id }),
+    );
+    expect(files.files.map((f) => f.path)).toEqual([TRIAGE]);
+    const run = (await allRuns(w)).find((r) => r?.event === "issues");
+    expect(run).toMatchObject({ status: "queued", title: "It breaks" });
+  });
+
+  it("gives an issue's run the repository's secrets", async () => {
+    const jobs = [{ key: "build", name: "build" }];
+    const opened = async () => {
+      const w = await withFiles([{ path: TRIAGE, content: "on: issues" }]);
+      await runInDurableObject(w.stub, async (instance: RepoDomain) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        await CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1);
+      });
+      const now = Date.now();
+      await drain(w, now);
+      await open(w, "It breaks");
+      await drain(w, Date.now());
+      await step(w);
+      const sent = w.sent.find((d) => d.event === "issues");
+      const res = await registerIn(w, sent?.dispatchId ?? "", jobs);
+      return {
+        w,
+        reg: await res.json<
+          Dispatch.Registered & { readonly secrets?: unknown }
+        >(),
+      };
+    };
+    const ours = await opened();
+    expect(ours.reg.cancelled).toBeUndefined();
+    expect(ours.reg.secrets).toEqual({ TOKEN: "s3cr3t" });
+  });
+
+  it("starts nothing of a disabled workflow: no schedule, event, push, hand or re-run", async () => {
+    const ci = ".github/workflows/ci.yml";
+    const w = await withFiles([
+      { path: NIGHTLY, content: nightly("0 4 * * *") },
+      { path: TRIAGE, content: "on: issues" },
+      { path: ci, content: "on: push" },
+    ]);
+    const t0 = at("2031-03-01T00:00:00Z");
+    await drain(w, t0);
+    for (const p of ["nightly.yml", TRIAGE, "ci.yml"])
+      await set(w, p, false, t0);
+    expect(await stateOf(w, ci)).toBe("disabled_manually");
+    await drain(w, at("2031-03-02T00:00:00Z"));
+    await open(w, "It breaks");
+    await drain(w, at("2031-03-02T00:00:00Z"));
+    expect(await made(w)).toEqual([]);
+    await step(w);
+    expect(await allRuns(w)).toEqual([]);
+    // Nor is a runner started to find that out.
+    expect(w.sent).toEqual([]);
+    await expect(
+      withAccess(w, (a) =>
+        CiControlOps.workflowDispatch(
+          a,
+          ownerAnswer,
+          { workflow: "ci.yml", ref: "main", inputs: {} },
+          t0,
+        ),
+      ),
+    ).rejects.toThrow(/disabled/);
+    // A push doesn't turn it back on; a person does, and its schedule goes on from now.
+    await moveMain(w, B);
+    await drain(w, at("2031-03-02T00:00:00Z"));
+    expect(await stateOf(w, NIGHTLY)).toBe("disabled_manually");
+    await set(w, "nightly.yml", true, at("2031-03-05T12:00:00Z"));
+    expect((await nextRuns(w))[0]?.next).toBe("2031-03-06T04:00:00.000Z");
+    await drain(w, at("2031-03-06T04:00:00Z"));
+    expect(await made(w)).toHaveLength(1);
+  });
+
+  it("hides a workflow disabled after its runner started from that runner", async () => {
+    const ci = ".github/workflows/ci.yml";
+    const w = await withFiles([{ path: ci, content: "on: push" }]);
+    const now = Date.now();
+    await drain(w, now);
+    await step(w);
+    const dispatchId = w.sent[0]?.dispatchId ?? "";
+    const read = async (): Promise<string[]> =>
+      (
+        await withAccess(w, (a) =>
+          CiDispatchOps.workflows(a.context, { dispatchId }),
+        )
+      ).files.map((f) => f.path);
+    expect(await read()).toEqual([ci]);
+    await set(w, "ci.yml", false, now);
+    expect(await read()).toEqual([]);
+  });
+
+  it("disables a public repository's schedules after 60 days without activity, until someone changes or enables them", async () => {
+    const w = await withFiles([
+      { path: NIGHTLY, content: nightly("0 4 * * *") },
+    ]);
+    await runInDurableObject(w.stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      context.entity = { ...context.entity, visibility: "public" };
+    });
+    const start = Date.now();
+    const DAY = 24 * 3600_000;
+    await drain(w, start);
+    await drain(w, start + 59 * DAY);
+    expect(await stateOf(w, NIGHTLY)).toBe("active");
+    const ran = (await made(w)).length;
+    await drain(w, start + 62 * DAY);
+    expect(await stateOf(w, NIGHTLY)).toBe("disabled_inactivity");
+    expect(await nextRuns(w)).toMatchObject([{ next: null }]);
+    expect(await made(w)).toHaveLength(ran);
+    w.files = [{ path: NIGHTLY, content: nightly("0 5 * * *") }];
+    await moveMain(w, B);
+    await drain(w, start + 62 * DAY);
+    expect(await stateOf(w, NIGHTLY)).toBe("active");
+    expect((await nextRuns(w))[0]?.next).not.toBeNull();
+  });
+
+  it("leaves a fork's schedules disabled, and one added since on", async () => {
+    const w = await world();
+    w.files = [{ path: NIGHTLY, content: nightly("0 4 * * *") }];
+    await withAccess(w, (a) => {
+      CiDefaultOps.forked(a.context.sql, Date.now());
+    });
+    await setRef(w, "refs/heads/main", A, person);
+    await drain(w, Date.now());
+    expect(await stateOf(w, NIGHTLY)).toBe("disabled_fork");
+    expect(await nextRuns(w)).toMatchObject([{ next: null }]);
+    w.files = [
+      { path: NIGHTLY, content: nightly("0 4 * * *") },
+      { path: TRIAGE, content: nightly("0 6 * * *") },
+    ];
+    await moveMain(w, B);
+    await drain(w, Date.now());
+    expect(await stateOf(w, NIGHTLY)).toBe("disabled_fork");
+    expect(await stateOf(w, TRIAGE)).toBe("active");
+  });
+
+  it("stops the clock while the repository is deleted, and goes on from when it's back", async () => {
+    const w = await withFiles([
+      { path: NIGHTLY, content: nightly("0 4 * * *") },
+    ]);
+    await drain(w, at("2031-03-01T00:00:00Z"));
+    const live = (state: "live" | "deleted") =>
+      runInDurableObject(w.stub, (instance: RepoDomain) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        context.entity = { ...context.entity, state };
+      });
+    await live("deleted");
+    await drain(w, at("2031-03-03T00:00:00Z"));
+    expect(await made(w)).toEqual([]);
+    await live("live");
+    await withAccess(w, (a) =>
+      a.context.storage.transactionSync(() =>
+        RecordEvent.event(
+          a.context,
+          {
+            type: "repo.restored",
+            actor: person,
+            subject: { kind: "repo", id: String(w.repoId) },
+            payload: {},
+          },
+          at("2031-03-05T12:00:00Z"),
+        ),
+      ),
+    );
+    await drain(w, at("2031-03-06T03:59:00Z"));
+    expect(await made(w)).toEqual([]);
+    await drain(w, at("2031-03-06T04:00:00Z"));
+    expect(await made(w)).toHaveLength(1);
   });
 });

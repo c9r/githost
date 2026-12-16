@@ -4,18 +4,18 @@
 // and a stored row that doesn't parse reads as no grant row (fail closed).
 import { utf8Length } from "@githost/lib/bytes";
 import {
+  GRANT_PERMISSIONS,
   MAX_GRANT_PATHS,
   MAX_GRANT_REFS,
   MAX_GRANT_REPOS,
   MAX_NORMALIZED_PATTERN,
   MAX_PATH,
-  TOKEN_PERMISSIONS,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { isInt, isObject, isStr } from "../tenant-parse.ts";
 import type * as Reach from "./reach.ts";
 
-const PERMISSIONS: readonly string[] = TOKEN_PERMISSIONS;
+const PERMISSIONS: readonly string[] = GRANT_PERMISSIONS;
 
 function scopesOf(
   v: unknown,
@@ -87,6 +87,12 @@ function stopOf(v: unknown): Reach.AgentStop | null | undefined {
     : undefined;
 }
 
+/** What auth tells the home of an agent revoked or retired: a grant of nothing. */
+const isNoGrant = (grant: Reach.AgentGrant): boolean =>
+  grant.repos !== "all" &&
+  grant.repos.length === 0 &&
+  Object.keys(grant.scopes).length === 0;
+
 /** A stored row's `limits` column: its JSON, or NULL for unrestricted. */
 function storedGrant(
   limits: string | null,
@@ -115,4 +121,4 @@ function noGrant(): never {
   });
 }
 
-export { grantOf, noGrant, stopOf, storedGrant };
+export { grantOf, isNoGrant, noGrant, stopOf, storedGrant };

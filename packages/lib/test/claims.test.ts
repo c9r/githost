@@ -105,7 +105,7 @@ const user: Principal = {
   owner: null,
   chain: [],
   token: userToken,
-  credential: { kind: "token", id: "tok-1" },
+  credential: { kind: "token", id: "tok-1", expiresAt: null },
   session: null,
   grantVersion: null,
 };
@@ -142,7 +142,7 @@ const connector: Principal = {
     expiresAt: T0 + 86_400_000,
     agentsOrg: null,
   },
-  credential: { kind: "connector" },
+  credential: { kind: "connector", app: "Claude" },
   session: null,
   grantVersion: null,
 };
@@ -1306,9 +1306,13 @@ void describe("a principal seal carries no authority", () => {
       { ...user, credential: null },
       { ...user, credential: {} },
       { ...user, credential: { kind: "token" } },
-      { ...user, credential: { kind: "token", id: "" } },
+      { ...user, credential: { kind: "token", id: "tok-1" } },
+      { ...user, credential: { kind: "token", id: "tok-1", expiresAt: 0 } },
+      { ...user, credential: { kind: "token", id: "", expiresAt: null } },
       { ...user, credential: { kind: "signed-in", id: "tok-1" } },
       { ...user, credential: { kind: "password" } },
+      { ...connector, credential: { kind: "connector" } },
+      { ...connector, credential: { kind: "connector", app: "" } },
     ])
       assert.deepEqual(
         await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
@@ -1585,7 +1589,11 @@ void describe("caps", () => {
           longest(MAX_TOKEN_PATH_BYTES, i),
         ),
       },
-      credential: { kind: "token", id: wide.repeat(MAX_CLAIMS_NAME) },
+      credential: {
+        kind: "token",
+        id: wide.repeat(MAX_CLAIMS_NAME),
+        expiresAt: null,
+      },
       session: wide.repeat(MAX_CLAIMS_NAME),
       grantVersion: Number.MAX_SAFE_INTEGER,
       stopped: { at: Number.MAX_SAFE_INTEGER, by: wide.repeat(MAX_LOGIN) },
@@ -1655,7 +1663,11 @@ void describe("caps", () => {
     const subs: Principal[] = [
       {
         ...user,
-        credential: { kind: "token", id: "c".repeat(MAX_CLAIMS_NAME + 1) },
+        credential: {
+          kind: "token",
+          id: "c".repeat(MAX_CLAIMS_NAME + 1),
+          expiresAt: null,
+        },
       },
       { ...connector, login: "x".repeat(MAX_LOGIN + 1) },
       { ...agent, session: "s".repeat(MAX_CLAIMS_NAME + 1) },

@@ -766,18 +766,28 @@ fn carry_capped(cfg: &Cfg, repo: &str, g: &gix::Repository, ours: ObjectId, thei
 }
 
 fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tips: &[ObjectId], common: &[ObjectId]) -> Res<Value> {
+    let db = super::odb(cfg, repo)?;
+    store(cfg, repo, o, |file| super::write_pack_between(&db, tips, common, file))
+}
+
+/// Store `objects` as a pack of their own, whole, as `store_pack` stores a merge's.
+pub(crate) fn store_objects(cfg: &Cfg, repo: &str, o: &Value, objects: &[githost_commit::Obj]) -> Res<Value> {
+    let pack = githost_commit::pack(objects)?;
+    store(cfg, repo, o, |file| Ok(file.write_all(&pack)?))
+}
+
+fn store(cfg: &Cfg, repo: &str, o: &Value, write: impl FnOnce(&mut dyn std::io::Write) -> Res<()>) -> Res<Value> {
     let key = o.get("key").and_then(Value::as_str).ok_or("key required")?;
     if !super::valid_key(key, repo) {
         return Err("invalid pack key".into());
     }
-    let db = super::odb(cfg, repo)?;
     let tmp = cfg.data.join("tmp");
     std::fs::create_dir_all(&tmp)?;
     let path = tmp.join(format!("new-{}.pack", key.replace('/', "_")));
     let _cleanup = super::RemoveOnDrop(path.clone());
     {
         let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        super::write_pack_between(&db, tips, common, &mut file)?;
+        write(&mut file)?;
         std::io::Write::flush(&mut file)?;
     }
     let bytes = std::fs::metadata(&path)?.len();
@@ -851,6 +861,10 @@ pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value,
         let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, None)?;
         let (a, del, partial) = d.stats.unwrap_or((0, 0, false));
         let mut size = json!({"files": d.total, "additions": a, "deletions": del});
+        // What both sides share: whether the base moved on in code since is the caller's to say.
+        if let Some(c) = mb {
+            size["base"] = json!(c.to_string());
+        }
         if let Some(n) = super::code::commits_ahead(&g, ours, theirs)? {
             size["commits"] = json!(n);
         }

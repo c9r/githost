@@ -1,9 +1,9 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, fresh?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
-//   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?}
+//   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
 //   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
 //   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
@@ -25,7 +25,7 @@
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
 // stop 2, wake 2, transcript 1, usage 1.
 import type * as Budget from "@githost/auth/budget";
-import type * as Session from "@githost/auth/session";
+import * as Session from "@githost/auth/session";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
 import {
@@ -167,6 +167,9 @@ function sessionOut(
     goal_version: s.goalVersion,
     ended_by: login(s.endedBy),
     kept: s.kept,
+    ...(s.state === "asleep" && s.wakeRefused !== null
+      ? { wake_refused: s.wakeRefused.replace(/^failed: /, "") }
+      : {}),
     ...("usage" in s
       ? {
           reported_usage:
@@ -281,6 +284,13 @@ function runnerOf(b: Record<string, unknown>): string | null {
   if (v === undefined || v === null) return null;
   if (typeof v === "string" && RUNNER_ID.test(v)) return v;
   throw fail(422, "runner is a runner's id");
+}
+
+/** `repos`: the repositories the runner clones; undefined when left out (the goal's). */
+function reposOf(b: Record<string, unknown>): readonly string[] | undefined {
+  const repos = Session.parseRepos(b["repos"]);
+  if (typeof repos === "string") throw fail(422, repos);
+  return repos;
 }
 
 /**
@@ -403,12 +413,14 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const runner = runnerOf(b);
   const fresh = freshOf(b);
   const role = roleOf(b, goal, undefined);
+  const repos = reposOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
     goal: goal ?? null,
     message,
     role: role ?? null,
+    repos,
     fresh: false,
     resume: !fresh,
   });
@@ -430,6 +442,7 @@ async function renew(
     );
   const message = messageOf(b);
   const runner = runnerOf(b);
+  const repos = reposOf(b);
   const r = await resolve(call, login, true);
   const old = await liveSession(call, r, id);
   const role = roleOf(b, goal, old.guide?.program);
@@ -439,6 +452,7 @@ async function renew(
     goal: goal ?? null,
     message,
     role: role ?? null,
+    repos,
     fresh: true,
     resume: false,
   });
@@ -658,6 +672,17 @@ async function usage(
 
 // ---- the budget ----
 
+const DAY_MS = 86_400_000;
+
+/** When what it has left is gone at the last day's pace; null: no budget, no pace, or over a year off. */
+function runsOutAt(view: Budget.View, now: number): number | null {
+  const { budget, spent, allotted } = view.state;
+  const { lastDay } = view.pace;
+  if (budget === null || lastDay === 0) return null;
+  const days = Math.max(0, budget - spent - allotted) / lastDay;
+  return days > 365 ? null : Math.round(now + days * DAY_MS);
+}
+
 /** Ledger rows a page shows: main's default and most. */
 const LEDGER_PAGE = 30;
 const MAX_LEDGER_PAGE = 100;
@@ -722,6 +747,12 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
       : (named.agents.get(id)?.login ?? named.accounts.get(id)?.login ?? null);
   const response = json({
     ...budgetOut(view.state),
+    pace: {
+      usd_per_hour: usd(view.pace.perHour),
+      usd_last_day: usd(view.pace.lastDay),
+    },
+    runs_out_at: iso(runsOutAt(view, Date.now())),
+    low_since: iso(view.lowAt),
     ledger: view.ledger.map((e) => entryOut(e, nameOf)),
   });
   if (view.next !== null) {

@@ -481,6 +481,7 @@ async function listForks(
   access: Repo.ContextAccess,
   cursor: string | null,
   perPage: number,
+  skip: number,
 ): Promise<Forks.List> {
   const viewer = await allows(access, "contents:read");
   let before: ForksSql.Cursor | null = null;
@@ -499,6 +500,7 @@ async function listForks(
     viewer.accountId,
     before,
     Math.min(Math.max(perPage, 1), Forks.MAX_FORKS_PAGE),
+    skip,
   );
 }
 

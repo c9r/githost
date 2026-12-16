@@ -90,8 +90,10 @@ doesn't take or a merge that can't happen, `409` for a stale `sha` on merge, and
 invalid input. Readers may open issues and comment, as on GitHub; triage (labels, assignees,
 milestones, others' issues) needs the triage role or above.
 
-**Paging:** `?per_page=` (30, at most 100), and follow `Link: rel="next"`, which carries a cursor. There's
-no `last`, `first` or `prev`, and a `page` other than 1 is `422`.
+**Paging:** `?page=1&per_page=30` (`per_page` at most 100), with GitHub's `Link` header while
+there's more (`rel="next"`). Follow it, or count pages to at most 10,000 items in
+([lists](v3.md)); a number past that, or on a list without numbers (an issue's timeline, review
+threads), is a 422.
 
 **Who may do what** (today's grants; becomes `can()` actions): readers read, open issues and
 pull requests, comment, react, and edit or close their own; writers also triage (labels,
@@ -108,12 +110,21 @@ review_requested, review_request_removed, and the issue actions), `issue_comment
 edited, deleted), `label`, `milestone`, `reaction`. Each carries `number`, `title`, `pull`,
 action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest", "number",
 "title"}, "participants": [{"login", "reason", "reach"?}]}` (reason: `author`, `assign`, `mention` for
-`@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
-the notify consumer expands it to every member who reads the repository), `comment`,
-`review_requested`, `state_change`; the actor is left out). Every participant and every member of
-a mentioned team is notified, however many: the consumer delivers them in pages of 50 recipients and
-50 of each team's members, in login order, each page a moment after the last. One text mentions at
-most 10 teams.
+`@login` in a body, `team_mention` for `@org/team`, `comment`, `review_requested`, `state_change`;
+the actor is left out).
+
+**Mentioning a team.** `@org/team` tells the team's members, as they stand when it's written, when
+the repository is the organization's and the writer is its member (so a CI job's own token tells none). It counts in an issue's or a pull
+request's body, a comment, a review and its line comments, and the note that answers a review request; a pending review tells no one until it's
+submitted. An edited body tells only the teams it adds, and an edited comment tells no one. Everyone
+on a team is told: the first 100 people with the write, the rest within moments.
+
+**How many one text tells.** The first 20 people it names, and the first 10 agents and teams written
+as `@owner/name`. A review and its line comments share one limit of 10 teams. A text naming more is
+still posted, and the answer says who wasn't told: REST in `x-githost-not-told` (the first 50 of
+their logins, comma-separated), MCP and the web in words. GraphQL doesn't say. A review also tells at
+most 50 people by name in all, and no answer says who was past that yet. Submitting a pending review
+reports the names in its summary and its line comments together.
 
 ### Issues
 
@@ -350,11 +361,13 @@ newest commits, `unstable` when a check that isn't required fails, else `clean`.
 
 #### `PATCH /api/v3/repos/:owner/:repo/pulls/:number`
 
-`{"title"?, "body"?, "state"?: "open"|"closed"}` (the author, or triage).
+`{"title"?, "body"?, "state"?: "open"|"closed", "base"?}`: the author or triage; for a new `base`,
+the author or someone with write access. `base` is a branch of this repository, and the pull request has to be open. `422` for
+a branch that doesn't exist, the head's own branch, one already at the head's commit, or one the head has
+another open pull request into.
 
-**Not in this route yet:** a new `base` is `422`, and `draft` is ignored. Change either with MCP's
-`update_pull_request` or on the pull request's page, and the draft state with GraphQL too, as on GitHub
-(`gh pr ready`). Marking one ready lets an auto-merge it was waiting for go ahead. Converting it to a
+**`draft` is ignored here,** as on GitHub: change it with GraphQL (`gh pr ready`), MCP's
+`update_pull_request`, or on the pull request's page. Marking one ready lets an auto-merge it was waiting for go ahead. Converting it to a
 draft turns auto-merge off and takes it out of the merge queue.
 
 **A new base** dismisses every approval: each was given to what the pull request changed on the old one,
@@ -393,10 +406,6 @@ its author. Anyone who can write may then merge it, its author too.
 
 #### `PUT|DELETE /api/v3/repos/:owner/:repo/pulls/:number/auto-merge`
 
-**Not in the API yet** (404). Turn it on or off on the pull request's page, or with MCP's
-`merge_pull_request` (`when: auto`) and `cancel_merge`. What follows is what the route will take;
-the merging itself works this way today.
-
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.
 PUT `{"merge_method"?: "merge"|"squash"|"rebase", "commit_title"?, "commit_message"?}` (whoever
 may merge into the base) → `200 pull`, whose `auto_merge` is GitHub's `{"enabled_by": user,
@@ -412,7 +421,9 @@ and the pull request merges at once through the same path, so an agent can alway
 this when it may" without first checking whether it already may. DELETE (the enabler, the pull
 request's author, or whoever may merge) → 204. Auto-merge also turns off when the pull request
 is closed, when the enabler loses the right to merge, and when someone without write access
-pushes a new head. Each change is a `pull_request` event (`auto_merge_enabled`,
+pushes a new head, as on GitHub; here also when whoever pushed is held to branches that leave the
+base out, or proposed changes outside the paths they're held to. A push from a fork by anyone but
+the enabler turns it off. Each change is a `pull_request` event (`auto_merge_enabled`,
 `auto_merge_disabled` with `"reason"`) and a timeline entry of the same name; the merge itself
 is the usual `closed`/`merged`, by the enabler.
 
@@ -511,9 +522,6 @@ null.
 
 #### `GET|POST /api/v3/repos/:owner/:repo/pulls/:number/reviews`, `GET|PUT …/reviews/:id`
 
-Reading reviews and submitting one work. **Not in the API yet** (404): editing one with `PUT`. Do it on
-the pull request's page.
-
 `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?, "commit_id"?, "comments"?: [{"path",
 "line", "side"?, "start_line"?, "start_side"?, "body"}]}` → review: `{"id", "user", "body",
 "state": "APPROVED"|"CHANGES_REQUESTED"|"COMMENTED"|"DISMISSED", "commit_id",
@@ -529,9 +537,6 @@ judged for its body and for each line comment's text, handed to notify with each
 kept on each, and read back as `reach` on the review and on each comment.
 
 #### Pending reviews
-
-**Not in the API yet:** adding to a pending review, submitting it or discarding it (404). Do it on
-the pull request's page, or submit the whole review in one call (above).
 
 GitHub's draft review: a reviewer gathers line comments as they read, revises them, and sends
 them with a verdict as one review, with one notification. Only its author ever sees a pending
@@ -558,8 +563,6 @@ they're sent.
   whether it counts. `DELETE …/reviews/:id` discards it (`422` for a submitted review).
 
 #### `PUT /api/v3/repos/:owner/:repo/pulls/:number/reviews/:id/dismissals`
-
-**Not in the API yet** (404). Dismiss a review on the pull request's page.
 
 `{"message", "event"?: "DISMISS"}` (write access) → the review, now `DISMISSED`; the state falls back to the
 latest remaining verdict, or `open`.
@@ -588,9 +591,6 @@ agent to look now (see "Reaching an agent from a comment").
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
 
-`GET …/threads/:id` reads one thread. **Not in the API yet** (404): the list, and `…/resolution`. Resolve
-a thread on the pull request's page, or with MCP's `comment` (`in_reply_to` and `resolve`).
-
 Conversations: a line comment that replies to nothing starts a review thread, and its replies
 join it. GitHub resolves threads only through GraphQL (`resolveReviewThread`); here it's REST in
 the same shape: a thread is `{"id" (its first comment's), "node_id", "path", "line",
@@ -607,8 +607,6 @@ with the actor, `thread_id` and `path`.
 
 #### `POST /api/v3/repos/:owner/:repo/pulls/:number/suggestions` (githost)
 
-**Not in the API yet** (404). Apply suggestions on the pull request's page.
-
 `{"comments": [review comment id], "commit_message"?}` (1 to 50) → `201 {"sha", "applied":
 [id], "revision"}`. Applies each comment's ` ```suggestion ` block (its lines replace the
 comment's `start_line`..`line` on the RIGHT side; an empty block deletes them) as **one commit**
@@ -622,9 +620,6 @@ LEFT side; 409 if the commented lines changed since (the suggestion is outdated)
 moved meanwhile. GitHub applies suggestions only in its UI; this is the API for it.
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/comments` and `GET|PATCH|DELETE /api/v3/repos/:owner/:repo/pulls/comments/:id`
-
-Reading works. **Not in the API yet** (404): editing and deleting one, and its reactions. Do it on the
-pull request's page.
 
 Every review comment in the repository; one; edit or delete (its author, or triage).
 Reactions: `…/pulls/comments/:id/reactions` as for issue comments.

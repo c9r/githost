@@ -57,6 +57,53 @@ async function openAt(seal: string, self: "repo" | "api") {
 }
 
 describe("verify's seal", () => {
+  it("comes from a credential that a fine-grained token can't widen: it makes no token, even for its person's agent", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("agent")).status).toBe(201);
+    const make = async (token: "session" | "fine-grained"): Promise<number> => {
+      const response = await stubOf("agent").fetch("https://auth/tokens", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + (await principalSeal("person", token)),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "wide",
+          full: false,
+          permissions: { contents: "write" },
+          repositories: "all",
+          refs: null,
+          paths: null,
+          agentsOrg: null,
+          expires: { kind: "default" },
+        }),
+      });
+      await response.body?.cancel();
+      return response.status;
+    };
+    expect(await make("fine-grained")).toBe(403);
+    expect(await make("session")).toBe(201);
+  });
+
+  it("carries an administrator's authority only on a full credential", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const end = async (token: "full" | "fine-grained"): Promise<number> => {
+      const response = await stubOf("person").fetch(
+        "https://auth/credentials",
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: "Bearer " + (await principalSeal("admin", token)),
+          },
+        },
+      );
+      await response.body?.cancel();
+      return response.status;
+    };
+    expect(await end("fine-grained")).toBe(403);
+    expect(await end("full")).toBe(200);
+  });
+
   it("opens at the Worker it names, as the person, with no authority in it", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
     const token = await rawToken("person", "personal", "person");

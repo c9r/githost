@@ -11,7 +11,7 @@ is a file in the repository, `.githost/register.ts`. Commit it, and once it's on
 it works, like any other file there. There's nothing to register and no one to ask.
 
 The file is your repository's mod, and each function in it is a hook. A hook hears whatever a
-[webhook](../api/v3.md#webhooks) would be sent: pushes, issues, comments, pull requests, reviews,
+[webhook](notifications.md#webhooks) would be sent: pushes, issues, comments, pull requests, reviews,
 releases, builds and the rest. It can tell people, or comment on a pull request or an issue. One event
 is different: a `pre-receive` hook runs inside a push, before any ref moves, and can refuse it, with a message the
 pusher reads on git's `remote:` lines.
@@ -180,6 +180,11 @@ export function register(on) {
   });
 }
 ```
+
+**The two issue hooks above need numbered issues, for now.** In a repository with a `.githost/`
+directory, as yours is once it has a `register.ts`, an issue opened by someone with a role there
+[is a file](../program/issues.md), and issue files set off no `issues` hook yet. Add `issues: []` to
+`.githost/config`, and new issues stay numbered and are heard.
 
 ### The events
 
@@ -421,8 +426,10 @@ What's missing, and meant to come:
 
 - **A mod can't call anywhere outside githost.** Until it can, some people still need a
   webhook.
-- **An issue that's a file in the repository sets off no `issues` hook.** Use a `push` hook with its
-  path.
+- **An issue that's a file in the repository sets off no `issues` or `issue_comment` hook,** and no
+  `push` hook either when githost commits it for you (from the page, the API, `gh` or MCP). With a
+  `.githost/` directory that's every new issue by someone with a role there, unless `.githost/config`
+  says `issues: []`.
 - **What has no one behind it sets off nothing:** what a CI job does with its own token, and a
   repository's transfer.
 - **What they can do is refuse, notify and comment.** Starting an agent, opening or moving an issue,

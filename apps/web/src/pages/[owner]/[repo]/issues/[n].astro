@@ -2,6 +2,7 @@
 // One issue: its description and conversation (comments and events in time order), reactions,
 // and the sidebar (assignees, labels, milestone). Every control shows only to someone who may use
 // it; where one is withheld, a line says why. A pull request's number redirects to its page.
+import { formLeftOut } from "../../../../lib/mentions";
 import { issueEntries } from "../../../../lib/entries";
 import MoreRow from "../../../../components/MoreRow.astro";
 import { windowRows, windowEntries, windowRuns, chunkAttrs, isCommented, isReviewed, TIMELINE_AFTER, TIMELINE_CHUNK, timelineCursor } from "../../../../lib/timeline";
@@ -52,7 +53,7 @@ if (Astro.request.method === "POST") {
   try {
     const r = await issueAction(repoIssueWrites(s, place, num), form, "issue");
     if (!r) return Astro.redirect(after(here, { failed: "Unknown action." }), 303);
-    return Astro.redirect(after(here, r), 303);
+    return Astro.redirect(after(here, { ...r, done: formLeftOut(r.done, repo.name, form) }), 303);
   } catch (e) {
     return Astro.redirect(after(here, { failed: failure(e) }), 303);
   }
@@ -91,7 +92,8 @@ const data = await load(Astro, async () => {
   };
 });
 if (data instanceof Response) return data;
-if (typeof data === "string") return Astro.redirect(data, 302);
+// A pull request keeps its number for good; an issue file's page is at its path, which can move.
+if (typeof data === "string") return Astro.redirect(data, data === pullPath(name, num) ? 301 : 302);
 const issue = issueOf(data.page.issue, data.who, data.page.viewer, data.issueHtml);
 const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html);
 // The menus as the Sidebar reads them: one page each, with repo's totals.

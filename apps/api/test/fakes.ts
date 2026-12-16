@@ -917,7 +917,10 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
-  const token = { token: "ghp_agentnew", view: {} };
+  const token = {
+    token: "ghp_agentnew",
+    view: { expiresAt: 2_000_000_000_000 },
+  };
   if (s.method === "POST" && s.path === "/agents")
     return {
       status: 201,
@@ -2871,7 +2874,10 @@ function fakeCi(s: Sent): Answer | undefined {
   if (s.path.startsWith("/ci/dispatches/"))
     return { status: 200, body: { asked: s.method + " " + s.path } };
   // A workflow_dispatch: taken, at the branch asked.
-  if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
+  if (
+    (s.path === "/ci/workflows/dispatches" && s.method === "POST") ||
+    (s.path === "/ci/workflows/enabled" && s.method === "PUT")
+  )
     return {
       status: 201,
       body: {
@@ -3030,10 +3036,77 @@ function fakePulls(s: Sent): Answer | undefined {
     status: 404,
     body: { type: "not-found", message: "not found" },
   };
-  if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+$/.test(path))
-    return path.endsWith("/reviews/3")
-      ? { status: 200, body: { ...review, reviewId: 3 } }
-      : missing;
+  // The caller's own pending review, 4, with draft 7.
+  const pending = {
+    ...review,
+    reviewId: 4,
+    state: "PENDING",
+    body: "So far.",
+    submittedAt: null,
+  };
+  // The draft names a team, which shares the review's one limit of teams with its summary.
+  const drafts = {
+    review: pending,
+    comments: [{ ...line, reviewId: 4, body: "Why? @acceptance/drafted" }],
+  };
+  const ok = (body: unknown): Answer => ({ status: 200, body });
+  const thread = {
+    threadId: 7,
+    pull: 5,
+    path: "a",
+    resolved: null,
+    outdated: false,
+    comments: [line],
+    more: false,
+    replies: 0,
+  };
+  if (/^\/pulls\/\d+\/reviews\/pending$/.test(path))
+    return s.method === "GET" ? ok(drafts) : { status: 204, body: null };
+  if (/^\/pulls\/\d+\/reviews\/pending\/comments$/.test(path))
+    return { status: 201, body: drafts };
+  if (/^\/pulls\/\d+\/reviews\/pending\/events$/.test(path))
+    return ok({ ...review, reviewId: 4, body: field(s.body, "body") ?? "" });
+  if (/^\/pulls\/\d+\/reviews\/3\/dismissals$/.test(path))
+    return ok({ ...review, reviewId: 3, state: "DISMISSED" });
+  if (/^\/pulls\/\d+\/reviews\/\d+$/.test(path)) {
+    if (path.endsWith("/reviews/4")) return ok(pending);
+    if (!path.endsWith("/reviews/3")) return missing;
+    return ok({
+      ...review,
+      reviewId: 3,
+      ...(s.method === "PUT" ? { body: field(s.body, "body") } : {}),
+    });
+  }
+  if (/^\/pulls\/\d+\/suggestions$/.test(path))
+    return {
+      status: 201,
+      body: {
+        sha: "f".repeat(40),
+        applied: field(s.body, "comments"),
+        revision: 2,
+      },
+    };
+  if (/^\/pulls\/\d+\/auto-merge$/.test(path))
+    return s.method === "PUT"
+      ? ok({ ...Object(s.body), by: person, at: 0 })
+      : { status: 204, body: null };
+  const reaction = {
+    subject: "review-comment",
+    subjectId: 7,
+    account: 101,
+    content: field(s.body, "content") ?? "heart",
+    at: 1_700_000_000_000,
+  };
+  if (path === "/pulls/comments/7/reactions")
+    return s.method === "GET"
+      ? ok({ items: ofContent(s.path, [reaction]), next: null })
+      : { status: 201, body: reaction };
+  if (/^\/pulls\/comments\/7\/(reactions\/[^/]+|resolution)$/.test(path))
+    return { status: 204, body: null };
+  if (s.method === "PATCH" && path === "/pulls/comments/7")
+    return ok({ ...line, body: field(s.body, "body") });
+  if (s.method === "DELETE" && path === "/pulls/comments/7")
+    return { status: 204, body: null };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+\/comments$/.test(path))
     return {
       status: 200,
@@ -3043,22 +3116,10 @@ function fakePulls(s: Sent): Answer | undefined {
     return { status: 200, body: { items: [line], next: null } };
   if (s.method === "GET" && /^\/pulls\/comments\/\d+$/.test(path))
     return path === "/pulls/comments/7" ? { status: 200, body: line } : missing;
+  if (s.method === "GET" && /^\/pulls\/\d+\/threads$/.test(path))
+    return ok({ items: [thread], next: null });
   if (s.method === "GET" && /^\/pulls\/\d+\/threads\/\d+$/.test(path))
-    return path.endsWith("/threads/7")
-      ? {
-          status: 200,
-          body: {
-            threadId: 7,
-            pull: 5,
-            path: "a",
-            resolved: null,
-            outdated: false,
-            comments: [line],
-            more: false,
-            replies: 0,
-          },
-        }
-      : missing;
+    return path.endsWith("/threads/7") ? ok(thread) : missing;
   const entry = {
     number: 5,
     base: "refs/heads/main",
@@ -3079,6 +3140,17 @@ function fakePulls(s: Sent): Answer | undefined {
       body: { base: "refs/heads/main", configuration: null, entries: [entry] },
     };
   return undefined;
+}
+
+/** The Repo's own filter: the reactions of `?content=`, or all of them. */
+function ofContent<T extends { readonly content: unknown }>(
+  path: string,
+  reactions: readonly T[],
+): readonly T[] {
+  const only = new URLSearchParams(path.split("?")[1] ?? "").get("content");
+  return only === null
+    ? reactions
+    : reactions.filter((r) => r.content === only);
 }
 
 /** A Repo's issues, comments, reactions, labels and milestones, as the collab fixtures answer. */
@@ -3156,7 +3228,7 @@ function fakeIssues(s: Sent): Answer | undefined {
     return {
       status: 200,
       body: {
-        items: [
+        items: ofContent(s.path, [
           {
             subject: "issue",
             subjectId: 1,
@@ -3171,7 +3243,7 @@ function fakeIssues(s: Sent): Answer | undefined {
             content: "rocket",
             at: 1_700_000_000_001,
           },
-        ],
+        ]),
         next: null,
       },
     };
@@ -3601,6 +3673,16 @@ interface FakeReach {
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
   readonly roles: Readonly<Record<number, string>>;
+  /** The branches a direct grant keeps an account's writes to; one not named has no limit. */
+  readonly refs?: Readonly<Record<number, readonly string[]>> | undefined;
+  /** What scout's own grant limits it to; undefined: nothing. */
+  readonly grant?:
+    | {
+        readonly repos: readonly number[] | "all";
+        readonly refs: readonly string[] | null;
+        readonly paths: readonly string[] | null;
+      }
+    | undefined;
 }
 
 const REACH_DEFAULT: FakeReach = {
@@ -3627,6 +3709,7 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
       ownerId: 101,
       creatorId: 101,
       chain: [101],
+      grant: reach.grant ?? null,
       session: reach.session,
       exhausted: reach.exhausted,
       manage: viewer === 101,
@@ -3693,7 +3776,15 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
     const role = typeof id === "number" ? reach.roles[id] : undefined;
     return role === undefined || typeof id !== "number"
       ? []
-      : [{ repoId: 501, accountId: id, role }];
+      : [
+          {
+            repoId: 501,
+            accountId: id,
+            role,
+            refs: reach.refs?.[id] ?? null,
+            paths: null,
+          },
+        ];
   });
   return { status: 200, body: { roles } };
 }
@@ -3789,6 +3880,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
       SERVICE_PUBLIC_KEYS: env.SERVICE_PUBLIC_KEYS,
       PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
+      MCP_ORIGIN: env.MCP_ORIGIN,
       VAPID_PUBLIC_KEY: options.vapidPublicKey ?? "",
     },
     sent,

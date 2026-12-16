@@ -284,6 +284,8 @@ void describe("a register.ts on serve:system, from docs/using/hooks.md", () => {
     );
     const landed = await push(anas, "main", {
       ".githost/register.ts": guarded,
+      // Numbered issues: one that's a file sets off no `issues` hook yet.
+      ".githost/config": "issues: []\n",
     });
     ok(landed.ok, landed.said);
 

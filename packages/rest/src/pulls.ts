@@ -37,6 +37,7 @@ import {
   listRepoLineComments,
   listReviewLineComments,
   listReviews as listStoredReviews,
+  pendingReview,
   open as openPull,
   requestReviewers as requestStored,
   submitReview,
@@ -54,10 +55,11 @@ import {
   notFound,
   reachAsked,
   repoAndMentions,
+  type MentionsIn,
   type Names,
   type ReachAsked,
 } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -70,7 +72,7 @@ export const BOUNDS = {
   requestReviewers: 6,
   mergePull: 2,
   createReview: 3,
-  listReviews: 3,
+  listReviews: 5,
   listReviewComments: 3,
   createReviewComment: 3,
   createReply: 3,
@@ -347,7 +349,7 @@ function pullOf(
 }
 
 /** The Shaping of one repository's answers, its people from `names`. */
-function shapingOf(deps: Deps, d: DirectoryRepo, names: Names): Shaping {
+export function shapingOf(deps: Deps, d: DirectoryRepo, names: Names): Shaping {
   return {
     origin: deps.origin,
     repo: { id: d.id, owner: d.owner, name: d.name },
@@ -383,11 +385,11 @@ const forkIdsOf = (d: DirectoryRepo, p: Pulls.Stored): number[] =>
   p.head.repoId === d.id ? [] : [p.head.repoId];
 
 /** The ids an actor names: the account, and an agent's owner. */
-const actorIds = (a: Pulls.ReviewVal["author"]): number[] =>
+export const actorIds = (a: Pulls.ReviewVal["author"]): number[] =>
   a.ownerId === null ? [a.accountId] : [a.accountId, a.ownerId];
 
 /** A review's or line comment's author, and the agents it asked to look now. */
-const saidIds = (
+export const saidIds = (
   v: Pick<Pulls.ReviewVal | Pulls.ReviewCommentVal, "author" | "reach">,
 ): number[] => [
   ...actorIds(v.author),
@@ -395,7 +397,7 @@ const saidIds = (
 ];
 
 /** The repository by name, or 404. 1 call. */
-async function repoNamed(
+export async function repoNamed(
   deps: Deps,
   owner: string,
   name: string,
@@ -435,7 +437,7 @@ export async function listPulls(
   const state = pick("state", f.state, ["open", "closed", "all"] as const);
   const sort = pick("sort", f.sort, ["created", "updated"] as const);
   const direction = pick("direction", f.direction, ["asc", "desc"] as const);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
   let head: { readonly repoId: number; readonly ref: string } | undefined;
@@ -458,6 +460,7 @@ export async function listPulls(
     direction,
     cursor,
     limit,
+    skip,
   });
   const seen = await seenOf(deps, d, list.items);
   return {
@@ -498,7 +501,11 @@ export async function getPull(
   name: string,
   number: number,
 ) {
-  const d = await repoNamed(deps, owner, name);
+  return await pullNow(deps, await repoNamed(deps, owner, name), number);
+}
+
+/** getPull's answer in a repository already looked up. One call fewer. */
+export async function pullNow(deps: Deps, d: DirectoryRepo, number: number) {
   const [p, box] = await Promise.all([
     getStored(deps.collab, d.id, number),
     readMergeBox(deps.collab, d.id, number),
@@ -508,8 +515,8 @@ export async function getPull(
 }
 
 /**
- * `PATCH /repos/:owner/:repo/pulls/:number {title?, body?, state?, maintainer_can_modify?}`.
- * A new base needs its tip read, which this doesn't do yet: refused, not guessed. 4 calls.
+ * `PATCH /repos/:owner/:repo/pulls/:number {title?, body?, state?, base?, maintainer_can_modify?}`.
+ * `base` is a branch of this repository; the Repo reads its tip as it writes. 4 calls.
  */
 export async function editPull(
   deps: Deps,
@@ -518,8 +525,7 @@ export async function editPull(
   number: number,
   b: Body,
 ) {
-  if (b["base"] !== undefined)
-    throw invalid("changing a pull request's base isn't supported yet");
+  const base = text(b, "base");
   const patch: Pulls.Patch = {
     title: text(b, "title"),
     body: text(b, "body"),
@@ -531,6 +537,7 @@ export async function editPull(
   ]);
   const p = await editStored(deps.collab, d.id, number, {
     ...patch,
+    ...(base === undefined ? {} : { base: { ref: base, repoId: d.id } }),
     ...mentionsIn(patch.body),
   });
   const seen = await seenOf(deps, d, [p]);
@@ -661,7 +668,7 @@ export async function mergePull(
 }
 
 /** A line comment as GitHub's review and comment bodies give it. `field` names it in a refusal. */
-function lineCommentOf(c: unknown, field: string): WireLineComment {
+export function lineCommentOf(c: unknown, field: string): WireLineComment {
   if (typeof c !== "object" || c === null || Array.isArray(c))
     throw invalid(field + " must be an object");
   const b: Body = { ...c };
@@ -682,6 +689,9 @@ function lineCommentOf(c: unknown, field: string): WireLineComment {
     side: oneOf(b, "side", sides),
     startLine: count(b, "start_line"),
     startSide: oneOf(b, "start_side", sides),
+    // The head the commenter read: the Repo refuses the comment once that has moved (409), rather
+    // than put it on a line that may say something else.
+    commitOid: text(b, "commit_id"),
     inReplyTo: count(b, "in_reply_to"),
   };
 }
@@ -705,31 +715,63 @@ export async function createReview(
     lineCommentOf(c, "comments[" + String(i) + "]"),
   );
   const body = text(b, "body");
+  const event = oneOf(b, "event", [
+    "APPROVE",
+    "REQUEST_CHANGES",
+    "COMMENT",
+    "PENDING",
+  ] as const);
+  const pending = event === undefined || event === "PENDING";
   const reach = reachAsked(b["reach"]);
+  if (pending && reach !== undefined)
+    throw invalid(
+      "a pending review reaches no one: give reach when you submit it",
+    );
   const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
     body,
     ...comments.map((c) => c.body),
   ]);
+  // A pending one tells nobody until it's submitted: the Repo refuses mentions.
+  const told: MentionsIn = pending ? () => ({}) : mentionsIn;
+  // GitHub leaves the event out for a pending review; its name is taken too.
   const review: WireReview = {
-    event: oneOf(b, "event", [
-      "APPROVE",
-      "REQUEST_CHANGES",
-      "COMMENT",
-    ] as const),
+    event: pending ? undefined : event,
     body,
     commitOid: text(b, "commit_id"),
     comments:
       comments.length === 0
         ? undefined
-        : comments.map((c) => ({ ...c, ...mentionsIn(c.body, reach) })),
-    ...mentionsIn(body, reach),
+        : comments.map((c) => ({ ...c, ...told(c.body, reach) })),
+    ...told(body, reach),
   };
   const v = await submitReview(deps.collab, d.id, number, review);
   const names = await namesOf(deps, [], saidIds(v));
   return reviewShape(shapingOf(deps, d, names), v);
 }
 
-/** `GET /repos/:owner/:repo/pulls/:number/reviews`: a page of submitted reviews, oldest first. 3 calls. */
+/** The key of the page that holds only the caller's pending review, when the one before was full. */
+const PENDING_KEY = "pending";
+
+/** The caller's own pending review on a pull, or undefined: none for a stranger, with no call. */
+async function ownPendingReview(
+  deps: Deps,
+  d: DirectoryRepo,
+  number: number,
+): Promise<Pulls.ReviewVal | undefined> {
+  if (deps.viewer === undefined) return undefined;
+  try {
+    return (await pendingReview(deps.collab, d.id, number)).review;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return undefined;
+    throw e;
+  }
+}
+
+/**
+ * `GET /repos/:owner/:repo/pulls/:number/reviews`: a page of submitted reviews, oldest first, and
+ * last of all the caller's own pending one. 5 calls at most: the pending one is asked for only once
+ * the submitted ones have ended, and the review before a numbered page only when it has none.
+ */
 export async function listReviews(
   deps: Deps,
   owner: string,
@@ -737,22 +779,45 @@ export async function listReviews(
   number: number,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reviewShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
-  const page = await listStoredReviews(deps.collab, d.id, number, {
-    cursor,
-    limit,
-  });
+  const page =
+    cursor === PENDING_KEY
+      ? { items: [], next: null }
+      : await listStoredReviews(deps.collab, d.id, number, {
+          cursor,
+          limit,
+          skip,
+        });
+  // Past every submitted review, the pending one is this numbered page's only when the page before
+  // it was full, so it's listed once: that page's last review is asked for.
+  const [pending, before] =
+    page.next === null
+      ? await Promise.all([
+          ownPendingReview(deps, d, number),
+          skip > 0 && page.items.length === 0
+            ? listStoredReviews(deps.collab, d.id, number, {
+                limit: 1,
+                skip: skip - 1,
+              })
+            : undefined,
+        ])
+      : [undefined, undefined];
+  const mine = before?.items.length === 0 ? undefined : pending;
+  // A full page leaves it for one of its own, so no page is longer than asked.
+  const fits = page.items.length < limit;
+  const items = mine !== undefined && fits ? [...page.items, mine] : page.items;
+  const next = mine !== undefined && !fits ? PENDING_KEY : page.next;
   const names = await namesOf(
     deps,
     [],
-    page.items.flatMap((v) => saidIds(v)),
+    items.flatMap((v) => saidIds(v)),
   );
   const s = shapingOf(deps, d, names);
   return {
-    items: page.items.map((v) => reviewShape(s, v)),
-    next: page.next === null ? null : cursorOf("pulls", page.next),
+    items: items.map((v) => reviewShape(s, v)),
+    next: next === null ? null : cursorOf("pulls", next),
   };
 }
 
@@ -764,12 +829,13 @@ export async function listReviewComments(
   number: number,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
   const page = await listLineComments(deps.collab, d.id, number, {
     cursor,
     limit,
+    skip,
   });
   const names = await namesOf(
     deps,
@@ -785,7 +851,7 @@ export async function listReviewComments(
 
 /**
  * `POST /repos/:owner/:repo/pulls/:number/comments {body, path, line, side?, start_line?,
- * start_side?, in_reply_to?}`: a line comment outside a review, or a reply. 3 calls.
+ * start_side?, commit_id?, in_reply_to?}`: a line comment outside a review, or a reply. 3 calls.
  */
 export async function createReviewComment(
   deps: Deps,
@@ -808,7 +874,7 @@ export async function createReviewComment(
 }
 
 /** A reply: its body, and the comment it answers; Repo puts it on that comment's line. */
-function replyOf(b: Body, inReplyTo: number): WireLineComment {
+export function replyOf(b: Body, inReplyTo: number): WireLineComment {
   const body = text(b, "body");
   if (body === undefined) throw invalid("body is required");
   return { path: "", line: 1, body, inReplyTo };
@@ -899,7 +965,7 @@ export async function listReviewCommentsOf(
   reviewId: number,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
   const page = await listReviewLineComments(
@@ -910,6 +976,7 @@ export async function listReviewCommentsOf(
     {
       cursor,
       limit,
+      skip,
     },
   );
   return await commentPage(deps, d, page);
@@ -922,10 +989,14 @@ export async function listRepoReviewComments(
   name: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
-  const page = await listRepoLineComments(deps.collab, d.id, { cursor, limit });
+  const page = await listRepoLineComments(deps.collab, d.id, {
+    cursor,
+    limit,
+    skip,
+  });
   return await commentPage(deps, d, page);
 }
 
@@ -952,12 +1023,27 @@ export async function getThread(
 ) {
   const d = await repoNamed(deps, owner, name);
   const t = await getStoredThread(deps.collab, d.id, number, threadId);
-  const ids = [
-    ...t.comments.flatMap((m) => saidIds(m)),
-    ...(t.resolved === null ? [] : actorIds(t.resolved.by)),
-  ];
-  const names = await namesOf(deps, [], ids);
-  return threadShape(shapingOf(deps, d, names), t);
+  const [thread] = await threadsOf(deps, d, [t]);
+  if (thread === undefined) throw notFound();
+  return thread;
+}
+
+/** Threads shaped on the names of everyone in them: 1 call. */
+export async function threadsOf(
+  deps: Deps,
+  d: DirectoryRepo,
+  threads: readonly Pulls.ReviewThreadVal[],
+) {
+  const names = await namesOf(
+    deps,
+    [],
+    threads.flatMap((t) => [
+      ...t.comments.flatMap((m) => saidIds(m)),
+      ...(t.resolved === null ? [] : actorIds(t.resolved.by)),
+    ]),
+  );
+  const s = shapingOf(deps, d, names);
+  return threads.map((t) => threadShape(s, t));
 }
 
 /** `GET /repos/:owner/:repo/pulls/:number/merge`: whether it's merged (GitHub's 204 or 404). 2 calls. */
