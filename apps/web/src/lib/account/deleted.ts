@@ -106,7 +106,9 @@ export async function purgeRepository(
 
 /** Why a delete for good was refused, in words. */
 function purgeRefused(e: HttpError, owner: string): string {
-  if (e.status === 404) return "It's already gone for good.";
+  // The Repo object answers 404 both for one that's gone and for a caller it gives no reach.
+  if (e.status === 404)
+    return "githost couldn't find it to delete: it may be gone for good already. If it's still listed, nothing was deleted.";
   if (e.status === 409)
     return "It wasn't deleted: it was restored meanwhile, or this page was out of date. Look at the list again.";
   if (e.status === 403 && e.type === "sign-in-required")
@@ -160,7 +162,7 @@ export async function restorePost(
     if (e.status === 409) return to({ settling: "1" });
     const why =
       e.status === 404
-        ? "It can't be restored: its 90 days are over, and it's gone for good."
+        ? "githost couldn't find it to restore: its 90 days may be over. If it's still listed, nothing changed."
         : `That didn't work: ${e.message}.`;
     return to({ failed: why });
   }
