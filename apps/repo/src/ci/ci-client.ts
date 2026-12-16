@@ -388,24 +388,23 @@ async function listJobs(
   ).json<Ci.JobsPage>();
 }
 
-/** Which jobs a re-run runs: every job, the failed ones, or one job (by its id). */
+/** Which jobs a re-run runs: a run's every job or its failed ones, or one job (its run is the job's). */
 type RerunWhich =
-  | { readonly kind: "all" }
-  | { readonly kind: "failed" }
+  | { readonly kind: "all"; readonly runId: number }
+  | { readonly kind: "failed"; readonly runId: number }
   | { readonly kind: "job"; readonly jobId: number };
 
 /** `POST /ci/runs/:id/rerun`, `/rerun-failed-jobs`, or `/ci/jobs/:id/rerun`: run it again. */
 async function rerun(
   access: CollabAccess,
   repoId: number,
-  runId: number,
   which: RerunWhich,
 ): Promise<Ci.Rerun> {
   const path =
     which.kind === "job"
       ? "/ci/jobs/" + seg(which.jobId) + "/rerun"
       : "/ci/runs/" +
-        seg(runId) +
+        seg(which.runId) +
         (which.kind === "all" ? "/rerun" : "/rerun-failed-jobs");
   return (await callRepo(access, repoId, "POST", path, {})).json<Ci.Rerun>();
 }
