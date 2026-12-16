@@ -302,7 +302,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1275",
       check:
         "POST /api/principals (a restore's people and agents) is for administrators only (403); kind is agent or user (400); the name within 100 characters.",
-      system: "apps/api/src/rest/legacy-accounts-ops.ts:305",
+      system: "apps/api/src/rest/legacy-accounts-ops.ts:309",
       anchor: "const { caller, req } = await siteAdmin(call);",
       status: "different",
       how: "api's POST /api/principals (rest/legacy-accounts-ops.ts) asks auth's site-admin first (403), refusing an agent, a connector or a fine-grained token on sight, stricter than main; kind is agent or user (400) and the name within 100 (400). A person: auth's POST /service/accounts with the bio, their Account's PUT /site-admin for admin, and token null with a pointer to the one-time sign-in link, where main answered their first token: only the person makes a full token of theirs. An agent: `owner/name` under an owner here (422), made at the owner's Account by POST /agents/restore, which accepts only S(api, admin): main's restoreTree, its creator by login (the owner, a person for an organization's, or another of the owner's agents, whose chain the owner's list gives), failing closed to the empty grant for an unresolved creator, a grant to come or \"empty\", until a site administrator sets it once (B-22). Different: an agent is always owner/name (main also made the acceptance interface's unscoped ones, which POST /acceptance/agents makes now); an organization's agent with no creator has the organization as its root, where main's had none; taken is 409 as main (test/legacy-accounts.test.ts, auth test/workerd/agents.test.ts).",
@@ -331,7 +331,7 @@ export const area: Area = {
       anchor:
         'return fail(403, "only people and administrators create organizations");',
       status: "different",
-      how: "api's POST /api/orgs (rest/legacy-accounts-ops.ts) at main's path: an agent is 403; the login, fullName, bio, baseRole and owners are checked with main's 400s; a taken login is 409. A person's organization is theirs whatever owners says, as main. A site administrator's (auth's site-admin, 1) has the owners it names, who must be existing people (422), and none when it names none: auth's POST /service/accounts makes it `ownerless` only after asking the caller's own Account, and the Tenant's PUT /reach/restore/base (S(api, admin) only) gives it main's default base role, read, or the one asked. Different: an administrator may name only themselves (422 for anyone else; main invited them), and auth refuses a session or a fine-grained token (403), where main took any credential of a person (test/legacy-accounts.test.ts, auth test/workerd/accounts.test.ts, repo test/tenant-domain.test.ts).",
+      how: "api's POST /api/orgs (rest/legacy-accounts-ops.ts) at main's path: an agent is 403; the login, fullName, bio, baseRole and owners are checked with main's 400s; a taken login is 409. A person's organization is theirs whatever owners says, as main. A site administrator's (auth's site-admin, 1) is theirs unless they say `owners: []`, which makes it with none, as backup.ts's restore asks (main made it ownerless whenever none was named, against docs/using/access.md); a named owner must be an existing person (422): auth's POST /service/accounts makes it `ownerless` only after asking the caller's own Account, and the Tenant's PUT /reach/restore/base (S(api, admin) only) gives it main's default base role, read, or the one asked. Different: an administrator may name only themselves (422 for anyone else; main invited them), and auth refuses a session or a fine-grained token (403), where main took any credential of a person (test/legacy-accounts.test.ts, auth test/workerd/accounts.test.ts, repo test/tenant-domain.test.ts).",
       owner: "port-backup-auth",
     },
     {
@@ -340,7 +340,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1656",
       check:
         "PUT /api/admin/orgs/:org/members/:login (a restore's members, without invitations) is for administrators only (403); the role is member or owner (400).",
-      system: "apps/api/src/rest/org-people-ops.ts:475",
+      system: "apps/api/src/rest/org-people-ops.ts:564",
       anchor: 'return fail(400, "role must be member or owner");',
       status: "same",
       how: "api's putRestoredMember: siteAdmin() first (401 with no credential; 403 for an agent, a connector, a token or anyone auth doesn't call a site administrator), then the role, member or owner (400), then the org and a person who isn't retired (404). The Tenant writes the member through its new PUT /reach/members/:id/restore, which only api's S(api, admin) opens: added with the role it had, with no invitation (an open one goes), the member's home told in the request; the last owner isn't demoted (409) and only a person is a member (422). test/org-people.test.ts; repo test/tenant-domain.test.ts.",
@@ -365,7 +365,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:239",
       check:
         "GET /api/orgs/:org/teams is for the organization's members (404 otherwise).",
-      system: "apps/api/src/rest/org-people-ops.ts:310",
+      system: "apps/api/src/rest/org-people-ops.ts:399",
       anchor:
         "async function getTeams(call: RestCall, org: string): Promise<Response> {",
       status: "same",
@@ -378,7 +378,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:250",
       check:
         "POST /api/orgs/:org/teams is for the organization's owners (manage); the slug is valid (400), not taken (409) and not one of its agents' names (409).",
-      system: "apps/api/src/rest/org-people-ops.ts:415",
+      system: "apps/api/src/rest/org-people-ops.ts:504",
       anchor: 'const slug = teamSlugOf(body["slug"], name);',
       status: "same",
       how: "For the org's owners and site administrators (a member 403, anyone else 404). The name is 1 to 100 characters and the slug, given or made from the name, is one the Tenant keeps (400): lowercase letters, digits and dashes (main allowed `_` too; no data moves from main, so no backup carries one). The Tenant refuses a slug another team or one of the org's agents has (409).",
@@ -390,7 +390,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:299",
       check:
         "PUT /api/orgs/:org/teams/:slug/members/:login is for the organization's owners (manage); a team that isn't one is 404, someone not a member 422.",
-      system: "apps/api/src/rest/org-people-ops.ts:425",
+      system: "apps/api/src/rest/org-people-ops.ts:514",
       anchor: "async function putTeamMember(",
       status: "same",
       how: "For the org's owners and site administrators (a member 403, anyone else 404). A slug that isn't a team is 404; someone not the org's member is 422, as the Tenant's not-a-member says.",

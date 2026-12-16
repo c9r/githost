@@ -40,6 +40,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "./audit-acts.ts";
 import * as AuditCopies from "./audit-copies.ts";
+import * as AuditRead from "./audit-read.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
   actingAgent,
@@ -110,6 +111,9 @@ import * as Messages from "./tenant-messages.ts";
 import { TENANT_ROUTES } from "./tenant-routes.ts";
 import * as TenantSql from "./tenant-sql.ts";
 import * as Tenant from "./tenant.ts";
+import * as IssueTypes from "./issue-types/issue-types.ts";
+import * as IssueTypesOps from "./issue-types/issue-types-ops.ts";
+import * as IssueTypesSql from "./issue-types/issue-types-sql.ts";
 import * as PlacesOps from "./places/places-ops.ts";
 import * as PlacesSql from "./places/places-sql.ts";
 import type * as Places from "./places/places.ts";
@@ -142,6 +146,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ViewsSql.migrations,
   ...FactsSql.migrations,
   ...PlacesSql.migrations,
+  ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
   ...TimelineSql.migrations,
 ];
@@ -351,7 +356,7 @@ function receiveOf(body: Json): Views.ReceiveBody {
   const items = body.items.map(
     (v: unknown): Views.Item =>
       ViewsOps.parseItem(v) ??
-      contract("an item is a source, an unsource, an invited or an uninvited"),
+      contract("an item isn't one a Tenant's outbox sends"),
   );
   return { from: body.from, first: body.first, items };
 }
@@ -430,6 +435,12 @@ function placesAskOf(body: Json): Places.Ask {
         " together",
     );
   return { kind, holder, holds, wants };
+}
+
+/** An issue type's body, GitHub's: {name, is_enabled, description?, color?}. */
+function issueTypeOf(body: Json): IssueTypes.Save {
+  const save = IssueTypes.saveOf(body);
+  return "wrong" in save ? contract(save.wrong) : save;
 }
 
 function placesSetOf(body: Json): Places.Set {
@@ -645,6 +656,7 @@ class TenantDomain extends DurableObject<Env> {
       case "ingest":
         return json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
+        if (request.method === "GET") return json(AuditRead.list(access, url));
         AuditCopies.keep(context, await readObject(request), Date.now());
         return noContent();
       case "directory":
@@ -665,6 +677,8 @@ class TenantDomain extends DurableObject<Env> {
         return this.usage(access, key, request);
       case "places":
         return this.places(access, key, request);
+      case "issue-types":
+        return this.issueTypes(access, key, params, request);
       case "feed":
         return this.feed(access, key, url);
       case "stops":
@@ -1544,6 +1558,9 @@ class TenantDomain extends DurableObject<Env> {
     );
     if (known.length !== kinds.length)
       return contract("kinds are " + Timeline.KINDS.join(", "));
+    const told = url.searchParams.get("told");
+    if (told !== null && told !== "steering")
+      return contract("told is steering, or not given");
     return json(
       TimelineOps.list(
         access,
@@ -1558,6 +1575,7 @@ class TenantDomain extends DurableObject<Env> {
                   : { kind: "all" },
           with: id("with"),
           kinds: known,
+          steering: told === "steering",
           before: url.searchParams.get("before"),
           limit: limitParam(url, Timeline.MAX_PAGE),
         },
@@ -1739,6 +1757,36 @@ class TenantDomain extends DurableObject<Env> {
         );
       default:
         return notYet();
+    }
+  }
+
+  async issueTypes(
+    access: Tenant.ContextAccess,
+    key: string,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+  ): Promise<Response> {
+    switch (key) {
+      case "GET /issue-types":
+        return json(IssueTypesOps.list(access.context));
+      case "POST /issue-types":
+        return json(
+          IssueTypesOps.create(access, issueTypeOf(await readObject(request))),
+          201,
+        );
+      case "PUT /issue-types/:typeId":
+        return json(
+          IssueTypesOps.replace(
+            access,
+            param(params, "typeId"),
+            issueTypeOf(await readObject(request)),
+          ),
+        );
+      case "DELETE /issue-types/:typeId":
+        IssueTypesOps.remove(access, param(params, "typeId"));
+        return noContent();
+      default:
+        return notFound();
     }
   }
 

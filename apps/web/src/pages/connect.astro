@@ -108,7 +108,6 @@ const mayConnect = me?.signedIn === true;
       <p>It will act as <strong>{login}</strong>, at githost's MCP server only:</p>
       <ul class="consent-what">
         <li>It reads what you can read.</li>
-        <li>It can answer decisions for you, when they ask you. Each answer is yours, labeled as made through this app, and your Inbox tells you about it.</li>
         <li>It can't use the API or git, and you can end it any time in <a href={settingsPath("connections")}>Settings → Connections</a>.</li>
       </ul>
       {!mayConnect && <Flash variant="attention" title="You signed in with a token.">A token can't connect an app: the app would keep its access after the token is revoked. Sign out, sign in with a provider, then start connecting again from the app.</Flash>}

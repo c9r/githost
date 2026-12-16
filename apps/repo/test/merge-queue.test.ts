@@ -331,6 +331,29 @@ describe("merge queue: entering", () => {
     expect(out.timeline).toEqual(["merge_queue.added", "merge_queue.added"]);
   });
 
+  it("keeps the act that entered it with its entry, and builds its group as it", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const agent: MergeQueueOps.Enterer = {
+        acting: acting(AGENT, "write", OWNER),
+        bypass: false,
+        version: 3,
+      };
+      MergeQueueOps.enqueue(access, path, agent, a, {}, T0);
+      await drain(access, path, 1);
+      return {
+        entry: entryAct(access, a)?.chain,
+        group: calls.groups.map((g) => g.by.chain),
+      };
+    });
+    expect(out.entry).toEqual([OWNER]);
+    expect(out.group).toEqual([[OWNER]]);
+  });
+
   it("lists each pull's place in its base's queue, in one read, and its revision", async () => {
     const out = await withCollab((access) => {
       world(access);
@@ -746,12 +769,18 @@ describe("merge queue: building and landing", () => {
             ask.groupHead,
             "refs/heads/" + ask.base,
           );
-          PullsOps.recordMerged(on, acting(OWNER, "admin"), ask.number, {
-            at: T0,
-            by: ask.enqueuer,
-            oid: ask.groupHead,
-            method: ask.method,
-          });
+          PullsOps.recordMerged(
+            on,
+            acting(OWNER, "admin"),
+            ask.number,
+            {
+              at: T0,
+              by: ask.enqueuer,
+              oid: ask.groupHead,
+              method: ask.method,
+            },
+            null,
+          );
           return "ok";
         },
       };

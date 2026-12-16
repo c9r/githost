@@ -14,12 +14,11 @@ import Who from "../../../components/Who.astro";
 import Answer from "../../../components/standing/Answer.astro";
 import Belief from "../../../components/standing/Belief.astro";
 import Said from "../../../components/standing/Said.astro";
-import Tell from "../../../components/standing/Tell.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { titleOf } from "../../../lib/board-order";
-import { agentShown, issuePath, optionShown, plural, pullPath, relativeWords, repoParam } from "../../../lib/format";
+import { agentShown, issuePath, plural, pullPath, relativeWords, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
-import { boardPath, decisionPath, issueFilePath } from "../../../lib/record";
+import { boardPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import { readStanding } from "../../../lib/standing/read";
 import type { NamedIssue } from "../../../lib/standing/standing";
@@ -30,7 +29,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? "", toldIn(Astro.url)));
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, decisions, pulls, who, named, mayRead, closedCard, answerTo, under } = data;
+const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard, answerTo, under } = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -48,7 +47,7 @@ const guesses = assuming.map((a) => { const u = who(a.agentId); return { ...a, .
 const folded = guesses.slice(OPEN);
 
 const by = putBy === null || putBy.who === null ? null : putByViewer ? "You" : putBy.who.login;
-const ready = decisions.length + pulls.length;
+const ready = pulls.length;
 const nothing = rows.length === 0 && also.length === 0 && quiet.length === 0 && revoked.length === 0 && ready === 0;
 /** Where a status's issue is read, and what to call it; null when the viewer can't read it. */
 const linkOf = (i: NamedIssue | null, title: string | undefined) => {
@@ -117,7 +116,6 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}>
               <Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed={a.answer === null ? "open" : "answered"}>
                 {a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? a.called : undefined} />}
-                {a.telling !== null && <Tell telling={a.telling} />}
                 {a.card !== null && <p class="meta-line ink-links">For <a href={issueFilePath(name, a.card.path)}>{a.card.title}</a></p>}
               </Said>
             </li>
@@ -128,7 +126,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <summary>{folded.length} more, from {names(folded.map((a) => a.agentId))}</summary>
             <ul class="sheet">
               {folded.map((a) => (
-                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed={a.answer === null ? "open" : "answered"}>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? a.called : undefined} />}{a.telling !== null && <Tell telling={a.telling} />}</Said></li>
+                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed={a.answer === null ? "open" : "answered"}>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? a.called : undefined} />}</Said></li>
               ))}
             </ul>
           </details>
@@ -138,14 +136,8 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
 
     {ready > 0 && (
       <section class="st-sec" aria-labelledby="ready-h">
-        <h2 id="ready-h">Ready for you</h2>
+        <h2 id="ready-h">Open questions and reviews</h2>
         <ul class="sheet">
-          {decisions.map((d) => (
-            <li class="st-card">
-              <a class="item-title" href={decisionPath(name, d.path)}>{d.title}</a>
-              <p class="meta-line">{d.asked_by !== null && <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.login === null ? "unknown" : d.asked_by.login.includes("/") ? "agent" : "user"} link={d.asked_by.login !== null} saidFor={d.asked_by.login?.split("/")[0]} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></>}{d.recommend !== null && <> · recommends {optionShown(d.recommend)}</>}</p>
-            </li>
-          ))}
           {pulls.map((p) => (
             <li class="st-card">
               <a class="item-title" href={pullPath(name, p.number)}>{p.title}</a>

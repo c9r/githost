@@ -4,7 +4,7 @@
  * by the engine after ref updates, read in one bounded request.
  */
 import type { ReachMark } from "./reach";
-import { decisionSlug, issueSlug } from "@githost/lib/record-page";
+import { issueSlug } from "@githost/lib/record-page";
 import { ApiError, type Api } from "./api";
 import { repoPath } from "./format";
 
@@ -75,14 +75,6 @@ export type RecordNote = {
   heading: string;
   last: Commit;
 };
-export type RecordForYou = {
-  path: string;
-  branch: string;
-  project: string | null;
-  line: number;
-  text: string;
-  last: Commit | null;
-};
 export type RecordBranch = {
   name: string;
   sha: string;
@@ -99,63 +91,13 @@ export type RecordBranch = {
  */
 export type RecordActivity = Commit & { branch: string; project: string };
 
-/** Who decided: the commit that set `decided`, and who pushed it as githost saw it (docs/api/record.md "Decisions"). */
-export type DecidedBy = {
-  sha: string;
-  at: string;
-  author: Who;
-  /** `at`: when it was pushed, where that's known (null from repo, which keeps who, not when). */
-  pusher: { login: string; kind: string; at: string | null } | null;
-  /**
-   * The connected app (a chat) they answered through, "Claude (claude.ai)", from githost's record of
-   * the caller and never the commit's message; null when they answered themselves.
-   */
-  app: string | null;
-};
-/** A commit's author as the record reads it: the claimed login (null when the email claims none), and who pushed it when that was someone else. */
-export type DecisionAuthor = {
-  login: string | null;
-  name: string;
-  at: string;
-  pushed_by: string | null;
-};
-/** A decision file (docs/api/record.md "Decisions"): open while `decided` is null. */
-export type Decision = {
-  path: string;
-  project: string;
-  title: string;
-  options: string[];
-  recommend: string | null;
-  for: string[];
-  decided: string | null;
-  reported: boolean;
-  /** Null where repo's index doesn't know the commit that last changed it. */
-  updated: string | null;
-  /** Null while open, or when the engine's walks didn't reach the deciding commit (`known` false). */
-  decided_by: DecidedBy | null;
-  known: boolean;
-  /** The author of the commit that added the file. */
-  asked_by: DecisionAuthor | null;
-  /** The newest commit that grew "## Feedback", by someone other than the asker, while it's open; the asker's next change clears it. */
-  feedback: DecisionAuthor | null;
-};
-/** A folder's README.md, describing an issue or decision folder (never a card or a decision). */
+/** A folder's README.md, describing an issue folder (never a card). */
 export type Description = {
   path: string;
   markdown: string;
   truncated: boolean;
   /** The branch it was read from; null: the default branch. */
   branch: string | null;
-};
-/** On the record summary's pages; null without `decisions:` in .githost/config. */
-export type Decisions = {
-  open: Decision[];
-  open_total: number;
-  /** Of the open ones, those asking this viewer. */
-  for_you: Decision[];
-  decided: Decision[];
-  /** The page's decision folder's README. */
-  description: Description | null;
 };
 /** An issue file on a board (docs/api/record.md "Board"). */
 export type Card = {
@@ -316,6 +258,8 @@ export type FileConversation = {
     created: string | null;
     updated: string;
     comments: number;
+    /** Its number in the repository's one sequence, as a numbered issue's; null before the index gives it one. */
+    number: number | null;
     path: string | null;
     project: string | null;
     branch: string | null;
@@ -392,51 +336,6 @@ export const boardPath = (repo: string, project = "") =>
     : `${repoPath(repo)}/projects/${segs(project)}${reserved(project) ? "/board" : ""}`;
 /** The Projects tab: every project's board. */
 export const projectsPath = (repo: string) => `${repoPath(repo)}/projects`;
-/** GET /api/repos/:repo/decisions/<path>. */
-export type DecisionPage = Decision & {
-  /** The file's blob: the `base` of the commit that decides. */
-  oid: string;
-  body: string;
-  body_truncated: boolean;
-  built_from: string | null;
-  /** The agent whose assumption this answers (`owner/name`); null for a question someone asked. */
-  assumed_by: string | null;
-  /** Why, in the words of whoever decided; null when they gave none, or it's open. */
-  because: string | null;
-  /** Everyone the answer has reached, and what they said back; empty while it's open. */
-  heard: Heard[];
-  viewer: {
-    can_decide: boolean;
-    reason: "not_asked" | "no_write" | null;
-  };
-};
-/** One account a decision's answer concerns: what they were told about, and what they said back. */
-export type Heard = {
-  login: string;
-  kind: "agent" | "user";
-  told: {
-    at: number;
-    /** Their pull request or issue; null for whoever asked, and for work that isn't one. */
-    work: {
-      number: number;
-      title: string;
-      isPull: boolean;
-      state: "open" | "closed" | "merged";
-    } | null;
-    /** Their pull request or issue, when it's in another repository; null otherwise. */
-    elsewhere: { repo: string; number: number } | null;
-    /** Who passed it on, and why, in their words; null when githost told them. */
-    by: { login: string; kind: "agent" | "user" } | null;
-    why: string | null;
-    /** False: a retired agent, with nobody there to tell. */
-    reached: boolean;
-  }[];
-  /** `question`: what the reply asks whoever answered, apart from the rest; null when nothing. */
-  replies: { at: number; text: string; question: string | null }[];
-};
-/** A decision's page: /<owner>/<repo>/decisions/<path>. */
-export const decisionPath = (repo: string, path: string) =>
-  `${repoPath(repo)}/decisions/${decisionSlug(path).split("/").map(encodeURIComponent).join("/")}`;
 /** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/api/record.md "The record summary". */
 export type Record = {
   config: Config;
@@ -462,10 +361,8 @@ export type Record = {
   branches_truncated: boolean;
   notes: RecordNote[];
   activity: RecordActivity[];
-  for_you: RecordForYou[];
-  decisions: Decisions | null;
   /** Open issues assigned to this viewer, here and below; null without `issues:` in .githost/config. */
-  issues: { for_you: Card[] } | null;
+  issues: { assigned: Card[] } | null;
 };
 
 /** Whether a repository holds any project: a status or plan file at its root or in a folder. Every

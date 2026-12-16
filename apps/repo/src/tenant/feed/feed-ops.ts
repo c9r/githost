@@ -14,6 +14,7 @@ import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsSql from "../views/views-sql.ts";
+import * as TimelineSql from "../timeline/timeline-sql.ts";
 import * as EventPermissions from "../../events/event-permissions.ts";
 import * as FeedSql from "./feed-sql.ts";
 import type * as Feed from "./feed.ts";
@@ -315,6 +316,7 @@ function agents(
           FeedSql.grantedRepos(context.sql, from, only) +
           ViewsSql.countGrants(context.sql, from, only, AGENT_EVENTS_CAP),
         ...sharedOf(a.accountId, made),
+        now: TimelineSql.selectAgentNow(context.sql, a.accountId),
       };
     }),
   };

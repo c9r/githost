@@ -162,6 +162,7 @@ function fakes(
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
         owns: async (_t, id) => tenant.owners.has(id),
+        issueTypes: async () => [],
         deliver: async (_t, b) => {
           if (!tenant.up) throw new Error("tenant unreachable");
           for (const e of b.events)

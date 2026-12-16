@@ -165,7 +165,7 @@ void test("the administrator hint shows; an agent is an agent", async () => {
       Response.json({
         ...bot,
         principal: { ...bot.principal, type: "Bot", ownerId: 101 },
-      }),
+      } satisfies Credential.Verified),
     ).deps,
   );
   assert.ok(agent.kind === "viewer" && agent.viewer.kind === "agent");
@@ -173,7 +173,11 @@ void test("the administrator hint shows; an agent is an agent", async () => {
 
 void test("a cookie holding a token that isn't a session is dropped", async () => {
   const w = world(() =>
-    Response.json({ ...sessionAnswer(false), kind: "p", viewer: null }),
+    Response.json({
+      ...sessionAnswer(false),
+      kind: "p",
+      viewer: null,
+    } satisfies Credential.Verified),
   );
   assert.deepEqual(await identify(page(mint("p", 101)), w.deps), {
     kind: "anonymous",
@@ -309,7 +313,12 @@ void test("a download's token is read from Authorization as the API and git pres
 
 void test("a download's token: any credential the API takes, charged to core; refused, a 401", async () => {
   const token = mint("p", 101);
-  const w = world(() => Response.json({ ...sessionAnswer(false), kind: "p" }));
+  const w = world(() =>
+    Response.json({
+      ...sessionAnswer(false),
+      kind: "p",
+    } satisfies Credential.Verified),
+  );
   assert.deepEqual(
     await identify(page(token, undefined, "GET", true), w.deps),
     {
@@ -331,7 +340,10 @@ void test("a download's token: any credential the API takes, charged to core; re
   });
   // The same token as a page's cookie is dropped: a page takes only a session.
   const asCookie = world(() =>
-    Response.json({ ...sessionAnswer(false), kind: "p" }),
+    Response.json({
+      ...sessionAnswer(false),
+      kind: "p",
+    } satisfies Credential.Verified),
   );
   assert.deepEqual(await identify(page(token), asCookie.deps), {
     kind: "anonymous",

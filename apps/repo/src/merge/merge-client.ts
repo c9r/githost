@@ -30,9 +30,11 @@ async function mergePull(
   number: number,
   req: Merge.Request,
 ): Promise<Merge.Done> {
-  return (
+  // A Repo on code from before `bypass` was answered leaves it out: it said nothing skipped.
+  const done = await (
     await callRepo(access, repoId, "PUT", pullPath(number) + "/merge", req)
-  ).json<Merge.Done>();
+  ).json<Omit<Merge.Done, "bypass"> & Partial<Pick<Merge.Done, "bypass">>>();
+  return { ...done, bypass: done.bypass ?? null };
 }
 
 /** `PUT /pulls/:n/auto-merge`. */

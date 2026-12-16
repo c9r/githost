@@ -6,7 +6,8 @@
 //   GET  /api/runner                         → the runner, as githost has it
 //   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
-//   POST /api/runner/sessions/:id/state {state: running|asleep, why?}   why: its last turn failed
+//   POST /api/runner/sessions/:id/state {state: running|asleep, why?, until?}   why: its last turn failed
+//                                                                  until: asleep on a Claude limit till then (ms)
 //   POST /api/runner/report {sessions, folders, disk_free, budgets} → {stop, unknown}
 //   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}; 409 once it has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
@@ -121,7 +122,7 @@ function containerOf(
 /** A credential that doesn't verify charges its address, as everywhere: past the limit, 429. */
 async function badCredential(call: ProtocolCall): Promise<HttpError> {
   const ip = call.request.headers.get("cf-connecting-ip");
-  return (await chargeVerify(call.env.AnonLimiter, ip))
+  return (await chargeVerify(call.env.VerifyLimiter, ip))
     ? refuse(401, "bad runner credential")
     : refuse(429, "too many bad runner credentials from this address");
 }
@@ -497,7 +498,11 @@ async function ack(
   }
 }
 
-/** POST /api/runner/sessions/:id/state {state, why?}. */
+/** A runner's `until`, when it's a time: anything else is no wait, never a refused report. */
+const untilOf = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
+
+/** POST /api/runner/sessions/:id/state {state, why?, until?}. */
 async function state(
   call: ProtocolCall,
   who: Verified,
@@ -512,7 +517,11 @@ async function state(
       queueAccess(call, who),
       { runnerId: who.runnerId },
       session,
-      { state: to, why: to === "asleep" ? str(b["why"], 500) : undefined },
+      {
+        state: to,
+        why: to === "asleep" ? str(b["why"], 500) : undefined,
+        until: to === "asleep" ? untilOf(b["until"]) : undefined,
+      },
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 404)

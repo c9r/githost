@@ -29,8 +29,8 @@ const without =
 const strings = (v: string | readonly string[] | undefined): string[] =>
   v === undefined ? [] : typeof v === "string" ? [v] : [...v];
 
-/** An issue assigned to the viewer, as For you lists it: its file, column and date. */
-function forYouCard(f: Record_.ForYouIssue): Card {
+/** An issue assigned to the viewer, as the page lists it: its file, column and date. */
+function assignedCard(f: Record_.AssignedIssue): Card {
   const at = f.changed ?? f.added;
   return {
     path: f.path,
@@ -135,7 +135,9 @@ export async function projectOverview(
         ? null
         : namedAssignees(drawn, assigneeNames(assigned), named);
     return {
-      record: recordOf(summary, project, who, (i) => i.forYou.map(forYouCard)),
+      record: recordOf(summary, project, who, (i) =>
+        i.assigned.map(assignedCard),
+      ),
       statusHtml,
       planHtml,
       seenAt,
@@ -205,7 +207,7 @@ export async function rootRecord(
       : [],
   ]);
   return {
-    record: recordOf(summary, "", who, (i) => i.forYou.map(forYouCard)),
+    record: recordOf(summary, "", who, (i) => i.assigned.map(assignedCard)),
     statusHtml,
     planHtml: null,
     seenAt,
