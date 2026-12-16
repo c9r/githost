@@ -150,7 +150,7 @@ export const WORKERS: readonly WorkerSpec[] = [
     cached: ["Beacon"],
     binds: [
       edge("hooks"),
-      edge("engine", ["EngineDomain", "RunnerDomain", "ContainerDomain"]),
+      edge("engine", ["EngineDomain", "JobDomain", "ContainerDomain"]),
     ],
   },
   {
@@ -164,7 +164,7 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "engine",
     dir: "apps/engine",
-    defines: ["EngineDomain", "RunnerDomain", "ContainerDomain"],
+    defines: ["EngineDomain", "JobDomain", "ContainerDomain"],
     binds: [],
   },
 ];

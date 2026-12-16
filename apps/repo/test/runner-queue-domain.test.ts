@@ -1047,6 +1047,32 @@ describe("a container runner", () => {
     expect(await other.json()).toMatchObject({ type: "wrong-agent" });
   });
 
+  it("takes an agent with a budget whatever its last container said of its plugin", async () => {
+    await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    // A container from an older image, that couldn't keep a budget, and its session ended.
+    await ok(CN, "POST", "/report", seal, {
+      sessions: [{ session: "c-1", agent: "ann", state: "ended" }],
+      folders: [],
+      budgets: false,
+    });
+    const next = await call(CN, "POST", "/jobs", session("session"), {
+      ...start("c-2", 901, "ann"),
+      spec: {
+        kind: "start",
+        agent: { login: "ann", name: "ann", email: "ann@x.test", budget: true },
+        session: "c-2",
+      },
+    });
+    expect(next.status, await next.clone().text()).toBe(201);
+    await next.body?.cancel();
+  });
+
   it("is made by auth only, and never registered", async () => {
     await fresh(CN);
     const byRepo: Caller = {

@@ -260,6 +260,12 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId, changed: O
 pub fn changed_paths(g: &gix::Repository, base: ObjectId, head: ObjectId, max: usize) -> Res<Vec<String>> {
     // Through compare's caps: past them, compare's message as the error.
     let from = super::code::merge_base(g, base, head).map_err(|v| v["error"].as_str().unwrap_or("Timeout").to_owned())?;
+    paths_between(g, from, head, max)
+}
+
+/// Every path that differs between two commits, in path order, stopping as changed_paths does. From
+/// None, every path of `head`.
+pub(crate) fn paths_between(g: &gix::Repository, from: Option<ObjectId>, head: ObjectId, max: usize) -> Res<Vec<String>> {
     let old = match from {
         Some(c) => Some(g.find_commit(c)?.tree()?),
         None => None,

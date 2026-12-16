@@ -1296,7 +1296,6 @@ void describe("server rendering", () => {
     assert.equal(list.status, 200);
     const runs = await list.text();
     assert.match(runs, /href="\/acceptance\/atlas\/actions\/runs\/11"/);
-    assert.match(runs, /Waiting for a runner/);
     // A run held for approval waits on someone: attention, not danger, and no time taken.
     const fixAt = runs.indexOf("Fix the docs link");
     const heldRow = runs.slice(

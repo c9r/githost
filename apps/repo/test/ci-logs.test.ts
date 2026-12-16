@@ -1,348 +1,480 @@
-// A run attempt's logs as one ZIP (ci-logs-ops.ts claimRunLogs, ci-service.ts): 404 until every job
-// of the attempt finished, one build at a time per attempt (a mark the Repo DO holds), a dead
-// build's mark taken over past its timeout, and RepoService's download, which builds through
-// EngineDomain (a fake here: it stores what the Container would) and streams the ZIP from R2.
-import { runInDurableObject } from "cloudflare:test";
+// A job's log: its live parts, the whole of it, and reading them.
 import { env } from "cloudflare:workers";
-import type {
-  DurableObjectState,
-  DurableObjectStub,
-  SqlStorage,
-} from "@cloudflare/workers-types";
-import type { LogsZipRequest } from "@githost/engine/contract";
+import { importIssuerKeys, openClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
-import type * as Ci from "../src/ci/ci.ts";
-import type { LogsZip } from "../src/ci/ci-service.ts";
 import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
+import type { LogGet, LogPut } from "../src/ci/ci-service.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
-import type { RepoDomain } from "../src/repo/repo-domain.ts";
-import type * as Repo from "../src/repo/repo.ts";
 import { handleRepoService } from "../src/service.ts";
+import {
+  personSeal,
+  registered,
+  reportSeal,
+  withAccess,
+  world,
+} from "./fixtures/ci-world.ts";
 import { TEST_KEYS } from "./keys.ts";
-import { testSeal } from "./seal.ts";
 
-const HEAD = "a".repeat(40);
-const person: Repo.Actor = { accountId: 11, ownerId: null };
-
-let next = 0;
-
-/** A new public repository `r<repoId>`, so RepoService finds it by id. */
-async function fresh(
-  visibility: "public" | "private" = "public",
-): Promise<{ stub: DurableObjectStub<RepoDomain>; repoId: number }> {
-  const repoId = 7100 + next++;
-  const name = "r" + String(repoId);
-  const stub = env.RepoDomain.getByName(name) as DurableObjectStub<RepoDomain>;
-  const seal = await testSeal({
-    iss: "repo",
-    key: TEST_KEYS.repoPrivate,
-    sub: { kind: "service", purpose: "construct", anonymous: true },
-  });
-  const made = await stub.fetch("https://repo/", {
-    method: "POST",
-    headers: { authorization: "Bearer " + seal },
-    body: JSON.stringify({
-      repoId,
-      ownerId: 11,
-      tenantId: 11,
-      name: "logs-" + String(repoId),
-      visibility,
-    }),
-  });
-  expect(made.status).toBe(201);
-  return { stub, repoId };
-}
-
-/** Writes with the object's own SQL, in one transaction. */
-const seed = <T>(
-  stub: DurableObjectStub<RepoDomain>,
-  fn: (sql: SqlStorage) => T,
-): Promise<T> =>
-  runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
-    state.storage.transactionSync(() => fn(state.storage.sql)),
-  );
-
-/** A run of `names` jobs at attempt 1, each queued: the run's id and its jobs' ids. */
-function runOf(
-  sql: SqlStorage,
-  repoId: number,
-  names: readonly string[],
-): { runId: number; jobs: number[] } {
-  const now = Date.now();
-  const { workflowId } = CiRunsSql.registerWorkflow(
-    sql,
-    repoId,
-    { path: ".githost/workflows/ci.yml", name: "CI" },
-    now,
-  );
-  const run = CiRunsSql.insertRun(
-    sql,
-    repoId,
-    {
-      workflowId,
-      title: null,
-      event: "push",
-      headOid: HEAD,
-      headBranch: "main",
-      actor: person,
-      triggeringActor: person,
-      status: "in_progress",
-      pulls: [],
-      standing: "writer",
-    },
-    now,
-  );
-  const jobs = names.map(
-    (key) =>
-      CiSql.insertCheck(
-        sql,
-        repoId,
-        {
-          kind: "job",
-          headOid: HEAD,
-          headBranch: "main",
-          name: key,
-          creator: person,
-          status: "in_progress",
-          conclusion: null,
-          detailsUrl: null,
-          externalId: null,
-          startedAt: now,
-          completedAt: null,
-          output: null,
-          job: {
-            runId: run.runId,
-            suiteId: run.suiteId,
-            attempt: 1,
-            key,
-            needs: [],
-          },
-        },
-        now,
-      ).checkId,
-  );
-  return { runId: run.runId, jobs };
-}
-
-/** Job `jobId` finished at `at`, its log of `bytes` stored then (null: no log). */
-function finished(
-  sql: SqlStorage,
-  jobId: number,
-  at: number,
-  bytes: number | null,
-): void {
-  sql.exec(
-    "UPDATE ci_checks SET status = 'completed', conclusion = 'success', completed_at = ?, log_bytes = ?, log_at = ? WHERE check_id = ?",
-    at,
-    bytes,
-    bytes === null ? null : at,
-    jobId,
-  );
-}
-
-/** A call to the Repo DO, anonymous (the repository is public). */
-async function post<T>(
-  stub: DurableObjectStub<RepoDomain>,
-  path: string,
-  body: unknown = {},
-): Promise<{ status: number; body: T }> {
-  const res = await stub.fetch("https://repo" + path, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-  const text = await res.text();
-  return {
-    status: res.status,
-    body: (text === "" ? null : JSON.parse(text)) as T,
+describe("job logs", () => {
+  /** A Repo answer's status, or its HttpError's, for ops called inside the Domain. */
+  const failed = async (p: Promise<unknown>): Promise<number | "ok"> => {
+    try {
+      await p;
+      return "ok";
+    } catch (e) {
+      if (e instanceof HttpError) return e.status;
+      throw e;
+    }
   };
-}
 
-const claim = (stub: DurableObjectStub<RepoDomain>, runId: number) =>
-  post<Ci.RunLogs>(stub, "/ci/runs/" + String(runId) + "/logs/claim");
-
-describe("a run's logs ZIP", () => {
-  it("is 404 until every job of the attempt finished, and for a run or attempt that isn't", async () => {
-    const { stub, repoId } = await fresh();
-    const { runId, jobs } = await seed(stub, (sql) =>
-      runOf(sql, repoId, ["build", "test"]),
-    );
-    const [build, test] = jobs;
-    if (build === undefined || test === undefined) throw new Error("2 jobs");
-    expect((await claim(stub, runId)).status).toBe(404);
-    await seed(stub, (sql) => finished(sql, build, Date.now(), 10));
-    // One job still running: still 404, and nothing taken.
-    expect((await claim(stub, runId)).status).toBe(404);
-    expect(
-      await seed(stub, (sql) =>
-        sql.exec("SELECT count(*) AS n FROM ci_logs_zips").one(),
-      ),
-    ).toEqual({ n: 0 });
-    await seed(stub, (sql) => finished(sql, test, Date.now(), null));
-    expect((await claim(stub, 99)).status).toBe(404);
-    expect(
-      (await post(stub, "/ci/runs/" + String(runId) + "/attempts/2/logs/claim"))
-        .status,
-    ).toBe(404);
-    // Complete: the first claim builds, from the jobs whose logs are stored only.
-    const first = await claim(stub, runId);
-    expect(first.status).toBe(200);
-    expect(first.body).toMatchObject({
-      state: "build",
-      runId,
-      attempt: 1,
-      key: "ci/r" + String(repoId) + "/logs-zip/" + String(runId) + "/1",
-      jobs: [
-        {
-          key: "ci/r" + String(repoId) + "/logs/" + String(build),
-          name: "build",
-        },
-      ],
-    });
-  });
-
-  it("takes one build at a time per attempt, settles it by its token, and retakes a dead one", async () => {
-    const { stub, repoId } = await fresh();
-    const { runId, jobs } = await seed(stub, (sql) => {
-      const r = runOf(sql, repoId, ["build", "test"]);
-      for (const j of r.jobs) finished(sql, j, Date.now(), 20);
-      return r;
-    });
-    const zipKey =
-      "ci/r" + String(repoId) + "/logs-zip/" + String(runId) + "/1";
-    const first = await claim(stub, runId);
-    if (first.body.state !== "build") throw new Error("the first claim builds");
-    // Its grant names exactly the jobs' logs and the ZIP, writing this repository.
-    expect(first.body.scope).toEqual({
-      read: ["r" + String(repoId)],
-      keys: [
-        ...jobs.map((j) => "ci/r" + String(repoId) + "/logs/" + String(j)),
-        zipKey,
-      ],
-      forget: [],
-    });
-    // A second download while it builds: come back shortly, and no second build.
-    expect((await claim(stub, runId)).body).toEqual({
-      state: "building",
-      runId,
-      attempt: 1,
-      retryAfter: CiLogsOps.BUILDING_RETRY_S,
-    });
-    const settle = (what: "built" | "release", body: unknown) =>
-      post(
-        stub,
-        "/ci/runs/" + String(runId) + "/attempts/1/logs/" + what,
-        body,
-      );
-    // Another token settles nothing.
-    expect(
-      (await settle("built", { token: "not-the-token", bytes: 5 })).status,
-    ).toBe(200);
-    expect((await settle("release", { token: "not-the-token" })).status).toBe(
-      204,
-    );
-    expect((await claim(stub, runId)).body.state).toBe("building");
-
-    // The build died: past the timeout, the next download takes the mark over.
-    await seed(stub, (sql) =>
-      sql.exec(
-        "UPDATE ci_logs_zips SET started_at = ?",
-        Date.now() - CiLogsOps.BUILD_TIMEOUT_MS - 1,
-      ),
-    );
-    const retaken = await claim(stub, runId);
-    if (retaken.body.state !== "build")
-      throw new Error("a dead build is retaken");
-    expect(retaken.body.token).not.toBe(first.body.token);
-    // The dead build's late word changes nothing; the new one's settles it.
-    await settle("built", { token: first.body.token, bytes: 1 });
-    expect((await claim(stub, runId)).body.state).toBe("building");
-    await settle("built", { token: retaken.body.token, bytes: 345 });
-    expect((await claim(stub, runId)).body).toEqual({
-      state: "built",
-      runId,
-      attempt: 1,
-      key: zipKey,
-      bytes: 345,
-    });
-    expect((await settle("built", { token: retaken.body.token })).status).toBe(
-      422,
-    );
-  });
-
-  it("is built by RepoService's first download, streamed from R2, and served built after", async () => {
-    const { stub, repoId } = await fresh();
-    const { runId } = await seed(stub, (sql) => {
-      const r = runOf(sql, repoId, ["build"]);
-      for (const j of r.jobs) finished(sql, j, Date.now(), 20);
-      return r;
-    });
-    const builds: LogsZipRequest[] = [];
-    const zipBytes = new TextEncoder().encode("PK\u0005\u0006 a ZIP");
-    let fail = true;
-    const logsZip: LogsZip = async (_access, req) => {
-      builds.push(req);
-      if (fail) throw new HttpError({ status: 502, message: "engine down" });
-      await env.packs.put(req.key, zipBytes);
-      return { key: req.key, bytes: zipBytes.byteLength, entries: 1 };
+  it("RepoService takes a job's log whole: grant, the engine's put, and the engine's size recorded", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const puts: { key: string; bytes: number; body: string }[] = [];
+    const logPut: LogPut = async (_access, req, log) => {
+      const body = await new Response(log).text();
+      puts.push({ key: req.key, bytes: req.bytes, body });
+      return { key: req.key, bytes: new TextEncoder().encode(body).byteLength };
     };
-    const download = () =>
+    const url = "https://repo/ci/" + String(w.repoId) + r.path + "/log";
+    const upload = (init: RequestInit) =>
+      handleRepoService(new Request(url, { method: "POST", ...init }), env, {
+        logPut,
+      });
+    const text = "build ✓\n";
+    const sent = new TextEncoder().encode(text);
+    // A request built here carries no Content-Length of its own; one through a binding does.
+    const res = await upload({
+      headers: {
+        authorization: "Bearer " + r.seal,
+        "content-length": String(sent.byteLength),
+      },
+      body: sent,
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const job = await res.json<{ log: string; logExpiresAt: number | null }>();
+    expect(job.log).toBe("stored");
+    const key = "ci/r" + String(w.repoId) + "/logs/" + String(r.build);
+    expect(puts).toEqual([{ key, bytes: sent.byteLength, body: text }]);
+
+    // Refused before any call: no Content-Length (411), past the cap (413), no claims (401).
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1]));
+        c.close();
+      },
+    });
+    expect(
+      (
+        await upload({
+          headers: { authorization: "Bearer " + r.seal },
+          body: stream,
+        })
+      ).status,
+    ).toBe(411);
+    expect(
+      (
+        await upload({
+          headers: {
+            authorization: "Bearer " + r.seal,
+            "content-length": String(CiLogsOps.LOG_MAX_BYTES + 1),
+          },
+        })
+      ).status,
+    ).toBe(413);
+    expect((await upload({ body: "x" })).status).toBe(401);
+    // A malformed escape in the job's id names no route: 404, not a thrown URIError.
+    expect(
+      (
+        await handleRepoService(
+          new Request(url.replace("/running/", "/running/%E0%A4%A"), {
+            method: "POST",
+            headers: {
+              authorization: "Bearer " + r.seal,
+              "content-length": "1",
+            },
+            body: "x",
+          }),
+          env,
+          { logPut },
+        )
+      ).status,
+    ).toBe(404);
+    expect(puts).toHaveLength(1);
+    // Another job's claims: the Repo refuses the grant, and nothing reaches the engine.
+    const other = await reportSeal(w, r.test);
+    expect(
+      (
+        await upload({
+          headers: { authorization: "Bearer " + other, "content-length": "1" },
+          body: "x",
+        })
+      ).status,
+    ).toBe(403);
+    expect(puts).toHaveLength(1);
+  });
+
+  it("RepoService downloads a stored log whole, streamed with its length, to readers only", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const stored = new Map<string, Uint8Array>();
+    const logPut: LogPut = async (_access, req, log) => {
+      const bytes = new Uint8Array(await new Response(log).arrayBuffer());
+      stored.set(req.key, bytes);
+      return { key: req.key, bytes: bytes.byteLength };
+    };
+    const gets: string[] = [];
+    const logGet: LogGet = async (_access, req) => {
+      gets.push(req.key);
+      const bytes = stored.get(req.key);
+      if (bytes === undefined)
+        throw new HttpError({ status: 404, message: req.key });
+      return {
+        body: new Response(bytes).body as ReadableStream<Uint8Array>,
+        size: bytes.byteLength,
+      };
+    };
+    const ports = { logPut, logGet };
+    const download = (authorization: string | null) =>
       handleRepoService(
         new Request(
           "https://repo/ci/" +
-            String(repoId) +
-            "/runs/" +
-            String(runId) +
-            "/logs",
+            String(w.repoId) +
+            "/jobs/" +
+            String(r.build) +
+            "/log",
+          {
+            headers: authorization === null ? {} : { authorization },
+          },
         ),
         env,
-        { logsZip },
+        ports,
       );
-    // The engine fails: the download fails, and the mark is let go, so the next one builds at once.
-    expect((await download()).status).toBe(502);
-    fail = false;
-    const res = await download();
-    expect(res.status, await res.clone().text()).toBe(200);
-    expect(res.headers.get("content-type")).toBe("application/zip");
-    expect(res.headers.get("content-length")).toBe(String(zipBytes.byteLength));
-    expect(res.headers.get("content-disposition")).toBe(
-      "attachment; filename=logs_" + String(runId) + ".zip",
-    );
-    expect(new Uint8Array(await res.arrayBuffer())).toEqual(zipBytes);
-    expect(builds.map((b) => b.key)).toEqual([
-      "ci/r" + String(repoId) + "/logs-zip/" + String(runId) + "/1",
-      "ci/r" + String(repoId) + "/logs-zip/" + String(runId) + "/1",
-    ]);
-    // Built: the next download is served without a build.
-    const again = await download();
-    expect(again.status).toBe(200);
-    await again.arrayBuffer();
-    expect(builds).toHaveLength(2);
-    // An attempt still running is 404 here too, before any build.
-    const running = await seed(stub, (sql) => runOf(sql, repoId, ["lint"]));
-    const none = await handleRepoService(
-      new Request(
-        "https://repo/ci/" +
-          String(repoId) +
-          "/runs/" +
-          String(running.runId) +
-          "/attempts/1/logs",
-      ),
+    const ownerSeal = "Bearer " + (await personSeal());
+    // No log yet: 404, and the engine isn't asked.
+    expect((await download(ownerSeal)).status).toBe(404);
+    expect(gets).toEqual([]);
+    const text = "step 1\nstep 2 \u2713\n";
+    const sent = new TextEncoder().encode(text);
+    const up = await handleRepoService(
+      new Request("https://repo/ci/" + String(w.repoId) + r.path + "/log", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + r.seal,
+          "content-length": String(sent.byteLength),
+        },
+        body: sent,
+      }),
       env,
-      { logsZip },
+      ports,
     );
-    expect(none.status).toBe(404);
-    expect(builds).toHaveLength(2);
+    expect(up.status, await up.clone().text()).toBe(200);
+    // The owner gets it whole, with its length; the engine is asked once, for the job's own key.
+    const res = await download(ownerSeal);
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(res.headers.get("content-length")).toBe(String(sent.byteLength));
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await res.text()).toBe(text);
+    expect(gets).toEqual([
+      "ci/r" + String(w.repoId) + "/logs/" + String(r.build),
+    ]);
+    // A private repository's log isn't anyone's: an anonymous caller is refused before the engine.
+    expect((await download(null)).status).not.toBe(200);
+    expect(gets).toHaveLength(1);
   });
 
-  it("isn't a stranger's to download from a private repository", async () => {
-    const { stub, repoId } = await fresh("private");
-    const { runId } = await seed(stub, (sql) => {
-      const r = runOf(sql, repoId, ["build"]);
-      for (const j of r.jobs) finished(sql, j, Date.now(), 20);
-      return r;
+  it("takes a running job's log in live parts, pages them to readers, and drops them after the whole log", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const post = (path: string, body: unknown) =>
+      w.stub.fetch("https://repo/ci/running/" + path, {
+        method: "POST",
+        headers: { authorization: "Bearer " + r.seal },
+        body: JSON.stringify(body),
+      });
+    const base = "ci/r" + String(w.repoId) + "/logs/" + String(r.build);
+    const part = (seq: number): string => base + "/parts/" + String(seq);
+    // Each part's grant writes only its own key; the part is counted at once.
+    for (const seq of [0, 2, 7]) {
+      const res = await post(String(r.build) + "/log/parts/" + String(seq), {});
+      expect(res.status, await res.clone().text()).toBe(200);
+      const upload = await res.json<{
+        key: string;
+        scope: { keys: string[] };
+        maxBytes: number;
+      }>();
+      expect(upload).toMatchObject({
+        key: part(seq),
+        scope: { keys: [part(seq)] },
+        maxBytes: CiLogsOps.LOG_PART_MAX_BYTES,
+      });
+    }
+    expect(
+      (
+        await post(
+          String(r.build) + "/log/parts/" + String(CiLogsOps.MAX_LOG_PARTS),
+          {},
+        )
+      ).status,
+    ).toBe(422);
+    const job = await withAccess(w, (a) =>
+      CiRunsSql.selectJob(a.context.sql, w.repoId, r.build),
+    );
+    expect(job).toMatchObject({ log: "live", logParts: 8 });
+    // Parts 0 and 2 landed, 1 didn't: it reads as "", and the page goes on, LIVE_PAGE at most.
+    w.logs.set(part(0), new TextEncoder().encode("one\n"));
+    w.logs.set(part(2), new TextEncoder().encode("three\n"));
+    const calls = w.engineCalls.length;
+    const first = await withAccess(w, (a) => CiLogsOps.liveLog(a, r.build, 0));
+    expect(first).toEqual({
+      jobId: r.build,
+      status: job?.status,
+      complete: false,
+      parts: 8,
+      next: CiLogsOps.LIVE_PAGE,
+      text: "one\nthree\n",
     });
-    expect((await claim(stub, runId)).status).toBe(404);
+    const asked = w.engineCalls.slice(calls);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.[0]).toBe("logParts");
+    expect(asked[0]?.[1]).toMatchObject({ keys: [0, 1, 2, 3, 4, 5].map(part) });
+    const rest = await withAccess(w, (a) =>
+      CiLogsOps.liveLog(a, r.build, first.next),
+    );
+    expect(rest).toMatchObject({ next: 8, complete: false, text: "" });
+    // Read to the end: no engine call.
+    const before = w.engineCalls.length;
+    expect(
+      await withAccess(w, (a) => CiLogsOps.liveLog(a, r.build, 8)),
+    ).toMatchObject({ next: 8, text: "" });
+    expect(w.engineCalls.length).toBe(before);
+
+    // The whole log stored: complete once every part was read, no more parts, and the parts'
+    // drop queued for later, so a reader tailing them finishes first.
+    const t0 = Date.now();
+    w.logs.set(base, new TextEncoder().encode("one\nthree\n"));
+    expect(
+      (await post(String(r.build) + "/log/stored", { bytes: 10 })).status,
+    ).toBe(200);
+    expect(
+      await withAccess(w, (a) => CiLogsOps.liveLog(a, r.build, 8)),
+    ).toMatchObject({ complete: true });
+    expect((await post(String(r.build) + "/log/parts/8", {})).status).toBe(409);
+    const queued = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ payload: string; scheduled: number }>(
+          "SELECT payload, scheduled FROM actor_queue WHERE type = 'ci/drop-parts'",
+        )
+        .toArray(),
+    );
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.scheduled).toBeGreaterThanOrEqual(t0 + 10 * 60_000);
+    const message = JSON.parse(
+      queued[0]?.payload ?? "{}",
+    ) as CiLogsOps.DropPartsMessage;
+    expect(message).toEqual({
+      type: "ci/drop-parts",
+      jobId: r.build,
+      parts: 8,
+    });
+    await withAccess(w, (a) => CiLogsOps.dropParts(a.context, message));
+    const dropped = w.engineCalls.at(-1);
+    expect(dropped?.[0]).toBe("deleteLogs");
+    expect(dropped?.[1]).toMatchObject({
+      keys: [0, 1, 2, 3, 4, 5, 6, 7].map(part),
+    });
+    expect(w.logs.has(part(0))).toBe(false);
+    expect(w.logs.has(base)).toBe(true);
+  });
+
+  it("RepoService takes a live part: the Repo's grant, then the engine's put, at most a MiB", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const puts: { key: string; body: string }[] = [];
+    const logPut: LogPut = async (_access, req, log) => {
+      const body = await new Response(log).text();
+      puts.push({ key: req.key, body });
+      return { key: req.key, bytes: body.length };
+    };
+    const url = "https://repo/ci/" + String(w.repoId) + r.path + "/log/parts/";
+    const upload = (seq: string, length: number, body?: string) =>
+      handleRepoService(
+        new Request(url + seq, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + r.seal,
+            "content-length": String(length),
+          },
+          ...(body === undefined ? {} : { body }),
+        }),
+        env,
+        { logPut },
+      );
+    const res = await upload("0", 6, "build\n");
+    expect(res.status, await res.clone().text()).toBe(204);
+    expect(puts).toEqual([
+      {
+        key:
+          "ci/r" + String(w.repoId) + "/logs/" + String(r.build) + "/parts/0",
+        body: "build\n",
+      },
+    ]);
+    expect((await upload("1", CiLogsOps.LOG_PART_MAX_BYTES + 1)).status).toBe(
+      413,
+    );
+    expect((await upload("01", 1, "x")).status).toBe(404);
+    expect(puts).toHaveLength(1);
+  });
+
+  it("grants the runner its job's one log key, records it stored, and reads it a bounded range at a time", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const post = (path: string, body: unknown, seal: string) =>
+      w.stub.fetch("https://repo/ci/running/" + path, {
+        method: "POST",
+        headers: { authorization: "Bearer " + seal },
+        body: JSON.stringify(body),
+      });
+
+    // The upload grant: a `log` grant that writes this repository, its scope the job's one key.
+    const res = await post(String(r.build) + "/log", {}, r.seal);
+    expect(res.status, await res.clone().text()).toBe(200);
+    const upload = await res.json<{
+      grant: string;
+      scope: { read: string[]; keys: string[]; forget: string[] };
+      key: string;
+      maxBytes: number;
+    }>();
+    const key = "ci/r" + String(w.repoId) + "/logs/" + String(r.build);
+    expect(upload.key).toBe(key);
+    expect(upload.scope).toEqual({
+      read: ["r" + String(w.repoId)],
+      keys: [key],
+      forget: [],
+    });
+    expect(upload.maxBytes).toBe(CiLogsOps.LOG_MAX_BYTES);
+    const keys = await importIssuerKeys(
+      TEST_KEYS.principalPublic,
+      TEST_KEYS.servicePublic,
+    );
+    const opened = await openClaims(upload.grant, {
+      keys,
+      self: "engine",
+      now: Date.now(),
+    });
+    expect(opened.claims).toMatchObject({
+      kind: "packs",
+      purpose: "log",
+      repo: "r" + String(w.repoId),
+      write: "r" + String(w.repoId),
+    });
+    // Another job's claims, and its own on another's path, are refused.
+    const other = await reportSeal(w, r.test);
+    expect((await post(String(r.build) + "/log", {}, other)).status).toBe(403);
+    expect((await post(String(r.test) + "/log", {}, r.seal)).status).toBe(403);
+
+    // No log yet: the job says none, and a read is 404 without asking the engine.
+    expect(
+      await failed(
+        withAccess(w, (a) => CiLogsOps.readLog(a, r.build, 0, Date.now())),
+      ),
+    ).toBe(404);
+
+    // A log just over one range, a three-byte character across the range's edge.
+    const range = CiLogsOps.LOG_RANGE_BYTES;
+    const text = "a".repeat(range - 1) + "\u2713end\n";
+    const bytes = new TextEncoder().encode(text);
+    w.logs.set(key, bytes);
+    expect(
+      (await post(String(r.build) + "/log/stored", { bytes: -1 }, r.seal))
+        .status,
+    ).toBe(422);
+    const storedRes = await post(
+      String(r.build) + "/log/stored",
+      { bytes: bytes.byteLength },
+      r.seal,
+    );
+    expect(storedRes.status, await storedRes.clone().text()).toBe(200);
+    const job = await storedRes.json<{
+      log: string;
+      logExpiresAt: number | null;
+      updatedAt: number;
+    }>();
+    expect(job.log).toBe("stored");
+    expect(job.logExpiresAt).toBe(job.updatedAt + CiSql.LOG_RETENTION_MS);
+    // Stored: no second upload overwrites it (main's {cancel: true}).
+    expect((await post(String(r.build) + "/log", {}, r.seal)).status).toBe(409);
+
+    const calls = w.engineCalls.length;
+    const first = await withAccess(w, (a) =>
+      CiLogsOps.readLog(a, r.build, 0, Date.now()),
+    );
+    // Cut before the character the range ends inside; the next range starts at it.
+    expect(first).toEqual({
+      text: "a".repeat(range - 1),
+      from: 0,
+      next: range - 1,
+      size: bytes.byteLength,
+    });
+    const second = await withAccess(w, (a) =>
+      CiLogsOps.readLog(a, r.build, first.next ?? -1, Date.now()),
+    );
+    expect(second).toMatchObject({ text: "\u2713end\n", next: null });
+    expect(first.text + second.text).toBe(text);
+    // One engine call a range, each at most LOG_RANGE_BYTES, under a grant that writes nothing.
+    const asked = w.engineCalls.slice(calls);
+    expect(asked.map(([what]) => what)).toEqual(["logRange", "logRange"]);
+    for (const [, call] of asked) {
+      const c = call as { granted: { grant: string }; length: number };
+      expect(c.length).toBeLessThanOrEqual(range);
+      const g = await openClaims(c.granted.grant, {
+        keys,
+        self: "engine",
+        now: Date.now(),
+      });
+      expect(g.claims).toMatchObject({ purpose: "log", write: null });
+    }
+    // At the end: nothing more, and no engine call; past it, 416.
+    expect(
+      await withAccess(w, (a) =>
+        CiLogsOps.readLog(a, r.build, bytes.byteLength, Date.now()),
+      ),
+    ).toEqual({
+      text: "",
+      from: bytes.byteLength,
+      next: null,
+      size: bytes.byteLength,
+    });
+    expect(
+      await failed(
+        withAccess(w, (a) =>
+          CiLogsOps.readLog(a, r.build, bytes.byteLength + 1, Date.now()),
+        ),
+      ),
+    ).toBe(416);
+    expect(w.engineCalls.length).toBe(calls + 2);
+    // Expired: 410, and the job says so.
+    const later = (job.logExpiresAt ?? 0) + 1;
+    expect(
+      await failed(
+        withAccess(w, (a) => CiLogsOps.readLog(a, r.build, 0, later)),
+      ),
+    ).toBe(410);
+    expect(
+      CiSql.logOf(job.updatedAt, null, CiSql.LOG_RETENTION_MS, later).log,
+    ).toBe("expired");
+  });
+
+  it("cuts a range only before a character it ends inside", () => {
+    const enc = (s: string) => new TextEncoder().encode(s);
+    const cut = (b: Uint8Array) => CiLogsOps.wholeCharacters(b);
+    expect(cut(enc("abc"))).toBe(3);
+    expect(cut(enc("ab\u2713"))).toBe(5);
+    expect(cut(enc("ab\u2713").slice(0, 4))).toBe(2);
+    expect(cut(enc("a\u{1F600}").slice(0, 4))).toBe(1);
+    expect(cut(enc("a\u{1F600}"))).toBe(5);
+    expect(cut(enc("\u00e9").slice(0, 1))).toBe(1);
   });
 });
