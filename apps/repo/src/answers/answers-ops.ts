@@ -532,7 +532,12 @@ function tell(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   input: Answers.Tell,
-  target: { readonly gone: boolean; readonly names: Naming },
+  target: {
+    readonly gone: boolean;
+    /** They read this repository; false only for work in another one (postTell). */
+    readonly readsHere: boolean;
+    readonly names: Naming;
+  },
   now: number,
 ): Answers.Told {
   const { context } = access;
@@ -594,6 +599,7 @@ function tell(
       accountId,
       number: input.number,
       open: context.entity.visibility === "public",
+      readsHere: target.readsHere,
     };
     if (told === undefined) return { how: "already", ...answer };
     if (input.number !== null && input.repo === null)
@@ -610,7 +616,11 @@ function tell(
         now,
       );
     if (target.gone) return { how: "gone", ...answer };
-    if (own) return { how: "told", ...answer };
+    // Someone who can't read here hears nothing from here: the answer's words, its title and this
+    // repository's name stay where they were given. The comment the caller leaves on their work, in a
+    // repository they read, tells them, in the caller's words; the row above lists them on the page
+    // for whoever reads that repository too (Answers.seenBy).
+    if (own || !target.readsHere) return { how: "told", ...answer };
     RecordEvent.event(
       context,
       {

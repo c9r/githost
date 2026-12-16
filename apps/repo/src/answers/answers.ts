@@ -103,6 +103,11 @@ interface AnswerTold {
   readonly number: number | null;
   /** Anyone at all can read the answer, so work elsewhere may link to it. */
   readonly open: boolean;
+  /**
+   * False: their work is in another repository and they can't read this one, so nothing here was
+   * sent to them; the comment the caller leaves on their work, which they read, is what tells them.
+   */
+  readonly readsHere: boolean;
 }
 
 /** `POST /answers/reply`. */

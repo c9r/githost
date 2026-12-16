@@ -123,6 +123,20 @@ async function mustReach(
     });
 }
 
+/** Whether one account is a person or agent who reads this repository (mustReach's `people`), without refusing: 1. */
+async function reachesHere(
+  access: Repo.ContextAccess,
+  accountId: Repo.AccountId,
+): Promise<boolean> {
+  const { entity, ports } = access.context;
+  const answer = await ports.tenant.roles(entity.tenantId, {
+    repos: [entity.repoId],
+    accounts: [accountId],
+    people: true,
+  });
+  return answer.roles.some((r) => r.accountId === accountId);
+}
+
 /** Assignees and requested reviewers: mustReach's `assignable`. */
 const mustAssign = (
   access: Repo.ContextAccess,
@@ -902,6 +916,7 @@ export {
   writerOrJob,
   mustAssign,
   mustReach,
+  reachesHere,
   versionsOf,
   routeIssues,
 };

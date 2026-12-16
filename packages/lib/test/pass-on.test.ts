@@ -82,6 +82,13 @@ void describe("namedWork", () => {
 });
 
 void describe("passedOnComment", () => {
+  void it("names whose work it is when the comment is all that tells them", () => {
+    assert.equal(
+      passedOnComment(null, "It counts open outages.", "sol/widget-dev"),
+      "@sol/widget-dev Something this may rest on has been answered: It counts open outages.",
+    );
+  });
+
   void it("links the answer only when its page can be given", () => {
     assert.equal(
       passedOnComment(

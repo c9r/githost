@@ -3,7 +3,13 @@
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, mustReach, openedOf, readBody } from "../issues/issues-http.ts";
+import {
+  json,
+  mustReach,
+  openedOf,
+  reachesHere,
+  readBody,
+} from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { actingOf } from "../repo/acting.ts";
 import { can } from "../repo/can.ts";
@@ -75,7 +81,11 @@ async function postTell(
     AnswersOps.mustBeDecided(sql, input),
   );
   const gone = (await ports.directory.ended([accountId])).has(accountId);
-  if (!gone) await mustReach(access, "accountId", [accountId], "people");
+  // Work here is someone's who reads here, or it's refused as before. Work in another repository may
+  // be someone's who can't: they're told there, by the caller's comment, and sent nothing from here.
+  const readsHere = gone || (await reachesHere(access, accountId));
+  if (!readsHere && input.repo === null)
+    await mustReach(access, "accountId", [accountId], "people");
   const logins = await ports.directory.logins([
     entity.ownerId,
     ...(given.byId === null ? [] : [given.byId]),
@@ -87,6 +97,7 @@ async function postTell(
       input,
       {
         gone,
+        readsHere,
         names: {
           by: given.byId === null ? undefined : logins.get(given.byId),
           repository: (logins.get(entity.ownerId) ?? "") + "/" + entity.name,

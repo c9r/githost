@@ -149,7 +149,7 @@ if (Astro.request.method === "POST") {
       try {
         const p = await passOn(s, { repoId: found.repoId }, path, named, sentence, Astro.url.origin + here);
         // Never anyone's words: what was named, and what became of it.
-        const q = { told: named.kind === "account" ? named.login : `${p.repo ?? ""}#${named.number}`, how: p.how, ...(p.commented === false ? { commented: "0" } : {}) };
+        const q = { told: named.kind === "account" ? named.login : `${p.repo ?? ""}#${named.number}`, how: p.how, ...(p.commented === false ? { commented: "0" } : {}), ...(p.readsHere ? {} : { there: "1" }) };
         return Astro.redirect(`${here}?${new URLSearchParams(q)}#dh-h`, 303);
       } catch (e) {
         if (!(e instanceof HttpError || e instanceof ApiError) || e.status >= 500) throw e;
@@ -223,6 +223,8 @@ const handed = params.get("handed") ?? undefined;
 const told = params.get("told") ?? undefined;
 const toldHow = params.get("how") ?? "told";
 const notCommented = params.get("commented") === "0";
+// Its author can't read this repository: the comment on their work is all that told them.
+const toldThere = params.get("there") === "1";
 // The index catches up with the commit within moments; until then the page says what this person
 // just committed: the choice, what Undo put back, or that it's someone else's to decide now.
 const canDecide = d.viewer.can_decide && handed === undefined;
@@ -320,7 +322,7 @@ const crumbs = [
     {sent && !error && <Flash variant="success" title="Feedback sent." focus>Added under Feedback in <code>{path}</code>. {open ? "It's still open." : "The answer stands."}</Flash>}
     {told !== undefined && !error && (
       <Flash variant={toldHow === "told" ? "success" : "default"} title={toldHow === "told" ? `Sent to whoever has ${told}.` : toldHow === "already" ? `Whoever has ${told} has been told already.` : `Nobody is there to tell about ${told}.`} focus>
-        {toldHow === "told" ? "They hear the answer as it was given, then your sentence, marked as yours, and their reply shows below." : toldHow === "gone" ? "That agent is retired. The work is listed below, so whoever picks it up can see it." : "Nothing more was sent."}
+        {toldHow === "told" && toldThere ? "They can't read this repository, so they hear only your sentence, in the comment on their work that names them. The answer's own words stay here." : toldHow === "told" ? "They hear the answer as it was given, then your sentence, marked as yours, and their reply shows below." : toldHow === "gone" ? "That agent is retired. The work is listed below, so whoever picks it up can see it." : "Nothing more was sent."}
         {notCommented && <> The comment couldn't be left on {told}, so only they know.</>}
       </Flash>
     )}

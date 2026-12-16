@@ -5,14 +5,15 @@
 //
 // Bounds, in subrequests: work here, 1 (the tell, which comments there itself); an account, 2 (the
 // directory, the tell); work in another repository, 4 (which repositories the viewer reads, the work,
-// the tell, the comment there).
+// the tell, the comment there), and 5 when its author can't read the decision's repository (their
+// name, for the comment that tells them).
 import { HttpError } from "@githost/lib/http-error";
 import { passedOnComment, type Named } from "@githost/lib/pass-on";
 import * as AnswersClient from "@githost/repo/answers-client";
 import type * as Answers from "@githost/repo/answers";
 import * as IssuesClient from "@githost/repo/issues-client";
 import type { Services } from "../services/request";
-import { accountIds, onRepo, readableNames } from "./collab";
+import { accountIds, onRepo, people, readableNames } from "./collab";
 
 /** What became of it: told, already told, or nobody there; and whether the comment elsewhere was left. */
 export interface Passed {
@@ -21,6 +22,8 @@ export interface Passed {
   readonly repo: string | null;
   /** False when work in another repository couldn't be commented on; null when there was none to leave. */
   readonly commented: boolean | null;
+  /** False: its author can't read the decision's repository, so the comment there is all that told them. */
+  readonly readsHere: boolean;
 }
 
 /**
@@ -54,7 +57,7 @@ export async function passOn(
         why,
       }),
     );
-    return { how: done.how, repo: null, commented: null };
+    return { how: done.how, repo: null, commented: null, readsHere: true };
   }
   if (named.repo === null) {
     const done = await onRepo(s, "repo answers tell", (a) =>
@@ -67,7 +70,7 @@ export async function passOn(
         why,
       }),
     );
-    return { how: done.how, repo: null, commented: null };
+    return { how: done.how, repo: null, commented: null, readsHere: true };
   }
   // Another repository: one the viewer can't read reads exactly as one that isn't there.
   const reads = await readableNames(s, [], [named.repo]);
@@ -98,16 +101,22 @@ export async function passOn(
       why,
     }),
   );
-  if (done.how === "already") return { how: done.how, repo, commented: null };
+  if (done.how === "already")
+    return { how: done.how, repo, commented: null, readsHere: done.readsHere };
+  // Its author can't read the answer's repository: nothing was sent from there, so this comment,
+  // naming them, is what tells them, in the viewer's sentence alone.
+  const to = done.readsHere
+    ? undefined
+    : (await people(s, [work.author.accountId]))(work.author.accountId).login;
   const commented = await onRepo(s, "repo comment", (a) =>
     IssuesClient.commentOn(a, repoId, named.number, {
-      body: passedOnComment(done.open ? page : null, why),
-      mentions: [],
+      body: passedOnComment(done.open ? page : null, why, to),
+      mentions: to === undefined ? [] : [work.author.accountId],
     }),
   ).then(
     () => true,
     // Its author has been told by now: say the comment couldn't be left rather than fail.
     () => false,
   );
-  return { how: done.how, repo, commented };
+  return { how: done.how, repo, commented, readsHere: done.readsHere };
 }

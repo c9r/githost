@@ -55,10 +55,17 @@ export function namedWork(text: string, here: string): Named | string {
  * can read it (`page`). What's left is the sentence of whoever passed it on, which is why they're
  * told before they write that it will be read there.
  */
-export function passedOnComment(page: string | null, why: string): string {
+export function passedOnComment(
+  page: string | null,
+  why: string,
+  /** Whose work it is, named first, when this comment is all that tells them (they can't read the answer's repository). */
+  to?: string,
+): string {
   return (
+    (to === undefined ? "" : "@" + to + " ") +
     (page === null
       ? "Something this may rest on has been answered: "
-      : "[An answer](" + page + ") may reach here: ") + why
+      : "[An answer](" + page + ") may reach here: ") +
+    why
   );
 }

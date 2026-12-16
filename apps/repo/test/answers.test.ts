@@ -98,6 +98,7 @@ const pass = (
   over: Partial<Answers.Tell> = {},
   by = asker,
   gone = false,
+  readsHere = true,
 ): Answers.Told =>
   AnswersOps.tell(
     access,
@@ -111,7 +112,7 @@ const pass = (
       why: "It opens the SQLite file directly.",
       ...over,
     },
-    { gone, names },
+    { gone, readsHere, names },
     T0 + 1,
   );
 
@@ -162,12 +163,15 @@ describe("answers: passing one on", () => {
       accountId: OTHER,
       number: 1,
       open: true,
+      readsHere: true,
+      readsHere: true,
     });
     expect(out.again).toEqual({
       how: "already",
       accountId: OTHER,
       number: 1,
       open: true,
+      readsHere: true,
     });
     expect(out.comment).toEqual([
       {
@@ -204,7 +208,13 @@ describe("answers: passing one on", () => {
       return { told, heard: heard(access, after).map((h) => h.to) };
     });
     expect(out).toEqual({
-      told: { how: "told", accountId: OTHER, number: null, open: true },
+      told: {
+        how: "told",
+        accountId: OTHER,
+        number: null,
+        open: true,
+        readsHere: true,
+      },
       heard: ["inbox:" + String(OTHER)],
     });
   });
@@ -244,6 +254,39 @@ describe("answers: passing one on", () => {
     expect(out.unnamed).toBe(422);
   });
 
+  it("lists the author of work elsewhere who can't read here, and sends them nothing from here: the comment there tells them", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      const after = EventsSql.lastSeq(access.context.sql);
+      const there = { repo: "acme/widget", number: 3, accountId: OTHER };
+      return {
+        told: pass(access, there, asker, false, false),
+        heard: heard(access, after).length,
+        comments: access.context.sql
+          .exec("SELECT body FROM issue_comments")
+          .toArray().length,
+        after: AnswersOps.after(access.context.sql, { path: PATH })?.told,
+      };
+    });
+    expect(out.told).toEqual({
+      how: "told",
+      accountId: OTHER,
+      number: 3,
+      open: true,
+      readsHere: false,
+    });
+    // Nothing from here reaches them: not the answer's words, its title, nor this repository's name.
+    expect(out.heard).toBe(0);
+    expect(out.comments).toBe(0);
+    // Listed, for whoever reads acme/widget, with the reason it reaches them.
+    expect(out.after?.find((t) => t.accountId === OTHER)).toMatchObject({
+      repo: "acme/widget",
+      number: 3,
+      why: "It opens the SQLite file directly.",
+      reached: true,
+    });
+  });
+
   it("asks for the pull request when whoever is named has one open, and takes their word when it's elsewhere", async () => {
     const out = await withCollab((access) => {
       decide(access, postgres);
@@ -279,7 +322,13 @@ describe("answers: passing one on", () => {
       };
     });
     expect(out).toEqual({
-      told: { how: "gone", accountId: OTHER, number: 1, open: true },
+      told: {
+        how: "gone",
+        accountId: OTHER,
+        number: 1,
+        open: true,
+        readsHere: true,
+      },
       heard: [],
       comments: 1,
       reached: [true, false],
@@ -401,7 +450,13 @@ describe("answers: your own work", () => {
       };
     });
     expect(out).toEqual({
-      told: { how: "told", accountId: AGENT, number: 1, open: true },
+      told: {
+        how: "told",
+        accountId: AGENT,
+        number: 1,
+        open: true,
+        readsHere: true,
+      },
       heard: [],
       comments: [true],
       told2: [

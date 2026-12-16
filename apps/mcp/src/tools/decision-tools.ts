@@ -788,12 +788,14 @@ async function commentThere(
   work: WorkElsewhere,
   page: string | null,
   why: string,
+  /** Their login, when they can't read the answer's repository: this comment is all that tells them, so it names them. */
+  to: string | undefined,
 ): Promise<boolean> {
   try {
     await ctx.call("repo", (token) =>
       IssuesClient.commentOn(collab(ctx, token), work.repoId, work.number, {
-        body: passedOnComment(page, why),
-        mentions: [],
+        body: passedOnComment(page, why, to),
+        mentions: to === undefined ? [] : [work.authorId],
       }),
     );
     return true;
@@ -888,7 +890,13 @@ const tellAboutDecision: Tool = {
     const commented =
       work === null || done.how === "already"
         ? null
-        : await commentThere(ctx, work, done.open ? page : null, why);
+        : await commentThere(
+            ctx,
+            work,
+            done.open ? page : null,
+            why,
+            done.readsHere ? undefined : String(login),
+          );
     return toolResult(
       false,
       {
@@ -902,6 +910,13 @@ const tellAboutDecision: Tool = {
       String(login) +
         ": " +
         TOLD[done.how] +
+        (!done.readsHere && done.how === "told"
+          ? ". They can't read " +
+            r.owner +
+            "/" +
+            r.name +
+            ", so nothing was sent from there: the comment on their work, naming them, is what tells them, in your words alone"
+          : "") +
         (commented === false
           ? ", but nothing could be written on " +
             String(work?.repo) +
