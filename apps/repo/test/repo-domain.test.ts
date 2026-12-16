@@ -221,6 +221,7 @@ function fakes(
         },
         ids: async () => new Map<string, number>(),
         ended: async () => new Set<number>(),
+        siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         takenNames: async (_owners, names) => {
           calls.push(`taken ${names.join(",")}`);
           // The owner already has the first candidate: the second is free.
