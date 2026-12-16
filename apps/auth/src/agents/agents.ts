@@ -157,6 +157,24 @@ interface AgentsListed {
   readonly budget: Budget.State | null;
 }
 
+/**
+ * An agent in a tree (GET /agents?tree=1): how far below its root, how many it made, and what its
+ * live session is on (`owner/name#12`, `owner/name:path`; null for nothing). The goal names a
+ * repository the viewer may not read: whoever shows it drops those first (mcp's agents does).
+ */
+interface AgentsInTree extends AgentsListed {
+  readonly depth: number;
+  readonly children: number;
+  readonly goal: string | null;
+}
+
+/** GET /agents?tree=1: a page of a tree, depth first by name. */
+interface AgentsTreePage {
+  readonly agents: readonly AgentsInTree[];
+  /** The cursor to pass as `after` for the next page; null: the last. */
+  readonly next: string | null;
+}
+
 /** GET /agents?after=&limit=&creator=: a page by name. */
 interface AgentsPage {
   readonly agents: readonly AgentsListed[];
@@ -502,6 +520,8 @@ export type {
   AgentsRebuilt as Rebuilt,
   AgentsListed as Listed,
   AgentsPage as Page,
+  AgentsInTree as InTree,
+  AgentsTreePage as TreePage,
   TreeRetireBody as RetireBody,
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,

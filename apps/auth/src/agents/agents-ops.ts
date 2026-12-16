@@ -1627,6 +1627,22 @@ async function listAgents(
     skip,
   );
   const page = rows.slice(0, limit);
+  return {
+    agents: await listedOf(access, page),
+    next: rows.length > limit ? (page.at(-1)?.name ?? null) : null,
+    total:
+      creatorId === null
+        ? AgentsSql.selectLiveCount(context.sql)
+        : AgentsSql.selectCreatedCount(context.sql, creatorId),
+  };
+}
+
+/** Each agent of a page as the owner's list shows it: its key, maker, state, usage, budget and goal. */
+async function listedOf(
+  access: Account.ContextAccess,
+  page: readonly AgentsSql.Owned[],
+): Promise<Agents.Listed[]> {
+  const { context } = access;
   // An organization's whose chain starts from someone who left are stopped.
   const heads =
     context.entity.type === "Organization"
@@ -1642,31 +1658,84 @@ async function listAgents(
     await membersAmong(access, context.entity.accountId, people),
   );
   const left = new Set(people.filter((id) => !members.has(id)));
+  return page.map((agent) => {
+    const head = heads.get(agent.accountId);
+    // Its compact state, usage and budget, as the agent last told them (session/listed).
+    const listed = SessionSql.selectListed(
+      context.sql,
+      context.entity.accountId,
+      agent.accountId,
+    );
+    return {
+      key: keyOf(context.entity, agent),
+      displayName: agent.displayName,
+      createdAt: agent.createdAt,
+      creatorId: agent.creatorId,
+      creatorLeft: head !== undefined && left.has(head),
+      session: listed?.session ?? Session.NO_SESSION,
+      usage: listed?.usage ?? null,
+      budget: listed?.budget ?? null,
+    };
+  });
+}
+
+const TREE_DEPTH = 4;
+const MAX_TREE_DEPTH = 8;
+
+/**
+ * GET /agents?tree=1&under=&depth=&after=&limit=: the agents below `under` (an account id), or
+ * every agent from the top, nested: depth first by name, each with its depth and how many it made,
+ * `depth` levels down (default 4, at most 8) and a page of `limit` at a time; `next` continues.
+ * The owner's readers may ask it of anyone, and an account of itself or of an agent below it.
+ */
+async function listTree(
+  access: Account.ContextAccess,
+  params: URLSearchParams,
+): Promise<Agents.TreePage> {
+  const { context } = access;
+  const underText = params.get("under");
+  const under = underText === null ? null : Number(underText);
+  if (under !== null && (!Number.isSafeInteger(under) || under <= 0))
+    throw invalid("under: an account id");
+  const me = AccountOps.principalOf(access)?.id;
+  if (
+    under === null ||
+    me === undefined ||
+    (me !== under && !AgentsSql.isBelow(context.sql, under, me))
+  )
+    await requireOwnerReader(access);
+  const depthText = params.get("depth");
+  const depth = depthText === null ? TREE_DEPTH : Number(depthText);
+  if (!Number.isSafeInteger(depth) || depth < 1 || depth > MAX_TREE_DEPTH)
+    throw invalid("depth: 1 to " + String(MAX_TREE_DEPTH));
+  const limitText = params.get("limit");
+  const limit = limitText === null ? DEFAULT_PAGE : Number(limitText);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)
+    throw invalid("limit: 1 to " + MAX_PAGE);
+  const rows = AgentsSql.pageTree(
+    context.sql,
+    under,
+    depth,
+    params.get("after"),
+    limit,
+  );
+  const page = rows.slice(0, limit);
+  const listed = await listedOf(access, page);
   return {
-    agents: page.map((agent) => {
-      const head = heads.get(agent.accountId);
-      // Its compact state, usage and budget, as the agent last told them (session/listed).
-      const listed = SessionSql.selectListed(
-        context.sql,
-        context.entity.accountId,
-        agent.accountId,
-      );
-      return {
-        key: keyOf(context.entity, agent),
-        displayName: agent.displayName,
-        createdAt: agent.createdAt,
-        creatorId: agent.creatorId,
-        creatorLeft: head !== undefined && left.has(head),
-        session: listed?.session ?? Session.NO_SESSION,
-        usage: listed?.usage ?? null,
-        budget: listed?.budget ?? null,
-      };
+    agents: page.flatMap((r, i) => {
+      const one = listed[i];
+      // What it's on: the viewer may not read its repository (AgentsInTree).
+      const goal =
+        SessionSql.selectListed(
+          context.sql,
+          context.entity.accountId,
+          r.accountId,
+        )?.goal ?? null;
+      return one === undefined
+        ? []
+        : [{ ...one, depth: r.depth, children: r.children, goal }];
     }),
-    next: rows.length > limit ? (page.at(-1)?.name ?? null) : null,
-    total:
-      creatorId === null
-        ? AgentsSql.selectLiveCount(context.sql)
-        : AgentsSql.selectCreatedCount(context.sql, creatorId),
+    next: rows.length > limit ? (page.at(-1)?.path ?? null) : null,
   };
 }
 
@@ -1779,6 +1848,7 @@ export {
   parseRestoreBody,
   restoreOwned,
   listAgents,
+  listTree,
   markListed,
   parseListedMark,
   parseAcceptanceAgentBody,
