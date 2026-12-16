@@ -103,6 +103,8 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
   .revoked .agent-name { color: var(--fg-muted); }
   @media (max-width: 40rem) {
     .agent { grid-template-columns: 2rem minmax(0, 1fr); }
+    /* Beside both lines, so a short row's second line sits right under its name. */
+    .agent > :global(.mark) { grid-row: span 2; }
     .agent-reach { grid-column: 2; text-align: left; padding-top: 0; }
   }
 </style>

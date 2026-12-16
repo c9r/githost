@@ -5682,12 +5682,30 @@ try {
           readyGroup.includes("asked the harbor.") &&
           readyGroup.includes("Ready for your review") &&
           readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
-          readyGroup.includes(">ferry.md</a>") &&
+          readyGroup.includes(">Ferry times</a>") &&
           !readyGroup.includes("Drawing the"),
         `guide, ready for her: ${readyGroup.slice(0, 600)}`,
       );
       const agv = await audit("/agents", agents.html);
       expect(agv.length === 0, agv.join("\n    "));
+      /** Where the box under guide's guess posts to, and the page it comes back to. */
+      const boxOf = (html: string) => {
+        const m =
+          /<form method="post" action="([^"]*\/decisions\/assumption\?agent=ada(?:%2F|\/)guide[^"]*)"[^>]*>\s*<input type="hidden" name="back" value="([^"]*)"/.exec(
+            html,
+          );
+        return m?.[1] === undefined || m[2] === undefined
+          ? null
+          : {
+              action: m[1].replaceAll("&amp;", "&").replaceAll("&#38;", "&"),
+              back: m[2].replaceAll("&amp;", "&").replaceAll("&#38;", "&"),
+            };
+      };
+      const box = boxOf(readyGroup);
+      expect(
+        box !== null && box.back.startsWith("/agents?told="),
+        `the box under guide's guess: ${JSON.stringify(box)}`,
+      );
 
       const pull = `/acceptance/stand/pull/${pr.number}`;
       const open = await b.get(pull);
@@ -5696,16 +5714,39 @@ try {
       expect(
         /\bis\s+assuming/.test(block) &&
           block.includes("asked the harbor.") &&
-          block.includes('href="#comment-body"') &&
-          open.html.includes('id="comment-body"'),
-        `what guide is assuming, whole, with the comment box to answer in: ${block.slice(0, 400)}`,
+          boxOf(block) !== null,
+        `what guide is assuming, whole, with the box to answer it in: ${block.slice(0, 400)}`,
       );
       const pv = await audit(pull, open.html);
       expect(pv.length === 0, pv.join("\n    "));
+      // She answers from the Agents page, and is back at her own words there; then at both others.
+      const knows = "The harbor sent the summer one on Friday.";
+      const sent = await b.post(box?.action ?? "", {
+        said: knows,
+        back: box?.back ?? "",
+      });
+      expect(
+        sent.status === 303 && sent.location === box?.back,
+        `answered: ${sent.status} ${String(sent.location)}`,
+      );
+      const back = await b.get(box?.back ?? "");
+      const told = back.html.slice(back.html.indexOf('id="told"'));
+      expect(
+        back.html.includes('id="told"') &&
+          told.slice(0, 600).includes(knows) &&
+          told.slice(0, 900).includes("Sent to guide."),
+        `back where she wrote it: ${told.slice(0, 600)}`,
+      );
+      for (const p of ["/agents", standing, pull])
+        await until(
+          () => b.get(p),
+          (x) => x.html.includes(knows) && !x.html.includes('id="told"'),
+          `${p} shows what she said under the guess`,
+        );
       for (const p of [standing, pull]) {
         const out = await browser().get(p);
         expect(
-          !out.html.includes("asked the harbor"),
+          !out.html.includes("asked the harbor") && !out.html.includes(knows),
           `${p}, signed out, shows what an agent is assuming`,
         );
       }

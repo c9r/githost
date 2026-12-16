@@ -24,8 +24,8 @@ export { backTo, sameGuess, shownFirst, toldIn } from "./told.ts";
 export interface Telling {
   /** The agent hears it as a message: its name, as the button says it. */
   readonly ref: BeliefRef;
-  /** The repository the answer is kept in, whose issue the status named: `owner/name`. */
-  readonly repo: string;
+  /** The repository the answer is kept in, whose issue the status named; null where it named none, and the person chooses. */
+  readonly repo: string | null;
 }
 
 /** The sentence just sent to `ref`, when `told` names it and its file is there; else null. */
@@ -88,7 +88,7 @@ export interface Under {
 
 /**
  * What's under each of `guesses`. `keptIn` names the repository an answer about an issue is kept in,
- * undefined where the viewer can't put one there. A guess that names no issue has no such place.
+ * undefined where the viewer can't put one there. Where the status names no issue, they choose.
  */
 export async function underGuesses(
   s: Services,
@@ -122,7 +122,9 @@ export async function underGuesses(
       answer,
       sent: isTold && answer?.byViewer === true,
       telling:
-        answer !== null || at === undefined ? null : { ref: g.ref, repo: at },
+        answer !== null || (g.issue !== null && at === undefined)
+          ? null
+          : { ref: g.ref, repo: at ?? null },
     };
   };
 }
