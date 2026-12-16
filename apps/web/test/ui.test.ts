@@ -2490,7 +2490,7 @@ void describe("server rendering", () => {
     // "as before builder-1 replaced it": the agent by its own name, as in the table.
     assert.match(
       confirm,
-      /as before <span class="who"[\s\S]*?>builder-1<\/a>[\s\S]*? replaced it/,
+      /as before <span class="who who-agent"[\s\S]*?>builder-1<\/a>[\s\S]*? replaced it/,
     );
     const post = (form: Record<string, string>) =>
       fetch(`${base}/acceptance/atlas/log`, {
