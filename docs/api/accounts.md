@@ -245,12 +245,13 @@ it; `409` for a retired agent. At most 7 subrequests.
 ### Retiring an agent
 
 `POST /api/v3/users/:agent/retire` ends one agent for good and moves what it held up to its
-creator. [Stop its session](runners.md#start-an-agent-on-a-runner) first, if it has one: retiring doesn't reach
-the computer it runs on, where it can go on working and spending. Its creator, anyone in its chain, its owner, an owner of the org that owns it, or a site
+creator. If a runner is running its session, that's
+[stopped](runners.md#start-an-agent-on-a-runner) too: it has up to an hour to save its work to a new
+`ended/<agent>/…` branch, and can do nothing else. Its creator, anyone in its chain, its owner, an owner of the org that owns it, or a site
 administrator may retire it (a session or a full-access token; anyone else: `403`; not an agent:
 `404`).
 
-- **At once:** every token of the agent ends (git and the API answer `401`), and it is
+- **At once:** every token of the agent ends, but a stopping session's own (git and the API answer `401`), and it is
   marked `retired_at`. It stays retired: `…/restore` answers `404`, and its login is never freed,
   so its history keeps its name. The answer is `202` with the agent and `retired: true`;
   retiring it again answers the same and changes nothing.
