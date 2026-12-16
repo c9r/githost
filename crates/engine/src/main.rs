@@ -257,10 +257,13 @@ fn main() {
 
 /// How long one write to a client may make no progress before it fails. A reader that stays
 /// connected and stops reading otherwise holds its request's thread, and the `Using` that keeps
-/// every pack retired after it from being deleted, for as long as it likes. A slow but live
-/// client moves some bytes within this; one that moves none for two minutes is gone or stalled.
+/// every pack retired after it from being deleted, for as long as it likes; and a build alone holds
+/// its gate permit (flight.rs) and its memory while its write blocks, so builds whose readers went
+/// away would fill the gate. A slow but live client moves some bytes within this; one that moves
+/// none for a minute is gone or stalled. (A flight's leader writes to its file, never the socket:
+/// a stalled reader of a flight stops only its own stream.)
 #[cfg(not(test))]
-const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(test)]
 const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -731,8 +734,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             };
             // A reader that stops reading fails the response's writes after SEND_STALL, so it can't
             // hold this thread, or the packs below, for as long as it stays connected.
-            if let Some(peer) = req.remote_addr().copied() {
-                send_stall_timeout(peer, SEND_STALL);
+            // Not found, a stalled reader would hold its build's permit: said, since nothing else would.
+            if let Some(peer) = req.remote_addr().copied()
+                && !send_stall_timeout(peer, SEND_STALL)
+            {
+                eprintln!("engine: upload-pack {repo}: no send timeout set on the connection from {peer}");
             }
             // Held while the response streams: no pack it lists is deleted under it.
             let view = match View::of(cfg, &repo, &keys) {
@@ -1060,14 +1066,21 @@ fn fill_streams() -> &'static (Mutex<usize>, std::sync::Condvar) {
     S.get_or_init(|| (Mutex::new(0), std::sync::Condvar::new()))
 }
 
-fn fill_stream() -> FillStream {
+/// One of the process's FILL_STREAMS, waited for until `until` (the request's fill deadline), else
+/// busy: a fill holds its key's lock while it waits, and everyone behind that lock waits on it.
+fn fill_stream(until: std::time::Instant) -> Res<FillStream> {
     let (n, freed) = fill_streams();
+    let started = std::time::Instant::now();
     let mut n = n.lock().unwrap_or_else(|e| e.into_inner());
     while *n >= FILL_STREAMS {
-        n = freed.wait(n).unwrap_or_else(|e| e.into_inner());
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(Box::new(flight::Busy("fill streams", started.elapsed())));
+        }
+        n = freed.wait_timeout(n, left).unwrap_or_else(|e| e.into_inner()).0;
     }
     *n += 1;
-    FillStream
+    Ok(FillStream)
 }
 
 impl Drop for FillStream {
@@ -1087,7 +1100,7 @@ impl Drop for FillStream {
 /// What's checked: the index's own checksum, the pack's length against every range's, and the
 /// pack's header (its object count) and trailer (its checksum) against the index. A range cut short
 /// fails the fill.
-fn fetch_stored(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::bundle::write::Outcome>> {
+fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> Res<Option<gix_pack::bundle::write::Outcome>> {
     use std::os::unix::fs::FileExt;
     let Some(idx_key) = ranged::index_key(key) else { return Ok(None) };
     let pack_dir = objects_dir(cfg, repo).join("pack");
@@ -1107,7 +1120,7 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::bundle
     let file = std::fs::File::options().read(true).write(true).create_new(true).open(&tmp_pack.0)?;
     let size = FILL_PART.load(std::sync::atomic::Ordering::Relaxed);
     let part = |start: u64| -> Res<u64> {
-        let _stream = fill_stream();
+        let _stream = fill_stream(until)?;
         let end = start + size;
         let get = || internal_get(cfg, &format!("{}/internal/packs/{key}", cfg.gateway), key).header("range", format!("bytes={start}-{}", end - 1)).call();
         let resp = match get() {
@@ -1828,7 +1841,7 @@ fn fill_one(cfg: &Cfg, repo: &str, k: &str, until: std::time::Instant) -> Res<Fi
             loop {
                 // The index stored beside the pack, else (a pack stored before indexes were) the
                 // pack indexed here as it arrives.
-                let o = match fetch_stored(cfg, repo, k)? {
+                let o = match fetch_stored(cfg, repo, k, until)? {
                     Some(o) => o,
                     None => {
                         // Logged: which repositories still need their indexes backfilled.

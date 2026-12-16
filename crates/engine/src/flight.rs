@@ -69,12 +69,14 @@ const LINGER: Duration = Duration::from_secs(600);
 /// Free disk kept beside every flight.
 const DISK_MARGIN: u64 = 1 << 30;
 
-/// What a pack build holds: about this plus [`BUILD_PER_OBJECT`] for each object it counts. Every
-/// fetch and clone measured stayed under 400 MiB at 982k objects (ARCHITECTURE.md), so 400 B an
-/// object is an upper bound with the base included; the base covers the 16 MiB upload part a
-/// cover holds and the 64 KiB chunks and caches of a streamed clone.
-pub(crate) const BUILD_BASE: u64 = 64 * MIB;
-pub(crate) const BUILD_PER_OBJECT: u64 = 400;
+/// What a pack build holds: about this plus [`BUILD_PER_OBJECT`] for each object it may count (the
+/// view's, an upper bound on what a clone sends). Measured by eng-load's bench
+/// (crates/engine/src/upload_bench.rs, 2026-12-16): a clone of githost at 132k objects peaked at
+/// 464-473 MB RSS against a ~180 MB baseline, about 100 MiB plus 2 KiB an object. An earlier
+/// 400 B, read from ARCHITECTURE's "under 400 MiB at 982k objects", admitted five times the builds
+/// the memory holds. To be measured again on githost/program, whose count is larger.
+pub(crate) const BUILD_BASE: u64 = 100 * MIB;
+pub(crate) const BUILD_PER_OBJECT: u64 = 2048;
 /// A fetch with haves counts what the client lacks, mostly a few commits' objects: a fixed weight.
 pub(crate) const FETCH_WEIGHT: u64 = 64 * MIB;
 /// What indexing a pack holds: about this plus [`INDEX_PER_OBJECT`] for each of its objects
