@@ -14,6 +14,7 @@ import { sha256b64url } from "./signin/seal.ts";
 import * as BillingService from "./billing/billing-service.ts";
 import * as DevicePublic from "./device/device-public.ts";
 import * as OAuthPublic from "./oauth/oauth-public.ts";
+import * as BrowserSignIn from "./signin/browser-signin.ts";
 import * as SignInFlow from "./signin/signin-flow.ts";
 
 /** Under the limit? A limiter that fails lets the request through: shedding is no gate. */
@@ -80,6 +81,10 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await SignInFlow.start(access, request, provider());
     case "GET /signin/:provider/callback":
       return await SignInFlow.callback(access, request, provider());
+    case "GET /signin/session":
+      return BrowserSignIn.page(request);
+    case "POST /signin/session":
+      return await BrowserSignIn.signIn(access, request);
     case "GET /signin/link":
       return await SignInFlow.followLink(access, request);
     case "POST /signin/join":
