@@ -204,21 +204,25 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 | `--acceptance`                 | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                                |
 | `--remove`                     | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                                   |
 | `--confirm <prefix>`           | With `--remove`, the prefix again: deletes what it lists.                                                                                                                                                               |
-| `--no-backup-check "<reason>"` | Deploys over a live version that has no verified backup ([below](#before-a-deploy-a-backup-of-whats-live)), saying the reason loudly at the start and the end. For a fix that can't wait; take a backup straight after. |
+| `--no-backup-check "<reason>"` | Deploys with no verified backup from the last 24 hours ([below](#before-a-deploy-a-recent-backup)), saying the reason loudly at the start and the end. For a fix that can't wait; take a backup straight after. |
 
 `githost.config.jsonc` holds the settings that aren't secrets: `signin` ([Sign-in](signin.md)),
 `vars` (Worker settings by name, such as `PLANS`; each goes to the Workers that declare it), and
 `accountId`, which makes a run stop if the host's zone is on another account.
 
-## Before a deploy: a backup of what's live
+## Before a deploy: a recent backup
 
-When the instance already runs a version, the deploy reads `githost-backups/<host>/index.json` and goes on
-only if it lists a backup taken on that version, verified and with nothing failed. It only reads the
-index, so it never needs what taking a backup needs. Only an instance with no Worker live yet skips
-the check: a live one that doesn't answer its version, or has no index (a 404), counts as having no
-backup.
-`--no-backup-check "<reason>"` goes on without one, and says so with the reason; that's for a fix that
-can't wait, with a backup taken right after.
+A deploy over a live instance needs a way back: `githost-backups/<host>/index.json` has to list a
+backup taken in the last 24 hours, verified and with nothing failed. It can be on any commit. Each
+backup records the commit that wrote it, so the way back from a bad deploy is to redeploy that
+commit and restore onto it ([Restore a whole instance](backup.md#restore-a-whole-instance)). A backup of an earlier version is
+still a way back, only an older one. The deploy prints the backup it stands on, with its commit and
+age, at the start and again under "Done".
+
+The deploy only reads the index, so it never needs what taking a backup needs. Only an instance
+with no Worker live yet skips the check. A missing index (a 404) counts as no backup.
+`--no-backup-check "<reason>"` goes on without one, and says so with the reason; that's for a fix
+that can't wait while the latest backup is stale or failed, with a backup taken right after.
 
 ## Scripted clients
 

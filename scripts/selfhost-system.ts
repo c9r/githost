@@ -98,7 +98,12 @@ import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
-import { BACKUP_BUCKET, backupOf, indexKey } from "./selfhost/backup-check.ts";
+import {
+  ageOf,
+  BACKUP_BUCKET,
+  indexKey,
+  recentBackup,
+} from "./selfhost/backup-check.ts";
 import {
   BROWSER_CHECK,
   SCRIPTED_AGENT,
@@ -985,53 +990,44 @@ if (refused.length > 0) {
   say(
     `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
   );
-step("A backup of what's live");
-// The version the instance runs now must have a verified backup before anything goes over it
-// (scripts/selfhost/backup-check.ts). Only an instance with no Worker live yet has nothing to
-// lose: one that's live but doesn't answer its version, or has no index, counts as unbacked.
+step("A recent backup");
+// A deploy's way back is a whole, verified backup no more than a day old, on any commit; without one
+// it goes on and warns, here and at the end
+// (scripts/selfhost/backup-check.ts). The way back is to redeploy that backup's commit and restore
+// onto it. Only an instance with no Worker live yet has nothing to lose.
 let noBackup: string | undefined;
+let backupNote: string | undefined;
 if (liveShapes.size === 0)
   say(`  no Worker of ${host} is live yet: nothing to back up`);
 else {
-  const live = await fetch(`https://${host}/api/instance`, {
-    headers: { "user-agent": SCRIPTED_AGENT },
-    signal: AbortSignal.timeout(20_000),
-  })
-    .then(async (r) =>
-      r.ok ? ((await r.json()) as { version?: unknown }).version : undefined,
-    )
-    .catch(() => undefined);
-  let missing: string | undefined;
-  if (typeof live !== "string" || live === "")
-    missing = `${host}/api/instance didn't answer the live version, so no backup can be matched to it`;
-  else {
-    const r = await run([
-      "r2",
-      "objects",
-      "get",
-      indexKey(host),
-      "--bucket-name",
-      BACKUP_BUCKET,
-    ]);
-    let index: unknown;
-    try {
-      index = r.code === 0 ? JSON.parse(r.stdout) : undefined;
-    } catch {
-      index = undefined;
-    }
-    const backup = backupOf(index, live);
-    if (backup !== undefined)
-      say(
-        `  ${live} has a verified backup: ${BACKUP_BUCKET}/${host}/${backup.dir} (${backup.at}, ${backup.repositories} repositories)`,
-      );
-    else
-      missing = `no verified backup of the live version ${live} in ${BACKUP_BUCKET}/${indexKey(host)}${r.code === 0 ? "" : " (the index couldn't be read)"}`;
+  const r = await run([
+    "r2",
+    "objects",
+    "get",
+    indexKey(host),
+    "--bucket-name",
+    BACKUP_BUCKET,
+  ]);
+  let index: unknown;
+  try {
+    index = r.code === 0 ? JSON.parse(r.stdout) : undefined;
+  } catch {
+    index = undefined;
   }
+  const now = Date.now();
+  const backup = recentBackup(index, now);
+  let missing: string | undefined;
+  if (backup !== undefined) {
+    backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${backup.repositories} repositories`;
+    say(`  the way back: ${backupNote}`);
+  } else
+    missing = `no verified backup from the last 24 hours in ${BACKUP_BUCKET}/${indexKey(host)}${r.code === 0 ? "" : " (the index couldn't be read)"}`;
   const overridden = flags["no-backup-check"];
   if (missing !== undefined) {
     if (overridden !== undefined && overridden.trim() !== "") {
       backupOverride = overridden.trim();
       say(
+        `  !! NO recent verified backup: ${missing}; going on without one, because: ${backupOverride}`,
       );
     } else {
       const why = `${missing}. Take one first, or deploy with --no-backup-check "<the reason>" and have one taken straight after.`;
@@ -1193,6 +1189,10 @@ step("Scripted clients");
 }
 
 step("Done");
+if (backupNote !== undefined)
+  say(
+    `  the way back: redeploy the backup's commit and restore onto it: ${backupNote}`,
+  );
 if (noBackup !== undefined)
   say(
     `  !! deployed WITHOUT a recent verified backup: ${noBackup}\n  !! take one now: until then a bad deploy has no way back`,
