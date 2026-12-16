@@ -115,6 +115,13 @@ function scopedParts(login: string): { owner: string; name: string } | null {
 const validAgentName = (s: string): boolean =>
   validLogin(s) && !USER_ENDPOINTS.has(s.toLowerCase());
 
+/**
+ * Whether `s` is a name no agent may take for what it is, rather than for its shape: a reserved login,
+ * or one of the `/users/{u}/…` endpoints. Its refusal says so (`invalid login: "x" is reserved`).
+ */
+const reservedAgentName = (s: string): boolean =>
+  RESERVED.has(s.toLowerCase()) || USER_ENDPOINTS.has(s.toLowerCase());
+
 /** Whether `s` could be any account's login (a token's claimed login is checked before any DO call). */
 const loginShaped = (s: string): boolean =>
   LOGIN.test(s) || ACCEPTANCE_LOGIN.test(s) || scopedParts(s) !== null;
@@ -129,6 +136,7 @@ const validAcceptanceLogin = (s: string): boolean =>
   ACCEPTANCE_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 
 export {
+  reservedAgentName,
   ACCEPTANCE_AGENTS,
   ACCEPTANCE_LOGIN,
   ACCEPTANCE_ORG,

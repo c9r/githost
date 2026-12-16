@@ -305,6 +305,8 @@ async function postAgent(
   return json(
     {
       ...agentAnswer(call, made.agent, made.token),
+      // Named as the list names it: its display name, null without one (rest agentShape).
+      name: displayName,
       creator:
         creator === undefined ? null : { login: creator.login, id: creator.id },
       chain,
