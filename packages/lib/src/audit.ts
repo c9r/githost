@@ -71,20 +71,50 @@ type AuditCause = Pick<AuditAct, "act" | "by" | "admin" | "through">;
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+const BY_KINDS: readonly AuditBy["kind"][] = [
+  "user",
+  "agent",
+  "connector",
+  "account",
+];
+const THROUGH_KINDS: readonly AuditThrough["kind"][] = [
+  "signed-in",
+  "token",
+  "session",
+  "connector",
+];
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v);
+const textOrNull = (v: unknown): string | null =>
+  typeof v === "string" ? v : null;
+
+/** Who acted, as another object sent it: only the fields an AuditBy has, so nothing else reaches an entry. */
+function parseBy(v: unknown): AuditBy | null {
+  if (!isRecord(v) || !isId(v["id"])) return null;
+  const kind = BY_KINDS.find((k) => k === v["kind"]);
+  const chain = v["chain"];
+  if (kind === undefined || !Array.isArray(chain) || !chain.every(isId))
+    return null;
+  const owner = v["owner"];
+  return { kind, id: v["id"], owner: isId(owner) ? owner : null, chain };
+}
+
+function parseThrough(v: unknown): AuditThrough | null {
+  if (!isRecord(v)) return null;
+  const kind = THROUGH_KINDS.find((k) => k === v["kind"]);
+  return kind === undefined
+    ? null
+    : { kind, id: textOrNull(v["id"]), session: textOrNull(v["session"]) };
+}
+
 /** A cause as another object sent it; null for one this version can't read, which names nobody. */
 function parseCause(v: unknown): AuditCause | null {
   if (!isRecord(v) || typeof v["act"] !== "string") return null;
-  const by = v["by"];
-  const through = v["through"];
-  // Written by githost's own Workers from an Act, under a service claim.
   return {
     act: v["act"],
-    by:
-      isRecord(by) && typeof by["id"] === "number"
-        ? (by as object as AuditBy)
-        : null,
+    by: parseBy(v["by"]),
     admin: v["admin"] === true,
-    through: isRecord(through) ? (through as object as AuditThrough) : null,
+    through: parseThrough(v["through"]),
   };
 }
 
