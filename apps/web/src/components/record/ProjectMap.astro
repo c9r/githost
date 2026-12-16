@@ -29,7 +29,7 @@ const { repo: name, projects, base: ref, board, id } = Astro.props;
       const line = projectLine(p);
       return (
         <li>
-          <a class="map-name" href={recordPath(name, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
+          <a class="map-name" href={recordPath(name, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.title ?? p.name}</a>
           {line !== null && <p class="small muted clamp">{plain(line)}</p>}
           {p.branch !== null && (p.branch.ahead > 0 || projectAheadCapped(p)) && (
             <p class="small muted"><a href={comparePath(name, ref, shortRef(p.branch.name))}>{`${p.branch.ahead}${projectAheadCapped(p) ? "+" : ""} ${p.branch.ahead === 1 && !projectAheadCapped(p) ? "change" : "changes"}`}</a>{` not yet on ${ref}`}</p>

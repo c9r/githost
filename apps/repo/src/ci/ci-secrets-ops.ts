@@ -414,5 +414,6 @@ export {
   sealTo,
   secretsForRun,
   unb64,
+  valueOf as openSecretPut,
   varsOf,
 };

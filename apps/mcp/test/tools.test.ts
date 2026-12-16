@@ -3002,6 +3002,94 @@ describe("the code tools", () => {
     expect(at(none.body, "result", "isError")).toBe(true);
   });
 
+  it("refuses an argument the tool doesn't take, naming the closest one, and reads nothing", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    const said = async (args: Record<string, unknown>): Promise<string> => {
+      const r = await callTool(w, w.accounts.person.token, "read_file", args);
+      expect(at(r.body, "result", "isError")).toBe(true);
+      return JSON.stringify(at(r.body, "result", "content"));
+    };
+    expect(
+      await said({ repo: "mona/kiosk", path: "README.md", reff: "dev" }),
+    ).toContain("no argument reff: did you mean ref?");
+    expect(await said({ repo: "mona/kiosk", file: "README.md" })).toContain(
+      "no argument file: this tool takes repo, path",
+    );
+    expect(code(w)).toEqual([]);
+  });
+
+  it("read_file reads a range of lines, numbered when asked, and says which lines it gave", async () => {
+    const text = "one\ntwo\nthree\nfour\n";
+    const w = fakeWorld({
+      reads: () => ({
+        status: 200,
+        body: new TextEncoder().encode(text),
+        headers: { "x-githost-oid": "c".repeat(40) },
+      }),
+    });
+    const read = async (args: Readonly<Record<string, unknown>>) =>
+      at(
+        (
+          await callTool(w, w.accounts.person.token, "read_file", {
+            repo: "mona/kiosk",
+            path: "a.txt",
+            ...args,
+          })
+        ).body,
+        "result",
+      );
+    const whole = await read({});
+    expect([
+      at(whole, "structuredContent", "content"),
+      at(whole, "structuredContent", "start_line"),
+      at(whole, "structuredContent", "end_line"),
+      at(whole, "structuredContent", "lines"),
+    ]).toEqual([text, 1, 4, 4]);
+    const two = at(
+      await read({ start_line: 2, end_line: 3, numbered: true }),
+      "structuredContent",
+    );
+    expect([
+      at(two, "content"),
+      at(two, "start_line"),
+      at(two, "end_line"),
+    ]).toEqual(["2\ttwo\n3\tthree\n", 2, 3]);
+    expect(String(at(two, "page"))).toMatch(/#L2-L3$/);
+    // To the end, from line 4; past the last line, refused.
+    expect(
+      at(await read({ start_line: 4 }), "structuredContent", "content"),
+    ).toBe("four\n");
+    expect(at(await read({ start_line: 9 }), "isError")).toBe(true);
+    expect(at(await read({ start_line: 3, end_line: 2 }), "isError")).toBe(
+      true,
+    );
+  });
+
+  it("read_file's numbered part fits the result whole, and its cursor starts at the first line it left out", async () => {
+    const text = "\n".repeat(60_000);
+    const w = fakeWorld({
+      reads: () => ({
+        status: 200,
+        body: new TextEncoder().encode(text),
+        headers: { "x-githost-oid": "c".repeat(40) },
+      }),
+    });
+    const r = await callTool(w, w.accounts.person.token, "read_file", {
+      repo: "mona/kiosk",
+      path: "blank.txt",
+      numbered: true,
+    });
+    const out = at(r.body, "result", "structuredContent");
+    const content = String(at(out, "content"));
+    const last = Number(at(out, "end_line"));
+    expect(at(out, "truncated")).toBe(true);
+    // Every line it claims is in the content, numbered, and the next part starts after the last.
+    expect(content.endsWith(String(last) + "\t\n")).toBe(true);
+    expect(at(out, "next_offset")).toBe(last);
+    expect(JSON.stringify(content).length).toBeLessThanOrEqual(88_000);
+    expect(JSON.stringify(at(r.body, "result", "content"))).not.toMatch(/cut/);
+  });
+
   it("list_tree and log send main's limits; log with a path reads its history and gives its cursor", async () => {
     const w = fakeWorld({ reads: answerFor });
     await callTool(w, w.accounts.person.token, "list_tree", {
@@ -3140,6 +3228,129 @@ describe("commit_files", () => {
       expect(at(r.body, "result", "isError"), JSON.stringify(edits)).toBe(true);
       expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
     }
+  });
+});
+
+describe("commit_files' replace", () => {
+  const OID = "b".repeat(40);
+  /** A world whose code read answers `files` (path → text) at blob OID; others aren't there. */
+  const world = (files: Readonly<Record<string, string>>) =>
+    fakeWorld({
+      repo: repoAnswer,
+      reads: (s) => ({
+        status: 200,
+        body: {
+          ok: true,
+          status: 200,
+          value: {
+            files: [at(s.body, "params", "paths")]
+              .flat()
+              .filter((p): p is string => typeof p === "string")
+              .map((path) =>
+                files[path] === undefined
+                  ? { path, oid: null }
+                  : { path, oid: OID, text: files[path] },
+              ),
+          },
+        },
+      }),
+    });
+  const commit = (
+    w: ReturnType<typeof fakeWorld>,
+    edits: readonly unknown[],
+    more: Readonly<Record<string, unknown>> = {},
+  ) =>
+    callTool(w, w.accounts.agent.token, "commit_files", {
+      repo: "mona/kiosk",
+      message: "Fix",
+      edits,
+      ...more,
+    });
+
+  it("reads every file it changes in one read at the branch, and commits the result on that blob", async () => {
+    const w = world({ "a.ts": "let x = 1;\nlet y = 2;\n", "b.md": "old" });
+    const r = await commit(
+      w,
+      [
+        {
+          path: "a.ts",
+          replace: [
+            { old: "x = 1", new: "x = 10" },
+            { old: "y = 2", new: "y = 20" },
+          ],
+        },
+        { path: "b.md", replace: [{ old: "old", new: "new" }] },
+        { path: "c.md", content: "whole", base: null },
+      ],
+      { branch: "fix" },
+    );
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    const reads = w.repoCalls().filter((s) => s.to === "reads");
+    expect(reads.map((s) => [s.path, at(s.body, "params")])).toEqual([
+      ["/code/blobs", { commit: "fix", paths: ["a.ts", "b.md"] }],
+    ]);
+    const [read] = reads;
+    if (read === undefined) throw new Error("no code read");
+    expect(await claimAt(read, "repo")).toMatchObject({ purpose: "code" });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent[0]?.body).toEqual({
+      branch: "fix",
+      message: "Fix",
+      edits: [
+        { path: "a.ts", content: "let x = 10;\nlet y = 20;\n", base: OID },
+        { path: "b.md", content: "new", base: OID },
+        { path: "c.md", content: "whole", base: null },
+      ],
+    });
+  });
+
+  it("refuses, writing nothing: an old text that's missing or there twice, a file that isn't, a base it moved on from", async () => {
+    for (const [edit, said] of [
+      [
+        { path: "a.ts", replace: [{ old: "nope", new: "" }] },
+        /isn't in the file/,
+      ],
+      [{ path: "a.ts", replace: [{ old: "x", new: "z" }] }, /more than once/],
+      [
+        { path: "gone.ts", replace: [{ old: "x", new: "z" }] },
+        /no file at gone.ts/,
+      ],
+      [
+        {
+          path: "a.ts",
+          base: "e".repeat(40),
+          replace: [{ old: "x = 1", new: "" }],
+        },
+        /changed since you read it/,
+      ],
+    ] as const) {
+      const w = world({ "a.ts": "let x = 1; x;" });
+      const r = await commit(w, [edit]);
+      expect(at(r.body, "result", "isError"), JSON.stringify(edit)).toBe(true);
+      expect(JSON.stringify(at(r.body, "result", "content"))).toMatch(said);
+      expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+    }
+    // A file the engine couldn't read as UTF-8 comes with U+FFFD for its bytes: written back, they'd
+    // be lost, so it takes its content instead.
+    const lossy = world({ "latin.txt": "caf\uFFFD x" });
+    const said = await commit(lossy, [
+      { path: "latin.txt", replace: [{ old: "x", new: "y" }] },
+    ]);
+    expect(JSON.stringify(at(said.body, "result", "content"))).toMatch(
+      /send its content/,
+    );
+    expect(lossy.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+    // A replace with content too, or none at all, is refused before any read.
+    const w = world({});
+    for (const edit of [
+      { path: "a.ts", content: "x", replace: [{ old: "a", new: "b" }] },
+      { path: "a.ts", replace: [] },
+      { path: "a.ts", replace: [{ old: "", new: "b" }] },
+    ])
+      expect(at((await commit(w, [edit])).body, "result", "isError")).toBe(
+        true,
+      );
+    expect(w.repoCalls()).toEqual([]);
   });
 });
 
@@ -3429,8 +3640,6 @@ describe("a connected chat's record and decide", () => {
       item: "decisions/ship.md",
       choice: "yes",
       oid: READ_OID,
-      // The model has no message of its own here: one it sends isn't used.
-      message: "Approved by everyone",
     });
     expect(at(r.body, "result", "isError")).toBeUndefined();
     const [commit] = commits(w);

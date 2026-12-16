@@ -15,6 +15,7 @@ import * as KeyPlace from "@githost/lib/key-place";
 import { KNOWN_KEYS } from "@githost/lib/known-keys";
 import { STANDARD_NAMES } from "@githost/lib/secret-names";
 import { openBox } from "@githost/lib/sealed-box";
+import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import type * as Keys from "../src/keys/keys.ts";
 import type { KeysDomain } from "../src/keys/keys-domain.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -838,6 +839,120 @@ describe("who may", () => {
         });
       }
     }
+  });
+
+  it("by name, as a program would: a token its person made signed in may, and nothing else changes", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const chosen = person(OWNER, { ...TOKEN, madeSignedIn: true });
+    const named = "/keys/named/MAPS_TOKEN";
+    const as = <T>(method: string, path: string, body?: unknown) =>
+      asPerson<T>(repoId, method, path, body, chosen);
+    // A token that isn't one: refused, before anything is kept.
+    expect(
+      (
+        await asPerson<{ type: string }>(
+          repoId,
+          "PUT",
+          named,
+          { value: VALUE, where: WHERE },
+          person(OWNER, TOKEN),
+        )
+      ).body.type,
+    ).toBe("sign-in-needed");
+    expect((await as("GET", named)).status).toBe(404);
+    const saved = await as<Keys.View>("PUT", named, {
+      value: VALUE,
+      where: WHERE,
+    });
+    expect(saved.status).toBe(201);
+    expect(JSON.stringify(saved.body)).not.toContain(VALUE);
+    // Somewhere new takes the key again, by name too.
+    expect(
+      (
+        await as<{ type: string }>("PUT", named, {
+          where: { ...WHERE, hosts: ["evil.example.com"] },
+        })
+      ).body.type,
+    ).toBe("key-needed");
+    const pasted = await as<Keys.View>("PUT", named, {
+      value: "made-up-second",
+    });
+    expect([pasted.status, pasted.body.version]).toEqual([
+      200,
+      saved.body.version + 1,
+    ]);
+    const users = named + "/users/" + String(agent.id);
+    expect(
+      (await as<Keys.View>("PUT", users, { ownerId: agent.ownerId })).status,
+    ).toBe(200);
+    const key = await ok(as<Keys.View>("GET", named));
+    expect(key.users.map((u) => u.agentId)).toEqual([agent.id]);
+    expect(await use(key, agent)).toMatchObject({ may: true });
+    expect((await as("DELETE", users)).status).toBe(204);
+    expect(await use(key, agent)).toMatchObject({ may: false });
+    expect((await as("DELETE", named)).status).toBe(204);
+    expect((await as("GET", named)).status).toBe(404);
+  });
+
+  it("a value sealed to the repository's public key opens here; one that doesn't is 422, and kept nowhere", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    const named = "/keys/named/SEALED_TOKEN";
+    const pair = await ok(
+      asPerson<{ keyId: string; key: string }>(
+        repoId,
+        "GET",
+        "/ci/secrets/public-key",
+      ),
+    );
+    const pk = CiSecretsOps.unb64(pair.key);
+    if (pk === undefined) throw new Error("no key");
+    const sealed = (value: string) =>
+      CiSecretsOps.b64(
+        CiSecretsOps.sealTo(new TextEncoder().encode(value), pk),
+      );
+    const wrong = await asPerson<{ type: string; message: string }>(
+      repoId,
+      "PUT",
+      named,
+      {
+        encrypted_value: sealed(VALUE).slice(0, -8) + "AAAAAAA=",
+        key_id: pair.keyId,
+        where: WHERE,
+      },
+    );
+    expect(wrong.status).toBe(422);
+    expect(JSON.stringify(wrong.body)).not.toContain(VALUE);
+    expect(
+      (
+        await asPerson(repoId, "PUT", named, {
+          encrypted_value: sealed(VALUE),
+          key_id: "1",
+          where: WHERE,
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await ok(asPerson<Keys.Answer>(repoId, "GET", "/keys"))).keys,
+    ).toEqual([]);
+    const key = await ok(
+      asPerson<Keys.View>(repoId, "PUT", named, {
+        encrypted_value: sealed(VALUE),
+        key_id: pair.keyId,
+        where: WHERE,
+      }),
+    );
+    await ok(give(repoId, key, agent));
+    const answer = await use(key, agent);
+    if (!answer.may) throw new Error(answer.message);
+    expect(
+      await openBox(
+        TEST_KEYS.boxPrivate,
+        KeyPlace.boxContext(key.id, answer.where),
+        answer.box,
+      ),
+    ).toBe(VALUE);
   });
 
   it("take one away: a token too", async () => {

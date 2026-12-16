@@ -123,6 +123,8 @@ interface KeyRow {
   readonly name: string;
   readonly about: string;
   readonly where: KeyPlace.Place;
+  /** As a key's view has it: a change by name names it. */
+  readonly version: number;
   /** The first LISTED_USERS it was given to, and how many there are in all. */
   readonly users: readonly UserView[];
   readonly userCount: number;
