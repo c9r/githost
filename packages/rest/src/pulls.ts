@@ -710,19 +710,22 @@ export async function createReview(
     body,
     ...comments.map((c) => c.body),
   ]);
+  const event = oneOf(b, "event", [
+    "APPROVE",
+    "REQUEST_CHANGES",
+    "COMMENT",
+  ] as const);
+  // Without an event it's pending, and tells nobody until it's submitted: the Repo refuses mentions.
+  const told: MentionsIn = event === undefined ? () => ({}) : mentionsIn;
   const review: WireReview = {
-    event: oneOf(b, "event", [
-      "APPROVE",
-      "REQUEST_CHANGES",
-      "COMMENT",
-    ] as const),
+    event,
     body,
     commitOid: text(b, "commit_id"),
     comments:
       comments.length === 0
         ? undefined
-        : comments.map((c) => ({ ...c, ...mentionsIn(c.body, reach) })),
-    ...mentionsIn(body, reach),
+        : comments.map((c) => ({ ...c, ...told(c.body, reach) })),
+    ...told(body, reach),
   };
   const v = await submitReview(deps.collab, d.id, number, review);
   const names = await namesOf(deps, [], saidIds(v));

@@ -527,6 +527,15 @@ interface PullEdit {
   readonly number: number;
   readonly patch: Pulls.Patch;
   readonly mentions: readonly Repo.AccountId[];
+  /** The new base's rule keeps approvals when the change moves (dismiss_stale_reviews off). */
+  readonly keepApprovals?: boolean | undefined;
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+}
+
+/** Whether pattern lists `refs` (can()'s) let their holder act on branch `base`. */
+function reaches(refs: readonly (readonly string[])[], base: string): boolean {
+  return refs.every((list) => matchesAny("refs/heads/" + base, list));
 }
 
 /** Whether a verdict by `acting` is inside the branches they're held to; never when that's unknown. */
@@ -616,6 +625,7 @@ function editPull(
         number: edit.number,
         patch: { title: patch.title, body: patch.body, state: patch.state },
         mentions: edit.mentions,
+        teamMentions: edit.teamMentions,
       },
       now,
     );
@@ -1149,6 +1159,8 @@ function writeComments(
   now: number,
   /** Whom this review tells (reviewTell): each account once. */
   tell: ReviewTell = reviewTell(comments),
+  /** The members of the teams a lone comment mentions; a review's are its own to tell. */
+  teamMentions: readonly Repo.AccountId[] = [],
 ): void {
   const { sql } = access.context;
   comments.forEach((c, i) => {
@@ -1223,6 +1235,7 @@ function writeComments(
       },
       now,
       mentions,
+      teamMentions,
     );
   });
 }
@@ -1241,6 +1254,11 @@ function settleReview(
   asked: {
     readonly mentions: readonly Repo.AccountId[];
     readonly reach: Issues.ReachChoices;
+    /**
+     * The members of the teams it mentions, in its summary or its comments: told by the review, in
+     * one event, since each hears of the thread once either way.
+     */
+    readonly teamMentions?: readonly Repo.AccountId[] | undefined;
     /** Whom its review tells, its comments' told already (reviewTell). */
     readonly tell?: ReviewTell;
   },
@@ -1302,6 +1320,7 @@ function settleReview(
     },
     now,
     mentions,
+    asked.teamMentions,
   );
   touch(access, row.number, now);
   refreshWaiting(access, row.number);
@@ -1320,6 +1339,8 @@ function submitReview(
   clock: number,
   /** Given through a decision: the accounts that handed it on (the decisions aspect). */
   delegatedBy: readonly Repo.AccountId[] = [],
+  /** The members of the teams it mentions anywhere (NotifyTeams.expand). */
+  teamMentions: readonly Repo.AccountId[] = [],
 ): Pulls.ReviewVal {
   const comments = create.comments ?? [];
   if (comments.length > Pulls.MAX_REVIEW_COMMENTS)
@@ -1433,6 +1454,7 @@ function submitReview(
         mentions: create.mentions ?? [],
         reach: create.reach ?? new Map(),
         tell,
+        teamMentions,
       },
       now,
       delegatedBy,
@@ -1609,6 +1631,7 @@ function submitPending(
   asked: {
     readonly mentions: readonly Repo.AccountId[];
     readonly reach: Issues.ReachChoices;
+    readonly teamMentions?: readonly Repo.AccountId[] | undefined;
   } = { mentions: [], reach: new Map() },
 ): Pulls.ReviewVal {
   const { context } = access;
@@ -1796,6 +1819,8 @@ function commentOnLine(
   number: number,
   comment: Pulls.ReviewCommentCreate,
   clock: number,
+  /** The members of the teams it mentions (NotifyTeams.expand). */
+  teamMentions: readonly Repo.AccountId[] = [],
 ): Pulls.ReviewCommentVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -1822,6 +1847,8 @@ function commentOnLine(
       [comment],
       [commentId],
       now,
+      undefined,
+      teamMentions,
     );
     touch(access, number, now);
     refreshWaiting(access, number);

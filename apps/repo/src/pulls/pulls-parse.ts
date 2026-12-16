@@ -78,6 +78,7 @@ function parsePullOpen(body: unknown): {
 function parsePullPatch(body: unknown): {
   readonly patch: Pulls.Patch;
   readonly mentions: readonly Repo.AccountId[];
+  readonly teams: readonly string[];
 } {
   const b = Parse.record(body);
   return {
@@ -93,6 +94,7 @@ function parsePullPatch(body: unknown): {
       ),
     },
     mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
+    teams: Parse.teamSlugs(b),
   };
 }
 
@@ -143,6 +145,7 @@ function lineComment(v: unknown, field: string): Pulls.ReviewCommentCreate {
         : oid(c["commitOid"], field + ".commitOid"),
     inReplyTo,
     mentions: Parse.mentionIds(c["mentions"], field + ".mentions"),
+    mentionedTeams: Parse.teamSlugs(c),
     reach: IssuesReach.parseReach(c["reach"]),
   };
 }
@@ -170,6 +173,7 @@ function parseReview(body: unknown): Pulls.ReviewCreate {
     ),
     teams: Parse.optIds(b["teams"], "teams"),
     mentions: Parse.mentionIds(b["mentions"], "mentions"),
+    mentionedTeams: Parse.teamSlugs(b),
     reach: IssuesReach.parseReach(b["reach"]),
   };
 }
@@ -180,6 +184,7 @@ function parseSubmit(body: unknown): {
   readonly body: string | undefined;
   /** What the whole review mentions, and how they hear it: asked at submit, not per draft. */
   readonly mentions: readonly Repo.AccountId[];
+  readonly teams: readonly string[];
   readonly reach: Issues.ReachChoices;
 } {
   const b = Parse.record(body);
@@ -187,6 +192,7 @@ function parseSubmit(body: unknown): {
     event: Parse.oneOf(VERDICTS, b["event"], "event"),
     body: Parse.optStr(b["body"], "body"),
     mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
+    teams: Parse.teamSlugs(b),
     reach: IssuesReach.parseReach(b["reach"]),
   };
 }

@@ -419,7 +419,7 @@ async function routeIssues(
       );
     }
     case "PATCH /issues/:number(\\d+)": {
-      const { patch, mentions } = Parse.parseIssuePatch(
+      const { patch, mentions, teams } = Parse.parseIssuePatch(
         await readBody(request),
       );
       const acting = await writer(
@@ -427,11 +427,19 @@ async function routeIssues(
         issueAction("issues:write", "pulls:write"),
       );
       await mustAssign(access, "assignees", patch.assignees);
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        NotifyTeams.newlyMentioned(
+          patch.body === undefined ? [] : teams,
+          IssuesSql.selectRow(sql, number())?.body ?? "",
+        ),
+        acting.actor.accountId,
+      );
       const edited = access.context.storage.transactionSync(() => {
         const e = IssuesOps.editIssue(
           access,
           acting,
-          { number: number(), patch, mentions },
+          { number: number(), patch, mentions, teamMentions },
           now,
         );
         // A pull closed through its issue part turns its auto-merge off; reopened, it's listed
@@ -456,15 +464,20 @@ async function routeIssues(
       return json(edited);
     }
     case "POST /issues/:number(\\d+)/promote": {
-      const { promotion, mentions } = Parse.parsePromotion(
+      const { promotion, mentions, teams } = Parse.parsePromotion(
         await readBody(request),
       );
       const acting = await writer(access, "issues:write");
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        teams,
+        acting.actor.accountId,
+      );
       return json(
         IssuesOps.promoteItem(
           access,
           acting,
-          { number: number(), promotion, mentions },
+          { number: number(), promotion, mentions, teamMentions },
           now,
         ),
         201,

@@ -92,9 +92,9 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/pulls/:number(\\d+)",
     accepts: write,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Edit: title, body and state through the issue part's rules; base, draft and maintainer edits for the author or write. Prior values are kept.",
+      "Edit: title, body and state through the issue part's rules; base, draft and maintainer edits for the author or write. Prior values are kept. Teams a new body newly mentions are expanded (1).",
   },
   {
     aspect: "pulls",
@@ -127,9 +127,9 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews",
     accepts: write,
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "Review (pulls:review): with an event, submitted with its line comments; without, the caller's pending review. An author can't approve or request changes on their own. can() 1, then for its line comments' diff hunks a fork head's loan ≤1 and the engine ≤1.",
+      "Review (pulls:review): with an event, submitted with its line comments; without, the caller's pending review. An author can't approve or request changes on their own. can() 1, then for its line comments' diff hunks a fork head's loan ≤1 and the engine ≤1. Teams it mentions are expanded (1).",
   },
   {
     aspect: "pulls",
@@ -180,9 +180,9 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews/pending/events",
     accepts: [principal, COLLAB],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Submit the caller's pending review with an event; it and its comments keep their ids.",
+      "Submit the caller's pending review with an event; it and its comments keep their ids. Teams it mentions are expanded (1).",
   },
   {
     aspect: "pulls",
@@ -240,9 +240,9 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/pulls/:number(\\d+)/comments",
     accepts: write,
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201; 409 when `commitOid` (the head the diff was read at) isn't the head now. Stored with its diff hunk: can() 1, a fork head's loan ≤1, the engine 1.",
+      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201; 409 when `commitOid` (the head the diff was read at) isn't the head now. Stored with its diff hunk: can() 1, a fork head's loan ≤1, the engine 1. Teams it mentions are expanded (1).",
   },
   {
     aspect: "pulls",

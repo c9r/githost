@@ -28,7 +28,6 @@ import {
   isResult,
   iso,
   loginOf,
-  mentionIds,
   mentionLogins,
   pageOf,
   positive,
@@ -431,7 +430,7 @@ const openPullRequest: Tool = {
         head,
         base: { ref: base, repoId },
         draft: a.draft === true ? true : undefined,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     return toolResult(
@@ -525,7 +524,7 @@ const updatePullRequest: Tool = {
         state,
         base,
         draft,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     return toolResult(

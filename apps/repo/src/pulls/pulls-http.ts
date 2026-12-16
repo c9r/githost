@@ -17,6 +17,7 @@ import {
   writer,
 } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
@@ -84,6 +85,17 @@ function orderOf(url: URL): Pulls.PageOrder {
 }
 
 /** Every route of PULLS_ROUTES: the row, the caller, one op. */
+/** The teams a review mentions in its summary or any comment, the first MAX_MENTION_TEAMS. */
+function teamsOfReview(review: Pulls.ReviewCreate): readonly string[] {
+  return [
+    ...new Set(
+      [review, ...(review.comments ?? [])].flatMap(
+        (t) => t.mentionedTeams ?? [],
+      ),
+    ),
+  ].slice(0, MAX_MENTION_TEAMS);
+}
+
 /**
  * Who may give a review: `pulls:review`, and for a verdict (approve or request changes) on the
  * pull's base branch too, so a ref-scoped caller decides nothing outside its refs (main's gate,
@@ -335,10 +347,18 @@ async function routePulls(
       );
     }
     case "PATCH /pulls/:number(\\d+)": {
-      const { patch, mentions } = PullsParse.parsePullPatch(
+      const { patch, mentions, teams } = PullsParse.parsePullPatch(
         await readBody(request),
       );
       const acting = await writer(access, "pulls:write");
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        NotifyTeams.newlyMentioned(
+          patch.body === undefined ? [] : teams,
+          IssuesSql.selectRow(sql, number())?.body ?? "",
+        ),
+        acting.actor.accountId,
+      );
       const edited = tx(() => {
         const before = PullsSql.selectRow(sql, number())?.baseRef;
         const e = PullsOps.editPull(
@@ -348,6 +368,7 @@ async function routePulls(
             number: number(),
             patch,
             mentions,
+            teamMentions,
           },
           now,
         );
@@ -413,6 +434,16 @@ async function routePulls(
     case "POST /pulls/:number(\\d+)/reviews": {
       const asked = PullsParse.parseReview(await readBody(request));
       const acting = await reviewer(access, number(), asked.event);
+      // A pending review tells nobody yet: its mentions are asked when it's submitted. Before
+      // the hunks, after which nothing may wait (withHunks).
+      const teamMentions =
+        asked.event === undefined
+          ? []
+          : await NotifyTeams.expand(
+              access.context,
+              teamsOfReview(asked),
+              acting.actor.accountId,
+            );
       const review = {
         ...asked,
         comments: await withHunks(
@@ -430,6 +461,8 @@ async function routePulls(
             number(),
             review,
             now,
+            [],
+            teamMentions,
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
@@ -516,10 +549,15 @@ async function routePulls(
       );
     }
     case "POST /pulls/:number(\\d+)/reviews/pending/events": {
-      const { event, body, mentions, reach } = PullsParse.parseSubmit(
+      const { event, body, mentions, teams, reach } = PullsParse.parseSubmit(
         await readBody(request),
       );
       const acting = await reviewer(access, number(), event);
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        teams,
+        acting.actor.accountId,
+      );
       return json(
         tx(() => {
           const r = PullsOps.submitPending(
@@ -529,7 +567,7 @@ async function routePulls(
             event,
             body,
             now,
-            { mentions, reach },
+            { mentions, teamMentions, reach },
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
@@ -614,6 +652,11 @@ async function routePulls(
     case "POST /pulls/:number(\\d+)/comments": {
       const asked = PullsParse.parseLineComment(await readBody(request));
       const acting = await writer(access, "pulls:write");
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        asked.mentionedTeams ?? [],
+        acting.actor.accountId,
+      );
       const [comment = asked] = await withHunks(
         access,
         number(),
@@ -621,7 +664,14 @@ async function routePulls(
         null,
       );
       return json(
-        PullsOps.commentOnLine(access, acting, number(), comment, now),
+        PullsOps.commentOnLine(
+          access,
+          acting,
+          number(),
+          comment,
+          now,
+          teamMentions,
+        ),
         201,
       );
     }

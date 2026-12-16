@@ -134,29 +134,6 @@ function idsOf(
   return ids;
 }
 
-/**
- * Who a text @mentions, as ids, from the logins rest's bodies link (bodies.ts candidates). An
- * `owner/name` is that owned agent. A bare `@name` is the repository owner's agent of that name
- * when there is one, as the engine links it, else the person. Unknown names mention no one.
- */
-function mentionIds(
-  names: WriteNames,
-  text: string | undefined,
-  full: string,
-): readonly number[] {
-  const owner = full.slice(0, full.indexOf("/")).toLowerCase();
-  const ids = new Set<number>();
-  for (const login of mentionLogins(text, full)) {
-    const key = login.toLowerCase();
-    const id = key.includes("/")
-      ? names.agents.get(key)?.id
-      : (names.agents.get(owner + "/" + key)?.id ??
-        names.accounts.get(key)?.id);
-    if (id !== undefined) ids.add(id);
-  }
-  return [...ids];
-}
-
 /** The logins a text might mention, for the directory batch: rest's candidates. */
 function mentionLogins(
   text: string | undefined,
@@ -233,7 +210,6 @@ export {
   isResult,
   iso,
   loginOf,
-  mentionIds,
   mentionLogins,
   pageOf,
   positive,

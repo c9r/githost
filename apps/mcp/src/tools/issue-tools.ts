@@ -32,7 +32,6 @@ import {
   isResult,
   iso,
   loginOf,
-  mentionIds,
   mentionLogins,
   pageOf,
   positive,
@@ -381,7 +380,7 @@ const openIssue: Tool = {
         body,
         labels,
         assignees: assignees === undefined ? undefined : ids,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     const url = pageOf(ctx, names, opened.number, false);
@@ -465,7 +464,7 @@ const updateIssue: Tool = {
         stateReason: reason,
         labels,
         assignees: assignees === undefined ? undefined : ids,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     return toolResult(
@@ -665,7 +664,7 @@ const editComment: Tool = {
     const edited = await ctx.call("repo", (token) =>
       IssuesClient.editComment(collab(ctx, token), repoId, id, {
         body,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     return toolResult(

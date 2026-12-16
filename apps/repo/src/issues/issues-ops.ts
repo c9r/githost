@@ -587,6 +587,8 @@ interface IssueEdit {
   readonly number: number;
   readonly patch: Issues.Patch;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
 /**
@@ -609,6 +611,8 @@ interface IssuePromote {
   readonly number: number;
   readonly promotion: Issues.Promotion;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
 /**
@@ -643,6 +647,7 @@ function promoteItem(
           body: promotion.body ?? "",
         },
         mentions: promote.mentions,
+        teamMentions: promote.teamMentions,
       },
       now,
     );
@@ -798,6 +803,7 @@ function applyIssueEdit(
         { changes, named: [...named] },
         now,
         edit.mentions,
+        edit.teamMentions,
       );
     row = mustIssueRow(access, edit.number);
     if (patch.state !== undefined)

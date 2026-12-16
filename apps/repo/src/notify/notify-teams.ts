@@ -34,4 +34,23 @@ async function expandTeamMentions(
   }
 }
 
-export { expandTeamMentions as expand };
+/**
+ * The teams among `slugs` that `before`, an edited text as it was, didn't already mention: an edit
+ * tells a team once, not every time its text is touched. The repository's owner isn't named here,
+ * so `@anyone/<slug>` there counts as the team: at worst one that moved to another owner's name is
+ * not told.
+ */
+function newlyMentioned(
+  slugs: readonly string[],
+  before: string,
+): readonly string[] {
+  if (slugs.length === 0) return slugs;
+  const named = new Set(
+    [...before.matchAll(/@[\w-]+\/([\w.-]+)/g)].map((m) =>
+      (m[1] ?? "").toLowerCase().replace(/[._-]+$/, ""),
+    ),
+  );
+  return slugs.filter((s) => !named.has(s.toLowerCase()));
+}
+
+export { expandTeamMentions as expand, newlyMentioned };

@@ -409,7 +409,7 @@ describe("team mentions over HTTP", () => {
     const { stub } = await repo("public", f);
     const opened = await call(stub, OWNER, "POST", "/issues", {
       title: "Ask @acme/core",
-      teams: ["core", "nobody"],
+      mentionedTeams: ["core", "nobody"],
     });
     expect(opened.status).toBe(201);
     // MEMBER joins the team; the next mention reaches them, with no copy to go stale.
@@ -417,7 +417,7 @@ describe("team mentions over HTTP", () => {
     const commented = await call(stub, OWNER, "POST", "/issues/1/comments", {
       body: "@acme/core, again",
       mentions: [OTHER],
-      teams: ["core"],
+      mentionedTeams: ["core"],
     });
     expect(commented.status).toBe(201);
     // A text that names no team costs no call.
@@ -447,7 +447,7 @@ describe("team mentions over HTTP", () => {
     f.calls.length = 0;
     const many = await call(stub, OWNER, "POST", "/issues/1/comments", {
       body: "Everyone",
-      teams: Array.from({ length: 12 }, (_, i) => "t" + String(i)),
+      mentionedTeams: Array.from({ length: 12 }, (_, i) => "t" + String(i)),
     });
     expect(many.status).toBe(201);
     expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([
@@ -461,13 +461,13 @@ describe("team mentions over HTTP", () => {
     const { stub } = await repo("public", f);
     const down = await call(stub, OWNER, "POST", "/issues", {
       title: "Ask @acme/down",
-      teams: ["down"],
+      mentionedTeams: ["down"],
     });
     expect(down.status).toBe(201);
     const agents = await repo("public", f, AGENT_OWNED);
     const opened = await call(agents.stub, OWNER, "POST", "/issues", {
       title: "Ask @bot/core",
-      teams: ["core"],
+      mentionedTeams: ["core"],
     });
     expect(opened.status).toBe(201);
     expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([

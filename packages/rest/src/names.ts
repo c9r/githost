@@ -228,8 +228,8 @@ export async function writeNames(
 }
 
 /**
- * Who a text @mentions, as the `mentions` Repo's writes take (left out when it mentions no one),
- * and how those `asked` for are to hear it, as their `reach`: resolved from the write's one
+ * Who a text @mentions, as the `mentions` and `mentionedTeams` Repo's writes take (each left out when
+ * it mentions none; whether a team exists is Repo's to find), and how those `asked` for are to hear it, as their `reach`: resolved from the write's one
  * directory batch, so a login the batch had no room for mentions no one.
  */
 export type MentionsIn = (
@@ -237,6 +237,7 @@ export type MentionsIn = (
   asked?: ReachAsked,
 ) => {
   readonly mentions?: readonly number[];
+  readonly mentionedTeams?: readonly string[];
   readonly reach?: { readonly [accountId: string]: ReachChoice };
 };
 
@@ -247,18 +248,22 @@ export function mentionsAmong(
   full: string,
   asked?: ReachAsked,
 ): ReturnType<MentionsIn> {
+  if (text === undefined || text === "") return {};
   const owner = full.slice(0, full.indexOf("/"));
+  const { teams } = candidates(text, full);
+  const told = teams.length === 0 ? {} : { mentionedTeams: teams };
   const ids = mentionIds(
     found,
     mentionCandidates([text], full, MAX_LOOKUP),
     owner,
   );
-  if (ids.length === 0) return {};
+  if (ids.length === 0) return told;
   const reach = new Map<string, ReachChoice>();
   for (const [login, choice] of asked ?? [])
     for (const id of mentionIds(found, [login], owner))
       if (ids.includes(id)) reach.set(String(id), choice);
   return {
+    ...told,
     mentions: ids,
     ...(reach.size === 0 ? {} : { reach: Object.fromEntries(reach) }),
   };
@@ -343,4 +348,21 @@ export async function repoAndMentions(
 ): Promise<{ readonly repo: DirectoryRepo; readonly mentionsIn: MentionsIn }> {
   const { repo, mentionsIn } = await writeNames(deps, owner, name, [], texts);
   return { repo, mentionsIn };
+}
+
+/**
+ * Who `texts` @mention in repository `owner/name`, for a write that has the repository already (the
+ * GraphQL API's, by node id): one directory batch, or no call when they mention no one.
+ */
+export async function mentionsOf(
+  deps: Deps,
+  owner: string,
+  name: string,
+  texts: readonly (string | undefined)[],
+): Promise<MentionsIn> {
+  const full = owner + "/" + name;
+  const logins = mentionCandidates(texts, full, MAX_LOOKUP);
+  if (logins.length === 0) return () => ({});
+  const found = await repoAndLogins(deps.directory, owner, name, logins);
+  return (text, asked) => mentionsAmong(found, text, full, asked);
 }

@@ -219,7 +219,10 @@ async function addPendingComment(
   access: CollabAccess,
   repoId: number,
   number: number,
-  comment: Omit<Pulls.ReviewCommentCreate, "mentions" | "reach">,
+  comment: Omit<
+    Pulls.ReviewCommentCreate,
+    "mentions" | "mentionedTeams" | "reach"
+  >,
 ): Promise<Pulls.PendingReviewVal> {
   return (
     await callRepo(
@@ -294,6 +297,7 @@ async function submitPending(
     readonly body?: string;
     /** Whom the whole review mentions, and how they hear it. */
     readonly mentions?: readonly number[];
+    readonly mentionedTeams?: readonly string[];
     readonly reach?: WireReach;
   },
 ): Promise<Pulls.ReviewVal> {
