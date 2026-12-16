@@ -274,7 +274,7 @@ const now = Date.now();
           </div>
           {removing && (
             <Confirm id="remove" title={`Remove ${key.name}?`} action={here} value="remove" confirm="Remove it" cancel={`${here}#key`}>
-              {users.length === 0 ? "No agent may use it." : `${users.length === 1 ? shown(users[0]!) : `${String(users.length)} agents`} can use it now, and the next use fails.`} githost forgets the key. It still works at {hosts} until you end it there.
+              {users.length === 0 ? "No agent may use it." : `${users.length === 1 ? `${shown(users[0]!)} uses it now. Its` : `${String(users.length)} agents use it now. Their`} next use will fail.`} githost forgets the key. It still works at {hosts} until you end it there.
               <input slot="fields" type="hidden" name="was" value={key.name} />
             </Confirm>
           )}

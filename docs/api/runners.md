@@ -29,7 +29,8 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/claude-key
 ```
 
 Anthropic bills you for what your agents use. An organization's owners give its key at
-`/api/v3/orgs/<org>/claude-key`, and its agents run on that one.
+`/api/v3/orgs/<org>/claude-key`, and its agents run on that one. On the web, it's **On githost** under **Settings › Where agents run**,
+or the organization's.
 
 | Request                      | What it does                                                                                                                                                    |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -40,9 +41,15 @@ Anthropic bills you for what your agents use. An organization's owners give its 
 - **githost asks Anthropic whether it takes the key as you give it,** and keeps it only if it does. It
   asks for the list of models, which costs nothing. So it proves the key works, not that its account
   has credit: low credit shows on the agent's first request, in Anthropic's words. The refusals, by
-  `type`: `subscription-token`, a Claude subscription's sign-in rather than an API key (422);
+  `type`: `subscription-token`, a Claude subscription's sign-in rather than an API key, from anyone but
+  a site administrator (422);
   `key-refused`, Anthropic refused it, in its own words (422); `anthropic-away`, Anthropic didn't
   answer well, so nothing was kept: try again (503).
+- **A site administrator may give their own subscription's token instead,** the long-lived one
+  `claude setup-token` makes, for their own agents or their organization's. Anthropic asks that a
+  subscriber sign in to Claude only through its own flow, so githost keeps nobody else's. A token isn't
+  checked as it's given: the agent's first request shows whether it works. `GET` says which was given,
+  `"kind": "key"` or `"token"`.
 - **It's asked again each time an agent's container starts.** A key Anthropic no longer takes refuses
   the start before any container is made, and the session says so in Anthropic's words.
 - **The key never enters a container.** githost adds it to the agent's requests to Claude on their way
@@ -207,7 +214,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 `goal` is an issue, `{"repo", "number"}`, or an issue file, `{"repo", "path"}`; `message` (up
 to 10,000 characters) is what the session hears first. Both are optional.
 
-`runner` left out, the agent runs in [its own container](#run-agents-in-githosts-containers) when its
+`"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
+422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
+Claude key. `runner` left out, a helper started by an agent running on one of the owner's computers
+starts beside it while that computer has room; otherwise the agent runs in its own container when its
 owner has given a Claude key. Without one, githost picks one of the owner's machines: an online one (it called in the last
 3 minutes) with room, the most room first, else the one seen most recently, online or not, full or
 not, since its queue holds the start until it has a place. The answer then has `picked`: `{"id",
