@@ -148,6 +148,25 @@ void describe("a flight's room", () => {
       assert.ok(!endsFlight(line), line);
   });
 
+  void it("looks only at a line's start, however long an inline line is", async () => {
+    const big = "A".repeat(1_400_000);
+    const text = `{"stored":0}\n{"inline":"${big}","total":4,"trailer":"x"}\n`;
+    const bytes = new TextEncoder().encode(text);
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < bytes.length; i += 1000)
+          c.enqueue(bytes.slice(i, i + 1000));
+        c.close();
+      },
+    });
+    let ends = 0;
+    const out = await new Response(
+      watchingFollow(body, () => (ends += 1)),
+    ).text();
+    assert.equal(out.length, text.length);
+    assert.equal(ends, 1);
+  });
+
   void it("passes a follow through unchanged, and sees its end across chunks, once", async () => {
     const text =
       '{"stored":0}\n{}\n{"done":true,"total":9,"trailer":"x","parts":1}\n';

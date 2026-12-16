@@ -182,19 +182,22 @@ export class FlightHolds {
   }
 }
 
-/** Whether a follow's NDJSON line is a JSON object saying the flight ended: `done`, `inline` or `failed`. */
-export function endsFlight(line: string): boolean {
-  if (line.trim() === "") return false;
-  try {
-    const v: unknown = JSON.parse(line);
-    return (
-      typeof v === "object" &&
-      v !== null &&
-      ("done" in v || "inline" in v || "failed" in v)
-    );
-  } catch {
-    return false;
-  }
+/** How much of a follow's line is looked at: an end says so in its first few keys. */
+const LOOKED_AT = 64;
+
+/**
+ * Whether the start of a follow's NDJSON line says the flight ended: `"done":true`, `"inline":`
+ * or `"failed":true` in its first LOOKED_AT characters. Only the start is kept, so an `inline`
+ * line of a megabyte of base64 costs nothing more than a short one (rev-eng).
+ */
+export function endsFlight(lineStart: string): boolean {
+  const head = lineStart.slice(0, LOOKED_AT).replace(/\s/g, "");
+  return (
+    head.startsWith("{") &&
+    (head.includes('"done":true') ||
+      head.includes('"inline":') ||
+      head.includes('"failed":true'))
+  );
 }
 
 /**
@@ -207,20 +210,29 @@ export function watchingFollow(
   end: () => void,
 ): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder();
-  let partial = "";
+  // The current line's first LOOKED_AT characters, never more.
+  let head = "";
   let ended = false;
   return body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         controller.enqueue(chunk);
         if (ended) return;
-        const lines = (partial + decoder.decode(chunk, { stream: true })).split(
-          "\n",
-        );
-        partial = lines.pop() ?? "";
-        if (lines.some(endsFlight)) {
-          ended = true;
-          end();
+        const text = decoder.decode(chunk, { stream: true });
+        let at = 0;
+        for (;;) {
+          const nl = text.indexOf("\n", at);
+          const piece = nl === -1 ? text.slice(at) : text.slice(at, nl);
+          if (head.length < LOOKED_AT)
+            head += piece.slice(0, LOOKED_AT - head.length);
+          if (nl === -1) break;
+          if (endsFlight(head)) {
+            ended = true;
+            end();
+            return;
+          }
+          head = "";
+          at = nl + 1;
         }
       },
     }),
