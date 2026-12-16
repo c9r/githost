@@ -5,6 +5,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
+  SqlStorage,
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
@@ -924,6 +925,67 @@ describe("ci check-run annotations", () => {
     ).json<Ci.CommitAnnotations>();
     expect(all.items).toHaveLength(CiSql.MAX_FOR_SHA);
     expect(all).toMatchObject({ total: CiSql.MAX_PER_CHECK, dropped: 3 });
+  });
+
+  it("expire with the log, and go a page at a time with the count kept", async () => {
+    const stub = await fresh("ci-annotations-expired");
+    const check = async (name: string, headOid: string) =>
+      (
+        await post(stub, "/ci/checks", {
+          name,
+          headOid,
+          status: "completed",
+          conclusion: "failure",
+          output: output([note("src/a.ts", 1), note("src/a.ts", 2)]),
+        })
+      ).json<Ci.CheckVal>();
+    const old = await check("lint", HEAD);
+    const recent = await check("types", HEAD);
+    expect(old.annotationsExpiredAt).toBeNull();
+    const day = 86_400_000;
+    const sql = <T>(fn: (sql: SqlStorage) => T): Promise<T> =>
+      runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
+        fn(state.storage.sql),
+      );
+    const left = () =>
+      sql((db) =>
+        db
+          .exec<{ id: number }>("SELECT check_id AS id FROM ci_annotations")
+          .toArray()
+          .map((r) => r.id),
+      );
+    const path = "https://repo/ci/checks/" + String(old.checkId);
+    const now = Date.now();
+    const completed = now - 10 * day;
+    await sql((db) => {
+      db.exec(
+        "UPDATE ci_checks SET completed_at = ? WHERE check_id = ?",
+        completed,
+        old.checkId,
+      );
+      expect(CiSql.pruneAnnotations(db, now, 10)).toBe(0);
+      CiSql.setRetentionDays(db, 7);
+    });
+    // Expired by the setting as it is now, before anything has deleted them.
+    expect((await stub.fetch(path + "/annotations")).status).toBe(410);
+    expect(
+      await (
+        await stub.fetch("https://repo/ci/commits/" + HEAD + "/annotations")
+      ).json(),
+    ).toMatchObject({ total: 2, items: [{ checkId: recent.checkId }, {}] });
+    await sql((db) => {
+      expect(CiSql.pruneAnnotations(db, now, 1)).toBe(1);
+      expect(CiSql.pruneAnnotations(db, now, 10)).toBe(1);
+      expect(CiSql.pruneAnnotations(db, now, 10)).toBe(0);
+      // What went isn't promised again by a longer setting.
+      CiSql.setRetentionDays(db, 90);
+    });
+    expect(await left()).toEqual([recent.checkId, recent.checkId]);
+    expect(await (await stub.fetch(path)).json()).toMatchObject({
+      output: { annotations: 2 },
+      annotationsExpiredAt: now,
+    });
+    expect((await stub.fetch(path + "/annotations")).status).toBe(410);
   });
 
   it("isn't read by a caller without checks:read", async () => {

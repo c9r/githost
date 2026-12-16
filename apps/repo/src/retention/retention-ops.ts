@@ -10,6 +10,7 @@
 // passes. The repository's owner doesn't: what would shrink it is ours to build, not theirs to do.
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import * as Notify from "../notify/notify.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -52,8 +53,10 @@ async function step(context: Repo.Context, now: number): Promise<void> {
   context.storage.transactionSync(() => {
     RetentionSql.setDue(sql, null);
     const gone = EventsSql.prune(sql, now - EVENTS_KEEP_MS, PRUNE_PAGE);
-    if (gone > 0) arm(context, now);
-    else if (EventsSql.anyToPrune(sql)) arm(context, now + DAY_MS);
+    const annotations = CiSql.pruneAnnotations(sql, now, PRUNE_PAGE);
+    if (gone > 0 || annotations > 0) arm(context, now);
+    else if (EventsSql.anyToPrune(sql) || CiSql.anyAnnotations(sql))
+      arm(context, now + DAY_MS);
   });
   await warn(context, now, WARN_EVERY);
 }

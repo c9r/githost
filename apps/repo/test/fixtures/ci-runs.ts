@@ -86,6 +86,7 @@ const job = (checkId: number, key: string, needs: string[]): Ci.CheckVal => ({
     annotationsDropped: 0,
   },
   log: "none",
+  annotationsExpiredAt: null,
   logExpiresAt: null,
   logParts: 0,
   workflowName: "CI",

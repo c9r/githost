@@ -1816,6 +1816,7 @@ const ciCheck = (
     annotationsDropped: 0,
   },
   log: "stored",
+  annotationsExpiredAt: null,
   logExpiresAt: null,
   workflowName: "CI",
   runEvent: "push",

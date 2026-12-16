@@ -25,6 +25,7 @@ What githost keeps, for how long, and what happens to what you delete. One rule 
 | What | Kept |
 |---|---|
 | CI job logs, and the ZIPs of them | 90 days. A repository can set fewer (`PUT …/actions/permissions/artifact-and-log-retention`), and that applies to logs it already has. The run and its results stay. |
+| Check run annotations | As long as the repository keeps logs, from when the check run completed. The check run still says how many there were. |
 | CI artifacts | Until they expire: at most 90 days, or fewer if the repository or the workflow says so. The list still shows that there was one. |
 | CI caches | At most 90 days from when each was made, used or not. |
 | An agent's transcripts | 90 days, unless the repository sets another number, or turns them off ([Runners](../api/runners.md#transcripts)). |
@@ -45,8 +46,9 @@ Each repository's issues, pull requests, reviews, CI results and history of even
 database of its own, which Cloudflare limits to 10 GB. Git's own data, logs and files are stored
 elsewhere and don't count toward it.
 
-A push adds about 2 KB. Site administrators are notified at each 2 GB a repository's database passes.
+A push adds about 2 KB, a comment about 0.5 KB more than its text, and a CI run of three jobs about
+8 KB. Site administrators are notified at each 2 GB a repository's database passes.
 At 10 GB, nothing more can be written to the repository.
 
-**Nothing moves old CI results out of that database yet.** Check results and annotations are kept
-forever.
+**Nothing moves old CI results out of that database yet.** Each check run and job, with its steps and
+output, is kept forever.

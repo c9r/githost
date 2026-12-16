@@ -131,6 +131,8 @@ export interface CheckRunFacts {
     readonly annotations: number;
     readonly annotationsDropped: number;
   };
+  /** When its annotations expired with the log; null while they haven't, or when it has none. */
+  readonly annotationsExpiredAt: number | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly createdAt: number;
@@ -405,8 +407,8 @@ export function checkRunShape(s: Shaping, c: CheckRunFacts) {
       annotations_url: api + "/check-runs/" + c.checkId + "/annotations",
       // Ours: how many of them weren't stored.
       annotations_dropped: c.output.annotationsDropped,
-      // Ours: when the annotations expired with the log. Repo doesn't say.
-      annotations_expired_at: null,
+      // Ours: when the annotations expired with the log.
+      annotations_expired_at: iso(c.annotationsExpiredAt),
     },
     name: c.name,
     // Ours: when output.text moved to the archive. Repo doesn't say.

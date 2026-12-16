@@ -3,6 +3,7 @@
 // with its rank, so every read here is an index walk of what counts, however often a check reran.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { JobPerms } from "@githost/lib/claims";
+import migration0021 from "../../migrations/ci/0021-annotations-gone.sql";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/ci/0001-checks.sql";
 import migration0002 from "../../migrations/ci/0002-runs.sql";
@@ -54,6 +55,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 18, name: "placeholders", sql: migration0018 },
   { aspect: "ci", version: 19, name: "dispatch-watch", sql: migration0019 },
   { aspect: "ci", version: 20, name: "group-dispatches", sql: migration0020 },
+  { aspect: "ci", version: 21, name: "annotations-gone", sql: migration0021 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -116,6 +118,7 @@ type CheckRow = {
   readonly logBytes: number | null;
   readonly logAt: number | null;
   readonly logGoneAt: number | null;
+  readonly annotationsGoneAt: number | null;
   readonly logParts: number;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
@@ -130,6 +133,7 @@ const CHECK_COLUMNS =
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
+  "c.annotations_gone_at AS annotationsGoneAt, " +
   "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent";
 
 /** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
@@ -183,6 +187,7 @@ function fromCheckRow(
       annotationsDropped: r.annotationsDropped,
     },
     ...liveOf(logOf(r.logAt, r.logGoneAt, retentionMs, Date.now()), r.logParts),
+    annotationsExpiredAt: annotationsExpired(r, retentionMs, Date.now()),
     logParts: r.logParts,
     workflowName: r.workflowName,
     runEvent: r.runEvent,
@@ -246,6 +251,61 @@ function logOf(
   if (goneAt !== null)
     return { log: "expired", logExpiresAt: Math.min(expires, goneAt) };
   return { log: expires <= now ? "expired" : "stored", logExpiresAt: expires };
+}
+
+/**
+ * When a check run's annotations expired, under the retention as it is now, as its log does; null
+ * while they haven't, or when it has none.
+ */
+function annotationsExpired(
+  r: Pick<CheckRow, "annotations" | "completedAt" | "annotationsGoneAt">,
+  retentionMs: number,
+  now: number,
+): number | null {
+  if (r.annotations === 0) return null;
+  const expires =
+    r.completedAt === null ? Infinity : r.completedAt + retentionMs;
+  const at = Math.min(expires, r.annotationsGoneAt ?? Infinity);
+  return at <= now ? at : null;
+}
+
+/** Whether check run `c`'s annotations can still be read: binds the retention's cutoff. */
+const ANNOTATIONS_KEPT =
+  "c.annotations_gone_at IS NULL AND (c.completed_at IS NULL OR c.completed_at > ?)";
+
+/**
+ * Delete expired annotations among the oldest `limit`, marking their check runs: how many went. A
+ * check run that never completed counts from its last change.
+ */
+function pruneAnnotations(sql: SqlStorage, now: number, limit: number): number {
+  const before = now - retentionMs(sql);
+  const due = sql
+    .exec<{ id: number; checkId: number }>(
+      "SELECT a.annotation_id AS id, a.check_id AS checkId FROM " +
+        "(SELECT annotation_id, check_id FROM ci_annotations ORDER BY annotation_id LIMIT ?) a " +
+        "JOIN ci_checks c ON c.check_id = a.check_id WHERE COALESCE(c.completed_at, c.updated_at) <= ?",
+      limit,
+      before,
+    )
+    .toArray();
+  if (due.length === 0) return 0;
+  sql.exec(
+    "UPDATE ci_checks SET annotations_gone_at = ? WHERE annotations_gone_at IS NULL AND check_id IN (SELECT value FROM json_each(?))",
+    now,
+    JSON.stringify([...new Set(due.map((r) => r.checkId))]),
+  );
+  sql.exec(
+    "DELETE FROM ci_annotations WHERE annotation_id IN (SELECT value FROM json_each(?))",
+    JSON.stringify(due.map((r) => r.id)),
+  );
+  return due.length;
+}
+
+/** Whether any annotation is stored, to expire in time. */
+function anyAnnotations(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM ci_annotations LIMIT 1").toArray().length === 1
+  );
 }
 
 /** No whole log yet, but parts uploaded: the log is live (read by its parts). */
@@ -1075,7 +1135,7 @@ type CommitAnnotationRow = AnnotationRow & {
  * The annotations of `oid`'s newest check run per name (ci_check_latest), only `path`'s when given:
  * at most MAX_FOR_SHA, walked by name and then as made (ci_check_latest's key, then
  * ci_annotations_check or ci_annotations_path, so the LIMIT stops the walk), answered by path and
- * line. The counts are summed over the same newest check runs' rows.
+ * line. The counts are summed over the same newest check runs' rows. Expired ones are in neither.
  */
 function selectCommitAnnotations(
   sql: SqlStorage,
@@ -1083,6 +1143,7 @@ function selectCommitAnnotations(
   oid: Repo.Oid,
   path: string | undefined,
 ): Ci.CommitAnnotations {
+  const kept = Date.now() - retentionMs(sql);
   const rows = sql
     .exec<CommitAnnotationRow>(
       "SELECT " +
@@ -1090,18 +1151,21 @@ function selectCommitAnnotations(
         ", c.name AS checkName, c.kind AS kind, c.run_id AS runId, c.conclusion AS conclusion " +
         "FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
         "JOIN ci_annotations a ON a.check_id = l.check_id " +
-        "WHERE l.head_oid = ?" +
+        "WHERE l.head_oid = ? AND " +
+        ANNOTATIONS_KEPT +
         (path === undefined ? "" : " AND a.path = ?") +
         " ORDER BY l.name, a.annotation_id LIMIT ?",
-      ...(path === undefined ? [oid] : [oid, path]),
+      ...(path === undefined ? [oid, kept] : [oid, kept, path]),
       MAX_FOR_SHA,
     )
     .toArray();
   const { total, dropped } = sql
     .exec<{ total: number; dropped: number }>(
       "SELECT COALESCE(SUM(c.annotations), 0) AS total, COALESCE(SUM(c.annotations_dropped), 0) AS dropped " +
-        "FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ?",
+        "FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ? AND " +
+        ANNOTATIONS_KEPT,
       oid,
+      kept,
     )
     .one();
   const items = rows
@@ -1337,6 +1401,8 @@ export {
   MAX_PER_CHECK,
   MAX_FOR_SHA,
   appendAnnotations,
+  pruneAnnotations,
+  anyAnnotations,
   selectAnnotations,
   selectCommitAnnotations,
 };
