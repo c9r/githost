@@ -955,6 +955,17 @@ jobs:
         const d = await b.get(href);
         expect(d.status === 200, `${href}: ${d.status}`);
       }
+      // Each area's picture is a docs shot that's there, in both themes.
+      for (const s of FEATURES)
+        for (const cut of ["light", "dark"]) {
+          const at = `/docs/shots/${s.shot.id}.${cut}.webp`;
+          expect(
+            r.html.includes(`/docs/shots/${s.shot.id}.`),
+            `no picture of ${s.shot.id}`,
+          );
+          const d = await fetch(`${BASE}${at}`);
+          expect(d.status === 200, `${at}: ${d.status}`);
+        }
       const v = await audit("/features", r.html);
       expect(v.length === 0, v.join("\n    "));
     },
@@ -5694,233 +5705,6 @@ jobs:
   );
 
   await check(
-    "a decision's page: the question, the recommendation, one tap to decide and Undo, only for whoever is asked; For you lists it; a reader asked gets the quiet line",
-    async () => {
-      const { url: durl } = await api<{ url: string }>(
-        "POST",
-        "/acceptance/repos",
-        { body: { name: "dec", writers: ["builder"], readers: ["critic"] } },
-      );
-      const dremote = durl.replace(
-        "://",
-        `://builder:${encodeURIComponent(builder.token)}@`,
-      );
-      const dw = join(tmp, "dec");
-      await git(tmp, "init", "-q", "-b", "main", dw);
-      mkdirSync(join(dw, ".githost"), { recursive: true });
-      mkdirSync(join(dw, "decisions"), { recursive: true });
-      writeFileSync(
-        join(dw, ".githost", "config"),
-        "status: STATUS.md\ndecisions: decisions/\n",
-      );
-      writeFileSync(join(dw, "STATUS.md"), "# Status\n\nShipping soon.\n");
-      writeFileSync(
-        join(dw, "decisions", "ship.md"),
-        "---\noptions: [friday, monday]\nrecommend: friday\nfor: [ada]\n---\n# Ship on Friday?\n\nThe tiles are warm.\n\n## friday\nShip before the weekend.\n\nThe rollback takes four minutes.\n\n## monday\nShip with everyone around.\n\n## Risks\nFewer people are around on Friday.\n",
-      );
-      writeFileSync(
-        join(dw, "decisions", "font.md"),
-        "---\noptions: [serif, sans]\nfor: [critic]\n---\n# Which face?\n",
-      );
-      await git(dw, "add", ".");
-      await git(dw, "commit", "-qm", "Ask two questions");
-      await git(dw, "push", "-q", dremote, "main");
-      const page = "/acceptance/dec/decisions/ship.md";
-      for (let i = 0; i < 80; i++) {
-        const s = await api<{ pending: boolean; decisions: unknown }>(
-          "GET",
-          "/api/repos/acceptance/dec/record",
-        ).catch(() => null);
-        if (s !== null && !s.pending && s.decisions !== null) break;
-        await new Promise((ok) => setTimeout(ok, 250));
-      }
-      const r = await b.get(page);
-      expect(r.status === 200, `the decision's page: ${r.status}`);
-      expect(
-        r.html.includes("Ship on Friday?") &&
-          /value="friday"[^>]*>[\s\S]{0,200}Recommended</.test(r.html) &&
-          r.html.includes('name="answer" value="friday"') &&
-          r.html.includes('name="answer" value="monday"') &&
-          r.html.includes("Ship with everyone around.") &&
-          /value="monday"[^>]*>[\s\S]{0,300}Ship with everyone around\.<\/span>/.test(
-            r.html,
-          ) &&
-          r.html.includes("The tiles are warm.") &&
-          r.html.indexOf("The tiles are warm.") <
-            r.html.indexOf(">Your answer</h2>") &&
-          />For </.test(r.html),
-        "the question, its context under the title, the recommendation, a button per option saying what it means",
-      );
-      expect(
-        r.html.split("Ship on Friday?</h1>").length === 2,
-        "the file's own title heading isn't repeated under the page's title",
-      );
-      expect(
-        r.html.split("Ship before the weekend.").length === 2 &&
-          /More about friday<\/summary>[\s\S]{0,200}The rollback takes four minutes\./.test(
-            r.html,
-          ) &&
-          !r.html.includes("More about monday") &&
-          r.html.includes("Fewer people are around on Friday.") &&
-          r.html.indexOf("Fewer people") > r.html.indexOf('value="monday"'),
-        "each option's first paragraph once, on its button; the rest of its section under More about; other sections after the options",
-      );
-      // Every action is taken against the blob the page was drawn from (its forms' base).
-      const baseOf = (html: string) =>
-        /name="base" value="([0-9a-f]+)"/.exec(html)?.[1] ?? "";
-      const v = await audit(page, r.html);
-      expect(v.length === 0, v.join("\n    "));
-      const home = await b.get("/acceptance/dec");
-      expect(
-        home.html.includes("Decide: Ship on Friday?") &&
-          home.html.includes(
-            // A decision's link leaves the root's decisions folder out (back-word, 08144c0c2).
-            'href="/acceptance/dec/decisions/ship.md"',
-          ),
-        "For you lists the open decision asking ada",
-      );
-      // The Overview's Open questions lists it too, from every repository (GET /api/user/decisions),
-      // once the record's feed reaches ada's Inbox through the queue.
-      let ov = "";
-      for (let i = 0; i < 120; i++) {
-        ov = (await b.get("/")).html;
-        if (ov.includes('aria-label="Decisions asked of you"')) break;
-        await new Promise((ok) => setTimeout(ok, 250));
-      }
-      expect(
-        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
-          ov,
-        ) &&
-          ov.includes("friday or monday") &&
-          ov.includes("recommends friday") &&
-          !ov.includes("Which face?"),
-        "the Overview's Open questions: the decision asking ada, and not the one asking critic",
-      );
-      const bare = await fetch(BASE + page, {
-        method: "POST",
-        body: "action=decide",
-        headers: { origin: BASE, cookie: b.cookie },
-        redirect: "manual",
-      });
-      expect(
-        bare.status === 400,
-        `a post that isn't a form is the client's mistake: ${bare.status}`,
-      );
-      const tap = await b.post(page, {
-        action: "decide",
-        answer: "friday",
-        base: baseOf(r.html),
-      });
-      expect(
-        tap.status === 303 &&
-          (tap.location ?? "").startsWith(`${page}?decided=1&`) &&
-          !(tap.location ?? "").includes("friday"),
-        `decide: ${tap.status} ${tap.location ?? /Not decided[\s\S]{0,300}/.exec(tap.html)?.[0]}`,
-      );
-      const after = await b.get(tap.location ?? page);
-      expect(
-        after.html.includes("Decided: friday.") &&
-          after.html.includes('name="action" value="undo"'),
-        "the answer, with Undo",
-      );
-      const blob = async () =>
-        (await blobOf("dec", "decisions/ship.md")).content;
-      expect(
-        (await blob()).includes("\ndecided: friday\n"),
-        "decided: friday is in the file",
-      );
-      const undo = await b.post(page, {
-        action: "undo",
-        before: /name="before" value="([0-9a-f]+)"/.exec(after.html)?.[1] ?? "",
-        base: baseOf(after.html),
-      });
-      expect(
-        undo.status === 303 && (undo.location ?? "").includes("?undone=1"),
-        `undo: ${undo.status} ${undo.location}`,
-      );
-      const reopened = await b.get(undo.location ?? page);
-      expect(
-        />Open</.test(reopened.html) && !/>Decided</.test(reopened.html),
-        "the page after Undo shows what was committed: open again, whether or not the index has caught up",
-      );
-      const stale = await b.post(page, {
-        action: "decide",
-        answer: "monday",
-        base: baseOf(after.html),
-      });
-      expect(
-        stale.status === 200 &&
-          stale.html.includes(
-            "Someone changed this decision since the page loaded",
-          ),
-        `a tap on a page drawn before the file changed is refused: ${stale.status}`,
-      );
-      expect(
-        !(await blob()).includes("decided:"),
-        "Undo reopens it: no decided in the file",
-      );
-      const fb = await b.post(page, {
-        action: "feedback",
-        note: "Friday is the freeze; ask again Monday.",
-        base: baseOf(reopened.html),
-      });
-      expect(
-        fb.status === 303 && (fb.location ?? "").includes("?sent=feedback"),
-        `feedback: ${fb.status} ${fb.location}`,
-      );
-      const withNote = await blob();
-      expect(
-        withNote.includes(
-          "## Feedback\n\nFriday is the freeze; ask again Monday.\n",
-        ) && !withNote.includes("decided:"),
-        "feedback goes under ## Feedback, and it stays open",
-      );
-      const sentPage = await b.get(fb.location ?? page);
-      const hand = await b.post(page, {
-        action: "hand",
-        to: "builder",
-        base: baseOf(sentPage.html),
-      });
-      expect(
-        hand.status === 303 &&
-          (hand.location ?? "").includes("?handed=builder"),
-        `hand to: ${hand.status} ${hand.location}`,
-      );
-      expect(
-        (await blob()).includes("\nfor: [builder]\n"),
-        "Hand to… sets for: to builder",
-      );
-      // critic is asked by font.md but only reads here: the options, one quiet line, no buttons.
-      const cb = browser();
-      await cb.post("/signin", {
-        name: AGENT_LOGIN("critic"),
-        token: critic.token,
-      });
-      const font = await cb.get("/acceptance/dec/decisions/font.md");
-      expect(
-        font.status === 200 &&
-          !font.html.includes('name="answer"') &&
-          /Asked of you, but you can(&#39;|')t write to/.test(font.html),
-        `a reader asked: ${font.status} ${font.html.includes('name="answer"') ? "has buttons" : "no buttons"} ${/Asked of you[^<]{0,80}/.exec(font.html)?.[0] ?? "no line"}`,
-      );
-      const notAsked = await cb.get(page);
-      expect(
-        !notAsked.html.includes('name="answer"') &&
-          !notAsked.html.includes("Asked of you, but"),
-        "someone not asked: no buttons and no line",
-      );
-      const refused = await cb.post(page, {
-        action: "decide",
-        answer: "monday",
-      });
-      expect(
-        refused.status === 200 && refused.html.includes("Not decided."),
-        `a tap from someone not asked is refused: ${refused.status}`,
-      );
-    },
-  );
-
-  await check(
     "where the work stands: what's first, what the agents say and are assuming, and what's ready for her; its pull request says it above the merge, then that it was; nobody signed out reads a word of it",
     async () => {
       const { url: surl } = await api<{ url: string }>(
@@ -6043,93 +5827,25 @@ jobs:
       );
       const agv = await audit("/agents", agents.html);
       expect(agv.length === 0, agv.join("\n    "));
-      /** Where the box under guide's guess posts to, and the page it comes back to. */
-      const boxOf = (html: string) => {
-        const m =
-          /<form method="post" action="([^"]*\/decisions\/assumption\?agent=ada(?:%2F|\/)guide[^"]*)"[^>]*>\s*<input type="hidden" name="back" value="([^"]*)"/.exec(
-            html,
-          );
-        return m?.[1] === undefined || m[2] === undefined
-          ? null
-          : {
-              action: m[1].replaceAll("&amp;", "&").replaceAll("&#38;", "&"),
-              back: m[2].replaceAll("&amp;", "&").replaceAll("&#38;", "&"),
-            };
-      };
-      const box = boxOf(readyGroup);
-      expect(
-        box !== null && box.back.startsWith("/agents?told="),
-        `the box under guide's guess: ${JSON.stringify(box)}`,
-      );
-
       const pull = `/acceptance/stand/pull/${pr.number}`;
       const open = await b.get(pull);
       const block =
         /<div class="assumed[^]*?<\/div>/.exec(open.html)?.[0] ?? "";
       expect(
-        /\bis\s+assuming/.test(block) &&
-          block.includes("asked the harbor.") &&
-          boxOf(block) !== null,
-        `what guide is assuming, whole, with the box to answer it in: ${block.slice(0, 400)}`,
+        /\bis\s+assuming/.test(block) && block.includes("asked the harbor."),
+        `what guide is assuming, whole: ${block.slice(0, 400)}`,
       );
       const pv = await audit(pull, open.html);
       expect(pv.length === 0, pv.join("\n    "));
-      // She answers from the Agents page, and is back at her own words there; then at both others.
-      const knows = "The harbor sent the summer one on Friday.";
-      const sent = await b.post(box.action, {
-        said: knows,
-        back: box.back,
-      });
-      expect(
-        sent.status === 303 && sent.location === box.back,
-        `answered: ${sent.status} ${String(sent.location)}`,
-      );
-      const back = await b.get(box.back);
-      const told = back.html.slice(back.html.indexOf('id="told"'));
-      expect(
-        back.html.includes('id="told"') &&
-          told.slice(0, 600).includes(knows) &&
-          told.slice(0, 900).includes("Sent to guide."),
-        `back where she wrote it: ${told.slice(0, 600)}`,
-      );
-      for (const p of ["/agents", standing, pull])
-        await until(
-          () => b.get(p),
-          (x) => x.html.includes(knows) && !x.html.includes('id="told"'),
-          `${p} shows what she said under the guess`,
-        );
       for (const p of [standing, pull]) {
         const out = await browser().get(p);
         expect(
-          !out.html.includes("asked the harbor") && !out.html.includes(knows),
+          !out.html.includes("asked the harbor"),
           `${p}, signed out, shows what an agent is assuming`,
         );
       }
-      // A status that names no issue: she picks where her answer is kept, seeing who reads it there.
-      const loose = await api<{ id: number }>("POST", "/api/v3/user/statuses", {
-        ...as(guide),
-        body: {
-          text: "Planning the spring.",
-          assuming: ["Nobody sails before April."],
-        },
-      });
-      const choose = `/agents/assumption?agent=ada%2Fguide&status=${loose.id}&belief=1`;
-      const places = await b.get(choose);
-      expect(
-        places.status === 200 &&
-          places.html.includes("Nobody sails before April.") &&
-          places.html.includes('href="/acceptance/stand/decisions/assumption?'),
-        `where an answer can be kept: ${places.status} ${/<article[^]*?<\/article>/.exec(places.html)?.[0].slice(0, 600)}`,
-      );
-      const cv = await audit(choose, places.html);
-      expect(cv.length === 0, cv.join("\n    "));
-      const unseen = await browser().get(choose);
-      expect(
-        unseen.status === 404,
-        `signed out, there's no such page: ${unseen.status}`,
-      );
       // The most a pull request's page ever asks for, all at once: more checks than a page holds, a body
-      // that mentions someone, an issue here and another repository, and a sentence just sent from it.
+      // that mentions someone, an issue here and another repository.
       // Production stops a page at 20 calls (lib/budget.ts), so one more here is a broken page there.
       const heavy = await api<{ head: { sha: string } }>(
         "PATCH",
@@ -6160,31 +5876,9 @@ jobs:
         (x) => x.html.includes("Sundays keep the weekday times."),
         "guide's second guess above the merge",
       );
-      const second = boxOf(
-        full.html.slice(full.html.indexOf("Sundays keep the weekday times.")),
-      );
       expect(
-        second !== null && second.back.startsWith(`${pull}?told=`),
-        `the box under guide's second guess: ${JSON.stringify(second)}`,
-      );
-      const sundays = "Sundays start an hour later.";
-      await b.post(second.action, {
-        said: sundays,
-        back: second.back,
-      });
-      const most = await b.get(second.back);
-      expect(
-        most.status === 200 && most.html.includes('id="told"'),
-        `the fullest page: ${most.status}`,
-      );
-      // 19 when the answer's mark got there first: then it's shown without a read of its own.
-      expect(
-        most.calls === 20 || most.calls === 19,
-        `the fullest page makes 20 calls, or 19 once the answer is marked: ${most.calls}`,
-      );
-      expect(
-        most.calls === 19 || most.html.includes(sundays),
-        "her words, just sent, on the fullest page",
+        full.status === 200 && full.calls <= 20,
+        `the fullest page makes at most 20 calls: ${full.status} ${full.calls}`,
       );
       await api(
         "PUT",

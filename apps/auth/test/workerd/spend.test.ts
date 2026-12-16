@@ -1772,7 +1772,7 @@ describe("setting a budget to a number", () => {
   const titles = async (id: number): Promise<unknown[]> =>
     (await deliveries(id)).map((d) => field(d, "subject", "title"));
 
-  it("tells it of a raise it didn't run out for: its plugin may have stopped it just under", async () => {
+  it("tells it of a raise it didn't run out for: its plugin may have stopped it on its own count", async () => {
     await world();
     await funded(5e6);
     await spendMicros(ACCOUNTS.agent, 4.9e6);

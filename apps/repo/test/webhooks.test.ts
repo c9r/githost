@@ -1670,6 +1670,28 @@ describe("delivery bodies are GitHub's", () => {
     expect(at(d?.body, "check_run.conclusion")).toBe("success");
     expect(at(d?.body, "check_run.check_suite.head_sha")).toBe(OID.new);
   });
+
+  it("fork: the new repository, a fork, with the default branch it was given", async () => {
+    const made = await conversation();
+    const [d] = await delivered(made, (access) => {
+      RecordEvent.event(
+        access.context,
+        {
+          type: "repo.forked",
+          actor: { accountId: WRITER, ownerId: null },
+          subject: { kind: "repo", id: String(made.repoId) },
+          payload: { forkId: FORK, ownerId: WRITER, name: "kiosk" },
+        },
+        3000,
+        byOf(access.context.sql),
+      );
+    });
+    expect(d?.event).toBe("fork");
+    expect(at(d?.body, "forkee.id")).toBe(FORK);
+    expect(at(d?.body, "forkee.full_name")).toBe("wren/kiosk");
+    expect(at(d?.body, "forkee.fork")).toBe(true);
+    expect(at(d?.body, "forkee.default_branch")).toBe("main");
+  });
 });
 
 describe("push bodies", () => {

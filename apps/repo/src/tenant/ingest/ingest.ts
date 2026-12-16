@@ -87,7 +87,8 @@ interface AccountRevokedEvent extends StreamEventBase {
 
 /**
  * An agent retired (retire's hand-back follows). Its home's members, teams and lists of agents at work
- * lose it, and no list names it as its maker's; never refused.
+ * lose it, no list names it as its maker's, and its home tells the other organizations it's in; never
+ * refused.
  */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";

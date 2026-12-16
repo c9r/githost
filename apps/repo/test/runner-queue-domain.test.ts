@@ -672,6 +672,83 @@ describe("jobs", () => {
     expect(f.sent[0]?.why).toContain("not acknowledged");
   });
 
+  it("fails a taken job its runner never answered, however few times it was taken, and the stop behind it goes", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    // Taken once, and the runner went quiet holding it: no other take of it comes.
+    expect(await take()).toMatchObject({ kind: "start", session: "a-1" });
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...start("a-1", 901, "ann"),
+      spec: {
+        kind: "stop",
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
+        session: "a-1",
+      },
+    });
+    // Behind its agent's start, the stop waits while the start's lease is young.
+    expect(await take()).toBeNull();
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec(
+            "UPDATE jobs SET lease_until = ? WHERE kind = 'start' RETURNING seq",
+            Date.now() - JobsSql.SILENT_MS - 1,
+          )
+          .toArray();
+      },
+    );
+    expect(await take()).toMatchObject({ kind: "stop", session: "a-1" });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-1", state: "ended" });
+    expect(f.sent.at(-1)?.why).toContain("never answered");
+  });
+
+  it("makes a renew of a start no runner took the agent's start, and ends the old one as renewed", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const renew = await ok(RN1, "POST", "/jobs", session("session"), {
+      ...start("a-2", 901, "ann"),
+      spec: {
+        kind: "fresh",
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
+        session: "a-2",
+        ends: "a-1",
+      },
+    });
+    expect(typeof Reflect.get(Object(renew), "jobId")).toBe("string");
+    expect(await take()).toMatchObject({ kind: "start", session: "a-2" });
+    expect(await take()).toBeNull();
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "ended", why: "renewed" },
+    ]);
+  });
+
   it("answers a retried ack as the first, and 404 for a job that isn't this runner's", async () => {
     await buildWorld();
     await take();

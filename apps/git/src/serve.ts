@@ -29,7 +29,7 @@ import {
 } from "./protocol.ts";
 import { reportStatus, WireError } from "./wire/wire.ts";
 import {
-  ANON_PERIOD_S,
+  VERIFY_PERIOD_S,
   CREDENTIAL_PERIOD_S,
   GIT_LIMIT,
   GIT_STARTS,
@@ -615,7 +615,7 @@ async function identify(
     // since its seal was cached goes on with a fresh seal, if auth gives one. It verified within the
     // minute, so its address isn't charged again.
     if (charged.refused === "credential") return challenge();
-  } else if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
+  } else if (!(await deps.admitVerify(ip))) return tooMany(VERIFY_PERIOD_S);
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);

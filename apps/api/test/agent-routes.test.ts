@@ -192,3 +192,29 @@ describe("REST v3 stop", () => {
     expect((await call(w, "GET", path, { auth })).status).toBe(405);
   });
 });
+
+describe("REST v3 an owned agent's account", () => {
+  it("is the same at /users/mona/scout as at /users/mona%2Fscout", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const joined = await call(w, "GET", "/api/v3/users/mona%2Fscout", { auth });
+    const split = await call(w, "GET", "/api/v3/users/mona/scout", { auth });
+    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+    expect(split.status, JSON.stringify(split.body)).toBe(200);
+    expect(split.body).toEqual(joined.body);
+  });
+
+  it("lists its repositories at /users/mona/scout/repos as at /users/mona%2Fscout/repos", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const joined = await call(w, "GET", "/api/v3/users/mona%2Fscout/repos", {
+      auth,
+    });
+    const split = await call(w, "GET", "/api/v3/users/mona/scout/repos", {
+      auth,
+    });
+    expect(split.status, JSON.stringify(split.body)).toBe(joined.status);
+    expect(split.status).not.toBe(404);
+    expect(split.body).toEqual(joined.body);
+  });
+});

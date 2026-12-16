@@ -91,7 +91,7 @@ describe("a session through mcp", () => {
       });
     const listed = await list(draws);
     expect(at(listed.body, "result", "resources", 0, "uri")).toBe(
-      "ui://githost/decision",
+      "ui://githost/for-you",
     );
     expect(at(listed.body, "result", "resources", 0, "mimeType")).toBe(
       "text/html;profile=mcp-app",
@@ -187,13 +187,17 @@ describe("SessionDomain", () => {
     await SessionClient.putBinding(
       access,
       { ...ref, bindingId: "b1" },
-      { use: "view-decide", payload: '{"path":"x"}', expiresAt: now + 60_000 },
+      {
+        use: "view-mark-seen",
+        payload: '{"thing":"x"}',
+        expiresAt: now + 60_000,
+      },
     );
     expect(
       await SessionClient.binding(access, { ...ref, bindingId: "b1" }),
     ).toMatchObject({
-      use: "view-decide",
-      payload: '{"path":"x"}',
+      use: "view-mark-seen",
+      payload: '{"thing":"x"}',
     });
     await SessionClient.putBinding(
       access,
@@ -220,7 +224,7 @@ describe("SessionDomain", () => {
     await SessionClient.putBinding(
       access,
       { ...ref, bindingId: "old" },
-      { use: "view-decide", payload: "{}", expiresAt: Date.now() - 1 },
+      { use: "view-mark-seen", payload: "{}", expiresAt: Date.now() - 1 },
     );
     // Not idle yet: the alarm sweeps the expired binding and keeps the session.
     expect(await runDurableObjectAlarm(stub)).toBe(true);
