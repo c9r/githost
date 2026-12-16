@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ageOf, recentBackup } from "./backup-check.ts";
+import { ageOf, localBackupProblems, recentBackup } from "./backup-check.ts";
 
 const now = Date.parse("2026-12-16T18:00:00Z");
 const sha = "87e5d07ec676aa11bb22cc33dd44ee55ff667788";
@@ -28,7 +28,11 @@ void test("takes the newest that qualifies, whatever the order", () => {
     backups: [
       entry({ at: "2026-12-16T02:00:00Z", dir: "older" }),
       entry({ at: "2026-12-16T12:00:00Z", dir: "newer" }),
-      entry({ at: "2026-12-16T17:00:00Z", dir: "newest-unverified", verified: false }),
+      entry({
+        at: "2026-12-16T17:00:00Z",
+        dir: "newest-unverified",
+        verified: false,
+      }),
     ],
   };
   assert.equal(recentBackup(index, now)?.dir, "newer");
@@ -50,7 +54,8 @@ void test("passes over one not verified, one with failures, a stale one and one 
 
 void test("a backup exactly a day old still counts", () => {
   assert.equal(
-    recentBackup({ backups: [entry({ at: "2026-12-15T18:00:00Z" })] }, now)?.dir,
+    recentBackup({ backups: [entry({ at: "2026-12-15T18:00:00Z" })] }, now)
+      ?.dir,
     "backups/x",
   );
 });
@@ -59,4 +64,44 @@ void test("refuses a malformed index", () => {
   assert.equal(recentBackup(null, now), undefined);
   assert.equal(recentBackup({ backups: "no" }, now), undefined);
   assert.equal(recentBackup({}, now), undefined);
+});
+
+const local = (over: object) => ({
+  at: "2026-12-16T16:40:00Z",
+  base: "https://git.example.com",
+  version: "cc3b0b016b3c",
+  accounts: 12,
+  done: ["a/b"],
+  failed: [],
+  ...over,
+});
+
+void test("a local backup of this instance, from today, with its accounts and nothing failed, will do", () => {
+  assert.deepEqual(localBackupProblems(local({}), "git.example.com", now), []);
+  assert.deepEqual(
+    localBackupProblems(
+      local({ base: "https://api.git.example.com" }),
+      "git.example.com",
+      now,
+    ),
+    [],
+  );
+});
+
+void test("a local backup that's stale, of another instance, without accounts or with failures won't", () => {
+  const problems = localBackupProblems(
+    local({
+      at: "2026-12-14T00:00:00Z",
+      base: "https://other.example.com",
+      accounts: null,
+      failed: [{ repo: "a/c" }],
+    }),
+    "git.example.com",
+    now,
+  );
+  assert.equal(problems.length, 4);
+  assert.deepEqual(
+    localBackupProblems(null, "git.example.com", now).length > 0,
+    true,
+  );
 });

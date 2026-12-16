@@ -1140,6 +1140,12 @@ export async function backupAll(
 ): Promise<{ accounts: number | null; done: string[]; failed: Failure[] }> {
   const done: string[] = [],
     failed: Failure[] = [];
+  // The version the instance runs, so the way back is to redeploy it and restore this onto it. An
+  // instance too old to say has none.
+  const version = await c
+    .json<{ version?: unknown }>("GET", "/api/instance")
+    .then((i) => (typeof i.version === "string" ? i.version : undefined))
+    .catch(() => undefined);
   // The accounts first (an administrator's token; anyone else's backup is of repositories only).
   let accounts: number | null = null;
   const admin = await c.req("GET", "/api/admin/export/accounts?limit=1", {
@@ -1194,7 +1200,14 @@ export async function backupAll(
   writeFileSync(
     join(dir, "backup.json"),
     JSON.stringify(
-      { at: new Date().toISOString(), base: c.base, accounts, done, failed },
+      {
+        at: new Date().toISOString(),
+        base: c.base,
+        version,
+        accounts,
+        done,
+        failed,
+      },
       null,
       2,
     ) + "\n",

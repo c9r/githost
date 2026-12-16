@@ -47,13 +47,63 @@ export function recentBackup(
       continue;
     const at = Date.parse(e.at);
     if (Number.isNaN(at) || at > now || now - at > BACKUP_MAX_AGE_MS) continue;
-    if (best === undefined || at > best.at) best = { entry: e as BackupEntry, at };
+    if (best === undefined || at > best.at)
+      best = { entry: e as BackupEntry, at };
   }
   return best?.entry;
 }
 
 /** How long before `now` a backup was taken, as "5h 12m". */
-export function ageOf(entry: BackupEntry, now: number): string {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(entry.at)) / 60_000));
+export function ageOf(entry: { readonly at: string }, now: number): string {
+  const minutes = Math.max(
+    0,
+    Math.floor((now - Date.parse(entry.at)) / 60_000),
+  );
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** What `pnpm backup backup <dir>` writes to `<dir>/backup.json` (scripts/backup.ts). */
+export interface LocalBackupSummary {
+  readonly at: string;
+  readonly base: string;
+  readonly accounts: unknown;
+  readonly done: readonly string[];
+  readonly failed: readonly unknown[];
+}
+
+/**
+ * Why a local backup (`pnpm backup backup <dir>`) of `host` can't be stood on at `now`, or [] when
+ * it can: taken from this instance, within the day, with the accounts and nothing failed. Whether
+ * each repository's files are still whole is checked apart (verifyExport).
+ */
+export function localBackupProblems(
+  summary: unknown,
+  host: string,
+  now: number,
+): string[] {
+  const s = Object(summary) as Partial<LocalBackupSummary>;
+  const problems: string[] = [];
+  const at = typeof s.at === "string" ? Date.parse(s.at) : Number.NaN;
+  if (Number.isNaN(at)) problems.push("backup.json has no time it was taken");
+  else if (at > now || now - at > BACKUP_MAX_AGE_MS)
+    problems.push(`it was taken at ${s.at}, more than 24 hours ago`);
+  let from: string | undefined;
+  try {
+    from = typeof s.base === "string" ? new URL(s.base).hostname : undefined;
+  } catch {
+    from = undefined;
+  }
+  if (from !== host && from !== `api.${host}`)
+    problems.push(
+      `it was taken from ${s.base ?? "nowhere it says"}, not ${host}`,
+    );
+  if (s.accounts === undefined || s.accounts === null)
+    problems.push("it has no accounts (take it with an administrator's token)");
+  if (!Array.isArray(s.done))
+    problems.push("backup.json lists no repositories");
+  if (!Array.isArray(s.failed) || s.failed.length > 0)
+    problems.push(
+      `${Array.isArray(s.failed) ? s.failed.length : "some"} repositories failed`,
+    );
+  return problems;
 }

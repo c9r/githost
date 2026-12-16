@@ -191,20 +191,21 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 
 ## `pnpm selfhost`'s flags
 
-| Flag                           | What                                                                                                                                                                                                                    |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--host <hostname>`            | Required. The instance's hostname, in a zone on the account.                                                                                                                                                            |
-| `--prefix <name>`              | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …).                                                                                                                                    |
-| `--env prod`                   | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` (sign-in providers, and Stripe's secrets if billing is on) and `githost-system.<env>.env`.            |
-| `--plan`                       | Read, build and say; create and upload nothing.                                                                                                                                                                         |
-| `--secrets-dir <dir>`          | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                                          |
-| `--config <file>`              | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                                        |
-| `--namespace <n>`              | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                           |
-| `--rotate-key <ring>`          | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                                     |
-| `--acceptance`                 | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                                |
-| `--remove`                     | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                                   |
-| `--confirm <prefix>`           | With `--remove`, the prefix again: deletes what it lists.                                                                                                                                                               |
-| `--no-backup-check "<reason>"` | Deploys with no verified backup from the last 24 hours ([below](#before-a-deploy-a-recent-backup)), saying the reason loudly at the start and the end. For a fix that can't wait; take a backup straight after. |
+| Flag                           | What                                                                                                                                                                                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--host <hostname>`            | Required. The instance's hostname, in a zone on the account.                                                                                                                                                                    |
+| `--prefix <name>`              | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …).                                                                                                                                            |
+| `--env prod`                   | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` (sign-in providers, and Stripe's secrets if billing is on) and `githost-system.<env>.env`.                    |
+| `--plan`                       | Read, build and say; create and upload nothing.                                                                                                                                                                                 |
+| `--secrets-dir <dir>`          | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                                                  |
+| `--config <file>`              | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                                                |
+| `--namespace <n>`              | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                                   |
+| `--rotate-key <ring>`          | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                                             |
+| `--acceptance`                 | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                                        |
+| `--remove`                     | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                                           |
+| `--confirm <prefix>`           | With `--remove`, the prefix again: deletes what it lists.                                                                                                                                                                       |
+| `--backup <dir>`               | A backup taken with `pnpm backup backup <dir>` in the last 24 hours, which the deploy checks and stands on ([below](#before-a-deploy-a-recent-backup)). Needed over a live instance, unless one is listed in the backup bucket. |
+| `--no-backup-check "<reason>"` | Deploys with no verified backup from the last 24 hours ([below](#before-a-deploy-a-recent-backup)), saying the reason loudly at the start and the end. For a fix that can't wait; take a backup straight after.                 |
 
 `githost.config.jsonc` holds the settings that aren't secrets: `signin` ([Sign-in](signin.md)),
 `vars` (Worker settings by name, such as `PLANS`; each goes to the Workers that declare it), and
@@ -212,18 +213,32 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 
 ## Before a deploy: a recent backup
 
-A deploy over a live instance needs a way back: `githost-backups/<host>/index.json` has to list a
-backup taken in the last 24 hours, verified and with nothing failed. It can be on any commit. Each
-backup records the commit that wrote it, so the way back from a bad deploy is to redeploy that
-commit and restore onto it ([Restore a whole instance](backup.md#restore-a-whole-instance)). A backup of an earlier version is
-still a way back, only an older one. The deploy prints the backup it stands on, with its commit and
-age, at the start and again under "Done".
+A deploy over a live instance needs a way back: a whole backup taken in the last 24 hours. The way
+back from a bad deploy is to deploy the version the backup was taken on and
+[restore it](backup.md#restore-a-whole-instance), so a backup of an earlier version still counts,
+only an older one. The deploy prints the backup it found, with its version and age, at the start and
+again under "Done". With none, or one that won't do, it says so in both places and goes on: taking
+one first is the deployer's call. An instance with no Worker live yet has nothing to back up.
 
-The deploy only reads the index, so it never needs what taking a backup needs. Only an instance
-with no Worker live yet skips the check. A missing index (a 404) counts as no backup.
-`--no-backup-check "<reason>"` goes on without one, and says so with the reason; that's for a fix
-that can't wait while the latest backup is stale or failed, with a backup taken right after.
+The backup is your own: take it with `pnpm backup backup` and an administrator's token, and name its
+directory with `--backup`:
 
+```sh
+GITHOST_URL=https://git.example.com GITHOST_TOKEN=<admin token> pnpm backup backup ./backups
+pnpm selfhost --host git.example.com … --backup ./backups
+```
+
+The deploy reads `backups/backup.json` and goes on only if the backup was taken from this host in
+the last 24 hours, has the accounts and has nothing failed, and if every repository's files still
+match what the export recorded. Running it on a schedule (cron, a CI job) keeps a recent one at hand.
+
+Without `--backup`, the deploy looks for one in an R2 bucket, `githost-backups/<host>/index.json`,
+which lists backups by the commit that took them, whether they were verified, and how many failed.
+That's where githost.ai keeps its own. Nothing in githost writes that index for you yet.
+
+`--no-backup-check "<reason>"` goes on without a backup, and says so with the reason at the start
+and the end. That's for a fix that can't wait while the latest backup is stale or failed, with a
+backup taken right after.
 ## Scripted clients
 
 Cloudflare's Browser Integrity Check refuses some scripted clients (Python's urllib, for one) before

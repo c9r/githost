@@ -102,8 +102,10 @@ import {
   ageOf,
   BACKUP_BUCKET,
   indexKey,
+  localBackupProblems,
   recentBackup,
 } from "./selfhost/backup-check.ts";
+import { verifyExport } from "./backup.ts";
 import {
   BROWSER_CHECK,
   SCRIPTED_AGENT,
@@ -136,6 +138,7 @@ const { values: flags } = parseArgs({
     "rotate-key": { type: "string", multiple: true, default: [] },
     remove: { type: "boolean", default: false },
     confirm: { type: "string" },
+    backup: { type: "string" },
   },
 });
 
@@ -993,35 +996,66 @@ if (refused.length > 0) {
 step("A recent backup");
 // A deploy's way back is a whole, verified backup no more than a day old, on any commit; without one
 // it goes on and warns, here and at the end
-// (scripts/selfhost/backup-check.ts). The way back is to redeploy that backup's commit and restore
-// onto it. Only an instance with no Worker live yet has nothing to lose.
+// (scripts/selfhost/backup-check.ts). The way back is to redeploy the commit the backup was taken on
+// and restore it. It's either a local one (`--backup <dir>`, what `pnpm backup backup <dir>` writes,
+// checked file by file here) or one listed in `githost-backups/<host>/index.json`. Only an instance
+// with no Worker live yet has nothing to lose.
 let noBackup: string | undefined;
 let backupNote: string | undefined;
 if (liveShapes.size === 0)
   say(`  no Worker of ${host} is live yet: nothing to back up`);
 else {
-  const r = await run([
-    "r2",
-    "objects",
-    "get",
-    indexKey(host),
-    "--bucket-name",
-    BACKUP_BUCKET,
-  ]);
-  let index: unknown;
-  try {
-    index = r.code === 0 ? JSON.parse(r.stdout) : undefined;
-  } catch {
-    index = undefined;
-  }
   const now = Date.now();
-  const backup = recentBackup(index, now);
   let missing: string | undefined;
-  if (backup !== undefined) {
-    backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${backup.repositories} repositories`;
-    say(`  the way back: ${backupNote}`);
-  } else
-    missing = `no verified backup from the last 24 hours in ${BACKUP_BUCKET}/${indexKey(host)}${r.code === 0 ? "" : " (the index couldn't be read)"}`;
+  const local = flags.backup;
+  if (local !== undefined) {
+    const dir = resolve(local);
+    let summary: unknown;
+    try {
+      summary = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8"));
+    } catch {
+      summary = undefined;
+    }
+    const problems =
+      summary === undefined
+        ? [`there's no backup.json in ${dir}`]
+        : localBackupProblems(summary, host, now);
+    if (problems.length === 0) {
+      const sum = summary as { at: string; done: string[]; version?: string };
+      const broken: string[] = [];
+      for (const name of sum.done)
+        for (const p of await verifyExport(join(dir, ...name.split("/"))))
+          broken.push(`${name}: ${p}`);
+      problems.push(...broken);
+      if (broken.length === 0) {
+        backupNote = `${dir}, taken ${ageOf({ at: sum.at }, now)} ago (${sum.at})${sum.version !== undefined ? ` on ${sum.version}` : ", on a version it doesn't record"}, ${sum.done.length} repositories, verified now`;
+        say(`  the way back: ${backupNote}`);
+      }
+    }
+    if (problems.length > 0)
+      missing = `the backup in ${dir} won't do: ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? ` (and ${problems.length - 5} more)` : ""}`;
+  } else {
+    const r = await run([
+      "r2",
+      "objects",
+      "get",
+      indexKey(host),
+      "--bucket-name",
+      BACKUP_BUCKET,
+    ]);
+    let index: unknown;
+    try {
+      index = r.code === 0 ? JSON.parse(r.stdout) : undefined;
+    } catch {
+      index = undefined;
+    }
+    const backup = recentBackup(index, now);
+    if (backup !== undefined) {
+      backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${backup.repositories} repositories`;
+      say(`  the way back: ${backupNote}`);
+    } else
+      missing = `no backup named (--backup <dir>), and no verified one from the last 24 hours in ${BACKUP_BUCKET}/${indexKey(host)}`;
+  }
   const overridden = flags["no-backup-check"];
   if (missing !== undefined) {
     if (overridden !== undefined && overridden.trim() !== "") {
@@ -1030,7 +1064,7 @@ else {
         `  !! NO recent verified backup: ${missing}; going on without one, because: ${backupOverride}`,
       );
     } else {
-      const why = `${missing}. Take one first, or deploy with --no-backup-check "<the reason>" and have one taken straight after.`;
+      const why = `${missing}.\n  Take one with an administrator's token and name it:\n    GITHOST_URL=https://${host} GITHOST_TOKEN=<admin token> pnpm backup backup ./backups\n    pnpm selfhost … --backup ./backups\n  or, for a fix that can't wait, deploy with --no-backup-check "<the reason>" and take one straight after.`;
       if (plan) planStops.push(why);
       else fail(`nothing was uploaded: ${why}`);
     }
