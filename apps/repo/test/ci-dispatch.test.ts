@@ -634,6 +634,94 @@ describe("ci/dispatch", () => {
     );
   });
 
+  it("keeps whose act it is, from the push to the dispatch, the run and a re-run", async () => {
+    const w = await world();
+    // The pusher, an agent nobody gave a role here, has its lead's; Q runs it again, as itself.
+    const agent: Repo.Actor = {
+      accountId: 2 ** 40 + 78,
+      ownerId: person.accountId,
+    };
+    const lead = { accountId: 2 ** 40 + 77, login: "acme/lead" };
+    const Q = { accountId: 31, ownerId: null };
+    const people = await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        const { sql } = context;
+        return state.storage.transactionSync(() => {
+          const push = ActsSql.put(sql, actBy(agent, { roleFrom: lead }));
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            {
+              type: "refs.pushed",
+              actor: agent,
+              subject: { kind: "ref", id: "refs/heads/main" },
+              payload: { ref: "refs/heads/main", old: ZERO, new: A },
+              seq: 51,
+            },
+            { act: push },
+            1,
+          );
+          const [d] = sql
+            .exec<{ id: string }>(
+              "SELECT dispatch_id AS id FROM ci_dispatches WHERE event_id = 'e51'",
+            )
+            .toArray();
+          const made =
+            d === undefined
+              ? undefined
+              : CiDispatchSql.select(sql, { dispatchId: d.id });
+          if (made === undefined) throw new Error("no dispatch");
+          const run = CiDispatchOps.insertQueued(
+            context,
+            made,
+            { path: ".github/workflows/ci.yml", name: "CI" },
+            2,
+          );
+          if (run === undefined) throw new Error("no run");
+          const first = CiRunsSql.selectPeople(sql, run.runId);
+          const again = ActsSql.put(sql, actBy(Q, { cause: push }));
+          CiRunsSql.startAttempt(
+            sql,
+            run.runId,
+            2,
+            { by: Q, act: again, noSecrets: null },
+            3,
+          );
+          return {
+            kept: made.act === push,
+            first: first.toSorted((a, b) => a - b),
+            rerun: CiRunsSql.selectPeople(sql, run.runId).toSorted(
+              (a, b) => a - b,
+            ),
+          };
+        });
+      },
+    );
+    expect(people).toEqual({
+      kept: true,
+      first: [lead.accountId, agent.accountId],
+      rerun: [Q.accountId, lead.accountId, agent.accountId],
+    });
+  });
+
+  it("counts a job's run as set going when it was pushed, however long it waited", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const after = Date.now();
+    await step(w, after + 60 * 60_000);
+    const run = await runNow(w);
+    const job = Object.values(await jobsNow(w, run.runId))[0]?.id;
+    if (job === undefined) throw new Error("no job planned");
+    const live = await withAccess(w, (access) =>
+      CiRunsSql.jobLive(access.context.sql, run.runId, job, 1),
+    );
+    expect(live).toBeDefined();
+    expect(live?.setGoingAt).toBeLessThanOrEqual(after);
+  });
+
   it("only moves a pending dispatch", async () => {
     const w = await world();
     await pushed(w, "refs/heads/main", ZERO, A);
