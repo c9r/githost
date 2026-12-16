@@ -2886,7 +2886,9 @@ describe("roles for an Inbox's settle", () => {
       runInDurableObject(
         env.TenantDomain.getByName(o),
         (_: TenantDomain, state: DurableObjectState) => {
-          state.storage.sql.exec(sql, ...args);
+          seeded(state, () => {
+            state.storage.sql.exec(sql, ...args);
+          });
         },
       );
     const access = (repoId: number, id: number, role = "read") =>
