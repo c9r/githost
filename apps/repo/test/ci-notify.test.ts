@@ -1,5 +1,6 @@
 // A finished run's notifications (ci-jobs-ops.ts failedTell, notify-record.ts recordRun): one that
-// failed tells whoever started it, though they're its actor, as ci_activity; one that passed, nobody.
+// failed tells only whoever triggered it, though they're its actor, as ci_activity, titled as GitHub
+// titles it; one that passed, nobody.
 import { describe, expect, it } from "vitest";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Notify from "../src/notify/notify.ts";
@@ -55,7 +56,9 @@ describe("a finished run's notifications", () => {
     expect(puts[0]?.item.delivery).toMatchObject({
       subject: {
         type: "CheckSuite",
-        title: expect.stringMatching(/ #1 failed on main$/) as string,
+        title: expect.stringMatching(
+          / workflow run failed for main branch$/,
+        ) as string,
         url: expect.stringMatching(
           /^\/repos\/\d+\/actions\/runs\/\d+$/,
         ) as string,

@@ -7,7 +7,6 @@
 import type { JobPerms } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as RecordEvent from "../events/record.ts";
-import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -297,54 +296,36 @@ type FailedTell =
       readonly tell: readonly {
         readonly accountId: number;
         readonly reason: "ci_activity";
-        readonly mine?: true;
+        readonly mine: true;
       }[];
       readonly title: string;
     }
   | Readonly<Record<string, never>>;
 
-/** The most pulls of one run whose authors hear that it failed: a run is for one pull, rarely more. */
-const FAILED_PULLS = 5;
-
 /**
- * Whom a finished run tells that it failed or timed out (notifications' ci_activity, as GitHub's
- * Actions notifications): whoever started it, though they're its actor, and the authors of the pulls
- * it ran for. With its title, which the notification names. Nothing for any other conclusion.
+ * Whom a finished run tells that it failed or timed out (notifications' ci_activity), as GitHub's
+ * Actions notifications do: only whoever triggered it (a re-run's, whoever re-ran it), though
+ * they're its actor. With GitHub's title, its head branch's even for a pull's run. Nothing for any
+ * other conclusion.
  */
 function failedTell(
-  context: Repo.Context,
   run: Ci.RunVal,
   conclusion: Ci.Conclusion | null,
 ): FailedTell {
   if (conclusion !== "failure" && conclusion !== "timed_out") return {};
-  const starter = run.triggeringActor.accountId;
-  const authors = run.pulls
-    .slice(0, FAILED_PULLS)
-    .map((n) => IssuesSql.selectRow(context.sql, n)?.authorId)
-    .filter((id): id is number => id !== undefined && id !== starter);
   const on =
-    run.pulls[0] !== undefined
-      ? "#" + String(run.pulls[0])
-      : (run.headBranch ?? run.headOid.slice(0, 7));
+    run.headBranch !== null
+      ? run.headBranch + " branch"
+      : run.headOid.slice(0, 7);
   return {
     tell: [
       {
-        accountId: starter,
-        reason: "ci_activity" as const,
-        mine: true as const,
+        accountId: run.triggeringActor.accountId,
+        reason: "ci_activity",
+        mine: true,
       },
-      ...[...new Set(authors)].map((accountId) => ({
-        accountId,
-        reason: "ci_activity" as const,
-      })),
     ],
-    title:
-      run.workflowName +
-      " #" +
-      String(run.runNumber) +
-      (conclusion === "timed_out" ? " timed out" : " failed") +
-      " on " +
-      on,
+    title: run.workflowName + " workflow run failed for " + on,
   };
 }
 
@@ -474,7 +455,7 @@ function writeJob(
           subject: { kind: "run", id: String(runId) },
           payload:
             state.status === "completed"
-              ? { ...payload, ...failedTell(context, run, state.conclusion) }
+              ? { ...payload, ...failedTell(run, state.conclusion) }
               : payload,
         },
         now,
