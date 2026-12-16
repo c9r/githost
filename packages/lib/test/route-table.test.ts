@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import type { Accept } from "../src/claims.ts";
 import {
   anonymous,
+  hiddenRoutes,
   maxSubrequests,
   type Route,
   service,
@@ -15,6 +16,21 @@ void describe("a route table", () => {
     const accept: Accept = { iss: ["api", "web"], purpose: "read" };
     const accepts = service(accept.iss, accept.purpose);
     assert.deepEqual(accepts, { kind: "service", ...accept });
+  });
+
+  void it("says which routes an earlier one of the same shape hides", () => {
+    const get = (path: string) => ({ method: "GET", path }) as const;
+    assert.deepEqual(
+      hiddenRoutes([
+        get("/grants/:accountId"),
+        get("/grants/:repoId"),
+        { method: "PUT", path: "/grants/:repoId" },
+        get("/grants/:repoId/teams"),
+        get("/pulls/:number(\\d+)"),
+        get("/pulls/:name"),
+      ]),
+      ["GET /grants/:accountId hides /grants/:repoId"],
+    );
   });
 
   void it("is bounded by its most expensive route or consumer batch", () => {
