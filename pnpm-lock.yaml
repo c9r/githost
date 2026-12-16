@@ -542,9 +542,18 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20261211.1
         version: 5.20261211.1
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.5
       cf:
         specifier: 'catalog:'
         version: 1.1.0(@types/node@24.19.5)
+      esbuild:
+        specifier: 'catalog:'
+        version: 0.28.2
+      miniflare:
+        specifier: 'catalog:'
+        version: 5.20261208.1(@types/node@24.19.5)
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

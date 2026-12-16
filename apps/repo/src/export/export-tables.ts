@@ -275,6 +275,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "clones' covers, derived from the packs and refs: a restored repository builds its own when a clone asks",
   pack_cover_heads:
     "the oids a cover was built from: derived, with pack_covers",
+  pack_reach:
+    "the last scan's reachable set, an R2 object under the source's prefix: derived; a restore has none until its first scan, and until then reads every listed pack whole",
   commit_removals:
     "removals of a commit in flight: each holds the commit it removes, which a backup must not carry",
   pack_live:

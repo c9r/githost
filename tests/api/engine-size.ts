@@ -1,21 +1,19 @@
 #!/usr/bin/env node
-// The engine's size by object count, end to end (apps/gateway/src/engine-size.ts; ARCHITECTURE.md
+// The engine's size by object count, end to end (apps/engine/src/engine-size.ts; ARCHITECTURE.md
 // "Engine sizing and the awake set"): an empty repository's first push fits whatever its size; a
 // push that would take a small repository past its engine's class is refused in git's own terms
 // ("push again"), and the same push again lands on the larger class, attributed in the log. A
 // repository whose packs outgrow its class's bytes moves up by itself: its next push, past the
 // small class's object limit, lands on the first try. Concurrent clones the engine serves take
-// none of its disk: their packs stream to R2 as they're written (when this script serves the host,
-// so it can watch the engine's data directory).
+// none of its disk: their packs stream to R2 as they're written (watched in the engine's data directory).
 //
-// It serves its own host with tiny classes (GITHOST_ENGINE_CLASS_OBJECTS=20,100000: "basic"
-// holds 20 objects; GITHOST_ENGINE_CLASS_BYTES=20000,1000000000: and 20 KB of packs), so other
-// parts' pushes never meet them.
-//   node tests/api/engine-size.ts --serve        (or PORT=… against a host served with that setting)
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+// It serves its own serve:system with tiny classes (GITHOST_ENGINE_CLASS_OBJECTS=20,100000: "basic"
+// holds 20 objects; GITHOST_ENGINE_CLASS_BYTES=20000,1000000000: and 20 KB of packs), so no other
+// suite's pushes meet them.
+//   node tests/api/engine-size.ts --serve
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
-  createWriteStream,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -23,68 +21,22 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { servePort } from "../port.ts";
-import { oldGateway } from "../../scripts/old-gateway.ts";
+import { startSystem, type Account, type System } from "./system.ts";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+if (!process.argv.includes("--serve")) {
+  console.error("usage: node tests/api/engine-size.ts --serve");
+  process.exit(2);
+}
+
 const tmp = mkdtempSync(join(tmpdir(), "githost-engine-size-"));
-const TOKEN = process.env.ACCEPTANCE_TOKEN ?? `es-${Date.now()}`;
-const PORT = await servePort();
-const BASE = `http://127.0.0.1:${PORT}`;
-let server: ChildProcess | null = null;
-/** Stop serve's process group, if this run started one. */
-function stopServer(): void {
-  if (server?.pid === undefined) return;
-  try {
-    process.kill(-server.pid, "SIGTERM");
-  } catch {
-    // already gone
-  }
-}
+const TOKEN = randomBytes(16).toString("hex");
 let failed = 0;
-/** The served host's state; its engine's data is `engine/` (scripts/serve.ts). */
+/** The system's state; its native engine's data is `engine/` (scripts/serve-system.ts). */
 const state = join(tmp, "state");
-
-async function serve(): Promise<ChildProcess> {
-  const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn(process.execPath, oldGateway(), {
-    cwd: root,
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      ACCEPTANCE_TOKEN: TOKEN,
-      GITHOST_ENGINE_CLASS_OBJECTS: "20,100000",
-      GITHOST_ENGINE_CLASS_BYTES: "20000,1000000000",
-      // Kept under this run's scratch directory, so the engine's disk can be watched.
-      GITHOST_STATE_DIR: state,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  child.stderr.pipe(log);
-  await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
-    createInterface({ input: child.stdout }).on("line", (l) => {
-      log.write(l + "\n");
-      if (l.includes("ready")) {
-        clearTimeout(t);
-        resolve();
-      }
-    });
-    child.on("exit", (c) =>
-      reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),
-    );
-  }).catch((e: unknown) => {
-    // A serve that never got ready is stopped here: nothing else holds it.
-    if (child.pid !== undefined && child.exitCode === null)
-      process.kill(-child.pid, "SIGTERM");
-    throw e;
-  });
-  return child;
-}
+let system: System;
+let BASE = "";
 
 async function admin<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(`${BASE}${path}`, {
@@ -151,18 +103,21 @@ async function commitFiles(dir: string, tag: string, n: number): Promise<void> {
   expect(c.code === 0, `commit ${tag}: ${c.out}`);
 }
 
+/** `name`'s clone URL in the acceptance account, as `a`. */
+function remote(name: string, a: Account): string {
+  return system.remote(`acceptance/${name}`, a);
+}
+
 async function main(): Promise<void> {
-  if (process.argv.includes("--serve")) server = await serve();
   const R = `es${Date.now().toString(36)}`;
-  const a = await admin<{ name: string; token: string }>("/acceptance/agents", {
-    name: `pusher-${R}`,
-  });
-  const repo = await admin<{ url: string }>("/acceptance/repos", {
+  const a = await system.acceptanceAgent(`pusher-${R}`);
+  const bare = a.login.slice(a.login.indexOf("/") + 1);
+  await admin<{ url: string }>("/acceptance/repos", {
     name: `sized-${R}`,
-    writers: [a.name],
+    writers: [bare],
     readers: [],
   });
-  const url = repo.url.replace("://", `://${a.name}:${a.token}@`);
+  const url = remote(`sized-${R}`, a);
   const dir = join(tmp, "work");
   await git(tmp, "init", "-q", "-b", "main", dir);
   await git(dir, "remote", "add", "origin", url);
@@ -181,20 +136,14 @@ async function main(): Promise<void> {
     "engine size: past its class, a push is refused in git's terms, says push again, and the same push again lands",
     async () => {
       // A second repository, small (3 objects), so its engine starts as "basic".
-      const small = await admin<{ url: string }>("/acceptance/repos", {
+      await admin<{ url: string }>("/acceptance/repos", {
         name: `small-${R}`,
-        writers: [a.name],
+        writers: [bare],
         readers: [],
       });
       const s = join(tmp, "small");
       await git(tmp, "init", "-q", "-b", "main", s);
-      await git(
-        s,
-        "remote",
-        "add",
-        "origin",
-        small.url.replace("://", `://${a.name}:${a.token}@`),
-      );
+      await git(s, "remote", "add", "origin", remote(`small-${R}`, a));
       await commitFiles(s, "seed", 1);
       const seed = await git(s, "push", "-q", "origin", "main");
       expect(seed.code === 0, `seed push: ${seed.out}`);
@@ -227,8 +176,8 @@ async function main(): Promise<void> {
       expect(
         log.length === 3 &&
           log.at(-1)?.new === tip &&
-          log.every((e) => e.agent === a.name),
-        `the log should hold 3 updates by ${a.name}, the last to ${tip}: ${JSON.stringify(log)}`,
+          log.every((e) => e.agent === bare),
+        `the log should hold 3 updates by ${bare}, the last to ${tip}: ${JSON.stringify(log)}`,
       );
     },
   );
@@ -240,20 +189,14 @@ async function main(): Promise<void> {
       // sent chunked. The engine refuses it after the pack's header; unless it reads the rest of
       // the body first, git writes into a closed connection and prints only "unexpected
       // disconnect while reading sideband packet".
-      const many = await admin<{ url: string }>("/acceptance/repos", {
+      await admin<{ url: string }>("/acceptance/repos", {
         name: `many-${R}`,
-        writers: [a.name],
+        writers: [bare],
         readers: [],
       });
       const m = join(tmp, "many");
       await git(tmp, "init", "-q", "-b", "main", m);
-      await git(
-        m,
-        "remote",
-        "add",
-        "origin",
-        many.url.replace("://", `://${a.name}:${a.token}@`),
-      );
+      await git(m, "remote", "add", "origin", remote(`many-${R}`, a));
       await commitFiles(m, "seed", 1);
       expect(
         (await git(m, "push", "-q", "origin", "main")).code === 0,
@@ -299,27 +242,21 @@ async function main(): Promise<void> {
   await check(
     "engine size: a repository whose packs outgrow its class's bytes moves up, with no refusal",
     async () => {
-      const grow = await admin<{ url: string }>("/acceptance/repos", {
+      await admin<{ url: string }>("/acceptance/repos", {
         name: `grow-${R}`,
-        writers: [a.name],
+        writers: [bare],
         readers: [],
       });
       const g = join(tmp, "grow");
       await git(tmp, "init", "-q", "-b", "main", g);
-      await git(
-        g,
-        "remote",
-        "add",
-        "origin",
-        grow.url.replace("://", `://${a.name}:${a.token}@`),
-      );
+      await git(g, "remote", "add", "origin", remote(`grow-${R}`, a));
       await commitFiles(g, "seed", 1);
       const seed = await git(g, "push", "-q", "origin", "main");
       expect(seed.code === 0, `seed push: ${seed.out}`);
       // On basic, four clones the engine serves at once (shallow ones always are) each stream
       // their pack in one 16 MiB part (the engine's UPLOAD_PART), and all four land.
       const seedTip = (await git(g, "rev-parse", "HEAD")).out.trim();
-      const seedUrl = grow.url.replace("://", `://${a.name}:${a.token}@`);
+      const seedUrl = remote(`grow-${R}`, a);
       const onBasic = await Promise.all(
         [1, 2, 3, 4].map(async (i) => {
           const dir = join(tmp, `basic-${i}`);
@@ -360,10 +297,8 @@ async function main(): Promise<void> {
       );
 
       // Clones the engine serves (shallow ones always are) write nothing to its disk, however
-      // many run at once: each pack streams to R2 in parts. Checked only on a host this run
-      // serves, by polling the engine's data directory: its tmp/ for any clone's temporary, and,
+      // many run at once: each pack streams to R2 in parts. Checked by polling the engine's data directory: its tmp/ for any clone's temporary, and,
       // as the poll's control, the cache's packs, which the push before the clones must grow.
-      if (server === null) return;
       const engine = join(state, "engine");
       // The cache's pack files by name: a repack the pushes before set off may retire several as
       // the push lands, so the control is a name that wasn't there, not a count that grew.
@@ -403,7 +338,7 @@ async function main(): Promise<void> {
         const big = await git(g, "push", "-q", "origin", "main");
         expect(big.code === 0, `the 8 MB push: ${big.out}`);
         const tip = (await git(g, "rev-parse", "HEAD")).out.trim();
-        const url = grow.url.replace("://", `://${a.name}:${a.token}@`);
+        const url = remote(`grow-${R}`, a);
         const clones = await Promise.all(
           [1, 2, 3, 4].map(async (i) => {
             const dir = join(tmp, `shallow-${i}`);
@@ -419,7 +354,7 @@ async function main(): Promise<void> {
           );
         // The control, after the clones: the engine adopts a pushed pack into its cache when a
         // later request names it (ensure_packs), and the clones are such requests. Right after
-        // the push, it waits on whatever the gateway's alarm asks the engine next, a race.
+        // the push, it waits on whatever the repository's alarm asks the engine next, a race.
         expect(
           [...packs()].some((f) => !before.has(f)),
           `the poll's control: the engine's cache gained no pack after the push and the clones (${before.size} before)`,
@@ -437,12 +372,27 @@ async function main(): Promise<void> {
 }
 
 try {
-  await main();
+  system = await startSystem({
+    tmp,
+    port: await servePort(),
+    token: TOKEN,
+    env: {
+      GITHOST_ENGINE_CLASS_OBJECTS: "20,100000",
+      GITHOST_ENGINE_CLASS_BYTES: "20000,1000000000",
+      // Kept under this run's scratch directory, so the engine's disk can be watched.
+      GITHOST_STATE_DIR: state,
+    },
+  });
+  BASE = system.base;
+  try {
+    await main();
+  } finally {
+    await system.stop();
+  }
 } catch (e) {
   failed++;
   console.log(`FAIL engine size: ${(e as Error).message}`);
 } finally {
-  stopServer();
   rmSync(tmp, { recursive: true, force: true });
 }
 process.exit(failed === 0 ? 0 : 1);

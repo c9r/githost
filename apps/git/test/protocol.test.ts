@@ -260,6 +260,94 @@ describe("fetch", () => {
     );
   });
 
+  /** fetchStream's answer with the pack line saying `bytes`, then `pack` as its bytes, then a clean end. */
+  function counted(
+    bytes: number,
+    pack: Uint8Array,
+  ): ReadableStream<Uint8Array> {
+    const parts = fetchStream.response.map((l) =>
+      typeof l === "string"
+        ? raw(l)
+        : enc.encode(
+            `${JSON.stringify("pack" in l ? { pack: true, bytes } : l)}\n`,
+          ),
+    );
+    const sent = [...parts.slice(0, -1), pack];
+    return new ReadableStream<Uint8Array>({
+      pull(c) {
+        const next = sent.shift();
+        if (next === undefined) c.close();
+        else c.enqueue(next);
+      },
+    });
+  }
+
+  const v2Call = {
+    v2: true,
+    caps: fetchStream.request.head.caps,
+    done: true,
+    max: 65515,
+  };
+
+  it("says on band 3 that a pack which ends cleanly short of its length was cut short", async () => {
+    const out = await all(
+      renderFetch(
+        new Framed(counted(PACK.length, PACK.subarray(0, 8))),
+        v2Call,
+      ),
+    );
+    expect(pkts(out, true).at(-1)).toBe(
+      `3|githost: the pack was cut short (8 of ${String(PACK.length)} bytes); fetch again\n`,
+    );
+  });
+
+  it("ends a pack of exactly its length as before, with the flush", async () => {
+    const out = await all(
+      renderFetch(new Framed(counted(PACK.length, PACK)), v2Call),
+    );
+    expect(pkts(out, true).at(-1)).toBe("0000");
+  });
+
+  it("says an error after a clone's wait on band 3, inside the packfile section, never as ERR", async () => {
+    const stream = fetchStream.response.find(
+      (l) => typeof l !== "string" && "stream" in l,
+    );
+    const lines = [
+      stream,
+      { progress: "githost: building one pack for this repository's clones" },
+      {
+        error:
+          "githost: the pack for this clone couldn't be built (out of disk); try again",
+      },
+    ];
+    const out = pkts(
+      await all(
+        renderFetch(
+          new Framed(
+            new Response(lines.map((l) => JSON.stringify(l) + "\n").join(""))
+              .body ?? new ReadableStream(),
+          ),
+          v2Call,
+        ),
+      ),
+      true,
+    );
+    expect(out).toContain(
+      "2|githost: building one pack for this repository's clones",
+    );
+    expect(out.at(-1)).toBe(
+      "3|githost: the pack for this clone couldn't be built (out of disk); try again\n",
+    );
+    expect(out.some((p) => p.startsWith("ERR "))).toBe(false);
+  });
+
+  it("takes a pack line with or without its length, and nothing else in it", () => {
+    expect(isFetchLine({ pack: true })).toBe(true);
+    expect(isFetchLine({ pack: true, bytes: 1234 })).toBe(true);
+    expect(isFetchLine({ pack: true, bytes: -1 })).toBe(false);
+    expect(isFetchLine({ pack: true, bytes: "12" })).toBe(false);
+  });
+
   it("refuses a line from repo that isn't a FetchLine", async () => {
     const s = renderFetch(
       new Framed(answer([{ stream: { acks: "no" } }], raw)),

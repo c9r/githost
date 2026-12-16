@@ -17,6 +17,7 @@ import {
   PERSON,
   T0,
   acting,
+  queued,
   withCollab,
 } from "./fixtures/collab-world.ts";
 
@@ -121,6 +122,101 @@ describe("notify at ingest: the recorder", () => {
     });
   });
 
+  it("tells who commented before of a later comment, as on GitHub", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        agent,
+        { create: { title: "Theirs" }, mentions: [] },
+        T0,
+      ).number;
+      IssuesOps.commentOn(
+        access,
+        person,
+        { number: n, body: "Change of plan.", mentions: [] },
+        T0 + 1,
+      );
+      const after = EventsSql.lastSeq(access.context.sql);
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "Done.", mentions: [] },
+        T0 + 2,
+      );
+      return recordAll(access, after);
+    });
+    const c = out.find((e) => e.type === "issues.comment_created");
+    expect(told(c?.puts ?? [])).toEqual({
+      ["inbox:" + String(AGENT)]: "comment",
+      ["inbox:" + String(PERSON)]: "comment",
+      ["inbox:" + String(OWNER)]: "look",
+    });
+  });
+
+  it("tells every earlier commenter of a long thread, a page of 25 with the event and the rest queued", async () => {
+    const commenters = Array.from({ length: 30 }, (_, i) => 1001 + i);
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        agent,
+        { create: { title: "Long" }, mentions: [] },
+        T0,
+      ).number;
+      for (const id of commenters)
+        IssuesOps.commentOn(
+          access,
+          acting(id, "read"),
+          { number: n, body: "Me too.", mentions: [] },
+          T0 + 1,
+        );
+      const after = EventsSql.lastSeq(access.context.sql);
+      const pageCount = (): number =>
+        queued(access).filter((q) => q.type === "notify/participant-page")
+          .length;
+      const before = pageCount();
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "Answered.", mentions: [] },
+        T0 + 2,
+      );
+      // Its ingest records it once (collab's Record.event): one page queued for the rest.
+      const pages = pageCount() - before;
+      const first = recordAll(access, after);
+      // The next page, as notify-actor runs it: after the last of the first.
+      const [event] = EventsSql.selectAfter(access.context.sql, after, 1);
+      const later: Put[] = [];
+      if (event !== undefined)
+        NotifyRecord.recordParticipantPage(
+          access.context,
+          event,
+          {
+            put: (dest, item) => {
+              if (item.type === "inbox/delivery") later.push({ dest, item });
+            },
+          },
+          1024,
+        );
+      return { first, pages, later };
+    });
+    const c = out.first.find((e) => e.type === "issues.comment_created");
+    const firstTold = told(c?.puts ?? []);
+    expect(firstTold["inbox:" + String(AGENT)]).toBe("comment");
+    // The first page is 25 by account: the owner's own new comment is one of them (11, the actor,
+    // never told), so it ends at 1024.
+    expect(firstTold["inbox:1001"]).toBe("comment");
+    expect(firstTold["inbox:1024"]).toBe("comment");
+    expect(firstTold["inbox:1025"]).toBeUndefined();
+    expect(firstTold["inbox:" + String(OWNER)]).toBe("look");
+    expect(out.pages).toBe(1);
+    // The second page: the six left, and nobody told already (the author, the actor).
+    expect(told(out.later)).toEqual(
+      Object.fromEntries(
+        commenters.slice(24).map((id) => ["inbox:" + String(id), "comment"]),
+      ),
+    );
+  });
+
   it("says how a comment asked each agent it mentions to hear it, a reader's `now` only sent", async () => {
     const reaches = async (by: ReturnType<typeof acting>): Promise<unknown> => {
       const out = await withCollab((access) => {
@@ -194,10 +290,36 @@ describe("notify at ingest: the rule", () => {
     authorId: PERSON,
     assignees: [OTHER],
     mentions: [],
+    participants: [],
     teamMentions: [],
     told: [],
     named: AGENT,
   };
+
+  it("tells who commented before of a reply and a close, not of an edit, and never the actor", () => {
+    const thread = {
+      ...base,
+      named: null,
+      actorId: AGENT,
+      participants: [77, OTHER, AGENT],
+    };
+    expect([
+      ...NotifyRecipients.recipients({
+        ...thread,
+        type: "issues.comment_created",
+      }),
+    ]).toEqual([
+      [PERSON, "comment"],
+      [OTHER, "assign"],
+      [77, "comment"],
+    ]);
+    expect(
+      NotifyRecipients.recipients({ ...thread, type: "pulls.merged" }).get(77),
+    ).toBe("comment");
+    expect(
+      NotifyRecipients.recipients({ ...thread, type: "issues.edited" }).has(77),
+    ).toBe(false);
+  });
 
   it("tells a mentioned team's members only where nothing else tells them, and never the actor", () => {
     expect([
