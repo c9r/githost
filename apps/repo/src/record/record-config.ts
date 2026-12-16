@@ -111,5 +111,19 @@ function settingWarnings(p: Parsed): string[] {
   return out;
 }
 
+/**
+ * The folder its roles are in (`roles: <folder>`), each `<role>.md`; null without one, or with one
+ * that isn't a plain relative folder, which is the convention's `roles`.
+ */
+function rolesOf(p: Parsed): string | null {
+  if ("error" in p) return null;
+  const v = p.keys["roles"];
+  if (typeof v !== "string") return null;
+  const dir = v.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+  return /^[\w.-]+(\/[\w.-]+)*$/.test(dir) && !dir.split("/").includes("..")
+    ? dir
+    : null;
+}
+
 export type { Parsed };
-export { configOf, settingWarnings, transcriptDaysOf };
+export { configOf, rolesOf, settingWarnings, transcriptDaysOf };

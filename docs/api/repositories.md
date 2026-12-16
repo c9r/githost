@@ -11,17 +11,27 @@ order: 9
 These are GitHub's routes, in GitHub's shapes ([Creating repositories](v3.md#creating-repositories),
 [Repositories](v3.md#repositories)):
 
-| Route | Who, and what githost adds |
-|---|---|
-| `GET /api/v3/user/repos`, `GET /api/v3/orgs/:org/repos` | The repositories you read. Every one on the instance is `GET /api/admin/repos` |
-| `POST /api/v3/user/repos`, `POST /api/v3/orgs/:org/repos` | Yourself; an organization's owners. `{name, private?, visibility?, description?}` |
-| `GET /api/v3/repos/:owner/:repo` | Readers; anyone for a public one, with or without credentials |
-| `PATCH /api/v3/repos/:owner/:repo` | Repository administrators: name, visibility, default branch and the merge settings |
-| `DELETE /api/v3/repos/:owner/:repo` | Repository administrators. The repository answers 404 at once, and can be restored for 90 days |
+| Route                                                     | Who, and what githost adds                                                                     |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `GET /api/v3/user/repos`, `GET /api/v3/orgs/:org/repos`   | The repositories you read. Every one on the instance is `GET /api/admin/repos`                 |
+| `POST /api/v3/user/repos`, `POST /api/v3/orgs/:org/repos` | Yourself; an organization's owners. `{name, private?, visibility?, description?}`              |
+| `GET /api/v3/repos/:owner/:repo`                          | Readers; anyone for a public one, with or without credentials                                  |
+| `PATCH /api/v3/repos/:owner/:repo`                        | Repository administrators: name, visibility, default branch and the merge settings             |
+| `DELETE /api/v3/repos/:owner/:repo`                       | Repository administrators. The repository answers 404 at once, and can be restored for 90 days |
 
 Acceptance repositories stay private.
 
+**The default branch** is `main` until the first push. If the first branches to arrive don't include it,
+the default becomes `master` if that's among them, otherwise the first one named. Later pushes never
+change it. Setting it is an administrator's, so it stays `main` when:
+
+- the pusher isn't a repository administrator, or is held to some branches or folders;
+- a ref of that push was refused;
+- a protection rule covers `main`. Rules name branches, and they don't follow the default;
+- what arrived is only an agent's saved work, under `ended/`.
+
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
+
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no
 such team.
 
@@ -31,21 +41,26 @@ are `reader`, write and maintain `writer`). `permissions` is the same as GitHub'
 `{pull, triage, push, maintain, admin}`, each true at and below the caller's role.
 
 ### Who has access
+
 A role, with limits on the branches (`refs`) and folders (`paths`) its pushes may change, is given
 and taken with `PUT` and `DELETE /api/v3/repos/:owner/:repo/collaborators/:username`
 ([GitHub's API](v3.md)).
 
 ### Protected branches
+
 Each protected pattern has a branch protection rule (below), written with
 `PUT /api/v3/repos/:owner/:repo/branches/:branch/protection`, where `:branch` may be a pattern.
 
 ### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
+
 A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backups](../selfhost/backup.md) describes the format and what a restore keeps.
+
 - `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for a day.
 - `GET …/export/:id/tables/:table?after=<n>` → `{columns, rows, next}`, at most 4 MiB of rows. Pass `next` as `after` until it's `null`.
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
 - `GET …/export/:id/object?path=<path>` → the bytes of a pack (`packs/{key}/…`) or an object.
 - `GET …/export/:id/collaborators?after=<n>` → `{collaborators: [{login, role, refs, paths}], unnamed, next}`, and `GET …/export/:id/teams?after=<n>` → `{teams: [{slug, role}], next}`: who has access, at most 100 at a time, as it stands now rather than at the snapshot. Retired accounts are left out. `unnamed` holds the ids of accounts with no name here, which a restore couldn't give access back to.
+- `GET …/export/:id/shut-out?after=<n>` → `{agents: [login], unnamed, next}`: the agents shut out of the repository, paged the same way.
 - `DELETE …/export/:id` → `204`.
 - `POST …/restore` `{manifest}` → `201 {id}`. The repository must be empty. An export from a newer githost answers `422`.
 - `POST …/restore/:id/tables/:table` `{columns, rows}` → `{staged}`, at most 8 MiB per request.
@@ -53,10 +68,12 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
 
 ### Imports: `/api/repos/:repo/imports` (writers)
+
 A repository's history can arrive as an import: a git bundle (v2 or v3) or a pack of any size,
 uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
 [Imports](../using/repositories.md#imports) shows it end to end with `curl`.
+
 - `POST …/imports` → `201 {id, partSize, direct}`. `partSize` is 64 MiB. `direct` is true when
   parts can go straight to storage.
 - `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, url, expires}`: `PUT` the
@@ -77,22 +94,24 @@ An upload never completed is aborted a day after its start, and an applied impor
 deleted ([Deploying](../selfhost/deploy.md)).
 
 ### Kept tips (`…/archived-refs`)
+
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref
 lists. Anyone who can push the branch can put it back, and an administrator of the repository can
 remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](archived-refs.md).
 
 ### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
+
 - `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be
   a branch or a pattern (`release/*`, URL-encoded or not). GET returns the rule written for
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
   0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
-  `bypass_pull_request_allowances.users|teams|apps`, and ours, `require_merger_approval`),
+  `bypass_pull_request_allowances.users|teams`),
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `required_conversation_resolution`. An absent field means null or false.
-  Non-empty `restrictions` and `dismissal_restrictions` are refused with 422; use ref-scoped
-  grants instead. `bypass_pull_request_allowances.teams` names teams of the organization that
+  `restrictions` must be null, and `dismissal_restrictions` and the bypass list's `apps` empty, or it's
+  422: limit who may push with a role's or a token's refs instead. `bypass_pull_request_allowances.teams` names teams of the organization that
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
   and made again under its name isn't on the list, and an unknown slug (or teams on a repository
   no organization owns) is 422. Membership is read when the rule is checked. A merge or a push
@@ -116,7 +135,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
   id, means githost's runner: only the check run githost's runner made for a workflow job of
   that name counts. Its `app.id` is 15368, it carries the job's run, and only the runner can
-  change it. A check run or commit status posted through the API is *reported*: it is shown,
+  change it. A check run or commit status posted through the API is _reported_: it is shown,
   with who posted it, and doesn't count. That includes a check run a workflow step posts with
   its `GITHUB_TOKEN`. `null` (or absent, or -1, or a name in the legacy `contexts` list) means
   any source, which was the only behavior before 15368, and is still the default for API
@@ -173,6 +192,7 @@ with one table of what each action needs: roles are
 ## Refs, log, history and content
 
 ### `GET /api/v3/repos/:owner/:repo/activity?ref=&direction=&per_page=`
+
 Every ref update, newest first, as GitHub's repository activities: `[{"id", "before", "after",
 "ref", "timestamp", "activity_type", "actor"}]`. `activity_type` is `push`, `force_push`,
 `branch_creation`, `branch_deletion`, `pr_merge` or `merge_queue_merge`. `actor` is the account that
@@ -184,15 +204,15 @@ first only. Follow `Link` for more.
 These are GitHub's routes, under `/api/v3/repos/:owner/:repo`, in GitHub's shapes
 ([the GitHub-shaped code API](code.md#github-shaped-code-api-apiv3)):
 
-| Route | What githost adds, and where it stops |
-|---|---|
-| `GET …/commits?sha=&path=` | Newest first, each with `pushed_by` and `provenance`. A page past 500 commits is 422: follow `Link` |
-| `GET …/commits/:ref` | One commit with its files: the first 300, with `total_files` and `files_truncated` when there are more |
-| `GET …/compare/:base...:head` | At most 250 commits a page and 300 files; `counts_capped` past 100,000 commits |
-| `GET …/branches`, `GET …/tags` | By name, at most 100 a page |
-| `GET …/contents/:path?ref=` | A file up to 1 MiB as Base64, or its bytes up to 100 MB with `Accept: application/vnd.github.raw`; a directory's first 1,000 entries |
-| `GET …/git/trees/:sha?recursive=1` | A whole tree, up to 100,000 entries |
-| `GET …/readme`, `GET …/readme/:dir` | Rendered with `Accept: application/vnd.github.html` |
-| `GET …/tarball/:ref`, `GET …/zipball/:ref` | Up to 100,000 files and 1 GiB; past that, 413 |
+| Route                                      | What githost adds, and where it stops                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET …/commits?sha=&path=`                 | Newest first, each with `pushed_by` and `provenance`. A page past 500 commits is 422: follow `Link`                                  |
+| `GET …/commits/:ref`                       | One commit with its files: the first 300, with `total_files` and `files_truncated` when there are more                               |
+| `GET …/compare/:base...:head`              | At most 250 commits a page and 300 files; `counts_capped` past 100,000 commits                                                       |
+| `GET …/branches`, `GET …/tags`             | By name, at most 100 a page                                                                                                          |
+| `GET …/contents/:path?ref=`                | A file up to 1 MiB as Base64, or its bytes up to 100 MB with `Accept: application/vnd.github.raw`; a directory's first 1,000 entries |
+| `GET …/git/trees/:sha?recursive=1`         | A whole tree, up to 100,000 entries                                                                                                  |
+| `GET …/readme`, `GET …/readme/:dir`        | Rendered with `Accept: application/vnd.github.html`                                                                                  |
+| `GET …/tarball/:ref`, `GET …/zipball/:ref` | Up to 100,000 files and 1 GiB; past that, 413                                                                                        |
 
-Blame and highlighted source are on the file's pages, not in the API.
+Blame is [`GET …/blame/{path}`](code.md). Highlighted source is on the file's pages, not in the API.

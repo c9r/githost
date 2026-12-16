@@ -187,6 +187,7 @@ export function decisionOf(
               by.pushedBy === null
                 ? null
                 : pusherOf(who(by.pushedBy.accountId)),
+            app: by.app,
           }
         : null,
     known: decided === null || facts.known,

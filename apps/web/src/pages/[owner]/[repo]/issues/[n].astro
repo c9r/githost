@@ -91,7 +91,8 @@ const data = await load(Astro, async () => {
   };
 });
 if (data instanceof Response) return data;
-if (typeof data === "string") return Astro.redirect(data, 302);
+// A pull request keeps its number for good; an issue file's page is at its path, which can move.
+if (typeof data === "string") return Astro.redirect(data, data === pullPath(name, num) ? 301 : 302);
 const issue = issueOf(data.page.issue, data.who, data.page.viewer, data.issueHtml);
 const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html);
 // The menus as the Sidebar reads them: one page each, with repo's totals.

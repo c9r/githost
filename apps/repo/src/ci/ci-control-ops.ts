@@ -17,6 +17,7 @@ import type * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Issues from "../issues/issues.ts";
+import { authorOf } from "../repo/acting.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -52,13 +53,6 @@ function fail(status: number, type: string, message: string): never {
   throw new HttpError({ status, type, message });
 }
 
-/** The account a control is by: can() let only an account through actions:write. */
-function byOf(answer: CanAnswer): Repo.Actor {
-  const id = answer.subject.accountId;
-  if (id === null) throw new Error("run control needs an account");
-  return { accountId: id, ownerId: answer.subject.ownerId };
-}
-
 /**
  * POST /ci/runs/:id/rerun, /rerun-failed-jobs, /ci/jobs/:id/rerun: one transaction, no subrequest.
  * 409 while the run is still going or a re-run of it waits; 422 when there's nothing to run again.
@@ -73,7 +67,7 @@ function rerun(
   const { context } = access;
   const { sql } = context;
   const repoId = context.entity.repoId;
-  const by = byOf(answer);
+  const by = authorOf(answer);
   return context.storage.transactionSync(() => {
     const run =
       CiRunsSql.selectRun(sql, repoId, runId) ??
@@ -201,7 +195,7 @@ function workflowDispatch(
   const { context } = access;
   const { sql } = context;
   const repoId = context.entity.repoId;
-  const by = byOf(answer);
+  const by = authorOf(answer);
   const keys = Object.keys(ask.inputs);
   if (keys.length > MAX_DISPATCH_INPUTS)
     fail(422, "validation", "at most 25 inputs");

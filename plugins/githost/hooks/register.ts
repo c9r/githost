@@ -104,6 +104,8 @@ export interface Answer {
   was: string | undefined;
   words: string | undefined;
   by: string;
+  /** The connected app that recorded it as them. */
+  through: string | undefined;
   /** It answers something an agent was assuming (the subject's title), not a question it asked. */
   toAssumption: boolean;
   passedOn:
@@ -197,6 +199,7 @@ function parseAnswer(x: unknown): Answer | undefined {
     was: str(x, "was"),
     words: str(x, "words"),
     by: str(x, "by") ?? "someone",
+    through: str(x, "through"),
     toAssumption: str(x, "to") === "assumption",
     passedOn:
       isObj(p) && reason !== undefined
@@ -369,10 +372,12 @@ const MAX_WORDS = 2000;
  * thinks it reaches here.
  */
 function renderAnswer(a: Answer): string[] {
-  const by = flat(a.by, 80);
+  const app =
+    a.through === undefined ? "" : ` (through ${flat(a.through, 80)})`;
+  const by = flat(a.by, 80) + app;
   const choice = flat(a.answer ?? "", MAX_WORDS);
   if (a.toAssumption && a.answer !== undefined) {
-    const says = `${a.by} ${a.was === undefined ? "says" : "now says"}:`;
+    const says = `${by} ${a.was === undefined ? "says" : "now says"}:`;
     return [
       a.passedOn === undefined
         ? `  You were assuming this. ${says}`
@@ -630,10 +635,9 @@ const changed = (s: Session): boolean =>
 
 // ---- metering: what the session's model requests used, reported once a turn ----
 
-/** One model's sums over a turn. */
+/** One model's sums over a turn, its helpers' included. */
 export interface Usage {
   model: string;
-  requests: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_input_tokens: number;
@@ -706,14 +710,13 @@ export const unitsOf = (usage: readonly Usage[]): number =>
 
 /** Adds one model's sums to a turn's; past MAX_MODELS, a new model's go under the last. */
 function addTo(sums: Map<string, Usage>, u: Usage): void {
-  const key =
+  const model =
     sums.has(u.model) || sums.size < MAX_MODELS
       ? u.model
       : ([...sums.keys()][MAX_MODELS - 1] ?? u.model);
-  const was = sums.get(key);
-  sums.set(key, {
-    model: key,
-    requests: (was?.requests ?? 0) + u.requests,
+  const was = sums.get(model);
+  sums.set(model, {
+    model,
     input_tokens: (was?.input_tokens ?? 0) + u.input_tokens,
     output_tokens: (was?.output_tokens ?? 0) + u.output_tokens,
     cache_read_input_tokens:
@@ -792,7 +795,6 @@ export class Meter {
       str(usage, "model") ?? (typeof model === "string" ? model : "unknown");
     addTo(this.sums, {
       model: name,
-      requests: 1,
       input_tokens: count(usage, "input_tokens"),
       output_tokens: count(usage, "output_tokens"),
       cache_read_input_tokens: count(usage, "cache_read_input_tokens"),

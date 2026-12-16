@@ -125,6 +125,8 @@ export interface Failure {
   step?: string;
   grant?: string;
   team?: string;
+  /** An agent shut out of the repository that couldn't be shut out again. */
+  shutOut?: string;
 }
 /** An agent's grant to give back once its repositories are restored. */
 export interface AgentGrant {
@@ -223,10 +225,12 @@ export interface Grants {
     paths: string[] | null;
   }[];
   teams: { slug: string; role: string }[];
+  /** Agents kept out of it though their maker is in; absent in a backup from before they were. */
+  shutOut?: string[];
 }
 
 /**
- * The repository's direct grants (people and agents) and its teams', as they stand, from the export's
+ * The repository's direct grants (people and agents), its teams' and who is shut out, as they stand, from the export's
  * own reads: a site administrator holds no role on the repository, so the ordinary lists answer 404.
  */
 async function exportGrants(
@@ -256,6 +260,18 @@ async function exportGrants(
     grants.teams.push(...page.teams);
     after = page.next;
   }
+  const shutOut: string[] = [];
+  for (let after: number | null = 0; after !== null;) {
+    const page: { agents: string[]; unnamed: number[]; next: number | null } =
+      await c.json("GET", `${at}/shut-out?after=${after}`);
+    shutOut.push(...page.agents);
+    for (const account of page.unnamed)
+      log(
+        `backup: ${api}: agent ${account}, shut out of it, has no name here, so it isn't in the backup`,
+      );
+    after = page.next;
+  }
+  grants.shutOut = shutOut;
   return grants;
 }
 
@@ -953,8 +969,9 @@ export async function regrantAgents(
 type ExportRow = Record<string, unknown>;
 
 /**
- * Grant a restored repository's export's collaborators and teams again, by login and slug, on
- * an instance whose accounts were restored first. Returns the grants that failed.
+ * Grant a restored repository's export's collaborators and teams again, by login and slug, and shut
+ * its shut-out agents out again, on an instance whose accounts were restored first. They go first,
+ * so none gets in through its maker's grant meanwhile. Returns what failed.
  */
 export async function regrant(
   c: Client,
@@ -1010,6 +1027,16 @@ export async function regrant(
         })),
       };
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  for (const agent of grants.shutOut ?? [])
+    await c
+      .json(
+        "PUT",
+        `/api/admin/repos/${encodeURIComponent(at)}/grants/${encodeURIComponent(agent)}`,
+        { body: { role: null } },
+      )
+      .catch((e: unknown) =>
+        failed.push({ shutOut: agent, error: message(e) }),
+      );
   for (const g of grants.collaborators)
     await c
       .json(

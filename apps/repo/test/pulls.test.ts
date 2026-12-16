@@ -590,6 +590,103 @@ describe("pulls: reviews", () => {
 });
 
 describe("pulls: a pending review's draft comments", () => {
+  it("reads, edits and deletes a draft by the id it keeps, and the review's body, for its author alone", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          comments: [
+            { path: "a.ts", line: 3, body: "Hmm." },
+            { path: "b.ts", line: 7, body: "Typo." },
+          ],
+        },
+        T0 + 1,
+      ).reviewId;
+      const drafts = PullsOps.draftsOf(access, owner, n, review) ?? [];
+      const [first = 0, second = 0] = drafts.map((c) => c.commentId);
+      const others = {
+        review: PullsOps.draftsOf(access, reader, n, review),
+        comment: PullsOps.draft(access, reader, first),
+        signedOut: PullsOps.draft(access, null, first),
+        edit: thrown(() =>
+          PullsOps.editLineComment(access, reader, first, "Mine?", T0 + 2),
+        ).status,
+        remove: thrown(() =>
+          PullsOps.deleteLineComment(access, reader, first, T0 + 2),
+        ).status,
+        body: thrown(() =>
+          PullsOps.editReview(access, reader, n, review, "Mine?", T0 + 2),
+        ).status,
+      };
+      const edited = PullsOps.editLineComment(
+        access,
+        owner,
+        first,
+        "Hmm, why?",
+        T0 + 2,
+      );
+      PullsOps.deleteLineComment(access, owner, second, T0 + 3);
+      const body = PullsOps.editReview(
+        access,
+        owner,
+        n,
+        review,
+        "Two things.",
+        T0 + 4,
+      );
+      const sent = PullsOps.submitPending(
+        access,
+        owner,
+        n,
+        "COMMENT",
+        undefined,
+        T0 + 5,
+      );
+      const lines = PullsSql.selectReviewComments(
+        access.context.sql,
+        1001,
+        n,
+        0,
+        10,
+      ).items.map((c) => [c.commentId, c.body]);
+      const after = PullsOps.draft(access, owner, first);
+      return {
+        review,
+        drafts,
+        first,
+        others,
+        edited,
+        body,
+        sent,
+        lines,
+        after,
+      };
+    });
+    expect(out.drafts.map((c) => [c.path, c.line, c.reviewId])).toEqual([
+      ["a.ts", 3, out.review],
+      ["b.ts", 7, out.review],
+    ]);
+    expect(out.others).toEqual({
+      review: undefined,
+      comment: undefined,
+      signedOut: undefined,
+      edit: 404,
+      remove: 404,
+      body: 404,
+    });
+    expect(out.edited.body).toBe("Hmm, why?");
+    expect([out.body.state, out.body.body]).toEqual(["PENDING", "Two things."]);
+    expect([out.sent.reviewId, out.sent.body]).toEqual([
+      out.review,
+      "Two things.",
+    ]);
+    expect(out.lines).toEqual([[out.first, "Hmm, why?"]]);
+    expect(out.after).toBeUndefined();
+  });
+
   it("edits and removes a draft by its id, the author's alone, and submits what's left", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
@@ -1622,7 +1719,7 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
             owner: OWNER,
             chain: [OWNER],
             token: null,
-            credential: { kind: "token", id: "t-agent" },
+            credential: { kind: "token", id: "t-agent", expiresAt: null },
             grantVersion: 7,
             session: null,
           },

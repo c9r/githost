@@ -247,7 +247,11 @@ async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
   }
 }
 
-/** @route DELETE /api/v3/orgs/:org/teams/:team_slug */
+/**
+ * Its members' roles through it and its repository grants go with it.
+ *
+ * @route DELETE /api/v3/orgs/:org/teams/:team_slug
+ */
 async function deleteTeam(
   call: RestCall,
   orgLogin: string,
@@ -256,14 +260,13 @@ async function deleteTeam(
   const deps = await depsOf(call, WRITE_METER);
   if (!TEAM_SLUG.test(slug)) return notFound();
   const org = await orgNamed(deps, orgLogin);
-  const { teams } = await TenantClient.teamsWhich(
-    deps.tenant,
-    { tenantId: org.id },
-    { slugs: [slug] },
-  );
+  const ref = { tenantId: org.id };
+  const { teams } = await TenantClient.teamsWhich(deps.tenant, ref, {
+    slugs: [slug],
+  });
   const team = teams.find((t) => t.slug === slug);
   if (team === undefined) return notFound();
-  await TenantClient.deleteTeam(deps.tenant, { tenantId: org.id }, team.teamId);
+  await TenantClient.deleteTeam(deps.tenant, ref, team.teamId);
   return new Response(null, { status: 204 });
 }
 
@@ -565,13 +568,13 @@ export {
   getUserMemberships,
   userMembership,
   deleteMember,
+  deleteTeam,
   deleteTeamMembership,
   getOrgPlan,
   getTeamRepos,
   patchOrg,
   patchOrgAgent,
   postTeam,
-  deleteTeam,
   putMembership,
   putTeamMembership,
 };

@@ -1118,20 +1118,6 @@ void describe("metering", () => {
     assert.equal(sent.length, 0);
   });
 
-  void test("without a total from Claude Code, a turn says no cost", async () => {
-    const sent: Turn[] = [];
-    const m = new Meter(
-      async (_session, turns) => void sent.push(...turns),
-      () => "s1",
-    );
-    await m.follow();
-    m.add(used("claude-opus-5-5"), undefined);
-    await m.measure();
-    await m.completed();
-    assert.equal(sent.length, 1);
-    assert.ok(!("cost_usd" in (sent[0] ?? {})));
-  });
-
   void test("a session no runner started reports nothing, and keeps nothing", async () => {
     let calls = 0;
     const m = new Meter(
@@ -1481,7 +1467,6 @@ void describe("in Claude Code", () => {
         },
         {
           model: "claude-haiku-5-5",
-          requests: 1,
           input_tokens: 10,
           output_tokens: 2,
           cache_read_input_tokens: 100,

@@ -6,10 +6,12 @@ import type {
   Effect,
   EngineChange,
   HookChange,
+  HookEvent,
   Outcome,
   PushedEvent,
   PushEvent,
   SandboxInput,
+  SandboxEventInput,
   SandboxPushedInput,
   SandboxPushedResult,
   SandboxRefResult,
@@ -29,7 +31,16 @@ export interface Runtime {
     mod: ProgramModule,
     input: SandboxPushedInput,
   ): Promise<SandboxPushedResult>;
+  event(
+    mod: ProgramModule,
+    input: SandboxEventInput,
+  ): Promise<SandboxPushedResult>;
 }
+
+/** What an `issues` hook sees: GitHub's payload, and which event it is. */
+type IssueEvent = { readonly event: string } & Readonly<
+  Record<string, unknown>
+>;
 
 export function sandboxRuntime(): Runtime {
   type Next = (e?: PushEvent) => Promise<Verdict>;
@@ -46,11 +57,12 @@ export function sandboxRuntime(): Runtime {
   ) => unknown;
   interface Entry {
     name: string;
-    event: "push" | "pushed";
+    event: HookEvent;
     ref: string[] | null;
     paths: string[] | null;
     content: boolean;
     partial: boolean;
+    from: "anyone" | null;
     fn: HookFn;
     onError: CatchFn | null;
   }
@@ -67,6 +79,26 @@ export function sandboxRuntime(): Runtime {
     textChars: 500,
     keyChars: 100,
   };
+  // As types.ts EVENTS.
+  const EVENTS = [
+    "push",
+    "pushed",
+    "issues",
+    ...[
+      "opened",
+      "edited",
+      "closed",
+      "reopened",
+      "labeled",
+      "unlabeled",
+      "assigned",
+      "unassigned",
+      "milestoned",
+      "demilestoned",
+      "locked",
+      "unlocked",
+    ].map((a) => `issues.${a}`),
+  ];
   // Self-contained (see above), so not text-cut.ts: the same "…" at the end of what's cut.
   const cut = (s: string, n: number): string =>
     s.length > n ? `${s.slice(0, n - 1)}…` : s;
@@ -89,23 +121,30 @@ export function sandboxRuntime(): Runtime {
     const entries: Entry[] = [];
     const names = new Set<string>();
     const on = (event: unknown, a: unknown, b?: unknown) => {
-      if (event !== "push" && event !== "pushed")
+      if (typeof event !== "string" || !EVENTS.includes(event))
         throw new Error(
-          `on(${JSON.stringify(event)}): register.ts can use the events "push" and "pushed"`,
+          `on(${JSON.stringify(event)}): register.ts can use the events ${EVENTS.map((x) => JSON.stringify(x)).join(", ")}`,
         );
+      const keys = event.startsWith("issues")
+        ? ["from", "name"]
+        : ["ref", "paths", "content", "partial", "name"];
       const fn = b === undefined ? a : b;
       const m = (b === undefined ? {} : (a ?? {})) as Record<string, unknown>;
       if (typeof fn !== "function")
         throw new Error("on(event, matcher?, hook): the hook is a function");
       if (typeof m !== "object" || Array.isArray(m))
         throw new Error(
-          "on(event, matcher?, hook): the matcher is an object: {ref?, paths?, content?, partial?, name?}",
+          `on(event, matcher?, hook): the matcher is an object: {${keys.map((k) => `${k}?`).join(", ")}}`,
         );
       for (const k of Object.keys(m))
-        if (!["ref", "paths", "content", "partial", "name"].includes(k))
+        if (!keys.includes(k))
           throw new Error(
-            `matcher key ${JSON.stringify(k)}: a matcher has ref, paths, content, partial and name`,
+            `matcher key ${JSON.stringify(k)}: a matcher for ${event} has ${keys.join(", ")}`,
           );
+      if (m.from !== undefined && m.from !== "anyone")
+        throw new Error(
+          'from: "anyone", or left out for only people who can write here',
+        );
       const given =
         typeof m.name === "string" && m.name !== ""
           ? m.name
@@ -117,11 +156,12 @@ export function sandboxRuntime(): Runtime {
       names.add(name);
       const entry: Entry = {
         name,
-        event,
+        event: event as HookEvent,
         ref: strings(m.ref, "ref"),
         paths: strings(m.paths, "paths"),
         content: m.content === true,
         partial: m.partial === true,
+        from: m.from === "anyone" ? "anyone" : null,
         fn: fn as HookFn,
         onError: null,
       };
@@ -210,6 +250,128 @@ export function sandboxRuntime(): Runtime {
     return { refuse: cut(r.refuse, MESSAGE_CHARS), by };
   };
 
+  /**
+   * Run the reactions `hooks` (registered indices), each with what `eventOf` says it sees (null: not
+   * its event). Their effects come back as data. `key`: a notice's, when the hook gives none.
+   */
+  const reactions = async (
+    mod: ProgramModule,
+    hooks: readonly number[],
+    key: string,
+    eventOf: (i: number, h: Entry) => PushedEvent | IssueEvent | null,
+  ): Promise<SandboxPushedResult> => {
+    const logs: string[] = [];
+    const runs: SandboxPushedResult["runs"] = [];
+    let entries: Entry[];
+    try {
+      entries = await collect(mod);
+    } catch (e) {
+      // The gateway knows the hooks' names: it fails each with this.
+      return { runs, logs, error: `register.ts threw: ${message(e)}` };
+    }
+    for (const i of hooks) {
+      const h = entries[i];
+      const seen = h === undefined ? null : eventOf(i, h);
+      if (h === undefined || seen === null) continue;
+      const effects: Effect[] = [];
+      let notices = 0;
+      let comments = 0;
+      const text = (v: unknown, what: string, max: number): string => {
+        if (typeof v !== "string" || v === "")
+          throw new Error(`${what} is a non-empty string`);
+        if (v.length > max)
+          throw new Error(`${what} is at most ${max} characters`);
+        return v;
+      };
+      const $ = {
+        log: logger(logs, h.name),
+        /** Tell people something: `$.notify(logins, text, {key?})`. */
+        notify(to: unknown, said: unknown, opts?: unknown) {
+          const list =
+            typeof to === "string" ? [to] : Array.isArray(to) ? to : null;
+          if (list === null || list.length === 0)
+            throw new Error(
+              "$.notify(to, text): to is a login or a list of logins",
+            );
+          if (list.length > CAPS.recipients)
+            throw new Error(
+              `$.notify: at most ${CAPS.recipients} recipients a notice (${list.length} given)`,
+            );
+          if (++notices > CAPS.notices)
+            throw new Error(
+              `$.notify: at most ${CAPS.notices} notices a reaction`,
+            );
+          const o = (opts ?? {}) as { key?: unknown };
+          effects.push({
+            kind: "notify",
+            to: list.map((l) => text(l, "$.notify: a login", 100)),
+            text: text(said, "$.notify: the text", CAPS.textChars),
+            key:
+              o.key === undefined
+                ? key
+                : text(o.key, "$.notify: key", CAPS.keyChars),
+          });
+        },
+        /** Comment on a pull request or an issue: `$.comment({pull: n} | {issue: n}, body)`. */
+        comment(on: unknown, body: unknown) {
+          if (++comments > CAPS.comments)
+            throw new Error(
+              `$.comment: at most ${CAPS.comments} comments a reaction`,
+            );
+          const o = (on ?? {}) as { pull?: unknown; issue?: unknown };
+          const n = o.pull ?? o.issue;
+          if (typeof n !== "number" || !Number.isInteger(n) || n < 1)
+            throw new Error(
+              "$.comment(on, body): on is {pull: n} or {issue: n}",
+            );
+          effects.push({
+            kind: "comment",
+            on: o.pull !== undefined ? { pull: n } : { issue: n },
+            body: text(body, "$.comment: the body", CAPS.commentChars),
+          });
+        },
+      };
+      const e = freeze(seen);
+      const t = Date.now();
+      try {
+        // A reaction's function is ($, e): called as one.
+        await Reflect.apply(h.fn, undefined, [$, e]);
+        runs.push({
+          hook: h.name,
+          outcome: "pass",
+          message: null,
+          ms: Date.now() - t,
+          effects,
+        });
+      } catch (err) {
+        // A reaction that throws does nothing (effects are all or none), unless its .catch
+        // handler answers, with what that handler asks for.
+        effects.length = 0;
+        notices = 0;
+        comments = 0;
+        let outcome: Outcome = "threw";
+        let said: string | null = `threw: ${message(err)}`;
+        if (h.onError !== null)
+          try {
+            await Reflect.apply(h.onError, undefined, [err, $, e]);
+            outcome = "pass";
+            said = null;
+          } catch (err2) {
+            effects.length = 0;
+            said = `threw: ${message(err2)}`;
+          }
+        runs.push({
+          hook: h.name,
+          outcome,
+          message: said,
+          ms: Date.now() - t,
+          effects: outcome === "pass" ? effects : [],
+        });
+      }
+    }
+    return { runs, logs };
+  };
+
   return {
     async register(mod) {
       try {
@@ -223,6 +385,7 @@ export function sandboxRuntime(): Runtime {
             content: e.content,
             partial: e.partial,
             catches: e.onError !== null,
+            from: e.from,
           })),
         };
       } catch (e) {
@@ -330,125 +493,31 @@ export function sandboxRuntime(): Runtime {
     },
 
     async pushed(mod, input) {
-      const logs: string[] = [];
-      const runs: SandboxPushedResult["runs"] = [];
-      let entries: Entry[];
-      try {
-        entries = await collect(mod);
-      } catch (e) {
-        // The gateway knows the hooks' names: it fails each with this.
-        return { runs, logs, error: `register.ts threw: ${message(e)}` };
-      }
-      for (const i of input.hooks) {
-        const h = entries[i];
-        if (h === undefined || h.event !== "pushed") continue;
-        const effects: Effect[] = [];
-        let notices = 0;
-        let comments = 0;
-        const text = (v: unknown, what: string, max: number): string => {
-          if (typeof v !== "string" || v === "")
-            throw new Error(`${what} is a non-empty string`);
-          if (v.length > max)
-            throw new Error(`${what} is at most ${max} characters`);
-          return v;
-        };
-        const $ = {
-          log: logger(logs, h.name),
-          /** Tell people something: `$.notify(logins, text, {key?})`. */
-          notify(to: unknown, said: unknown, opts?: unknown) {
-            const list =
-              typeof to === "string" ? [to] : Array.isArray(to) ? to : null;
-            if (list === null || list.length === 0)
-              throw new Error(
-                "$.notify(to, text): to is a login or a list of logins",
-              );
-            if (list.length > CAPS.recipients)
-              throw new Error(
-                `$.notify: at most ${CAPS.recipients} recipients a notice (${list.length} given)`,
-              );
-            if (++notices > CAPS.notices)
-              throw new Error(
-                `$.notify: at most ${CAPS.notices} notices a reaction`,
-              );
-            const o = (opts ?? {}) as { key?: unknown };
-            effects.push({
-              kind: "notify",
-              to: list.map((l) => text(l, "$.notify: a login", 100)),
-              text: text(said, "$.notify: the text", CAPS.textChars),
-              key:
-                o.key === undefined
-                  ? input.ref
-                  : text(o.key, "$.notify: key", CAPS.keyChars),
-            });
-          },
-          /** Comment on a pull request or a database issue: `$.comment({pull: n} | {issue: n}, body)`. */
-          comment(on: unknown, body: unknown) {
-            if (++comments > CAPS.comments)
-              throw new Error(
-                `$.comment: at most ${CAPS.comments} comments a reaction`,
-              );
-            const o = (on ?? {}) as { pull?: unknown; issue?: unknown };
-            const n = o.pull ?? o.issue;
-            if (typeof n !== "number" || !Number.isInteger(n) || n < 1)
-              throw new Error(
-                "$.comment(on, body): on is {pull: n} or {issue: n}",
-              );
-            effects.push({
-              kind: "comment",
-              on: o.pull !== undefined ? { pull: n } : { issue: n },
-              body: text(body, "$.comment: the body", CAPS.commentChars),
-            });
-          },
-        };
-        const e: PushedEvent = freeze({
-          event: "pushed",
-          ref: input.ref,
-          old: input.old,
-          new: input.new,
-          pusher: { ...input.pusher },
-          seq: input.seq,
-          truncated: false,
-          changes: changesFor(input.changes, i, h.content),
-          pulls: input.pulls.map((p) => ({ ...p })),
-        });
-        const t = Date.now();
-        try {
-          // A `pushed` entry's function is a reaction, ($, e): called as one.
-          await Reflect.apply(h.fn, undefined, [$, e]);
-          runs.push({
-            hook: h.name,
-            outcome: "pass",
-            message: null,
-            ms: Date.now() - t,
-            effects,
-          });
-        } catch (err) {
-          // A reaction that throws does nothing (effects are all or none), unless its .catch
-          // handler answers, with what that handler asks for.
-          effects.length = 0;
-          notices = 0;
-          comments = 0;
-          let outcome: Outcome = "threw";
-          let said: string | null = `threw: ${message(err)}`;
-          if (h.onError !== null)
-            try {
-              await Reflect.apply(h.onError, undefined, [err, $, e]);
-              outcome = "pass";
-              said = null;
-            } catch (err2) {
-              effects.length = 0;
-              said = `threw: ${message(err2)}`;
-            }
-          runs.push({
-            hook: h.name,
-            outcome,
-            message: said,
-            ms: Date.now() - t,
-            effects: outcome === "pass" ? effects : [],
-          });
-        }
-      }
-      return { runs, logs };
+      const { hooks, changes } = input;
+      return reactions(mod, hooks, input.ref, (i, h) =>
+        h.event !== "pushed"
+          ? null
+          : {
+              event: "pushed",
+              ref: input.ref,
+              old: input.old,
+              new: input.new,
+              pusher: { ...input.pusher },
+              seq: input.seq,
+              truncated: false,
+              changes: changesFor(changes, i, h.content),
+              pulls: input.pulls.map((p) => ({ ...p })),
+            },
+      );
+    },
+
+    async event(mod, input) {
+      return reactions(mod, input.hooks, `#${input.number}`, (_, h) =>
+        h.event !== input.event.split(".")[0] && h.event !== input.event
+          ? null
+          : // Each hook gets its own copy: freezing one must not reach the next.
+            { ...structuredClone(input.payload), event: input.event },
+      );
     },
   };
 }
@@ -456,9 +525,9 @@ export function sandboxRuntime(): Runtime {
 export const RUNTIME_SOURCE = sandboxRuntime.toString();
 
 /**
- * The Dynamic Worker's main module: the runtime, then a fetch handler over register.ts with three
- * JSON routes, POST /register, /push and /pushed (program design/hooks-runtime.md: JSON, not RPC,
- * between the hooks Worker and what it loads). Each answers the runtime's result as JSON; the
+ * The Dynamic Worker's main module: the runtime, then a fetch handler over register.ts with four
+ * JSON routes, POST /register, /push, /pushed and /event (program design/hooks-runtime.md: JSON,
+ * not RPC, between the hooks Worker and what it loads). Each answers the runtime's result as JSON; the
  * runtime never throws across it (a hook's throw is a run), so a non-2xx is the module failing.
  *
  * `__name`: esbuild's keepNames helper, which wrangler's bundle references inside functions; the
@@ -479,6 +548,7 @@ export default {
     const mod = await load();
     if (path === "/register") return Response.json(await runtime.register(mod));
     if (path === "/push") return Response.json(await runtime.push(mod, await request.json()));
+    if (path === "/event") return Response.json(await runtime.event(mod, await request.json()));
     if (path === "/pushed") return Response.json(await runtime.pushed(mod, await request.json()));
     return new Response(null, { status: 404 });
   },
