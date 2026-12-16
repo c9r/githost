@@ -23,8 +23,9 @@
 // (commitWrite).
 //
 // Subrequests, a fixed bound: can() ≤2, the parent's loan 1, the ledger's borrow ≤1, the paths'
-// dry run ≤1, the Tenant's reserve 1, the engine's merge or adopt 1, the hooks' ≤3 (the engine's push-hooks
-// 1, the leaf's /register 1 and /push 1; none when nothing could match). ≤10.
+// dry run ≤1 and, for a branch it creates, its merge base with the default branch 1, the Tenant's
+// reserve 1, the engine's merge or adopt 1, the hooks' ≤3 (the engine's push-hooks 1, the leaf's
+// /register 1 and /push 1; none when nothing could match). ≤11.
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -192,6 +193,37 @@ async function mergeUpstream(
     );
     if (!ok.ok)
       throw new HttpError({ status: 403, type: "paths", message: ok.reason });
+    // A new branch's paths count from where it leaves the default branch, as a push's do, and that
+    // stands only when the commit there was a tip here (git-push-checks.ts pathRefusal): one in
+    // the middle of the default branch's history may hold what this writer couldn't change.
+    if (ours === undefined && mainTip !== undefined && allowed.paths.limited) {
+      const where = await context.ports.engine.code<
+        CodeActions["compare"]["answer"]
+      >(await grantWith(context, null, "code", borrowed), "compare", {
+        base: mainTip,
+        head: theirs,
+        page: 1,
+        perPage: 1,
+        files: false,
+        hl: false,
+      });
+      if (!where.ok)
+        throw new HttpError({
+          status: where.status === 422 ? 422 : 503,
+          type: "unavailable",
+          message: where.message,
+        });
+      const base = where.value.mergeBase;
+      if (base === null || !RefsSql.wasTip(context.sql, base).ok)
+        throw new HttpError({
+          status: 403,
+          type: "paths",
+          message:
+            "the parent's " +
+            branch +
+            " starts from a commit that was never a branch's tip here, and your writes are limited to some paths: ask someone who can write the whole repository to sync it, or push it from the default branch's latest commit",
+        });
+    }
   }
   const linear =
     MergeOps.ruleFor(context.sql, ref)?.rule.linearHistory === true;

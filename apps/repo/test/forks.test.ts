@@ -1000,7 +1000,19 @@ describe("forks", () => {
         );
         RefsSql.apply(
           state.storage.sql,
-          [{ name: "refs/heads/newer", old: "0".repeat(40), new: oid(0xa22) }],
+          [
+            { name: "refs/heads/newer", old: "0".repeat(40), new: oid(0xa22) },
+            {
+              name: "refs/heads/off-old",
+              old: "0".repeat(40),
+              new: oid(0xa23),
+            },
+            {
+              name: "refs/heads/off-tip",
+              old: "0".repeat(40),
+              new: oid(0xa24),
+            },
+          ],
           { by: null, kind: "user", reason: "push", session: null, chain: [] },
           Date.now(),
           false,
@@ -1037,6 +1049,24 @@ describe("forks", () => {
               return {
                 ok: true as const,
                 value: { refs: [{ ref: "refs/heads/main", changes: [] }] } as T,
+              };
+            // A path-limited writer's new branch: what it changes, and where it leaves main.
+            if (action === "mergeability")
+              return {
+                ok: true as const,
+                value: {
+                  paths: { paths: ["src/a.ts"], truncated: false },
+                } as T,
+              };
+            if (action === "compare")
+              return {
+                ok: true as const,
+                value: {
+                  mergeBase:
+                    (params as { head: string }).head === oid(0xa23)
+                      ? oid(0xa20)
+                      : ahead,
+                } as T,
               };
             // The carrying fast-forward stores what the fork lacks in its own pack.
             return {
@@ -1109,6 +1139,47 @@ describe("forks", () => {
     expect(withNewer.packs).not.toContain(later);
     expect(withNewer.packs).toHaveLength(after.packs.length + 1);
     expect(withNewer.refs).toBe(after.refs + 1);
+
+    // Someone held to src/: a new branch counts from where it leaves main, as their push of it
+    // would, and only when that commit was accepted here. One that leaves main's history further
+    // back may bring what they couldn't change, unseen from there.
+    const limited: Principal = {
+      ...who,
+      token: {
+        id: "t-src",
+        scopes: { contents: "write" },
+        repos: "all",
+        refs: null,
+        paths: ["src/"],
+        expiresAt: null,
+        agentsOrg: null,
+      },
+    };
+    const syncAs = async (branch: string): Promise<Response> =>
+      domain(forkId).fetch("https://repo/forks/merge-upstream", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + (await seal(limited)),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ branch }),
+      });
+    const behind = await syncAs("off-old");
+    expect(behind.status, await behind.clone().text()).toBe(403);
+    expect(await behind.json<{ message: string }>()).toMatchObject({
+      message: expect.stringContaining("never a branch's tip here") as unknown,
+    });
+    const fromTip = await syncAs("off-tip");
+    expect(fromTip.status, await fromTip.clone().text()).toBe(200);
+    expect(
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) => ({
+          old: RefsSql.select(state.storage.sql, "refs/heads/off-old")?.oid,
+          tip: RefsSql.select(state.storage.sql, "refs/heads/off-tip")?.oid,
+        }),
+      ),
+    ).toEqual({ old: undefined, tip: oid(0xa24) });
   });
 
   it("takes the lender's counts only while it lists nothing the lender doesn't", async () => {
