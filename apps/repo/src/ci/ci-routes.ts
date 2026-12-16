@@ -34,9 +34,9 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/ci/:repoId(\\d+)/running/:jobId(\\d+)/artifacts",
     accepts: [report],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "Start an artifact upload: the Repo's reserve, with every check (1), R2's createMultipartUpload (1), and the Repo noting its id (1; on a failure, R2's abort in its place). 201 {artifactId, uploadId, partSize, url, expiresAt}.",
+      "Start an artifact upload: the Repo's reserve, with every check (1), R2's createMultipartUpload (1), the Repo noting its id (1; on a failure, R2's abort in its place), and the repository's name for its url (the directory, 1). 201 {artifactId, uploadId, partSize, url, expiresAt}: url is the run page's artifact link, `<origin>/<owner>/<repo>/actions/runs/<run>/artifacts/<id>`, as GitHub's upload-artifact prints it.",
   },
   {
     aspect: "ci",
