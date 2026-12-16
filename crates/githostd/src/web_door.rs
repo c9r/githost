@@ -27,7 +27,11 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+/// Connections the door answers at once.
+const MAX_OPEN: usize = 16;
 
 /// The door's port in a container (`GITHOST_SIGNIN`).
 pub const PORT: u16 = 7702;
@@ -95,15 +99,19 @@ pub fn answer(head: &str, port: u16, githost: &str, sign: &dyn Fn(&str) -> Signe
     if path != "/signin" {
         return refuse(404, "githost's sign-in door is /signin?next=/path");
     }
-    let mut next = "/".to_string();
-    for pair in query.split('&') {
-        if let Some(("next", v)) = pair.split_once('=') {
-            match decode(v) {
-                Some(n) => next = n,
-                None => return refuse(400, "`next` isn't a percent-encoded path"),
-            }
-        }
-    }
+    // One `next` at most, so the door and githost can't read different ones.
+    let mut nexts = query
+        .split('&')
+        .filter(|p| *p == "next" || p.starts_with("next="))
+        .map(|p| p.strip_prefix("next=").unwrap_or(""));
+    let next = match (nexts.next(), nexts.next()) {
+        (None, _) => "/".to_string(),
+        (Some(v), None) => match decode(v) {
+            Some(n) => n,
+            None => return refuse(400, "`next` isn't a percent-encoded path"),
+        },
+        (Some(_), Some(_)) => return refuse(400, "one `next`, not several"),
+    };
     if !same_origin_path(&next) {
         return refuse(400, "`next` is a path on githost: it starts with one `/`");
     }
@@ -114,8 +122,13 @@ pub fn answer(head: &str, port: u16, githost: &str, sign: &dyn Fn(&str) -> Signe
             } else {
                 url
             };
-            if to.chars().any(|c| c.is_control()) {
-                return refuse(502, "githost answered with an address that isn't one");
+            // The door sends a browser to githost's own sign-in, and nowhere else.
+            let signin = format!("{}/signin/session?", githost.trim_end_matches('/'));
+            if !to.starts_with(&signin) || to.chars().any(|c| c.is_control()) {
+                return refuse(
+                    502,
+                    "githost answered with an address that isn't its sign-in",
+                );
             }
             format!(
                 "HTTP/1.1 302 Found\r\nLocation: {to}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -185,11 +198,19 @@ pub fn serve(
     let l = TcpListener::bind(("127.0.0.1", port))?;
     let bound = l.local_addr()?.port();
     let sign = std::sync::Arc::new(sign);
+    let open = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     std::thread::spawn(move || {
-        for s in l.incoming().flatten() {
-            let (sign, githost) = (sign.clone(), githost.clone());
+        for mut s in l.incoming().flatten() {
+            // A few connections at once is all one agent's browser makes; more are turned away.
+            if open.fetch_add(1, Ordering::SeqCst) >= MAX_OPEN {
+                open.fetch_sub(1, Ordering::SeqCst);
+                let _ = s.write_all(refuse(503, "too many sign-ins at once; try again").as_bytes());
+                continue;
+            }
+            let (sign, githost, open) = (sign.clone(), githost.clone(), open.clone());
             std::thread::spawn(move || {
                 let _ = one(s, bound, &githost, &*sign);
+                open.fetch_sub(1, Ordering::SeqCst);
             });
         }
     });
@@ -221,7 +242,7 @@ fn one(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     const GH: &str = "https://githost.example";
 
@@ -260,12 +281,27 @@ mod tests {
             "{a}"
         );
         assert!(!a.to_ascii_lowercase().contains("access-control"));
-        // No next: githost's front page. An absolute URL from githost is used as given.
+        // No next: githost's front page. An absolute URL on githost is used as given.
         let a = answer(&get("/signin", &[]), 7702, GH, &|n| {
             assert_eq!(n, "/");
-            Ok("https://other.example/signin/session?code=x".into())
+            Ok(format!("{GH}/signin/session?code=x"))
         });
-        assert!(a.contains("\r\nLocation: https://other.example/signin/session?code=x\r\n"));
+        assert!(a.contains("\r\nLocation: https://githost.example/signin/session?code=x\r\n"));
+    }
+
+    #[test]
+    fn sends_a_browser_to_githosts_sign_in_and_nowhere_else() {
+        for url in [
+            "https://other.example/signin/session?code=x",
+            "https://githost.example.other.example/signin/session?code=x",
+            "https://githost.example/elsewhere?code=x",
+            "/elsewhere",
+            "//other.example/signin/session?code=x",
+        ] {
+            let a = answer(&get("/signin", &[]), 7702, GH, &|_| Ok(url.into()));
+            assert!(a.starts_with("HTTP/1.1 502 "), "{url}: {a}");
+            assert!(!a.contains("Location"));
+        }
     }
 
     #[test]
@@ -356,6 +392,44 @@ mod tests {
             let a = answer(&get(&format!("/signin?next={n}"), &[]), 7702, GH, &never);
             assert!(a.starts_with("HTTP/1.1 400 "), "{n}: {a}");
         }
+    }
+
+    #[test]
+    fn takes_one_next_only() {
+        for q in [
+            "next=/a&next=//evil.example",
+            "next=/a&next",
+            "next&next=/a",
+        ] {
+            let a = answer(&get(&format!("/signin?{q}"), &[]), 7702, GH, &never);
+            assert!(a.starts_with("HTTP/1.1 400 "), "{q}: {a}");
+        }
+        let a = answer(&get("/signin?x=1&next=%2Fa", &[]), 7702, GH, &|n| {
+            assert_eq!(n, "/a");
+            signs(n)
+        });
+        assert!(a.starts_with("HTTP/1.1 302 "), "{a}");
+    }
+
+    #[test]
+    fn turns_away_connections_past_its_limit() {
+        let port = serve(0, GH.into(), signs).unwrap();
+        // Connections that never finish their request hold their threads.
+        let held: Vec<TcpStream> = (0..MAX_OPEN)
+            .map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap())
+            .collect();
+        std::thread::sleep(Duration::from_millis(200));
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut got = String::new();
+        s.read_to_string(&mut got).unwrap();
+        assert!(got.starts_with("HTTP/1.1 503 "), "{got}");
+        drop(held);
+        std::thread::sleep(Duration::from_millis(200));
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "GET /signin HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+        let mut got = String::new();
+        s.read_to_string(&mut got).unwrap();
+        assert!(got.starts_with("HTTP/1.1 302 "), "{got}");
     }
 
     #[test]
