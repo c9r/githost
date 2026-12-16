@@ -173,6 +173,7 @@ async function repository(
                   },
                 ],
           countsAs: tenant.countsAs,
+          cappedBy: null,
           grantVersion: null,
           grant: null,
           teams: [],

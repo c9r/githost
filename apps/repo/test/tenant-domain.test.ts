@@ -804,9 +804,32 @@ describe("the one rule", () => {
     // A grant that doesn't name the repository: none, whatever the base gives a member.
     await give(grant({ contents: "write" }, [REPOS.orgRepo + 1]));
     expect(await roleNow()).toMatchObject({ role: null, inside: false });
-    // Whoever is in its chain still caps it: a member at the base's read.
+    // Whoever is in its chain still caps it, and is named: a member at the base's read.
     await give(grant({ contents: "write" }, [REPOS.orgRepo]));
-    expect(await roleNow([A.member])).toMatchObject({ role: "read" });
+    expect(await roleNow([A.member])).toMatchObject({
+      role: "read",
+      cappedBy: { accountId: A.member, role: "read" },
+    });
+    expect(await roleNow()).toMatchObject({ role: "write", cappedBy: null });
+    // The repository's people list it by its grant, with the role it acts with.
+    const listed = await ok(
+      t,
+      "GET",
+      "/reach/people?repoId=" + String(REPOS.orgRepo),
+      as("person"),
+    );
+    expect(listed).toMatchObject({
+      people: expect.arrayContaining([
+        {
+          accountId: A.orgAgent,
+          role: "write",
+          sources: [{ kind: "grant", role: "write" }],
+          refs: null,
+          paths: null,
+          limitedBy: null,
+        },
+      ]),
+    });
   });
 });
 
@@ -2371,6 +2394,15 @@ describe("lists", () => {
           paths: null,
           limitedBy: null,
         },
+        // The org's agent, unrestricted: its grant is its role, all the org may.
+        {
+          accountId: A.orgAgent,
+          role: "admin",
+          sources: [{ kind: "grant", role: "admin" }],
+          refs: null,
+          paths: null,
+          limitedBy: null,
+        },
       ],
       shutOut: [],
       next: null,
@@ -2385,7 +2417,10 @@ describe("lists", () => {
         "member",
         "&limit=2&after=" + encodeURIComponent(String(next)),
       ),
-    ).toMatchObject({ people: [{ accountId: A.person }], next: null });
+    ).toMatchObject({
+      people: [{ accountId: A.person }, { accountId: A.orgAgent }],
+      next: null,
+    });
     // Only direct grants, and only to people outside the org.
     expect(await people("member", "&affiliation=outside")).toMatchObject({
       people: [{ accountId: A.stranger }],
@@ -2773,13 +2808,16 @@ describe("lists", () => {
         ? people.find((p) => Reflect.get(Object(p), "accountId") === A.agent)
         : undefined;
     };
-    // Its owner holds nothing on the private repository: the agent acts with nothing.
+    // Its owner holds nothing on the private repository: the agent acts with nothing, and the
+    // list says so as GET /reach/role and a write do, with who takes it away.
     expect(await agentRow()).toMatchObject({
-      role: "write",
+      role: null,
+      sources: [{ kind: "direct", role: "write" }],
       limitedBy: { accountId: A.stranger, role: null },
     });
     await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
     expect(await agentRow()).toMatchObject({
+      role: "read",
       limitedBy: { accountId: A.stranger, role: "read" },
     });
     // Its owner as high as its grant: nothing taken away.
@@ -8118,7 +8156,7 @@ describe("an agent an agent made", () => {
     expect(await role(home, DESK)).toBe("write");
     expect(await rowOf(home, DESK)).toMatchObject({
       accountId: WORKER,
-      role: "admin",
+      role: "write",
       sources: [{ kind: "direct", role: "admin" }],
       limitedBy: { accountId: A.agent, role: "write" },
     });

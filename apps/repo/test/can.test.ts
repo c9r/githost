@@ -72,6 +72,8 @@ interface Case {
   readonly tell?: (answer: Answer) => void;
   /** Told the code of a refusal. */
   readonly refusedAs?: ((code: string | undefined) => void) | undefined;
+  /** Told the refusal's words. */
+  readonly refusedSaying?: ((message: string) => void) | undefined;
 }
 
 const person = (id: number, token: ClaimsToken | null = null): Claims => ({
@@ -181,6 +183,7 @@ async function decideCounted(
         refs: [],
         paths: [],
         countsAs: null,
+        cappedBy: null,
         grantVersion: null,
         teams: [],
         ...c.reach,
@@ -312,6 +315,7 @@ async function decideCounted(
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
           c.refusedAs?.(error.code);
+          c.refusedSaying?.(error.message);
           return { ok: false, status: error.status, type: error.type ?? "" };
         }
       };
@@ -1018,6 +1022,54 @@ describe("can: an agent's grant", () => {
   });
 });
 
+describe("can: an agent its chain caps", () => {
+  // product-head: one answer everywhere, and a refusal that names the cap.
+  const capped = async (
+    role: Reach.Role | null,
+    cappedBy: Reach.CappedBy,
+  ): Promise<{ outcome: Outcome; said: string }> => {
+    let said = "";
+    const { outcome } = await decideCounted(
+      {
+        claims: agent(grant()),
+        action: "contents:write",
+        params: push("topic"),
+        reach: { role, inside: role !== null, grantVersion: 1, cappedBy },
+        refusedSaying: (message) => {
+          said = message;
+        },
+      },
+      "can",
+      "private",
+    );
+    return { outcome, said };
+  };
+
+  it("names who caps it when its role is too low", async () => {
+    const { outcome, said } = await capped("read", {
+      accountId: 9,
+      login: "githost/sh-sysdog",
+      role: "read",
+    });
+    expect(outcome).toEqual(refused(403, "forbidden"));
+    expect(said).toContain(
+      "needs the write role (you have read): builder-7 is capped by githost/sh-sysdog, who has only read here",
+    );
+  });
+
+  it("names who caps it to nothing, rather than hiding the repository", async () => {
+    const { outcome, said } = await capped(null, {
+      accountId: 9,
+      login: "githost/sh-sysdog",
+      role: null,
+    });
+    expect(outcome).toEqual(refused(403, "forbidden"));
+    expect(said).toBe(
+      "builder-7 is capped by githost/sh-sysdog, who has no role here (whoever gives githost/sh-sysdog a role here unblocks it)",
+    );
+  });
+});
+
 describe("can: who may act at all", () => {
   // An agent a person made counts as itself in a required review (Reach.RoleAnswer.countsAs), role
   // or none: so one nobody gave a role must never give a review, or a person's own agent could
@@ -1084,6 +1136,7 @@ describe("can: path grants", () => {
           refs: [],
           paths,
           countsAs: null,
+          cappedBy: null,
           grantVersion: null,
           grant: null,
           teams: [],

@@ -108,6 +108,7 @@ function fakes(
             refs: [],
             paths: [],
             countsAs: null,
+            cappedBy: null,
             grantVersion: null,
             grant: null,
             teams: [],

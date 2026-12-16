@@ -190,6 +190,7 @@ async function world(): Promise<World> {
                     ]
                   : [],
                 countsAs: null,
+                cappedBy: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
                 teams: [],

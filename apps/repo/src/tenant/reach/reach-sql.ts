@@ -1335,6 +1335,13 @@ function peopleByLogin(
   const made =
     "EXISTS (SELECT 1 FROM made_agents d JOIN access a ON a.account_id = d.anchor_id " +
     "AND a.repo_id = ? WHERE d.account_id = l.account_id)";
+  // An organization's agent whose grant names the repository: its grant is its role (GRANT_RANK).
+  const granted =
+    "EXISTS (SELECT 1 FROM repos r WHERE r.repo_id = ? AND " +
+    GRANTED_HERE.replace("?", "l.account_id") +
+    " AND " +
+    GRANT_RANK.replace("?", "l.account_id") +
+    " > 0)";
   const terms: string[] = [direct, made];
   const args: (string | number)[] = [repoId, repoId];
   if (scope === "outside")
@@ -1342,6 +1349,9 @@ function peopleByLogin(
       direct +
       " AND NOT EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id)";
   if (scope === "all") {
+    // The organization's own agents, as its members are: never outside, nor on a trimmed page.
+    terms.push(granted);
+    args.push(repoId);
     if (members !== "none")
       terms.push(
         "EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id" +
@@ -1377,6 +1387,28 @@ function peopleByLogin(
       limit,
     )
     .toArray();
+}
+
+/**
+ * An organization's agent's rank on one of the organization's repositories, by its grant
+ * (GRANT_RANK); undefined for any other account or repository, whose rank its roles give.
+ */
+function grantRankOn(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+): number | undefined {
+  return sql
+    .exec<{ readonly rank: number }>(
+      "SELECT " +
+        GRANT_RANK +
+        " AS rank FROM repos r WHERE r.repo_id = ? AND " +
+        GRANTED_HERE,
+      accountId,
+      repoId,
+      accountId,
+    )
+    .toArray()[0]?.rank;
 }
 
 /** The logins in (after, through], by login, at most `limit`: the candidates of a Users page. */
@@ -2109,6 +2141,7 @@ export type {
 };
 export {
   deleteMadeRepo,
+  grantRankOn,
   deleteMadeRepos,
   selectGiven,
   updateLimits,
