@@ -18,6 +18,7 @@ import m0007 from "../../../packages/directory/migrations/directory/0007-agent-f
 import m0008 from "../../../packages/directory/migrations/directory/0008-agent-reach.sql";
 import m0009 from "../../../packages/directory/migrations/directory/0009-agent-maker.sql";
 import m0010 from "../../../packages/directory/migrations/directory/0010-projects.sql";
+import m0011 from "../../../packages/directory/migrations/directory/0011-project-facts.sql";
 
 /** Every migration, in order (schema.ts DIRECTORY_MIGRATIONS), so tests see the schema D1 has. */
 const schema = [
@@ -31,6 +32,7 @@ const schema = [
   m0008,
   m0009,
   m0010,
+  m0011,
 ].join(";\n");
 
 let applied: Promise<void> | undefined;

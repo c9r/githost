@@ -38,6 +38,8 @@ export interface ProjectFacts {
   readonly public: boolean;
   readonly closed: boolean;
   readonly folder: string | undefined;
+  readonly shortDescription: string | undefined;
+  readonly readme: string | undefined;
 }
 
 /** The Project's title, visibility, state and folder, as its object has them now. One subrequest. */
@@ -49,16 +51,32 @@ export async function setProject(
 ): Promise<void> {
   await write(w, [
     statement<{ id: number }[]>({
-      sql: "UPDATE projects SET title = ?, title_lc = ?, public = ?, closed = ?, folder = ?, updated_at = ? WHERE id = ? RETURNING id",
+      sql: "UPDATE projects SET title = ?, title_lc = ?, public = ?, closed = ?, folder = ?, short_description = ?, readme = ?, updated_at = ? WHERE id = ? RETURNING id",
       params: [
         f.title,
         f.title.toLowerCase(),
         f.public ? 1 : 0,
         f.closed ? 1 : 0,
         f.folder ?? null,
+        f.shortDescription ?? null,
+        f.readme ?? null,
         at,
         id,
       ],
+    }),
+  ] as const);
+}
+
+/** How many items (not archived) and fields the Project holds now. One subrequest. */
+export async function setCounts(
+  w: Writer,
+  id: number,
+  c: { readonly items: number; readonly fields: number },
+): Promise<void> {
+  await write(w, [
+    statement<{ id: number }[]>({
+      sql: "UPDATE projects SET items = ?, fields = ? WHERE id = ? RETURNING id",
+      params: [c.items, c.fields, id],
     }),
   ] as const);
 }

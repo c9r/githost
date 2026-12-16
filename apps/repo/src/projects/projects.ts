@@ -342,9 +342,19 @@ interface ProjectPatch {
 interface ProjectView {
   readonly project: ProjectVal;
   readonly role: ProjectRole;
-  /** Its items, archived or not, and its fields, counted. */
+  /** Its items not archived (GitHub's items totalCount), and its fields, counted. */
   readonly items: number;
   readonly fields: number;
+  /** Its fields, in order (≤ MAX_FIELDS): a front answers a Project's fields from this one call. */
+  readonly fieldVals: readonly FieldVal[];
+}
+
+/** An item's place in a page: `<position>:<itemId>`, base64url, opaque to the caller (`after`). */
+function itemCursor(item: ItemVal): string {
+  return btoa(String(item.position) + ":" + String(item.itemId))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 /**
@@ -430,6 +440,7 @@ export type {
   ValueSet,
 };
 export {
+  itemCursor,
   COLORS,
   CUSTOM_TYPES,
   MAX_BODY,

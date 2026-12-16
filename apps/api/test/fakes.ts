@@ -4420,6 +4420,25 @@ const DIRECTORY = {
   repos: [{ id: 501, owner_id: 1, name: "pin" }],
 } as const;
 
+/** mona's one Project, as the directory's projects row joined to its owner reads it. */
+const FAKE_PROJECT_ROW = {
+  id: 7,
+  owner_id: 101,
+  login: "mona",
+  type: "User",
+  number: 1,
+  title: "Board",
+  public: 1,
+  closed: 0,
+  folder: null,
+  short_description: null,
+  readme: null,
+  items: 2,
+  fields: 3,
+  created_at: 1,
+  updated_at: 1,
+} as const;
+
 const WRITER_ID = DIRECTORY.agents[0].id;
 const READER_ID = DIRECTORY.agents[1].id;
 const SCOUT_ID = DIRECTORY.agents[2].id;
@@ -4559,6 +4578,15 @@ function directoryRows(
         asked: a.login,
       }));
   }
+  // GitHub's Projects (project-reads.ts): mona's Project 7, number 1, by number and as a page.
+  if (sql.includes("JOIN projects p ON p.owner_id = a.id WHERE a.login_lc = ?"))
+    return lc(params[0]) === "mona" ? [FAKE_PROJECT_ROW] : [];
+  if (
+    sql.includes(
+      "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.owner_id = ?",
+    )
+  )
+    return params[0] === 101 ? [{ ...FAKE_PROJECT_ROW, total: 1 }] : [];
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
@@ -4733,6 +4761,8 @@ interface FakeOptions {
   readonly account?: ((s: Sent) => Answer | undefined) | undefined;
   /** A RunnerQueue's answers (undefined: 404). */
   readonly runnerQueue?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A Project's answers (undefined: 404, as one never made). */
+  readonly project?: ((s: Sent) => Answer | undefined) | undefined;
   /** A repository's keys object's answers (undefined: 404). */
   readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Tenant answers, asked before the shared ones (undefined: not this test's). */
@@ -4938,7 +4968,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       ProjectDomain: {
         getByName: (name: string) =>
-          fakeStub("project", name, sent, () => NOT_FOUND),
+          fakeStub(
+            "project",
+            name,
+            sent,
+            (st) => options.project?.(st) ?? NOT_FOUND,
+          ),
       },
       InboxDomain: {
         getByName: (name: string) =>
