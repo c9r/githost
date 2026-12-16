@@ -36,6 +36,23 @@ describe("GET|PUT|DELETE /repos/:owner/:repo/watches[/:id]", () => {
     ).toEqual([]);
   });
 
+  it("answers 422 for two things at once, or a short sha, before the Repo", async () => {
+    const w = fakeWorld();
+    for (const body of [
+      { issue: 1, run: 2, why: "x" },
+      { commit: "abc1234", why: "x" },
+    ]) {
+      const r = await call(w, "PUT", BASE + "/fix", {
+        auth: "Bearer " + w.accounts.person.token,
+        body,
+      });
+      expect(r.status).toBe(422);
+    }
+    expect(
+      w.sent.filter((s) => s.to === "repo" && s.path.includes("watches")),
+    ).toEqual([]);
+  });
+
   it("answers 405 for a write to the list", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", BASE, {

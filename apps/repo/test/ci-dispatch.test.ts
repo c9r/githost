@@ -294,8 +294,8 @@ async function pushed(
     (instance: RepoDomain, state: DurableObjectState) => {
       const context = instance.context;
       if (context === undefined) throw new Error("not constructed");
-      state.storage.transactionSync(() =>
-        RecordEvent.event(
+      state.storage.transactionSync(() => {
+        return RecordEvent.event(
           context,
           {
             type: "refs.pushed",
@@ -304,8 +304,8 @@ async function pushed(
             payload: { ref, old, new: now, forced: false, session: null },
           },
           Date.now(),
-        ),
-      );
+        );
+      });
     },
   );
 }
@@ -2914,14 +2914,63 @@ describe("a fork's runs", () => {
     ).toEqual({ contents: "read" });
   });
 
+  /** Approve run `runId` as `actor`, send its next attempt and register it: the answer, and its job's permissions. */
+  const approveAndStart = async (
+    w: World,
+    runId: number,
+    actor: Repo.Actor,
+    jobs: unknown,
+  ) => {
+    const { dispatchId } = await withAccess(w, (a) =>
+      CiControlOps.approve(a, acting(actor), runId, Date.now()),
+    );
+    await step(w);
+    return startedWith(w, dispatchId, jobs);
+  };
+
+  const startedWith = async (w: World, dispatchId: string, jobs: unknown) => {
+    const res = await register(w, dispatchId, jobs);
+    const text = await res.text();
+    expect(res.status, text).toBe(201);
+    const reg = JSON.parse(text) as Dispatch.Registered & {
+      readonly secrets?: unknown;
+    };
+    const job = reg.jobs[0];
+    if (job === undefined) throw new Error("one job: " + text);
+    const perms = await withAccess(w, (a) =>
+      CiRunsSql.selectJobPerms(a.context.sql, job.jobId),
+    );
+    return { reg, perms, secrets: reg.secrets };
+  };
+
+  const withSecret = (w: World) =>
+    runInDurableObject(w.stub, async (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      await CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1);
+    });
+
+  const lastDispatch = (w: World) =>
+    withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>(
+            "SELECT dispatch_id AS id FROM ci_dispatches ORDER BY created_at DESC, rowid DESC LIMIT 1",
+          )
+          .one().id,
+    );
+
   it("runs a writer's fork at once, still read-only, and asks no one", async () => {
     const w = await world();
+    await withSecret(w);
     w.roles.set(WRITER.accountId, "write");
     const id = await forkPull(w, WRITER);
     const res = await register(w, id, [
       { key: "build", name: "build", permissions: { contents: "write" } },
     ]);
     expect(res.status, await res.clone().text()).toBe(201);
+    expect(await res.clone().text()).not.toContain("s3cr3t");
     const reg = await res.json<Dispatch.Registered>();
     expect(reg.cancelled).toBeUndefined();
     const job = reg.jobs[0];
@@ -3017,12 +3066,6 @@ describe("a fork's runs", () => {
     );
     expect(made.status).toBe(201);
     expect(await made.json()).toMatchObject({ secrets: { TOKEN: "s3cr3t" } });
-    // A fork's pull gets none.
-    await runInDurableObject(w.stub, async (instance: RepoDomain) => {
-      const context = instance.context;
-      if (context === undefined) throw new Error("not constructed");
-      expect(await CiSecretsOps.secretsForRun(context, true)).toEqual({});
-    });
   });
 });
 
