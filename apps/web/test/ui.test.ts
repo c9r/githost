@@ -3232,7 +3232,10 @@ void describe("server rendering", () => {
     assert.match(mine, /Builder/);
     assert.match(mine, /ada\/old-bot/);
     // Each one's repositories and latest act, from ada's Tenant (GET /feed/agents).
-    assert.match(mine, /Reaches<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/);
+    assert.match(
+      mine,
+      /Reaches<\/dt><dd[^>]*><a[^>]*>2 repositories<\/a><\/dd><\/div>\s*<div[^>]*><dt[^>]*>Last active<\/dt><dd[^>]*><time/,
+    );
     // Revoked last, as main lists them, saying when it was created: its grants stay while it's
     // revoked, so no count reads as none.
     assert.match(mine, /ada\/builder-1[\s\S]*ada\/old-bot/);
