@@ -2330,6 +2330,23 @@ describe("a call to Claude in githost's container", () => {
     expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "spent" });
   });
 
+  it("asks the one budget an agent with none of its own spends from, with one call", async () => {
+    const MID = 1_099_511_700_003;
+    await world();
+    await funded(1e6);
+    await child(MID, ACCOUNTS.agent);
+    expect(await ask(MID)).toEqual({ kind: "go", budgetId: ACCOUNTS.agent });
+    const auth = await callerOf(
+      await serviceSeal("auth", "budget", { for: ACCOUNTS.person }),
+    );
+    const calls = await counted(MID, auth, (access) =>
+      BudgetSpendOps.ask(access),
+    );
+    expect(calls).toEqual(["a" + String(ACCOUNTS.agent)]);
+    await spendMicros(ACCOUNTS.agent, 1e6);
+    expect(await ask(MID)).toEqual({ kind: "spent" });
+  });
+
   it("is refused once the agent is stopped, whatever is left, and goes again once it's started", async () => {
     await world();
     await funded(1e6);
