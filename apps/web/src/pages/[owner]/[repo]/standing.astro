@@ -21,6 +21,7 @@ import { load } from "../../../lib/page";
 import { boardPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import { readStanding } from "../../../lib/standing/read";
+import { runOf } from "../../../lib/standing/run";
 import type { NamedIssue } from "../../../lib/standing/standing";
 import { toldIn } from "../../../lib/standing/told";
 
@@ -91,11 +92,11 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
                 <a class="item-title" href={issueFilePath(name, r.card.path)}>{r.card.title}</a>
                 <span class="st-state">{titleOf(r.card.column)}</span>
               </div>
-              {r.on.slice(0, ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} />)}
+              {r.on.slice(0, ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} run={runOf(o.said)} />)}
               {r.on.length > ON_CARD && (
                 <details class="st-rest">
                   <summary>{r.on.length - ON_CARD} more on it: {names(r.on.slice(ON_CARD).map((o) => o.agentId))}</summary>
-                  <div class="st-rest-in">{r.on.slice(ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} />)}</div>
+                  <div class="st-rest-in">{r.on.slice(ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} run={runOf(o.said)} />)}</div>
                 </details>
               )}
               {r.assigned.length > 0 && (
@@ -157,7 +158,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           <ul class="sheet">
             {also.slice(0, ALSO).map((a) => { const to = linkOf(a.said.issue, a.card?.title); return (
               <li class="st-card">
-                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at}>
+                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at} run={runOf(a.said)}>
                   {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}{to.closed && ", which is closed"}</p>}
                 </Said>
               </li>
@@ -170,7 +171,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <ul class="sheet">
             {also.slice(ALSO).map((a) => { const to = linkOf(a.said.issue, a.card?.title); return (
               <li class="st-card">
-                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at}>
+                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at} run={runOf(a.said)}>
                   {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}{to.closed && ", which is closed"}</p>}
                 </Said>
               </li>
