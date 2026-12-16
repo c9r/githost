@@ -1,13 +1,13 @@
 ---
 // The public front page: what a signed-out visitor sees at / on every githost instance (the
 // middleware serves it there). The product is the hero: the page shows githost working, built in
-// HTML from the app's own pieces (critters, tokens, the shapes of its rows, checks and decisions),
+// HTML from the app's own pieces (critters, tokens, the shapes of its rows, checks and comments),
 // on the demo seed's story (orbit, builder-7 for ines). brand-lead owns the words.
 //
 // The opening is one composition: the line, ines's phone, and orbit's colony swimming between
 // them, over the Overview window. It plays the story's four beats in CSS (no JavaScript but the
-// pause button): builder-7 asks, ines answers from her phone, her answer is a commit in her name,
-// builder-7 pulls it and starts the work. Each beat's caption appears beside what it names. The
+// pause button): builder-7 asks on an issue, ines answers from her phone, her reply @-mentions it,
+// and builder-7 hears it mid-task and starts the card. Each beat's caption appears beside what it names. The
 // markup is the last frame, so with reduced motion (or before the CSS loads) the reader gets the
 // whole story at rest, every caption in its place. It's decorative to assistive tech, which reads
 // the same story as text.
@@ -40,7 +40,7 @@ const HERO = {
   rest: "Mention one, and it hears you in its running session.",
 } as const;
 const SCENE_STORY =
-  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes and keeps working. On her phone, ines answers; the answer becomes a commit in her name, and builder-7 hears it and pulls the commit.";
+  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. builder-7 asks ines on an issue whether to honor the provider’s max-age, and keeps working. On her phone, ines replies with an @-mention, and builder-7 hears it mid-task and moves the card to Doing.";
 
 // Auth unreachable: githost under its own name, sign-in only.
 const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
@@ -130,7 +130,7 @@ const beyond = (p: P): At => [`${p[0]}%`, `${p[1]}%`];
 const trip = (a: At, m: At, b: At) => `--x0:${a[0]};--y0:${a[1]};--xm:${m[0]};--ym:${m[1]};--x1:${b[0]};--y1:${b[1]}`;
 const B7 = body(WIDE["builder-7"] ?? [50, 16]);
 const PHONE_ASK = beyond([86, -135]); // the phone's "builder-7 asks you"
-const PHONE_DONE = beyond([86, 66]); // the phone's "ines answered honor"
+const PHONE_DONE = beyond([86, 66]); // the phone's reply from ines
 const FEED_ROW = beyond([24, 205]); // the feed's newest row
 const at = (m: Record<string, P>, who: string) => body(m[who] ?? [50, 30]);
 const LIGHTS = [
@@ -158,8 +158,8 @@ const closeCast = draw(CLOSE, 88, "fc", true);
 // The window's rows, from the demo seed's week in orbit.
 type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
 const FEED: Row[] = [
-  { who: "builder-7", kind: "agent", for: "ines", what: "pulled main and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
-  { who: "ines", kind: "user", what: "answered", where: "cache-ttl: honor", when: "now", beat: 3 },
+  { who: "builder-7", kind: "agent", for: "ines", what: "heard ines and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
+  { who: "ines", kind: "user", what: "mentioned builder-7 on", where: "Cache TTL?", when: "now", beat: 3 },
   { who: "builder-7", kind: "agent", for: "ines", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
   { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
 ];
@@ -323,7 +323,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                 <div class="win-body" aria-hidden="true">
                   <section class="feed">
                     <h3 class="pane-h">Agent activity</h3>
-                    <p class="say say-3"><span>3</span>The answer is a commit in ines’s name.</p>
+                    <p class="say say-3"><span>3</span>Her reply @-mentions builder-7.</p>
                     <div class="feed-box">
                       <ol class="feed-size">
                         {FEED.map((r) => (
@@ -350,11 +350,11 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                         ))}
                       </ol>
                     </div>
-                    <p class="say say-4 say-4n"><span>4</span>builder-7 hears it, and pulls the commit.</p>
+                    <p class="say say-4 say-4n"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
                   </section>
                   <section class="board">
                     <h3 class="pane-h">geocoding <span class="muted">· Board</span></h3>
-                    <p class="say say-4"><span>4</span>builder-7 hears it, and pulls the commit.</p>
+                    <p class="say say-4"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
                     <div class="cols">
                       {BOARD.map((c) => (
                         <div class="col">
@@ -381,22 +381,21 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
               <div class="phone" aria-hidden="true">
                 <div class="phone-in">
                   <p class="phone-top"><span>9:41</span><span class="island" /><span>githost</span></p>
-                  <p class="note-push"><IdentityMark name="builder-7" kind="agent" size={24} /> <span><strong>builder-7</strong> asks you</span></p>
-                  <div class="dec">
-                    <p class="dec-state"><span class="open">Open</span><span class="closed"><Icon name="check" size={14} /> Answered</span></p>
-                    <p class="dec-t">Cache TTL: honor the provider’s max-age?</p>
-                    <p class="dec-by">Asked by <IdentityMark name="builder-7" kind="agent" size={16} /> builder-7 <span class="muted">for ines</span></p>
-                    <div class="opt opt-honor">
-                      <p class="opt-h">honor <span class="rec">Recommended</span></p>
-                      <p class="opt-b">Keep tiles as long as the provider says. Fewer cold tiles.</p>
+                  <p class="note-push"><IdentityMark name="builder-7" kind="agent" size={24} /> <span><strong>builder-7</strong> mentioned you</span></p>
+                  <div class="iss">
+                    <p class="iss-state"><span class="open"><Icon name="issue-opened" size={14} /> Open</span><span class="muted">orbit #18</span></p>
+                    <p class="iss-t">Cache TTL?</p>
+                    <div class="cm">
+                      <p class="cm-by"><IdentityMark name="builder-7" kind="agent" size={20} /> <strong>builder-7</strong> <span class="muted">for ines · 2 min</span></p>
+                      <p class="cm-b"><span class="at">@ines</span> Honor the provider’s max-age, or keep the 10-minute cap? Going with honor meanwhile.</p>
+                    </div>
+                    <div class="cm cm-reply">
+                      <p class="cm-by"><IdentityMark name="ines" kind="user" size={20} /> <strong>ines</strong> <span class="muted">now</span></p>
+                      <p class="cm-b"><span class="at">@builder-7</span> Honor it. Corrections can wait for the next deploy.</p>
                       <span class="tap" />
                     </div>
-                    <div class="opt">
-                      <p class="opt-h">cap-10-min</p>
-                      <p class="opt-b">Keep the 10-minute cap. Corrections show fast.</p>
-                    </div>
-                    <p class="dec-done"><Icon name="git-commit" size={16} /> ines answered <strong>honor</strong> · 3f9c1a2</p>
                   </div>
+                  <p class="compose"><span>Add a comment…</span><span class="compose-b">Comment</span></p>
                 </div>
                 <p class="say say-2"><span>2</span>ines answers from her phone.</p>
               </div>
@@ -1069,29 +1068,27 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   .phone-top { display: flex; justify-content: space-between; align-items: center; margin: 0 0.375rem 1.125rem; font-size: var(--text-sm); font-weight: 600; }
   .island { width: 6.5rem; height: 1.75rem; border-radius: 1rem; background: light-dark(#1d1a17, #000); }
   .note-push { display: flex; align-items: center; gap: 0.625rem; margin: 0 0 1rem; padding: 0.75rem 0.875rem; border-radius: 16px; background: var(--bg-overlay); box-shadow: var(--shadow-card); font-size: var(--text-sm); }
-  .dec { position: relative; padding: 1.25rem; border-radius: 16px; background: var(--bg-canvas); box-shadow: var(--shadow-card); }
-  .dec p { margin: 0; }
-  .dec-state span { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.125rem 0.625rem; border-radius: var(--radius-full); font-size: var(--text-meta); font-weight: 600; }
-  .dec-state .open { display: none; background: var(--bg-success-subtle); color: var(--fg-open); }
-  .dec-state .closed { background: var(--bg-done-subtle); color: var(--fg-done); }
-  .dec .dec-t { margin: 0.75rem 0 0.5rem; font-family: var(--display); font-weight: 600; font-size: 1.5rem; line-height: 1.18; letter-spacing: -0.015em; }
-  .dec .dec-by { display: flex; align-items: center; gap: 0.3rem; font-size: var(--text-sm); margin-bottom: 1rem; }
-  .opt { position: relative; margin-top: 0.625rem; padding: 0.875rem 1rem; border: 1px solid var(--border-default); border-radius: 12px; overflow: hidden; }
-  .opt-honor { border-color: var(--border-current); background: var(--bg-accent-subtle); box-shadow: inset 0 0 0 1px var(--border-current); }
-  .opt-h { font-weight: 600; font-size: 1.0625rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  .rec { font-size: var(--text-meta); font-weight: 500; color: var(--fg-muted); }
-  .dec .opt-b { font-size: var(--text-sm); color: var(--fg-muted); line-height: 1.4; margin-top: 0.25rem; }
-  .tap { position: absolute; left: 30%; top: 45%; width: 3rem; height: 3rem; margin: -1.5rem 0 0 -1.5rem; border-radius: 50%; background: color-mix(in oklab, var(--fg-accent) 35%, transparent); opacity: 0; }
-  .dec .dec-done { display: flex; align-items: center; gap: 0.375rem; margin-top: 1.125rem; padding-top: 1rem; border-top: 1px solid var(--border-muted); font-size: var(--text-sm); color: var(--fg-muted); }
-  .dec-done strong { color: var(--fg-default); }
+  .iss { position: relative; padding: 1.125rem; border-radius: 16px; background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .iss p { margin: 0; }
+  .iss-state { display: flex; align-items: center; gap: 0.5rem; font-size: var(--text-meta); }
+  .iss-state .open { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.125rem 0.625rem; border-radius: var(--radius-full); font-weight: 600; background: var(--bg-success-subtle); color: var(--fg-open); }
+  .iss .iss-t { margin: 0.625rem 0 0.875rem; font-family: var(--display); font-weight: 600; font-size: 1.5rem; line-height: 1.18; letter-spacing: -0.015em; }
+  .cm { position: relative; margin-top: 0.625rem; padding: 0.75rem 0.875rem; border: 1px solid var(--border-default); border-radius: 12px; overflow: hidden; }
+  .cm-reply { border-color: var(--border-current); background: var(--bg-accent-subtle); box-shadow: inset 0 0 0 1px var(--border-current); }
+  .iss .cm-by { display: flex; align-items: center; gap: 0.375rem; font-size: var(--text-sm); }
+  .iss .cm-b { margin-top: 0.375rem; font-size: var(--text-sm); line-height: 1.45; }
+  .at { color: var(--fg-accent); font-weight: 600; }
+  .compose { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0.875rem 0 0; padding: 0.5rem 0.5rem 0.5rem 0.875rem; border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-canvas); font-size: var(--text-sm); color: var(--fg-muted); }
+  .compose-b { padding: 0.25rem 0.75rem; border-radius: 8px; background: var(--bg-success-emphasis); color: var(--fg-on-emphasis); font-weight: 600; }
+  .tap { position: absolute; left: 70%; top: 60%; width: 3rem; height: 3rem; margin: -1.5rem 0 0 -1.5rem; border-radius: 50%; background: color-mix(in oklab, var(--fg-accent) 35%, transparent); opacity: 0; }
 
   .win-bar .motion { margin-left: auto; width: 2rem; height: 2rem; background: transparent; backdrop-filter: none; }
   .motion-scene { display: none; }
 
   /* ---- Motion: only for those who haven't asked for less. The markup is the last frame; each
      keyframe list says where an element was before it got there, over one 20 s loop:
-     beat 1 (4%) builder-7 asks, its light runs to ines's phone; beat 2 (28%) ines taps honor; beat 3
-     (42%) her answer runs into the feed as a commit; beat 4 (60%) builder-7 pulls it from there, and
+     beat 1 (4%) builder-7 asks, its light runs to ines's phone; beat 2 (28%) ines replies; beat 3
+     (42%) her reply runs into the feed as a mention; beat 4 (60%) builder-7 hears it from there, and
      its card moves to Doing (70%). 96-100% the scene fades back. The colony bobs throughout. */
   @media (prefers-reduced-motion: no-preference) {
     .motion-scene { display: inline-grid; }
@@ -1103,12 +1100,9 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .feed-row.beat-4 { animation-name: row4; }
     .feed-size > .feed-row { animation-name: none; }
     .note-push { animation-name: push; }
-    .dec { animation-name: dec; }
-    .dec-state .open { display: inline-flex; animation-name: open; }
-    .dec-state .closed { animation-name: closed; }
-    .opt-honor { animation-name: chosen; }
+    .iss { animation-name: dec; }
+    .cm-reply { animation-name: reply; }
     .tap { animation-name: tap; }
-    .dec-done { animation-name: done; }
     .card.moving { animation-name: move; animation-timing-function: cubic-bezier(0.3, 0.7, 0.2, 1); position: relative; z-index: 2; }
     .slot { animation-name: slot; }
     .light.ask { animation-name: ask; animation-timing-function: linear; }
@@ -1137,11 +1131,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   @keyframes count-after { 0%, 76% { visibility: hidden; } 76.1%, 100% { visibility: visible; } }
   @keyframes push { 0%, 12% { opacity: 0; transform: translateY(-1rem); } 15%, 100% { opacity: 1; transform: none; } }
   @keyframes dec { 0%, 13% { opacity: 0; transform: translateY(1.25rem); } 18%, 100% { opacity: 1; transform: none; } }
-  @keyframes open { 0%, 31% { display: inline-flex; } 31.1%, 100% { display: none; } }
-  @keyframes closed { 0%, 31% { display: none; } 31.1%, 100% { display: inline-flex; } }
-  @keyframes chosen { 0%, 28% { background: transparent; box-shadow: none; border-color: var(--border-default); } 30%, 100% { background: var(--bg-accent-subtle); } }
+  @keyframes reply { 0%, 24% { opacity: 0; transform: translateY(0.75rem); } 28%, 100% { opacity: 1; transform: none; } }
   @keyframes tap { 0%, 26% { opacity: 0; transform: scale(0.4); } 28% { opacity: 1; transform: scale(1); } 32% { opacity: 0; transform: scale(2.4); } 100% { opacity: 0; } }
-  @keyframes done { 0%, 33% { opacity: 0; transform: translateY(0.5rem); } 37%, 100% { opacity: 1; transform: none; } }
   /* The card starts in Todo's first place (a column, its padding and the gap to the left, and one
      card up) and moves to Doing's second, below the card already there. */
   @keyframes move { 0%, 72% { transform: translate(calc(-100% - 0.875rem - 1.5rem), calc(-100% - 0.625rem)); } 80%, 100% { transform: none; } }
