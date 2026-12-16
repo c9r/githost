@@ -306,10 +306,6 @@ function storePacks(f: Fakes, repoId: number): void {
   // A code search segment of its own, and another repository's.
   f.stored.add(`search/r${String(repoId)}/1-a.seg`);
   f.stored.add("search/r999999/1-b.seg");
-  // A flight's parts (clone-via-r2.md), and another repository's.
-  f.stored.add(`flights/r${String(repoId)}/f1/0`);
-  f.stored.add(`flights/r${String(repoId)}/f1/1`);
-  f.stored.add("flights/r999999/f2/0");
 }
 
 /** Run the alarm until nothing due is left (or the object is wiped): each scheduled step made due. */
@@ -989,6 +985,10 @@ describe("Repo shell", () => {
       const f = fakes();
       const { stub, repoId } = await repo("private", f);
       storePacks(f, repoId);
+      // A flight's parts (clone-via-r2.md), and another repository's.
+      f.stored.add(`flights/r${String(repoId)}/f1/0`);
+      f.stored.add(`flights/r${String(repoId)}/f1/1`);
+      f.stored.add("flights/r999999/f2/0");
       const purge = (headers: Record<string, string>): Promise<Response> =>
         stub.fetch("https://repo/purge", { method: "POST", headers });
       expect((await purge(await as(OWNER))).status).toBe(409);
