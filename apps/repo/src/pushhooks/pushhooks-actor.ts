@@ -36,7 +36,7 @@ import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Notify from "../notify/notify.ts";
 import type * as Refs from "../refs/refs.ts";
-import { ZERO_OID } from "../refs/refs.ts";
+import { isEnded, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as RecordWrites from "../record/record-writes.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -116,6 +116,8 @@ function refMoved(
 ): void {
   // Nothing a hook does sets off a `pushed` hook: no loops.
   if (write.hook !== undefined) return;
+  // Nor does saved work (refs.ts isEnded): it starts nothing.
+  if (isEnded(c.name)) return;
   const { sql } = access.context;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
   if (reg === null || pushedHooks(reg, c.name).length === 0) return;

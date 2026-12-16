@@ -664,6 +664,8 @@ work, whatever the history.
 Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360,
 and the job's log says so in a line.
 
+A push to `ended/…`, where an agent's unfinished work is saved when it's stopped, starts no run.
+
 A push starts runs for its default branch and at most 20 other branches. If it pushes more than 3
 tags, it starts none for tags, as GitHub does. Every ref still updates.
 

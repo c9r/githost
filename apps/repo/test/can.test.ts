@@ -21,7 +21,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
-import type { Action } from "../src/repo/actions.ts";
+import { type Action, ACTIONS } from "../src/repo/actions.ts";
 import {
   allows,
   can,
@@ -425,6 +425,50 @@ describe("can: an agent's ended work", () => {
         reach,
       }),
     ).toEqual(refused(403, "forbidden"));
+  });
+});
+
+const isAction = (a: string): a is Action => Object.hasOwn(ACTIONS, a);
+
+describe("can: a stopped agent", () => {
+  const stopped = { ...agent(null), stopped: { at: 1 } };
+  const reach = { ...writer, grantVersion: 1 };
+  const ask = (action: Action, params: Params = {}) =>
+    decide({ claims: stopped, action, params, reach });
+  it("reads, and saves its work to its own new ended/ branch", async () => {
+    expect(await ask("contents:read")).toMatchObject({ ok: true });
+    expect(await ask("issues:read")).toMatchObject({ ok: true });
+    expect(
+      await ask(
+        "contents:write",
+        push("refs/heads/ended/builder-7/20261213T2315Z", { create: true }),
+      ),
+    ).toMatchObject({ ok: true });
+  });
+  it("does nothing else, whatever its role: no push, proposal, comment, review or merge", async () => {
+    for (const ref of [
+      "refs/heads/topic",
+      "refs/tags/v1",
+      "refs/for/main",
+      "refs/heads/ended/other/20261213T2315Z",
+    ])
+      expect(
+        await ask("contents:write", push(ref, { create: true })),
+        ref,
+      ).toEqual(refused(403, "forbidden"));
+    const writes = Object.keys(ACTIONS)
+      .filter(isAction)
+      .filter((a) => !a.endsWith(":read") && a !== "contents:write");
+    expect(writes.length).toBeGreaterThan(5);
+    for (const action of writes)
+      expect(
+        await decide({
+          claims: stopped,
+          action,
+          reach: { ...reach, role: "admin" },
+        }),
+        action,
+      ).toEqual(refused(403, "forbidden"));
   });
 });
 

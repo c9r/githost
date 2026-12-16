@@ -2839,6 +2839,137 @@ describe("pushed reactions", () => {
   });
 });
 
+describe("a stopped agent's push", () => {
+  const HELPER_ID = 2 ** 40 + 5;
+  const helper: Principal = {
+    kind: "agent",
+    id: HELPER_ID,
+    login: "helper",
+    owner: OWNER_ID,
+    chain: [OWNER_ID],
+    token: null,
+    credential: { kind: "session" },
+    session: "sess-1",
+    grantVersion: 2,
+  };
+  const stopped: Principal = { ...helper, stopped: { at: 1_700_000_000_000 } };
+  const SAVED = "refs/heads/ended/helper/20261215T2315Z";
+  /** What the write queued that would start something: a workflow, or a `pushed` hook. */
+  const started = (repoId: number): Promise<string[]> =>
+    sql(repoId, (q) =>
+      q
+        .exec<{ type: string }>(
+          "SELECT type FROM actor_queue WHERE type IN ('ci/dispatch', 'pushhooks/pushed') ORDER BY type",
+        )
+        .toArray()
+        .map((row) => row.type),
+    );
+  const registered = async (): Promise<
+    Awaited<ReturnType<typeof repository>>
+  > => {
+    const r = await repository("private");
+    await sql(r.repoId, (q) =>
+      PushHooksSql.writeRegistration(
+        q,
+        {
+          ref: "refs/heads/main",
+          registration: {
+            tree: "f".repeat(40),
+            bundle: "e".repeat(40),
+            builtins: { "keep-comments": null },
+            hooks: [
+              {
+                module: "register.ts",
+                name: "tell",
+                event: "pushed",
+                ref: null,
+                paths: null,
+                content: false,
+                partial: false,
+                catches: false,
+              },
+            ],
+          },
+          code: "export default 1;",
+        },
+        "acme",
+        Date.now(),
+      ),
+    );
+    return r;
+  };
+
+  it("saves its work to its own ended/ branch, and that starts no workflow and no pushed hook", async () => {
+    const r = await registered();
+    const { engine } = fakeEngine((h) => stored(h));
+    expect(
+      await push(
+        await pushClaim(stopped),
+        r.name,
+        [{ ref: SAVED, old: ZERO_OID, new: A }],
+        engine,
+      ),
+    ).toEqual({ report: { unpack: "ok", refs: [{ ref: SAVED, ok: true }] } });
+    expect(await sql(r.repoId, (q) => RefsSql.select(q, SAVED))).toBeDefined();
+    expect(await started(r.repoId)).toEqual([]);
+  });
+
+  it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {
+    const r = await registered();
+    const { engine } = fakeEngine((h) => stored(h));
+    for (const ref of ["refs/heads/topic", "refs/for/main", "refs/tags/v1"])
+      expect(
+        await push(
+          await pushClaim(stopped),
+          r.name,
+          [{ ref, old: ZERO_OID, new: A }],
+          engine,
+        ),
+        ref,
+      ).toMatchObject({
+        report: {
+          refs: [{ ref, error: expect.stringContaining("was stopped") }],
+        },
+      });
+    expect(await started(r.repoId)).toEqual([]);
+    expect(
+      await push(
+        await pushClaim(helper),
+        r.name,
+        [{ ref: "refs/heads/topic", old: ZERO_OID, new: A }],
+        engine,
+      ),
+    ).toMatchObject({ report: { refs: [{ ok: true }] } });
+    expect(await started(r.repoId)).toEqual([
+      "ci/dispatch",
+      "pushhooks/pushed",
+    ]);
+  });
+
+  it("is refused at a route of its own: an issue, a comment, a merge", async () => {
+    const r = await registered();
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: stopped,
+    });
+    for (const [method, path] of [
+      ["POST", "/issues"],
+      ["POST", "/issues/1/comments"],
+      ["PUT", "/pulls/1/merge"],
+      ["PATCH", "/"],
+    ] as const) {
+      const res = await domain(r.repoId).fetch("https://repo" + path, {
+        method,
+        headers: { Authorization: "Bearer " + seal },
+        body: "{}",
+      });
+      expect(res.status, method + " " + path).toBe(403);
+      expect(await res.json(), path).toMatchObject({ type: "agent-stopped" });
+    }
+  });
+});
+
 describe("updateRefusal", () => {
   const rule: Protection.Summary = {
     pattern: "refs/heads/main",
