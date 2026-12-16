@@ -9,6 +9,7 @@
  * which is the same comment a person gets without JavaScript: the server applies the role's default.
  */
 import { agentPath, issuePath, repoPath } from "./format.ts";
+import { issueSlug } from "@githost/lib/record-page";
 
 export type ReachState =
   | "working"
@@ -117,7 +118,10 @@ export function goalIsHere(goal: ReachGoal, here: ReachHere | null): boolean {
 export const goalHref = (g: ReachGoal): string =>
   g.number !== undefined
     ? issuePath(g.repo, g.number)
-    : `${repoPath(g.repo)}/issues/${(g.path ?? "").split("/").map(encodeURIComponent).join("/")}`;
+    : `${repoPath(g.repo)}/issues/${issueSlug(g.path ?? "")
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/")}`;
 
 /** The goal's short reference after its title ("atlas#6"); an issue file has none. */
 export const goalRef = (g: ReachGoal): string | null =>

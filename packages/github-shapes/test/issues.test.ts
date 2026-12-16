@@ -212,7 +212,7 @@ void describe("issue files", () => {
   void it("names an issue's file, and its page is the file's", () => {
     const j = issueShape(s, { ...issue, file });
     assert.equal(j.url, `${API}/issues/1`);
-    assert.equal(j.html_url, `${PAGE}/issues/issues/wrap%20it.md`);
+    assert.equal(j.html_url, `${PAGE}/issues/wrap%20it.md`);
     assert.deepEqual(j.githost, { path: "issues/wrap it.md", branch: null });
     assert.equal("githost" in issueShape(s, issue), false);
   });

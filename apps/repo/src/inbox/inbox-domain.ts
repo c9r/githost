@@ -114,6 +114,8 @@ const DEVICE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
  * slashes encoded; the route decodes it.
  */
 const THING = /^[^\p{Cc}]{1,300}$/u;
+/** A message's id, as ThreadsOps.message makes it: hex. */
+const MESSAGE_ID = /^[0-9a-f]{1,64}$/;
 
 /**
  * The account's own writes that take its full credential (a session, or a full-access token),
@@ -122,6 +124,7 @@ const THING = /^[^\p{Cc}]{1,300}$/u;
  */
 const FULL_CREDENTIAL: ReadonlySet<string> = new Set([
   "POST /messages",
+  "GET /messages/:messageId",
   "POST /marks/:thing",
   "PUT /mutes/:kind/:key",
   "DELETE /mutes/:kind/:key",
@@ -459,10 +462,12 @@ class InboxDomain extends DurableObject<Env> {
         type: "unauthenticated",
         message: "A front calls an Inbox on its caller's seal",
       });
-    // A principal reads and writes its own Inbox only; a message is the one call to another's.
+    // A principal reads and writes its own Inbox only; a message, and whether it was read, are the
+    // calls to another's.
     if (
       principal !== undefined &&
       key !== "POST /messages" &&
+      key !== "GET /messages/:messageId" &&
       principal.id !== context.entity.accountId
     )
       return notFound();
@@ -782,6 +787,13 @@ class InboxDomain extends DurableObject<Env> {
         return json(
           await this.message(context, principal, body, how, null),
           201,
+        );
+      }
+      case "GET /messages/:messageId": {
+        if (principal === undefined) return notFound();
+        const messageId = idParam(params, "messageId", MESSAGE_ID);
+        return json(
+          SlotsOps.messageState(context, principal, messageId) ?? notFound(),
         );
       }
       case "POST /marks/:thing": {

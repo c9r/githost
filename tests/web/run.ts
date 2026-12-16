@@ -8764,6 +8764,58 @@ jobs:
         "the list doesn't say the key was never used",
       );
 
+      // The repository's workflows are one of a key's users, never chosen for the person: unticked
+      // on the save page, first on the key's page and saying exactly how far it reaches, given and
+      // taken away through a confirmation.
+      const saveForm = await get(`${list}/new`);
+      expect(
+        saveForm.html.includes('name="workflows"') &&
+          !/name="workflows"[^>]*\bchecked\b/.test(saveForm.html),
+        "the save page doesn't offer workflows, or ticks them",
+      );
+      expect(
+        text(one.html).includes("Workflows in this repository") &&
+          text(one.html).includes("but not a fork’s pull request") &&
+          one.html.includes("confirm=workflows"),
+        "the key's page doesn't offer its workflows",
+      );
+      const wfAsk = `${page}?confirm=workflows`;
+      const wfAsking = await get(wfAsk);
+      expect(
+        wfAsking.status === 200 &&
+          text(wfAsking.html).includes(
+            "Let workflows in ada/e2e-new use TIDEWATER_KEY?",
+          ),
+        `confirming workflows: ${wfAsking.status}`,
+      );
+      await audited(wfAsk, wfAsking.html);
+      const wfGave = await post(page, {
+        action: "workflows",
+        was: "TIDEWATER_KEY",
+      });
+      expect(
+        wfGave.status === 303 &&
+          wfGave.location!.includes("did=gave-workflows"),
+        `giving workflows: ${wfGave.status} ${text(wfGave.html).slice(0, 300)}`,
+      );
+      const wfOne = await get(wfGave.location!);
+      expect(
+        text(wfOne.html).includes("Workflows in ada/e2e-new may use it") &&
+          wfOne.html.includes("confirm=take-workflows") &&
+          / Workflows\b/.test(text((await get(list)).html)),
+        "the key's page or the list doesn't say workflows may use it",
+      );
+      const wfTook = await post(page, {
+        action: "take-workflows",
+        was: "TIDEWATER_KEY",
+      });
+      expect(
+        wfTook.status === 303 &&
+          wfTook.location!.includes("did=took-workflows") &&
+          (await get(page)).html.includes("confirm=workflows"),
+        `taking from workflows: ${wfTook.status}`,
+      );
+
       // An agent asks for a key it lacks, at a host that isn't the service's own: the list shows the
       // ask, and its page fills in the service's host and says so first, naming both; declining it is
       // one press.
