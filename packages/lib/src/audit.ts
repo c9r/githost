@@ -40,6 +40,8 @@ type AuditWhy =
   | "key-deleted"
   /** An agent whose maker was shut out, and is gone. */
   | "maker-shut-out"
+  /** A token whose maker left the organization that owns the agent it was made for. */
+  | "maker-left"
   /** A retired agent, leaving an organization's members. */
   | "agent-retired"
   | "revoked-above";
@@ -123,6 +125,8 @@ function parseCause(v: unknown): AuditCause | null {
 type AuditWhat =
   /** The repository itself: made (whose, and who could see it then), deleted, restored, purged. */
   | "repository"
+  /** An account itself: revoked, retired or restored, at its own object. */
+  | "account"
   | "role"
   | "shut-out"
   | "member"
@@ -151,9 +155,15 @@ interface AuditWho {
   readonly id: number | string;
 }
 
-/** What the access is to. */
+/** What the access is to. `account`: an account's own reach, as a token of its carries it. */
 interface AuditOn {
-  readonly kind: "repository" | "organization" | "team" | "key" | "computer";
+  readonly kind:
+    | "repository"
+    | "organization"
+    | "team"
+    | "key"
+    | "computer"
+    | "account";
   readonly id: number | string;
 }
 
