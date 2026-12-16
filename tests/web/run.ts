@@ -8124,6 +8124,18 @@ try {
         moved.status === 303 && moved.location!.includes("did=moved"),
         `another address with it: ${moved.status} ${text(moved.html).slice(0, 300)}`,
       );
+      // The saved key is sealed to its addresses, so one fewer needs it too, and the words fit that.
+      const after = await get(`${page}?edit=where`);
+      const fewer = await post(page, {
+        ...change,
+        version: version(after.html),
+        hosts: "upload.tidewater.example",
+      });
+      expect(
+        fewer.status === 422 &&
+          text(fewer.html).includes("This change needs it."),
+        `an address taken out without the key: ${fewer.status}`,
+      );
       const stale = await post(page, {
         ...change,
         hosts: "api.tidewater.example",
@@ -8137,7 +8149,7 @@ try {
 
       const id = /confirm=take&(?:amp;|#38;)?agent=(\d+)/.exec(one.html)?.[1];
       expect(id !== undefined, "no way to take it away");
-      const took = await post(page, { action: "take", agent: id! });
+      const took = await post(page, { action: "take", agent: id });
       expect(took.status === 303, `take away: ${took.status}`);
       expect(
         (await get(page)).html.includes("No agent may use it yet."),

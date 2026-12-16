@@ -42,6 +42,8 @@ const name = found.detail.name;
   .key-requests code { font-size: var(--text-meta); overflow-wrap: anywhere; }
   /* Open, the choices say how it goes, and the line above them mustn’t say otherwise. */
   .key-more:not([open]) .key-open, .key-more[open] .key-shut { display: none; }
+  .key-more[open] { margin-block-end: var(--space-2); }
+  .key-more .key-how { margin-block-start: var(--space-3); }
   .key-more summary { cursor: pointer; font-size: var(--text-sm); font-weight: var(--fw-medium); min-height: 1.5rem; }
   .key-form .field > input:not([type="radio"]), .key-form .field > textarea { font-size: var(--text-body); min-height: var(--control-lg); }
   .key-form .hint { font-size: var(--text-sm); line-height: 1.5; text-wrap: pretty; }

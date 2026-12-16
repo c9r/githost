@@ -35,7 +35,7 @@ const sentAs =
     <input id="key-hosts" name="hosts" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="api.example.com" value={typed.hosts} aria-describedby={described("hosts", "key-hosts-hint")} {...wrong("hosts")} />
   )}
   <KeyWhy id="key-hosts-why" why={problems.hosts} />
-  <span class="hint" id="key-hosts-hint">{held ? "One on a line. " : ""}githost adds the key on the way there. Programs and agents can use it, and none of them has it.</span>
+  <span class="hint" id="key-hosts-hint">{held ? "One on a line. " : ""}githost adds the key on the way there, so programs and agents don’t need it.</span>
 </div>
 <details class="key-more" open={problems.header !== undefined}>
   <summary><span class="key-shut">Sent as {sentAs}. Change</span><span class="key-open">How it’s sent</span></summary>

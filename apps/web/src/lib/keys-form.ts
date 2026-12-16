@@ -37,12 +37,13 @@ export const firstProblem = (problems: KeyProblems): KeyField | undefined =>
 /** Beside the key, when something else kept it from being saved. */
 export const PASTE_AGAIN =
   "Paste the key again. githost doesn’t keep one it didn’t save.";
-/** When what's asked for would let a saved key do more. */
-export const PASTE_FOR_MORE =
-  "Paste the key again. It would be able to do more than before.";
+/** When a change to a saved key needs the key: other addresses or headers, fewer included (it's sealed
+ * to them), or more requests from someone who didn't save it. */
+export const PASTE_FOR_CHANGE =
+  "Paste the key again. This change needs it.";
 /** Whether what's said beside the key only asks for it again: nothing typed there was wrong. */
 export const onlyAsks = (why: string | undefined): boolean =>
-  why === PASTE_AGAIN || why === PASTE_FOR_MORE;
+  why === PASTE_AGAIN || why === PASTE_FOR_CHANGE;
 
 /** How the key goes in a request. `held`: as it already does, which the other choices can't say. */
 export type KeyHow = "bearer" | "basic" | "header" | "held";
@@ -283,7 +284,7 @@ export function refusal(
   const agent = at.agent ?? "This agent";
   switch (e.type) {
     case "key-needed":
-      return { key: PASTE_FOR_MORE };
+      return { key: PASTE_FOR_CHANGE };
     case "name-taken":
       return { name: `There’s already a key called ${at.key}.` };
     case "keys-full":

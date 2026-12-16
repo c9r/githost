@@ -114,6 +114,8 @@ if (posted !== undefined) {
 
 const focus = firstProblem(problems);
 const { where, users } = key;
+/** Requests shown outright: what to check before letting an agent use the key. More are folded. */
+const FEW = 5;
 const hosts = new Intl.ListFormat("en", { type: "conjunction" }).format(where.hosts);
 const didOf = q.get("did");
 const gaveTo = users.find((u) => String(u.agentId) === q.get("agent"));
@@ -121,7 +123,7 @@ const shown = (u: KeyUser) => u.login ?? "an agent that’s gone";
 const did: { title: string; text: string } | undefined =
   posted !== undefined ? undefined
   : didOf === "saved" ? { title: "Saved.", text: "No agent may use it until you let one." }
-  : didOf === "gave" && gaveTo !== undefined ? { title: "Done.", text: `${shown(gaveTo)} may use it, by the name ${key.name}. It never gets the key.` }
+  : didOf === "gave" && gaveTo !== undefined ? { title: "Done.", text: `${shown(gaveTo)} may use it, by the name ${key.name}.${where.calls === null ? "" : " It never gets the key."}` }
   : didOf === "took" ? { title: "Taken away.", text: "The next use of it there fails." }
   : didOf === "moved" ? { title: "Saved.", text: "This is where it may go now." }
   : didOf === "replaced" ? { title: "Replaced.", text: "The new key is used from now on. Everyone who could use it still can." }
@@ -167,7 +169,7 @@ const now = Date.now();
           <input type="hidden" name="was" value={key.name} /><input type="hidden" name="version" value={String(key.version)} />
           <div class="set-body">
             <KeyFields typed={typed} problems={problems} held={where} focus={focus} />
-            <KeyPaste label="The key, again" required={false} why={problems.key} focus={focus === "key"} hint="A new address always needs it, whoever saved it. Nobody can send a key somewhere new without having it. If you’re only taking something away, leave this empty." />
+            <KeyPaste label="The key, again" required={false} why={problems.key} focus={focus === "key"} hint="Changing the addresses or how it’s sent always needs it, and so does allowing more requests, unless you saved it. If you’re only taking requests away, leave this empty." />
             <KeyWhy id="key-form-why" why={problems.form} />
           </div>
           <div class="set-foot"><Button href={here}>Cancel</Button><Button type="submit" variant="primary" name="action" value="where">Save</Button></div>
@@ -178,10 +180,11 @@ const now = Date.now();
           {where.calls === null
             ? <p class="key-plain">Any request there. githost adds the key on the way, but whoever uses it can do everything this key can, and may be able to get the key itself.</p>
             : <p class="key-plain">Only for the requests below. githost adds the key on the way there, so the programs and agents using it never have it.</p>}
-          {where.calls !== null && (
-            <details class="key-more"><summary>Exactly which requests</summary>
-              <ul class="key-requests">{where.calls.map((c) => <li><code>{callText(c)}</code></li>)}</ul>
-            </details>
+          {where.calls !== null && (where.calls.length <= FEW
+            ? <ul class="key-requests">{where.calls.map((c) => <li><code>{callText(c)}</code></li>)}</ul>
+            : <details class="key-more"><summary>Exactly which {where.calls.length} requests</summary>
+                <ul class="key-requests">{where.calls.map((c) => <li><code>{callText(c)}</code></li>)}</ul>
+              </details>
           )}
           <p class="key-meta">Sent as {where.headers.map(headerText).join(" or ")}.</p>
           {signedIn && <div class="key-acts"><Button href={`${here}?edit=where#where`} aria-label="Change where it may go">Change</Button></div>}
@@ -191,7 +194,7 @@ const now = Date.now();
 
     <section class="set-sec" aria-labelledby="who-h" id="who">
       <h2 id="who-h">Who may use it</h2>
-      <p class="set-sub">They can do anything with it that’s allowed above. What else it can do at {hosts} is set there, on the key.</p>
+      <p class="set-sub">They can do anything with it that’s allowed above.</p>
       <div class="set-sheet">
         {users.length === 0 ? <p class="set-empty">No agent may use it yet.</p> : (
           <ul class="set-rows" aria-labelledby="who-h">
@@ -234,7 +237,7 @@ const now = Date.now();
                   <select id="key-agent" name="agent" required aria-describedby={problems.agent === undefined ? "key-agent-hint" : "key-agent-why key-agent-hint"} aria-invalid={problems.agent === undefined ? undefined : "true"} data-focus-on-load>{choices.map((l) => <option value={l} selected={l === agent}>{l}</option>)}</select>
                 )}
                 <KeyWhy id="key-agent-why" why={problems.agent} link={noAccess ? { href: `${repoSettingsPath(repo, "access")}?add=1#grant`, text: "Give it access" } : undefined} />
-                <span class="hint" id="key-agent-hint">It hears the name to use the key by, and never gets the key.</span>
+                <span class="hint" id="key-agent-hint">{where.calls === null ? "It hears the name to use the key by. Any request is allowed, so it may be able to get the key itself." : "It hears the name to use the key by, and never gets the key."}</span>
               </div>
               <div class="field">
                 <label for="key-until">Until</label>
