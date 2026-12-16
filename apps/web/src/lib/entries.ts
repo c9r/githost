@@ -8,7 +8,8 @@
 // IssueEvent and PullReview and threads.ts's Thread, and get them back whole in the entries. This
 // module imports none of the app, so its unit test (run by Node) never reaches the Workers-typed API.
 interface Dated {
-  created_at: string;
+  /** Null where nobody knows yet (an issue file's comment whose commit the record hasn't found). */
+  created_at: string | null;
 }
 interface Happened extends Dated {
   event: string;
@@ -24,8 +25,9 @@ interface Rooted {
   root: Dated;
 }
 
-/** When something happened, in ms; 0 when it isn't known (collab.ts's `ms`). */
-const ms = (iso: string): number => (iso !== "" ? Date.parse(iso) : 0);
+/** When something happened, in ms; 0 when it isn't known, so it orders first, as the oldest. */
+const ms = (iso: string | null): number =>
+  iso !== null && iso !== "" ? Date.parse(iso) : 0;
 
 /** One thing in a conversation's timeline. */
 export type Entry<C, E, R = never, T = never> =
