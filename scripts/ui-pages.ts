@@ -217,6 +217,16 @@ export function shots(s: Seed): Shot[] {
       title: "Users and agents in an org you belong to",
       path: "/agents?org=routing",
     },
+    {
+      id: "notifications-new",
+      title: "A new message to an agent, from the Inbox",
+      path: "/notifications/new?to=ines/builder-7",
+    },
+    {
+      id: "agents-stopped",
+      title: "Your agents that aren't running, why, and Restart",
+      path: "/agents/stopped",
+    },
     { id: "orgs", title: "Your organizations", path: "/orgs" },
     {
       id: "settings-sign-in",
@@ -797,6 +807,11 @@ export function shots(s: Seed): Shot[] {
           },
         ]
       : []),
+    {
+      id: "org-audit-log",
+      title: "An organization's audit log, as its owner",
+      path: "/orgs/routing/settings/audit-log",
+    },
     {
       id: "org-runners",
       title: "An organization's runners (none yet)",

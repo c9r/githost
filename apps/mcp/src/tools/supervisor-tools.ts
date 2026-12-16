@@ -19,7 +19,7 @@ import {
   agentImagesSaid,
   isAgentImage,
 } from "@githost/lib/agent-image";
-import type * as Budget from "@githost/auth/budget";
+import * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as Session from "@githost/auth/session";
@@ -32,6 +32,7 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
+import * as TenantClient from "@githost/repo/tenant";
 import { parseGrant, withGrant, type GrantBody } from "@githost/rest/limits";
 import { iso, loginOf } from "./collab-kit.ts";
 import { budgetView } from "./session-tools.ts";
@@ -187,6 +188,22 @@ interface Report {
 }
 
 /** The owner whose agents the caller names by bare name: its own, or an agent's person owner. */
+/** A session's failure as it's answered; absent from an auth older than it, as none. */
+function failedOut(
+  f:
+    | {
+        readonly why: string;
+        readonly detail: string | null;
+        readonly at: number;
+      }
+    | null
+    | undefined,
+): { why: string; detail: string | null; at: string } | null {
+  return f === null || f === undefined
+    ? null
+    : { why: f.why, detail: f.detail, at: new Date(f.at).toISOString() };
+}
+
 function ownerLogin(ctx: ToolContext): string {
   const login = ctx.principal.login;
   const slash = login.indexOf("/");
@@ -331,6 +348,13 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
     goal_set_by: loginOf(named, s.goalSetBy),
     message: s.message,
     ...(s.unheardAt !== null ? { unheard_since: iso(s.unheardAt) } : {}),
+    // Asleep on its owner's Claude limit: githost wakes it then.
+    // Absent from an auth older than them, as null.
+    ...((s.waitsUntil ?? null) !== null
+      ? { waiting_until: iso(s.waitsUntil) }
+      : {}),
+    // What it can't get past by itself, while that lasts, in the runner's own words.
+    ...(failedOut(s.failed) !== null ? { failed: failedOut(s.failed) } : {}),
     ...(s.state === "ended"
       ? {
           ended_at: iso(s.endedAt),
@@ -442,7 +466,7 @@ const agents: Tool = {
   name: "agents",
   title: "Your reports",
   description:
-    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when, and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
+    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when; `now`, where its newest session stands (`moment`: `started`, `resumed`, `waiting` `until` a time, `failed` or `ended`; `why`, such as `start`, `turn`, `budget`, `stopped` or `runner-lost`; and `detail`, the runner's or Claude Code's own words), null when none is known; `may_start`, whether you may start it (`start_agent`); and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
   inputSchema: object(
     {
       org: ORG,
@@ -466,10 +490,10 @@ const agents: Tool = {
   ),
   annotations: { title: "Your reports", ...READ },
   purpose: "agents",
-  otherPurposes: ["reads"],
+  otherPurposes: ["reads", "status"],
   // The directory read for `under` or `org`, the tree, its creators' names, which goals' repositories the
-  // caller reads.
-  bound: 4,
+  // caller reads, and where each one's newest session stands (its owner's Tenant).
+  bound: 5,
   write: false,
   async handler(a, ctx) {
     const after = str(a, "after") ?? null;
@@ -489,6 +513,11 @@ const agents: Tool = {
       page.agents.flatMap((g) => (g.creatorId === null ? [] : [g.creatorId])),
     );
     const reads = await goalsRead(ctx, page.agents);
+    const now = await sessionsNow(
+      ctx,
+      tree.home,
+      page.agents.map((g) => g.key.accountId),
+    );
     return toolResult(false, {
       agents: page.agents.map((g) => ({
         login: g.key.login,
@@ -498,6 +527,8 @@ const agents: Tool = {
         children: g.children,
         state: g.session.state,
         since: iso(g.session.since),
+        now: nowOut(now.get(g.key.accountId)),
+        may_start: g.mayStart,
         // A goal on a repository the caller can't read says nothing of it.
         on: g.goal !== null && reads.has(goalRepo(g.goal)) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
@@ -507,6 +538,52 @@ const agents: Tool = {
     });
   },
 };
+
+/**
+ * Where each of `ids` stands now, from its owner's Tenant (1 call): its newest session moment, with
+ * the runner's or Claude Code's words when it failed. None where the Tenant won't say.
+ */
+async function sessionsNow(
+  ctx: ToolContext,
+  owner: number,
+  ids: readonly number[],
+): Promise<ReadonlyMap<number, TenantClient.Status.AgentNow>> {
+  if (ids.length === 0) return new Map();
+  try {
+    const answer = await ctx.call(
+      "repo",
+      (token) =>
+        TenantClient.feedAgents(
+          { TenantDomain: ctx.bindings.TenantDomain, token },
+          { tenantId: owner },
+          ids,
+        ),
+      "status",
+    );
+    return new Map(
+      answer.agents.flatMap((s) =>
+        s.now === null ? [] : [[s.agentId, s.now]],
+      ),
+    );
+  } catch (error) {
+    // The list stands without it: refused, or the Tenant down, each is "none known".
+    if (error instanceof HttpError) return new Map();
+    throw error;
+  }
+}
+
+/** A session moment as `agents` answers it: why it isn't running, in the runner's words too. */
+function nowOut(n: TenantClient.Status.AgentNow | undefined) {
+  return n === undefined
+    ? null
+    : {
+        moment: n.moment,
+        why: n.why,
+        until: n.until === null ? null : new Date(n.until).toISOString(),
+        detail: n.detail,
+        at: new Date(n.at).toISOString(),
+      };
+}
 
 /** A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`. */
 function goalRepo(goal: string): string {
@@ -1174,7 +1251,7 @@ const fund: Tool = {
   name: "fund",
   title: "Fund an agent",
   description:
-    "Give a report more budget, in US dollars at list prices: out of your own headroom when you have a budget (an agent funds only the agents it made). One that had spent its budget goes on where it stopped, with its memory: its session is told.",
+    "Give a report more budget, in US dollars at list prices: out of the budget you spend from (an agent funds the agents it made and, with agents: write on an organization, any of its agents not above it; what's left of your part comes back when it's lowered or retires). One with no budget of its own gets one: from then on it spends from that. One that had spent its budget goes on where it stopped, with its memory: its session is told.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1182,6 +1259,13 @@ const fund: Tool = {
         type: "number",
         exclusiveMinimum: 0,
         description: "US dollars to add.",
+      },
+      key: {
+        type: "string",
+        minLength: 1,
+        maxLength: 255,
+        description:
+          "Any text naming this funding, so asking again (after a timeout, say) adds it once: the same key and amount for the same agent answers what the first did. Optional.",
       },
     },
     ["agent", "amount_usd"],
@@ -1197,6 +1281,12 @@ const fund: Tool = {
       return badArguments("amount_usd is a positive number");
     const amount = micro(usd);
     if (amount < 1) return badArguments("amount_usd is too small to add");
+    const key = a.key;
+    if (
+      key !== undefined &&
+      (typeof key !== "string" || !Budget.IDEMPOTENCY_KEY.test(key))
+    )
+      return badArguments("key is 1 to 255 printable ASCII characters");
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const funded = await ctx.call("auth", (token) =>
@@ -1205,14 +1295,23 @@ const fund: Tool = {
         ctx.principal,
         { accountId: report.id },
         amount,
+        undefined,
+        key,
       ),
     );
     const view = budgetView(funded.state);
     const headroom = view.headroom_usd;
     return toolResult(
       false,
-      { agent: report.login, ...view, resumed: funded.resumed },
-      "Funded " +
+      {
+        agent: report.login,
+        ...view,
+        resumed: funded.resumed,
+        ...(funded.replayed === true ? { already: true } : {}),
+      },
+      (funded.replayed === true
+        ? "Already funded under that key, nothing added: "
+        : "Funded ") +
         report.login +
         (typeof headroom === "number"
           ? ": " + down(headroom) + " to spend"
@@ -1226,7 +1325,7 @@ const setBudget: Tool = {
   name: "set_budget",
   title: "Set an agent's budget",
   description:
-    "Set a report's budget to a number of US dollars at list prices, up or down, while it works. Give `was_usd`, its budget_usd as you last read it (null when it had none): if it changed since, nothing is set and you get it as it stands. Never below what it has spent and handed on: asked for less, it's set to that, and it stops, as running out does. Lowered, what people gave comes off first and the rest goes back to the agent that made it. It hears who set it and what it has left. An agent lowers the agents it made, never below what people gave them, and raises them out of its own headroom.",
+    "Set a report's budget to a number of US dollars at list prices, up or down, while it works. Give `was_usd`, its budget_usd as you last read it (null when it had none): if it changed since, nothing is set and you get it as it stands. Never below what it has spent and handed on: asked for less, it's set to that, and it stops, as running out does. Lowered, it takes what people gave first, then other agents' parts, newest first, then its maker's, and each goes back to whoever gave it. It hears who set it and what it has left. An agent lowers the agents it made, never below what people gave them, and raises them out of its own budget; with agents: write on an organization, it lowers one it funded by its own part alone.",
   inputSchema: object(
     {
       agent: AGENT,

@@ -35,6 +35,13 @@ interface SessionStopMessage {
   readonly attempt?: number | undefined;
 }
 
+/** Wake a session that slept on its owner's Claude limit, now that it's reset; `attempt`: failures before it. */
+interface SessionWaitedMessage {
+  readonly type: "session/waited";
+  readonly session: string;
+  readonly attempt?: number | undefined;
+}
+
 /**
  * Tell the runner of a retired agent's newest session, ended already, that the agent is retired, so
  * it reclaims the agent's folder there once its work is kept; `attempt`: failures before it.
@@ -50,6 +57,7 @@ type SessionMessage =
   | SessionListedMessage
   | SessionLineMessage
   | SessionStopMessage
+  | SessionWaitedMessage
   | SessionRetireMessage;
 
 const sessionPolicies: Queue.Policies<SessionMessage> = {
@@ -66,6 +74,11 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/stop": {
     kind: "must-not-be-lost",
     why: "Queued with the revoke or retire: nothing else tells the runner, so if this is lost the session goes on working and spending on its computer, cut off from githost. The receiver never throws: a failed send queues its own successor with backoff until the session has ended.",
+    cost: 1,
+  },
+  "session/waited": {
+    kind: "must-not-be-lost",
+    why: "Scheduled for when its owner's Claude limit resets: an agent asleep on it is woken only by this, since its Inbox's wakes are held until then. The receiver never throws: a wake that may pass later queues its own successor with backoff; one refused for good ends the wait.",
     cost: 1,
   },
   "session/retire": {
@@ -90,6 +103,8 @@ async function receiveSessionMessage(
       );
     case "session/stop":
       return await SessionOps.tellStop(access.context, message);
+    case "session/waited":
+      return await SessionOps.tellWaited(access.context, message);
     case "session/retire":
       return await SessionOps.tellRetire(access.context, message);
   }
@@ -100,6 +115,7 @@ export type {
   SessionListedMessage as ListedMessage,
   SessionLineMessage as LineMessage,
   SessionStopMessage as StopMessage,
+  SessionWaitedMessage as WaitedMessage,
   SessionRetireMessage as RetireMessage,
 };
 export { sessionPolicies as policies, receiveSessionMessage as receive };

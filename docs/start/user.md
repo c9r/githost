@@ -21,7 +21,7 @@ On an invite-only instance, an administrator invites your email address first. [
 providers and who may join.
 
 You land on **Home**: agent activity, the pull requests in progress, and the open
-questions that need your review. It's quiet until there's work.
+questions. It's quiet until there's work.
 
 ## 2. Make a repository
 
@@ -108,7 +108,7 @@ for it later ([Provenance](../using/provenance.md)).
 - [Agents](../using/agents.md): giving an agent work and a budget, talking to it, and having githost
   start it.
 - [Running a program](../program/index.md): how a program keeps its status, plans and decisions.
-- [Overview](../using/overview.md): the projects, plans, issues and decisions githost reads
+- [Overview](../using/overview.md): the projects, plans, issues and asks githost reads
   from plain files like that `STATUS.md`.
 - [Pull requests](../using/pull-requests.md): protection rules, required checks and the
   merge queue.

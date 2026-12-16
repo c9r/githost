@@ -5793,7 +5793,7 @@ jobs:
         "Reading the ferry",
         ">What the agents are assuming<",
         "I haven't asked the harbor.",
-        ">Ready for you<",
+        ">Open questions and reviews<",
         "Add the ferry times",
       ].map((t) => Math.max(at(t), at(t.replaceAll("'", "&#39;"))));
       expect(
@@ -5810,7 +5810,7 @@ jobs:
       // Agents: guide is ready for her with its words; builder, an agent of someone else's with
       // nothing open for her, isn't in that group.
       const agents = await b.get("/agents");
-      const readyAt = agents.html.indexOf(">Ready for you<");
+      const readyAt = agents.html.indexOf(">With something open<");
       const readyGroup = agents.html.slice(
         readyAt,
         agents.html.indexOf(">Everyone else<"),
@@ -5819,7 +5819,7 @@ jobs:
         readyAt >= 0 &&
           readyGroup.includes("Reading the ferry") &&
           readyGroup.includes("asked the harbor.") &&
-          readyGroup.includes("Ready for your review") &&
+          readyGroup.includes("Review requested") &&
           readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
           readyGroup.includes(">Ferry times</a>") &&
           !readyGroup.includes("Drawing the"),
@@ -5896,7 +5896,7 @@ jobs:
   );
 
   await check(
-    "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and For you lists yours",
+    "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and Assigned to you lists yours",
     async () => {
       const { url: burl } = await api<{ url: string }>(
         "POST",
@@ -5994,7 +5994,7 @@ jobs:
       expect(
         rec.html.includes('href="/acceptance/brd/projects/launch"') &&
           rec.html.includes("Warm the tiles"),
-        "the project's Record links its board, and For you lists the issue assigned to ada",
+        "the project's Record links its board, and Assigned to you lists the issue assigned to ada",
       );
       // A project with issues reads as a project: its title (its status heading) as the page's one h1 with how much is
       // open, the status kept short, then what's being worked, each open column's top card Next.
@@ -6104,14 +6104,14 @@ jobs:
       const filePage = "/acceptance/brd/issues/launch/issues/copy.md";
       const boardRows = (html: string) =>
         (html.match(/(moved|reordered) this[^<]*/g) ?? []).map((l) => l.trim());
-      let story = await b.get(filePage);
+      let story = await issueAt(b, filePage);
       for (
         let i = 0;
         i < 40 && !boardRows(story.html).some((l) => l.includes("Doing"));
         i++
       ) {
         await new Promise((ok) => setTimeout(ok, 250));
-        story = await b.get(filePage);
+        story = await issueAt(b, filePage);
       }
       expect(
         story.status === 200 &&
@@ -6257,14 +6257,16 @@ jobs:
       await git(bw, "commit", "-qm", "A goal and its children");
       await git(bw, "push", "-q", bremote, "main");
       const issue = "/acceptance/brd/issues/launch/issues/goal.md";
-      let g = await b.get(issue);
+      let g = await issueAt(b, issue);
       for (let i = 0; i < 40 && !g.html.includes("1 of 2 done"); i++) {
         await new Promise((ok) => setTimeout(ok, 250));
-        g = await b.get(issue);
+        g = await issueAt(b, issue);
       }
       expect(
         g.status === 200 &&
-          /<h1[^>]*>Ship the docs<\/h1>/.test(g.html) &&
+          /<h1[^>]*>Ship the docs\s*(?:<span[^>]*>#\d+<\/span>)?<\/h1>/.test(
+            g.html,
+          ) &&
           g.html.includes("1 of 2 done") &&
           g.html.includes(
             'href="/acceptance/brd/issues/launch/issues/shots.md"',
@@ -6274,8 +6276,12 @@ jobs:
           />Done when</.test(g.html),
         `the issue page: its title, its text, its children open first with how many are done: ${g.status}`,
       );
-      const kid = await b.get("/acceptance/brd/issues/launch/issues/shots.md");
-      const stray = await b.get(
+      const kid = await issueAt(
+        b,
+        "/acceptance/brd/issues/launch/issues/shots.md",
+      );
+      const stray = await issueAt(
+        b,
         "/acceptance/brd/issues/launch/issues/stray.md",
       );
       expect(
@@ -6306,7 +6312,7 @@ jobs:
           c.html.includes("<strong>twice</strong>") &&
           /The assignee(&#39;|&#x27;|')s account/.test(c.html) &&
           c.html.includes("githost ran no check named in") &&
-          c.html.includes("Reopen with comment"),
+          />Reopen (?:issue|with comment)</.test(c.html),
         `closed with a comment by its assignee: that comment is their account, and Reopen is offered: ${closed.status} ${closed.location}`,
       );
       const cv = await audit(issue, c.html);
@@ -6316,7 +6322,8 @@ jobs:
       const anchor = /id="(c-\d{4}-\d{2}-\d{2}-[^"]+)"/.exec(c.html)?.[1] ?? "";
       const key = `${anchor.slice(2)}.md`;
       const entry = `launch/issues/goal/${key}`;
-      const ed = await b.get(
+      const ed = await issueAt(
+        b,
         `${issue}?edit-comment=${encodeURIComponent(key)}`,
       );
       expect(
@@ -6338,14 +6345,15 @@ jobs:
         base: baseIn(ed.html, 'class="comment-edit"'),
         markdown: "Landed the start page; timed it three times.",
       });
-      const afterEdit = await b.get(saved.location ?? issue);
+      const afterEdit = await issueAt(b, saved.location ?? issue);
       expect(
         saved.status === 303 &&
           afterEdit.html.includes("timed it three times") &&
           afterEdit.html.includes("· edited"),
         `an edited comment reads its new text, marked edited: ${saved.status} ${saved.location}`,
       );
-      const del = await b.get(
+      const del = await issueAt(
+        b,
         `${issue}?delete-comment=${encodeURIComponent(key)}`,
       );
       expect(
@@ -6360,14 +6368,14 @@ jobs:
         entry,
         base: baseIn(del.html, "Delete this comment?"),
       });
-      const afterDelete = await b.get(gone.location ?? issue);
+      const afterDelete = await issueAt(b, gone.location ?? issue);
       expect(
         gone.status === 303 &&
           !afterDelete.html.includes("timed it three times") &&
           afterDelete.html.includes("Comment deleted."),
         `a deleted comment is gone: ${gone.status} ${gone.location}`,
       );
-      const fromBoard = await b.get(page);
+      const fromBoard = await issueAt(b, page);
       expect(
         fromBoard.html.includes(
           'href="/acceptance/brd/issues/launch/issues/tiles.md"',
@@ -6465,20 +6473,18 @@ jobs:
       const v = await audit("/acceptance/dvg/projects/launch", page.html);
       expect(v.length === 0, v.join("\n    "));
       // The issue page says it too, beside the file it's read from.
-      const issuePage = await b.get(
+      const issuePage = await issueAt(
+        b,
         "/acceptance/dvg/issues/launch/issues/copy.md",
       );
       expect(
         issuePage.status === 200 &&
-          /Changed on main too: <a[^>]*href="\/acceptance\/dvg\/blob\?ref=main&amp;path=launch%2Fissues%2Fcopy\.md"[^>]*>main’s version<\/a>/.test(
+          /Changed on (?:project\/launch and on )?main too: <a[^>]*href="\/acceptance\/dvg\/blob\?ref=main&amp;path=launch%2Fissues%2Fcopy\.md"[^>]*>main’s version<\/a>/.test(
             issuePage.html,
           ),
         `the issue page says both sides changed it: ${issuePage.status}`,
       );
-      const iv = await audit(
-        "/acceptance/dvg/issues/launch/issues/copy.md",
-        issuePage.html,
-      );
+      const iv = await audit(issuePage.at, issuePage.html);
       expect(iv.length === 0, iv.join("\n    "));
     },
   );
@@ -6528,7 +6534,7 @@ jobs:
         await new Promise((ok) => setTimeout(ok, 250));
       }
       const page = "/acceptance/cvt/issues/launch/issues/epic.md";
-      const r = await b.get(page);
+      const r = await issueAt(b, page);
       const forms = [...r.html.matchAll(/name="item" value="([^"]*)"/g)].map(
         (m) => m[1],
       );
@@ -6538,9 +6544,9 @@ jobs:
           (r.html.match(/>Convert to issue</g) ?? []).length === 2,
         `a writer gets Convert to issue on the two unticked lines, not the ticked one or the one in code: ${r.status} ${forms.join("|")}`,
       );
-      const v = await audit(page, r.html);
+      const v = await audit(r.at, r.html);
       expect(v.length === 0, v.join("\n    "));
-      const outsider = await browser().get(page);
+      const outsider = await issueAt(browser(), page);
       expect(
         !outsider.html.includes("Convert to issue"),
         "someone signed out gets no Convert to issue",
@@ -6556,7 +6562,7 @@ jobs:
         item: "Write the copy",
         base,
       });
-      const back = await b.get(made.location ?? page);
+      const back = await issueAt(b, made.location ?? page);
       expect(
         made.status === 303 &&
           back.html.includes("Made an issue: Write the copy") &&
@@ -7194,6 +7200,21 @@ jobs:
       );
     },
   );
+
+  /**
+   * GET an issue's page as `client`: an issue file with a number lives at /issues/N, and its file
+   * address answers 301 there (one issue page for both kinds), so a file's address is followed once.
+   */
+  async function issueAt(
+    client: { get(path: string): Promise<Page> },
+    path: string,
+  ): Promise<Page & { at: string }> {
+    const r = await client.get(path);
+    if (r.status !== 301 || r.location === null) return { ...r, at: path };
+    const next = new URL(r.location, BASE);
+    const at = next.pathname + next.search;
+    return { ...(await client.get(at)), at };
+  }
 
   /** GET as `client`, following up to 3 redirects; the final status and the chain. */
   async function resolve(
@@ -9991,6 +10012,13 @@ jobs:
       await b.get(
         `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
       );
+      // The agents that aren't running, at a refused cursor; a new message, its form and its send.
+      await b.get("/agents/stopped?after=stale");
+      await b.get("/notifications/new?to=ada/ada-bot");
+      await b.post("/notifications/new", {
+        to: "ada/ada-bot",
+        text: "From the Inbox's New message.",
+      });
       // The routes a page's links, forms and islands ask for, which no page visit does.
       const atlas = "/acceptance/atlas";
       const asked = async (path: string, status: number): Promise<void> => {
@@ -10023,6 +10051,7 @@ jobs:
       await asked("/orgs/guild/teams", 200);
       await asked("/settings/repositories", 200);
       await asked("/orgs/guild/settings/repositories", 200);
+      await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
       await asked("/join", 303);
       // Their tails aren't ones these reads gave: refused, which costs the most.
       await asked("/-/read/events?after=none&wait=0", 410);

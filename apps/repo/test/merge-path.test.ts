@@ -18,6 +18,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { BRANCH_LOCKED } from "../src/repo/can.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
 import { computeNow } from "../src/merge/merge-compute.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
@@ -444,6 +445,7 @@ describe("MergePath", () => {
       oid: C,
       method: "merge",
       merged: true,
+      bypass: null,
     });
     // The gate had no mergeability for (B, A): computed first, then the merge.
     expect(out.calls.map((c) => [c.action, c.purpose])).toEqual([
@@ -595,6 +597,14 @@ describe("MergePath", () => {
         },
       }));
       const n = openPull(w.access);
+      // The pull's stored session (a push option's): the engine writes it as a trailer.
+      ProvenanceSql.addPullSessions(
+        w.access.context.sql,
+        [n],
+        ["https://claude.ai/code/session_01Stored"],
+        AGENT,
+        T0,
+      );
       await MergePath.merge(w.access, asOwner, n, {
         method: "squash",
         commitMessage: "Fixes the overlap.",
@@ -604,6 +614,27 @@ describe("MergePath", () => {
     expect(calls[1]?.params["message"]).toBe(
       "Wrap the header (#1)\n\nFixes the overlap.\n",
     );
+    expect(calls[1]?.params["sessions"]).toEqual([
+      "https://claude.ai/code/session_01Stored",
+    ]);
+  });
+
+  it("gives a merge commit no sessions: its originals keep theirs", async () => {
+    const calls = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      ProvenanceSql.addPullSessions(
+        w.access.context.sql,
+        [n],
+        ["https://claude.ai/code/session_01Stored"],
+        AGENT,
+        T0,
+      );
+      await MergePath.merge(w.access, asOwner, n, { method: "merge" });
+      return w.calls;
+    });
+    expect(calls[1]?.action).toBe("merge");
+    expect(calls[1]?.params).not.toHaveProperty("sessions");
   });
 
   it("keeps a pull's newest sessions, each URL once, and counts every one it was given", async () => {
@@ -862,11 +893,15 @@ describe("MergePath", () => {
     expect(out.tenant).toEqual([]);
   });
 
-  it("writes a merge past the rule in the audit log with it, and nothing for one the rule lets through", async () => {
+  it("says a merge past the rule in its answer, on the timeline's merge and in the audit log, and nothing for one the rule lets through", async () => {
     const skips = (access: Repo.ContextAccess) =>
       AuditSql.selectAfter(access.context.sql, 0, 50)
         .map((e) => e.entry)
         .filter((e) => e.what === "bypass");
+    const mergedEvents = (access: Repo.ContextAccess, n: number) =>
+      IssuesSql.selectEvents(access.context.sql, 1001, n, 0, 50)
+        .items.map((e) => e.data)
+        .filter((d) => d.event === "merged");
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
       const n = openPull(w.access);
@@ -901,9 +936,19 @@ describe("MergePath", () => {
         n,
         { method: "merge" },
       );
-      return { done, skips: skips(w.access) };
+      return {
+        done,
+        skips: skips(w.access),
+        events: mergedEvents(w.access, n),
+      };
     });
-    expect(out.done).toMatchObject({ ok: true, oid: C });
+    const bypass = {
+      pattern: "refs/heads/main",
+      skipped: [{ rule: "required_status_checks", reason: "checks pending" }],
+      checks: [{ context: "ci/test", state: "pending" }],
+    };
+    expect(out.done).toMatchObject({ ok: true, oid: C, bypass });
+    expect(out.events).toEqual([{ event: "merged", commitOid: C, bypass }]);
     expect(
       out.skips.map((e) => [e.by?.id, e.who, e.on, e.before, e.after]),
     ).toEqual([
@@ -917,16 +962,27 @@ describe("MergePath", () => {
           oid: C,
           skipped: ["required_status_checks"],
           pull: 1,
+          pattern: "refs/heads/main",
+          blockers: bypass.skipped,
+          checks: bypass.checks,
         },
       ],
     ]);
     const plain = await withCollab(async (base) => {
       const w = world(base, () => merged());
       const n = openPull(w.access);
-      await MergePath.merge(w.access, asOwner, n, { method: "merge" });
-      return skips(w.access);
+      const done = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return {
+        done,
+        skips: skips(w.access),
+        events: mergedEvents(w.access, n),
+      };
     });
-    expect(plain).toEqual([]);
+    expect(plain.done).toMatchObject({ ok: true, bypass: null });
+    expect(plain.skips).toEqual([]);
+    expect(plain.events).toEqual([{ event: "merged", commitOid: C }]);
   });
 
   it("a base moved during the engine's merge is a 409: nothing moves, the pack is garbage, the reservation released", async () => {

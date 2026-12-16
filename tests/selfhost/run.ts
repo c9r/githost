@@ -313,12 +313,58 @@ await check(
   "image tags: every Dockerfile input is hashed; a change to one changes the tag",
   () => {
     assert(images.length > 0, "no Worker names an image");
+    // The workspace as cargo sees it: each member's directory, and the members it depends on by path.
+    type Member = {
+      name: string;
+      manifest_path: string;
+      dependencies: { path?: string }[];
+    };
+    const metadata = JSON.parse(
+      execFileSync(
+        "cargo",
+        ["metadata", "--format-version", "1", "--no-deps", "--offline"],
+        {
+          cwd: root,
+          encoding: "utf8",
+        },
+      ),
+    ) as { packages: Member[] };
+    const dirOf = (manifest: string): string =>
+      relative(root, resolve(manifest, ".."));
+    const members = metadata.packages.map((m) => ({
+      dir: dirOf(m.manifest_path),
+      deps: m.dependencies.flatMap((d) =>
+        d.path === undefined ? [] : [relative(root, d.path)],
+      ),
+    }));
     for (const { dockerfile: df } of images) {
       const inputs = dockerfileInputs(df);
-      for (const p of ["Cargo.toml", "Cargo.lock", "crates", df])
+      for (const p of ["Cargo.toml", "Cargo.lock", df])
         assert(
           inputs.includes(p),
           `${df}: ${p} not among inputs [${inputs.join(",")}]`,
+        );
+      // Its binary's crate and every crate it reaches by path are hashed whole, so a change to any of
+      // them moves the tag; every other member at least by its manifest, which the build needs.
+      const own = members.find((m) => m.dir === dirOf(join(root, df)));
+      assert(own !== undefined, `${df}: no workspace member in its directory`);
+      const whole = new Set<string>();
+      const reach = (dir: string): void => {
+        if (whole.has(dir)) return;
+        whole.add(dir);
+        for (const d of members.find((m) => m.dir === dir)?.deps ?? [])
+          reach(d);
+      };
+      reach(own.dir);
+      for (const dir of whole)
+        assert(
+          inputs.includes(dir),
+          `${df}: ${dir}, which it's built from, isn't hashed whole`,
+        );
+      for (const { dir } of members)
+        assert(
+          inputs.includes(dir) || inputs.includes(`${dir}/Cargo.toml`),
+          `${df}: workspace member ${dir} isn't among its inputs`,
         );
       assert(/^src-[0-9a-f]{24}$/.test(imageTag(df)), `tag ${imageTag(df)}`);
     }

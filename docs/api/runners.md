@@ -269,15 +269,15 @@ wasn't kept (`{"repo", "repository", "result", "notes"}`). `repo` is the reposit
 agent's; `repository` is its `owner/name` here, or null when the runner didn't say. It's null until
 the session ends. The session's page shows it.
 
-| Request                                                                                               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/v3/users/<agent>/sessions`                                                                  | Its compact state (`state`, `since`, `session`) and its sessions, newest first. `pruned_before` is null until retention has let an ended session go (it keeps the newest 200); after that it's the start time of the newest session let go, so sessions started at or before it may be missing. The agent may read its own.                                                                                                                                                                                                                                        |
-| `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?, "fresh"?, "size"?, "image"?}` | Start it, resuming its stopped session where its runner holds it ([above](#start-an-agent-on-a-runner)). `size`, in githost's own container: `standard-1` (the default) to `standard-4`, from its container's next start on, kept until a start asks for another. `image`, likewise: `standard` (the default) or `web`, which adds WebKit. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, a `size` or `image` on a computer, or, with no `runner`, when its owner has neither a Claude key nor a machine. |
-| `PATCH …/sessions/<id>` `{"goal", "message"?}`                                                        | Set a live session's goal (an issue, an issue file, or `null`) and the words that go with it, recorded as `goal_set_at` and `goal_set_by`, with `goal_version` one more (0 at start). An asleep session is woken to it (`"waking": true` in the answer); a running one hears it as a `goal` notification in its own channel (docs/api/mcp.md), within about 5 seconds, unless the agent set the goal itself. → the session                                                                                                                                         |
-| `POST …/sessions/<id>/renew` `{"goal"?, "message"?}`                                                  | A fresh session in the same folder, on the same runner, replacing the live one, even one still `starting` (which goes to `stopping`). Left out, `goal` carries over. `null` is refused (422): clear it with `PATCH` first. → 201 the new session.                                                                                                                                                                                                                                                                                                                  |
-| `POST …/sessions/<id>/stop`                                                                           | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. Stops go ahead of the runner's other jobs; a session it hasn't begun to start ends at once. Asking again asks the runner again.                                                                                                                                                                                                                                                                                                                                               |
-| `POST …/sessions/<id>/wake`                                                                           | Wake a sleeping session now. → 202                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `POST …/sessions/<id>/usage` `{"turns"}` (also `/api/v3/user/sessions/<id>/usage`)                    | The agent's own report of what its harness used, [below](#usage). Only the agent itself, and with a session token only that session's. → `{"recorded", "exhausted", "budget"}`: the session's reports so far, whether the budget is spent, and how it stands (null without one)                                                                                                                                                                                                                                                                                    |
+| Request                                                                                               | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v3/users/<agent>/sessions`                                                                  | Its compact state (`state`, `since`, `session`) and its sessions, newest first. `pruned_before` is null until retention has let an ended session go (it keeps the newest 200); after that it's the start time of the newest session let go, so sessions started at or before it may be missing. The agent may read its own.                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?, "fresh"?, "size"?, "image"?}` | Start it, resuming its stopped session where its runner holds it ([above](#start-an-agent-on-a-runner)). Left out, `goal` is the one its last session had, resumed or afresh, so an agent that stopped or failed at its start is started again on its goal. `size`, in githost's own container: `standard-1` (the default) to `standard-4`, from its container's next start on, kept until a start asks for another. `image`, likewise: `standard` (the default) or `web`, which adds WebKit. → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, a `size` or `image` on a computer, or, with no `runner`, when its owner has neither a Claude key nor a machine. |
+| `PATCH …/sessions/<id>` `{"goal", "message"?}`                                                        | Set a live session's goal (an issue, an issue file, or `null`) and the words that go with it, recorded as `goal_set_at` and `goal_set_by`, with `goal_version` one more (0 at start). An asleep session is woken to it (`"waking": true` in the answer); a running one hears it as a `goal` notification in its own channel (docs/api/mcp.md), within about 5 seconds, unless the agent set the goal itself. → the session                                                                                                                                                                                                                                                                                            |
+| `POST …/sessions/<id>/renew` `{"goal"?, "message"?}`                                                  | A fresh session in the same folder, on the same runner, replacing the live one, even one still `starting` (which goes to `stopping`). Left out, `goal` carries over. `null` is refused (422): clear it with `PATCH` first. → 201 the new session.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `POST …/sessions/<id>/stop`                                                                           | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. Stops go ahead of the runner's other jobs; a session it hasn't begun to start ends at once. Asking again asks the runner again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `POST …/sessions/<id>/wake`                                                                           | Wake a sleeping session now. → 202                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `POST …/sessions/<id>/usage` `{"turns"}` (also `/api/v3/user/sessions/<id>/usage`)                    | The agent's own report of what its harness used, [below](#usage). Only the agent itself, and with a session token only that session's. → `{"recorded", "exhausted", "budget"}`: the session's reports so far, whether the budget is spent, and how it stands (null without one)                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 The agent's **compact state** is `starting`, `running`, `unheard`, `asleep`, `stopping` or `none`, and
 `since` says since when. The lists of agents don't have it.
@@ -344,9 +344,9 @@ whoever caused the delivery is inside the agent's tree: its person, an agent in 
 agent below it. A message also wakes it from an agent of the same owner (the same person's or
 organization's), or its organization's owner. One from someone who only shares a repository with it
 ([Messages](mcp.md)) never does: starting it would spend its owner's money. It waits for the agent's
-next session; one that's already running hears it, and takes a turn for it when idle. A comment that asks it to look
-now (`reach`: [Reaching an agent from a comment](pulls.md)) wakes it from anyone who can write to
-the repository where the agent can too; one only sent (`"send"`) never wakes it, whoever wrote it.
+next session; one that's already running hears it, and takes a turn for it when idle. A comment that mentions it
+wakes it from anyone who can write to the repository where the agent can too ([Reaching an agent
+from a comment](pulls.md)); a mention by anyone else never does.
 Whoever made an organization's agent wakes it by a change only in the organization's
 repositories, and only while they hold a role there: they may have left since. Nothing its grant
 keeps from it wakes it.
@@ -366,6 +366,13 @@ A runner may refuse a wake: its disk is nearly full, say, or it can't keep the a
 [budget](#budgets). The session stays asleep and says why (`wake_refused`), whoever made the agent is
 told at the first refusal since it last ran, and githost asks again on the same schedule.
 
+While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
+where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)
+or `start` (it never got going), and `detail` is the runner's own words. A session asleep on its
+owner's Claude usage limit says `waiting_until`: nothing wakes it before then, and githost wakes it
+then to carry on. Whoever made the agent hears each of these as it happens, and again when the agent
+is back at work.
+
 A **running** session that nothing is taking deliveries for isn't woken: its plugin has died or
 never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until
 something takes its deliveries again or the session next moves, sleeping, waking or stopping.
@@ -382,7 +389,7 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 | `GET /api/runner`                                                           | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, for a container `ends`, since when its agent has been revoked, retired, stopped or out of budget, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
 | `POST /api/runner/jobs/take` `{"wait": s}`                                  | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                                                                                                                         |
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                                | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                                                                                                                   |
-| `POST /api/runner/sessions/<id>/state` `{"state", "why"?}`                  | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`).                                                                                                                                                                                                                               |
+| `POST /api/runner/sessions/<id>/state` `{"state", "why"?, "until"?}`        | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`). Asleep with `until` (ms) and no `why`: its turn met its owner's Claude usage limit, which resets then. githost doesn't wake it before `until`, wakes it then to carry on, and tells whoever made it once.                     |
 | `POST /api/runner/report` `{"sessions", "folders", "disk_free", "budgets"}` | `{"stop", "unknown"}`: the reconcile, below.                                                                                                                                                                                                                                                                                                        |
 | `POST /api/runner/sessions/<id>/token`                                      | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens).                                                                                                                                                                                                                                                         |
 | `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes)   | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts).                                                                                                                                                                                                                                                                 |
@@ -419,6 +426,13 @@ session is `stopping`, so the agent can still push its work.
 
 **Sessions** are `starting`, `running`, `asleep`, `stopping` or `ended`. An agent has at most one
 session that isn't ended.
+
+A start, resume or renewal that no runner takes doesn't wait forever. Fifteen minutes after it was
+queued, if its computer hasn't reported in the last five, it ends as a failed start, `never started`,
+saying when the computer was last in touch, and whoever made the agent is told it couldn't start. A
+computer still reporting is only full, so its start waits on and is looked at again fifteen minutes
+later. githost's own containers have their own bound: ten minutes for the container to ask for its
+work.
 
 **The report.** At start and every few minutes the runner says what it holds: `sessions`
 (`{session, agent, state: running|asleep|ended, native_id?, why?}`, at most 200) and `folders`
@@ -546,6 +560,27 @@ anything, newest first: 30 days when none is asked, at most 92. Whoever may read
 
 A turn counts on the day it ended.
 
+**By what it was set on.** `GET /api/v3/users/<agent>/usage/goals?per_page=10` gives what the agent
+spent on each goal its sessions were set on, most first (10 when none is asked, at most 50), the rest
+summed in `others_usd`, and what it spent with no goal set in `not_said_usd`: nobody said what that was
+for, and githost doesn't guess. Whoever may read its budget may read it. The agent's Sessions tab shows
+the same, as "What it was set on".
+
+```json
+{"goals": [{"goal": "maya/notes#7", "spent_usd": 1.25,
+            "first_at": "2026-12-14T09:00:00Z", "last_at": "2026-12-14T11:20:00Z"}],
+ "others_usd": 0, "not_said_usd": 0.3, "total_usd": 1.55}
+```
+
+A goal is `owner/name#12`, or `owner/name:path` for an issue file. What it says, and what thin:
+
+- A report's turns count for the goal the session has when they're reported. A goal changed during a
+  turn counts that turn for the new one.
+- Only the goal counts, not what the agent's status says it's on: a status can name another issue,
+  but nobody set the agent on it.
+- A helper's spend counts for its own session's goal, not its maker's.
+- The dollars are list prices, which someone on a subscription didn't pay.
+
 ## Budgets
 
 An agent may have a budget: what it and the agents under it may spend, in notional US dollars at
@@ -577,8 +612,9 @@ or narrow its grant.
   budget. Near the end the session is told, once, to save its work. Then nothing more is sent: the
   session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
   with `exhausted_at`) exactly when nothing is left: what's spent and handed on has reached it. The
-  turn that used it up tells the agent's creator: a delivery with reason `budget`, which wakes an
-  asleep supervisor.
+  turn that used it up tells whoever can fund it, as running low is told (below): its creator, or,
+  past an agent that can't (itself spent, or stopped), the one above, naming whom to give more; a
+  person when no agent above can. A delivery with reason `budget`, which wakes an asleep supervisor.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.
@@ -621,19 +657,34 @@ or narrow its grant.
   or it spent nothing) and `low_since`.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain,
   an owner of its organization or a site administrator; an agent funds the agents it made, out of its
-  headroom. One that had spent its budget is told (reason `budget`) and goes on in the same session,
-  with its memory: `resumed: true`.
+  headroom, and an agent with `agents: write` on an organization funds any of the organization's agents
+  not above it the same way. One that had spent its budget is told (reason `budget`) and goes on in the same session,
+  with its memory: `resumed: true`. The answer comes as soon as the funding is recorded; the agent is
+  told from its queue just after. Send an `Idempotency-Key` header (1 to 255 printable ASCII characters,
+  any text you choose) and asking again, after a timeout say, adds it once: the same key, agent and
+  amount from you answers what the first did, with `Idempotent-Replayed: true`, and moves
+  nothing; the same key for another amount or agent is 422. MCP's `fund` takes it as `key` and says
+  `already: true`.
 - **Set to a number, up or down.** `PUT /api/v3/users/<agent>/budget {"budget_usd", "was_usd"}`, or the
   MCP tool `set_budget`, by whoever may fund it. `was_usd` is its `budget_usd` as you last read it
   (null when it had none); if it changed since, nothing is set and the answer is 409 with it as it
   stands. It's never set below what it has spent and handed on: asked for less, it's set to that
-  (`floor: true`) and stops, as running out does. Lowered, what people gave it comes off first, and the
-  rest goes back to the agent that made it (`back_usd`), whose headroom grows by it. The agent hears
-  who set it and what it has left (reason `budget`), which wakes it to save its work. An agent lowers
-  the agents it made, never below what people gave them, and raises them out of its own headroom.
-- **Returned on retire.** Only retiring hands budget back: what the agent left unspent returns to
-  its creator, its spend stays spent, and the agents it made move up holding their budgets. Stopping
-  is a pause: a stopped agent keeps its budget.
+  (`floor: true`) and stops, as running out does. A request already on its way when it's lowered
+  still lands and is counted, so it can end up one request over. The agent hears who set it and
+  what it has left
+  (reason `budget`), which wakes it to save its work; its plugin's own warning, when only a few steps
+  are left, names who lowered it too. An agent lowers the agents it made, never below what people gave
+  them, and raises them out of its own budget. An organization's agent that funded another lowers it
+  by its own part alone.
+- **Whose money it is.** A budget is in parts: what each agent that funded it gave, and what people
+  gave. `funded_by` in `GET /api/v3/users/<agent>/budget` lists each, oldest first. A lowering takes what
+  people gave first (a person's lowering only), then the agents' parts, newest first. Each goes back to
+  the budget it came out of (`back_usd` in the answer says how much did), whose headroom grows by it;
+  people's simply stops being there.
+- **Returned on retire.** Only retiring hands a budget back: what's left returns to its maker's
+  budget, what it spent stays spent, and the agents it made move up, those with a budget of their own
+  keeping it. An agent a person made keeps what it had. Stopping is a pause: a stopped agent keeps its
+  budget.
 - **Recorded.** `GET /api/v3/users/<agent>/budget` shows it, with a ledger row at each change
   (`set`, `spend`, `allot`, `release`, `fund`, `return`, `returned`) and the state after it, newest
   first. What an agent spent in one session on one day is one `spend` row, with its tokens by what they
@@ -666,7 +717,7 @@ repository. It's a pure read of what's stored, at most 7 subrequests.
 
 ```json
 {"state": "working", "goal": {"repo": "maya/notes", "number": 7, "title": "Write the plan"},
- "owner": "maya", "funder": "maya", "may_now": true, "default": "now", "manage": true}
+ "owner": "maya", "funder": "maya", "may_now": true, "manage": true}
 ```
 
 - **`state`:** `working` (its live session runs, toward a goal in `repo` or none), `elsewhere` (it
@@ -677,9 +728,6 @@ repository. It's a pure read of what's stored, at most 7 subrequests.
 - **`may_now`:** the viewer may interrupt or wake it. That's its tree (its person, or anyone in its
   chain), or a writer to `repo` where the agent can write too. Never for a stopped or exhausted
   agent.
-- **`default`:** what the box starts on. `now` for a working agent the viewer may reach, and for an
-  asleep one only from its tree, since a wake spends someone else's budget. Otherwise `send`, which
-  waits for its next turn.
 - **`owner`** is its person or organization. **`funder`**, whose budget it spends, is the agent that
   made it, or else its owner. **`manage`** says the viewer is its person or in its chain, so they
   may start and fund it.

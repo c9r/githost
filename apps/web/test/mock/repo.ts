@@ -877,7 +877,6 @@ function legacyRepo(request: Request): Response {
           branches: [],
           branchesTotal: 0,
           activity: [],
-          forYou: [],
           pending: false,
           computedAt: LEGACY_PUSH,
           project: null,
@@ -1449,6 +1448,9 @@ const issue = (
   labels: o.labels ?? [],
   assignees: o.assignees ?? [],
   milestone: null,
+  parent: null,
+  subIssues: { total: 0, completed: 0 },
+  type: null,
   comments: o.comments ?? 0,
   reactions: { total: 0, counts: NO_REACTIONS },
   createdAt: (o.at ?? now) - 24 * H,
@@ -2837,7 +2839,6 @@ export class RepoDomain {
             project: "csv",
           },
         ],
-        forYou: [],
         pending: false,
         computedAt: now - H,
         project: csv ? csvProject : null,
@@ -2858,7 +2859,7 @@ export class RepoDomain {
         decisions: null,
         issues: csv
           ? {
-              forYou: [
+              assigned: [
                 {
                   path: "issues/csv/quoting.md",
                   project: "csv",
@@ -2880,7 +2881,7 @@ export class RepoDomain {
                   pastDue: false,
                 },
               ],
-              forYouMore: false,
+              assignedMore: false,
             }
           : null,
       });
@@ -3344,6 +3345,7 @@ export class RepoDomain {
         pending: null,
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        types: [],
       });
     }
     // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
@@ -3458,6 +3460,26 @@ export class RepoDomain {
         },
         labels: { items: [BUG, DOCS], total: 2 },
         milestones: { items: milestones, total: 1 },
+        types: [
+          {
+            typeId: 1,
+            name: "Task",
+            description: "A specific piece of work",
+            color: "yellow",
+            isEnabled: true,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            typeId: 2,
+            name: "Bug",
+            description: "An unexpected problem or behavior",
+            color: "red",
+            isEnabled: true,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
       });
     }
     // The viewer's watches in atlas (the repository keeps them): src/ on main, and README.md on the
@@ -4351,6 +4373,7 @@ const TENANTS: Record<
             repos: 2,
             shared: [{ repoId: 10, name: "ada/notes", role: "writer" }],
             sharedMore: true,
+            now: null,
           },
         ],
       });
@@ -4370,6 +4393,86 @@ const TENANTS: Record<
         repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
         next: null,
       });
+    // builder-1's stream, at its home, read whole by ada, who answers for it (program#379): newest
+    // first, a note it hasn't heard, its answer to an earlier one it heard, a status and its start.
+    if (
+      method === "GET" &&
+      url.pathname === "/timeline" &&
+      url.searchParams.get("accountId") === String(BUILDER) &&
+      url.searchParams.get("with") === null
+    ) {
+      const at = Date.now() - 3_600_000;
+      const message = (
+        id: string,
+        mins: number,
+        received: boolean,
+        text: string,
+        heard: boolean,
+      ) => ({
+        id,
+        at: at + mins * 60_000,
+        agentId: BUILDER,
+        kind: "message",
+        direction: received ? "received" : "sent",
+        fromId: received ? 101 : BUILDER,
+        fromKind: received ? "user" : "agent",
+        toId: received ? BUILDER : 101,
+        toKind: received ? "agent" : "user",
+        text,
+        session: "s2",
+        steering: received,
+        heard:
+          received && heard
+            ? { at: at + (mins + 1) * 60_000, session: "s2" }
+            : null,
+      });
+      return json({
+        events: [
+          message(
+            "m3",
+            40,
+            true,
+            "Leave the reload retries for tomorrow.",
+            false,
+          ),
+          message("m2", 30, false, "The index loads in 4 s now.", false),
+          message("m1", 20, true, "Is the index still slow to load?", true),
+          {
+            id: "st1",
+            at: at + 10 * 60_000,
+            agentId: BUILDER,
+            kind: "status",
+            status: {
+              id: 1,
+              at: at + 10 * 60_000,
+              agentId: BUILDER,
+              text: "Making the index load faster",
+              issue: null,
+              assuming: ["The cache is cold on each deploy"],
+              answered: [],
+              session: "s2",
+              removed: null,
+              sessionNow: null,
+              agentNow: null,
+            },
+          },
+          {
+            id: "se1",
+            at,
+            agentId: BUILDER,
+            kind: "session",
+            session: "s2",
+            moment: "started",
+            why: null,
+            until: null,
+            detail: null,
+          },
+        ],
+        next: null,
+        retainedSince: 0,
+        unheard: 1,
+      });
+    }
     // What stopping builder-1 put down, at its home: a pull request in atlas, one in a repository
     // nobody here can name, and a CI run (only asked while it's stopped).
     if (method === "GET" && url.pathname === `/stops/${String(BUILDER)}`)

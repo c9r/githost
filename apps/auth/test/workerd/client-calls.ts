@@ -236,6 +236,19 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.revokeToken(access, ref, arg(f, 0));
   },
+  "POST /tokens/:tokenId/exported": (
+    f: Fixture<{ readonly repository: number | null }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.recordTokenExport(
+      access,
+      ref,
+      arg(f, 0),
+      f.body.repository,
+    );
+  },
   "POST /tokens/made-by": (
     f: Fixture<{ readonly memberId: number }, unknown>,
     sent: Sent[],
@@ -675,6 +688,14 @@ const CALLS = {
     f: Fixture<Readonly<Record<string, unknown>>, unknown>,
     sent: Sent[],
   ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
+  "GET /usage/goals": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.getUsageGoals(access, ref, {
+      limit: num(params, "limit"),
+    });
+  },
   "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

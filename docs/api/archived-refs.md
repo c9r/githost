@@ -127,7 +127,9 @@ prints that page's address, and until when the old commits are kept.
 - **Its commits are served until storage is rewritten without them.** That starts at once and
   runs in the background, longer on a large repository. Until it finishes, new
   clones can contain it, and anyone who can read the repository can fetch it by SHA. Afterwards nothing serves it: not git, the
-  API or the web.
+  API or the web. To have a commit stop being served at once, remove the commit itself
+  ([Removing a commit](#removing-a-commit)); removing kept tips, or an administrator's expiry of
+  them, only lets go of them.
 - **A commit stays if something else still reaches it:** another branch or tag, another kept tip
   (each force push keeps its own), or a pull request. The name of each kept tip is in the list
   above, so check it for others.
@@ -167,7 +169,7 @@ kept for as long as the repository is.
 When you know the commit that holds a secret, an administrator of the repository can remove that
 commit, and githost lets go of everything that keeps it: every kept tip, closed or merged pull
 request, and object made through the API that reaches it. What only a person can decide about (a
-branch, a tag, an open pull request, the merge queue, an open decision, a draft release) is never
+branch, a tag, an open pull request, the merge queue, an open merge decision, a draft release) is never
 let go of: it's named, for you to clear first. **Change the secret first,** as above.
 
 On the web, it's **Remove a commit…** on the repository's ref log (`/<owner>/<repo>/log`), which
@@ -185,7 +187,7 @@ history, a few seconds to a few minutes on a large one. One removal is under way
 repository: another is 409 until it's shown, ready or over.
 
 - **`shown`: something is in the way.** `look.in_the_way` names each branch or tag (`ref`), open
-  pull request (`number`), or merge queue entry, open decision or draft release (`kind`) whose
+  pull request (`number`), or merge queue entry, open merge decision or draft release (`kind`) whose
   history holds it. Nothing has changed. Force the commit off those, close the pull request, and
   ask again. A history githost can't read all of says so (`look.broken_total`), rather than guess.
 - **`ready`: nothing is in the way.** `lets_go` says what confirming lets go of: `total`, and each one

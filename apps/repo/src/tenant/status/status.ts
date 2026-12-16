@@ -1,6 +1,7 @@
 // The status aspect's contract: an agent says, in a sentence, what it's on, with the issue it's for
 // and what it's taking for granted when it has them. Every one is kept, at the agent's home.
 
+import type * as Ingest from "../ingest/ingest.ts";
 import type * as Guesses from "./guesses.ts";
 
 /** The most characters a status's sentence may be. */
@@ -32,6 +33,21 @@ interface StatusDef {
   readonly issue: StatusIssue | null;
   /** One belief each, as the agent put it; answered by its position here. */
   readonly assuming: readonly string[];
+}
+
+/**
+ * A belief the agent's last status on the same issue said and the new one doesn't, nobody
+ * answered: the agent is asked, once, how it turned out, and says so in its next status.
+ */
+interface StatusDropped {
+  readonly status: number;
+  readonly n: number;
+  readonly belief: string;
+}
+
+/** A status just said, with the beliefs it dropped. */
+interface StatusSaid extends StatusVal {
+  readonly dropped: readonly StatusDropped[];
 }
 
 /** Who removed a status, and when. */
@@ -89,6 +105,33 @@ interface StatusVal extends StatusDef {
   readonly session: string | null;
   /** Set once it's removed: `text` and `assuming` are then empty. */
   readonly removed: StatusRemoved | null;
+  /**
+   * Where the session it was said in stands now: its newest moment, as its Account delivered it.
+   * Null with no session, or none heard of yet (a status said before githost kept them).
+   */
+  readonly sessionNow: StatusSessionNow | null;
+  /**
+   * The agent's newest session moment, whichever session: when it's another session than this
+   * status's, the agent was woken or started again and hasn't said anything since. Null when none is
+   * known.
+   */
+  readonly agentNow: StatusAgentNow | null;
+}
+
+/** An agent's newest session moment, with the session it's of. */
+interface StatusAgentNow extends StatusSessionNow {
+  readonly session: string;
+}
+
+/** A session's newest moment: live (started, resumed), waiting until a time, failed or ended. */
+interface StatusSessionNow {
+  readonly moment: Ingest.SessionMoment;
+  readonly why: Ingest.SessionWhy | null;
+  /** When it carries on by itself: a waiting session's. */
+  readonly until: number | null;
+  /** The runner's or Claude Code's own words, as a failure's or a lost runner's; null for none. */
+  readonly detail: string | null;
+  readonly at: number;
 }
 
 /** Whose statuses: one agent's, those of the agents one account made, or every agent's here. */
@@ -248,10 +291,14 @@ function formatIssue(issue: StatusNamed): string {
 }
 
 export type {
+  StatusSessionNow as SessionNow,
+  StatusAgentNow as AgentNow,
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,
   StatusRemoved as Removed,
+  StatusDropped as Dropped,
+  StatusSaid as Said,
   StatusRemovedFrom as RemovedFrom,
   StatusAnswered as Answered,
   StatusAnsweredFrom as AnsweredFrom,

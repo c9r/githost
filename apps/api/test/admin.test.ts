@@ -477,7 +477,44 @@ describe("an administrator's read of reclaim's state (GET /api/admin/repos/:repo
       });
       expect([who, r.status]).toEqual([who, 403]);
     }
-    expect((await call(w, "POST", RECLAIM, { auth })).status).toBe(405);
+    expect((await call(w, "PUT", RECLAIM, { auth })).status).toBe(405);
+    expect(w.sent.some((s) => s.to === "repo")).toBe(false);
+  });
+});
+
+describe("an administrator's ask for reclaim's next scan (POST /api/admin/repos/:repo/reclaim)", () => {
+  const RECLAIM = "/api/admin/repos/pin/reclaim";
+
+  it("asks repo with S(api, reclaim-due) for the caller, once auth says they're a site administrator", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", RECLAIM, {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(202);
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["repo", "POST", "/packs/reclaim"],
+    ]);
+    const asked = w.sent[3];
+    if (asked === undefined) throw new Error("no call");
+    expect(await claimAt(asked, "repo")).toEqual({
+      iss: "api",
+      purpose: "reclaim-due",
+      acting: "for",
+    });
+  });
+
+  it("refuses anyone but a site administrator, before asking repo", async () => {
+    const w = fakeWorld();
+    expect((await call(w, "POST", RECLAIM)).status).toBe(401);
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "POST", RECLAIM, {
+        auth: "Bearer " + w.accounts[who].token,
+      });
+      expect([who, r.status]).toEqual([who, 403]);
+    }
     expect(w.sent.some((s) => s.to === "repo")).toBe(false);
   });
 });

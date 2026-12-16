@@ -3,6 +3,10 @@
 import { principal, service, type Route } from "@githost/lib/route-table";
 
 const MANAGE = service(["repo"], "keys");
+/** Repo's export, for the administrator taking it (export-ops.ts): the only reads that carry boxes out. */
+const EXPORT = service(["repo"], "keys-export");
+/** Repo's restore, for the administrator restoring (restore-ops.ts): the only writes of `sealed_as`. */
+const RESTORE = service(["repo"], "keys-restore");
 
 const KEYS_ROUTES: readonly Route[] = [
   {
@@ -128,6 +132,33 @@ const KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Let the repository's mirror push with the key, through the engine's key door: Keys.MirrorBody (the write alone; who gives it is its actor). Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Take it away from the mirror: its next use fails, and no push starts with it. 204; 404 when it wasn't given.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/mirror/:name",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "For Repo's mirror: this repository's key :name as a stand-in takes it, and who gave it to the mirror: Keys.MirrorKeyAnswer, both null unless it's given to the mirror now. Never a key.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [MANAGE],
     subrequests: 3,
@@ -165,10 +196,14 @@ const KEYS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/use",
     // The engine names the agent from how it started the container, never from what the container says.
-    accepts: [service(["engine"], "key"), service(["engine"], "job-key")],
+    accepts: [
+      service(["engine"], "key"),
+      service(["engine"], "job-key"),
+      service(["engine"], "mirror-key"),
+    ],
     subrequests: 1,
     summary:
-      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1). On the engine's job-key claim, a CI job's: Keys.JobUseBody, judged by the job's row here, with no call.",
+      "May each of these requests of an agent's (at most 32) carry its key now: Keys.UseBody to Keys.UseAnswer, in order. Asks the Tenant once (1). On the engine's job-key claim, a CI job's: Keys.JobUseBody, judged by the job's row here, with no call. On its mirror-key claim, the repository's mirror's: Keys.MirrorUseBody, only this repository's keys given to the mirror, with no call.",
   },
   {
     aspect: "keys",
@@ -187,6 +222,60 @@ const KEYS_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "The job is over or stopped: its next use fails. 204, also when there was no such job.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/export/keys",
+    accepts: [EXPORT],
+    subrequests: 0,
+    summary:
+      "A repository's export (program#364): every key by number, its box still sealed, with its giving to workflows: Keys.ExportedKeys, accounts by id.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/export/users",
+    accepts: [EXPORT],
+    subrequests: 0,
+    summary:
+      "A page of the givings to agents, of Keys.EXPORT_PAGE (?after= the last page's next): Keys.ExportedPage of Keys.ExportedUser, accounts by id.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
+    path: "/export/used",
+    accepts: [EXPORT],
+    subrequests: 0,
+    summary:
+      "A page of the record of use, of Keys.EXPORT_PAGE (?after= the last page's next): Keys.ExportedPage of Keys.ExportedUse.",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/restore/keys",
+    accepts: [RESTORE],
+    subrequests: 0,
+    summary:
+      "Keys.RestoreKeysBody: an export's keys, each sealed_as `r<source>.<number>`, audited as restored by the administrator. Keys.RestoredAnswer; 409 keys-here when this repository has keys saved of its own.",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/restore/users",
+    accepts: [RESTORE],
+    subrequests: 0,
+    summary:
+      "Keys.RestoreUsersBody: givings of keys restored here; any other's skipped. Keys.RestoredAnswer.",
+  },
+  {
+    aspect: "keys",
+    method: "POST",
+    path: "/restore/used",
+    accepts: [RESTORE],
+    subrequests: 0,
+    summary:
+      "Keys.RestoreUsedBody: the record of use of keys restored here; any other's skipped. Keys.RestoredAnswer.",
   },
 ];
 
@@ -289,6 +378,24 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "PUT",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Let the repository's mirror push with a key (secrets:write, a person who chose to): {}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/:number(\\d+)/mirror",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Take a key away from the repository's mirror (secrets:write). 204; 404 when it wasn't given.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
     path: "/keys/:number(\\d+)/users/:agentId(\\d+)",
     accepts: [principal],
     subrequests: 2,
@@ -363,6 +470,24 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Take a key away from the repository's workflows, by its name (secrets:write). 204.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/keys/named/:name/mirror",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Let the repository's mirror push with a key, by its name (secrets:write, a person who chose to): {}. Keys.View.",
+  },
+  {
+    aspect: "keys",
+    method: "DELETE",
+    path: "/keys/named/:name/mirror",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "Take a key away from the repository's mirror, by its name (secrets:write). 204; 404 when it wasn't given.",
   },
   {
     aspect: "keys",

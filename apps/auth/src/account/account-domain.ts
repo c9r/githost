@@ -279,6 +279,12 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
         return await AgentsDomain.postMemberLeft(access, request);
+      case "POST /tokens/:tokenId/exported":
+        return CredentialDomain.postTokenExported(
+          access,
+          params["tokenId"] ?? "",
+          await AccountOps.readJson(request),
+        );
       case "POST /tokens/:tokenId/rotate":
         return await CredentialDomain.postTokenRotate(
           access,
@@ -441,6 +447,8 @@ class AccountDomain extends DurableObject<Env> {
         return await UsageDomain.postUsage(access, request);
       case "POST /usage/claude":
         return await UsageDomain.postClaude(access, request);
+      case "GET /usage/goals":
+        return UsageDomain.getGoals(access, url);
       case "GET /usage/days":
         return UsageDomain.getDays(access, url);
       case "GET /budget":
@@ -653,12 +661,15 @@ class AccountDomain extends DurableObject<Env> {
     return AccountOps.json(entity, 201);
   }
 
-  /** Everything to itself, its person owner and an administrator; the public view to anyone else. */
+  /**
+   * Everything to itself, its person owner and an administrator (S(api, instance-export) for one too:
+   * isSiteAdminReading); the public view to anyone else.
+   */
   async getAccount(access: Account.ContextAccess): Promise<Response> {
     const full =
       AccountOps.isSelf(access) ||
       AccountOps.isPersonOwner(access) ||
-      (await AccountOps.isSiteAdmin(access));
+      (await AccountOps.isSiteAdminReading(access));
     const context = this.initContext();
     if (context === undefined) throw notFound();
     return AccountOps.json(

@@ -471,9 +471,28 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     // The directory, then its Account, tree, sessions, budget, tokens, runners, repositories and
     // activity together, with what a stop put down (its home answers 404 when it isn't stopped),
-    // then names and repositories, then which the viewer reads; and the shell.
-    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 17);
+    // then names and repositories, then which the viewer reads; and the shell. Its stream is read
+    // beside its activity (program#379).
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 18);
     const page = await res.text();
+    // Its stream under the note box, newest first: ada's note it hasn't heard, its answer to her,
+    // her earlier note heard in its session, its status and its start.
+    const stream = page.slice(page.indexOf('id="stream-h"'));
+    assert.match(stream, /1 note not heard yet/);
+    assert.match(
+      stream,
+      /You<\/b> to builder-1[\s\S]*?Leave the reload retries for tomorrow\.[\s\S]*?not heard yet/,
+    );
+    assert.match(
+      stream,
+      /builder-1<\/b> to you[\s\S]*?The index loads in 4 s now\./,
+    );
+    assert.match(
+      stream,
+      /Is the index still slow to load\?[\s\S]*?heard <a href="\/agents\/ada\/builder-1\/sessions\/s2"[^>]*>in its session/,
+    );
+    assert.match(stream, /Making the index load faster/);
+    assert.match(stream, /Started a session/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
     assert.match(
@@ -532,6 +551,11 @@ void describe("server rendering", () => {
     ).text();
     assert.match(sessions, /href="\/agents\/ada\/builder-1\/sessions\/s2"/);
     assert.match(sessions, /Funded/);
+    // What it bought: its spend by the goal its sessions were set on, and what nobody said.
+    assert.match(
+      sessions,
+      /What it was set on[\s\S]*?href="\/acceptance\/atlas\/issues\/3"[^>]*>atlas#3<\/a>[\s\S]*?\$1\.25[\s\S]*?Not said: no goal was set[\s\S]*?\$0\.30/,
+    );
     // A revoked agent's card says so, and where it's restored.
     const old = await (await get("/agents/ada/old-bot")).text();
     assert.match(old, /Revoked: nothing old-bot holds works/);
@@ -2687,6 +2711,11 @@ void describe("server rendering", () => {
       /title="ada\/builder-1"[^>]*>builder-1<\/a>/,
     );
     assert.doesNotMatch(page, /A hidden mention/);
+    // The owner's issue types are the sidebar's Type picker, none picked yet.
+    const typed = /id="side-type"[\s\S]*?<\/form>/.exec(page)?.[0] ?? "";
+    assert.match(typed, /No type/);
+    assert.match(typed, /name="type" value="Bug"/);
+    assert.match(typed, /Apply type/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
     assert.match(
@@ -3070,7 +3099,10 @@ void describe("server rendering", () => {
       overview,
       /Quoting is next: quote-aware fields, then escapes\./,
     );
-    assert.match(overview, /For you .* Quote-aware fields Due Dec 20 · Doing/);
+    assert.match(
+      overview,
+      /Assigned to you .* Quote-aware fields Due Dec 20 · Doing/,
+    );
     assert.match(overview, /csv: quoting is next/);
     assert.match(overview, /1 done · on the board/);
     assert.equal((await get("nope")).status, 404);
@@ -4158,7 +4190,15 @@ void describe("server rendering", () => {
       live,
       /\/-\/read\/transcript\?agent=ada%2Fbuilder-1&amp;session=s2/,
     );
+    // Under the live log, the agent's note box, posting back here, and saying who else reads it.
+    assert.match(live, /<h2 id="note-to-h"[^>]*>Message builder-1</);
+    assert.match(
+      live,
+      /<form method="post" action="\/agents\/ada\/builder-1\/sessions\/s2"/,
+    );
+    assert.match(live, /It isn(&#39;|')t private/);
     const ended = await (await get("/agents/ada/builder-1/sessions/s1")).text();
+    assert.doesNotMatch(ended, /id="note-to-h"/);
     assert.match(
       ended,
       /Renewed as<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s2"/,

@@ -208,6 +208,10 @@ async function issuesOf(
       closedAt: shut?.at ?? null,
       closedBy: shut === null ? null : actorOf(shut.author),
       mergedAt: null,
+      // An issue file's parent and children are its front matter's, until the import brings them in as sub-issues.
+      parent: null,
+      subIssues: { total: 0, completed: 0 },
+      type: null,
       version: r.oid ?? "0",
       file: {
         path: r.path,
@@ -755,6 +759,7 @@ async function page(
     timeline: windowOf(context, f, params),
     labels: { items: [], total: 0 },
     milestones: { items: [], total: 0 },
+    types: [],
   };
 }
 
@@ -798,7 +803,6 @@ async function comment(
   post: {
     readonly body: string;
     readonly mentions: readonly Repo.AccountId[];
-    readonly reach: Issues.ReachChoices;
   },
   now: number,
 ): Promise<Issues.CommentVal> {

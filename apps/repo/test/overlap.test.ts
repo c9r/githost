@@ -1006,12 +1006,18 @@ describe("overlap: a merged pull request changes the watched files", () => {
     await withCollab(async (access) => {
       const merge = (number: number, oid: string): void =>
         access.context.storage.transactionSync(() =>
-          PullsOps.recordMerged(access, acting(OTHER, "admin"), number, {
-            at: T0 + 2,
-            by: person,
-            oid,
-            method: "merge",
-          }),
+          PullsOps.recordMerged(
+            access,
+            acting(OTHER, "admin"),
+            number,
+            {
+              at: T0 + 2,
+              by: person,
+              oid,
+              method: "merge",
+            },
+            null,
+          ),
         );
       seedMain(access);
       push(access, agent2, "nav", C, changed("src/nav.ts"));

@@ -20,6 +20,7 @@ import type {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
 import type { SandboxEventInput } from "@githost/hooks/types";
+import * as OverlapOps from "../src/overlap/overlap-ops.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -233,6 +234,7 @@ async function repository(
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
         owns: async () => false,
+        issueTypes: async () => [],
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told
       // there's nothing to read, so the drain goes on to the push's own messages.
@@ -396,6 +398,9 @@ function fakeEngine(
         },
       },
       service: { concat: unused },
+      reader: {
+        uploadPack: () => Promise.reject(new Error("not a reader call")),
+      },
     },
   };
 }
@@ -870,7 +875,7 @@ describe("RepoService POST /git/receive", () => {
   });
 
   it("takes a push as a CI job's own seal while its job runs, by its permissions, and not once a re-run replaces it", async () => {
-    const r = await repository("private");
+    const r = await repository("public");
     // The engine's answer for each branch: `plants` adds a workflow.
     const { engine, calls } = fakeEngine((h) =>
       stored(h, {
@@ -1757,13 +1762,22 @@ describe("RepoService POST /git/receive", () => {
       ["refs/heads/main", A],
       ["refs/heads/maps", C],
     ]);
-    await sql(r.repoId, (s) =>
+    await sql(r.repoId, (s) => {
       s.exec(
         "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
         OTHER_ID,
-        Date.now() - 60_000, // pushed within the week: open work
-      ),
-    );
+        Date.now() - 300_000, // pushed within the week: open work
+      );
+      // Who pushed it, as their push kept their login: the line names them.
+      s.exec(
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at, act) VALUES ('refs/heads/maps', ?, ?, ?, NULL, ?, ?)",
+        ZERO_OID,
+        C,
+        OTHER_ID,
+        Date.now() - 300_000,
+        ActsSql.put(s, actOf(OTHER_ID, null, { login: "octo/mapper" })),
+      );
+    });
     const { engine } = fakeEngine((h) =>
       stored(h, {
         paths: [
@@ -1785,13 +1799,26 @@ describe("RepoService POST /git/receive", () => {
       report: {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
-        messages: ["overlap: src/map.ts also changing on maps"],
+        messages: [
+          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+        ],
         link: {
           text: "overlap: see maps compared with main",
           path: "/compare?base=main&head=maps",
         },
       },
     });
+  });
+
+  it("never cuts a name to fit a line: when goes first, then who", () => {
+    const tail = { who: ", by octo/mapper", when: ", pushed 5 min ago" };
+    const at = (n: number): string => "x".repeat(n);
+    expect(OverlapOps.fitted(at(100), tail)).toBe(
+      at(100) + ", by octo/mapper, pushed 5 min ago",
+    );
+    expect(OverlapOps.fitted(at(180), tail)).toBe(at(180) + ", by octo/mapper");
+    expect(OverlapOps.fitted(at(190), tail)).toBe(at(190));
+    expect(OverlapOps.fitted(at(250), tail)).toBe(at(199) + "…");
   });
 
   it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
@@ -1809,7 +1836,7 @@ describe("RepoService POST /git/receive", () => {
           "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
           `refs/heads/${n}`,
           OTHER_ID,
-          Date.now() - 60_000 + i, // within the week, o24 the newest
+          Date.now() - 330_000 + i, // within the week, o24 the newest
         ),
       );
     });
@@ -1831,7 +1858,8 @@ describe("RepoService POST /git/receive", () => {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
         messages: ["o24", "o23", "o22", "o21"].map(
-          (n) => `overlap: src/map.ts also changing on ${n}`,
+          // No push of theirs kept a login here: only when.
+          (n) => `overlap: src/map.ts also changing on ${n}, pushed 5 min ago`,
         ),
         link: {
           text: "overlap: 20 other branches change them; the newest is o24 compared with main",
@@ -3856,6 +3884,9 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
         },
       },
       service: { concat: unused },
+      reader: {
+        uploadPack: () => Promise.reject(new Error("not a reader call")),
+      },
     },
   };
 }
@@ -4413,6 +4444,85 @@ describe("RepoService /imports", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")),
     ).toBeUndefined();
+  });
+
+  it("served, failed and abandoned: nothing is left under tmp/imports, and no upload open", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const main = { ref: "refs/heads/main", oid: A };
+    const object = (id: string) => `r${String(r.repoId)}/${id}`;
+    const refused = new Set<string>();
+    const { engine } = importEngine((req) =>
+      refused.has(req.object)
+        ? bundled(req, [], { error: "missing objects", stored: false })
+        : bundled(req, [main]),
+    );
+    const bytes = encoder.encode("PACK");
+    const start = async () => {
+      const { id } = await (
+        await imports(claim, `acme/${r.name}`, sized(4), engine)
+      ).json<{ id: string }>();
+      const part = await (
+        await imports(
+          claim,
+          `acme/${r.name}/${id}/parts/1`,
+          { method: "PUT", body: bytes, length: bytes.byteLength },
+          engine,
+        )
+      ).json<{ partNumber: number; etag: string }>();
+      const uploadId = await sql(
+        r.repoId,
+        (s) =>
+          s
+            .exec<{
+              u: string;
+            }>("SELECT upload_id AS u FROM imports WHERE import_id = ?", id)
+            .one().u,
+      );
+      return { id, part, uploadId, key: `tmp/imports/${object(id)}` };
+    };
+    const complete = async (i: { id: string; part: unknown }) =>
+      (
+        await imports(
+          claim,
+          `acme/${r.name}/${i.id}/complete`,
+          { method: "POST", body: JSON.stringify({ parts: [i.part] }) },
+          engine,
+        )
+      ).status;
+    /** Whether R2 still has the upload open: a part it takes. */
+    const isOpen = async (i: { key: string; uploadId: string }) => {
+      try {
+        await env.packs
+          .resumeMultipartUpload(i.key, i.uploadId)
+          .uploadPart(9, "probe");
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const left = async () =>
+      (
+        await env.packs.list({
+          prefix: `tmp/imports/r${String(r.repoId)}/`,
+        })
+      ).objects.map((o) => o.key);
+
+    const served = await start();
+    expect(await complete(served)).toBe(200);
+    const failed = await start();
+    refused.add(object(failed.id));
+    expect(await complete(failed)).toBe(422);
+    const abandoned = await start();
+    expect(await left()).toEqual([failed.key]);
+    expect(await isOpen(abandoned)).toBe(true);
+
+    await drain(r.repoId);
+    expect(await left()).toEqual([]);
+    expect(await isOpen(abandoned)).toBe(false);
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
   });
 
   it("aborts an upload left open at its expiry, and forgets it", async () => {

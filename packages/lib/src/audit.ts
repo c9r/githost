@@ -164,12 +164,21 @@ type AuditWhat =
   /** An agent's creator, who answers for it: reassigned, or passed up when its creator stopped. */
   | "creator"
   /** That an agent's goal was set (its version); the words are kept apart, where they can be taken out. */
-  | "goal";
+  | "goal"
+  /**
+   * An export a backup token (`instance_export`, program#375) started, at its account: which token,
+   * and the repository (its id) or the accounts (null). A read, not a change of access, written so
+   * whoever sees an export can tell which token did it and revoke that one.
+   */
+  | "export";
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
-  /** `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. */
-  readonly kind: "account" | "team" | "everyone" | "workflows";
+  /**
+   * `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. `mirror`:
+   * its mirror (githost's own push of it to GitHub), by the same scope, given a key.
+   */
+  readonly kind: "account" | "team" | "everyone" | "workflows" | "mirror";
   readonly id: number | string;
 }
 
@@ -223,6 +232,25 @@ interface AuditCopiesBody {
 interface AuditNamedAccount {
   readonly id: number;
   readonly name: string;
+}
+
+/**
+ * An entry as a reader is given it: where it was written (`origin`, as `r7`; null for this object's
+ * own), the entry, and what the accounts and the repository it names were called then, as far as
+ * this object knows.
+ */
+interface AuditListed {
+  readonly seq: number;
+  readonly origin: string | null;
+  readonly entry: AuditEntry;
+  readonly names: readonly AuditNamedAccount[];
+  readonly repository: string | null;
+}
+
+/** A page of entries, newest first: `next` is the seq to read on before, null at the start. */
+interface AuditPage {
+  readonly entries: readonly AuditListed[];
+  readonly next: number | null;
 }
 
 /** What the claims say about who acts, and their login now (for audit_names). */
@@ -289,5 +317,7 @@ export type {
   AuditCopy as Copy,
   AuditCopiesBody as CopiesBody,
   AuditNamedAccount as NamedAccount,
+  AuditListed as Listed,
+  AuditPage as Page,
 };
 export { NOBODY, actorOf, actorOfClaims, causeOf, parseCause };

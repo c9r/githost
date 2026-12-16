@@ -146,10 +146,10 @@ within the pass's budget rebuilds in pages, like any other.
 never a card. The board's `description` is the page's own issue folder's README: its markdown (at
 most 16 KiB), the file's path, and the branch it was read from.
 
-**Assigned to you.** The record's `issues.for_you` lists the viewer's open issues in the page's
+**Assigned to you.** The record's `issues.assigned` lists the viewer's open issues in the page's
 project and below: `assignees` names them (case aside, and a leading `@` allowed), and their state
 isn't the page's schema's closed value. At most 20, newest first, each `{path, project, number, title,
-state, assignees, labels, updated, branch, diverged}`; `for_you_more` says
+state, assignees, labels, updated, branch, diverged}`; `assigned_more` says
 there are more (the board, filtered by assignee, has them all).
 Any viewer who can read the repository gets their own; an anonymous one gets none. An issue
 leaves the list when its state becomes the closed one or it's reassigned, on the next push's diff.
@@ -306,6 +306,31 @@ child reads `found: false` with `moved_to`, and the renamed issue offers them as
 from the index as it stood before the push, so the push that adds or changes it shows the new key
 from the next push on (and from the next push after an index rebuild).
 
+**Sub-issues.** A database issue's parent and children are GitHub's sub-issues, in GitHub's REST
+and GraphQL shapes: `GET …/issues/:n/sub_issues` (in their order), `POST …/sub_issues
+{sub_issue_id, replace_parent?}`, `DELETE …/sub_issue {sub_issue_id}`, `PATCH
+…/sub_issues/priority {sub_issue_id, after_id | before_id}` and `GET …/issues/:n/parent`, each
+write answering the parent; an issue carries `sub_issues_summary` (total, completed, percent) and
+`parent_issue_url`, and GraphQL's `Issue.parent`, `subIssues` and `subIssuesSummary` answer from
+one read. GitHub names a sub-issue by its `id`, which is its number here. GitHub's rules hold: at
+most 100 sub-issues under a parent, 8 levels deep, one parent each (`replace_parent` moves one), no
+loop, and never a pull request. Writing them takes triage. A sub-issue is in the same repository as
+its parent: an `id` names an issue only within its repository. An issue file's parent is its front
+matter's, as above, and it is no sub-issue.
+
+**Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
+(anyone it answers, since a public repository's issues show theirs), and for its owners `POST`,
+`PUT /orgs/{org}/issue-types/{id}` (replaced whole) and `DELETE`, with the body `{name, is_enabled,
+description?, color?}` and GitHub's eight colors. A new organization starts with Task, Bug and
+Feature; it keeps at most 25, names unique regardless of case. An issue carries one as `type` (the
+type's object, or null), set by name with `type` on `POST …/issues` and `PATCH …/issues/{n}` (null
+takes it off; triage; a pull request has none; an unknown or disabled name is 422), and listed with
+`?type=` (a name, `none` or `*`). Setting, changing and removing one are the timeline's
+`issue_type_added`, `issue_type_changed` and `issue_type_removed`. A person's repositories have no
+types, as on GitHub. Each repository holds a copy of its owner's list and reads it again at most a
+minute after it changes, so a rename or a deletion shows within a minute; an issue whose type was
+deleted has none.
+
 **Due dates.** `due:` (the schema's due key) is the date someone needs the work by: an ISO
 calendar date, `2026-12-20`. Anything else reads as no date. A milestone is a parent with a
 `due`. An issue answers `due` (null without one) and `past_due`: open, and its date is before
@@ -313,7 +338,7 @@ today in UTC, by the host's clock. A board's card and a conversation's subject b
 and so does MCP's `issues` and `issue`. A parent names its open children due after it (`late`
 above; a card's `children.late` counts them), the one inconsistency worth catching; a closed child
 isn't a risk, so it never counts. It's a fact, never a refusal. A date never reorders a board, and
-nothing is sent when one passes: the board and For you show it.
+nothing is sent when one passes: the board and Assigned to you show it.
 
 **Assigned by.** githost keeps who assigned each assignee (`assigned_by`).
 
@@ -330,19 +355,20 @@ changed with what the index held, and tells the users and agents it concerns. Th
 (`subject.type` `File`, with its `path`; thread `repo|File|<path>`), and the actor is the agent
 that pushed, or `githost` when several did between two passes:
 
-| Who                                                                      | When                                                             | Reason                    | Facets                                                                          |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------- |
-| An assignee                                                              | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                                                    |
-| The assignees                                                            | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count)                        |
-| Each login or `@org/team` the body or a comment file names               | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                                            |
-| Each assignee's confirmer                                                | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                                       |
-| Each assignee's confirmer                                                | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                                         |
-| A card's assignees                                                       | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                                         |
+| Who                                                        | When                                                             | Reason                    | Facets                                                   |
+| ---------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------- | -------------------------------------------------------- |
+| An assignee                                                | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                             |
+| The assignees                                              | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count) |
+| Each login or `@org/team` the body or a comment file names | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                     |
+| Each assignee's confirmer                                  | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                |
+| Each assignee's confirmer                                  | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                  |
+| A card's assignees                                         | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                  |
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps
 it, and at most 10 teams are told per issue a pass. A mention in a new comment file written through
-githost carries its commenter's judged `reach` choice, as a database comment's does.
+githost asks the agents it mentions to look now when its commenter can write, as a database
+comment's does.
 A confirmer is whoever assigned that assignee (`assigned_by`), else whoever filed the issue (the
 pusher of the commit that added it), else the parent's first assignee, else no one; never the
 assignee themselves, and each confirmer is told once. Reopening before the notice settles tells no
@@ -379,10 +405,9 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   with a title like yours when you open one here, so search first.
 - **Commenting** (`comment`) adds the file
   `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
-  `reach` is how each agent it mentions hears it, judged as for a database comment (pulls.md,
-  "Reaching an agent from a comment"). Each `now` that stands adds a `Reach-Now: <login>` trailer to
-  the commit, and githost keeps the choices with the comment's id, so the record pass tells notify
-  of them.
+  A commenter who can write asks the agents it mentions to look now, as on a database comment
+  (pulls.md, "Reaching an agent from a comment"). Each adds a `Reach-Now: <login>` trailer to the
+  commit, and githost keeps them with the comment's id, so the record pass tells notify of them.
   A second comment the same day, or two at once, takes the next name (`-2`): both land.
 - **Editing or deleting a comment** (`edit_comment`, `delete_comment`) is for whoever may write the
   issue file (a database comment, by GitHub's rule for its comments: its author, or someone with

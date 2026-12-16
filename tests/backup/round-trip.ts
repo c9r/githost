@@ -50,6 +50,8 @@ const DIFFERS = [
   /\.node_id$/,
   /\.check_suite_node_id$/,
   /^repos\.upa\.(hooks|hook)\b/,
+  // A saved key comes back still sealed, and says so (program#364): restoredKeys checks it.
+  /^repos\.upa\.keys\.[^.]+\.restored$/,
   /\.(pushed_at|updated_at)$/,
 ];
 
@@ -112,6 +114,23 @@ function byLogin(snap: Record<string, unknown>): Record<string, unknown> {
 function upTo(s: string, sep: string): string {
   const i = s.indexOf(sep);
   return i < 0 ? s : s.slice(0, i);
+}
+
+/** A copy's keys each say they came back from a backup, as the original's don't. */
+function restoredKeys(
+  where: string,
+  want: Record<string, unknown>,
+  got: Record<string, unknown>,
+): string[] {
+  const keysOf = (r: Record<string, unknown>) =>
+    (r.keys ?? {}) as Record<string, { restored?: unknown }>;
+  return Object.entries(keysOf(want)).flatMap(([name, k]) =>
+    k.restored === false && keysOf(got)[name]?.restored === true
+      ? []
+      : [
+          `${where}: key ${name} restored ${String(keysOf(got)[name]?.restored)}, the original's ${String(k.restored)}`,
+        ],
+  );
 }
 
 function differences(
@@ -182,6 +201,13 @@ export async function exportRestoreCheck({
   if (want === undefined) throw new Error("the original's snapshot has no upa");
   for (const d of differences(want, asOriginal(same, "upa-copy")))
     problems.push(`restored on the same instance: ${d}`);
+  problems.push(
+    ...restoredKeys(
+      "restored on the same instance",
+      want,
+      asOriginal(same, "upa-copy"),
+    ),
+  );
 
   // Sign-in as a backup carries it: a person with a linked identity (no secret), the instance's
   // name and join policy, and invites, one used up by that person's identity.
@@ -465,6 +491,9 @@ export async function exportRestoreCheck({
       throw new Error("the other instance's snapshot has no upa");
     for (const d of differences(want, thereUpa))
       problems.push(`restored on another instance: ${d}`);
+    problems.push(
+      ...restoredKeys("restored on another instance", want, thereUpa),
+    );
     // An org repository's team grant came back by slug (regrant).
     // Read as hal, uporg's owner: an administrator who isn't a member sees no org's teams.
     const halThere = principals.hal;

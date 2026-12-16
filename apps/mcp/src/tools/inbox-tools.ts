@@ -30,7 +30,16 @@ import {
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
-import { INBOX_PURPOSE } from "./collab-kit.ts";
+import * as IssuesClient from "@githost/repo/issues-client";
+import {
+  COLLAB_PURPOSE,
+  INBOX_PURPOSE,
+  S,
+  collab,
+  isResult,
+  repoName,
+  resolve,
+} from "./collab-kit.ts";
 
 /** `notifications`' page and `watches`', as the gateway's were. */
 const THREADS_PAGE = 50;
@@ -196,9 +205,14 @@ const watches: Tool = {
   name: "watches",
   title: "Your watches",
   description:
-    "Your watches in every repository: each one's paths, ref, and when it last rang (null: never); or, for one that answers once, `once`: the thing it waits on, why, and when it ends.",
+    "Your watches in every repository: each one's paths, ref, and when it last rang (null: never); or, for one that answers once, `once`: the thing it waits on, why, and when it ends. With `repo`, also the issues and pull requests there you're subscribed to, each with what subscribed you (author, comment, assign, mention, status, manual) and when: unwatch one you're done with.",
   inputSchema: object(
     {
+      repo: {
+        ...S.repo,
+        description:
+          "Optional: owner/name, to list your subscriptions there too.",
+      },
       page: {
         type: "integer",
         minimum: 1,
@@ -209,7 +223,9 @@ const watches: Tool = {
   ),
   annotations: { title: "Your watches", ...READ },
   purpose: INBOX_PURPOSE,
-  bound: 1,
+  otherPurposes: [COLLAB_PURPOSE],
+  // The Inbox's watches; with `repo`, the directory batch and the Repo's subscriptions.
+  bound: 3,
   write: false,
   async handler(a, ctx) {
     const refused = firstPage(a);
@@ -221,9 +237,37 @@ const watches: Tool = {
         { cursor: null, limit: WATCHES_PAGE },
       ),
     );
+    if (a["repo"] === undefined || a["repo"] === null)
+      return toolResult(false, {
+        watches: answer.watches,
+        next: answer.next !== null,
+      });
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const names = await resolve(ctx, r.owner, r.name, []);
+    if (isResult(names)) return names;
+    const repoId = names.repo.id;
+    const subs = await ctx.call(
+      "repo",
+      (token) =>
+        IssuesClient.listSubscriptions(
+          collab(ctx, token),
+          repoId,
+          0,
+          WATCHES_PAGE,
+        ),
+      COLLAB_PURPOSE,
+    );
     return toolResult(false, {
       watches: answer.watches,
       next: answer.next !== null,
+      subscriptions: subs.subscriptions.map((x) => ({
+        repo: r.owner + "/" + r.name,
+        number: x.number,
+        reason: x.reason,
+        since: new Date(x.at).toISOString(),
+      })),
+      subscriptions_more: subs.next !== null,
     });
   },
 };
@@ -504,6 +548,7 @@ const receipts: Tool = {
 };
 
 export {
+  MAX_TO,
   ackDelivery,
   notifications,
   readNotification,
