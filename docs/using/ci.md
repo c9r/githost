@@ -418,6 +418,10 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
+- **In a run an agent started, it stops writing when the agent is stopped**, revoked or retired: the
+  job goes on and can still read, and a write is refused with `agent-stopped`. Starting the agent
+  again doesn't bring it back for that run. Re-run it, and the new attempt writes for whoever
+  re-ran it. GitHub has nothing like this.
 - Its API calls are rate-limited per job: 1,000 an hour ([Rate limits](../api/rate-limits.md)). Past it, calls get GitHub's 403 with `X-RateLimit-Remaining: 0`
   until the window resets.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name

@@ -233,7 +233,8 @@ until the change is in force: it never keeps its old reach in the meantime.
   again by the agent that made it, only by a person who may run it. A chat you connected to
   githost acts as you, so it can start it again too. If an owner of its organization
   stopped it, only an owner can start it again. The agents it started carry on, and so do the CI runs
-  it began.
+  it began, except that their jobs can no longer change anything on githost
+  ([GITHUB_TOKEN](ci.md#github_token)).
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token
   ends at once. Every agent below it is revoked too, typically within a second. If githost
   started it, its session is stopped on that computer too, and work it hadn't pushed stays in its
