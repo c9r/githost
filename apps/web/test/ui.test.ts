@@ -4236,8 +4236,14 @@ void describe("server rendering", () => {
       const waiting = await (await get(path)).text();
       assert.match(waiting, new RegExp(word));
       // s3's page was cut mid-line: its whole first line shows, and the cut one waits for the tail.
-      if (path.endsWith("/s3"))
+      if (path.endsWith("/s3")) {
         assert.match(waiting, /Summary: Read the issue\./);
+        // Asleep reads as done for now, with what wakes it (agent-programs' staffing trial).
+        assert.match(
+          waiting,
+          /Asleep: nothing for it to do now\. A comment, a message or an assignment wakes it\./,
+        );
+      }
     }
     // The tail: a chunk of the transcript, and the session's state with the agent's acts.
     const chunk = (await (

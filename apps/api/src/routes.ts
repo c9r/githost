@@ -4730,6 +4730,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "POST",
+    path: "/api/v3/users/:agent/reassign",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "{to}: hand one of your agents to another of yours: each by its owner (2) and its key (2), auth's POST /tree/children/:id/reassign at the caller's Account (1), which decides who may and moves it in its own saga. 202.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
     path: "/api/v3/users/:agent/stop",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
