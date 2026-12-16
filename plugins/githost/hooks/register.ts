@@ -26,8 +26,9 @@ const TAKE = "take_delivery";
 const ACK = "ack_delivery";
 const SESSION = "session";
 const USAGE = "report_usage";
+const SINCE = "status_since";
 /** The plugin's own tools, hidden from the model: they are the plugin's, not the agent's. */
-export const HIDDEN = [TAKE, ACK, SESSION, USAGE].map(
+export const HIDDEN = [TAKE, ACK, SESSION, USAGE, SINCE].map(
   (t) => `mcp__${SERVER}__${t}`,
 );
 /** Turns one usage report carries (githost's limit); what's used while more wait is summed in one. */
@@ -1190,6 +1191,229 @@ export class Purse {
   }
 }
 
+// ---- the status: asked again once there's work it may not cover ----
+
+/**
+ * An agent says what it's on with `status`, and work moves on. Once it has pushed since, or spent
+ * about half an hour of its own turns with no status, the plugin shows it its last status word for
+ * word, what it did since, and asks whether that still holds. Never for time alone: a turn is the
+ * agent working, so an agent asleep or waiting on someone is never asked. Once a stretch: after
+ * asking, not again until another stretch of its turns has passed, or it says something new.
+ * Keeping the status as it is counts as an answer.
+ */
+
+/** About half an hour of the agent's own turns. */
+export const STRETCH_MS = 30 * 60_000;
+/** githost is asked at most this often, at a turn's end. */
+export const ASK_EVERY_MS = 2 * 60_000;
+/** Turns kept to count from: plenty for a stretch however short each is. */
+const MAX_TURNS_KEPT = 500;
+
+export interface Said {
+  id: number;
+  text: string;
+  issue: string | null;
+  assuming: string[];
+  at: string;
+}
+
+export interface Done {
+  at: string;
+  repo: string;
+  kind: string;
+  ref: string | undefined;
+  number: number | undefined;
+  title: string | undefined;
+  head: string | undefined;
+}
+
+export interface Since {
+  status: Said | null;
+  since: Done[];
+  more: boolean;
+}
+
+/** `status_since`'s answer, or undefined when it isn't that shape. */
+export function parseSince(x: unknown): Since | undefined {
+  // A person says what they're on nowhere: never asked.
+  if (!isObj(x) || x.agent === false || !Array.isArray(x.since))
+    return undefined;
+  const st = x.status;
+  let status: Said | null = null;
+  if (st !== null) {
+    if (
+      !isObj(st) ||
+      typeof st.id !== "number" ||
+      typeof st.text !== "string" ||
+      typeof st.at !== "string"
+    )
+      return undefined;
+    status = {
+      id: st.id,
+      text: st.text,
+      issue: typeof st.issue === "string" ? st.issue : null,
+      assuming: Array.isArray(st.assuming)
+        ? st.assuming.filter((a): a is string => typeof a === "string")
+        : [],
+      at: st.at,
+    };
+  }
+  const since: Done[] = [];
+  for (const d of x.since as unknown[]) {
+    if (
+      !isObj(d) ||
+      typeof d.at !== "string" ||
+      typeof d.repo !== "string" ||
+      typeof d.kind !== "string"
+    )
+      continue;
+    since.push({
+      at: d.at,
+      repo: d.repo,
+      kind: d.kind,
+      ref: typeof d.ref === "string" ? d.ref : undefined,
+      number: typeof d.number === "number" ? d.number : undefined,
+      title: typeof d.title === "string" ? d.title : undefined,
+      head: typeof d.head === "string" ? d.head : undefined,
+    });
+  }
+  return { status, since, more: x.more === true };
+}
+
+/** What a feed kind says, as a verb: "issues.opened" → "opened", "refs.pushed" → "pushed". */
+function doneVerb(kind: string): string {
+  const [what = "", how = ""] = kind.split(".");
+  if (kind === "refs.pushed") return "pushed";
+  if (how === "comment_created") return "commented on";
+  if (how === "review_submitted") return "reviewed";
+  if (how === "review_comment_created") return "commented on the diff of";
+  return (how === "" ? what : how).replace(/_/g, " ");
+}
+
+/** One thing done, in a line. */
+function doneLine(d: Done): string {
+  if (d.kind === "refs.pushed") {
+    const ref = (d.ref ?? "").replace(/^refs\/heads\//, "");
+    return `- pushed ${d.repo} ${ref}${d.head === undefined ? "" : ` (${d.head})`}`;
+  }
+  const where =
+    d.number === undefined
+      ? d.repo
+      : `${d.kind.startsWith("pulls.") ? "pull request" : "issue"} ${d.repo}#${String(d.number)}`;
+  const title = d.title === undefined ? "" : ` "${flat(d.title, 80)}"`;
+  return `- ${doneVerb(d.kind)} ${where}${title}`;
+}
+
+/** The question, with the status it's about, word for word, and what's been done since. */
+export function renderAsk(s: Since): string {
+  const st = s.status;
+  const shown = s.since.slice(0, 10);
+  const rest = s.since.length - shown.length + (s.more ? 1 : 0);
+  return [
+    st === null
+      ? "githost: you've done work in this session and haven't said what you're on."
+      : "githost: you've done work since you last said what you're on. You said:",
+    ...(st === null
+      ? []
+      : [
+          `> ${unbroken(st.text)}`,
+          ...(st.issue === null ? [] : [`  for ${st.issue}`]),
+          ...st.assuming.map((a) => `  assuming: ${unbroken(a)}`),
+        ]),
+    ...(shown.length === 0 ? [] : ["Since then:", ...shown.map(doneLine)]),
+    ...(rest > 0 ? [`- and ${s.more ? "more" : String(rest) + " more"}`] : []),
+    st === null
+      ? "Say it with `status`: a sentence, the issue when there is one, and what you're assuming."
+      : "Is this still what you're on, and are you assuming anything new? Keeping it as it is counts as an answer; `status` changes it.",
+  ].join("\n");
+}
+
+/** Which sessions are asked: GITHOST_STATUS_REMINDER is on (the default), off, or half. */
+export function asks(setting: string | undefined, session: string): boolean {
+  if (setting === "off") return false;
+  if (setting !== "half") return true;
+  // Half: by the session's last hex digit, so a trial can tell which were asked.
+  const last = Number.parseInt(session.slice(-1), 16);
+  return Number.isInteger(last) && last % 2 === 0;
+}
+
+export class Nudge {
+  /** The main conversation's turns: [start, end], end undefined while one runs. */
+  private readonly turns: [number, number | undefined][] = [];
+  private askedAt = -Infinity;
+  /** The last question: about which status, and the turn time counted when it was asked. */
+  private last: { status: number | null; turnMs: number } | undefined;
+  private busy = false;
+
+  private readonly read: () => Promise<unknown>;
+  private readonly say: (text: string) => Promise<unknown>;
+  private readonly now: () => number;
+
+  constructor(
+    read: () => Promise<unknown>,
+    say: (text: string) => Promise<unknown>,
+    now: () => number = () => Date.now(),
+  ) {
+    this.read = read;
+    this.say = say;
+    this.now = now;
+  }
+
+  started(): void {
+    this.turns.push([this.now(), undefined]);
+    if (this.turns.length > MAX_TURNS_KEPT) this.turns.shift();
+  }
+
+  ended(): void {
+    const t = this.turns.at(-1);
+    if (t !== undefined && t[1] === undefined) t[1] = this.now();
+  }
+
+  /** The main conversation's turn time after `from` (ms since the epoch). */
+  turnMs(from: number): number {
+    const now = this.now();
+    return this.turns.reduce(
+      (sum, [a, b]) => sum + Math.max(0, (b ?? now) - Math.max(a, from)),
+      0,
+    );
+  }
+
+  /** At a turn's end: ask githost, at most every ASK_EVERY_MS, and say it when it's due. */
+  async check(): Promise<boolean> {
+    if (this.busy || this.now() - this.askedAt < ASK_EVERY_MS) return false;
+    this.busy = true;
+    this.askedAt = this.now();
+    try {
+      const s = parseSince(await this.read());
+      if (s === undefined || !this.due(s)) return false;
+      await this.say(renderAsk(s));
+      return true;
+    } catch {
+      // githost unreachable: the next turn's end asks again.
+      return false;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private due(s: Since): boolean {
+    const id = s.status?.id ?? null;
+    const from = s.status === null ? -Infinity : Date.parse(s.status.at);
+    const worked = this.turnMs(from);
+    if (this.last !== undefined && this.last.status === id) {
+      // Asked about this one already: only after another stretch of its turns.
+      if (worked - this.last.turnMs < STRETCH_MS) return false;
+    } else {
+      const pushed = s.since.some((d) => d.kind === "refs.pushed");
+      if (!pushed && worked < STRETCH_MS) return false;
+    }
+    // Nothing done at all, however long it took: nothing to ask about.
+    if (s.since.length === 0 && worked < STRETCH_MS) return false;
+    this.last = { status: id, turnMs: worked };
+    return true;
+  }
+}
+
 // ---- the courier: one long-poll at a time, each delivery into the session once ----
 
 /** What the courier needs from the session; register() makes it from Claude Code's `$`. */
@@ -1598,6 +1822,7 @@ export async function resend(
 
 let courier: Courier | undefined;
 let purse: Purse | undefined;
+let nudge: Nudge | undefined;
 
 /** A runner started this session (githostd sets GITHOST_SESSION), so githost keeps its budget. */
 let runs: boolean | undefined;
@@ -1660,6 +1885,12 @@ export function register(on: On): void {
         reporter($),
         c.session?.id,
       ).catch(() => 0);
+      const session = (await $.env.get("GITHOST_SESSION")) ?? "";
+      if (asks(await $.env.get("GITHOST_STATUS_REMINDER"), session))
+        nudge = new Nudge(
+          () => callWithin($, ANSWER_MS, SINCE, {}),
+          (text) => $.prompt.submit({ text, wait: false }),
+        );
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
         if (purse?.waiting === true)
@@ -1699,6 +1930,7 @@ export function register(on: On): void {
   on("turn.start", async (_$, e, next) => {
     if (isMain(e)) {
       void purse?.meter.started();
+      nudge?.started();
       if (courier !== undefined) courier.pause = false;
     }
     return next(e);
@@ -1707,6 +1939,8 @@ export function register(on: On): void {
   on("turn.complete", async (_$, e, next) => {
     if (isMain(e)) {
       void purse?.meter.completed();
+      nudge?.ended();
+      void nudge?.check();
       if (courier !== undefined) courier.pause = true;
       if (courier !== undefined) void courier.retry();
     }

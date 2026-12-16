@@ -2696,7 +2696,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:104",
     check: "Dispatch not taken for 6 h fails.",
-    system: "apps/repo/src/ci/ci-pump-ops.ts:43",
+    system: "apps/repo/src/ci/ci-pump-ops.ts:47",
     anchor: "const NEVER_MS = 6 * 3600_000;",
     status: "same",
     how: "[G-ci-57] A job no machine took in 6 hours fails, saying so; a dispatch that can't be planned in 6 hours fails too (DISPATCH_HORIZON_MS).",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1908",
+    system: "apps/auth/src/session/session-ops.ts:1923",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3237,7 +3237,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:104",
     check: "a dispatch no runner took within 6 h fails.",
-    system: "apps/repo/src/ci/ci-pump-ops.ts:43",
+    system: "apps/repo/src/ci/ci-pump-ops.ts:47",
     anchor: "const NEVER_MS = 6 * 3600_000;",
     status: "same",
     how: "[G-ci-103] As G-227.",

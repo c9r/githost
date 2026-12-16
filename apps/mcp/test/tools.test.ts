@@ -105,6 +105,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     send: { to: ["hubot", "mona/scout"], text: "the build is green" },
     whoami: {},
     report_usage: { session: "0123456789abcdef0123", turns: [] },
+    status_since: {},
     watches: {},
     watch: { repo: "mona/kiosk", id: "agents", paths: ["**/AGENTS.md"] },
     unwatch: { repo: "mona/kiosk", id: "agents" },
@@ -1127,8 +1128,34 @@ const SAID = {
   removed: null,
 };
 
+/** What the home answers `status_since`: the status above, and a push and an issue opened since. */
+const SINCE = {
+  own: SAID,
+  acted: [
+    {
+      at: Date.UTC(2026, 11, 3, 1),
+      repoId: 501,
+      kind: "refs.pushed",
+      subject: { kind: "ref", id: "refs/heads/carriers" },
+      title: null,
+      head: "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+    },
+    {
+      at: Date.UTC(2026, 11, 3, 2),
+      repoId: 501,
+      kind: "issues.opened",
+      subject: { kind: "issue", id: "9" },
+      title: "Carriers drop on retry",
+      head: null,
+    },
+  ],
+  more: false,
+  retainedSince: 0,
+};
+
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path === "/statuses/since") return { status: 200, body: SINCE };
   return s.method === "POST"
     ? { status: 201, body: { ...SAID, issue: at(s.body, "issue") } }
     : { status: 200, body: { statuses: [SAID], next: 4 } };
@@ -1355,7 +1382,7 @@ function codeAnswer(action: string): Answer {
 /** Whose token a tool runs with here: only an agent says what it's on. */
 function callerOf(t: (typeof ALL_TOOLS)[number]) {
   if (CONNECTOR_TOOLS.includes(t)) return "connector";
-  return t.name === "status" ? "agent" : "person";
+  return t.name === "status" || t.name === "status_since" ? "agent" : "person";
 }
 
 describe("the tool table", () => {
@@ -1396,7 +1423,7 @@ describe("the tool table", () => {
         const claim = await claimAt(c, c.to === "account" ? "auth" : "repo");
         expect([claim.iss, claim.on.id], t.name).toEqual([
           "mcp",
-          t.name === "status" ? SCOUT : PERSON.id,
+          t.name === "status" || t.name === "status_since" ? SCOUT : PERSON.id,
         ]);
         expect([t.purpose, ...(t.otherPurposes ?? [])], t.name).toContain(
           claim.purpose,
@@ -3879,6 +3906,54 @@ describe("what an agent sees of those around it", () => {
       expect(at(await look(own(repoId)), "status")).not.toBeNull();
     }
     expect(at(await look(own(501), { token }), "status")).not.toBeNull();
+  });
+});
+
+describe("status_since", () => {
+  it("gives the plugin the agent's status and what it did since, named by repository", async () => {
+    const w = fakeWorld({ tenant: tenantAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "status_since", {});
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: true,
+      status: {
+        id: 4,
+        text: "Moving the carriers",
+        issue: "mona/kiosk#7",
+        assuming: ["One server runs it; I haven't checked."],
+        at: "2026-12-03T00:00:00.000Z",
+      },
+      since: [
+        {
+          at: "2026-12-03T01:00:00.000Z",
+          repo: "mona/kiosk",
+          kind: "refs.pushed",
+          ref: "refs/heads/carriers",
+          head: "0a1b2c3",
+        },
+        {
+          at: "2026-12-03T02:00:00.000Z",
+          repo: "mona/kiosk",
+          kind: "issues.opened",
+          number: 9,
+          title: "Carriers drop on retry",
+        },
+      ],
+      more: false,
+    });
+    expect(w.repoCalls().map((c) => c.to)).toEqual(["tenant", "directory"]);
+    expect(w.repoCalls()[0]?.path).toBe("/statuses/since");
+  });
+
+  it("asks nothing for a person: they say what they're on nowhere", async () => {
+    const w = fakeWorld({ tenant: tenantAnswer });
+    const r = await callTool(w, w.accounts.person.token, "status_since", {});
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: false,
+      status: null,
+      since: [],
+      more: false,
+    });
+    expect(w.repoCalls()).toEqual([]);
   });
 });
 
