@@ -459,6 +459,17 @@ const WHO: Account.WhoAmI = {
     unpriced: [],
     exhaustedAt: null,
   },
+  grant: {
+    version: 3,
+    grant: {
+      scopes: { contents: "write", issues: "write" },
+      repos: "all",
+      refs: ["refs/heads/scout/**"],
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    },
+  },
 };
 
 /** auth's Account: whoami, and usage recorded against a spent budget. */
@@ -3935,7 +3946,17 @@ describe("whoami", () => {
     const out = at(r.body, "result", "structuredContent");
     expect(at(out, "owner")).toBe("mona");
     expect(at(out, "chain")).toEqual(["mona"]);
-    expect(at(out, "credential")).toEqual({ kind: "full" });
+    // Its grant bounds the full credential it acts on: the wall, before it meets it.
+    expect(at(out, "credential")).toEqual({
+      kind: "full",
+      grant: {
+        permissions: { contents: "write", issues: "write" },
+        repositories: "all",
+        refs: ["refs/heads/scout/**"],
+        paths: null,
+        expires_at: null,
+      },
+    });
     expect(at(out, "git", "email")).toMatch(
       new RegExp("^" + String(SCOUT) + "\\+mona\\.scout@noreply\\."),
     );
