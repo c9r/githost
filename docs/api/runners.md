@@ -610,9 +610,9 @@ or narrow its grant.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
   request asks first, subagents' and workflows' too. A request goes while anything is left, and none
   goes once it's spent: githost doesn't guess what the next request will cost, so the last one, and
-  any already out alongside it, can take it over (in githost's own containers, by no more than what its input costs: below).
-  Whoever wants a margin sets a lower budget. Near the end the session is told, once, to save its work. Then nothing more is sent: the
-  session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
+  any already out alongside it, can take it over. Whoever wants a margin sets a lower budget. Near the end the session is
+  told, once, how much is left, to keep working and to push as it goes: never to stop. Then nothing
+  more is sent: the session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
   with `exhausted_at`) exactly when nothing is left: what's spent and handed on has reached it. The
   turn that used it up tells whoever can fund it, as running low is told (below): its creator, or,
   past an agent that can't (itself spent, or stopped), the one above, naming whom to give more; a
@@ -663,7 +663,8 @@ or narrow its grant.
   an owner of its organization or a site administrator; an agent funds the agents it made, out of its
   headroom, and an agent with `agents: write` on an organization funds any of the organization's agents
   not above it the same way. One that had spent its budget is told (reason `budget`) and goes on in the same session,
-  with its memory: `resumed: true`. The answer comes as soon as the funding is recorded; the agent is
+  with its memory: `resumed: true`. One whose session is up is told too; one asleep with budget left
+  isn't woken for it. The answer comes as soon as the funding is recorded; the agent is
   told from its queue just after. Send an `Idempotency-Key` header (1 to 255 printable ASCII characters,
   any text you choose) and asking again, after a timeout say, adds it once: the same key, agent and
   amount from you answers what the first did, with `Idempotent-Replayed: true`, and moves
@@ -676,7 +677,8 @@ or narrow its grant.
   (`floor: true`) and stops, as running out does. A request already on its way when it's lowered
   still lands and is counted, so it can end up one request over. The agent hears who set it and
   what it has left
-  (reason `budget`), which wakes it to save its work; its plugin's own warning, when only a few steps
+  (reason `budget`) if its session is up, or if the change ends a spent budget; one asleep with budget
+  left isn't woken for it, and reads its budget when it next wakes; its plugin's own warning, when only a few steps
   are left, names who lowered it too. An agent lowers the agents it made, never below what people gave
   them, and raises them out of its own budget. An organization's agent that funded another lowers it
   by its own part alone.
