@@ -257,7 +257,8 @@ function evaluate(input: GateInput): Merge.Gate {
   const actingFor = (v: Verdict): boolean =>
     theirs(v, pull.author) || pull.runPeople.some((id) => theirs(v, id));
   const fresh = current.filter((v) => !actingFor(v));
-  const forAuthor = current.length - fresh.length;
+  // The hint's clause names only the author's agents: the run's people are named before it.
+  const forAuthor = current.filter((v) => theirs(v, pull.author)).length;
   const counted = fresh.filter((v) => {
     const side = sideOf(v);
     return !authors.has(side) && !pushers.has(side);
