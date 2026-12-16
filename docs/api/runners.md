@@ -427,6 +427,13 @@ session is `stopping`, so the agent can still push its work.
 **Sessions** are `starting`, `running`, `asleep`, `stopping` or `ended`. An agent has at most one
 session that isn't ended.
 
+A start, resume or renewal that no runner takes doesn't wait forever. Fifteen minutes after it was
+queued, if its computer hasn't reported in the last five, it ends as a failed start, `never started`,
+saying when the computer was last in touch, and whoever made the agent is told it couldn't start. A
+computer still reporting is only full, so its start waits on and is looked at again fifteen minutes
+later. githost's own containers have their own bound: ten minutes for the container to ask for its
+work.
+
 **The report.** At start and every few minutes the runner says what it holds: `sessions`
 (`{session, agent, state: running|asleep|ended, native_id?, why?}`, at most 200) and `folders`
 (`{agent, bytes}`, at most 500); more is 413. It also says whether it can keep a budget (`budgets`;

@@ -62,6 +62,7 @@ import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as Leaked from "../repo/leaked.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
@@ -435,7 +436,6 @@ async function openReceive(
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
         pathGrant: engineScopes(paths.scopes),
-        removed,
       },
       refused,
       bypass,
@@ -476,7 +476,8 @@ async function commitReceive(
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok) return applyReceive(access, req, overLimitWords(more));
+  if (!more.ok)
+    return applyReceive(access, req, overLimitWords(more));
   const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,
@@ -487,6 +488,7 @@ async function commitReceive(
   return report;
 }
 
+  req: ReceiveCommit,
 /**
  * A receive's commit, its caller's claim already checked: git's push (commitReceive), api's import
  * (imports-ops.ts), which checks and stores its pack as a push does, or a ref pointed at an object
@@ -673,22 +675,20 @@ function applyReceive(
       subject.login,
       claims !== undefined && "session" in claims ? claims.session : null,
     );
+    // The ref log names a job's push github-actions[bot] (can()'s act); what follows (events, pulls'
+    // provenance, overlap lines) is for an account, and a job is none.
     const actor: Repo.Actor | null =
       subject.accountId === null
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const write: Refs.Write = {
-      by: writer.by,
-      kind: writer.kind,
+      act: req.act,
       reason: "push",
       session,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
-      login: writer.login,
-      // Every ref going was checked whole against its pusher's paths (updateRefusal).
-      accepted: true,
       // Its check saw no hidden pack.
       visibleOnly: true,
     };
@@ -809,6 +809,12 @@ function applyReceive(
               // Why it moved, as the ref log says it (the feed reads it).
               reason: write.reason,
               session,
+              // Provenance (the push webhook's): the pusher's kind and chain, and the pack's
+              // trailer sessions (≤20, the engine's; `sessionsTruncated`: it had more).
+              kind: Acts.kindOf(write.act),
+              chain: [...write.act.chain],
+              ...(o.sessions.length === 0 ? {} : { sessions: [...o.sessions] }),
+              ...(o.sessionsTruncated ? { sessionsTruncated: true } : {}),
               ...(fanout.runless.has(u.name) ? { workflowsSkipped: true } : {}),
             },
           },

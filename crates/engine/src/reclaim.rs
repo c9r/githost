@@ -467,6 +467,7 @@ fn run(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<()> {
     let t = std::time::Instant::now();
     let mut filled = Filled::default();
     let _using = ensure_packs_counted(cfg, repo, &r.packs, &mut filled)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
     let at = std::time::Instant::now();
     let split = r.kept.as_ref().and(r.split.visible);
@@ -528,6 +529,7 @@ fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json
         let t = std::time::Instant::now();
         let mut reach: HashSet<ObjectId> = std::fs::read(with_ext(base, "reach"))?.as_chunks::<20>().0.iter().map(|c| ObjectId::from_bytes_or_panic(c)).collect();
         let _using = ensure_packs(cfg, repo, &r.packs)?;
+        crate::verify_filled(cfg, repo, &r.packs)?;
         let db = odb(cfg, repo)?;
         let added = beyond(&db, &parse_oids(&moved), &reach)?;
         let packs = listed(cfg, repo, &r.packs, &r.split.hidden)?;

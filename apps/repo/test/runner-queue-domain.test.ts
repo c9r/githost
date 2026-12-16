@@ -14,6 +14,7 @@ import type { DurableObjectState } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import * as JobsSql from "../src/runner-queue/jobs/jobs-sql.ts";
+import * as UntakenActor from "../src/runner-queue/jobs/untaken-actor.ts";
 import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
@@ -1116,6 +1117,101 @@ describe("the channel", () => {
     ws.close();
     const plain = await call(RN1, "GET", "/channel", runnerSeal);
     expect(plain.status).toBe(426);
+  });
+});
+
+describe("a start no runner takes", () => {
+  /** Run the queue's alarm as if `ms` had passed since everything was queued, `quiet` since the last report. */
+  async function later(ms: number, quiet = ms): Promise<void> {
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      async (instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE actor_queue SET scheduled = scheduled - ?",
+          ms,
+        );
+        state.storage.sql.exec(
+          "UPDATE runner SET seen_at = seen_at - ? WHERE seen_at IS NOT NULL",
+          quiet,
+        );
+        instance.context = undefined;
+        await instance.alarm();
+      },
+    );
+  }
+  const report = (): Promise<unknown> =>
+    ok(RN1, "POST", "/report", runnerSeal, { sessions: [], folders: [] });
+
+  it("fails at its deadline when its computer is out of touch, and the agent's record hears it never started", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await later(UntakenActor.DEADLINE_MS - 60_000);
+    expect(f.sent.filter((m) => m.state === "ended")).toEqual([]);
+    await later(60_000);
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "a-1",
+      state: "ended",
+      why: "failed: never started: no runner took it, and studio has never been in touch with githost",
+    });
+    // Its job is done: the computer, back, doesn't start it.
+    expect(await take()).toBeNull();
+  });
+
+  it("waits on while its computer is in touch and full, and fails once it's gone quiet", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const first = await take();
+    if (first === null) throw new Error("no job");
+    await ok(RN1, "POST", "/jobs/" + first.id + "/ack", runnerSeal, {
+      ok: true,
+    });
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("b-1", 902, "bob"),
+    );
+    // It reported a minute before the deadline: in touch.
+    await report();
+    await later(UntakenActor.DEADLINE_MS, 60_000);
+    expect(f.sent.filter((m) => m.session === "b-1")).toEqual([]);
+    // Its computer last reported a deadline ago, and has said nothing since.
+    await later(UntakenActor.DEADLINE_MS);
+    const ended = f.sent.filter((m) => m.session === "b-1");
+    expect(ended.map((m) => m.state)).toEqual(["ended"]);
+    expect(ended[0]?.why).toMatch(
+      /^failed: never started: no runner took it, and studio hasn't been in touch with githost since \d{4}-\d\d-\d\d \d\d:\d\d UTC$/,
+    );
+  });
+
+  it("leaves a start a runner took alone", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    expect(await take()).not.toBeNull();
+    await later(UntakenActor.DEADLINE_MS);
+    expect(f.sent.filter((m) => m.state === "ended")).toEqual([]);
   });
 });
 

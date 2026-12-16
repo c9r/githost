@@ -105,6 +105,9 @@ export const resources: ResourcesOf = (mode) => {
       // Imports' direct parts (src/imports): "" is unset, and parts come through RepoService.
       R2_S3_ENDPOINT: "",
       R2_BUCKET: "",
+      // How many readers build fetches (src/git/readers.ts); "" or "0": none, each repository's
+      // EngineDomain builds its own.
+      ENGINE_READERS: "",
     },
   };
 };
