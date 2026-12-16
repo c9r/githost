@@ -33,6 +33,8 @@ interface PlanEvent {
   readonly before?: string | undefined;
   readonly actor: string;
   readonly pr?: PlanPull | undefined;
+  /** GitHub's action for an event whose types aren't a pull's (`release`'s), judged against `types`. */
+  readonly action?: string | undefined;
   readonly mergeGroup?:
     | { readonly baseRef: string; readonly baseSha: string }
     | undefined;

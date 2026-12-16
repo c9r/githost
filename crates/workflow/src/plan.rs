@@ -63,6 +63,8 @@ pub struct Event {
     pub pr: Option<Pull>,
     pub merge_group: Option<MergeGroup>,
     pub inputs: Option<Map<String, Value>>,
+    /// GitHub's action for an event with types other than a pull's (release's), judged against them.
+    pub action: Option<String>,
     /// GitHub's webhook body, for an event Repo judged itself: laid over `github.event`.
     pub payload: Option<Map<String, Value>>,
     pub vars: BTreeMap<String, String>,
@@ -292,7 +294,7 @@ fn fires(wf: &Workflow, e: &Event, changed: Option<&[String]>) -> bool {
         "merge_group" => e.merge_group.as_ref().map(|m| m.base_ref.as_str()).unwrap_or_default(),
         _ => &e.git_ref,
     };
-    let action = e.pr.as_ref().and_then(|p| p.action.as_deref());
+    let action = e.pr.as_ref().and_then(|p| p.action.as_deref()).or(e.action.as_deref());
     filter::triggers(&wf.on, &filter::Event { name: &e.event, git_ref, changed, action })
 }
 

@@ -223,7 +223,9 @@ function releaseEvent(
   releaseId: number,
   now: number,
   /** The release; undefined to read it as it stands. */
-  row?: ReleasesSql.Row,
+  row?: ReleasesSql.Row | undefined,
+  /** What an edit did beside editing: unpublished it, or made a published prerelease a release. */
+  turned?: "unpublished" | "released" | undefined,
 ): void {
   const r =
     row ?? ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("release");
@@ -241,6 +243,7 @@ function releaseEvent(
         releaseId: r.releaseId,
         tag: r.tag,
         was: keptOf(r),
+        ...(turned === undefined ? {} : { [turned]: true }),
       },
     },
     now,
@@ -527,7 +530,21 @@ async function updateRelease(
           now,
         ),
       }) ?? notFound("Release");
-    releaseEvent(context, "releases.edited", actor, updated.releaseId, now);
+    const wasPrerelease = current.prerelease !== 0;
+    const prerelease = patch.prerelease ?? wasPrerelease;
+    releaseEvent(
+      context,
+      "releases.edited",
+      answer.act,
+      updated.releaseId,
+      now,
+      undefined,
+      !wasDraft && draft
+        ? "unpublished"
+        : !wasDraft && wasPrerelease && !prerelease
+          ? "released"
+          : undefined,
+    );
     if (wasDraft && !draft)
       releaseEvent(
         context,

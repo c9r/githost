@@ -185,6 +185,12 @@ pub fn triggers(t: &Triggers, ev: &Event<'_>) -> bool {
             None => false,
         },
         "workflow_dispatch" => t.workflow_dispatch.is_some(),
+        // Every type by default, as on GitHub; an event without one starts nothing.
+        "release" => match (&t.release, ev.action) {
+            (Some(Some(types)), Some(a)) => types.iter().any(|t| t == a),
+            (Some(None), Some(_)) => true,
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -306,5 +312,18 @@ mod tests {
         assert!(triggers(&t, &ev("refs/heads/main")));
         assert!(!triggers(&t, &ev("refs/heads/dev")));
         assert!(!triggers(&Triggers { pull_request: Some(PrFilter::default()), ..Default::default() }, &ev("refs/heads/main")));
+    }
+
+    #[test]
+    fn release_rules() {
+        let ev = |action: Option<&'static str>| Event { name: "release", git_ref: "refs/tags/v1", action, ..Default::default() };
+        let every = Triggers { release: Some(None), ..Default::default() };
+        assert!(triggers(&every, &ev(Some("published"))));
+        assert!(triggers(&every, &ev(Some("deleted"))));
+        assert!(!triggers(&every, &ev(None)));
+        let some = Triggers { release: Some(strs(&["released"])), ..Default::default() };
+        assert!(triggers(&some, &ev(Some("released"))));
+        assert!(!triggers(&some, &ev(Some("published"))));
+        assert!(!triggers(&Triggers { push: Some(RefFilter::default()), ..Default::default() }, &ev(Some("published"))));
     }
 }
