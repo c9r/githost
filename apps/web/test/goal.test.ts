@@ -54,7 +54,7 @@ void describe("a goal typed in a form", () => {
 });
 
 void describe("a goal shown", () => {
-  test("names an issue by its number, and words cut to a line", () => {
+  void test("names an issue by its number, and words cut to a line", () => {
     assert.equal(
       goalWords({ repo: "mona/site", number: 12, text: "x" }),
       "mona/site#12",
@@ -63,7 +63,7 @@ void describe("a goal shown", () => {
     assert.equal(goalWords({ text: "y".repeat(100) }).length, 80);
   });
 
-  test("reads auth's keys: an issue's, a file's, and words in quotes", () => {
+  void test("reads auth's keys: an issue's, a file's, and words in quotes", () => {
     assert.deepEqual(goalOfKey("mona/site#12"), {
       repo: "mona/site",
       number: 12,
