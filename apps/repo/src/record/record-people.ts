@@ -48,18 +48,22 @@ interface People {
   readonly who: (a: GitAuthor) => Record_.Who;
   /** A mentioned or assigned name's account: a bare name is the owner's agent of that name first, then the login. */
   readonly account: (name: string) => Repo.AccountId | null;
+  /** The repository's owner, when it was read (a name asked, or `owner` asked): an organization or not. */
+  readonly owner: { readonly organization: boolean } | null;
 }
 
 /**
  * Authors and names → accounts: the ids emails carry, then one directory batch for the logins emails
  * and names name (with the repository's owner, read in the same batch), then, when any name is bare,
  * one more for the owner's agents of those names. At most MAX_OWNER_NAMES names a batch; past them a
- * name is unknown (null), never guessed. 0 to 2 subrequests.
+ * name is unknown (null), never guessed. `owner`: read the owner even with no name to look up. 0 to 2
+ * subrequests.
  */
 async function people(
   context: Repo.Context,
   emails: readonly string[],
   names: readonly string[] = [],
+  owner = false,
 ): Promise<People> {
   const host = hostOf(context.env.PUBLIC_ORIGIN);
   const claims = new Map<string, Claim>();
@@ -77,22 +81,22 @@ async function people(
     ]),
   ].slice(0, DirectoryPort.MAX_OWNER_NAMES);
   const first =
-    logins.length === 0
+    logins.length === 0 && !owner
       ? { owner: null, ids: new Map<string, number>() }
       : await context.ports.directory.codeOwners(
           context.entity.ownerId,
           logins,
         );
   const bare = named.filter((n) => !n.includes("/"));
-  const owner = first.owner?.login.toLowerCase();
+  const ownerLogin = first.owner?.login.toLowerCase();
   const agents =
-    bare.length === 0 || owner === undefined
+    bare.length === 0 || ownerLogin === undefined
       ? new Map<string, number>()
       : (
           await context.ports.directory.codeOwners(
             context.entity.ownerId,
             bare
-              .map((n) => owner + "/" + n)
+              .map((n) => ownerLogin + "/" + n)
               .slice(0, DirectoryPort.MAX_OWNER_NAMES),
           )
         ).ids;
@@ -105,12 +109,14 @@ async function people(
     },
     account: (name) => {
       const n = name.toLowerCase();
-      if (!n.includes("/") && owner !== undefined) {
-        const agent = agents.get(owner + "/" + n);
+      if (!n.includes("/") && ownerLogin !== undefined) {
+        const agent = agents.get(ownerLogin + "/" + n);
         if (agent !== undefined) return agent;
       }
       return first.ids.get(n) ?? null;
     },
+    owner:
+      first.owner === null ? null : { organization: first.owner.organization },
   };
 }
 

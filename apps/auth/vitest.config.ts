@@ -7,6 +7,7 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { makeKeys } from "../../config/keys.ts";
 import { COMPATIBILITY_DATE } from "../../config/worker-config.ts";
+import { fakeClaude } from "./test/fake-claude.ts";
 import { fakeClient } from "./test/fake-client.ts";
 import { fakeGitHub } from "./test/fake-github.ts";
 import { fakeStripe } from "./test/fake-stripe.ts";
@@ -69,6 +70,7 @@ export default defineConfig({
         outboundService: async (req: Request) => {
           const answer =
             fakeClient(req) ??
+            fakeClaude(req) ??
             (await fakeStripe(req)) ??
             (await fakeGitHub(req));
           if (answer === undefined)
@@ -94,6 +96,7 @@ export default defineConfig({
           CLAUDE_PUBLIC_KEYS: keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "",
           CLAUDE_TOKEN_ACCOUNT: "",
           AGENT_CONTAINERS: "on",
+          CLAUDE_API: "https://claude.test",
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",
           MCP_ORIGIN: "http://127.0.0.1:8787",
           // GitHub is the one provider on, as the service fixtures list it.

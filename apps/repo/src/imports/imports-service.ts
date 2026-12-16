@@ -2,7 +2,7 @@
 // carried to the repository's RepoDomain, R2 and the engine. Bytes go to R2 from here, never
 // through the Domain (system-design.md).
 //
-// - `POST …` → ImportStarted: the directory, RepoDomain /imports/start. 2 subrequests.
+// - `POST …` {size} → ImportStarted: the directory, RepoDomain /imports/start. 2 subrequests.
 // - `GET …/:id/parts/:n` → PartUrl: the directory, RepoDomain /imports/:id/url. 2.
 // - `PUT …/:id/parts/:n` (the part, with its Content-Length) → {partNumber, etag}: the directory,
 //   RepoDomain /imports/:id/part, R2's uploadPart. 3.
@@ -95,7 +95,16 @@ async function routeImportsService(
 
   if (isPathEnd(rest)) {
     if (request.method !== "POST") return notFound();
-    return json(await call("start", {}), 201);
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      body = undefined;
+    }
+    const size = isRecord(body) ? body.size : undefined;
+    if (typeof size !== "number")
+      return invalid(422, "size: the upload's bytes, as a number");
+    return json(await call("start", { size }), 201);
   }
   if (!IMPORT_ID.test(id)) return notFound();
   if (what === "parts" && n !== "" && isPathEnd(end)) {
@@ -112,7 +121,7 @@ async function routeImportsService(
   return notFound();
 }
 
-/** A part carried to R2: its length declared, at most PART, and piped whole. */
+/** A part carried to R2: its length declared, exactly what the import's size makes it, and piped whole. */
 async function putPart(
   routing: Routing<Env>,
   id: string,
@@ -129,6 +138,11 @@ async function putPart(
       `a part of 1..${String(PART)} bytes with a Content-Length is required`,
     );
   const target = await call<PartTarget>(`${id}/part`, { n: part });
+  if (bytes !== target.bytes)
+    return invalid(
+      400,
+      `part ${String(part)} of this import is ${String(target.bytes)} bytes`,
+    );
   const { readable, writable } = new FixedLengthStream(bytes);
   const piped = body.pipeTo(writable).then(
     () => true,

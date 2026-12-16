@@ -34,7 +34,6 @@ import type { repoStub } from "./env";
 import type { Update } from "./repo";
 import { validRefName, ZERO_ID } from "./wire";
 import { IMPORT_UPLOAD_MS } from "./repo/uploads";
-import { directR2, presignPart } from "./presign";
 
 /** How long a part's presigned URL holds, in seconds. */
 export const PART_URL_SECONDS = 3600;
@@ -154,7 +153,7 @@ export async function importRoutes(
       {
         id: `${uuid}.${b64url(up.uploadId)}`,
         partSize: PART,
-        direct: directR2(env) !== undefined,
+        direct: false,
       },
       201,
     );
@@ -169,24 +168,9 @@ export async function importRoutes(
 
   if (what === "parts" && n !== undefined && req.method === "GET") {
     if (!partOk) return err(400, "part number must be 1..10000");
-    const r2 = directR2(env);
-    if (r2 === undefined)
-      return err(404, "this host takes parts through PUT on this path");
-    const at = new Date();
-    const url = await presignPart(
-      r2,
-      key,
-      s.uploadId,
-      part,
-      at,
-      PART_URL_SECONDS,
-    );
-    return json({
-      partNumber: part,
-      method: "PUT",
-      url,
-      expires: new Date(at.getTime() + PART_URL_SECONDS * 1000).toISOString(),
-    });
+    // The old gateway signs no part's length, so it takes parts only through PUT (repo's imports
+    // sign it; this goes with the gateway).
+    return err(404, "this host takes parts through PUT on this path");
   }
 
   if (what === "parts" && n !== undefined && req.method === "PUT") {

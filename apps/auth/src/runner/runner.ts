@@ -17,6 +17,8 @@ const MAX_RUNNER_NAME = 100;
  * is CapsOps.capOf "runners"): what the lists hold.
  */
 const MAX_RUNNERS = Caps.CEILINGS.runners;
+/** Accounts on one computer's list, besides whoever registered it. */
+const MAX_ALLOWED = 100;
 /** Most sessions a runner runs at once. */
 const MAX_CAPACITY = 64;
 /** A runner's capacity when its owner doesn't say. */
@@ -165,13 +167,47 @@ interface RunnerVerified {
   readonly ownerId: number;
 }
 
+/** One account on a computer's list: who may start agents there besides whoever registered it. */
+type RunnerAllowed = {
+  readonly allowedId: number;
+  readonly addedBy: number;
+  readonly addedAt: number;
+};
+
+/** GET /runners/:id/allowed: the list, and whoever registered it, who's always on it. */
+interface RunnerAllowedList {
+  readonly createdBy: number;
+  readonly allowed: readonly RunnerAllowed[];
+}
+
+/** A change to a computer's list, as it's recorded: who, through what (a token's id, or "session"), when. */
+interface RunnerAllowedChange {
+  readonly allowedId: number;
+  readonly change: "added" | "removed";
+  readonly changedBy: number;
+  readonly through: string;
+  readonly at: number;
+}
+
+/** Whether `by` may start agents on a computer: whoever registered it, or someone on its list. */
+function mayStartOn(
+  runner: RunnerVal,
+  by: number,
+  listed: (runnerId: string) => boolean,
+): boolean {
+  return runner.createdBy === by || listed(runner.id);
+}
+
 /** POST /runners/pick. */
 interface RunnerPickBody {
   /** The agent whose session starts. */
   readonly agentId: number;
-  /** The person starting it. */
+  /** Who's starting it, a person or an agent: a computer takes only those its list allows. */
   readonly by: number;
-  /** The runner asked for; null: a container when the owner has a Claude key, else the least loaded computer online. */
+  /**
+   * The runner asked for, or the one a resumed or renewed session ran on; null: a container when the
+   * owner has a Claude key, else the least loaded computer online that `by` may start agents on.
+   */
   readonly runner: string | null;
 }
 
@@ -196,7 +232,14 @@ type RunnerPick =
       /** For a container: what its RunnerQueue is constructed with. Null for a computer. */
       readonly container: RunnerContainer | null;
     }
-  | { readonly picked: false; readonly why: "none" | "full" | "offline" };
+  | { readonly picked: false; readonly why: "none" | "full" | "offline" }
+  | {
+      readonly picked: false;
+      readonly why: "not-allowed";
+      /** The computer's name, and the login of the person whose it is; null for an organization's. */
+      readonly name: string;
+      readonly owner: string | null;
+    };
 
 /** How a runner stands, as pick answers it. */
 function pickedOf(
@@ -258,8 +301,13 @@ export type {
   RunnerContainer as Container,
   RunnerPickBody as PickBody,
   RunnerPick as Pick,
+  RunnerAllowed as Allowed,
+  RunnerAllowedList as AllowedList,
+  RunnerAllowedChange as AllowedChange,
 };
 export {
+  MAX_ALLOWED,
+  mayStartOn,
   CONTAINER_NAME,
   DEFAULT_CAPACITY,
   MAX_CAPACITY,

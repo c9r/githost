@@ -157,6 +157,8 @@ interface AgentKeys {
 /** One repository's keys an agent has. */
 interface AgentKeyRepo {
   readonly repoId: number;
+  /** As `rhea/ledger`; null for one the directory doesn't have now, such as one being deleted. */
+  readonly fullName: string | null;
   /**
    * Whether the reader's role there lets them take these away: a hint for a page, which the repository
    * settles when they try (an agent's own grant may refuse it). Null when the repository is another

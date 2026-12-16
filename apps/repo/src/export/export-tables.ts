@@ -235,6 +235,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   forks: "a fork network's members: a restore is a repository of its own",
   fork_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
+  fork_held:
+    "packs borrowed for a deleted fork's pulls: a restore is a repository of its own, with every object its pulls reach in its own packs",
   pull_outgoing:
     "a fork's pulls into other repositories of its network: a restore is a repository of its own",
 

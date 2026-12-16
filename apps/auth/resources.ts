@@ -132,8 +132,10 @@ export const resources: ResourcesOf = (mode) => ({
     PUBLIC_ORIGIN: LOCAL_ORIGIN,
     // What a person's Claude key is sealed to, the engine's public half (config/keys.ts).
     CLAUDE_PUBLIC_KEYS: "",
-    // "on" runs agents in githost's containers; off unless the operator turns it on (claude.ts).
-    AGENT_CONTAINERS: "",
+    // "on" runs agents in githost's containers (claude.ts): on unless the operator turns it off.
+    AGENT_CONTAINERS: "on",
+    // Where a key is checked as it's given; a test instance's stand-in takes only made-up keys.
+    CLAUDE_API: "https://api.anthropic.com",
     // The operator's own account, when its agents run on the engine's CLAUDE_TOKEN; the engine's too.
     CLAUDE_TOKEN_ACCOUNT: "",
     // mcp's origin: connector tokens are for exactly `<MCP_ORIGIN>/mcp`, the resource mcp serves.

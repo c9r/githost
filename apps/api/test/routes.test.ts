@@ -2731,14 +2731,26 @@ const CASES: readonly Case[] = [
   {
     method: "GET",
     route: "/api/runner/keys",
-    name: "the keys an agent may use, for its container",
+    name: "the keys an agent may use, for its session: its home, then the most repositories",
     exact: true,
     async run() {
+      const agent = 2 ** 40 + 5;
       const w = fakeWorld({
+        tenant: (st) =>
+          st.path === "/reach/agent-keys/" + String(agent)
+            ? {
+                status: 200,
+                body: {
+                  repoIds: Array.from({ length: 20 }, (_, i) => 600 + i),
+                  more: true,
+                  below: false,
+                },
+              }
+            : undefined,
         keys: () => ({ status: 200, body: { keys: [], more: false } }),
       });
-      const r = await call(w, "GET", "/api/runner/keys?repo=501", {
-        auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
+      const r = await call(w, "GET", "/api/runner/keys", {
+        auth: "Bearer " + (await keyUseSeal(agent)),
       });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       return w;
@@ -2916,6 +2928,9 @@ const CASES: readonly Case[] = [
       ["GET", "/:runner_id", undefined],
       ["PATCH", "/:runner_id", { capacity: 2 }],
       ["DELETE", "/:runner_id", undefined],
+      ["GET", "/:runner_id/allowed", undefined],
+      ["PUT", "/:runner_id/allowed/:login", undefined],
+      ["DELETE", "/:runner_id/allowed/:login", undefined],
     ] as const
   ).flatMap(([method, suffix, body]) =>
     (
@@ -2933,7 +2948,13 @@ const CASES: readonly Case[] = [
         await call(
           w,
           method,
-          path + (suffix === "" ? "" : "/0123456789abcdef"),
+          path +
+            (suffix === ""
+              ? ""
+              : "/0123456789abcdef" +
+                suffix
+                  .replace("/:runner_id", "")
+                  .replace(":login", "mona/scout")),
           {
             auth: "Bearer " + w.accounts.person.token,
             ...(body === undefined ? {} : { body }),
@@ -3922,7 +3943,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
-      "GET /api/runner/keys": 1,
+      "GET /api/runner/keys": 10,
       "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,
       "PUT /api/runner/sessions/:id/transcript": 3,
