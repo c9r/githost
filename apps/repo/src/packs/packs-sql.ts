@@ -18,7 +18,6 @@ import migration0007 from "../../migrations/packs/0007-stray.sql";
 import migration0008 from "../../migrations/packs/0008-hidden.sql";
 import migration0009 from "../../migrations/packs/0009-commit-removals.sql";
 import migration0010 from "../../migrations/packs/0010-reach.sql";
-import type * as Repo from "../repo/repo.ts";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
