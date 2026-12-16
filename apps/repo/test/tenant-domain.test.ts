@@ -1383,6 +1383,41 @@ describe("agents' grants", () => {
     ).toBe(404);
   });
 
+  it("holds an agent to its own grant on a repository it administers", async () => {
+    const t = tenantName("person");
+    const path = "/reach/repos/" + String(REPOS.personRepo) + "/grants";
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "admin" },
+    );
+    // The grant as the home holds it, at the version the agent's seal says.
+    const asked = async (grant: Partial<Reach.AgentGrant>): Promise<number> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (_i: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql
+            .exec(
+              "UPDATE agent_grants SET limits = ? WHERE account_id = ? RETURNING account_id",
+              JSON.stringify({ ...AGENT_GRANT, ...grant }),
+              A.agent,
+            )
+            .toArray();
+        },
+      );
+      return (await call(t, "GET", path, as("agent"))).status;
+    };
+    const administration = { administration: "write" } as const;
+    expect({
+      lacking: await asked({}),
+      allowed: await asked({ scopes: administration }),
+      elsewhere: await asked({ scopes: administration, repos: [1] }),
+      expired: await asked({ scopes: administration, expiresAt: 1 }),
+    }).toEqual({ lacking: 403, allowed: 200, elsewhere: 404, expired: 401 });
+  });
+
   it("answers 404 for an account that isn't an agent homed there", async () => {
     const res = await call(
       tenantName("person"),
@@ -2763,6 +2798,22 @@ describe("lists", () => {
 
 describe("team slugs", () => {
   beforeEach(buildWorld);
+
+  it("lets an owner rename a team, and no other member", async () => {
+    const o = tenantName("org");
+    const team = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const path = "/reach/teams/" + String(Reflect.get(Object(team), "teamId"));
+    const renamed = { slug: "core", name: "Mine now" };
+    expect((await call(o, "PUT", path, as("member"), renamed)).status).toBe(
+      403,
+    );
+    expect((await call(o, "PUT", path, as("person"), renamed)).status).toBe(
+      200,
+    );
+  });
 
   it("resolves slugs to the org's team ids, leaves out unknown ones, and refuses past 100", async () => {
     const o = tenantName("org");
