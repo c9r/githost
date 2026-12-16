@@ -1798,9 +1798,63 @@ describe("setting a budget to a number", () => {
     expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ allotted: 0 });
     const up = await set(childId, "agent", 3e6, 1e6);
     expect(up.status).toBe(422);
-    expect(String(field(up.body, "message"))).toMatch(
-      /out of its own headroom/,
-    );
+    expect(String(field(up.body, "message"))).toMatch(/out of its own/);
+    // Raised out of its own budget instead, from the number it saw; changed since, nothing moves.
+    const allot = async (amount: number, was: number) =>
+      await call(
+        ACCOUNTS.agent,
+        await seal("agent"),
+        "PUT",
+        "/budget/children/" + String(childId),
+        { amount, was },
+      );
+    expect((await allot(1e6, 4e6)).status).toBe(409);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ allotted: 0 });
+    expect(await stateOf(childId)).toMatchObject({ budget: 1e6 });
+    expect((await allot(1e6, 1e6)).status).toBe(200);
+    expect(await stateOf(childId)).toMatchObject({ budget: 2e6 });
+  });
+
+  it("what a lowering sends back goes to the agent above when its maker has retired, and counts once", async () => {
+    await world();
+    const above = ACCOUNTS.agent + 401;
+    const maker = ACCOUNTS.agent + 402;
+    const childId = ACCOUNTS.agent + 400;
+    await child(above, ACCOUNTS.person);
+    await child(maker, above);
+    await child(childId, maker, [above]);
+    await given(above, 20);
+    const share = async (from: number, to: number, amount: number) =>
+      await inAgent(from, async (context) =>
+        BudgetMoneyOps.handOn(
+          {
+            context,
+            rid: "test",
+            caller: await callerOf(await agentSeal(from)),
+          },
+          to,
+          { amount },
+          Date.now(),
+        ),
+      );
+    await share(above, maker, 10e6);
+    await share(maker, childId, 4e6);
+    // Lowered by $1, back at its maker; then by $1 more, on its way when its maker retires.
+    await set(childId, "person", 3e6, 4e6);
+    await sendsBack(childId);
+    expect(await stateOf(maker)).toMatchObject({ allotted: 3e6 });
+    await set(childId, "person", 2e6, 3e6);
+    await retires(maker);
+    // What its maker had left went up: the $10 it was given, less what it handed on and hasn't back.
+    expect(await stateOf(above)).toMatchObject({
+      budget: 20e6,
+      spent: 3e6,
+      allotted: 0,
+    });
+    await sendsBack(childId);
+    await sendsBack(childId);
+    const state = await stateOf(above);
+    expect((state.budget ?? 0) - state.spent - state.allotted).toBe(18e6);
   });
 });
 

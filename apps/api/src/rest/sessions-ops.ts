@@ -819,6 +819,7 @@ async function setBudget(call: RestCall, login: string): Promise<Response> {
       { kind: r.callerKind, id: r.callerId },
       ref(r),
       budget - was,
+      was,
     );
     return json({
       set: true,

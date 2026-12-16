@@ -983,6 +983,7 @@ const setBudget: Tool = {
           ctx.principal,
           { accountId: report.id },
           amount - was,
+          was,
         ),
       );
       const view = budgetView(funded.state);
