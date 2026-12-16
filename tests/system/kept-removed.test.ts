@@ -3,7 +3,7 @@
 // and once the repository's administrator removes a kept tip, its commit stops being served to anyone,
 // by git, the API and the web, as soon as reclaim has rewritten the packs. Everything is read once
 // before, signed out and in, so a cache that kept it would show.
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -208,9 +208,11 @@ void describe("a kept tip removed for good", () => {
       });
     });
     ok(up, "serve exited before ready:\n" + tail);
-    ada = (await claimFirstAdminSession(base, CODE, OWNER)).token;
+    const admin = await claimFirstAdminSession(base, CODE, OWNER);
+    ada = admin.token;
     await did(ada, "POST", "/api/v3/admin/users", { login: WRITER });
-    const link = await did(ada, "POST", "/api/admin/signin/links", {
+    // A sign-in link is made in a session the administrator signed in to, never with a token.
+    const link = await did(admin.session, "POST", "/api/admin/signin/links", {
       login: WRITER,
     });
     bob = (await signInByLink(base, String(field(link, "url")), WRITER, WRITER))
@@ -331,6 +333,37 @@ void describe("a kept tip removed for good", () => {
       await git(clone, "log", "--format=%s"),
       "Add clean.txt\nAdd README.md",
     );
+  });
+
+  void it("gives no clone or fetch a commit whose push was refused beside one that landed", async () => {
+    const work = join(tmp, "half");
+    await git(tmp, "clone", "-q", gitUrl(ada), work);
+    const commit = async (file: string): Promise<string> => {
+      await git(work, "switch", "-q", "-c", file, "origin/main");
+      writeFileSync(join(work, file), file + "\n");
+      await git(work, "add", file);
+      await git(work, "commit", "-q", "-m", "Add " + file);
+      return git(work, "rev-parse", "HEAD");
+    };
+    const [landed, turnedAway] = [await commit("landed"), await commit("not")];
+    // One pack for both refs; nobody may write refs/archive/*.
+    const pushed = git(
+      work,
+      "push",
+      "-q",
+      "origin",
+      "landed",
+      "not:refs/archive/not",
+    );
+    await rejects(pushed, "a ref was refused");
+    const clone = join(tmp, "after-refusal");
+    await git(tmp, "clone", "-q", gitUrl(null), clone);
+    await git(clone, "cat-file", "-e", landed);
+    await rejects(git(clone, "cat-file", "-e", turnedAway), "in a clone");
+    // An update, from a client that had all but the push.
+    await git(clone, "update-ref", "-d", "refs/remotes/origin/landed");
+    await git(clone, "fetch", "-q", "origin");
+    await rejects(git(clone, "cat-file", "-e", turnedAway), "in a fetch");
   });
 
   void it("removes every one at once when asked to", async () => {
