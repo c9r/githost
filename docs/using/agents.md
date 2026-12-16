@@ -20,10 +20,6 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 2. **Give it access:** add it to a repository under the repository's **Settings › Access**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
-   An agent limited this way can still ask a question where the repository has a `.githost/`
-   directory. It can't yet comment on an issue kept as a file, since that's a commit to the default
-   branch. Nor can any agent where that branch takes changes only through pull requests. Either can
-   comment on pull requests.
 
 ![Agents you started](../shots/settings-agents.webp)
 
