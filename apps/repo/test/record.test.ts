@@ -243,6 +243,10 @@ describe("record: keeping the index", () => {
       const armed = queued(access).filter((m) => m.type === "record/compute");
       // The issue, committed before the first pass runs.
       push(access, A, B, T0 + 100);
+      // The drain takes the message before its pass, so what's queued after is the next pass's.
+      access.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'record/compute'",
+      );
       await RecordOps.compute(access, T0 + 1_500);
       const rearmed = queued(access).filter(
         (m) => m.type === "record/compute",
@@ -274,7 +278,7 @@ describe("record: keeping the index", () => {
     ]);
     expect(calls[0]?.tips).toEqual([["refs/heads/main", A]]);
     expect(calls[0]?.issues).toEqual({});
-    expect(out.rearmed).toBeGreaterThan(1);
+    expect(out.rearmed).toBe(1);
     expect(calls[1]?.tips).toEqual([["refs/heads/main", B]]);
     expect(calls[1]?.issues).toEqual({ from: A, sig: SIG, sources: {} });
     expect(out.listed.items).toMatchObject([
@@ -292,6 +296,42 @@ describe("record: keeping the index", () => {
       projects: [],
       projectsTotal: 0,
     });
+  });
+
+  it("an agent who worked here is still named once others' commits fill every project's authors", async () => {
+    const SCOUT = 2 ** 40 + 5;
+    const out = await withCollab(async (plain) => {
+      const scouts = full(A, index(A, []));
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            {
+              ...scouts,
+              projects: scouts.projects.map((p) => ({
+                ...p,
+                authors: [
+                  {
+                    name: "scout",
+                    email: `${String(SCOUT)}+ines/scout@noreply.127.0.0.1`,
+                  },
+                ],
+              })),
+            },
+            full(B, index(B, [], "diff")),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      push(access, A, B, T0 + 2_000);
+      await RecordOps.compute(access, T0 + 3_500);
+      return RecordOps.projects(access, "", null);
+    });
+    // Alice wrote the last commits, and is a person: only agents are kept.
+    expect(out.projects[0]?.authors).toEqual([{ accountId: 7, name: "Alice" }]);
+    expect(out.workers).toEqual([SCOUT]);
   });
 
   it("edited is a different commit, not a later time: an add and an edit in the same second", async () => {
@@ -1276,8 +1316,12 @@ describe("record: the board, similar issues, and decision files", () => {
             { value: "blocked", count: 1 },
             { value: "doing", count: 1 },
             { value: "done", count: 1 },
-          ].toSorted(
-            (x, y) => y.count - x.count || (x.value < y.value ? -1 : 1),
+          ].toSorted((x, y) =>
+            x.count === y.count
+              ? x.value < y.value
+                ? -1
+                : 1
+              : y.count - x.count,
           ),
           values_complete: true,
         },
@@ -1811,7 +1855,7 @@ describe("record: the board, similar issues, and decision files", () => {
         me: undefined,
         undated: false,
         after: null,
-        canWrite: true,
+        writes: () => null,
       };
       const first = RecordOps.list(access, "", now, ask);
       return {
@@ -1833,7 +1877,7 @@ describe("record: the board, similar issues, and decision files", () => {
         reader: RecordOps.list(access, "", now, {
           ...ask,
           q: "label:none",
-          canWrite: false,
+          writes: null,
         }),
       };
     });
@@ -3767,16 +3811,14 @@ describe("record: what web's board reads of a card's family and the page (web-co
           null,
           now,
           null,
-          (p) => p !== "issues/b.md",
+          (p, branch) =>
+            p !== "issues/b.md" && branch === null ? null : "Held: " + p,
+          () => true,
         ),
+        onBranches: RecordOps.board(access, "", null, now, null, () => null),
         reader: RecordOps.board(access, "", null, now),
-        app: RecordOps.board(
-          access,
-          "app",
-          null,
-          now,
-          null,
-          (p) => !p.startsWith("app/"),
+        app: RecordOps.board(access, "app", null, now, null, (p) =>
+          p.startsWith("app/") ? "Out of reach." : null,
         ),
       };
     });
@@ -3789,6 +3831,7 @@ describe("record: what web's board reads of a card's family and the page (web-co
               parent: x.parent,
               children: x.children,
               movable: x.movable,
+              held: x.held,
               schema: x.schema,
             },
           ]),
@@ -3799,24 +3842,28 @@ describe("record: what web's board reads of a card's family and the page (web-co
         parent: null,
         children: { total: 3, closed: 2, late: 1 },
         movable: true,
+        held: null,
         schema: null,
       },
       "issues/a.md": {
         parent: { path: "issues/epic.md", title: "Epic" },
         children: null,
         movable: true,
+        held: null,
         schema: null,
       },
       "issues/b.md": {
         parent: { path: "issues/epic.md", title: "Epic" },
         children: null,
         movable: false,
+        held: "Held: issues/b.md",
         schema: null,
       },
       "app/issues/c.md": {
         parent: { path: "issues/epic.md", title: "Epic" },
         children: null,
         movable: true,
+        held: null,
         schema: {
           project: "app",
           column: "stage",
@@ -3829,13 +3876,15 @@ describe("record: what web's board reads of a card's family and the page (web-co
         parent: { path: "gone.md", title: null },
         children: null,
         movable: true,
+        held: null,
         schema: null,
       },
-      // On a branch: the board can't move it on the default one.
+      // On a branch this viewer can't write.
       "issues/e.md": {
         parent: null,
         children: null,
         movable: false,
+        held: "Held: issues/e.md",
         schema: null,
       },
     });
@@ -3845,6 +3894,8 @@ describe("record: what web's board reads of a card's family and the page (web-co
       truncated: false,
       branch: null,
     });
+    // A card on a branch the viewer can write moves there.
+    expect(cards(out.onBranches)["issues/e.md"]?.movable).toBe(true);
     expect(out.writer.columnsEditable).toBe(true);
     expect(
       out.reader.columns.flatMap((c) => c.cards.map((x) => x.movable)),

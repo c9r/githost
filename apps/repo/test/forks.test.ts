@@ -636,6 +636,7 @@ describe("forks", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -655,7 +656,7 @@ describe("forks", () => {
     const judged = await sync();
     expect(judged.status).toBe(422);
     expect(await judged.json<{ message: string }>()).toMatchObject({
-      message: expect.stringContaining("no syncs on Fridays"),
+      message: expect.stringContaining("no syncs on Fridays") as unknown,
     });
     expect(
       await runInDurableObject(

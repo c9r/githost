@@ -48,11 +48,12 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
-import type { PathGate } from "../repo/path-gate.ts";
+import { engineScopes, type PathGate } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
+import * as PushHooksLanding from "../pushhooks/pushhooks-landing.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
@@ -62,7 +63,11 @@ import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
-import { updateRefusal, type PushFacts } from "./git-push-checks.ts";
+import {
+  pathRefusal,
+  updateRefusal,
+  type PushFacts,
+} from "./git-push-checks.ts";
 import {
   anonymous,
   GIT_PUSH,
@@ -203,12 +208,14 @@ async function startReceive(
   let paths;
   let admin;
   let countsAs;
+  let choosesDefault;
   try {
     requireService(opened(access), GIT_PUSH);
     const answer = await can(once, "contents:write");
     paths = answer.paths;
     admin = answer.role === "admin";
     countsAs = answer.countsAs;
+    choosesDefault = RefsOps.mayChoose(answer);
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
     if (refusal === undefined) throw error;
@@ -348,9 +355,7 @@ async function startReceive(
         bytes: packs.reduce((n, p) => n + p.bytes, 0),
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
-        pathGrant: paths.limited
-          ? { s: paths.scopes.map((s) => [...s.paths]) }
-          : null,
+        pathGrant: engineScopes(paths.scopes),
       },
       refused,
       bypass,
@@ -358,6 +363,7 @@ async function startReceive(
       hooksRule: hooksRuled(paths, allowed),
       admin,
       countsAs,
+      choosesDefault,
       hooks,
     },
   };
@@ -512,7 +518,7 @@ function applyReceive(
           "githost: the repository's push hooks changed during this push; push again",
         ],
       );
-    const hookLines = PushHooksOps.messagesOf(hooked);
+    const hookLines = [...PushHooksOps.messagesOf(hooked)];
     const hookRefused = new Map(hooked?.refused ?? []);
     // Every run the leaf made is recorded, and a new register.ts counted, whatever then applies.
     if (hooked !== null)
@@ -536,7 +542,8 @@ function applyReceive(
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
     const bypass = new Set(req.bypass);
-    // refs/for refs become pull requests, never refs: protection and path grants are a branch's.
+    // refs/for refs become pull requests, never refs: protection and path grants are a branch's. What
+    // one changes outside its pusher's paths only keeps secrets from its runs (ci-dispatch-ops.ts).
     const proposing: Command[] = [];
     // Deletions of refs already gone: nothing moves, so nothing is judged or logged. Stock
     // receive-pack reports them ok with a warning (receive-pack.c update()), and mirror tools
@@ -562,6 +569,7 @@ function applyReceive(
         facts,
         rules,
         req.scopes,
+        (oid) => RefsSql.wasTip(sql, oid),
         req.admin,
         hooksRule.has(c.ref),
       );
@@ -609,7 +617,13 @@ function applyReceive(
       session,
       chain: subject.chain,
       countsAs: req.countsAs,
+      // Not when a ref was refused: it may be the one that would have been chosen, and the engine
+      // looked for the hooks there.
+      choosesDefault:
+        req.choosesDefault && req.refused.length + refusals.length === 0,
       login: subject.login,
+      // Every ref going was checked whole against its pusher's paths (updateRefusal).
+      accepted: true,
     };
     const results =
       going.length === 0
@@ -617,14 +631,30 @@ function applyReceive(
         : RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
     // The registration this push makes, only with its default branch's update (main's applied(ref)).
-    if (hooked !== null)
-      PushHooksOps.registerIfApplied(
-        sql,
-        hooked,
-        (ref) => applied.some((u) => u.name === ref),
-        subject.login ?? "anonymous",
-        now,
+    if (hooked !== null) {
+      const registered = applied.find(
+        (u) => u.name === hooked.registration?.ref,
       );
+      if (registered !== undefined) {
+        const note = PushHooksLanding.landingNote(
+          hooked.registration?.registration ?? null,
+          write.act,
+        );
+        if (note !== null) hookLines.push(note);
+        PushHooksOps.registerIfApplied(
+          sql,
+          hooked,
+          {
+            act: write.act,
+            ref: registered.name,
+            old: registered.old,
+            new: registered.new,
+            pull: null,
+          },
+          now,
+        );
+      }
+    }
     // An atomic push whose update failed applies nothing, its proposals included (main's).
     const proposed = proposeAll(
       access,
@@ -842,6 +872,7 @@ function proposeAll(
     }
     const base = target.base;
     try {
+      const { sql } = access.context;
       const done = access.context.storage.transactionSync(() =>
         GitPropose.propose(
           access,

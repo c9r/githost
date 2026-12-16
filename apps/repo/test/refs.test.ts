@@ -723,7 +723,7 @@ describe("refs", () => {
     const removed = "https://repo/refs/kept/removed";
     expect((await stub.fetch(removed)).status).toBe(401);
     const trail = await (await stub.fetch(removed, { headers })).text();
-    const { items }: Repo.Page<Refs.KeptRemoval> = JSON.parse(trail);
+    const { items } = JSON.parse(trail) as Repo.Page<Refs.KeptRemoval>;
     const by = { accountId: 11, ownerId: null };
     expect(items).toEqual([
       { id: 2, ref: null, replacedAt: null, removed: 2, by, at: items[0]?.at },
@@ -1155,6 +1155,7 @@ describe("refs", () => {
                   content: false,
                   partial: false,
                   catches: false,
+                  from: null,
                 },
               ],
               builtins: { "keep-comments": null },

@@ -39,9 +39,9 @@ agents.)
 
 A user's `token` is always `null`: only the user makes a full token of theirs, so an
 administrator never holds one. The answer's `message` points to what lets them in, a one-time
-sign-in link (`POST /api/admin/signin/links {"login"}`, below); signed in, they make their own
-tokens. Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first user with
-`admin: true`, then issue them a link.
+sign-in link (`POST /api/admin/signin/links {"login"}`, below, from a session the administrator
+signed in to); signed in, they make their own tokens. The first administrator comes from the
+[claim link](../selfhost/signin.md#how-it-works), never from here.
 
 `"token": false` makes an agent with no credential at all, and `token` is `null` in the answer. A restore does this ([Backups](../selfhost/backup.md)): users sign in through their provider, and agents get tokens later. An agent owned by a user or an organization is also listed under its owner, like one the owner made.
 
@@ -112,14 +112,16 @@ Logins follow GitHub's rule.
 `/<owner>/<repo>` never collides with the site's own paths and nothing can pass for an identity
 the host acts as itself. Today they are:
 
-- the API and the UI's top-level pages: `api acceptance-admin settings notifications orgs login
-  logout signin signout new explore search admin internal healthz assets _astro r repos agents
-  activity reviews pulls issues seen 404 500 favicon.svg favicon.ico robots.txt`;
+- the API and the UI's top-level pages: `api acceptance-admin acceptance-agents settings
+  notifications orgs login logout signin signout new explore search admin internal healthz mcp oauth
+  docs changelog assets _astro r repos agents activity reviews pulls issues seen 404 429 500
+  favicon.svg favicon.ico robots.txt manifest.webmanifest avatars billing connect`;
 - GitHub's top-level paths, kept free as the UI grows: `user users organizations dashboard about
   features marketplace sponsors topics trending collections codespaces copilot join sessions
   session password_reset site security contact pricing enterprise apps account stars watching
   gist gists raw releases`;
-- identities the host acts as: `github-actions` (CI's job token).
+- identities the host acts as: `github-actions` (CI's job token), and `x-access-token`, the username
+  gh's git credential helper sends.
 
 Creating one is refused and says why, in the caller's spelling:
 `POST /acceptance/agents` and `POST /api/principals` answer
@@ -128,9 +130,9 @@ Creating one is refused and says why, in the caller's spelling:
 `422 {"message": "invalid login: \"pulls\" is reserved"}`. Other invalid names keep the plain
 `invalid name` / `invalid login`.
 
-**Tokens** look like GitHub's: `ghp_` + 43 characters + the account's login (sessions:
-`gho_…`). The login on the end routes the token to its account with no lookup. A job's
-`GITHUB_TOKEN` is `ghs_…` ([CI and workflows](../using/ci.md)): signed rather than stored, it acts as `github-actions`
+**Tokens** start as GitHub's do: `ghp_` (a session's `gho_`), 43 characters, then
+`.<version>.<account id>`, which routes the token to its account with no lookup. They're longer than
+GitHub's, so match on the prefix, not the length. A job's `GITHUB_TOKEN` starts `v2.` ([CI and workflows](../using/ci.md)): signed rather than stored, it acts as `github-actions`
 with the write role on its own repository only, capped by the job's `permissions:`. Its calls are rate-limited per job, 1,000 an hour (_Rate limits_). It is
 accepted as Bearer, `token`, or Basic with any username, and refused (401) once the job has
 finished. On account endpoints such as `/user` it is refused.
@@ -174,8 +176,10 @@ sign-ins under **Settings → Sign-in**. The API around them:
 - `POST /api/admin/signin/invites` (admin) `{"email"}` → `201`; `DELETE
   /api/admin/signin/invites/:email` → `204`. A restore also gives `"invitedBy"`, `"createdAt"`,
   `"usedBy"` and `"usedAt"`, as `GET /api/admin/signin` listed them.
-- `POST /api/admin/signin/links` (admin) `{"login", "hours"?}` → `201 {"login", "url",
-  "expiresAt"}`: a one-time sign-in link for an existing person. Whoever opens `url` and
+- `POST /api/admin/signin/links` (admin, in a session they signed in to) `{"login", "hours"?}` → `201
+  {"login", "url", "expiresAt"}`: a one-time sign-in link for an existing person. A link is a way to
+  be that person, so a token can't make one, nor can a session opened with a token (`403`
+  `sign-in-required`). Whoever opens `url` and
   continues with any enabled provider has that identity connected to `login` and is signed in as
   them, whatever the join policy (an administrator chose the account). It works once, for
   `hours` (1 to 168, default 24). An account has at most one link: issuing another replaces it.
@@ -208,6 +212,9 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
 - `GET /api/v3/user/tokens/:id/agents?after=&limit=` → `{"agents": [{"login", "id", "at"}], "next"}`:
   the agents this token, or a session it opened, made, issued a token for or changed the grant of, 100 at most a page.
   It answers for a revoked token too. A person's own session or full-access token reads it.
+- `GET /api/v3/user/tokens/:id/runners?after=&limit=` → `{"runners": [{"id", "name", "owner", "at"}], "next"}`:
+  the same for the runners it registered, for its person or an organization, one since removed included. It can
+  also name one whose registration failed partway, which never existed.
 - `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
   (or the owners of the org that owns it, or an administrator).
 
@@ -276,6 +283,20 @@ outside and the grant that refuses it:
 ```
 lead-2's grant allows writing projects/geocoding/ only; this changes README.md (and 3 more)
 ```
+
+**Only a push's last commit is judged**, so the commits before it may hold changes its writer couldn't
+make. What has been the tip of a branch or a tag here was judged: whoever put it there could make every
+change in it. So a path-limited writer may put a new branch or tag at any such commit. What they
+push may start from an older commit of the default branch only if that commit was a tip, or
+if it's the same as the latest outside their paths. Otherwise the push is refused:
+
+```
+this starts from 1a2b3c4, a commit in the default branch's history that was never a branch's tip here, and takes .github/workflows/ci.yml from it, which is outside the paths you may change: rebase onto the default branch's latest commit and push again
+```
+
+Imported history is the usual case: the branches as they were imported are tips, and the commits behind
+them aren't. CI decides by the workflow file, and who pushed the commit, whether a run gets secrets
+([CI](../using/ci.md#secrets)).
 
 The other refs in the same push are judged on their own. The check fails closed: past its caps
 (more than 21 branches in one push, 1,000 paths outside the grant before the merge base is read, 20,000

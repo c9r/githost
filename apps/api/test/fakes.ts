@@ -326,6 +326,26 @@ async function dispatchSeal(repoId: number, dispatch: string): Promise<string> {
   });
 }
 
+/** The engine's claim for one of its containers' agents, or another issuer's or purpose's like it. */
+async function keyUseSeal(
+  agentId: number,
+  {
+    iss = "engine",
+    purpose = "key",
+  }: { iss?: IssuerName; purpose?: string } = {},
+): Promise<string> {
+  const key = await importSigningKey(testServiceKeys(iss), {
+    iss,
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: { kind: "service", purpose, for: agentId },
+    aud: ["api", "repo"],
+    exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
 async function sealFor(
   principal: Principal,
   aud: readonly IssuerName[],
@@ -496,14 +516,19 @@ async function fakeAcceptanceAgent(s: Sent): Promise<Answer> {
   };
 }
 
-/** auth's `/service/signin/links`: S(api, admin) acting `for` a site administrator. */
+/** auth's `/service/signin/links`: S(api, admin): a link is made `on` the administrator's seal, revoked `for` them. */
 async function fakeSignInLinks(s: Sent): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
   if (isAnswer(opened)) return opened;
   const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
-  if (acting?.kind !== "for")
-    return { status: 403, body: { message: "Forbidden" } };
-  if (!SITE_ADMINS.has(acting.id))
+  const by =
+    acting?.kind === "on" && s.method === "POST" && "id" in acting.claims
+      ? acting.claims.id
+      : acting?.kind === "for" && s.method !== "POST"
+        ? acting.id
+        : undefined;
+  if (by === undefined) return { status: 403, body: { message: "Forbidden" } };
+  if (!SITE_ADMINS.has(by))
     return {
       status: 403,
       body: { message: "Must be a site administrator" },
@@ -1776,6 +1801,15 @@ async function fakeTenant(
       };
     return { status: 204, body: null };
   }
+  // The agents shut out of a repository, for its export: scout and one the directory doesn't name.
+  if (
+    s.method === "GET" &&
+    /^\/reach\/repos\/\d+\/shut-out(\?.*)?$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: { accountIds: [SCOUT_ID, 2 ** 40 + 999_999], next: null },
+    };
   // A repository's direct grants for its export: scout and one the directory doesn't name, then mona.
   const direct = /^\/reach\/repos\/\d+\/grants(\?.*)?$/.exec(s.path);
   if (s.method === "GET" && direct !== null)
@@ -2025,6 +2059,7 @@ const REPO_VIEW: Repo.View = {
   openPulls: 0,
   inside: false,
   record: false,
+  issueFiles: false,
   usage: null,
 };
 
@@ -2076,6 +2111,7 @@ const RECORD_SUMMARY = {
   projectsTotal: 0,
   projectActivity: [],
   activityMore: false,
+  workers: [],
   decisions: null,
   issues: null,
 };
@@ -2142,6 +2178,7 @@ const RECORD_PROJECTS = {
   ],
   next: "web",
   truncated: false,
+  workers: [],
   pending: false,
 };
 
@@ -3548,6 +3585,8 @@ interface FakeOptions {
   readonly account?: ((s: Sent) => Answer | undefined) | undefined;
   /** A RunnerQueue's answers (undefined: 404). */
   readonly runnerQueue?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A repository's keys object's answers (undefined: 404). */
+  readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -3707,6 +3746,10 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
             (st) => options.runnerQueue?.(st) ?? NOT_FOUND,
           ),
       },
+      KeysDomain: {
+        getByName: (name: string) =>
+          fakeStub("keys", name, sent, (st) => options.keys?.(st) ?? NOT_FOUND),
+      },
       InboxDomain: {
         getByName: (name: string) =>
           fakeStub(
@@ -3808,6 +3851,7 @@ export {
   dispatchSeal,
   fakeWorld,
   field,
+  keyUseSeal,
   newToken,
   update,
 };

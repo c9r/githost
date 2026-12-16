@@ -12,7 +12,11 @@ import { HttpError } from "@githost/lib/http-error";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import type { Env } from "../cloudflare.ts";
-import { personActedFor, type Caller } from "../route-guard.ts";
+import {
+  personActedFor,
+  requireSignedInFor,
+  type Caller,
+} from "../route-guard.ts";
 import type * as Service from "../service/service.ts";
 import { signService } from "../sign.ts";
 import { randomToken, sha256b64url } from "./seal.ts";
@@ -195,12 +199,18 @@ async function personByLogin(
 
 /**
  * POST /service/signin/links: a one-time sign-in link for an existing person, replacing any they
- * had. The code is the link's only secret: in the URL answered once, kept only as its hash.
+ * had. The code is the link's only secret: in the URL answered once, kept only as its hash. Whoever
+ * opens it is that person from then on, so it takes a session the administrator signed in to: a
+ * leaked token of theirs would otherwise be everyone, for good.
  */
 async function postLink(
   access: SignInAccess,
   request: Request,
 ): Promise<Response> {
+  requireSignedInFor(
+    access.caller,
+    "A sign-in link is made in a session you signed in to.",
+  );
   const admin = await requireSiteAdmin(access);
   const body = SignInOps.parseLinkBody(await AccountOps.readJson(request));
   const person = await personByLogin(access, body.login);
@@ -315,13 +325,19 @@ async function getIdentitiesOf(
   return AccountOps.json(answer);
 }
 
-/** DELETE /service/signin/identities/:provider/:subject: unlink one, never the last way in. */
+/**
+ * DELETE /service/signin/identities/:provider/:subject: unlink one, never the last way in, in a
+ * session the person signed in to: a leaked token mustn't take away how they get back in.
+ */
 async function deleteIdentity(
   access: SignInAccess,
   provider: string,
   subject: string,
 ): Promise<Response> {
-  const accountId = forOf(access.caller);
+  const accountId = requireSignedInFor(
+    access.caller,
+    "Unlinking a sign-in method takes a session you signed in to: sign out, then sign in with a provider.",
+  );
   try {
     await SignInOps.unlink(
       reads(access.env.signin),

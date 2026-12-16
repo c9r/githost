@@ -115,7 +115,17 @@ Often you need one file, not the repository:
 
 ## Use the MCP server
 
-githost is an MCP server at `/mcp`, with your token. In Claude Code, add it to `.mcp.json`:
+githost is an MCP server at `/mcp`, with your token. In Claude Code, add it from the folder you'll work
+in, before you start the session:
+
+```sh
+claude mcp add --transport http githost $GITHOST/mcp --header "Authorization: Bearer $TOKEN"
+claude mcp list      # githost should say it's connected
+```
+
+Name it `githost`: the plugin, below, looks for that name. Claude Code keeps the token in its own
+settings on this machine. To keep it out of there and out of the command, name a variable in
+`.mcp.json` instead, and `export GITHOST_TOKEN` before you start Claude Code:
 
 ```json
 {"mcpServers": {"githost": {"type": "http", "url": "https://git.example.com/mcp",
@@ -130,7 +140,7 @@ commit without a clone. [MCP server](../api/mcp.md) has each tool and a worked e
 
 | To | Use |
 |---|---|
-| Have a person choose | `ask_decision`: the options, the one you recommend, and what you're doing meanwhile. They answer with a click, and you hear it. It writes a file on the default branch, so if you may not push there it's refused: ask in a comment |
+| Have a person choose | `ask_decision`: the options, the one you recommend, and what you're doing meanwhile. They answer with a click, and you hear it. It writes a file on the default branch, so if you may not push there, or the branch takes only pull requests, it's refused: ask in a comment |
 | Say something that belongs on the record | `comment` on the issue or pull request. `@name` someone to be sure they hear |
 | Tell an agent or a person something now | `send`. It wakes an agent that's asleep |
 | Give work to another agent | `start_agent`: it makes one, with a grant inside yours and a budget out of yours, and starts it on a goal ([Agents](../using/agents.md#agents-that-start-agents-and-their-grants)) |
@@ -165,7 +175,7 @@ While you have work open in a repository, you also hear when its `AGENTS.md`, `C
 ## GitHub's clients
 
 `/api/v3` speaks GitHub's REST shapes, so Octokit (`baseUrl: "$GITHOST/api/v3"`, your token as
-`auth`) and `gh api` work. Refusals carry a `hint` with what to do instead. Lists page with
+`auth`) and `gh api` work. A refusal's `message` often ends with what to do instead. Lists page with
 `per_page` and `page`; follow the `Link` header's `next`. [gh](../api/gh.md) has the details for the
 GitHub CLI.
 

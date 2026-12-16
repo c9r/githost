@@ -53,6 +53,7 @@ import {
   SCOUT_ID,
   dispatchSeal,
   fakeWorld,
+  keyUseSeal,
   update,
   type FakeWorld,
 } from "./fakes.ts";
@@ -1550,6 +1551,7 @@ const CASES: readonly Case[] = [
         ["GET", "/:id/tables/:table"],
         ["GET", "/:id/collaborators"],
         ["GET", "/:id/teams"],
+        ["GET", "/:id/shut-out"],
         ["GET", "/:id/objects"],
         ["GET", "/:id/object"],
       ] as const
@@ -2563,6 +2565,23 @@ const CASES: readonly Case[] = [
   })),
   {
     method: "POST",
+    route: "/api/runner/keys/use",
+    name: "the engine's question about a saved key",
+    exact: true,
+    async run() {
+      const w = fakeWorld({
+        keys: () => ({ status: 200, body: { may: false, message: "no" } }),
+      });
+      const r = await call(w, "POST", "/api/runner/keys/use", {
+        auth: "Bearer " + (await keyUseSeal(2 ** 40 + 5)),
+        body: { key: "r501.1" },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
     name: "a runner's cache call, POST /lookup, on its dispatch's claims",
     exact: true,
@@ -2795,6 +2814,23 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/user/tokens/:token_id/runners",
+    name: "the runners a token registered",
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: tokenAccount });
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/user/tokens/" + TOKEN_ID + "/runners",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      expect(r.status).toBe(200);
+      return w;
+    },
+  },
   // Fine-grained tokens (tokens-ops.ts): the caller's own, and an agent's by its login.
   ...(
     [
@@ -2922,6 +2958,12 @@ const CASES: readonly Case[] = [
         "/api/v3/users/:agent/budget",
         "/api/v3/users/mona/scout/budget",
         { amount_usd: 1 },
+      ],
+      [
+        "GET",
+        "/api/v3/users/:agent/usage",
+        "/api/v3/users/mona/scout/usage",
+        undefined,
       ],
       [
         "POST",
@@ -3581,6 +3623,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
+      "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,
       "PUT /api/runner/sessions/:id/transcript": 3,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts": 1,
@@ -3612,6 +3655,7 @@ describe("each route's subrequest bound", () => {
             ["GET " + p + "/:id/tables/:table", 3 + 2],
             ["GET " + p + "/:id/collaborators", 3 + 4],
             ["GET " + p + "/:id/teams", 3 + 3],
+            ["GET " + p + "/:id/shut-out", 3 + 4],
             ["GET " + p + "/:id/objects", 3 + 2],
             ["GET " + p + "/:id/object", 3 + 2],
           ],
