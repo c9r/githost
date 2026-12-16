@@ -12,6 +12,7 @@
 //
 // Carrying one on moves the end of the tokens it already has (carryOn), so there's nothing to copy. A
 // person does it, signed in: a token that could would keep its own agents going.
+import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -234,12 +235,7 @@ function tell(
     const { n, login } = EndingSql.countUntold(sql, endsAt, warning);
     if (n === 0 || login === null) return;
     EndingSql.markTold(sql, endsAt, warning);
-    const on = new Date(endsAt).toLocaleDateString("en-US", {
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-      timeZone: "UTC",
-    });
+    const on = endDay(endsAt, true);
     NoticeOps.record(
       context,
       "tokens-ending:" + [endsAt, warning, now].join(":"),

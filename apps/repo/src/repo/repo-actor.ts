@@ -9,6 +9,8 @@
 //   answers not-found on the tombstone, so nothing writes. After: the job row is re-read before the
 //   next step.
 // - The wipe (deleteAll) is last, after every external resource is gone (backend-domain).
+import * as AuditActs from "../audit/audit-acts.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as KeysTold from "../keys/keys-told.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -71,7 +73,7 @@ const describe = (e: unknown): string =>
 /**
  * repo/delete: the window's parts after the request's tombstone (the directory row deleted, the
  * stream drained, the slot uncounted); then, once a purge began, the purge's (the stream drained of
- * `purged`, the Tenant's rows, the directory row and its name, the packs). Forward-only: the client
+ * `purged` and the audit log's copies, the Tenant's rows, the directory row and its name, the packs). Forward-only: the client
  * was told 204 (or 202).
  */
 async function receiveRepoDelete(context: Repo.Context): Promise<void> {
@@ -116,6 +118,11 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       RepoSql.markDeletionPart(context.sql, "purge_drained");
     }
     if (!job.unlisted) {
+      // The audit log goes with this object: first every copy of it reaches the owner's Tenant.
+      if (!AuditSql.drained(context.sql)) {
+        again(DRAIN_POLL_MS);
+        return;
+      }
       // Its storage stops counting here, with the purge and not the 15 minutes later its packs go.
       await context.ports.tenant.settle(repo.tenantId, {
         repoId: job.repoId,
@@ -123,8 +130,11 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
         bytes: 0,
         gone: true,
       });
-      await KeysTold.tellPurged(context);
-      await context.ports.tenant.unlist(repo.tenantId, job.repoId);
+      if (!(await KeysTold.tellPurged(context, job.cause))) {
+        again(DRAIN_POLL_MS);
+        return;
+      }
+      await context.ports.tenant.unlist(repo.tenantId, job.repoId, job.cause);
       RepoSql.markDeletionPart(context.sql, "unlisted");
     }
     // Part 5: the name, the open imports, then the packs.
@@ -178,9 +188,11 @@ function receiveRepoPurge(context: Repo.Context): Promise<void> {
     );
     return Promise.resolve();
   }
-  context.storage.transactionSync(() => {
-    RepoOps.beginPurge(context, null, now);
-  });
+  AuditActs.byNobody(
+    context,
+    { now, from: { act: job.cause?.act ?? null, why: "window-ended" } },
+    () => RepoOps.beginPurge(context, null, now),
+  );
   return Promise.resolve();
 }
 
@@ -248,6 +260,7 @@ type TransferRow = {
   readonly relisted: number;
   readonly settled: number;
   readonly failures: number;
+  readonly cause: string | null;
 };
 
 /**
@@ -262,7 +275,7 @@ async function receiveRepoTransfer(
   const job = context.sql
     .exec<TransferRow>(
       "SELECT from_tenant AS fromTenant, to_id AS toId, to_tenant AS toTenant, reservation_id AS reservationId, " +
-        "bytes, uncounted, relisted, settled, failures FROM repo_transfer WHERE generation = ?",
+        "bytes, uncounted, relisted, settled, failures, cause FROM repo_transfer WHERE generation = ?",
       message.generation,
     )
     .toArray()[0];
@@ -276,7 +289,7 @@ async function receiveRepoTransfer(
     );
   };
   try {
-    await KeysTold.tellMoved(context);
+    await KeysTold.tellMoved(context, RepoSql.causeOf(job.cause));
     if (job.uncounted === 0) {
       await context.ports.tenant.settle(job.fromTenant, {
         repoId,

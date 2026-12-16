@@ -279,6 +279,7 @@ function deliver(
   const number = itemNumber(event);
   if (number === null) return;
   const { sql, entity } = context;
+  // An issue file's has no row: its people are told by its own record.file_changed.
   const row = IssuesSql.selectRow(sql, number);
   if (row === undefined) return;
   const named = namedOf(event);
