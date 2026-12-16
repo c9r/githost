@@ -273,6 +273,25 @@ const AGENT: Principal = {
   grantVersion: 0,
 };
 
+/** A backup job's token (program#375), as a seal carries it. */
+const BACKUP_TOKEN = {
+  token: {
+    id: "t-backup",
+    scopes: { instance_export: "read" },
+    repos: [],
+    refs: null,
+    paths: null,
+    expiresAt: Date.now() + 86_400_000,
+    agentsOrg: null,
+  },
+  credential: {
+    kind: "token",
+    id: "t-backup",
+    expiresAt: Date.now() + 86_400_000,
+    madeSignedIn: true,
+  },
+} as const satisfies Pick<Principal, "token" | "credential">;
+
 /** The site administrators auth's fake knows. */
 const SITE_ADMINS: ReadonlySet<number> = new Set([101]);
 
@@ -301,7 +320,9 @@ type AccountName =
   | "connector"
   | "narrow"
   | "wide"
-  | "manager";
+  | "manager"
+  | "backup"
+  | "lapsed";
 
 /** Each world's accounts, with fresh tokens: the seal cache is per isolate, shared by tests. */
 function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
@@ -346,6 +367,18 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
           agentsOrg: null,
         },
       },
+      kind: "p",
+    },
+    // mona's backup token (program#375): instance_export alone, no repositories, made signed in.
+    backup: {
+      token: newToken("p", 101) + "b",
+      principal: { ...ADMIN, ...BACKUP_TOKEN },
+      kind: "p",
+    },
+    // The same made by hubot, who isn't a site administrator: auth's maker check would refuse it.
+    lapsed: {
+      token: newToken("p", 102) + "b",
+      principal: { ...PERSON, ...BACKUP_TOKEN },
       kind: "p",
     },
     // hubot's that manages an organization's agents; auth says whose (the fakes don't).
