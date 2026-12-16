@@ -467,17 +467,29 @@ function whoAndWhen(
   other: string,
   rows: readonly OverlapSql.PathRow[],
   now: number,
-): string {
+): { readonly who: string; readonly when: string } {
   const last = rows.reduce((a, b) => (b.pushedAt > a.pushedAt ? b : a));
   const login =
     last.agentId === null
       ? null
       : RefsSql.selectPusherLogin(context.sql, other, last.agentId);
-  return (
-    (login === null ? "" : ", by " + login) +
-    ", pushed " +
-    agoOf(last.pushedAt, now)
-  );
+  return {
+    who: login === null ? "" : ", by " + login,
+    when: ", pushed " + agoOf(last.pushedAt, now),
+  };
+}
+
+/**
+ * A line within LINE_CHARS that never cuts a name: who and when whole when they fit, else who
+ * alone, else neither (the line itself cut, as before).
+ */
+function fitted(
+  line: string,
+  tail: { readonly who: string; readonly when: string },
+): string {
+  for (const t of [tail.who + tail.when, tail.who])
+    if (line.length + t.length <= LINE_CHARS) return line + t;
+  return cut(line);
 }
 
 /** Where a notice points: the API's overlaps for the told side's own ref (its thread, too). */
@@ -967,15 +979,15 @@ function pushLines(
       if (lines.length >= PUSH_LINES - 1) continue;
       const names = [...new Set(rows.map((r) => r.path))].toSorted();
       lines.push(
-        cut(
+        fitted(
           "overlap: " +
             (names[0] ?? "") +
             (names.length > 1
               ? " and " + String(names.length - 1) + " more"
               : "") +
             " also changing on " +
-            whereOf(other, prOf(context, other)) +
-            whoAndWhen(context, other, rows, now),
+            whereOf(other, prOf(context, other)),
+          whoAndWhen(context, other, rows, now),
         ),
       );
     }
@@ -1181,6 +1193,7 @@ function workOn(
 export {
   workOn,
   pushLines,
+  fitted,
   indexed,
   refMoved,
   foldStep,

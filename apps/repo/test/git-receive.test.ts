@@ -20,6 +20,7 @@ import type {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
 import type { SandboxEventInput } from "@githost/hooks/types";
+import * as OverlapOps from "../src/overlap/overlap-ops.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -1803,6 +1804,17 @@ describe("RepoService POST /git/receive", () => {
         },
       },
     });
+  });
+
+  it("never cuts a name to fit a line: when goes first, then who", () => {
+    const tail = { who: ", by octo/mapper", when: ", pushed 5 min ago" };
+    const at = (n: number): string => "x".repeat(n);
+    expect(OverlapOps.fitted(at(100), tail)).toBe(
+      at(100) + ", by octo/mapper, pushed 5 min ago",
+    );
+    expect(OverlapOps.fitted(at(180), tail)).toBe(at(180) + ", by octo/mapper");
+    expect(OverlapOps.fitted(at(190), tail)).toBe(at(190));
+    expect(OverlapOps.fitted(at(250), tail)).toBe(at(199) + "…");
   });
 
   it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
