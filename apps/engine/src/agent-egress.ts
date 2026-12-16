@@ -15,7 +15,11 @@
 //
 // Subrequests: the runner protocol 1, the disk 1 (R2), Claude 3 (may it, the call, and what it used,
 // told after the answer ends).
-import type { R2Bucket, R2Object } from "@cloudflare/workers-types";
+import type {
+  R2Bucket,
+  R2Object,
+  R2PutOptions,
+} from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as AgentGithost from "./agent-githost.ts";
 import { GATEWAY_HOST } from "./agent-start.ts";
@@ -288,10 +292,16 @@ async function disk(
       }
       let put: R2Object | null;
       try {
-        put = await egress.folders.put(key, request.body, {
-          ...(sha256 === null ? {} : { sha256 }),
-          ...([...onlyIf.keys()].length === 0 ? {} : { onlyIf }),
-        });
+        // Two calls, not one with onlyIf spread in: only the conditional overload says R2 may
+        // answer null, so the type of `put` keeps the precondition's failure.
+        const options: R2PutOptions = sha256 === null ? {} : { sha256 };
+        put =
+          [...onlyIf.keys()].length === 0
+            ? await egress.folders.put(key, request.body, options)
+            : await egress.folders.put(key, request.body, {
+                ...options,
+                onlyIf,
+              });
       } catch (e) {
         if (sha256 === null) throw e;
         throw new HttpError({
@@ -300,9 +310,6 @@ async function disk(
           message: `Not kept: R2 didn't take it as the bytes hashed (${e instanceof Error ? e.message : String(e)})`,
         });
       }
-      // R2 answers null when onlyIf fails; workers-types' overload for options without a literal
-      // `onlyIf` says it never does, so the narrowing below is the types' mistake, not dead code.
-      // oxlint-disable-next-line typescript/no-unnecessary-condition
       if (put === null)
         throw new HttpError({
           status: 412,
