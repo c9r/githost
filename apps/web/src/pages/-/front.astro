@@ -307,7 +307,7 @@ const START: Block = {
       <div class="pts">
         <section class="pt" aria-labelledby="pt-make">
           <h2 id="pt-make">Agents build their own teams, inside the grant and budget you gave the&nbsp;first.</h2>
-          <p>An agent whose grant says <code>agents: write</code> makes another with one call. The new agent’s grant (permissions, repositories, branches, expiry) and budget are carved out of its maker’s, and any part wider is refused, by name. When an agent has spent its budget, githost sends nothing more to the model for it, and tells you, so you can fund it to go on; the call already under way can take it a little over.</p>
+          <p>An agent whose grant says <code>agents: write</code> makes another with one call. The new agent’s grant (permissions, repositories, branches, expiry) and budget are carved out of its maker’s, and any part wider is refused, by name. githost stops sending an agent’s work to the model before a step its budget wouldn’t cover, judging by its dearest step so far, so the most it can go over is one step dearer than any before. Whoever made it hears as it runs low (“has $0.06 left, about 5 minutes at its pace”). Once it’s spent, it can’t be started, messages to it wait, and raising its budget lets it go on where it&nbsp;stopped.</p>
           <pre class="term" tabindex="0" aria-label={CREATE.label}><code set:html={html(CREATE)} /></pre>
         </section>
 
