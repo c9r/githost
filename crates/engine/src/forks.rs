@@ -27,7 +27,7 @@ use gix::objs::{Find, FindExt, FindHeader, Kind};
 use gix_pack::data::output::{Count, count::PackLocation};
 use serde_json::{Value, json};
 
-use super::{Cfg, RemoveOnDrop, Res, Using, Written, adopt_local, index_into, marker, new_objects, objects_dir, odb, parse_oids, record, upload, valid_key, valid_repo, write_counts};
+use super::{Cfg, RemoveOnDrop, Res, Using, Written, adopt_local, delete_object, index_into, marker, new_objects, objects_dir, odb, parse_oids, record, upload, valid_key, valid_repo, write_counts};
 use crate::protect::Both;
 use crate::ranged::{self, Live};
 
@@ -168,8 +168,12 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     let bytes = std::fs::metadata(&path)?.len();
     upload(cfg, &r.key, &path)?;
     let o = index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&path)?))?;
-    if let Some(i) = &o.index_path {
-        ranged::store_index(cfg, &r.key, i);
+    // Stored with its index, or not at all (the delete takes both).
+    if let Some(i) = &o.index_path
+        && let Err(e) = ranged::store_index(cfg, &r.key, i)
+    {
+        delete_object(cfg, &r.key);
+        return Err(e);
     }
     record(cfg, repo, &r.key, &o)?;
     let idx = gix_pack::index::File::at(o.index_path.as_ref().ok_or("no index path")?, gix::hash::Kind::Sha1)?;
