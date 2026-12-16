@@ -341,7 +341,9 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   .board-col-acts { display: inline-flex; align-items: center; gap: var(--space-1); }
   .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
   .board-col-h .count, .board-lane-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .board-col-h { min-width: 0; align-items: center; overflow-wrap: break-word; }
+  .board-col-h { min-width: 0; overflow-wrap: break-word; }
+  /* The count shares the name's baseline; the dot has none, so it centers on the row. */
+  .board-col-h > .col-dot { align-self: center; }
   .board-col-head { flex-wrap: wrap; row-gap: 0; }
   /* Over its limit: waiting on someone, not broken, so attention, never danger. */
   .board-col-h .count-over { color: var(--fg-attention); font-weight: var(--fw-semibold); }
