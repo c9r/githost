@@ -68,12 +68,14 @@ function actAudited<T>(
 /** Write an entry under the act in force; throws when there is none. */
 function insertAuditEntry(sql: SqlStorage, def: Audit.Def): void {
   sql.exec(
-    "INSERT INTO audit_entry (what, who_kind, who_id, on_kind, on_id, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO audit_entry (what, who_kind, who_id, on_kind, on_id, before, after) " +
+      "VALUES (?, ?, json_extract(?, '$'), ?, json_extract(?, '$'), ?, ?)",
     def.what,
+    // An id goes as JSON: a number is bound as a real, and would be written as 5.0.
     def.who?.kind ?? null,
-    def.who?.id ?? null,
+    def.who === null ? null : JSON.stringify(def.who.id),
     def.on.kind,
-    def.on.id,
+    JSON.stringify(def.on.id),
     def.before === null ? null : JSON.stringify(def.before),
     def.after === null ? null : JSON.stringify(def.after),
   );
@@ -90,7 +92,8 @@ function noteAuditName(
   sql.exec(
     "INSERT INTO audit_name (kind, id, name, at) VALUES (?, ?, ?, ?)",
     kind,
-    id,
+    // As text: a number is bound as a real, and would be kept as 5.0.
+    String(id),
     name,
     now,
   );

@@ -521,6 +521,7 @@ describe("a plan's refusal", () => {
     expect(await r.json()).toEqual({
       message: "no room",
       type: "over-limit",
+      code: "storage_limit",
       hint: page,
       plan_limit: {
         code: "storage_limit",

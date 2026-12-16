@@ -449,16 +449,7 @@ function insertOpened(
       ? { kind: "author", accounts: [acting.actor.accountId] }
       : { kind: "reviewers", accounts: [] },
   });
-  PullsSql.insertRevision(
-    sql,
-    number,
-    1,
-    head.oid,
-    base.oid,
-    acting.actor,
-    acting.countsAs,
-    now,
-  );
+  PullsSql.insertRevision(sql, number, 1, head.oid, base.oid, acting.act, now);
   IssuesOps.emit(
     access,
     acting,
@@ -740,6 +731,13 @@ interface HeadMove {
   readonly base: Repo.Oid;
   /** The head was rewritten, not fast-forwarded. */
   readonly forced: boolean;
+  /** The act that moved it: a CI job's too, which `by` isn't. */
+  readonly act: Acts.Def;
+  /**
+   * It changes files its pusher's credential or grant leaves out, or whose paths weren't read. A
+   * proposal's alone: a branch's push of any is refused.
+   */
+  readonly pastPaths: boolean;
   /**
    * Files whose comments go stale now. A push passes none: it can't read the engine in its
    * transaction, so pulls/outdate reads the pushed paths after it (PullsActor).
