@@ -112,6 +112,17 @@ workflow file that differs there runs without the secrets and with a read-only t
 proposal (a push to `refs/for/`) that changes files outside the folders its author may write. Nothing
 is refused and nothing waits. The run's page says why.
 
+`pull_request_target` is the exception, as on GitHub: it runs the **default branch's** workflow at
+its last commit for anyone's pull request, as the repository's own run, with its secrets and no
+approval. So a public repository holds it until an admin allows it under **Settings › Secrets and
+variables**, and each run it would have started fails, saying how. A private repository runs it,
+since only people who can read the repository can fork it. Whatever is allowed:
+
+- its token is **read-only** unless the workflow's `permissions:` asks for more;
+- its jobs can't check out a fork's commits: githost lends them none, so `actions/checkout` of the
+  pull's head fails. GitHub's `allow-unsafe-pr-checkout` isn't supported yet;
+- it reads the default branch's cache but writes only a scope of its own, `refs/pull/<n>/target`.
+
 ## Related
 
 - [Pull requests](pull-requests.md): required checks and the merge queue.
@@ -166,6 +177,11 @@ even by YAML 1.1 tools that make it `true`.
   **base** branch), `paths`, `paths-ignore`. `github.event` is the body GitHub's webhook has, so
   `github.event.pull_request.merged` and `github.event.label.name` read as they do there. The run is
   at the pull's head, whatever the type.
+- **pull_request_target**: `pull_request`'s `types` and filters, with branches matched against the
+  pull's base. The run is the default branch's workflow at its last commit: `GITHUB_REF` is the
+  default branch, `GITHUB_SHA` its tip, and `github.event` the pull's webhook body (its head under
+  `pull_request.head`). `paths` filters read what the pull changes. See
+  [Secrets and forks](#secrets-and-forks) for what it may do.
 - **merge_group**: `types` (only `checks_requested`, the default), `branches`,
   `branches-ignore` (matched against the branch the group merges into). No `paths` filters, as
   on GitHub.
@@ -185,7 +201,7 @@ even by YAML 1.1 tools that make it `true`.
   with no `types` runs once for each; name the one you want. A draft's `created`, `edited` and
   `deleted` start nothing, and a release whose tag doesn't exist yet starts nothing.
   `github.event` is the body GitHub's webhook has, assets included.
-- **Other GitHub events** (`workflow_run`, `pull_request_target`, `workflow_call`, ...)
+- **Other GitHub events** (`workflow_run`, `workflow_call`, ...)
   are accepted so existing files parse, and don't start anything yet. The workflow's page under **Actions** names the ones its file asks
   for, and says when they're all it asks for, so nothing starts it. An unknown event name is an error.
 
@@ -399,7 +415,8 @@ lines, so another set of paths is another cache (as on GitHub).
 `refs/heads/<branch>`, `refs/tags/<tag>`, or `refs/pull/<n>/head` for a pull request, from a
 fork or not. It reads its own scope, then (a pull request) its base branch's, then the default
 branch's, decided when it asks. So a pull request can use `main`'s cache but never write to it,
-and nothing a pull request saves is seen by any branch or other pull request.
+and nothing a pull request saves is seen by any branch or other pull request. A
+`pull_request_target` run is at the default branch, and writes `refs/pull/<n>/target` instead.
 
 **Size.** A repository's caches hold at most 10 GiB in all (`PATCH …/actions/cache/usage-policy`
 sets less). Saving reserves its size first: the least recently used entries are evicted to make
@@ -483,6 +500,7 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   changes are already on the default branch is fine, and so is a new tag or branch at any commit
   that was already a branch's tip here.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
+  A `pull_request_target` run is the repository's own, and gets what its `permissions:` ask for.
 - Within those permissions it opens, edits and labels issues and pull requests, comments, requests reviews,
   makes releases and their assets, commits files, reports checks and statuses, and re-runs or
   cancels runs, through `gh`, `/api/v3` or `/api/graphql`.
@@ -622,6 +640,8 @@ from the same release as the instance it serves; an older one can't run the new 
 - A waiting `concurrency:` run shows `queued`, not `pending`.
 - Runs from forks: approval is required whenever the author can't write (GitHub's
   "first-time contributors" default is narrower), and org or team writers wait too.
+- `pull_request_target` is allowed for the whole repository, not by workflow file, and has no
+  `allow-unsafe-pr-checkout`: its jobs never check out a fork's commits.
 
 <!-- The section below is the gateway's (apps/gateway/src/ci/). -->
 

@@ -11,6 +11,11 @@ interface DispatchPull {
   readonly baseRef: string;
   readonly baseSha: string;
   readonly headRef: string;
+  /**
+   * The pull's head commit, for a pull_request_target dispatch, whose own sha is the default branch's
+   * tip: what its changed paths are counted at, and what its jobs may never fetch from a fork.
+   */
+  readonly headSha?: string | undefined;
   readonly action?: string | undefined;
   readonly fork?: boolean | undefined;
   readonly author?: string | undefined;
