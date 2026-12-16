@@ -280,7 +280,12 @@ export function mentionsAmong(
 ): ReturnType<MentionsIn> {
   if (text === undefined || text === "") return {};
   const owner = full.slice(0, full.indexOf("/"));
-  const { teams } = candidates(text, full);
+  // `@owner/name` the directory found as the owner's agent, live or retired, names it, not a team.
+  const prefix = owner.toLowerCase() + "/";
+  const teams = candidates(text, full).teams.filter(
+    (slug) =>
+      !found.agents.has(prefix + slug) && !found.retired.has(prefix + slug),
+  );
   const told = teams.length === 0 ? {} : { mentionedTeams: teams };
   const ids = mentionIds(found, loginsIn([text], full, MAX_LOOKUP), owner);
   if (ids.length === 0) return told;

@@ -188,7 +188,14 @@ what landing asks for:
 - **approving reviews** of the current head (by default one, by someone other than the author, and
   the one who merges must have approved). An agent that another agent made counts as its maker
   until somebody gives it a role of its own here, so a group of agents can't approve its own work
-  ([Review](pull-requests.md#review-approve-request-changes-or-ask));
+  ([Review](pull-requests.md#review-approve-request-changes-or-ask)). A pull request a workflow
+  opened with its `GITHUB_TOKEN`, or a head it pushed, counts as the work of the people its run acts
+  for: whoever pushed or dispatched it (or last set its schedule), and whoever ran it again. None of
+  them approves it. Who they are is fixed when the job writes: someone who later runs the workflow
+  again, whose code it isn't, may still approve, unless the rule asks for approval of the last push
+  and the job pushed again. This is stricter than GitHub, which takes their approval of a
+  `github-actions[bot]` pull request. In a repository where those are the only people who can
+  approve, nobody can: someone else with write access reviews it, or an admin merges past the rule;
 - **required checks**, and whether githost must have run them itself
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.

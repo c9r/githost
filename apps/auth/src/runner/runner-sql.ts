@@ -6,12 +6,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/runner/0001-initial.sql";
 import migration0002 from "../../migrations/runner/0002-container.sql";
+import migration0003 from "../../migrations/runner/0003-allowed.sql";
 import * as Runner from "./runner.ts";
 
 /** The runner aspect's migrations, spread into the Domain's list. Append only. */
 const runnerMigrations: readonly Migration[] = [
   { aspect: "runner", version: 1, name: "initial", sql: migration0001 },
   { aspect: "runner", version: 2, name: "container", sql: migration0002 },
+  { aspect: "runner", version: 3, name: "allowed", sql: migration0003 },
 ];
 
 const RUNNER_COLUMNS =
@@ -222,7 +224,110 @@ function unplaceSession(
     .toArray()[0];
 }
 
+/** Who may start agents on a computer besides whoever registered it, oldest first. */
+function selectAllowed(sql: SqlStorage, ref: Runner.Ref): Runner.Allowed[] {
+  return sql
+    .exec<Runner.Allowed>(
+      "SELECT allowedId, addedBy, addedAt FROM RunnerAllowed WHERE accountId = ? AND runnerId = ? " +
+        "ORDER BY addedAt, allowedId LIMIT ?",
+      ref.accountId,
+      ref.id,
+      Runner.MAX_ALLOWED,
+    )
+    .toArray();
+}
+
+/** Whether `allowedId` is on the computer's list. */
+function isAllowed(
+  sql: SqlStorage,
+  ref: Runner.Ref,
+  allowedId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM RunnerAllowed WHERE accountId = ? AND runnerId = ? AND allowedId = ?",
+        ref.accountId,
+        ref.id,
+        allowedId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The owner's computers that `allowedId` is on the list of. */
+function selectAllowedRunners(
+  sql: SqlStorage,
+  accountId: number,
+  allowedId: number,
+): Set<string> {
+  return new Set(
+    sql
+      .exec<{ runnerId: string }>(
+        "SELECT runnerId FROM RunnerAllowed WHERE accountId = ? AND allowedId = ? LIMIT ?",
+        accountId,
+        allowedId,
+        Runner.MAX_RUNNERS,
+      )
+      .toArray()
+      .map((row) => row.runnerId),
+  );
+}
+
+function countAllowed(sql: SqlStorage, ref: Runner.Ref): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM RunnerAllowed WHERE accountId = ? AND runnerId = ?",
+      ref.accountId,
+      ref.id,
+    )
+    .one().n;
+}
+
+/** A change to the list, and its record: false when it changed nothing. */
+function changeAllowed(
+  sql: SqlStorage,
+  ref: Runner.Ref,
+  change: Runner.AllowedChange,
+): boolean {
+  const changed =
+    change.change === "added"
+      ? sql.exec(
+          "INSERT INTO RunnerAllowed (accountId, runnerId, allowedId, addedBy, addedAt) VALUES (?, ?, ?, ?, ?) " +
+            "ON CONFLICT DO NOTHING",
+          ref.accountId,
+          ref.id,
+          change.allowedId,
+          change.changedBy,
+          change.at,
+        ).rowsWritten > 0
+      : sql.exec(
+          "DELETE FROM RunnerAllowed WHERE accountId = ? AND runnerId = ? AND allowedId = ?",
+          ref.accountId,
+          ref.id,
+          change.allowedId,
+        ).rowsWritten > 0;
+  if (changed)
+    sql.exec(
+      "INSERT INTO RunnerAllowedChange (accountId, runnerId, allowedId, change, changedBy, through, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ref.accountId,
+      ref.id,
+      change.allowedId,
+      change.change,
+      change.changedBy,
+      change.through,
+      change.at,
+    );
+  return changed;
+}
+
 export {
+  selectAllowed,
+  isAllowed,
+  selectAllowedRunners,
+  countAllowed,
+  changeAllowed,
   runnerMigrations as migrations,
   selectRunner as select,
   selectRunnerByHash as selectByHash,

@@ -1188,7 +1188,7 @@ describe("refs", () => {
                 {
                   module: "register.ts",
                   name: "freeze",
-                  event: "push",
+                  event: "pre-receive",
                   ref: null,
                   // No path filter: every update to any ref, a deletion's too.
                   paths: null,
@@ -1240,7 +1240,7 @@ describe("refs", () => {
       (_instance: RepoDomain, s: DurableObjectState) => ({
         topic: RefsSql.select(s.storage.sql, "refs/heads/topic")?.oid,
         old: RefsSql.select(s.storage.sql, "refs/heads/old")?.oid,
-        runs: PushHooksSql.selectRuns(s.storage.sql, 10, null).map(
+        runs: PushHooksSql.selectRuns(s.storage.sql, 10, null, true).map(
           (r) => r.outcome,
         ),
       }),
@@ -1250,7 +1250,7 @@ describe("refs", () => {
       old: undefined,
       runs: ["refuse", "refuse"],
     });
-    expect(asked).toEqual(["/push", "/push"]);
+    expect(asked).toEqual(["/pre-receive", "/pre-receive"]);
   });
 
   it("refuses a restore over a protected branch that doesn't allow force pushes", async () => {

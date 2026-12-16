@@ -3044,7 +3044,11 @@ function fakePulls(s: Sent): Answer | undefined {
     body: "So far.",
     submittedAt: null,
   };
-  const drafts = { review: pending, comments: [{ ...line, reviewId: 4 }] };
+  // The draft names a team, which shares the review's one limit of teams with its summary.
+  const drafts = {
+    review: pending,
+    comments: [{ ...line, reviewId: 4, body: "Why? @acceptance/drafted" }],
+  };
   const ok = (body: unknown): Answer => ({ status: 200, body });
   const thread = {
     threadId: 7,
@@ -3130,6 +3134,8 @@ function fakePulls(s: Sent): Answer | undefined {
   };
   if (s.method === "PUT" && /^\/pulls\/\d+\/queue$/.test(path))
     return { status: 201, body: entry };
+  if (s.method === "DELETE" && /^\/pulls\/\d+\/queue$/.test(path))
+    return { status: 204, body: null };
   if (s.method === "GET" && path === "/merge-queue")
     return {
       status: 200,

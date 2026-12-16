@@ -22,6 +22,8 @@ import migration0011 from "../../../migrations/reach/0011-invitations-made.sql";
 import migration0012 from "../../../migrations/reach/0012-role-askers.sql";
 import migration0013 from "../../../migrations/reach/0013-agents-made.sql";
 import migration0014 from "../../../migrations/reach/0014-agent-stops.sql";
+import migration0015 from "../../../migrations/reach/0015-agent-keys.sql";
+import migration0016 from "../../../migrations/reach/0016-audit.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -51,6 +53,9 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 12, name: "role-askers", sql: migration0012 },
   { aspect: "reach", version: 13, name: "agents-made", sql: migration0013 },
   { aspect: "reach", version: 14, name: "agent-stops", sql: migration0014 },
+  { aspect: "reach", version: 15, name: "agent-keys", sql: migration0015 },
+  // After the audit log's own (tenant-domain.ts MIGRATIONS): its triggers write there.
+  { aspect: "reach", version: 16, name: "audit", sql: migration0016 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -469,6 +474,18 @@ function staleMemberLogins(
     )
     .toArray()
     .map((r) => r.accountId);
+}
+
+/** Whether the directory was asked for this login before. */
+function loginAsked(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM logins WHERE account_id = ? AND refreshed_at > 0",
+        accountId,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** A person's login as the directory has it now (null: the directory doesn't know it). */
@@ -1748,6 +1765,8 @@ interface GrantRow {
   readonly version: number;
   readonly limits: string | null;
   readonly stopped: Reach.AgentStop | null;
+  /** When it last had no grant at all; null: never. */
+  readonly endedAt: number | null;
 }
 
 type StoredGrantRow = {
@@ -1755,16 +1774,18 @@ type StoredGrantRow = {
   limits: string | null;
   stoppedAt: number | null;
   stoppedBy: string | null;
+  endedAt: number | null;
 };
 
 const GRANT_COLUMNS =
-  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy";
+  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy, ended_at AS endedAt";
 
 function grantRowOf(row: StoredGrantRow): GrantRow {
-  const { version, limits, stoppedAt, stoppedBy } = row;
+  const { version, limits, stoppedAt, stoppedBy, endedAt } = row;
   return {
     version,
     limits,
+    endedAt,
     stopped:
       stoppedAt === null || stoppedBy === null
         ? null
@@ -1782,18 +1803,21 @@ function putGrant(
   version: number,
   limits: string | null,
   stopped: Reach.AgentStop | null,
+  endedAt: number | null,
 ): GrantRow {
   sql
     .exec(
-      "INSERT INTO agent_grants (account_id, version, limits, stopped_at, stopped_by) VALUES (?, ?, ?, ?, ?) " +
+      "INSERT INTO agent_grants (account_id, version, limits, stopped_at, stopped_by, ended_at) VALUES (?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits, " +
-        "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by " +
+        "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by, " +
+        "ended_at = COALESCE(excluded.ended_at, agent_grants.ended_at) " +
         "WHERE excluded.version >= agent_grants.version RETURNING account_id",
       accountId,
       version,
       limits,
       stopped?.at ?? null,
       stoppedBy,
+      endedAt,
     )
     .toArray();
   return grantRowOf(
@@ -1804,6 +1828,65 @@ function putGrant(
       )
       .one(),
   );
+}
+
+/** A repository where the agent was given a key. Again, it changes nothing. */
+function insertAgentKeys(
+  sql: SqlStorage,
+  agentId: number,
+  repoId: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO agent_keys (agent_id, repo_id) VALUES (?, ?) " +
+        "ON CONFLICT DO NOTHING RETURNING repo_id",
+      agentId,
+      repoId,
+    )
+    .toArray();
+}
+
+/** The agent is gone for good, so it's never given a key again: nobody is above it on its account. */
+function deleteAgentKeys(sql: SqlStorage, agentId: number): void {
+  sql
+    .exec(
+      "DELETE FROM agent_keys WHERE agent_id = ? RETURNING repo_id",
+      agentId,
+    )
+    .toArray();
+}
+
+/** Whether any agent below `agentId` was ever given a key. One whose chain isn't kept counts as below. */
+function hasAgentKeysBelow(sql: SqlStorage, agentId: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT k.agent_id FROM agent_keys k LEFT JOIN accounts a ON a.account_id = k.agent_id " +
+          "WHERE k.agent_id <> ? AND (a.chain IS NULL OR json_type(a.chain) <> 'array' OR " +
+          "EXISTS (SELECT 1 FROM json_each(a.chain) WHERE value = ?)) LIMIT 1",
+        agentId,
+        agentId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The repositories where the agent was ever given a key, by id past `after`, up to `limit`. */
+function selectAgentKeys(
+  sql: SqlStorage,
+  agentId: number,
+  after: number,
+  limit: number,
+): readonly number[] {
+  return sql
+    .exec<{ repoId: number }>(
+      "SELECT repo_id AS repoId FROM agent_keys WHERE agent_id = ? AND repo_id > ? ORDER BY repo_id LIMIT ?",
+      agentId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((row) => row.repoId);
 }
 
 /** An agent's grant row here; undefined when none was delivered. */
@@ -1854,6 +1937,7 @@ export {
   listMembers,
   listMembersByLogin,
   oldestMemberLogin,
+  loginAsked,
   selectLoginsDue,
   setLoginsDue,
   setMemberLogin,
@@ -1913,5 +1997,9 @@ export {
   selectRepoInvitations,
   listInvitations,
   putGrant,
+  hasAgentKeysBelow,
+  deleteAgentKeys,
+  insertAgentKeys,
+  selectAgentKeys,
   selectGrant,
 };

@@ -1,4 +1,4 @@
-// The hooks Worker's typed client (contract.ts), for repo's push path: one POST per call, JSON in
+// The hooks Worker's typed client (contract.ts), for repo: one POST per call, JSON in
 // and out. A transport failure, or an answer that isn't one, is a call that didn't run ("threw"),
 // so the push decides by each hook's failure mode as it does for a runtime's throw.
 import type { Fetcher } from "@cloudflare/workers-types";
@@ -6,8 +6,7 @@ import {
   ROUTES,
   type HooksAnswer,
   type EventRequest,
-  type PushedRequest,
-  type PushRequest,
+  type PreReceiveRequest,
   type RegisterRequest,
 } from "./contract.ts";
 
@@ -52,7 +51,7 @@ function isAnswer(v: unknown): v is HooksAnswer {
 async function post(
   hooks: HooksService,
   path: string,
-  body: RegisterRequest | PushRequest | PushedRequest | EventRequest,
+  body: RegisterRequest | PreReceiveRequest | EventRequest,
 ): Promise<HooksAnswer> {
   const t = Date.now();
   try {
@@ -90,21 +89,13 @@ export function register(
 /** Judge a push's ref changes, before refs move. */
 export function judge(
   hooks: HooksService,
-  req: PushRequest,
+  req: PreReceiveRequest,
 ): Promise<HooksAnswer> {
-  return post(hooks, ROUTES.push, req);
-}
-
-/** React to a ref update, after it moved. */
-export function react(
-  hooks: HooksService,
-  req: PushedRequest,
-): Promise<HooksAnswer> {
-  return post(hooks, ROUTES.pushed, req);
+  return post(hooks, ROUTES.preReceive, req);
 }
 
 /** React to something that happened in the repository. */
-export function reactToEvent(
+export function react(
   hooks: HooksService,
   req: EventRequest,
 ): Promise<HooksAnswer> {
