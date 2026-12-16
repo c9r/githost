@@ -5142,7 +5142,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-pushhooks.ts:16",
     check:
       "push-hooks paging: per_page clamped 1..100; before must be a safe integer, else 422.",
-    system: "apps/repo/src/pushhooks/pushhooks-http.ts:17",
+    system: "apps/repo/src/pushhooks/pushhooks-http.ts:21",
     anchor: "function pageOf(",
     status: "same",
     how: "",
