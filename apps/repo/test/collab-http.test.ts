@@ -563,10 +563,15 @@ describe("team mentions over HTTP", () => {
     expect(
       await tells(MEMBER, "POST", "/decisions/" + String(d?.id), {
         action: "feedback",
+        // Only a delegate's `to` is read, and checked.
+        to: OTHER,
         note: named.body,
         mentionedTeams: ["core"],
       }),
     ).toEqual({ status: 200, ...once });
+    expect(
+      f.calls.filter((c) => c.startsWith("people") || c.startsWith("ended")),
+    ).toEqual([]);
   });
 
   it("tells everyone on a big team, the write's own call the first page and the rest from the queue", async () => {

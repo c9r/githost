@@ -152,7 +152,7 @@ async function routeDecisions(
         asks.ref === undefined ? {} : { ref: asks.ref },
       );
       // Handed on to an account: as an ask, someone who reads this repository, no organization.
-      if (typeof input.to === "number") {
+      if (input.action === "delegate" && typeof input.to === "number") {
         await mustReach(access, "to", [input.to], "people");
         await mustBeLive(access, "to", input.to);
       }
