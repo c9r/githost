@@ -235,6 +235,9 @@ void describe("ContainerEgress", () => {
   void it("answers nothing else: CI's calls, the key's own question, the API, git", async () => {
     for (const [method, path] of [
       ["POST", "/api/runner/claude"],
+      ["POST", "/api/runner/ended"],
+      ["POST", "/api/runner/report/../ended"],
+      ["POST", "/api/runner/%65nded"],
       ["POST", "/api/runner/ci/dispatches/d/runs"],
       ["POST", "/api/runner/x/../claude"],
       ["POST", "/api/runner/%2e%2e/runner/claude"],
@@ -317,10 +320,10 @@ void describe("ContainerEgress", () => {
       }),
     };
     assert.deepEqual(await call("POST", "/claude/v1/messages", SENT), {
-      status: 403,
+      status: 400,
       body: JSON.stringify({
         type: "error",
-        error: { type: "permission_error", message: "Give a key" },
+        error: { type: "invalid_request_error", message: "Give a key" },
       }),
     });
     for (const status of [401, 500]) {
@@ -331,13 +334,29 @@ void describe("ContainerEgress", () => {
     assert.equal(claude.length, 0);
   });
 
+  void it("ends the turn when Anthropic refuses the key, in its words, and lets it retry what may pass", async () => {
+    const refusal = '{"type":"error","error":{"message":"invalid x-api-key"}}';
+    for (const [status, seen] of [
+      [401, 400],
+      [403, 400],
+      [429, 429],
+      [529, 529],
+    ] as const) {
+      says = { status, body: refusal };
+      assert.deepEqual(await call("POST", "/claude/v1/messages", SENT), {
+        status: seen,
+        body: refusal,
+      });
+    }
+  });
+
   void it("refuses the next call once the key is removed", async () => {
     assert.equal((await call("POST", "/claude/v1/messages", SENT)).status, 200);
     spend = {
       status: 200,
       body: JSON.stringify({ may: false, why: "no-key", message: "No key" }),
     };
-    assert.equal((await call("POST", "/claude/v1/messages", SENT)).status, 403);
+    assert.equal((await call("POST", "/claude/v1/messages", SENT)).status, 400);
     assert.equal(claude.length, 1);
   });
 
@@ -365,7 +384,7 @@ void describe("ContainerEgress", () => {
     ] as const) {
       spend = answer;
       const r = await call("POST", "/claude/v1/messages", SENT, to);
-      assert.equal(r.status, 403, `${to} ${answer.body}`);
+      assert.equal(r.status, 400, `${to} ${answer.body}`);
       assert.match(r.body, /no Claude token for this account/);
     }
     assert.equal(claude.length, 0);
@@ -382,7 +401,7 @@ void describe("ContainerEgress", () => {
         body: JSON.stringify({ may: true, ownerId: MINE.ownerId, box: null }),
       };
       const r = await call("POST", "/claude/v1/messages", SENT, "Mine", engine);
-      assert.equal(r.status, 403);
+      assert.equal(r.status, 400);
       assert.match(r.body, /won't send a real key/);
       assert.ok(!r.body.includes(real));
       assert.equal(claude.length, 0);
@@ -409,7 +428,7 @@ void describe("ContainerEgress", () => {
         }),
       };
       const r = await call("POST", "/claude/v1/messages", SENT);
-      assert.equal(r.status, 403, key);
+      assert.equal(r.status, 400, key);
       assert.match(r.body, /won't send a real key/);
       assert.ok(!r.body.includes(key));
     }
@@ -418,7 +437,7 @@ void describe("ContainerEgress", () => {
 
   void it("opens no key sealed for another account", async () => {
     const r = await call("POST", "/claude/v1/messages", SENT, "Other");
-    assert.equal(r.status, 403);
+    assert.equal(r.status, 400);
     assert.match(r.body, /give it again/);
     assert.equal(claude.length, 0);
   });
