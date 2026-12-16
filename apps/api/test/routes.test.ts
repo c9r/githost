@@ -3297,6 +3297,12 @@ const CASES: readonly Case[] = [
         { amount_usd: 1 },
       ],
       [
+        "PUT",
+        "/api/v3/users/:agent/budget",
+        "/api/v3/users/mona/scout/budget",
+        { budget_usd: 3, was_usd: 5 },
+      ],
+      [
         "GET",
         "/api/v3/users/:agent/usage",
         "/api/v3/users/mona/scout/usage",
@@ -4032,6 +4038,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
       "POST /api/runner/ended": 2,
+      "POST /api/runner/ran": 2,
       "GET /api/runner/keys": 10,
       "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,

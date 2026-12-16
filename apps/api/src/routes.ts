@@ -2841,7 +2841,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "?per_page=&before=: githost's push hooks (docs/using/hooks.md): the registration, the day's registrations, and the newest runs (per_page 1..100, default 30; before a run id, else 422), Link's next on the last run: the repository (1), the Repo's GET /push-hooks, which checks contents:read (1) (rest listPushHooks).",
+      "?per_page=&before=: githost's push hooks (docs/using/mods.md): the registration, the day's registrations, and the newest runs (per_page 1..100, default 30; before a run id, else 422), Link's next on the last run: the repository (1), the Repo's GET /push-hooks, which checks contents:read (1) (rest listPushHooks).",
   },
   {
     aspect: "rest",
@@ -4285,6 +4285,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/users/:agent/budget",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{budget_usd, was_usd}: set the agent's budget to a number, from the one the caller saw (409 with it as it stands when that changed): the agent by login (1), auth's PUT /budget (1), which decides who may; or, an agent raising one it made, auth's PUT /budget/children/:id (1).",
+  },
+  {
+    aspect: "principals",
     method: "GET",
     path: "/api/v3/users/:agent/usage",
     accepts: [raw],
@@ -4589,6 +4598,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The engine asking whether a container's agent may call Claude now, on its claim for that container alone: auth's POST /claude/spend at the owner (1), which answers the owner's key sealed to the engine, or why not.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ran",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The engine's word of a running container's minutes so far, on its claim for that container alone: verify (1), then its RunnerQueue's POST /ran (1), which charges its owner's minutes.",
   },
   {
     aspect: "runner",

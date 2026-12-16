@@ -669,7 +669,14 @@ fn named(e: &Expr, scope: &Scope, names: &mut BTreeSet<String>) -> bool {
             let a = named(a, scope, names);
             named(b, scope, names) && a
         }
-        Expr::Call(_, args) => args.iter().fold(true, |ok, a| named(a, scope, names) && ok),
+        // Every argument, not only up to the first unnamed one: each adds what it names.
+        Expr::Call(_, args) => {
+            let mut ok = true;
+            for a in args {
+                ok &= named(a, scope, names);
+            }
+            ok
+        }
     }
 }
 

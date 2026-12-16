@@ -1073,6 +1073,19 @@ describe("replacing an agent's token", () => {
     expect(
       credentialIn(await sealFor(agent.id, agent.token)),
     ).not.toHaveProperty("madeSignedIn");
+    // One a site administrator makes for the person, signed in themselves: not the person's own
+    // choice, so it never gives the person's keys.
+    const byAdmin = await call(
+      ACCOUNTS.person,
+      await principalSeal("admin", "session"),
+      "POST",
+      "/tokens",
+      { ...FINE, agentsOrg: ACCOUNTS.org },
+    );
+    expect(byAdmin.status).toBe(201);
+    expect(
+      credentialIn(await sealFor(ACCOUNTS.person, text(byAdmin.body, "token"))),
+    ).not.toHaveProperty("madeSignedIn");
   });
 
   it("never restores: a revoked or a retired agent is 409", async () => {

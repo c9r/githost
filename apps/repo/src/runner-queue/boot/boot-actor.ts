@@ -13,6 +13,8 @@
 // the next ask.
 //
 // Interleaving
+// - await ports.admitMinutes, on a wait's first ask: requests run meanwhile; a refusal fails what
+//   waits then, which is what it would have started.
 // - await ports.boot: requests run meanwhile; the container may take the job, or another may be
 //   queued. After it, what waits is read afresh.
 import * as Queue from "@githost/lib/queue";
@@ -98,6 +100,15 @@ async function receiveAsk(context: Ctx.Context): Promise<void> {
   if (asked.since !== null && now - asked.since >= GIVE_UP_MS) {
     giveUp(context, asked.lastError ?? NEVER_ASKED, false, now);
     return;
+  }
+  // Its owner's minutes, asked once a wait (its first ask): spent, what would start a session is
+  // refused, saying why. A stop or a retire is never held up for them.
+  if (asked.asks === 1 && JobsSql.countQueuedEnds(sql, now) === 0) {
+    const refused = await context.ports.admitMinutes(ownerId);
+    if (refused !== null) {
+      giveUp(context, refused, true, Date.now());
+      return;
+    }
   }
   const answer = await context.ports.boot({ runnerId, ownerId, agentId });
   const after = Date.now();

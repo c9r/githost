@@ -70,9 +70,9 @@ githost shows well, with no special meaning.
 
 ## What's missing
 
-- **Hooks hear only pushes.** A repository's `.githost/register.ts` can refuse a push, and tell
-  people or comment once it lands ([Hooks](../using/hooks.md)). It can't yet run when an issue is
-  labeled, a pull request opens or a build fails. For those, use a
+- **A mod can't call anywhere outside githost.** A repository's `.githost/register.ts` hears what a
+  webhook would, and can start an agent, tell people, comment or refuse a push
+  ([Mods](../using/mods.md)), but to reach a service of your own you still need a
   [webhook](../using/notifications.md#webhooks).
 
 **Next:** [Status and plans](status-and-plans.md): where the work stands, and what's intended.
