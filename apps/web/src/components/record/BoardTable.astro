@@ -22,11 +22,12 @@ import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
 import Menu from "../Menu.astro";
 import Time from "../Time.astro";
+import BoardFirst from "./BoardFirst.astro";
 import Due from "./Due.astro";
 import { repoPath } from "../../lib/format";
-import { closedOf, inOrder, markOf, titleOf } from "../../lib/board-order";
+import { closedOf, inOrder, markOf, rankNumber, titleOf } from "../../lib/board-order";
 import { issueFilePath, type Board, type Card } from "../../lib/record";
-import type { BoardPage, Group } from "../../lib/board-page";
+import type { BoardPage, Group, NowFirst } from "../../lib/board-page";
 import { fieldOf, sortCards, sortWords, type FieldKey, type SortBy } from "../../lib/table-fields";
 
 interface Props {
@@ -38,7 +39,7 @@ interface Props {
   /** The page's URL for a changed arrangement: the heads' menus are links. */
   href: BoardPage["href"];
   /** Reordering by dragging, for someone who may: where a drop posts. */
-  steer?: { action: string; focus?: string | undefined } | undefined;
+  steer?: { action: string; focus?: string | undefined; first?: NowFirst | undefined } | undefined;
   /** Filing an issue from a group, for someone who may: the project it goes in. */
   file?: { project: string } | undefined;
 }
@@ -54,7 +55,8 @@ const sorted = (cards: Card[]) => sortCards(cards, sort, order, ctx);
 
 type G = { key: string; name: string; value: string | null; cards: Card[]; folded: boolean };
 let groups: G[];
-if (group === "state") groups = board.columns.map((c) => ({ key: c.value ?? ":none", name: titleOf(c.value), value: c.value, cards: sorted(c.cards), folded: c.value !== null && c.value === done && c.cards.length > 5 }));
+// A state with no rows folds to its head: its 0 says it all, and a row dragged there opens it.
+if (group === "state") groups = board.columns.map((c) => ({ key: c.value ?? ":none", name: titleOf(c.value), value: c.value, cards: sorted(c.cards), folded: c.cards.length === 0 || (c.value !== null && c.value === done && c.cards.length > 5) }));
 else if (group === "none") groups = [{ key: "all", name: "", value: null, cards: sorted(ordered), folded: false }];
 else {
   const m = new Map<string, G>();
@@ -146,13 +148,16 @@ let n = 0;
               const at = k.updated === null ? Number.NaN : Date.parse(k.updated);
               const movable = draggable && k.movable;
               return (
-                <tr class:list={["bt-row", { landed: steer?.focus === k.path }]} data-path={k.path} data-title={k.title} data-movable={movable ? "" : undefined}>
-                  <td class="bt-n"><span class="bt-n-in">{n}</span>{movable && <span class="bt-grip" aria-hidden="true"><Icon name="grabber" /></span>}</td>
+                <tr class:list={["bt-row", { landed: steer?.focus === k.path }]} data-path={k.path} data-title={k.title} data-rank={rankNumber(k.rank)} data-movable={movable ? "" : undefined}>
+                  <td class="bt-n"><span class="bt-n-in">{n}</span>{movable && <span class="bt-grip" aria-hidden="true"><Icon name="grabber" /></span>}{draggable && k.held !== null && (
+                    <Menu label={`Why “${k.title}” can't be moved`} icon="lock" summaryClass="btn btn-sm btn-invisible bt-held-b" class="bt-held"><p class="bt-held-t small">Can't be moved. {k.held}</p></Menu>
+                  )}</td>
                   {fields.map((f) => {
                     if (f === "title") return (
                       <th scope="row" class="bt-c bt-title">
                         {k.parent !== null && group !== "parent" && !fields.includes("parent") && <span class="bt-parent small muted">{k.parent.title ?? k.parent.path}</span>}
                         <a href={issueFilePath(repo, k.path)} aria-describedby={movable ? "board-drag-hint" : undefined}>{k.title}</a>
+                        {steer?.first !== undefined && steer.focus === k.path && <BoardFirst path={k.path} title={k.title} action={steer.action} first={steer.first} />}
                         <p class="board-saving small muted" role="status" hidden>Saving…</p>
                       </th>
                     );
@@ -188,7 +193,7 @@ let n = 0;
                 </tr>
               );
             })}
-            {/* An empty group: its head's 0 says so, and Add item is its one row. Someone who can't add
+            {/* An empty group is folded, and opens to Add item. Someone who can't add
                 sees a quiet None instead (still a place a row can be dropped). */}
             {g.cards.length === 0 && add === null && <tr class="bt-none" data-list-end={draggable ? "" : undefined}><td colspan={span} class="small">None</td></tr>}
             {add !== null && (
@@ -229,6 +234,10 @@ let n = 0;
   /* The number column: the row's place, and its grip where it drags. */
   .bt-n { width: 3rem; text-align: end !important; color: var(--fg-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; position: relative; }
   .bt-grip { display: none; color: var(--fg-muted); }
+  /* A row that can't be moved, among ones that can: a lock where its number is, which says why. */
+  .bt-n:has(:global(.bt-held)) .bt-n-in { display: none; }
+  .bt-n :global(.bt-held-b) { padding-inline: var(--space-1); color: var(--fg-muted); }
+  .bt-held-t { margin: 0; padding: var(--space-2) var(--space-3); max-width: 16rem; white-space: normal; text-align: start; color: var(--fg-default); }
   @media (pointer: fine) {
     .bt-row[data-movable]:hover .bt-n-in { display: none; }
     .bt-row[data-movable]:hover .bt-grip { display: inline-flex; justify-content: end; }

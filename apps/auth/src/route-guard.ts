@@ -229,5 +229,44 @@ function personActedFor(caller: Caller): number | undefined {
   return undefined;
 }
 
+/**
+ * What takes the person, signed in to githost themselves: a new way to be someone (a personal token,
+ * a connected app, another sign-in method, a sign-in link), or the end of one. 403 for a token, a web
+ * session a token opened, or a connector, so nothing a leaked token does in someone's name outlives
+ * revoking it. `what` says what it takes the person for, as a sentence.
+ */
+const signInRequired = (what: string): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "sign-in-required",
+    message: what + " A token, or a session opened with one, can't",
+  });
+
+/**
+ * The person a front's service claim acts `on`, when their seal is of a session they signed in to;
+ * 403 otherwise, and for a claim only `for` an id, which can't say what the person presented.
+ */
+function requireSignedInFor(caller: Caller, what: string): number {
+  const acting =
+    caller.kind === "claims" && caller.opened.claims.kind === "service"
+      ? caller.opened.claims.acting
+      : undefined;
+  if (
+    acting?.kind !== "on" ||
+    acting.claims.kind !== "user" ||
+    acting.claims.credential.kind !== "signed-in"
+  )
+    throw signInRequired(what);
+  return acting.claims.id;
+}
+
 export type { Caller, Matched };
-export { bearerOf, matchRoute, personActedFor, readCaller, requireAccepted };
+export {
+  bearerOf,
+  matchRoute,
+  personActedFor,
+  readCaller,
+  requireAccepted,
+  requireSignedInFor,
+  signInRequired,
+};

@@ -59,7 +59,7 @@ async function receiveClose(
       access,
       ActsSql.select(context.sql, message.act),
       "contents:write",
-      { ref: "refs/heads/" + context.entity.defaultBranch },
+      {},
       [],
       message.grantVersion ?? null,
     );

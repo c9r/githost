@@ -616,6 +616,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "shlex",
  "tiny_http",
  "ureq",
 ]

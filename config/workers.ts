@@ -109,7 +109,11 @@ export const WORKERS: readonly WorkerSpec[] = [
     apex: ["/api", "/api/*"],
     // The acceptance interface is the local serve's alone.
     local: ["/acceptance/agents", "/acceptance/repos", "/acceptance/repos/*"],
-    binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
+    // KeysDomain: the engine's question on each use of a key comes in here (/api/runner/keys/use).
+    binds: [
+      edge("auth", ["AccountDomain"]),
+      edge("repo", [...REPO_DOMAINS, "KeysDomain"]),
+    ],
   },
   {
     role: "mcp",
@@ -139,7 +143,7 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "repo",
     dir: "apps/repo",
     // NetworkDomain, a fork network's ledger, is repo's alone: no other Worker binds it.
-    defines: [...REPO_DOMAINS, "NetworkDomain"],
+    defines: [...REPO_DOMAINS, "NetworkDomain", "KeysDomain"],
     // The visibility beacon (src/repo/beacon.ts).
     cached: ["Beacon"],
     binds: [edge("hooks"), edge("engine", ["EngineDomain", "JobDomain"])],

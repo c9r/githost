@@ -25,6 +25,7 @@ import * as CiCancelOps from "./ci-cancel-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 
@@ -340,14 +341,15 @@ function cancel(
       CiRunsSql.selectRun(sql, repoId, runId) ??
       fail(404, "not-found", "no workflow run " + String(runId));
     const waiting = CiDispatchSql.rerunWaiting(sql, runId);
-    if (waiting?.state === "pending")
+    if (waiting?.state === "pending") {
       CiDispatchSql.markEnded(
         sql,
         waiting,
         "cancelled",
         "cancelled before it started",
       );
-    else if (run.status === "completed")
+      WatchesOnceArm.dispatchMoved(sql, waiting.body);
+    } else if (run.status === "completed")
       fail(409, "conflict", "the run has finished: there's nothing to cancel");
     CiCancelOps.cancelRun(access, runId, now);
     return CiRunsSql.selectRun(sql, repoId, runId) ?? run;

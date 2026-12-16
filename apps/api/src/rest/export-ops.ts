@@ -11,9 +11,10 @@
 //   GET    /api/repos/:r/export/:id/object?path=             → the bytes
 //   GET    /api/repos/:r/export/:id/collaborators?after=n    → {collaborators, unnamed, next}
 //   GET    /api/repos/:r/export/:id/teams?after=n            → {teams, next}
+//   GET    /api/repos/:r/export/:id/shut-out?after=n         → {agents, unnamed, next}
 //   DELETE /api/repos/:r/export/:id                          → 204
 //
-// The last two reads are the owner's Tenant's, not the snapshot's: who has access lives there, so
+// The last three reads are the owner's Tenant's, not the snapshot's: who has access lives there, so
 // they answer it as it stands now (grantsPage), and a restore gives it back by login and slug.
 //
 // A restore into an empty repository, the same way (restoreRoute):
@@ -105,7 +106,8 @@ async function claimFor(
 
 /**
  * A page of who has access, for a restore to give back: the direct grants by login, or the teams' by
- * slug, with the roles and limits as they're written. A retired account's grant is left out, since
+ * slug, with the roles and limits as they're written; or the agents shut out, by login, so a restore
+ * doesn't let them back in through the agent that made them. A retired account's grant is left out, since
  * it can't be given back. One the directory has no name for is in `unnamed`, so a backup can say what it
  * lacks. The repository (1), its owner's Tenant (1), the grantees' names (1).
  */
@@ -113,7 +115,7 @@ async function grantsPage(
   call: RestCall,
   owner: string,
   name: string,
-  what: "collaborators" | "teams",
+  what: "collaborators" | "teams" | "shut-out",
 ): Promise<Response> {
   const after = Number(call.url.searchParams.get("after") ?? "0");
   if (!Number.isSafeInteger(after) || after < 0)
@@ -139,6 +141,21 @@ async function grantsPage(
       teams: page.teams.map((t) => ({ slug: t.slug, role: t.role })),
       next: page.next,
     });
+  }
+  if (what === "shut-out") {
+    const page = await TenantClient.shutOut(tenant, ref, repo.id, {
+      after,
+      limit: GRANTS_PAGE,
+    });
+    const named = await namedByIds(directory, page.accountIds);
+    const agents: string[] = [];
+    const unnamed: number[] = [];
+    for (const id of page.accountIds) {
+      const who = named.agents.get(id);
+      if (who === undefined) unnamed.push(id);
+      else if (who.retiredAt === undefined) agents.push(who.login);
+    }
+    return json({ agents, unnamed, next: page.next });
   }
   const page = await TenantClient.grants(tenant, ref, repo.id, {
     after,
@@ -199,7 +216,7 @@ async function exportRoute(
       ),
     );
   if (rest.length !== 2) throw notFound();
-  if (what === "collaborators" || what === "teams")
+  if (what === "collaborators" || what === "teams" || what === "shut-out")
     return await grantsPage(call, owner, name, what);
   if (what === "objects")
     return json(

@@ -1,4 +1,4 @@
-// What a run goes on with and where each of its jobs is (migrations/ci/0021-jobs-apart.sql). The
+// What a run goes on with and where each of its jobs is (migrations/ci/0023-jobs-apart.sql). The
 // planner's own shapes are the engine's (@githost/engine/plan).
 import type * as Plan from "@githost/engine/plan";
 

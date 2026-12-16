@@ -58,6 +58,7 @@ import {
   settleRate,
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
+import * as KeyOps from "./runner/key-ops.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
 import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
@@ -322,7 +323,9 @@ const UNDER_USER = new Set([
   "retire",
   "repository_invitations",
   "adopt",
+  "stop",
   "budget",
+  "usage",
   "messages",
 ]);
 
@@ -486,6 +489,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const { login, what, rest } = under;
     if (what === "sessions" && login.includes("/") && rest.length <= 3)
       return await SessionsOps.sessionsRoute(call, login, rest);
+    if (what === "stop" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.stopRoute(call, login);
     if (what === "tokens" && rest.length <= 1)
       return await TokensOps.tokensRoute(
         call,
@@ -514,6 +519,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await MessagesOps.postMessage(call, login);
     if (what === "budget" && rest.length === 0 && login.includes("/"))
       return await SessionsOps.budgetRoute(call, login);
+    if (what === "usage" && rest.length === 0 && login.includes("/"))
+      return await SessionsOps.usageRoute(call, login);
     const slash = login.indexOf("/");
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
@@ -540,6 +547,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "agents"
   )
     return await get(() => TokensOps.getTokenAgents(call, c));
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "tokens" &&
+    c !== undefined &&
+    s[3] === "runners"
+  )
+    return await get(() => TokensOps.getTokenRunners(call, c));
   if (a === "user" && b === "tokens" && (s.length === 2 || s.length === 3))
     return await TokensOps.tokensRoute(call, { kind: "self" }, c);
   if (
@@ -690,7 +705,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const e = s[4];
       const f = s[5];
       if (s.length === 4)
-        return await get(() => RestOps.getOrgTeam(call, b, d));
+        return method === "DELETE"
+          ? await OrgV3Ops.deleteTeam(call, b, d)
+          : await get(() => RestOps.getOrgTeam(call, b, d));
       if (s.length === 5 && e === "members")
         return await get(() => RestOps.getOrgTeamMembers(call, b, d));
       if (s.length === 5 && e === "repos")
@@ -1818,6 +1835,11 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, whose, id, job] = s;
+  // The engine's question about a saved key (key-ops.ts).
+  if (s.length === 2 && ci === "keys" && whose === "use")
+    return routing.request.method === "POST"
+      ? await KeyOps.postKeyUse(routing)
+      : notAllowed();
   // The runner protocol: a registered runner's own calls, on its credential (runner-protocol.ts).
   if (ci !== "ci")
     return await runnerProtocol(

@@ -45,6 +45,7 @@ Each of these is a kind of Durable Object, with one object per thing it owns and
 | `AccountDomain` | person, organization or agent | Profile, tokens, sessions, agents and their limits, plan |
 | `RunnerQueueDomain` | machine registered to run agents | The sessions it should start or wake |
 | `NetworkDomain` | family of forks | Which packs its repositories share |
+| `KeysDomain` | repository that keeps keys | The keys people saved for its agents to use, sealed so only the engine opens one; where each may go, and who may use it |
 | `SessionDomain` | MCP session | That session's state |
 | `EngineDomain`, `RunnerDomain` | repository; CI dispatch | The Container: its size, its start, its calls |
 

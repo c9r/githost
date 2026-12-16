@@ -141,6 +141,8 @@ interface RepoView {
   readonly visitor?: true;
   /** The default branch has `.githost/config` as the record's last pass read it (the Record tab). */
   readonly record: boolean;
+  /** A new issue here is a file, for a caller who may commit (RecordOps.keepsIssueFiles). */
+  readonly issueFiles: boolean;
   /**
    * The payer's limits, counters and warnings, for an administrator; null for anyone else, or
    * when the payer's Tenant didn't answer (the view doesn't fail for it).

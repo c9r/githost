@@ -44,8 +44,8 @@ const place = { repoId: found.repoId, full: name };
 const branch = (repo.defaultBranch ?? "refs/heads/main").replace(/^refs\/heads\//, "");
 const readConversation = () => onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, path));
 
-// A write refused because the issue changed: the page drawn again, as it is now, with what was typed
-// kept in the reply box, so nothing is lost and posting again isn't a guess.
+// A refused write: the page drawn again, as it is now, with why, and with what was typed kept in the
+// reply box, so nothing is lost and posting again isn't a guess.
 const kept: { failed: string | null; text: string } = { failed: null, text: "" };
 const changed = "This issue changed since you opened it. Reload, and your words are below.";
 const isConflict = (e: unknown): boolean => (e instanceof HttpError || e instanceof ApiError) && e.status === 409;
@@ -115,7 +115,12 @@ if (Astro.request.method === "POST") {
           return id === undefined ? [] : [[String(id), choice]];
         }),
       );
-      await onRepo(s, "repo record comment", (a) => RecordClient.commentOnFile(a, found.repoId, { issue: path, body: text, mentions: [...ids.values()], reach }));
+      try {
+        await onRepo(s, "repo record comment", (a) => RecordClient.commentOnFile(a, found.repoId, { issue: path, body: text, mentions: [...ids.values()], reach }));
+      } catch (e) {
+        // A comment is a file of its own, so even a conflict isn't this issue's: the branch was busy, or is gone.
+        return refuse(failure(e));
+      }
     }
     if (state === undefined || base === undefined || to === undefined) return back({ done: "Commented." });
     const write = to;
@@ -133,8 +138,7 @@ if (Astro.request.method === "POST") {
     const out = await run();
     if (out !== null) return out;
   } catch (e) {
-    if (!isConflict(e)) return back({ failed: failure(e) });
-    refuse(changed);
+    refuse(isConflict(e) ? changed : failure(e));
   }
 }
 
@@ -142,7 +146,7 @@ const data = await load(Astro, async () => {
   // Who has worked in the projects here, as the board reads it: whose agent a bare assignee is.
   const [c, worked] = await Promise.all([
     readConversation(),
-    onRepo(s, "repo projects", (a) => RecordClient.listProjects(a, found.repoId, "", null)).then((l) => projectPeople(l.projects), () => []),
+    onRepo(s, "repo projects", (a) => RecordClient.listProjects(a, found.repoId, "", null)).then((l) => projectPeople(l), () => []),
   ]);
   const [{ who, named }, html, doc] = await Promise.all([
     peopleAndNames(s, [...issueFilePeople(c), ...worked], issueFileNames(c), name.split("/")[0] ?? ""),

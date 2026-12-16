@@ -16,11 +16,13 @@
 //! Without a working sandbox the runner runs no jobs: each run fails, saying why. Only the
 //! operator's explicit choice runs them without one: GITHOST_RUNNER_ISOLATION=container (the
 //! Container image's: the container is the boundary, and the runner, as root, runs each job as a
-//! user of its own), or GITHOST_RUNNER_ALLOW_UNISOLATED=1 (unisolated).
+//! user of its own), GITHOST_RUNNER_ISOLATION=job (the container is one job's own, which may be root
+//! in it: it takes one `POST /job` and no dispatch), or GITHOST_RUNNER_ALLOW_UNISOLATED=1 (unisolated).
 //!
 //! Environment: GITHOST_RUNNER_SECRET (required), GITHOST_GATEWAY (default for --gateway),
 //! GITHOST_PUBLIC_URL (what jobs are told githost's address is, when it isn't the gateway's),
-//! GITHOST_RUNNER_ISOLATION (container: without a sandbox, the container is the boundary),
+//! GITHOST_RUNNER_ISOLATION (container: without a sandbox, the container is the boundary;
+//! job: the container is one job's own),
 //! GITHOST_RUNNER_ALLOW_UNISOLATED (1: run jobs even without a sandbox, unisolated),
 //! GITHOST_RUNNER_NETWORK (1 lets sandboxed jobs reach beyond loopback),
 //! GITHOST_RUNNER_ALLOW_READ (colon-separated paths sandboxed jobs may read),
@@ -90,10 +92,12 @@ fn main() {
     if let Ok(v) = std::env::var("GITHOST_RUNNER_SANDBOX") {
         eprintln!("runner: GITHOST_RUNNER_SANDBOX={v} is no longer read: a sandbox is always required, unless GITHOST_RUNNER_ALLOW_UNISOLATED=1");
     }
+    let own = std::env::var("GITHOST_RUNNER_ISOLATION").is_ok_and(|v| v == "job");
     let fallback = match std::env::var("GITHOST_RUNNER_ISOLATION").as_deref() {
+        Ok("job") => Fallback::Refuse,
         Ok("container") => Fallback::Container,
         Ok(v) if !v.is_empty() => {
-            eprintln!("GITHOST_RUNNER_ISOLATION={v} isn't known (the one value is `container`)");
+            eprintln!("GITHOST_RUNNER_ISOLATION={v} isn't known (`container` or `job`)");
             std::process::exit(2);
         }
         _ if std::env::var("GITHOST_RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1") => Fallback::Unisolated,
@@ -105,6 +109,11 @@ fn main() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o711)).expect("data dir permissions");
     }
+    if own {
+        if let Err(e) = githost_runner::dockerd::on_demand() {
+            eprintln!("runner: docker: {e}");
+        }
+    }
     let network = std::env::var("GITHOST_RUNNER_NETWORK").is_ok_and(|v| v == "1");
     let allow_read: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_READ").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
     let allow_write: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_WRITE")
@@ -115,7 +124,8 @@ fn main() {
         eprintln!("runner: GITHOST_RUNNER_ALLOW_WRITE path {} overlaps the runner's data directory {}", p.display(), data.display());
         std::process::exit(2);
     }
-    let sandbox = match Sandbox::probe(fallback, &data.join("probe"), vec![data.clone()], allow_read, network) {
+    let found = if own { Ok(Sandbox::own(githost_runner::exec::is_root())) } else { Sandbox::probe(fallback, &data.join("probe"), vec![data.clone()], allow_read, network) };
+    let sandbox = match found {
         Ok(s) => Sandbox { allow_write, ..s },
         Err(e) => {
             eprintln!("runner: {e}");
@@ -133,7 +143,7 @@ fn main() {
     let cfg = Arc::new(Config {
         data,
         sandbox,
-        limits: Limits::default(),
+        limits: if own { Limits::own() } else { Limits::default() },
         actions_url: "https://github.com".into(),
         path: std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
         name: format!("githost-runner-{}", hostname()),
@@ -184,17 +194,35 @@ fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
 /// The largest request taken: a job's comes with its workflow file, its event and what it needs of other jobs.
 const BODY_MAX: u64 = 32 << 20;
 
-/// Whether `id` is new here, remembering it: a request retried runs once.
-fn first_time(seen: &Mutex<VecDeque<String>>, id: String) -> bool {
+#[derive(Debug, PartialEq)]
+enum Seen {
+    New,
+    /// A request retried: it runs once.
+    Again,
+    /// Another came first, where only one may.
+    Full,
+}
+
+/// Whether `id` is new here, remembering it. Where `only_one`, nothing is new after the first. One lock
+/// for both questions, so that two sent together can't both be the first.
+fn admit(seen: &Mutex<VecDeque<String>>, id: String, only_one: bool) -> Seen {
     let mut s = seen.lock().unwrap();
     if s.contains(&id) {
-        return false;
+        return Seen::Again;
+    }
+    if only_one && !s.is_empty() {
+        return Seen::Full;
     }
     s.push_back(id);
     if s.len() > 1000 {
         s.pop_front();
     }
-    true
+    Seen::New
+}
+
+/// Whether this container is one job's own.
+fn one_job(sh: &Shared) -> bool {
+    matches!(sh.cfg.sandbox.kind, githost_runner::exec::Kind::Own)
 }
 
 fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<String>>, mut req: tiny_http::Request) {
@@ -212,6 +240,7 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
         return respond(req, 400, serde_json::json!({"error": "unreadable body"}));
     }
     match (req.method(), url.as_str()) {
+        (tiny_http::Method::Post, "/dispatch") if one_job(sh) => respond(req, 409, serde_json::json!({"error": "this container runs one job (POST /job), not a dispatch"})),
         (tiny_http::Method::Post, "/dispatch") => {
             let d: Dispatch = match serde_json::from_slice(&body) {
                 Ok(d) => d,
@@ -225,7 +254,7 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
             if !matches!(d.event.as_str(), "push" | "pull_request" | "merge_group" | "workflow_dispatch") {
                 return respond(req, 400, serde_json::json!({"error": format!("event {:?} isn't one the runner handles", d.event)}));
             }
-            if !first_time(seen, d.dispatch_id.clone()) {
+            if admit(seen, d.dispatch_id.clone(), false) != Seen::New {
                 return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true}));
             }
             respond(req, 202, serde_json::json!({"accepted": true}));
@@ -239,11 +268,20 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
             if let Err(e) = j.check() {
                 return respond(req, 400, serde_json::json!({"error": e}));
             }
-            if !first_time(seen, format!("job {}", j.id())) {
-                return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true}));
+            // Nothing in a job's own container is kept from it, so no second job may join or follow it there.
+            match admit(seen, format!("job {}", j.id()), one_job(sh)) {
+                Seen::New => {}
+                Seen::Again => return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true})),
+                Seen::Full => return respond(req, 409, serde_json::json!({"error": "this container has had its one job"})),
             }
+            let flag = one::take(sh, &j);
             respond(req, 202, serde_json::json!({"accepted": true}));
-            one::run(sh, gw, j);
+            one::run(sh, gw, j, flag);
+            // Its container has nothing left to do. The runner is the container's first process, so
+            // this ends it, with whatever the job's steps left running.
+            if one_job(sh) {
+                std::process::exit(0);
+            }
         }
         (tiny_http::Method::Post, "/cancel") => {
             let what = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
@@ -261,5 +299,21 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
             }
         }
         _ => respond(req, 404, serde_json::json!({"error": "not found"})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_container_of_its_own_takes_one_job() {
+        let seen = Arc::new(Mutex::new(VecDeque::new()));
+        let together: Vec<_> = (0..16).map(|i| { let seen = seen.clone(); std::thread::spawn(move || admit(&seen, format!("job {i}"), true)) }).collect();
+        let got: Vec<Seen> = together.into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(got.iter().filter(|s| **s == Seen::New).count(), 1, "{got:?}");
+        let first = seen.lock().unwrap()[0].clone();
+        assert_eq!(admit(&seen, first.clone(), true), Seen::Again);
+        assert_eq!(admit(&seen, "another".into(), false), Seen::New);
     }
 }

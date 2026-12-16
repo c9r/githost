@@ -1,6 +1,7 @@
 //! Workflow files: the documented GitHub Actions subset (docs/using/ci.md), parsed into a model that
-//! githost plans a run from (plan.rs, wasm in the engine Worker) and the runner executes a job of. Parsing checks structure and every `${{ }}` expression's syntax up front, so
-//! a broken file fails at once with its line, not halfway through a run.
+//! githost plans a run from (plan.rs, wasm in the engine Worker) and the runner executes a job of.
+//! Parsing checks structure and every `${{ }}` expression's syntax up front, so a broken file fails at
+//! once with its line, not halfway through a run.
 
 pub mod action;
 pub mod expr;
@@ -8,6 +9,7 @@ pub mod filter;
 pub mod hashfiles;
 pub mod matrix;
 pub mod plan;
+pub mod runs_on;
 pub mod yaml;
 
 use serde_json::{Map, Value};
@@ -176,7 +178,11 @@ pub struct Job {
     pub steps: Vec<Step>,
     pub concurrency: Option<Concurrency>,
     pub permissions: Option<Permissions>,
-    /// Keys githost doesn't run (container, services, a reusable workflow): the job fails with
+    /// `container:`, as written: an image or a mapping.
+    pub container: Option<Value>,
+    /// `services:`, each by its id, as written.
+    pub services: Vec<(String, Value)>,
+    /// Keys githost doesn't run (a reusable workflow): the job fails with
     /// this message instead of running without them.
     pub unsupported: Option<String>,
     /// Keys accepted and ignored (environment): noted in the log.
@@ -385,6 +391,34 @@ impl P {
             }
             _ => Some(n.to_json()),
         }
+    }
+
+    /// A container's description: an image's name, or a mapping with one. Worked out when the job starts.
+    fn container(&mut self, n: &Node, what: &str) -> Option<Value> {
+        if let N::Map(m) = &n.v {
+            for (k, v) in m {
+                let key = k.key();
+                let lists = matches!(key.as_str(), "ports" | "volumes");
+                match key.as_str() {
+                    "image" | "options" | "entrypoint" | "command" => {
+                        self.scalar_value(v, &format!("{what}.{key}"));
+                    }
+                    "env" | "credentials" => {
+                        self.env(v, &format!("{what}.{key}"));
+                    }
+                    _ if lists && matches!(v.v, N::Seq(_)) => {
+                        self.strings(v, &format!("{what}.{key}"));
+                    }
+                    _ if lists => self.err(v.line, format!("{what}.{key} must be a list")),
+                    _ => self.err(k.line, format!("unknown key {what}.{key} (allowed: image, credentials, env, ports, volumes, options, entrypoint, command)")),
+                }
+            }
+            if !m.iter().any(|(k, _)| k.key() == "image") {
+                self.err(n.line, format!("{what} needs an image"));
+            }
+            return Some(n.to_json());
+        }
+        self.string(n, what).map(Value::String)
     }
 
     fn env(&mut self, n: &Node, what: &str) -> Map<String, Value> {
@@ -771,17 +805,27 @@ impl P {
                         _ => self.err(v.line, format!("jobs.{id}.steps must be a list")),
                     }
                 }
-                "container" | "services" => j.unsupported = Some(format!("jobs.{id}.{key}: githost's runner can't start containers for a job yet; remove it and install what the job needs in a step")),
+                "container" => j.container = self.container(v, &format!("jobs.{id}.container")),
+                "services" => {
+                    for (sk, sv) in self.map(v, &format!("jobs.{id}.services")) {
+                        let name = sk.key();
+                        if !valid_id(&name) {
+                            self.err(sk.line, format!("jobs.{id}.services: {name:?} must be letters, digits, - and _, starting with a letter or _"));
+                        }
+                        let spec = self.container(sv, &format!("jobs.{id}.services.{name}"));
+                        j.services.extend(spec.map(|s| (name, s)));
+                    }
+                }
                 "uses" | "with" | "secrets" => j.unsupported = Some(format!("jobs.{id}.{key}: reusable workflows aren't supported by githost's runner yet; inline the called workflow's jobs")),
                 "concurrency" => j.concurrency = self.concurrency(v, &format!("jobs.{id}.concurrency")),
                 "permissions" => j.permissions = self.permissions(v, &format!("jobs.{id}.permissions")),
                 "environment" => j.ignored.push(key),
-                other => self.err(k.line, format!("unknown key jobs.{id}.{other} (allowed: name, runs-on, needs, if, strategy, timeout-minutes, continue-on-error, outputs, env, defaults, concurrency, permissions, steps)")),
+                other => self.err(k.line, format!("unknown key jobs.{id}.{other} (allowed: name, runs-on, needs, if, strategy, timeout-minutes, continue-on-error, outputs, env, defaults, concurrency, permissions, container, services, steps)")),
             }
         }
         let reusable = j.unsupported.as_deref().is_some_and(|u| u.contains("reusable"));
         if !have_runs_on && !reusable {
-            self.err(k.line, format!("jobs.{id} needs runs-on (githost records it; any value works)"));
+            self.err(k.line, format!("jobs.{id} needs runs-on (ubuntu-latest, for githost's runner)"));
         }
         if j.steps.is_empty() && !reusable && self.errors.is_empty() {
             self.err(steps_line.unwrap_or(k.line), format!("jobs.{id} needs at least one step"));

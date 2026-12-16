@@ -33,6 +33,7 @@ import type * as Plans from "./ci-plans.ts";
 import * as CiPlansSql from "./ci-plans-sql.ts";
 import { messageOf, readOnly, retryDelay } from "./ci-retry.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
+import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
 import * as CiSql from "./ci-sql.ts";
 
 /**
@@ -261,6 +262,8 @@ function dispatchFor(event: Events.Def): Dispatch.Body | undefined {
   if (!OID.test(after) || after === ZERO_OID) return undefined;
   // Past the push's first MAX_PUSH_WORKFLOWS refs (git-receive.ts pushFanout): an event, no run.
   if (p.workflowsSkipped === true) return undefined;
+  // An issue or a comment githost wrote as a commit (Refs.Write.as): not a push to run for.
+  if (p.as === "issue") return undefined;
   // A new ref has no `before`, as the runner reads it (github.event.before is then the zero oid).
   return typeof p.old === "string" && OID.test(p.old) && p.old !== ZERO_OID
     ? { event: "push", sha: after, ref, before: p.old }
@@ -361,6 +364,7 @@ function groupGone(access: Repo.ContextAccess, ref: string, now: number): void {
   for (const d of CiDispatchSql.selectGroup(sql, ref)) {
     if (d.state === "pending") {
       CiDispatchSql.markEnded(sql, d, "cancelled", GROUP_GONE);
+      WatchesOnceArm.dispatchMoved(sql, d.body);
       continue;
     }
     for (const runId of CiDispatchSql.selectOpenRuns(sql, d))
@@ -454,6 +458,8 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
       }
   }
   storage.transactionSync(() => {
+    // One refused, failed, or found to start nothing records no event: its watchers look again.
+    for (const d of due) WatchesOnceArm.dispatchMoved(sql, d.body);
     const next = CiDispatchSql.selectNextDue(sql);
     if (next !== null) armDispatch(sql, Math.max(next, now));
   });

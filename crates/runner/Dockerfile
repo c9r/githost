@@ -11,6 +11,12 @@ RUN cargo build --release --locked -p githost-runner
 
 FROM node:24-bookworm-slim AS node
 
+# Node for a job's container that is Alpine, with the libraries Alpine doesn't come with.
+FROM node:24-alpine AS node-musl
+RUN apk add --no-cache patchelf && mkdir /node \
+ && cp /usr/local/bin/node /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /node/ \
+ && patchelf --set-rpath '$ORIGIN' /node/node
+
 # The Ubuntu that GitHub's ubuntu-latest is: setup actions pick what they download by the system's
 # name and version, so an image of another system runs fewer of them.
 FROM ubuntu:24.04
@@ -24,16 +30,36 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       bash git git-lfs openssh-client ca-certificates curl wget gnupg jq \
       build-essential pkg-config libssl-dev python3 python3-dev python3-pip python3-venv \
-      zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata bubblewrap \
- && rm -rf /var/lib/apt/lists/* \
+      zip unzip xz-utils zstd bzip2 file rsync procps lsb-release tzdata bubblewrap sudo \
+      docker.io docker-buildx docker-compose-v2 \
  && mkdir -p /data && chmod 0711 /data
 # Node runs JavaScript actions, and is the job's own until a setup action installs another. 24 is
 # what GitHub's runners run them with.
 COPY --from=node /usr/local/bin/ /usr/local/bin/
 COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
-# A job isn't root here yet (one container for each job will let it be): say so, where the shell
-# would only say the command isn't there.
-RUN printf '%s\n' '#!/bin/sh' 'echo "sudo: a job cannot become root on githost yet, so this command did not run: $*" >&2' 'exit 1' > /usr/local/bin/sudo \
+# Docker, above, is for a job whose container is its own: services, container: and Docker actions
+# (dockerd.rs starts it when it's first used).
+COPY --from=node-musl /node/ /opt/githost/node-musl/
+# Rust's own installer, under each name it answers to. Jobs bring their toolchain, as their project
+# asks for it: `rustup toolchain install`, or a rust-toolchain.toml the first cargo reads.
+COPY --from=build /usr/local/cargo/bin/rustup /usr/local/bin/rustup
+RUN for p in cargo cargo-clippy cargo-fmt clippy-driver rustc rustdoc rustfmt; do ln -s rustup "/usr/local/bin/$p"; done
+# What a browser needs of the system, and fonts for most of the world's writing: installing these takes
+# root, and a browser itself doesn't. The list is Playwright's for Chromium on Ubuntu 24.04.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
+      libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 \
+      libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 xvfb \
+      fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei
+# Who a job is in a container of its own (GITHOST_RUNNER_ISOLATION=job): GitHub's `runner`, with its id,
+# who may sudo without a password, and where setup actions put tools. The package lists stay, because
+# workflows install packages without updating them first. /home/runner is the runner's to make
+# (exec.rs, RUNNER_HOME). A job that shares its container can't sudo, and is told so.
+RUN useradd --uid 1001 --user-group --no-create-home --home-dir /home/runner --shell /bin/bash runner \
+ && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner && chmod 0440 /etc/sudoers.d/runner \
+ && install -d -o runner -g runner /opt/hostedtoolcache \
+ && printf '%s\n' '#!/bin/sh' '[ "$(id -un 2>/dev/null)" = runner ] && exec /usr/bin/sudo "$@"' 'echo "sudo: this job shares its container, so it cannot become root, and this command did not run: $*" >&2' 'exit 1' > /usr/local/bin/sudo \
  && chmod 0755 /usr/local/bin/sudo
 # GitHub's CLI, as on GitHub's runners: the version and checksums tests/gh/fetch-gh.ts pins, which is
 # the one the host is tested against. Move both together.

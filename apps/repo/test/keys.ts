@@ -57,16 +57,19 @@ const GIT_PUBLIC = {
 const ENGINE_PRIVATE = {
   kty: "OKP",
   crv: "Ed25519",
-  x: "K4UeE8NM7OLaHIJYpUDgizj8sR1m82p8ibBfVcg2cMI",
-  d: "o1f4iQbOVDuWoPoFxQF9xBro5kd1R-i6b5sRtWEh_dg",
+  x: "mX6oQ0PxdlTiXrOVjcYzEi72uyzOl_IMoepx8FWEo-8",
+  d: "vA3dJAA9UuSZWtNUhYTisPQs3szqAdj5QcWdG7IqKRE",
   kid: "engine-test",
 };
 const ENGINE_PUBLIC = {
   kty: "OKP",
   crv: "Ed25519",
-  x: "K4UeE8NM7OLaHIJYpUDgizj8sR1m82p8ibBfVcg2cMI",
+  x: "mX6oQ0PxdlTiXrOVjcYzEi72uyzOl_IMoepx8FWEo-8",
   kid: "engine-test",
 };
+/** What saved keys are sealed to, and what opens them: the engine's alone outside tests. */
+const BOX_X = "7_iUq6f5JFO9SlY-SLf9Ha7uBsjPeUEJdRtkPcmmEnk";
+const BOX_D = "SAxeYHrRnHAH8cSRW6WR2sqdbsCXk2AmQ6EkJdRsLHk";
 
 /** A private ring as a SERVICE_KEYS or PRINCIPAL_KEYS secret holds it: `[{kid, privateJwk}]`. */
 const ring = (jwk: {
@@ -93,6 +96,15 @@ const TEST_KEYS = {
   apiPrivate: ring(API_PRIVATE),
   gitPrivate: ring(GIT_PRIVATE),
   enginePrivate: ring(ENGINE_PRIVATE),
+  boxPrivate: JSON.stringify([
+    {
+      kid: "box-test",
+      privateJwk: { kty: "OKP", crv: "X25519", x: BOX_X, d: BOX_D },
+    },
+  ]),
+  boxPublic: JSON.stringify({
+    "box-test": { kty: "OKP", crv: "X25519", x: BOX_X },
+  }),
   principalPublic: JSON.stringify({ [AUTH_PUBLIC.kid]: AUTH_PUBLIC }),
   servicePublic: JSON.stringify({
     auth: { [AUTH_PUBLIC.kid]: AUTH_PUBLIC },

@@ -2,7 +2,13 @@
 // (apps/gateway/src/api/v3-accounts.ts): ours, on GitHub's user. auth's tree is ids only; its
 // people and repositories are named in one directory batch.
 
-import type { Cascade, Grant, Narrowed, Tree } from "@githost/auth/agents";
+import type {
+  Cascade,
+  Grant,
+  Narrowed,
+  Stopped,
+  Tree,
+} from "@githost/auth/agents";
 import { iso } from "@githost/github-shapes/time";
 import type { Deps } from "./deps.ts";
 import { namesOf, type Names } from "./names.ts";
@@ -54,11 +60,17 @@ const narrowedJson = (n: Narrowed, names: Names) => ({
   at: iso(n.at),
 });
 
+/** Why it's stopped: someone stopped it, or its creator left its organization. */
+const stoppedJson = (s: Stopped, names: Names) =>
+  s.reason === "stopped"
+    ? { reason: s.reason, by: s.by, at: iso(s.at) }
+    : { reason: s.reason, org: loginOf(names, s.orgId) };
+
 /** Every account id a tree names. */
 function peopleOf(t: Tree): number[] {
   const ids = [...t.chain, ...(t.narrowed ?? []).map((n) => n.byId)];
   if (t.creatorId !== null) ids.push(t.creatorId);
-  if (t.stopped !== null) ids.push(t.stopped.orgId);
+  if (t.stopped?.reason === "creator_left") ids.push(t.stopped.orgId);
   return ids;
 }
 
@@ -93,10 +105,7 @@ export async function agentTree(deps: Deps, t: Tree) {
     }),
     ...(t.retiredAt === null ? {} : { retired_at: iso(t.retiredAt) }),
     cascade: t.cascade === null ? null : cascadeJson(t.cascade),
-    stopped:
-      t.stopped === null
-        ? null
-        : { reason: t.stopped.reason, org: loginOf(names, t.stopped.orgId) },
+    stopped: t.stopped === null ? null : stoppedJson(t.stopped, names),
   };
   return {
     ...out,
