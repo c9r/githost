@@ -270,6 +270,7 @@ function first(
   const project = (path: string) => ({
     path,
     name: path,
+    heading: null,
     parent: path === "" ? null : "",
     status_path: path === "" ? "STATUS.md" : path + "/STATUS.md",
     status_line: "Going well.",

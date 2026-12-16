@@ -29,6 +29,16 @@ export function projectSlug(name: string): string {
     .replace(/-+$/, "");
 }
 
+/** A project's title: its status heading, when its folder is named for it (start writes both). */
+export function projectTitle(
+  name: string,
+  heading: string | null,
+): string | null {
+  return heading !== null && heading !== name && projectSlug(heading) === name
+    ? heading
+    : null;
+}
+
 /** A parent folder as given: slashes trimmed; each segment a plain name (no `.`, `..` or dot-folder). */
 function parentOf(v: unknown): string {
   const p = (optStr(v, "parent", 1024) ?? "").replace(/^\/+|\/+$/g, "");

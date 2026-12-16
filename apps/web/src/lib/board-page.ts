@@ -495,9 +495,8 @@ export function picks(
     name:
       p.path === ""
         ? rootName
-        : p.name !== ""
-          ? p.name
-          : (p.path.split("/").at(-1) ?? p.path),
+        : (p.title ??
+          (p.name !== "" ? p.name : (p.path.split("/").at(-1) ?? p.path))),
     depth: depthOf(p),
     line: p.branch?.status_line ?? p.status_line,
     open: counted ? under(p.path) : null,

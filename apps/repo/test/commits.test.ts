@@ -989,6 +989,16 @@ describe("POST /record/projects", () => {
     );
   });
 
+  it("titles a project with its status heading only when its folder is named for that heading", () => {
+    expect(RecordProjects.titleOf("coast-path", "Coast path")).toBe(
+      "Coast path",
+    );
+    // The program's own status files: a heading that isn't the folder's name is no title.
+    expect(RecordProjects.titleOf("design", "Design: status")).toBe(null);
+    expect(RecordProjects.titleOf("design", "design")).toBe(null);
+    expect(RecordProjects.titleOf("coast-path", null)).toBe(null);
+  });
+
   it("refuses an empty repository, then commits <parent>/<slug>/STATUS.md on the default branch's tip", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
