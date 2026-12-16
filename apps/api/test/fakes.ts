@@ -1854,7 +1854,7 @@ async function fakeTenant(
           })),
       },
     };
-  // What an agent said, was told and pushed (timeline-ops.ts): mona/scout's, one of each.
+  // What an agent said, was told, pushed and had done to it (timeline-ops.ts): mona/scout's, one of each.
   if (s.path.startsWith("/timeline")) {
     const agentId = 2 ** 40 + 1025;
     const at = Date.UTC(2026, 11, 3);
@@ -1895,6 +1895,20 @@ async function fakeTenant(
             ref: "refs/heads/secret",
             before: null,
             after: "b".repeat(40),
+          },
+          {
+            id: "a3",
+            at: at - 1,
+            agentId,
+            kind: "act",
+            act: "act-1",
+            what: "stop",
+            by: { kind: "user", id: 1, owner: null, chain: [] },
+            admin: false,
+            session: null,
+            why: null,
+            before: null,
+            after: { at: at - 1, by: 1, rank: 0 },
           },
         ],
         next: null,

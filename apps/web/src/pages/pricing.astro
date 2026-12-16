@@ -1,7 +1,6 @@
 ---
 /**
- * /pricing: what it costs on this instance, and everything you get (lib/features.ts), each line
- * opening the docs page that shows how. Public, the same for everyone, in the reader's theme; its
+ * /pricing: what it costs on this instance, and the way to everything githost does (/features). Public, the same for everyone, in the reader's theme; its
  * header is the docs' (a server island), so the page itself asks nobody who's there. One call:
  * auth's sign-in info, for the instance's name, its plans and whether joining is open.
  *
@@ -12,7 +11,7 @@
  */
 import Layout from "../layouts/Layout.astro";
 import Button from "../components/Button.astro";
-import FeatureList from "../components/FeatureList.astro";
+import { FEATURES, TODAY } from "../lib/features";
 import type * as Service from "@githost/auth/service";
 import { noSignInInfo } from "../lib/signin";
 import { limitsPhrase, onlyFree, rows, unlimitedOf } from "../lib/plans";
@@ -23,21 +22,20 @@ const canJoin = info.providers.length > 0 && info.join !== "invite";
 const plans = info.plans !== null && info.plans.length > 0 ? info.plans : null;
 const free = onlyFree(plans);
 const unlimited = plans !== null ? unlimitedOf(plans) : "";
-const OPENS = "Each line opens the page that shows you how.";
-const title = free !== undefined ? `${name} is free today` : plans !== null ? "Pricing" : "What you get";
+const title = free !== undefined ? `${name} is free today` : plans !== null ? "Pricing" : `${name} is open source`;
 const description =
   free !== undefined
-    ? `${name} is free today, with ${limitsPhrase(free)}. Here’s everything you get.`
-    : `Everything you get with ${name}, and what it costs.`;
+    ? `${name} is free today, with ${limitsPhrase(free)}.`
+    : `What ${name} costs.`;
 ---
-<Layout title={plans !== null ? "Pricing" : "What you get"} description={description} readerHeader="Pricing">
+<Layout title="Pricing" description={description} readerHeader="Pricing">
   <article class="pricing" aria-labelledby="pricing-title">
     <header class="pr-head">
       <h1 id="pricing-title">{title}</h1>
       {free !== undefined ? (
-        <p class="pr-lede"><strong>One plan for now: {limitsPhrase(free)}.</strong> You pay for your agents’ models yourself, as you do now. Here’s what you get. {OPENS}</p>
+        <p class="pr-lede"><strong>One plan for now: {limitsPhrase(free)}.</strong> You pay for your agents’ models yourself, as you do now.</p>
       ) : plans === null ? (
-        <p class="pr-lede"><strong>githost is open source, under the MIT license.</strong> Here’s what you get. {OPENS}</p>
+        <p class="pr-lede"><strong>Under the MIT license,</strong> on your own Cloudflare account. You pay for your agents’ models yourself, as you do now.</p>
       ) : null}
     </header>
 
@@ -59,17 +57,17 @@ const description =
             <h2 id="plan-selfhost" class="plan-label">Self-hosted</h2>
             <p class="plan-price">Open source</p>
             <div class="plan-ruled">
-              <p class="plan-desc">githost is made to run on your own Cloudflare account, under the MIT license. Installing it there isn’t ready yet.</p>
-              <a class="plan-link" href="/docs/selfhost">Where self-hosting stands</a>
+              <p class="plan-desc">githost runs on your own Cloudflare account, under the MIT license.</p>
+              <a class="plan-link" href="/docs/selfhost/deploy">Deploy your own</a>
             </div>
           </li>
         </ul>
         {unlimited !== "" && <p class="plan-note">Every plan here includes unlimited {unlimited}.</p>}
-        <p class="pr-lede pr-after">Here’s what you get on every plan. {OPENS}</p>
+        <p class="plan-note">You pay for your agents’ models yourself, as you do now.</p>
       </section>
     )}
 
-    <FeatureList form="whole" level={2} />
+    <a class="pr-all" href="/features"><span><strong>Everything githost does today</strong>{plans !== null && ", on every plan"}: {TODAY} things, in {FEATURES.length} areas, each with the page that shows how.</span><span class="pr-all-go" aria-hidden="true">→</span></a>
 
     <div class="pr-cta">
       {canJoin ? <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button> : <Button variant="primary" size="lg" href="/signin">Sign in</Button>}
@@ -83,7 +81,12 @@ const description =
   .pr-head h1 { margin: 0; font-family: var(--font-display); font-size: clamp(2.5rem, 1.6rem + 3.6vw, 4.5rem); font-weight: 600; line-height: 1.02; letter-spacing: -0.035em; text-wrap: balance; }
   .pr-lede { max-width: 52rem; margin: clamp(1rem, 2vw, 1.5rem) 0 0; font-size: clamp(1.125rem, 1rem + 0.5vw, 1.4375rem); line-height: 1.45; color: var(--fg-muted); text-wrap: pretty; }
   .pr-lede strong { font-weight: var(--fw-medium); color: var(--fg-default); }
-  .pr-after { margin-bottom: clamp(2rem, 4vw, 3.5rem); }
+  .pr-all { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin: clamp(2rem, 4vw, 3rem) 0; padding: 1.25rem 1.5rem; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); color: var(--fg-default); font-size: 1.0625rem; line-height: 1.5; text-decoration: none; }
+  .pr-all strong { font-weight: var(--fw-semibold); }
+  .pr-all:hover { border-color: var(--fg-muted); }
+  .pr-all:hover strong { text-decoration: underline; text-underline-offset: 0.2em; }
+  .pr-all:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 3px; }
+  .pr-all-go { flex: none; font-size: 1.25rem; color: var(--fg-muted); }
   .pr-cta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); padding-top: clamp(2rem, 4vw, 3rem); border-top: 1px solid var(--border-default); }
   .pr-cta a:not(.btn) { color: var(--fg-default); font-weight: var(--fw-semibold); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
 

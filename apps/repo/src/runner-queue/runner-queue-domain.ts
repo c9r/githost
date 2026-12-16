@@ -389,17 +389,19 @@ class RunnerQueueDomain extends DurableObject<Env> {
           capacity: 1,
           agentId: body.agentId,
           size: made.size,
+          image: made.image,
         },
         Date.now(),
       );
-      // A size asked of a container that has one: its next start is that size. Only the row's own
+      // A size or image asked of a container that has one: its next start is that. Only the row's own
       // agent's start may change it, so another's job (refused later) changes nothing.
       if (
         inserted === undefined &&
-        made.size !== undefined &&
         RunnerSql.select(sql)?.agentId === body.agentId
-      )
-        RunnerSql.setSize(sql, made.size);
+      ) {
+        if (made.size !== undefined) RunnerSql.setSize(sql, made.size);
+        if (made.image !== undefined) RunnerSql.setImage(sql, made.image);
+      }
     });
   }
 
