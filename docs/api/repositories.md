@@ -170,7 +170,7 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
 
 ### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
 
-- `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be
+- `GET|PUT|DELETE …/branches/{branch}/protection` (admins, or a token with `administration: write`, as on GitHub; maintain can't). `{branch}` may be
   a branch or a pattern (`release/*`, URL-encoded or not). GET returns the rule written for
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
@@ -197,9 +197,17 @@ remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](arc
   `refs/heads/<pattern>`, with the rule objects above (the list leaves out `conditions` and
   `rules`, as GitHub's does). Its id is stable for the pattern. `bypass_actors` (for those who
   may change the rule) lists the bypass teams and, where admins aren't enforced, the admin role;
-  bypass users aren't ruleset actors on GitHub, so they stay in the `pull_request` rule. Rulesets
-  are read-only here: a rule is written through `PUT …/branches/{branch}/protection`, which takes
-  the same settings, `merge_queue` included.
+  bypass users aren't ruleset actors on GitHub, so they stay in the `pull_request` rule.
+- `POST …/rulesets`, `PUT …/rulesets/{id}` and `DELETE …/rulesets/{id}` (admins, as on GitHub)
+  write the same rule the branch rule page and classic protection do: one mechanism, two views.
+  Rules: `merge_queue`, `pull_request`, `required_status_checks`, `non_fast_forward`, `deletion`,
+  `update` and `required_linear_history`, on one `ref_name` include (`~DEFAULT_BRANCH`, `~ALL`, a
+  name or a pattern). A ruleset on a pattern that's already protected adds its rules to that
+  pattern's rule, so a workflow that requires a queue on the default branch keeps its checks. PUT
+  changes what it names, `rules` replaced whole, and a new include moves the rule. What the rule
+  can't hold is `422`, never dropped: more than one include, exclusions, `evaluate` or `disabled`,
+  a `push` target, or a bypass actor other than a repository role or the organization's admins.
+  The ruleset's `name` reads back as its pattern. Each write is in the repository's audit log.
 - **A required check's source** is GitHub's `app_id` on `checks` (`integration_id` in the
   `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
   id, means githost's runner: only the check run githost's runner made for a workflow job of

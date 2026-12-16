@@ -5095,6 +5095,36 @@ describe("a role's guide (GET /record/guide)", () => {
     expect(paths).toEqual(["a.md", "f.md", "g.md", "h.md"]);
   });
 
+  it("reads a program's kit from .githost/settings.json and mcp.json, refusing one that isn't what Claude Code takes", () => {
+    expect(RecordGuide.kitOf(null, null)).toBeNull();
+    const servers = {
+      "cloudflare-docs": {
+        type: "http",
+        url: "https://docs.mcp.cloudflare.com/mcp",
+      },
+    };
+    expect(
+      RecordGuide.kitOf(
+        '{"env":{"A":"1"}}',
+        JSON.stringify({ mcpServers: servers }),
+      ),
+    ).toEqual({ settings: { env: { A: "1" } }, mcpServers: servers });
+    expect(RecordGuide.kitOf(null, "{}")).toEqual({ mcpServers: {} });
+    for (const [settings, mcp, says] of [
+      ["{", null, /settings\.json isn't JSON/],
+      ["[]", null, /settings\.json is a JSON object/],
+      [null, '{"mcpServers":[]}', /mcpServers is an object/],
+      [null, '{"mcpServers":{"githost":{}}}', /not githost/],
+      [null, '{"mcpServers":{"a b":{}}}', /server's name/],
+      [null, '{"mcpServers":{"a":"x"}}', /a is an object/],
+      ['{"x":"' + "y".repeat(40_000) + '"}', null, /at most 32 KB/],
+    ] as const)
+      expect(
+        () => RecordGuide.kitOf(settings, mcp),
+        String(settings) + String(mcp),
+      ).toThrow(says);
+  });
+
   it("is cut on a line, never inside a character, with the note saying so", () => {
     const note = "[cut]";
     expect(RecordGuide.capped("short\n", 100, note)).toEqual({

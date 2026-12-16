@@ -12,6 +12,7 @@ import {
 import {
   JOB_KINDS,
   MAX_CAPACITY,
+  MAX_KIT,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
   type ContainerDef,
@@ -19,6 +20,7 @@ import {
   type EnqueueBody,
   type Goal,
   type JobKind,
+  type JobKit,
   type JobResult,
   type JobSpec,
   type KeptWork,
@@ -132,6 +134,21 @@ function reposOf(
   });
 }
 
+function kitOf(v: unknown): JobKit | undefined {
+  if (v === undefined) return undefined;
+  if (
+    !isObject(v) ||
+    (v.settings !== undefined && !isObject(v.settings)) ||
+    (v.mcpServers !== undefined && !isObject(v.mcpServers))
+  )
+    return contract(
+      "spec.kit must be {settings?, mcpServers?}, each an object",
+    );
+  if (new TextEncoder().encode(JSON.stringify(v)).length > MAX_KIT)
+    return contract("spec.kit must be at most " + String(MAX_KIT) + " bytes");
+  return { settings: v.settings, mcpServers: v.mcpServers };
+}
+
 function specOf(v: unknown): JobSpec {
   if (!isObject(v)) return contract("spec must be an object");
   if (!isJobKind(v.kind))
@@ -163,6 +180,7 @@ function specOf(v: unknown): JobSpec {
     by: optStr(v, "by"),
     transcripts: v.transcripts === false ? false : undefined,
     cut: optStr(v, "cut"),
+    kit: kitOf(v.kit),
   };
 }
 

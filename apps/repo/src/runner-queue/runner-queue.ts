@@ -83,6 +83,20 @@ interface KeptWork {
   readonly notes?: readonly string[] | undefined;
 }
 
+/**
+ * What a role's program gives its agents beyond githost's own: `.githost/settings.json` (Claude Code
+ * settings) and `.githost/mcp.json`'s `mcpServers`, read with its guide at the same commit. The
+ * runner lays them under its own (crates/githostd/src/kit.rs). Never a secret: they're files in a
+ * repository.
+ */
+interface JobKit {
+  readonly settings?: { readonly [key: string]: unknown } | undefined;
+  readonly mcpServers?: { readonly [name: string]: unknown } | undefined;
+}
+
+/** A kit's most bytes, as JSON: a program's settings and servers are a few lines each. */
+const MAX_KIT = 32 * 1024;
+
 /** A job as the runner takes it (the runner's wire). */
 interface Job {
   readonly id: string;
@@ -102,6 +116,8 @@ interface Job {
   readonly transcripts?: false | undefined;
   /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
   readonly cut?: string | undefined;
+  /** A start's, renew's or resume's in a role whose program gives one. */
+  readonly kit?: JobKit | undefined;
   readonly lease_until: number;
 }
 
@@ -305,6 +321,7 @@ export type {
   JobKind,
   Goal,
   JobAgent,
+  JobKit,
   KeptWork,
   Job,
   JobSpec,
@@ -331,6 +348,7 @@ export type {
 export {
   JOB_KINDS,
   MAX_CAPACITY,
+  MAX_KIT,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
   RUNNER_KINDS,
