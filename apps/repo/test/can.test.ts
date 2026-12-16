@@ -167,6 +167,7 @@ async function decideCounted(
         refs: [],
         paths: [],
         hooks: false,
+        countsAs: null,
         grantVersion: null,
         teams: [],
         ...c.reach,
@@ -773,6 +774,22 @@ describe("can: an agent's grant", () => {
 });
 
 describe("can: who may act at all", () => {
+  // An agent a person made counts as itself in a required review (Reach.RoleAnswer.countsAs), role
+  // or none: so one nobody gave a role must never give a review, or a person's own agent could
+  // approve for them.
+  it("refuses a review by an agent that only reads a public repository", async () => {
+    expect(
+      await decide({ claims: agent(), action: "pulls:review" }),
+    ).toMatchObject({ ok: false, status: 403 });
+    expect(
+      await decide({
+        claims: agent(),
+        action: "pulls:review",
+        reach: { role: "write", inside: true, grantVersion: 1 },
+      }),
+    ).toMatchObject({ ok: true, role: "write" });
+  });
+
   it("lets anyone read a public repository, and asks a signed-out writer to sign in", async () => {
     expect(
       await decide({ claims: undefined, action: "contents:read" }),
@@ -822,6 +839,7 @@ describe("can: path grants", () => {
           refs: [],
           paths,
           hooks: false,
+          countsAs: null,
           grantVersion: null,
           grant: null,
           teams: [],
@@ -972,7 +990,8 @@ describe("can: a credential never sees less than a visitor with none", () => {
       {
         claims,
         action,
-        reach: admin,
+        // Granted admin, so inside.
+        reach: { ...admin, inside: true },
         tell: (a) => {
           told = a;
         },

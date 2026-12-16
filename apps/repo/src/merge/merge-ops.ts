@@ -99,6 +99,8 @@ function gate(
     protection,
     pull: {
       author: issue.authorId,
+      authorCountsAs: opened.roleFrom,
+      runPeople: ActsSql.runPeopleOf(sql, opened),
       baseRef: pull.baseRef,
       head: pull.headOid,
       revision: pull.revision,

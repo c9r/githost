@@ -114,6 +114,10 @@ function owner(scopes: PathScope[] = []): CanAnswer {
     },
     pushes: true,
     bypass: null,
+    act: actOf(OWNER, null, {
+      login: "octo",
+      role: scopes.length > 0 ? "write" : "admin",
+    }),
     refs: [],
     paths: pathGate(
       scopes,

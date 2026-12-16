@@ -249,6 +249,7 @@ async function mergeUpstream(
     reason: "merge",
     session: null,
     chain: subject.chain,
+    countsAs: allowed.countsAs,
     login: subject.login,
     accepted: true,
   };

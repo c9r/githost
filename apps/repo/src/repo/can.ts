@@ -90,6 +90,8 @@ interface CanAnswer {
    * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
    */
   readonly pushes: boolean;
+  /** Who they are here, and what their credential lets them do: what a write they make records. */
+  readonly act: Acts.Def;
   /**
    * The ref pattern lists that hold the caller to some branches (its token's, its agent grant's, its
    * grants here): a ref must match every list; [] is any branch.
@@ -1070,6 +1072,7 @@ async function canAs(
     subject,
     bypass,
     pushes,
+    act: actOf(access, f, role),
     refs: refScopes(f, false),
     paths: pathGate(
       pathScopes(f),

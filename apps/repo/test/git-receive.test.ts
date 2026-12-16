@@ -110,6 +110,8 @@ interface Tenant {
   paths: readonly string[];
   /** The caller's own grant names `.githost/` (the Tenant's `hooks`). */
   hooks: boolean;
+  /** Whom a required review counts the caller as (the Tenant's `countsAs`). */
+  countsAs: { readonly accountId: number; readonly login: string } | null;
 }
 
 let next = 950;
@@ -128,6 +130,7 @@ async function repository(
     role: "write",
     paths: [],
     hooks: false,
+    countsAs: null,
   };
   const stub = domain(repoId);
   await runInDurableObject(stub, (instance: RepoDomain) => {
@@ -155,6 +158,7 @@ async function repository(
                   },
                 ],
           hooks: tenant.hooks,
+          countsAs: tenant.countsAs,
           grantVersion: null,
           grant: null,
           teams: [],
@@ -1887,6 +1891,42 @@ describe("RepoService POST /git/receive", () => {
       "refs/for/main",
       "refs/heads/odd",
     ]);
+  });
+
+  it("keeps whom a required review counts the pusher as, on the pull it opens and each head it pushes", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Add the thing",
+        })),
+      }),
+    );
+    const lead = { accountId: OTHER_ID, login: "other" };
+    const kept = () =>
+      sql(r.repoId, (s) => ({
+        author: ActsSql.select(s, PullsSql.selectAct(s, 1)).roleFrom,
+        pushers: [1, 2].map((n) => PullsSql.selectPusher(s, 1, n)?.countsAs),
+      }));
+    const claim = await pushClaim(OTHER);
+    r.tenant.countsAs = lead;
+    await push(
+      claim,
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: B }],
+      engine,
+    );
+    r.tenant.countsAs = null;
+    await push(
+      claim,
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: C }],
+      engine,
+    );
+    expect(await kept()).toEqual({ author: lead, pushers: [lead, null] });
   });
 
   it("opens a pull request from a push to refs/for/<branch>, titled by the commit, and updates it on the next", async () => {

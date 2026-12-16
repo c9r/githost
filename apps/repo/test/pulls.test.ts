@@ -343,6 +343,48 @@ describe("pulls: reviews", () => {
     ]);
   });
 
+  it("takes a verdict on the maker's pull request only from an agent given a role of its own, and keeps whom each counts as", async () => {
+    const LEAD = 2 ** 40 + 1;
+    const lead = { accountId: LEAD, login: "ines/lead" };
+    const worker = (id: number, roleFrom: typeof lead | null): Issues.Acting =>
+      withAct(acting(id, "write", OWNER), { chain: [LEAD, OWNER], roleFrom });
+    const out = await withCollab((access) => {
+      const n = PullsOps.openPull(
+        access,
+        acting(LEAD, "write", OWNER),
+        {
+          create: {
+            title: "Wrap the header",
+            head: { ref: "feature", oid: B, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      const approve = (by: Issues.Acting) =>
+        PullsOps.submitReview(access, by, n, { event: "APPROVE" }, T0 + 1);
+      const allowed = (by: Issues.Acting) =>
+        PullsOps.readPullPage(access, by, n, {}).viewer.pull.approve.allowed;
+      const unassigned = worker(LEAD + 1, lead);
+      const reviewer = worker(LEAD + 2, null);
+      return {
+        allowed: [allowed(unassigned), allowed(reviewer)],
+        refused: thrown(() => approve(unassigned)),
+        state: approve(reviewer).state,
+        kept: PullsSql.selectVerdicts(access.context.sql, n).map((v) => [
+          v.authorId,
+          v.countsAs,
+        ]),
+      };
+    });
+    expect(out.allowed).toEqual([false, true]);
+    expect(out.refused.status).toBe(422);
+    expect(out.refused.message).toContain("your review counts as ines/lead's");
+    expect(out.state).toBe("APPROVED");
+    expect(out.kept).toEqual([[LEAD + 2, null]]);
+  });
+
   it("decides on approval, waits on a merger, and dismisses the approval when the head moves", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
