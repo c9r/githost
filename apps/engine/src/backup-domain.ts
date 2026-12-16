@@ -20,7 +20,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { DurableObject } from "cloudflare:workers";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
-import { backupStart } from "./backup-start.ts";
+import { backupStart, notDue } from "./backup-start.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import {
   resumeContainer,
@@ -86,6 +86,8 @@ export class BackupDomain extends DurableObject<EngineEnv> {
       };
     if (container.running)
       return { started: false, why: "a backup is running" };
+    const why = notDue(this.last(), Date.now());
+    if (why !== null) return { started: false, why };
     const start = backupStart(this.env, container.images["backup"]);
     if ("why" in start) {
       console.error(`backup: not started: ${start.why}`);

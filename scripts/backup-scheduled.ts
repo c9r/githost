@@ -12,7 +12,17 @@
 //   BACKUP_DIR      the scratch folder (default /backup)
 //   BACKUP_R2_*     the bucket's endpoint, name and a token for it alone (backup-upload.ts's
 //                   targetFromEnv): it can write the backups and nothing of githost
-import { mkdirSync, rmSync } from "node:fs";
+//   BACKUP_MIN_FREE_BYTES  free disk below which the run stops (default 1 GiB)
+//
+// The known limit: the whole instance is exported to the Container's disk before any of it is
+// uploaded, so the disk (16 GB on standard-3, image included; 20 GB is the largest Cloudflare
+// offers) bounds the instance this can back up. githost.ai is about 3 GB today. Rather than fail at
+// the end, after hours of export, the run watches its disk and stops as soon as free space falls
+// below BACKUP_MIN_FREE_BYTES, saying how much it had exported: that number is the instance's size
+// at which it bites. The plan past it: upload each repository as soon as it's exported and verified,
+// then delete it here, with index.json still written last, so the disk bounds the largest
+// repository instead (projects/selfhost/notebooks/restore-plan.md).
+import { mkdirSync, rmSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import { backupAll, client, verifyExport } from "./backup.ts";
 import { targetFromEnv, upload } from "./backup-upload.ts";
@@ -48,6 +58,28 @@ const dir = join(env("BACKUP_DIR") ?? "/backup", "run");
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });
 
+/** Free and total bytes on the disk `dir` is on. */
+function disk(at: string): { free: number; total: number } {
+  const s = statfsSync(at);
+  return { free: s.bavail * s.bsize, total: s.blocks * s.bsize };
+}
+const gib = (n: number) => (n / 2 ** 30).toFixed(1) + " GiB";
+const minFree = Number(env("BACKUP_MIN_FREE_BYTES") ?? 2 ** 30);
+const start = disk(dir);
+log(`disk: ${gib(start.free)} free of ${gib(start.total)}`);
+// Checked every few seconds while it exports: the export writes nothing so large between checks
+// that it could pass the margin unseen.
+const watch = setInterval(() => {
+  const now = disk(dir);
+  if (now.free >= minFree) return;
+  log(
+    `stopped: the disk is nearly full (${gib(now.free)} free) after exporting ${gib(start.free - now.free)}. The instance has outgrown this Container's disk: nothing is uploaded, and the last good backup stands`,
+  );
+  rmSync(dir, { recursive: true, force: true });
+  process.exit(3);
+}, 5_000);
+watch.unref();
+
 const t0 = Date.now();
 // No token: the egress adds the instance-export seal to each request (BackupEgress).
 const b = await backupAll(client(url, ""), dir);
@@ -55,6 +87,7 @@ log(
   `exported ${b.done.length} repositories and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, in ${Math.round((Date.now() - t0) / 1000)} s`,
 );
 for (const f of b.failed) log(`failed: ${JSON.stringify(f)}`);
+log(`disk: ${gib(start.free - disk(dir).free)} exported`);
 // upload verifies every repository's files against its export's checksums first and sends nothing
 // if any differ: a copy that isn't what githost served is worse than none. A backup in which some
 // repositories failed to export is still sent, as what there is, but its index entry counts them,

@@ -58,3 +58,29 @@ export function backupStart(
     },
   };
 }
+
+/** A backup a day: the cron asks hourly (resources.ts), so a deploy's first is within the hour. */
+const EVERY_MS = 23 * 60 * 60_000;
+/** After a run that failed, or whose end this object didn't see, the next is tried this much later. */
+const RETRY_MS = 3 * 60 * 60_000;
+
+/** The latest run as BackupDomain keeps it: when it started, and how it ended if that was seen. */
+interface LastRun {
+  readonly startedAt: number;
+  readonly ended?: { readonly ok: boolean } | undefined;
+}
+
+/**
+ * Why no backup is due at `now` after `last`, or null when one is: a day after one that succeeded,
+ * three hours after one that failed or whose end went unseen (the object was evicted meanwhile;
+ * the bucket's index.json says whether it was written), and at once when there's been none.
+ */
+export function notDue(last: LastRun | null, now: number): string | null {
+  if (last === null) return null;
+  const ok = last.ended?.ok === true;
+  const wait = ok ? EVERY_MS : RETRY_MS;
+  if (now - last.startedAt >= wait) return null;
+  return ok
+    ? "the last backup succeeded less than a day ago"
+    : "the last backup failed, or its end went unseen, less than 3 hours ago";
+}

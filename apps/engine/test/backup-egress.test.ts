@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { backupEgress } from "../src/backup-egress.ts";
-import { backupStart } from "../src/backup-start.ts";
+import { backupStart, notDue } from "../src/backup-start.ts";
 
 const GATEWAY = "https://githost.example";
 
@@ -179,5 +179,31 @@ void describe("backupStart", () => {
     );
     assert.ok("why" in s);
     assert.match(s.why, /BACKUP_R2_SECRET_ACCESS_KEY/);
+  });
+});
+
+void describe("notDue", () => {
+  const H = 3_600_000;
+  const now = 1_000 * H;
+  void it("is due at once with none, a day after a success, and 3 h after a failure or an unseen end", () => {
+    assert.equal(notDue(null, now), null);
+    assert.equal(
+      notDue({ startedAt: now - 23 * H, ended: { ok: true } }, now),
+      null,
+    );
+    assert.match(
+      notDue({ startedAt: now - 22 * H, ended: { ok: true } }, now) ?? "",
+      /succeeded/,
+    );
+    assert.equal(
+      notDue({ startedAt: now - 3 * H, ended: { ok: false } }, now),
+      null,
+    );
+    assert.match(
+      notDue({ startedAt: now - 2 * H, ended: { ok: false } }, now) ?? "",
+      /failed/,
+    );
+    assert.match(notDue({ startedAt: now - 2 * H }, now) ?? "", /unseen/);
+    assert.equal(notDue({ startedAt: now - 3 * H }, now), null);
   });
 });
