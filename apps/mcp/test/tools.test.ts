@@ -1163,7 +1163,11 @@ function repoAnswer(s: Sent): Answer {
           total: 1,
           head: [{ kind: "comment", comment: COMMENT }],
           headNext: null,
-          middle: null,
+          // As the Repo answers an offset into a timeline that fits whole: the slice lies between
+          // the head and the tail, so it's empty, and the items are the head's.
+          middle: s.path.includes("timeline_from=")
+            ? { from: 1, items: [], next: null }
+            : null,
           tailFrom: 1,
           tail: [],
         },
@@ -2294,7 +2298,7 @@ describe("the issue tools", () => {
     ]);
     // A later slice of the timeline reads it again, and marks nothing.
     const later = fakeWorld({ repo: repoAnswer });
-    await callTool(later, later.accounts.person.token, "issue", {
+    const past = await callTool(later, later.accounts.person.token, "issue", {
       repo: "mona/kiosk",
       number: 7,
       from: 20,
@@ -2304,6 +2308,23 @@ describe("the issue tools", () => {
       "repo",
       "directory",
     ]);
+    expect(at(past.body, "result", "structuredContent", "timeline")).toEqual({
+      total: 1,
+      from: 20,
+      items: [],
+    });
+    // An offset into a timeline short enough to come whole answers from that item on, not nothing.
+    const again = fakeWorld({ repo: repoAnswer });
+    const start = await callTool(again, again.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+      from: 0,
+    });
+    expect(at(start.body, "result", "structuredContent", "timeline")).toEqual({
+      total: 1,
+      from: 0,
+      items: [at(out, "timeline", "items", 0)],
+    });
   });
 
   it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
