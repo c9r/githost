@@ -124,6 +124,41 @@ async function holds(dir: string): Promise<string> {
 }
 
 /** Where two holdings part, briefly. */
+/**
+ * githost's holdings against git's: the same refs and shallow boundary, and every object git sent. More
+ * objects than git sent passes, said in the answer, when each is reachable from a ref of `src` (the
+ * stream path sends stored packs whole, so a clone of one branch gets the others' objects too); an
+ * object no ref reaches is a failure, since it may be one that was never meant to be read.
+ */
+async function compare(
+  ours: string,
+  theirs: string,
+  src: string,
+): Promise<string> {
+  if (ours === theirs) return "";
+  const [refsA = "", objA = ""] = ours.split("\nobjects:\n");
+  const [refsB = "", objB = ""] = theirs.split("\nobjects:\n");
+  if (refsA !== refsB) throw new Error(differ(ours, theirs));
+  const a = new Set(objA.split("\n"));
+  const b = new Set(objB.split("\n"));
+  const missing = [...b].filter((l) => !a.has(l));
+  if (missing.length > 0) throw new Error(differ(ours, theirs));
+  const extra = [...a]
+    .filter((l) => !b.has(l))
+    .map((l) => l.split(" ")[0] ?? "");
+  const reachable = new Set(
+    (await git(src, "rev-list", "--objects", "--all"))
+      .split("\n")
+      .map((l) => l.split(" ")[0] ?? ""),
+  );
+  const stray = extra.filter((o) => !reachable.has(o));
+  if (stray.length > 0)
+    throw new Error(
+      `sent ${String(stray.length)} objects no ref reaches: ${stray.slice(0, 8).join(" ")}`,
+    );
+  return `sent ${String(extra.length)} objects more than git's own server, all reachable from the repository's refs`;
+}
+
 function differ(ours: string, theirs: string): string {
   const a = new Set(ours.split("\n"));
   const b = new Set(theirs.split("\n"));
@@ -225,6 +260,7 @@ async function main(): Promise<void> {
     await git(forkSrc, "commit", "-qm", "fork");
     await git(forkSrc, "checkout", "-qb", "fork-only");
     await git(forkSrc, "push", "-q", forkUrl, "fork-only");
+    await git(forkSrc, "checkout", "-q", "main");
     await git(forkSrc, "config", "uploadpack.allowFilter", "true");
 
     // ---- a repository whose main was force-pushed back: its stored packs hold a commit nothing
@@ -240,7 +276,7 @@ async function main(): Promise<void> {
     await git(rwSrc, "push", "-q", rwUrl, "main");
     await git(rwSrc, "reset", "-q", "--hard", "HEAD~1");
     await git(rwSrc, "push", "-q", "--force", rwUrl, "main");
-    await git(rwSrc, "branch", "-q", "-D", "side");
+    await git(rwSrc, "remote", "remove", "origin");
     await git(rwSrc, "tag", "-d", "v1", "v2", "light");
     await git(rwSrc, "reflog", "expire", "--expire=now", "--all");
     await git(rwSrc, "gc", "-q", "--prune=now");
@@ -254,6 +290,23 @@ async function main(): Promise<void> {
     };
     type Case = (s: Side, dir: string, v: string) => Promise<void>;
     const cases: [string, Case, Which][] = [
+      [
+        "clone --single-branch of main, no tags",
+        async (s, d) =>
+          s.run(
+            tmp,
+            "clone",
+            "-q",
+            "--no-checkout",
+            "--no-tags",
+            "--single-branch",
+            "-b",
+            "main",
+            s.url,
+            d,
+          ),
+        "repo",
+      ],
       [
         "clone after a force-push left a commit nothing reaches",
         async (s, d) => s.run(tmp, "clone", "-q", "--no-checkout", s.url, d),
@@ -384,8 +437,9 @@ async function main(): Promise<void> {
             await run(theirs, b, v);
             await run(ours, a, v);
             const [ha, hb] = [await holds(a), await holds(b)];
-            if (ha !== hb) throw new Error(differ(ha, hb));
+            const note = await compare(ha, hb, where[which].src);
             await git(a, "fsck", "--connectivity-only", "--no-dangling");
+            return note;
           });
         }
         for (const which of ["repo", "rewritten"] as const) {
@@ -446,18 +500,19 @@ async function main(): Promise<void> {
 
 async function check(
   name: string,
-  fn: (served: string[]) => Promise<void>,
+  fn: (served: string[]) => Promise<string | void>,
 ): Promise<void> {
   const t = Date.now();
   const served: string[] = [];
   try {
-    await fn(served);
-    const line = `PASS ${name} (${String(Date.now() - t)} ms; served by ${served.length > 0 ? served.join(", ") : "nothing"})`;
+    const note = await fn(served);
+    const said = note === undefined || note === "" ? "" : `; ${note}`;
+    const line = `PASS ${name} (${String(Date.now() - t)} ms; served by ${served.length > 0 ? served.join(", ") : "nothing"}${said})`;
     results.push(line);
     console.log(line);
   } catch (e) {
     failures++;
-    const line = `FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`;
+    const line = `FAIL ${name} (served by ${served.length > 0 ? served.join(", ") : "nothing"}): ${e instanceof Error ? e.message : String(e)}`;
     results.push(line);
     console.log(line);
   }
