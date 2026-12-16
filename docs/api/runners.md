@@ -635,7 +635,9 @@ or narrow its grant.
   is a pause: a stopped agent keeps its budget.
 - **Recorded.** `GET /api/v3/users/<agent>/budget` shows it, with a ledger row at each change
   (`set`, `spend`, `allot`, `release`, `fund`, `return`, `returned`) and the state after it, newest
-  first. The agent's own `whoami`, over MCP, shows it too.
+  first. A session's spends one after another are one `spend` row, as of its latest report: a
+  working session reports every few seconds, and a fund, a return or a lowering stays in sight. The
+  agent's own `whoami`, over MCP, shows it too.
 
 ```json
 {"budget_usd": 0.08, "spent_usd": 0.04, "allotted_usd": 0, "headroom_usd": 0.04,
