@@ -140,17 +140,21 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             // Repo's own writes (commits, a fork's sync) judged by the repository's push hooks.
             "push-hooks" => api::push_hooks(&g, o)?,
             "mergeability" => api::mergeability(cfg, repo, g, o, max_objects)?,
-            // The one action that writes: only with the `write` EngineDomain passes on a push grant
+            // The actions that write (a merge, and git's objects made one at a time): only with the `write` EngineDomain passes on a push grant
             // (and on no read), and a key under it.
-            "merge" => {
+            "merge" | "make" => {
                 let write = o.get("write").and_then(Value::as_str);
                 let key = o.get("key").and_then(Value::as_str);
-                if write == Some(repo) && key.is_some_and(|k| super::valid_key(k, repo)) {
-                    api::merge(cfg, repo, g, o, max_objects)?
+                if write != Some(repo) || !key.is_some_and(|k| super::valid_key(k, repo)) {
+                    Out::Json(403, json!({"error": format!("a {action} writes only under a grant's own repository")}))
+                } else if action == "make" {
+                    super::make::make(cfg, repo, &g, o)?
                 } else {
-                    Out::Json(403, json!({"error": "a merge writes only under a grant's own repository"}))
+                    api::merge(cfg, repo, g, o, max_objects)?
                 }
             }
+            // What a ref may be pointed at over the API (make.rs).
+            "reach" => super::make::reach(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -677,6 +681,30 @@ pub(crate) fn merge_base_capped(g: &gix::Repository, base: ObjectId, head: Objec
         Some(v) => Err(v),
         None => Ok(mb),
     }
+}
+
+/// Whether one of `tips` reaches `id` (or is it), walking at most compare's caps; past one, `Err`
+/// holds the 422's body. They reach it exactly when it is its own merge base with them, as git's
+/// in_merge_bases_many: the walk stops at commits older than `id`.
+pub(crate) fn reached(g: &gix::Repository, id: ObjectId, tips: &[ObjectId]) -> Result<bool, Value> {
+    if tips.contains(&id) {
+        return Ok(true);
+    }
+    if tips.is_empty() {
+        return Ok(false);
+    }
+    let caps = Caps::new(g, COMPARE_TIME, COMPARE_COMMITS);
+    let mut graph = gix::revwalk::Graph::new(&caps, None);
+    let base = gix::revision::plumbing::merge_base(id, tips, &mut graph).ok().flatten().map(|b| *b.first());
+    match caps.timeout(&format!("looking for {id} in the repository's history"), "Push it with git instead.") {
+        Some(v) => Err(v),
+        None => Ok(base == Some(id)),
+    }
+}
+
+/// A tree's own entries as GitHub's git/trees body, URLs under `api`.
+pub(crate) fn shallow_tree(g: &gix::Repository, id: ObjectId, api: &str) -> Res<Vec<u8>> {
+    git_tree(g, id, false, api, MAX_TREE, MAX_TREE_BYTES)
 }
 
 /// The commits `head` has and `base` lacks, walking at most compare's caps and counting to
