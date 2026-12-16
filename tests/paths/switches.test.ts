@@ -13,12 +13,12 @@ import {
 } from "./switches.ts";
 
 void test("ships: an app's source and its wrangler config, not its tests or scripts", () => {
-  assert.equal(ships("apps/gateway/src/hooks/target.ts"), true);
-  assert.equal(ships("apps/gateway/wrangler.jsonc"), true);
-  assert.equal(ships("apps/gateway/wrangler.production.jsonc"), true);
-  assert.equal(ships("apps/gateway/test/hooks.test.ts"), false);
+  assert.equal(ships("apps/repo/src/hooks/hooks-ops.ts"), true);
+  assert.equal(ships("apps/repo/wrangler.jsonc"), true);
+  assert.equal(ships("apps/repo/wrangler.production.jsonc"), true);
+  assert.equal(ships("apps/repo/test/hooks.test.ts"), false);
   assert.equal(ships("tests/api/run.ts"), false);
-  assert.equal(ships("scripts/serve.ts"), false);
+  assert.equal(ships("scripts/serve-system.ts"), false);
 });
 
 void test("switchesIn: DEV_*, *_PRIVATE_TARGETS, *_ALLOW_LOOPBACK, and nothing else", () => {
@@ -62,10 +62,10 @@ void test("switchRefusals: an unlisted read fails, and so does a listed one that
 
 void test("testSide: tests, tools and Vitest configs, not this check itself", () => {
   assert.equal(testSide("tests/api/run.ts"), true);
-  assert.equal(testSide("scripts/serve.ts"), true);
-  assert.equal(testSide("apps/gateway/test/events.test.ts"), true);
-  assert.equal(testSide("apps/gateway/vitest.config.ts"), true);
-  assert.equal(testSide("apps/gateway/src/hooks/target.ts"), false);
+  assert.equal(testSide("scripts/serve-system.ts"), true);
+  assert.equal(testSide("apps/repo/test/events.test.ts"), true);
+  assert.equal(testSide("apps/repo/vitest.config.ts"), true);
+  assert.equal(testSide("apps/repo/src/hooks/hooks-ops.ts"), false);
   assert.equal(testSide("tests/paths/switches.ts"), false);
 });
 
