@@ -2130,7 +2130,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1769",
     check: "Fork PR runs get a read-only job token whatever the workflow asks.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:202",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:210",
     anchor: "function readOnly(",
     status: "same",
     how: "[G-ci-8] ",
@@ -2461,7 +2461,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1231",
     check: "Fork runs get no secrets.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:178",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:189",
     anchor: "if (body.pr?.fork === true)",
     status: "same",
     how: "[G-ci-37] trustOf trusts no fork's pull, and a run it doesn't trust gets no secrets in its registration answer (ci-http.ts, G-211). apps/repo/test/ci-dispatch.test.ts",
@@ -2472,7 +2472,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:248",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:256",
     anchor:
       "if (event.actor === null || event.actor.accountId === JOB_ID) return;",
     status: "same",
@@ -2495,7 +2495,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:105",
     check: "At most 20 dispatches in flight per repository, the rest held.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:379",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:417",
     anchor:
       "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
     status: "same",
@@ -2637,7 +2637,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:224",
     check:
       "Run registration: jobs 1..256, each {key,name,needs[]}, unique keys, permissions keys ⊂ JOB_PERMISSIONS with read/write, sha 40-hex, title cut 256.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:952",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:999",
     anchor: "const MAX_JOBS = 256;",
     status: "same",
     how: "[G-ci-52] Stricter; unknown permission keys silently dropped instead of 400.",
@@ -2674,7 +2674,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:169",
     check:
       "Runner's git door read-only: upload-pack only, repo in scope; workflows read at a 40-hex commit in scope (188-199)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:923",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:970",
     anchor: "async function dispatchWorkflows(",
     status: "same",
     how: "[G-ci-55] Checkout path is the engine's grants (not this aspect).",
@@ -2708,7 +2708,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/ci/runner.ts:154",
     check: "Plan refusal of a dispatch before a runner starts (CI minutes)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:432",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:470",
     anchor: "const admitted = await ports.tenant.admitCi(repo.tenantId, {",
     status: "same",
     how: "[G-ci-58] Metering details: fork B.",
@@ -3178,7 +3178,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/runner.ts:154",
     check:
       "before each dispatch send, the owner's admitCompute; a refusal ends the dispatch, not retried.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:432",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:470",
     anchor: "const admitted = await ports.tenant.admitCi(repo.tenantId, {",
     status: "same",
     how: "[G-ci-98] ",
@@ -3225,7 +3225,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:105",
     check:
       "at most MAX_INFLIGHT_DISPATCHES (20, or CI_MAX_INFLIGHT_DISPATCHES) dispatches in flight per repository; the rest wait.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:379",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:417",
     anchor:
       "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
     status: "same",
