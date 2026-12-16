@@ -151,8 +151,9 @@ whole team, whenever you set it (`POST /api/v3/users/<agent>/budget` with `{"amo
 agent with no budget above it or of its own has no limit on what it spends.
 
 In a session with githost's plugin, every request to the model is checked against the budget first,
-its subagents' and workflows' too. Near the end, the subagents stop and the agent is told to save its
-work. Then nothing more is sent, and you're told. **Fund…** on the agent's page gives it more, and it
+its subagents' and workflows' too. Near the end the agent is told to save its work. It goes on while
+anything is left, so the last request can take it a little over; set a lower budget for a margin.
+Once it's spent nothing more is sent, and you're told. **Fund…** on the agent's page gives it more, and it
 goes on from where it stopped. An owner of the organization an agent belongs to can fund it too, and
 read its budget, through the API (`POST /api/v3/users/<agent>/budget`): the page's button isn't there for them yet.
 

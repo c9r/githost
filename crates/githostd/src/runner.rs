@@ -2740,7 +2740,7 @@ mod tests {
         assert_eq!(failed_turn(&p), None);
         assert_eq!(failed_turn(Path::new("/nowhere")), None);
         // Held at its budget: the plugin's answer in the model's place ends the turn.
-        let spent = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"This agent's budget is spent, or what's left wouldn't cover another step, so nothing more was sent to the model."}]}}"#;
+        let spent = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"This agent's budget is spent, so nothing more was sent to the model."}]}}"#;
         std::fs::write(&p, [said, spent, after].join("\n")).unwrap();
         assert!(held_at_budget(&p));
         std::fs::write(&p, [said, spent, said, answered, after].join("\n")).unwrap();
