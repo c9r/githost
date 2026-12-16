@@ -1162,18 +1162,21 @@ export async function v3Checks(t: Helpers) {
         404,
         "accepted once",
       );
-      // Gap: docs/api/v3.md says 204 for a collaborator changed at once; the system answers 200.
-      gap(
-        (
-          await asUma.rest.repos.addCollaborator({
-            ...own,
-            username: mo.name,
-            permission: "push",
-            ref_patterns: ["refs/heads/feature/*"],
-          })
-        ).status,
-        204,
-        "a collaborator: changed at once, 204",
+      // A grant changed at once with limits in force answers 200 {role_name, ref_patterns, paths}, so
+      // the limits it's held to show (docs/api/v3.md, the collaborator PUT); 204 is without limits.
+      const changed = await asUma.rest.repos.addCollaborator({
+        ...own,
+        username: mo.name,
+        permission: "push",
+        ref_patterns: ["refs/heads/feature/*"],
+      });
+      eq(
+        [
+          changed.status,
+          (changed.data as { ref_patterns?: unknown }).ref_patterns,
+        ],
+        [200, ["refs/heads/feature/*"]],
+        "a collaborator: changed at once, with its limits",
       );
       // Declined and cancelled invitations grant nothing.
       const o1 = await asUma.rest.repos.addCollaborator({
@@ -1897,7 +1900,7 @@ export async function v3Checks(t: Helpers) {
   );
 
   await check(
-    "v3 (octokit): paginate gives the same list at per_page 1 and 100 on every platform list; Link has prev, next, first, last",
+    "v3 (octokit): paginate gives the same list at per_page 1 and 100 on every platform list; the last page links no next",
     async () => {
       await asUma.rest.teams.addOrUpdateMembershipForUserInOrg({
         org,
@@ -1974,7 +1977,8 @@ export async function v3Checks(t: Helpers) {
         eq(paged, whole, `${what}: paginate at per_page=1 vs per_page=100`);
         expect(whole.length > 0, `${what}: empty`);
       }
-      // A known total: members (uma, mo) at per_page=1, page 2 is the last, with prev and first.
+      // A known total: members (uma, mo) at per_page=1, page 2 is the last, so no next (docs/api/v3.md
+      // promises next on a numbered page; prev and first are GitHub's extras, not promised here).
       const p2 = await asMo.rest.orgs.listMembers({
         org,
         per_page: 1,
@@ -1995,10 +1999,7 @@ export async function v3Checks(t: Helpers) {
         "collaborator removed",
       );
       expect(
-        p2.data.length === 1 &&
-          rels.includes("prev") &&
-          rels.includes("first") &&
-          !rels.includes("next"),
+        p2.data.length === 1 && !rels.includes("next"),
         `members page 2 link: ${p2.headers.link}`,
       );
     },
