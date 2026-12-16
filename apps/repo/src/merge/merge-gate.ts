@@ -101,7 +101,7 @@ const REVIEW_RULES: ReadonlySet<Merge.BlockerRule> = new Set([
 
 /**
  * Required contexts by state at the head: failed, still pending or never reported, or reported by
- * someone where the rule wants githost's runner.
+ * someone where the rule wants githost's runner (named with who reported it, when known).
  */
 function requiredChecks(
   required: readonly string[],
@@ -114,7 +114,12 @@ function requiredChecks(
     const found = checks.find((c) => c.context === context);
     if (found === undefined || found.state === "pending") waiting.push(context);
     else if (found.state === "failure") failing.push(context);
-    else if (found.state === "reported") reported.push(context);
+    else if (found.state === "reported")
+      reported.push(
+        found.reportedBy === null || found.reportedBy === undefined
+          ? context
+          : `${context} (reported by ${found.reportedBy})`,
+      );
   }
   return { failing, waiting, reported };
 }
