@@ -420,6 +420,7 @@ const budgetView = {
         budget: 5_000_000,
         spent: 0,
         allotted: 0,
+        before: null,
       },
     ],
     next: null,

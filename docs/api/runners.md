@@ -639,8 +639,12 @@ or narrow its grant.
   (`set`, `spend`, `allot`, `release`, `fund`, `return`, `returned`) and the state after it, newest
   first. Each session's spends since the last change that wasn't a spend are one `spend` row, moved
   to the top at its latest report: a working session reports every few seconds, several can spend
-  from one budget at once, and a fund, a return or a lowering stays in sight. The
-  agent's own `whoami`, over MCP, shows it too.
+  from one budget at once, and a fund, a return or a lowering stays in sight. A change that isn't a
+  spend also carries `before`, the state before it, so it reads on its own: a `set`'s `amount_usd` is
+  the new number and `before.budget_usd` the old one ("Lowered to $2.00 by ines" on its page); a
+  `returned`'s `amount_usd` is what came back to this agent, and its `spent_usd` less `before`'s is
+  what the retired agent spent of what this one gave it. `before` is null for a spend and for the
+  oldest row kept. The agent's own `whoami`, over MCP, shows it too.
 
 ```json
 {"budget_usd": 0.08, "spent_usd": 0.04, "allotted_usd": 0, "headroom_usd": 0.04,
@@ -648,7 +652,8 @@ or narrow its grant.
  "funded_by": [{"by": "lead", "usd": 0.08}], "spends_from": "scout",
  "ledger": [{"id": "fund:9f2c…", "at": "…", "kind": "fund", "amount_usd": 0.05, "by": "lead",
              "session": null, "agent": null, "budget_usd": 0.08, "spent_usd": 0.04,
-             "allotted_usd": 0}]}
+             "allotted_usd": 0,
+             "before": {"budget_usd": 0.03, "spent_usd": 0.04, "allotted_usd": 0}}]}
 ```
 
 ## Reaching an agent

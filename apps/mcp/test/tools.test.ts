@@ -611,6 +611,7 @@ function accountAnswer(s: Sent): Answer {
             budget: 5_000_000,
             spent: 1_000_000,
             allotted: 0,
+            before: null,
           },
         ],
         next: null,

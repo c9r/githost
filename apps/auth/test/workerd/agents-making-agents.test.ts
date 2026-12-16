@@ -890,8 +890,28 @@ describe("the budget an agent is made with", () => {
         .map((s) => s.method + " " + s.path)
         .filter((s) => s === "PUT /retired"),
     ).toEqual(["PUT /retired"]);
-    // $1.50 came back, and the helper, the lead's now, has its dollar.
-    expect(await stateOf(maker.id)).toMatchObject({
+    // The maker's ledger says it: $1.50 back, and against the row before, $0.50 the worker spent.
+    const page = await send(
+      maker.id,
+      await verified(maker.id, maker.token),
+      "GET",
+      "/budget",
+    );
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({
+      ledger: [
+        {
+          kind: "returned",
+          amount: 1_500_000,
+          spent: 500_000,
+          before: { spent: 0, allotted: 3_000_000 },
+        },
+        { kind: "allot", before: { allotted: 0 } },
+        { kind: "set", amount: 5_000_000, before: null },
+      ],
+    });
+    // $1.50 came back, $0.50 was spent, and the helper, the lead's now, holds its dollar.
+    expect(await within(maker.id, BudgetOps.stateOf)).toMatchObject({
       budget: 5_000_000,
       spent: 1_500_000,
       allotted: 0,

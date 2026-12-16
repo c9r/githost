@@ -924,15 +924,25 @@ const transcript: Tool = {
 // ---- budget, fund ----
 
 /** A ledger row as a supervisor reads it: USD, and who acted. */
-function ledgerView(e: Budget.Entry, named: Named): Record<string, unknown> {
+function ledgerView(e: Budget.Line, named: Named): Record<string, unknown> {
+  const usd = (n: number) => n / 1_000_000;
+  const before = e.before;
   return {
     id: e.id,
     at: iso(e.at),
     kind: e.kind,
-    amount_usd: e.amount / 1_000_000,
+    amount_usd: usd(e.amount),
     by: loginOf(named, e.by),
     ...(e.other === null ? {} : { with: loginOf(named, e.other) }),
     ...(e.session === null ? {} : { session: e.session }),
+    // A set says what it moved the budget from; a child's return, what the child spent of what this
+    // agent gave it (what came back is amount_usd).
+    ...(e.kind === "set" && before !== null
+      ? { from_usd: before.budget === null ? null : usd(before.budget) }
+      : {}),
+    ...(e.kind === "returned" && before !== null
+      ? { spent_usd: usd(e.spent - before.spent) }
+      : {}),
   };
 }
 
@@ -940,7 +950,7 @@ const budget: Tool = {
   name: "budget",
   title: "A budget and its ledger",
   description:
-    "An agent's budget (yours, or a report's): what it may spend in US dollars at list prices, what its sessions reported spending, what it handed down to the agents it made, and its headroom; with its ledger, newest first: each change and the state after it.",
+    "An agent's budget (yours, or a report's): what it may spend in US dollars at list prices, what its sessions reported spending, what it handed down to the agents it made, and its headroom; with its ledger, newest first: each change and the state after it. A `set` says what it moved the budget from (`from_usd`); a `returned`, what the retired agent spent of what this one gave it (`spent_usd`), `amount_usd` being what came back.",
   inputSchema: object(
     {
       agent: AGENT,
