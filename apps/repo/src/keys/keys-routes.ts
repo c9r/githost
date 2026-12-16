@@ -84,6 +84,15 @@ const KEYS_ROUTES: readonly Route[] = [
   {
     aspect: "keys",
     method: "GET",
+    path: "/agents/:agentId(\\d+)",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "What one agent was given here and hasn't run out: Keys.Given[], at most one a key. Not whether it may use them now. For its home's list of all it has.",
+  },
+  {
+    aspect: "keys",
+    method: "GET",
     path: "/held",
     accepts: [service(["engine"], "key")],
     subrequests: 1,

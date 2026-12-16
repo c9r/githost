@@ -256,6 +256,23 @@ async function tenantAgentKeys(
   ).json<Reach.AgentKeys>();
 }
 
+/** `GET /reach/agent-keys/:accountId/uses` (a principal who may read the agent's pages), at its home. */
+async function tenantAgentKeyUses(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  after: number | null = null,
+): Promise<Reach.AgentKeyUses> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/agent-keys/" + seg(accountId) + "/uses" + query({ after }),
+    )
+  ).json<Reach.AgentKeyUses>();
+}
+
 /** `POST /reach/members/which` (auth `members`, or a principal). 422 `too-many-ids` past MAX_WHICH. */
 async function tenantMembersWhich(
   access: Tenant.DomainAccess,
@@ -1175,6 +1192,7 @@ export {
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
   tenantGrant as grant,
+  tenantAgentKeyUses as agentKeyUses,
   tenantAgentKeys as agentKeys,
   tenantKeyGrant as keyGrant,
   tenantNoteAgentKeys as noteAgentKeys,

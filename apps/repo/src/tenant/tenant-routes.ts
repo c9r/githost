@@ -19,6 +19,7 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 import { TOLD_AT_ONCE } from "./reach/reach-askers.ts";
+import { KEY_REPOS } from "./reach/reach.ts";
 
 const TENANT_ROUTES: readonly Route[] = [
   // tenant
@@ -154,6 +155,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "At the agent's home, before a person's letting it use a key is written: {repoId}. 204; 404 when it isn't homed here.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/agent-keys/:accountId/uses",
+    accepts: [principal],
+    subrequests: KEY_REPOS,
+    summary:
+      "The saved keys an agent has, at its home (?after=<repoId>): Reach.AgentKeyUses, by repository, from each one's keys object (at most 8 a page), with whether the reader may take them away. For the agent, its chain or the Tenant's owners, on a full credential. 503 rather than leave a repository out.",
   },
   {
     aspect: "reach",

@@ -892,6 +892,7 @@ function agentRepos(
 }
 
 export {
+  requireAgentReader,
   MAX_SOURCES,
   acted,
   reworded,

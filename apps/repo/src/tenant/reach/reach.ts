@@ -2,6 +2,7 @@
 // teams, the base role, direct grants and invitations are written (program design/tenant.md).
 // Principals are account ids. Every change to a rule input bumps the Tenant's `epoch`, so a cache
 // keyed by it can never serve an older answer.
+import type * as Keys from "../../keys/keys.ts";
 
 /** A role on a repository, lowest first. */
 type Role = "read" | "triage" | "write" | "maintain" | "admin";
@@ -156,6 +157,32 @@ interface AgentKeys {
   readonly more: boolean;
   /** Whether an agent below it may have one: it can start those, and tell them what to do with it. */
   readonly below: boolean;
+}
+
+/** `GET /reach/agent-keys/:accountId/uses`: how many repositories one page asks, at most. */
+const KEY_REPOS = 8;
+
+/** One repository's keys an agent has. */
+interface AgentKeyRepo {
+  readonly repoId: number;
+  /**
+   * Whether the reader may take them away: null when the repository is another owner's, whose Tenant
+   * wasn't asked.
+   */
+  readonly mayTakeAway: boolean | null;
+  readonly keys: readonly Keys.Given[];
+}
+
+/**
+ * `GET /reach/agent-keys/:accountId/uses`: the keys an agent has, read from each repository as it is now.
+ * It doesn't say whether the agent may use them this moment: a stopped one may not, and has them again
+ * once it's started.
+ */
+interface AgentKeyUses {
+  /** Those with any; a page may have none and still have a `next`. */
+  readonly repos: readonly AgentKeyRepo[];
+  /** The `after` of the next page; null: that's all. */
+  readonly next: number | null;
 }
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
@@ -640,6 +667,8 @@ const countedAs = (
 ): number => countsAs?.accountId ?? accountId;
 
 export type {
+  AgentKeyUses,
+  AgentKeyRepo,
   KeyGrant,
   KeyQuery,
   AgentKeys,
@@ -705,6 +734,7 @@ export type {
   Refusal,
 };
 export {
+  KEY_REPOS,
   countedAs,
   countsAsOf,
   MAX_MENTION_TEAMS,

@@ -9,14 +9,18 @@
 //
 // No seal is read, so nothing here can tell a seal older than a grant: what counts is the grant now.
 import { isAgentId } from "@githost/directory/read";
+import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import * as KeysClient from "../../keys/keys-client.ts";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
+import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantClient from "../tenant-client.ts";
+import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import { isNoGrant, storedGrant } from "./reach-grant.ts";
 import * as ReachSql from "./reach-sql.ts";
-import type * as Reach from "./reach.ts";
+import * as Reach from "./reach.ts";
 
 /** Whether this agent's own grant, as its home keeps it, is live and names the repository. */
 function grantStands(
@@ -87,6 +91,7 @@ function agentKeys(
   const repoIds = ReachSql.selectAgentKeys(
     context.sql,
     accountId,
+    0,
     MAX_AGENT_KEYS + 1,
   );
   return {
@@ -94,6 +99,74 @@ function agentKeys(
     more: repoIds.length > MAX_AGENT_KEYS,
     below: ReachSql.hasAgentKeysBelow(context.sql, accountId),
   };
+}
+
+/**
+ * `GET /reach/agent-keys/:accountId/uses?after=`, at the agent's home: what it has, asked of each
+ * repository on the list as it stands now (at most KEY_REPOS). For those who may read the agent's pages,
+ * on their full credential: it names keys of repositories a narrower one may not cover. One that can't be
+ * asked fails the page, so nobody starts an agent from a list that left a key out.
+ */
+async function agentKeyUses(
+  access: Tenant.ContextAccess,
+  accountId: number,
+  after: number,
+): Promise<Reach.AgentKeyUses> {
+  const { context } = access;
+  const { sql, env } = context;
+  ViewsOps.requireAgentReader(access, accountId);
+  const reader = TenantAuth.principalOf(access);
+  TenantAuth.requireFullCredential(reader);
+  const listed = ReachSql.selectAgentKeys(
+    sql,
+    accountId,
+    after,
+    Reach.KEY_REPOS + 1,
+  );
+  const asked = listed.slice(0, Reach.KEY_REPOS);
+  const token = await mintRepoSeal(env.SERVICE_KEYS, {
+    sub: { kind: "service", purpose: "keys", for: reader.id },
+    rid: crypto.randomUUID(),
+  });
+  const given = await Promise.all(
+    asked.map(async (repoId) => ({
+      repoId,
+      keys: await KeysClient.givenTo(
+        { KeysDomain: env.KeysDomain, token },
+        { repoId },
+        accountId,
+      ),
+    })),
+  );
+  // As its home has it now: what it had when it was revoked isn't its again.
+  const endedAt = ReachSql.selectGrant(sql, accountId)?.endedAt ?? null;
+  const repos = given.flatMap(({ repoId, keys }) => {
+    const has = keys.filter((k) => endedAt === null || k.givenAt > endedAt);
+    if (has.length === 0) return [];
+    return [
+      { repoId, mayTakeAway: mayManage(context, reader, repoId), keys: has },
+    ];
+  });
+  return {
+    repos,
+    next: listed.length > asked.length ? (asked.at(-1) ?? null) : null,
+  };
+}
+
+/** Whether `reader` may manage the repository's secrets, as `secrets:write` asks; null: not ours to say. */
+function mayManage(
+  context: Tenant.Context,
+  reader: Principal,
+  repoId: number,
+): boolean | null {
+  if (DirectorySql.selectRepo(context.sql, repoId) === undefined) return null;
+  const rank = ReachSql.chainRankOn(
+    context.sql,
+    repoId,
+    [reader.id, ...reader.chain],
+    { public: false, direct: true },
+  );
+  return rank >= ReachSql.rankOf("write");
 }
 
 async function homeKeyGrant(
@@ -139,4 +212,4 @@ async function keyStanding(
     : { may: false, why: "repository" };
 }
 
-export { agentKeys, keyGrant, keyStanding, noteAgentKeys };
+export { agentKeyUses, agentKeys, keyGrant, keyStanding, noteAgentKeys };

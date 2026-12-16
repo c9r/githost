@@ -422,6 +422,33 @@ function takeAway(
     throw notFound();
 }
 
+/** GET /agents/:agentId, from its home: what it was given here, whether or not it may use it now. */
+function givenTo(
+  access: Keys.ContextAccess,
+  agentId: number,
+  now: number,
+): readonly Keys.Given[] {
+  const { context } = access;
+  return KeysSql.selectUsesOf(context.sql, agentId, now, Keys.MAX_KEYS).flatMap(
+    (user) => {
+      const key = KeysSql.selectKey(context.sql, user);
+      return key === undefined
+        ? []
+        : [
+            {
+              key: idOf(context, key.number),
+              number: key.number,
+              name: key.name,
+              hosts: key.place.hosts,
+              givenBy: user.givenBy,
+              givenAt: user.givenAt,
+              until: user.until,
+            },
+          ];
+    },
+  );
+}
+
 /**
  * GET /held, from the engine as it starts the agent's container: what the agent may use now, so each can
  * have a stand-in there. It's never taken as leave: every use is asked again. One call to the Tenant,
@@ -541,4 +568,16 @@ async function use(
   return { may: true, box: now.key.box, where: { hosts, headers } };
 }
 
-export { change, give, held, list, moved, remove, save, takeAway, use, view };
+export {
+  change,
+  give,
+  givenTo,
+  held,
+  list,
+  moved,
+  remove,
+  save,
+  takeAway,
+  use,
+  view,
+};

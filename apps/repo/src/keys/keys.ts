@@ -85,6 +85,18 @@ interface UserView {
   readonly mayPassOn: boolean;
 }
 
+/** A key one agent was given, for a list of all it has: where it goes, and who gave it when. */
+interface KeyGiven {
+  /** The key's id. */
+  readonly key: string;
+  readonly number: number;
+  readonly name: string;
+  readonly hosts: readonly string[];
+  readonly givenBy: number;
+  readonly givenAt: number;
+  readonly until: number | null;
+}
+
 /** A key as people see it: never the key, nor its box. */
 interface KeyView {
   /** `r12.7`. */
@@ -214,6 +226,7 @@ export type {
   ChangeBody,
   GiveBody,
   KeyDef as Def,
+  KeyGiven as Given,
   KeyHeld as Held,
   KeysHeldAnswer as HeldAnswer,
   KeyRef as Ref,

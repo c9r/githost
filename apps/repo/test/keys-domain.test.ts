@@ -1032,6 +1032,120 @@ describe("what an agent has", () => {
   });
 });
 
+describe("every key an agent has", () => {
+  const usesOf = (agent: Agent, who = person(OWNER), after?: number) =>
+    sealOf(who).then((seal) =>
+      call<Reach.AgentKeyUses>(
+        tenantOf(agent.ownerId),
+        seal,
+        "GET",
+        "/reach/agent-keys/" +
+          String(agent.id) +
+          "/uses" +
+          (after === undefined ? "" : "?after=" + String(after)),
+      ),
+    );
+
+  it("is listed by repository as it stands, with which the reader may take away", async () => {
+    const [here, there] = [await makeRepo(), await makeRepo(ORG)];
+    const agent = await makeAgent(here);
+    const invited = await asOwner(ORG, "POST", "/reach/invitations", {
+      kind: "repo",
+      repoId: there,
+      inviteeId: agent.id,
+      role: "write",
+    });
+    const inviteId = String(Reflect.get(Object(invited), "inviteId"));
+    await asOwner(ORG, "POST", "/reach/invitations/" + inviteId + "/accept");
+    const [mine, gone, theirs] = [
+      await save(here),
+      await save(here, { name: "TAKEN_AWAY" }),
+      await save(there),
+    ];
+    for (const [repoId, key] of [
+      [here, mine],
+      [here, gone],
+      [there, theirs],
+    ] as const)
+      await ok(give(repoId, key, agent));
+    await ok(
+      asPerson(
+        here,
+        "DELETE",
+        "/keys/" + String(gone.number) + "/users/" + String(agent.id),
+      ),
+    );
+    const given = (key: Keys.View) => ({
+      key: key.id,
+      number: key.number,
+      name: key.name,
+      hosts: [HOST],
+      givenBy: OWNER,
+      until: null,
+    });
+    const all = {
+      status: 200,
+      body: {
+        repos: [
+          { repoId: here, mayTakeAway: true, keys: [given(mine)] },
+          { repoId: there, mayTakeAway: null, keys: [given(theirs)] },
+        ],
+        next: null,
+      },
+    };
+    expect(await usesOf(agent)).toMatchObject(all);
+    // Stopped, it still has them: they work again once it's started, which is what the list is for.
+    await setGrant(agent, null, { at: 1, by: "p4701" });
+    expect(await usesOf(agent)).toMatchObject(all);
+    // Revoked and restored, it has none.
+    await setGrant(agent, NO_GRANT);
+    await setGrant(agent, null);
+    expect((await usesOf(agent)).body).toEqual({ repos: [], next: null });
+  });
+
+  it("is read by those who may read the agent's pages, on a full credential", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    await ok(give(repoId, await save(repoId), agent));
+    expect((await usesOf(agent, person(WRITER))).status).toBe(404);
+    const narrow: Principal = {
+      ...person(OWNER, { kind: "token", id: "t1" }),
+      token: {
+        id: "t1",
+        scopes: { secrets: "write" },
+        repos: [repoId],
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
+    };
+    expect((await usesOf(agent, narrow)).status).toBe(403);
+  });
+
+  it("goes on past a page, each asking a few repositories", async () => {
+    const repos: number[] = [];
+    for (let i = 0; i < 9; i++) repos.push(await makeRepo());
+    const [first = 0, ...rest] = repos;
+    const agent = await makeAgent(first);
+    for (const repoId of rest)
+      await asOwner(
+        OWNER,
+        "PUT",
+        "/reach/access/" + String(repoId) + "/" + String(agent.id),
+        { role: "write", homeId: OWNER },
+      );
+    for (const repoId of repos)
+      await ok(give(repoId, await save(repoId), agent));
+    const one = (await usesOf(agent)).body;
+    expect(one.repos.map((r) => r.repoId)).toEqual(repos.slice(0, 8));
+    expect(one.next).toBe(repos[7]);
+    const two = (await usesOf(agent, person(OWNER), one.next ?? 0)).body;
+    expect(two.repos.map((r) => r.repoId)).toEqual(repos.slice(8));
+    expect(two.next).toBeNull();
+  });
+});
+
 describe("what's refused", () => {
   it("an address that has a key of its own, and githost's", async () => {
     const repoId = await makeRepo();

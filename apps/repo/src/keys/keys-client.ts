@@ -120,6 +120,16 @@ async function takeAway(
   );
 }
 
+/** Every key `agentId` was given here: for its home, which says who may read it. */
+const givenTo = async (
+  access: KeysAccess,
+  home: Keys.Home,
+  agentId: number,
+): Promise<readonly Keys.Given[]> =>
+  (await call(access, home, "GET", "/agents/" + String(agentId))).json<
+    readonly Keys.Given[]
+  >();
+
 const held = async (
   access: KeysAccess,
   home: Keys.Home,
@@ -138,6 +148,7 @@ export {
   change,
   forget,
   give,
+  givenTo,
   held,
   list,
   moved,

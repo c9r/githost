@@ -116,6 +116,8 @@ class KeysDomain extends DurableObject<Env> {
       case "DELETE /keys/:number(\\d+)/users/:agentId(\\d+)":
         KeysOps.takeAway(access, ref, agentId);
         return noContent();
+      case "GET /agents/:agentId(\\d+)":
+        return json(KeysOps.givenTo(access, agentId, Date.now()));
       case "GET /held":
         return json(await KeysOps.held(access));
       case "POST /use":

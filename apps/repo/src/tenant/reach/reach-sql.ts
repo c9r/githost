@@ -1841,16 +1841,18 @@ function hasAgentKeysBelow(sql: SqlStorage, agentId: number): boolean {
   );
 }
 
-/** The repositories where the agent was ever given a key, up to `limit`. */
+/** The repositories where the agent was ever given a key, by id past `after`, up to `limit`. */
 function selectAgentKeys(
   sql: SqlStorage,
   agentId: number,
+  after: number,
   limit: number,
 ): readonly number[] {
   return sql
     .exec<{ repoId: number }>(
-      "SELECT repo_id AS repoId FROM agent_keys WHERE agent_id = ? ORDER BY repo_id LIMIT ?",
+      "SELECT repo_id AS repoId FROM agent_keys WHERE agent_id = ? AND repo_id > ? ORDER BY repo_id LIMIT ?",
       agentId,
+      after,
       limit,
     )
     .toArray()

@@ -832,6 +832,14 @@ class TenantDomain extends DurableObject<Env> {
         );
         return new Response(null, { status: 204 });
       }
+      case "GET /reach/agent-keys/:accountId/uses":
+        return json(
+          await ReachKeysOps.agentKeyUses(
+            access,
+            param(params, "accountId"),
+            intParam(url, "after", 0),
+          ),
+        );
       case "GET /reach/agent-keys/:accountId":
         return json(
           ReachKeysOps.agentKeys(context, param(params, "accountId")),
