@@ -5,3 +5,9 @@ interface Props { id: string; why: string | undefined; link?: { href: string; te
 const { id, why, link, asks = false } = Astro.props;
 ---
 {why !== undefined && <p class:list={["key-why", { "key-asks": asks }]} id={id}>{why}{link && <> <a href={link.href}>{link.text}</a></>}</p>}
+<style>
+  /* Plain words beside the field, the danger color only repeating them. Asking again is no fault. */
+  .key-why { font-size: var(--text-sm); line-height: 1.5; color: var(--fg-danger); text-wrap: pretty; margin: 0; }
+  .key-why.key-asks { color: var(--fg-default); }
+  .key-why a { color: inherit; text-decoration: underline; }
+</style>
