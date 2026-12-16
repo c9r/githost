@@ -109,17 +109,19 @@ void describe("issues", () => {
       "kiosk",
       5,
     );
-    assert.deepEqual(author.mentioned[0], heard);
+    const { mentioned: told = [] } = author;
+    assert.deepEqual(told[0], heard);
     assert.deepEqual(
-      author.mentioned.map((m) => [m.login, m.read_at]),
+      told.map((m) => [m.login, m.read_at]),
       [
         ["mona/helper", heard.read_at],
-        [author.mentioned[1]?.login, null],
+        [told[1]?.login, null],
       ],
     );
     // Mona owns both agents, though she didn't write the comment.
     const owner = await getComment(world(mona).deps, "mona", "kiosk", 5);
-    assert.equal(owner.mentioned.length, 2);
+    const { mentioned: own = [] } = owner;
+    assert.equal(own.length, 2);
     const stranger = await getComment(
       world({ accountId: STRANGER }).deps,
       "mona",
