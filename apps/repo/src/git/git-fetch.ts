@@ -19,7 +19,7 @@ import {
   REQUEST_GRANT_MS,
   mintPacksGrant,
 } from "../repo/mint.ts";
-import { readableFor } from "../packs/readable-ops.ts";
+import { packsFor, readableFor } from "../packs/readable-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { resolveDeepenNot } from "./deepen-not.ts";
 import * as GitSql from "./git-sql.ts";
@@ -55,7 +55,15 @@ async function planFetch(
     head.deepenNot.length === 0 &&
     head.filter === null &&
     borrowed.length === 0;
-  const grant = () => grantFor(context, "fetch", forId, packs, borrowed);
+  // What the engine fills before it answers: not the hidden packs unless the wants may need one.
+  const grant = () =>
+    grantFor(
+      context,
+      "fetch",
+      forId,
+      packsFor(context, head.wants, packs),
+      borrowed,
+    );
 
   // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
   // so include-tag adds nothing the stream lacks.
