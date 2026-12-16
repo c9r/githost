@@ -1041,6 +1041,8 @@ describe("forks", () => {
     );
     const asked: unknown[] = [];
     const adopted: unknown[] = [];
+    // The parent's packs, read as they stood, may no longer hold its tip: the engine says so.
+    let headMissing = false;
     await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
       const ports = instance.portsOf();
       instance.ports = {
@@ -1060,12 +1062,14 @@ describe("forks", () => {
             adopted.push({ source, from, head, have });
             return {
               key,
-              objects: 2,
-              bytes: 200,
+              objects: headMissing ? 0 : 2,
+              bytes: headMissing ? 0 : 200,
               duplicates: 0,
-              commits: [...head],
+              commits: headMissing ? [] : [...head],
               fastForward: true,
               forgotten: [],
+              tooLarge: false,
+              headMissing,
             };
           },
           code: async <T>(_g: unknown, action: string, params: unknown) => {
@@ -1196,6 +1200,17 @@ describe("forks", () => {
     expect(await behind.json<{ message: string }>()).toMatchObject({
       message: expect.stringContaining("never a branch's tip here") as unknown,
     });
+    headMissing = true;
+    const lost = await syncAs("off-tip");
+    expect(lost.status, await lost.clone().text()).toBe(409);
+    expect(
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          RefsSql.select(state.storage.sql, "refs/heads/off-tip")?.oid,
+      ),
+    ).toBeUndefined();
+    headMissing = false;
     const fromTip = await syncAs("off-tip");
     expect(fromTip.status, await fromTip.clone().text()).toBe(200);
     expect(

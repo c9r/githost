@@ -1483,7 +1483,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:316",
     check:
       "Push hooks judge a merge-upstream's sync as they judge a push of it.",
-    system: "apps/repo/src/forks/forks-upstream.ts:297",
+    system: "apps/repo/src/forks/forks-upstream.ts:305",
     anchor: "const judged = await PushHooksWrite.judgeWrite",
     status: "same",
     how: "[G-fork-25] Same since rev-git's hooks-wire: merge-upstream judges the sync that moves the branch as a push of it by the caller (PushHooksWrite.judgeWrite over the engine's push-hooks of the merge's own pack), a refusal a 422 with the hooks' lines and the branch unmoved; the runs land with the ref (commitWrite). Who may change .githost/ is the next row.",
@@ -1506,7 +1506,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:310",
     check: 'CAS on the branch: "moved meanwhile" gets 409.',
-    system: "apps/repo/src/forks/forks-upstream.ts:415",
+    system: "apps/repo/src/forks/forks-upstream.ts:423",
     anchor: "if (RefsSql.select(sql, ref)?.oid !== ours)",
     status: "same",
     how: "[G-fork-26] The system also reserves storage (hold, :205-243), which main doesn't.",

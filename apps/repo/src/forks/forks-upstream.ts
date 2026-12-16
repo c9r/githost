@@ -241,6 +241,24 @@ async function mergeUpstream(
   );
   // Listed above, or borrowed and carried: the merge's pack then holds what the fork lacks.
   const granted = await grantWith(context, subject.accountId, "push", borrowed);
+  // A new branch carries what the parent's tip reaches beyond the default branch. The engine finds
+  // the tip in none of the packs it was given when they've changed since they were listed: nothing
+  // is stored, and the branch isn't made to point at a commit the fork lacks.
+  const adopted =
+    ours === undefined && carry
+      ? await context.ports.engine.adopt({
+          ...granted,
+          source: storageKey(parentId),
+          from: [...borrowed],
+          head: [theirs],
+          have: mainTip === undefined ? [] : [mainTip],
+          ancestor: null,
+          key: receive.key,
+          // Sized as what it reads: the parent's packs, whole.
+          objects: theirPacks.reduce((n, p) => n + p.objects, 0),
+          bytes: theirPacks.reduce((n, p) => n + p.bytes, 0),
+        })
+      : undefined;
   const r: Engine.Answer<EngineMerge> =
     ours !== undefined
       ? await context.ports.engine.code<EngineMerge>(granted, "merge", {
@@ -255,34 +273,24 @@ async function mergeUpstream(
           ...identity,
           now: Math.floor(now / 1000),
         })
-      : {
-          ok: true,
-          value: {
-            oid: theirs,
-            method: "fast-forward",
-            conflicts: [],
-            conflictsTotal: 0,
-            rewritten: [],
-            ...(carry
-              ? {
-                  pack: {
-                    ...(await context.ports.engine.adopt({
-                      ...granted,
-                      source: storageKey(parentId),
-                      from: [...borrowed],
-                      head: [theirs],
-                      have: mainTip === undefined ? [] : [mainTip],
-                      ancestor: null,
-                      key: receive.key,
-                      // Sized as what it reads: the parent's packs, whole.
-                      objects: theirPacks.reduce((n, p) => n + p.objects, 0),
-                      bytes: theirPacks.reduce((n, p) => n + p.bytes, 0),
-                    })),
-                  },
-                }
-              : {}),
-          },
-        };
+      : adopted?.headMissing === true
+        ? {
+            ok: false,
+            status: 409,
+            message:
+              "the parent's " + branch + " moved while it was read: try again",
+          }
+        : {
+            ok: true,
+            value: {
+              oid: theirs,
+              method: "fast-forward",
+              conflicts: [],
+              conflictsTotal: 0,
+              rewritten: [],
+              ...(adopted === undefined ? {} : { pack: { ...adopted } }),
+            },
+          };
 
   // Judged as a push of the sync would be, when it moves the branch: the caller's role;
   // paths unknown here, so the engine reads the change (its pack, stored and not listed yet).
