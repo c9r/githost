@@ -1630,6 +1630,49 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
     });
   });
 
+  it("keeps an author's open proposals into one base apart by topic, and leaves a pull no edit changed untouched", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", A);
+      sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/dev', ?)", C);
+      const propose = (base: string, topic: string) =>
+        PullsOps.openProposal(
+          access,
+          agent,
+          { base, topic, head: B, title: "Proposed", body: "" },
+          T0,
+        );
+      const rebase = (number: number, ref: string, at: number) =>
+        PullsOps.editPull(
+          access,
+          owner,
+          { number, patch: { base: { ref, repoId: 1001 } }, mentions: [] },
+          at,
+        );
+      const first = propose("main", "");
+      const second = propose("dev", "");
+      const other = propose("dev", "other");
+      const refused = thrown(() => rebase(second, "main", T0 + 1));
+      const same = rebase(second, "dev", T0 + 2);
+      const moved = rebase(other, "main", T0 + 3);
+      return {
+        refused: [refused.status, refused.message],
+        first,
+        same: [same.base.ref, same.issue.updatedAt],
+        moved: [moved.base.ref, moved.issue.updatedAt],
+      };
+    });
+    expect(out).toEqual({
+      refused: [
+        422,
+        `#${String(out.first)} is already its author's open proposal into main`,
+      ],
+      first: out.first,
+      same: ["dev", T0],
+      moved: ["main", T0 + 3],
+    });
+  });
+
   it("reopens through the issue route only under MAX_TRACKING open pulls on its head branch", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;

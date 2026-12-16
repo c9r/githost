@@ -569,13 +569,32 @@ function mayMoveTo(
   sql: SqlStorage,
   here: number,
   row: PullsSql.PullRow,
+  authorId: Repo.AccountId,
   base: Pulls.Branch,
 ): void {
   if (row.topic === null && row.headRepoId === here && row.headRef === base.ref)
     invalid("head and base are the same branch");
   if (row.headOid === base.oid)
     invalid("no commits between " + base.ref + " and the pull request's head");
-  if (row.topic !== null) return;
+  if (row.topic !== null) {
+    // A push to refs/for updates its author's newest one with this base and topic: one of two would
+    // take the other's commits.
+    const open = PullsSql.selectOpenProposal(
+      sql,
+      authorId,
+      base.ref,
+      row.topic,
+    );
+    if (open !== undefined)
+      invalid(
+        "#" +
+          String(open) +
+          " is already its author's open proposal into " +
+          base.ref +
+          (row.topic === "" ? "" : " with the topic " + row.topic),
+      );
+    return;
+  }
   for (const n of PullsSql.selectOpenPullsWithHead(
     sql,
     row.headRepoId,
@@ -634,7 +653,8 @@ function editPull(
         : asked.repoId !== here
           ? invalid("base must be a branch of this repository")
           : tipOf(context.sql, here, { ref: asked.ref, repoId: here }, "base");
-    if (base !== undefined) mayMoveTo(context.sql, here, row, base);
+    if (base !== undefined)
+      mayMoveTo(context.sql, here, row, issue.authorId, base);
     // Reopening's merged and MAX_TRACKING checks are applyIssueEdit's, for every route.
     IssuesOps.applyIssueEdit(
       access,
@@ -685,12 +705,21 @@ function editPull(
         now,
       );
     }
-    if (patch.maintainerCanModify !== undefined)
+    const maintainers =
+      patch.maintainerCanModify !== undefined &&
+      patch.maintainerCanModify !== (row.maintainerCanModify !== 0);
+    if (maintainers)
       PullsSql.update(context.sql, {
         number: edit.number,
         maintainerCanModify: patch.maintainerCanModify,
       });
-    touch(access, edit.number, now);
+    // The issue part's edits touch it themselves; an edit that changes nothing doesn't.
+    if (
+      base !== undefined ||
+      maintainers ||
+      (patch.draft !== undefined && patch.draft !== (row.draft !== 0))
+    )
+      touch(access, edit.number, now);
     refreshWaiting(access, edit.number);
     return mustPull(access, edit.number);
   });
