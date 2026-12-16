@@ -8512,7 +8512,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:493",
       check:
         "MCP `read_file` acts as the caller through GET /api/repos/:repo/blob, so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:280",
+      system: "apps/mcp/src/tools/code-tools.ts:226",
       anchor: "codeClient.stream(code(ctx, token)",
       status: "same",
       how: "",
@@ -8524,7 +8524,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:564",
       check:
         "MCP `list_tree` acts as the caller through GET /api/repos/:repo/tree (limit 1..2000, tools.ts:589), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:367",
+      system: "apps/mcp/src/tools/code-tools.ts:462",
       anchor: '"tree"',
       status: "same",
       how: "",
@@ -8536,7 +8536,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:607",
       check:
         "MCP `log` acts as the caller through GET /api/repos/:repo/commits (limit 1..100, tools.ts:633), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:438",
+      system: "apps/mcp/src/tools/code-tools.ts:533",
       anchor: '"history"',
       status: "same",
       how: "",
@@ -8548,7 +8548,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:658",
       check:
         "MCP `compare` acts as the caller through GET /api/repos/:repo/compare (page 1..1000, per_page 1..100; patches cut at MAX_PATCH 8,000 chars, tools.ts:390), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:510",
+      system: "apps/mcp/src/tools/code-tools.ts:605",
       anchor: "files: true",
       status: "same",
       how: "",
@@ -8560,7 +8560,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:783",
       check:
         "MCP `pull_files` acts as the caller through GET …/pulls/:n/files (page 1..1000, per_page 1..100), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:569",
+      system: "apps/mcp/src/tools/code-tools.ts:664",
       anchor: "PullsClient.get(collab(ctx, token)",
       status: "different",
       how: "Two reads as the caller, each authorized by the Repo object: the pull (S(mcp, collab)), then its diff on the code surface (S(mcp, code)) with the pull named, as the pull's files page reads it; main's one REST route did both. apps/mcp/test/tools.test.ts",
@@ -8584,7 +8584,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1417",
       check:
         "MCP `commit_files` acts as the caller through POST /api/v3/repos/:o/:r/files (expect or every edit's base required, tools.ts:1468), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/commit-tools.ts:182",
+      system: "apps/mcp/src/tools/commit-tools.ts:359",
       anchor: "CommitsClient.commitFiles(collab(ctx, token)",
       status: "same",
       how: "commit_files calls the Repo's POST /commits as the caller (S(mcp, collab) on the caller's seal), so the route's checks are the tool's: contents:write on the branch, path grants, the plan, and each edit's base or the tip against expect, checked inside the commit. Before sending, the tool refuses as main's plan did: no expect unless every edit gives its base or from is given, from without branch, and malformed edits. A branch left out is HEAD's branch, resolved by the Repo. A 409 names the files that changed rather than returning their blobs.",
@@ -8656,7 +8656,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1329",
       check:
         "MCP `search` refuses a query that names its own `repo:` (the repository must be the tool's repo argument, which is appended as repo:<full>), so a tool call can't widen past the named repository; page 1..100, per_page 1..100, at most 100 matches and 300-char fragments (tools.ts:1295-1316).",
-      system: "apps/mcp/src/tools/code-tools.ts:639",
+      system: "apps/mcp/src/tools/code-tools.ts:734",
       anchor: "repo:/.test(q)",
       status: "different",
       how: "The query naming its own repo: is refused before any read, as main's; the tool's repository is the code surface's `repo` (RepoService resolves it and the Repo authorizes the caller), so the search can't widen past it whatever the query says. Main's caps hold (5 matches a file, 100 in all, 300-character fragments), with the engine's line and ranges in place of GitHub's text_matches. apps/mcp/test/tools.test.ts",
