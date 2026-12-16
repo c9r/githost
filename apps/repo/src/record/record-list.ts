@@ -105,6 +105,7 @@ function readList(
     startKey: RecordBoard.keyOr(schema.start, "start"),
     parentKey: RecordBoard.keyOr(schema.parent, "parent"),
     closed: schema.state.closed,
+    aliases: RecordSchema.aliasesOf(schema.state),
   };
   const under = project === "" ? "" : project + "/";
   const range = [
@@ -205,8 +206,7 @@ function readList(
     number: r.number,
     title: r.title,
     state: item.state,
-    column:
-      item.state !== null && listed.includes(item.state) ? item.state : null,
+    column: RecordSchema.columnOf(item.state, listed, keys.aliases),
     start: item.start,
     due: item.due,
     pastDue: pastDue(item),

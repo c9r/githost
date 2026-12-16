@@ -11,6 +11,7 @@ function toHttpErrorResponse(error: unknown): Response {
       ? {
           ...(error.type === undefined ? {} : { type: error.type }),
           message: error.message,
+          ...(error.code === undefined ? {} : { code: error.code }),
           ...(error.planLimit === undefined
             ? {}
             : { planLimit: error.planLimit }),

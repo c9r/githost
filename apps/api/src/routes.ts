@@ -28,6 +28,9 @@ const CALLER_CALLS = 2 + 1;
  */
 const GRAPHQL_SUBREQUESTS = 10;
 
+/** GET /api/runner/keys with no repository: the keys objects of this many repositories, at most. */
+const SESSION_REPOS = 8;
+
 const GRAPHQL_ROUTES: readonly Route[] = [
   {
     aspect: "graphql",
@@ -4212,9 +4215,9 @@ const RUNNER_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/runner/keys",
     accepts: [service(["engine"], "key")],
-    subrequests: 1,
+    subrequests: 2 + SESSION_REPOS,
     summary:
-      "The keys of ?repo=<id> an agent may use now, for its container's stand-ins: {keys: [{key, name, shape, hosts}], more}, from the repository's keys object (1; its own 1). Never a value.",
+      "The keys an agent may use now, for its container's stand-ins: {keys: [{key, name, shape, hosts}], more}. Of ?repo=<id> (a CI job's), from the repository's keys object (1; its own 1); with no repo (a session's), across where it was given one: the directory for its home (1), its home (1), and at most 8 repositories' keys objects (1 each), at most 32 keys. Never a value.",
   },
   {
     aspect: "runner",
@@ -4520,6 +4523,7 @@ export {
   ADMIN_ROUTES,
   GRAPHQL_ROUTES,
   GRAPHQL_SUBREQUESTS,
+  SESSION_REPOS,
   API_ROUTES,
   PRINCIPAL_ROUTES,
   REST_ROUTES,
