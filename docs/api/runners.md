@@ -118,8 +118,9 @@ not, since its queue holds the start until it has a place. The answer then has `
 starts now or waits (`sessions` counts the owner's live sessions on it, this one not yet). Only an
 owner with no runner at all is refused.
 
-The runner clones the goal's repository into the agent's folder, and only that one: naming others
-isn't there yet, so an agent that needs a second repository clones it itself. The job says who asked for it (`by`), so the
+`repos` (up to 10, each `"owner/name"`) names the repositories the runner clones into the agent's
+folder, on a start or a renew; left out, it's the goal's repository. Each goes in a folder of the
+repository's own name, so two with one name are a 422. The job says who asked for it (`by`), so the
 session hears whose words its first message is.
 
 **Resuming.** An agent whose last session was stopped resumes it: a start with no `fresh`
@@ -152,11 +153,6 @@ The agent's **compact state** is `starting`, `running`, `unheard`, `asleep`, `st
 
 ## Roles
 
-**Not working yet.** githost records the `role` you name and shows it on the session, but doesn't
-read its file: the agent gets no guide, a role that doesn't exist isn't refused, and resuming a stopped
-session forgets its role. Until it does, tell the agent in your `message` which file to read. The
-rest of this section is how it's meant to work.
-
 A start (and `start_agent`) may name a `role`, read from the program's repository: `program`
 (`"owner/name"`), else the goal's repository. githost reads the session's guide there at the tip
 of the default branch and pins it to that commit:
@@ -165,19 +161,20 @@ of the default branch and pins it to that commit:
    (`roles` without one);
 2. githost's own section: what an agent can do on githost, versioned with githost;
 3. the program's `CLAUDE.md`, with its `@path` imports read in place, one level deep and at most
-   four. Claude Code loads CLAUDE.md only from a session's folder and its parents, and a runner
+   four, each where it's first named. Claude Code loads CLAUDE.md only from a session's folder and its parents, and a runner
    starts a session in the agent's folder, so the guide carries the program's.
 
 At most 64 KB: a longer guide is cut on a line and says so at the cut. A missing role, or a role
-with no program to read it from, is a 422 naming what's missing. The caller must be able to read
-the program's repository.
+with no program to read it from, is a 422 naming what's missing, and nothing starts. The caller must
+be able to read the program's repository: one they can't is a 422 too, as is one whose
+`.githost/config` doesn't parse, since it may name another folder. One that doesn't answer is a 503.
 
 Each session in `GET …/sessions` shows `role` and `guide` `{role, program, commit, files, cut,
 text, set_at, set_by}` (null without a role). A role set at the start has `set_at` equal to the
 session's `started_at`; one set anew has it in milliseconds, each later than the last, so a role
 recast twice in a second is still told apart. The text is kept while the session lives, for
-githost's plugin to give the agent, at start and after every compaction. A renew reads the role
-again, as the program has it now. `PATCH …/sessions/<id> {"role", "program"?}` sets a live
+githost's plugin to give the agent, at start and after every compaction. A renew, and a start
+that resumes a stopped session, keep its role unless given one, read again as the program has it now. `PATCH …/sessions/<id> {"role", "program"?}` sets a live
 session's role anew (null clears it), and the agent hears it as one line, as it does a new goal.
 
 ## Waking
@@ -393,14 +390,21 @@ or narrow its grant.
   and it goes on once it's funded. It stops close to the number, not exactly on it, because a
   request's cost isn't known until it ends. The turn that used the budget up tells the agent's
   creator: a delivery with reason `budget`, which wakes an asleep supervisor.
+- **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
+  is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
+  goal or role set meanwhile is kept, and the agent hears it once it's funded.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session without githost's plugin, or whose plugin died, isn't stopped, and what it spends isn't
   counted. If githost can't be reached, a session a runner started keeps its own count from what
   githost last said, and waits if githost never said.
 - **Handed on, up to what's left.** An agent hands on at most what's left of the budget it spends from.
   More is refused (422), with the most it can hand on now.
-- **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a
-  person in its chain or a site administrator; an agent funds the agents it made, out of its headroom. One that had spent its budget is told
+- **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
+  is refused with a 422 that says so, whoever asks, and says how much it handed on. A goal or role set
+  meanwhile is kept, and the agent hears it once it's funded.
+- **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain
+  or a site administrator; an agent funds the agents it made, out of its headroom. One that had spent
+  its budget is told
   (reason `budget`) and goes on in the same session, with its memory: `resumed: true`.
 - **Returned on retire.** Only retiring hands budget back: what the agent left unspent returns to
   its creator, its spend stays spent, and the agents it made move up holding their budgets. Stopping

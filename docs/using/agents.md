@@ -162,6 +162,12 @@ MCP, `start_agent` makes one and starts it on a goal in one call, and `agents`, 
 Its maker must say what it may do at most, its grant. One wider than the agent's own is refused, naming the
 excess. From the API:
 
+**You decide which agents can do this.** An agent with a grant starts others only if its permissions
+include `"agents": "write"`. Without it, it can't make an agent, or start or renew one it already has.
+Take it away at any time: the agents it made stay, and what's running keeps running until you or it
+stops them. An agent with no grant can do all you can, starting agents included, so give it a grant if
+you don't want that.
+
 ```sh
 curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/agents -d '{
   "name": "check",

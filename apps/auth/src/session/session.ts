@@ -126,6 +126,8 @@ interface SessionStartBody {
   readonly message: string | null;
   /** The role to read from `program`; null: none. */
   readonly role: { readonly program: string; readonly role: string } | null;
+  /** The repositories the runner clones, `owner/name` each (parseRepos); left out: the goal's. */
+  readonly repos?: readonly string[] | undefined;
   /** End a live session and start a new one in its folder. */
   readonly fresh: boolean;
   /** Resume the last stopped session's conversation, if it can. */
@@ -499,6 +501,37 @@ const STATES: readonly SessionState[] = [
 const isSessionState = (value: unknown): value is SessionState =>
   STATES.some((s) => s === value);
 
+/** Most repositories a start names. */
+const MAX_REPOS = 10;
+const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * A start's `repos`: undefined when left out, or the message why it isn't a list to clone. The runner
+ * clones each into a folder of the repository's own name and skips one that's there, so two of one
+ * name would leave the second out without a word: they're refused here.
+ */
+function parseRepos(v: unknown): readonly string[] | string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (
+    !Array.isArray(v) ||
+    v.length > MAX_REPOS ||
+    !v.every(
+      (r): r is string =>
+        typeof r === "string" && REPO.test(r) && !r.includes(".."),
+    )
+  )
+    return `repos is a list of at most ${String(MAX_REPOS)} repositories, each "owner/name"`;
+  const folders = new Map<string, string>();
+  for (const repo of v) {
+    const folder = repo.slice(repo.indexOf("/") + 1).toLowerCase();
+    const other = folders.get(folder);
+    if (other !== undefined && other.toLowerCase() !== repo.toLowerCase())
+      return `repos: ${other} and ${repo} would be cloned into one folder, so name one of them`;
+    folders.set(folder, other ?? repo);
+  }
+  return [...folders.values()];
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -805,6 +838,7 @@ export {
   isCompactState,
   isLive,
   isRecord,
+  parseRepos,
   mayHoldToken,
   isSessionState as isState,
   listedRetryMs,

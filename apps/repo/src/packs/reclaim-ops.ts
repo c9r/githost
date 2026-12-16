@@ -49,6 +49,11 @@ import { REPACK_MAX_BYTES, objectsOf, reclaimPick } from "./plan.ts";
 
 /** A scan runs at most this often after a deletion or a forced update (the gateway's). */
 const RECLAIM_EVERY_MS = 24 * 3_600_000;
+/**
+ * ... but this soon after one when a pack holds a tip no ref reached: until it's gone, the engine
+ * builds every clone of the repository, which costs far more than a walk of its history.
+ */
+const RECLAIM_STRAY_MS = 10 * 60_000;
 /** A reclaim job that failed or wasn't started is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
 /**
@@ -228,6 +233,14 @@ function noteReclaim(sql: SqlStorage, now: number): void {
   markReclaim(
     sql,
     Math.max(now, PacksSql.selectScannedAt(sql) + RECLAIM_EVERY_MS),
+  );
+}
+
+/** A listed pack holds a tip no ref reached (a push's refused ref): the scan is due, RECLAIM_STRAY_MS after the last at most. */
+function noteStray(sql: SqlStorage, now: number): void {
+  markReclaim(
+    sql,
+    Math.max(now, PacksSql.selectScannedAt(sql) + RECLAIM_STRAY_MS),
   );
 }
 
@@ -610,6 +623,7 @@ export {
   RECLAIM_STATE_LIST,
   state,
   RECLAIM_EVERY_MS,
+  RECLAIM_STRAY_MS,
   RECLAIM_RETRY_MS,
   afterJob,
   askReclaim,
@@ -618,6 +632,7 @@ export {
   markReclaim,
   noteMerged,
   noteReclaim,
+  noteStray,
   reclaim,
   ROOT_LINE,
   ROOT_QUERIES,

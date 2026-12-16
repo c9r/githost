@@ -275,7 +275,7 @@ void describe("an agent makes, runs and retires another", () => {
     const made = await rest("POST", "/api/v3/user/agents", person, {
       name: "lead",
       grant: {
-        permissions: { contents: "write", issues: "write" },
+        permissions: { contents: "write", issues: "write", agents: "write" },
         repositories: [SHOP, NOTES],
         budget_usd: 10,
       },
@@ -405,6 +405,14 @@ void describe("an agent makes, runs and retires another", () => {
       1,
       "the worker's issue landed in " + NOTES,
     );
+    // Its grant leaves out making agents, and says so.
+    match(
+      await refused(worker, "start_agent", {
+        agent: "helper",
+        grant: { ...NARROW, budget_usd: 1 },
+      }),
+      /agents: write/,
+    );
     // It isn't its own supervisor, nor its maker's.
     await refused(worker, "fund", { agent: WORKER, amount_usd: 1 });
     await refused(worker, "stop_agent", { agent: LEAD });
@@ -487,7 +495,7 @@ void describe("an agent makes, runs and retires another", () => {
     const made = await rest("POST", `/api/v3/orgs/${ORG}/agents`, person, {
       name: "lead",
       grant: {
-        permissions: { contents: "write", issues: "write" },
+        permissions: { contents: "write", issues: "write", agents: "write" },
         repositories,
         budget_usd: 5,
       },
