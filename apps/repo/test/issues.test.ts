@@ -568,6 +568,7 @@ describe("actingOf", () => {
         pushes: true,
         withheld: [],
         bypass: null,
+        countsAs: null,
         refs: [],
         paths: pathGate([], role, () => false, false),
       });
@@ -596,6 +597,7 @@ describe("actingOf", () => {
           pushes: true,
           withheld: [],
           bypass: null,
+          countsAs: null,
           refs: [],
           paths: pathGate([], "write", () => false, false),
         });

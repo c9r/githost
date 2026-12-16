@@ -5,13 +5,15 @@
 // The types and grouping lib/repo/people.ts reads the Tenant into.
 
 export type ExactRole = "admin" | "maintain" | "write" | "triage" | "read";
-export type SourceKind = "owner" | "org" | "team" | "direct";
+export type SourceKind = "owner" | "org" | "team" | "direct" | "maker";
 export interface PersonSource {
   kind: SourceKind;
   /** A team's slug (kind "team"). */
   team?: string;
   /** The role this source gives; absent from servers that send only the highest. */
   role?: ExactRole;
+  /** For `maker`: the login of the agent that made it, whose role it acts with. */
+  maker?: string | undefined;
 }
 export interface Person {
   login: string;

@@ -125,7 +125,7 @@ function applyRefs(
         access.context.sql,
         branch,
         { before: c.old, after: c.new, forced: c.forced !== false },
-        by?.actor ?? null,
+        by === null ? null : { by: by.actor, chain: write.chain },
       );
       if (c.new !== ZERO_OID)
         MergeQueueOps.pushedHead(
@@ -279,6 +279,7 @@ async function restoreKept(
         reason,
         session,
         chain: subject.chain,
+        countsAs: answer.countsAs,
         login: subject.login,
       },
       now,
@@ -462,6 +463,7 @@ async function deleteRef(
         reason,
         session,
         chain: subject.chain,
+        countsAs: answer.countsAs,
         login: subject.login,
       },
       now,

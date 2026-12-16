@@ -38,6 +38,55 @@ export interface StartPlan<Egress> {
   waitsMs: readonly number[];
 }
 
+/** What taking up a running Container again uses of it. */
+export interface Resumable {
+  readonly running: boolean;
+  setInactivityTimeout(durationMs: number): Promise<void>;
+  inspect(): Promise<{ image: string } | null>;
+}
+
+/** How long an object's constructor waits for its Container to be taken up again. */
+const RESUME_LIMIT_MS = 3_000;
+
+/**
+ * Take up a Container that outlived its object, in the object's constructor: a deploy restarts every
+ * object and leaves its Container running, without the timeout, which each object sets for itself
+ * (Cloudflare's docs), so it would be stopped soon after the next call. What's intercepted stays.
+ * With `image`, the one this deploy starts: whether the Container runs another, so the caller can
+ * replace it when its work allows. Nothing else ever would: it keeps the image it started with.
+ * Neither a failure here nor an answer that never comes stops the object, which can still serve:
+ * its constructor waits for this, and every call for its constructor.
+ */
+export async function resumeContainer(
+  c: Resumable | undefined,
+  idleMs: number,
+  image?: string | undefined,
+  limitMs: number = RESUME_LIMIT_MS,
+): Promise<{ stale: boolean }> {
+  if (c === undefined || !c.running) return { stale: false };
+  const resumed = async (): Promise<{ stale: boolean }> => {
+    await c.setInactivityTimeout(idleMs);
+    if (image === undefined) return { stale: false };
+    // "" while it starts, when it isn't known.
+    const runs = (await c.inspect())?.image ?? "";
+    return { stale: runs !== "" && runs !== image };
+  };
+  const late = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    late.reject(new Error(`no answer in ${String(limitMs)} ms`));
+  }, limitMs);
+  try {
+    return await Promise.race([resumed(), late.promise]);
+  } catch (e) {
+    console.error(
+      `container: not taken up again: ${e instanceof Error ? e.message : String(e)}`,
+    );
+    return { stale: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The platform's refusal of a second `start()`, which means the Container is already started. */
 const ALREADY_RUNNING = /already running/i;
 
