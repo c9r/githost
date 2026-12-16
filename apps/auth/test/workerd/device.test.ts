@@ -149,6 +149,14 @@ describe("gh's device flow", () => {
       full: false,
       repositories: "all",
     });
+    // What gh's scopes ask for, as githost's permissions: workflows included, never administration.
+    const permissions: unknown = view?.permissions;
+    expect(permissions).toMatchObject({
+      contents: "write",
+      workflows: "write",
+      secrets: "write",
+    });
+    expect(permissions).not.toHaveProperty("administration");
     const verified = await stubOf("person").fetch("https://auth/verify", {
       method: "POST",
       headers: {

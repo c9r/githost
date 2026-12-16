@@ -924,6 +924,7 @@ const DEVICE_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
   actions: "write",
   checks: "write",
   secrets: "write",
+  workflows: "write",
   metadata: "read",
 };
 

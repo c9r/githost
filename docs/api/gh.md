@@ -101,8 +101,8 @@ Deny, and gh is told no. A code lasts 15 minutes and is answered once.
 - What gh gets is a **fine-grained token of yours**, named `gh, approved <date>, asked from <place>`.
   It's listed in Settings → Tokens, where you can revoke it, and it ends after 90 days, when gh says
   `Bad credentials` and you sign in again. In every repository you can reach (or only those you
-  list on the page), it can read and push code, change issues and pull requests, run Actions and
-  set their secrets.
+  list on the page), it can read and push code, change issues and pull requests, change workflows, run
+  Actions and set their secrets.
 - Only a session you signed in to yourself can approve. A session opened with a token can only
   deny: the device would keep its access after that token was revoked.
 - The program's name on the page is what it says it is, and nobody checks that. Approve only a code
