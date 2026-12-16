@@ -67,6 +67,7 @@ if (Astro.request.method === "POST" && !shut) {
         why =
           e.type === "key-not-given" ? { key: sentence(e.message) }
           : e.type === "validation" && /^key/.test(e.message) ? { key: sentence(e.message) }
+          : e.type === "validation" && /^remote/.test(e.message) ? { remote: "Give it as host/owner/name, like github.com/octo/repo." }
           : e.type === "validation" ? { remote: sentence(e.message) }
           : e.type === "sign-in-needed" ? { form: "This token can’t set up a mirror: it wasn’t made by you while signed in. Sign in yourself." }
           : { form: sentence(e.message) };
