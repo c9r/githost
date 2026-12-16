@@ -66,7 +66,7 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 - **Soon:** workflows on computers of your own.
 
 **Set rules that hold**
-- [Hooks in TypeScript](docs/using/hooks.md) run inside the push, before any branch moves, and can refuse it.
+- [Hooks in TypeScript](docs/using/mods.md) run inside the push, before any branch moves, and can refuse it.
 - They can also act once a push has landed or an issue has changed: comment on it, or notify somebody.
 - They're a file in the repository, so a rule has an author, a history and a review.
 

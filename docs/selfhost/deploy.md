@@ -252,7 +252,7 @@ rate-limiting rule for `/api/v3/*` and `/api/graphql` requests without an `Autho
 
 ## Push hooks run in the Worker Loader
 
-A repository's [push hooks](../using/hooks.md) run in a Dynamic Worker, with no network, no keys and
+A repository's [push hooks](../using/mods.md) run in a Dynamic Worker, with no network, no keys and
 50 ms of CPU for each call. Dynamic Workers need the Workers Paid plan and bill only when used
 ([pricing](https://developers.cloudflare.com/dynamic-workers/pricing/)): requests and CPU at Workers
 rates, and $0.002 for each distinct Dynamic Worker a day, past 1,000 a month. One is a repository's
