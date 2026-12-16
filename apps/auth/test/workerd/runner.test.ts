@@ -7,6 +7,7 @@ import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
+import * as ClaudeSql from "../../src/claude/claude-sql.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import type { Env } from "../../src/cloudflare.ts";
@@ -685,6 +686,38 @@ describe("pick", () => {
     });
     expect((await pickBy(lead, null)).body).toMatchObject({
       why: "not-allowed",
+    });
+  });
+
+  it("starts an agent's helper in its own container once there's a key, and beside it only by name", async () => {
+    await world();
+    const a = await register("person", "person", "a");
+    await standing(a.id, 1000, 0);
+    const lead = 9_100_002;
+    await inAccount("person", (context) => {
+      RunnerSql.place(context.sql, {
+        accountId: ACCOUNTS.person,
+        agentId: lead,
+        runnerId: a.id,
+        since: Date.now(),
+      });
+      ClaudeSql.upsertKey(context.sql, {
+        accountId: ACCOUNTS.person,
+        box: "sealed-stand-in",
+        kind: "key",
+        addedBy: ACCOUNTS.person,
+        addedAt: Date.now(),
+      });
+    });
+    // a has room, and the lead runs on it; with no runner named the helper still gets a container.
+    const unnamed = (await pickBy(lead, null)).body;
+    expect(unnamed).toMatchObject({ picked: true });
+    expect(field(unnamed, "id")).not.toBe(a.id);
+    expect(field(unnamed, "container")).not.toBeNull();
+    // Named, it goes beside the lead.
+    expect((await pickBy(lead, a.id)).body).toMatchObject({
+      picked: true,
+      id: a.id,
     });
   });
 
