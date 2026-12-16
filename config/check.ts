@@ -30,7 +30,7 @@ import * as Web from "../apps/web/src/routes.ts";
 import { hiddenRoutes } from "../packages/lib/src/route-table.ts";
 import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
-import { mcpOriginOf } from "./worker-config.ts";
+import { mcpOriginOf, OWN_HOSTS, ownHostsOf } from "./worker-config.ts";
 import { cfBuild } from "./cf-build.ts";
 import {
   directoryImportProblems,
@@ -626,6 +626,37 @@ void it("MCP_ORIGIN is the instance's own host, and an instance can't set it for
     /comes from the instance's host/,
   );
   throws(() => mcpOriginOf("mcp", undefined), /has none/);
+});
+
+void it("OWN_HOSTS, which keys never go to, names every host the instance answers on, and only config sets it", () => {
+  const base = readInstance({ GITHOST_INSTANCE: instanceFile() });
+  ok(base !== undefined);
+  // KeysDomain is repo's: it reads the set.
+  ok(OWN_HOSTS in RESOURCES.repo("production").vars);
+  const own = new Set(ownHostsOf("repo", base).split(","));
+  ok(own.has(base.host), base.host);
+  for (const w of WORKERS) {
+    const host = base.workers?.[w.role]?.host;
+    if (host !== undefined) ok(own.has(host), `${w.role}'s host ${host}`);
+    if (w.www === true)
+      ok(own.has("www." + (host ?? base.host)), `${w.role}'s www`);
+  }
+  // A sibling under its domain is another instance, not this one (#378).
+  ok(!own.has("try." + base.host));
+  const repo = base.workers?.repo;
+  ok(repo !== undefined);
+  throws(
+    () =>
+      ownHostsOf("repo", {
+        ...base,
+        workers: {
+          ...base.workers,
+          repo: { ...repo, vars: { OWN_HOSTS: "" } },
+        },
+      }),
+    /comes from the instance's hosts/,
+  );
+  throws(() => ownHostsOf("repo", undefined), /has none/);
 });
 
 void it("no route is hidden by an earlier one of the same shape", () => {

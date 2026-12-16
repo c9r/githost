@@ -1703,7 +1703,14 @@ describe("what's refused", () => {
       keysOf(repoId) as DurableObjectStub<KeysDomain>,
       (held: KeysDomain) => {
         Object.defineProperty(held, "env", {
-          value: { ...env, PUBLIC_ORIGIN: "https://" + own },
+          value: {
+            ...env,
+            PUBLIC_ORIGIN: "https://" + own,
+            // As config derives it for an instance whose api and mcp Workers have hosts of their own.
+            OWN_HOSTS: [own, "api." + own, "mcp." + own, "www." + own].join(
+              ",",
+            ),
+          },
         });
       },
     );
@@ -1711,10 +1718,11 @@ describe("what's refused", () => {
       status: 422,
       body: { type: "claude-key" },
     });
-    expect(await at(own)).toMatchObject({
-      status: 422,
-      body: { type: "own-address" },
-    });
+    for (const host of [own, "api." + own, "mcp." + own, "www." + own])
+      expect(await at(host)).toMatchObject({
+        status: 422,
+        body: { type: "own-address" },
+      });
     // Another instance beside it, as try.githost.ai is beside githost.ai (#378): kept like any service's key.
     expect((await at("try." + own, "SIBLING")).status).toBe(201);
     expect((await at("not-" + own)).status).toBe(201);
