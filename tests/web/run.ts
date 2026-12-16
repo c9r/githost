@@ -9511,8 +9511,13 @@ try {
       v = await audit(`${tab}&fund=1`, (await b.get(`${tab}&fund=1`)).html);
       expect(v.length === 0, `${tab}&fund=1: ${v.join("\n    ")}`);
       // Stop is one press; the agent's page then says it's asking the runner, and what's being saved.
-      ok(await b.post(tab, { action: "stop", session: sid }), "stop");
+      // It lands on the agent's page, which says what it did: no flash.
       const home = tab.slice(0, tab.indexOf("?"));
+      const pressed = await b.post(tab, { action: "stop", session: sid });
+      expect(
+        pressed.status === 303 && pressed.location === home,
+        `stop: ${pressed.status} ${pressed.location}`,
+      );
       r = await b.get(home);
       expect(
         r.html.includes('id="halt-h"') &&
