@@ -51,6 +51,8 @@ impl std::error::Error for Errors {}
 pub struct Workflow {
     pub path: String,
     pub name: Option<String>,
+    /// `run-name`: each run's title, evaluated as the run starts.
+    pub run_name: Option<String>,
     pub on: Triggers,
     pub env: Map<String, Value>,
     pub defaults: RunDefaults,
@@ -871,7 +873,7 @@ pub fn parse(path: &str, src: &str) -> Result<Workflow, Errors> {
     for (k, v) in &top {
         match k.key().as_str() {
             "name" => w.name = p.string(v, "name"),
-            "run-name" => {}
+            "run-name" => w.run_name = p.string(v, "run-name"),
             "on" => {
                 have_on = true;
                 w.on = p.on(v);
