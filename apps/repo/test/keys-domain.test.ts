@@ -634,10 +634,18 @@ describe("the next use is refused once", () => {
 
   it("the repository is deleted; purged, its keys are gone", async () => {
     const { repoId, agent, key } = await ready();
+    const { name } = (
+      await ok(asPerson<{ repo: { name: string } }>(repoId, "GET", "/"))
+    ).repo;
     await ok(asPerson(repoId, "DELETE", "/"));
     await settleRepo(repoId);
     expect(await use(key, agent)).toMatchObject({ may: false });
-    await ok(asPerson(repoId, "POST", "/purge", {}));
+    // A purge naming another repository (a stale form) is refused, and purges nothing.
+    expect(
+      (await asPerson(repoId, "POST", "/purge", { name: `${name}-other` }))
+        .status,
+    ).toBe(409);
+    await ok(asPerson(repoId, "POST", "/purge", { name: name.toUpperCase() }));
     await settleRepo(repoId);
     const tables = await runInDurableObject(
       keysOf(repoId) as DurableObjectStub<KeysDomain>,

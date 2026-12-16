@@ -492,11 +492,20 @@ async function requireSignedInOwner(access: Repo.ContextAccess): Promise<void> {
 async function purgeRepo(
   access: Repo.ContextAccess,
   now: number,
+  /** The name its caller confirmed, if any: 409 when this repository has another. */
+  named?: string,
 ): Promise<void> {
   const { context } = access;
   const { subject } = await can(access, "members:admin", { deleted: true });
   await requireSignedInOwner(access);
   context.storage.transactionSync(() => {
+    const name = RepoSql.select(context.sql)?.name;
+    if (
+      named !== undefined &&
+      name !== undefined &&
+      name.toLowerCase() !== named.toLowerCase()
+    )
+      conflict(`this repository is named ${name}, not ${named}`);
     if (
       !beginPurge(context, actorOf(subject), now) &&
       RepoSql.select(context.sql)?.state === "live"

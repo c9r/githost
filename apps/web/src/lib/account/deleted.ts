@@ -90,6 +90,8 @@ export async function restoreRepository(
 export async function purgeRepository(
   s: Services,
   repoId: number,
+  /** The name confirmed: the Repo object refuses it (409) when `repoId` is named otherwise. */
+  name: string,
 ): Promise<void> {
   const e = await s.env();
   await s.withSeal((on) => {
@@ -97,6 +99,7 @@ export async function purgeRepository(
     return RepoClient.purge(
       { RepoDomain: e.RepoDomain, token: on ?? undefined },
       repoId,
+      name,
     );
   });
 }
@@ -105,7 +108,7 @@ export async function purgeRepository(
 function purgeRefused(e: HttpError, owner: string): string {
   if (e.status === 404) return "It's already gone for good.";
   if (e.status === 409)
-    return "It was restored meanwhile, so it wasn't deleted.";
+    return "It wasn't deleted: it was restored meanwhile, or this page was out of date. Look at the list again.";
   if (e.status === 403 && e.type === "sign-in-required")
     return "Only someone signed in to githost can delete a repository for good, not a token or an agent.";
   if (e.status === 403)
@@ -138,7 +141,7 @@ export async function restorePost(
     if (name === "" || field("verify").trim() !== full)
       return `${to({ confirm: "purge", id: String(id), wrong: "1" })}#purge`;
     try {
-      await purgeRepository(s, id);
+      await purgeRepository(s, id, name);
       return to({ purged: full });
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
