@@ -183,7 +183,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
                       <input type="checkbox" name="agent" value={String(a.id)} disabled={a.ended} />
                       <span>{a.login !== null ? <Who name={a.login} kind="agent" link={false} /> : `Agent ${a.id}`} {a.ended && <Label size="sm" variant="danger">Revoked</Label>}</span>
                     </label>
-                    <p class="set-row-d"><Time at={a.at} /></p>
+                    <dl class="set-facts"><div><dt>First changed</dt><dd><Time at={a.at} /></dd></div></dl>
                   </div>
                 </li>
               ))}

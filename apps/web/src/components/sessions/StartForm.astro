@@ -37,7 +37,7 @@ interface Props {
   action: string;
   cancel: string;
 }
-const { agent, short, owner, runners, claude, mayGiveKey, left, remembered, values, refused, action, cancel } = Astro.props;
+const { short, owner, runners, claude, mayGiveKey, left, remembered, values, refused, action, cancel } = Astro.props;
 const now = Date.now();
 const computers = runners
   .filter((r) => r.kind !== "container")
