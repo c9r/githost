@@ -4163,7 +4163,12 @@ void describe("server rendering", () => {
       live,
       /\/-\/read\/transcript\?agent=ada%2Fbuilder-1&amp;session=s2/,
     );
+    // Under the live log, the agent's note box, posting back here, and saying who else reads it.
+    assert.match(live, /<h2 id="note-to-h"[^>]*>Message builder-1</);
+    assert.match(live, /<form method="post" action="\/agents\/ada\/builder-1\/sessions\/s2"/);
+    assert.match(live, /It isn(&#39;|')t private/);
     const ended = await (await get("/agents/ada/builder-1/sessions/s1")).text();
+    assert.doesNotMatch(ended, /id="note-to-h"/);
     assert.match(
       ended,
       /Renewed as<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s2"/,
