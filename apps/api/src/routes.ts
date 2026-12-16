@@ -894,6 +894,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of the view's items, its filter applied, in its order (fields, per_page, after): the directory (1), the Project's GET /views/:n/items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/views/:view_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "As the org's: the directory (1), the Project's GET /views/:n/items (1).",
+  },
+  {
+    aspect: "projects",
     method: "POST",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/views",
     accepts: [raw],

@@ -1900,6 +1900,18 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
     { title: "T" },
   ],
   [
+    "GET",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number/items",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1/items",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/users/:username/projectsV2/:project_number/views/:view_number/items",
+    "/api/v3/users/acceptance/projectsV2/1/views/1/items",
+    undefined,
+  ],
+  [
     "POST",
     "/api/v3/orgs/:org/projectsV2/:project_number/views",
     "/api/v3/orgs/acceptance/projectsV2/1/views",
