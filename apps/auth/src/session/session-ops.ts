@@ -57,6 +57,7 @@ import * as StopOps from "../stop/stop-ops.ts";
 import type * as Stop from "../stop/stop.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
+import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
 import * as UsageSql from "../usage/usage-sql.ts";
 import * as Session from "./session.ts";
@@ -2227,6 +2228,94 @@ async function tellMaker(
   }
 }
 
+/** A session moment as its home keeps it, without its agent and session. */
+type Moment = Pick<
+  Ingest.AccountSessionEvent,
+  "moment" | "why" | "until" | "detail"
+>;
+
+/** The runner's own words, as the home keeps them: at most MAX_SESSION_DETAIL characters. */
+const wordsOf = (text: string): string | null =>
+  text === "" ? null : text.slice(0, 200);
+
+/**
+ * What a runner's move is to the agent's supervisors (the home's timeline, kind session): its first
+ * run, back at work after a wait or a refused wake, a wait on the limit, a failure it can't get past
+ * by itself (said once, as its maker is told), or its end, and why in a fixed word. Undefined: a
+ * plain sleep or wake, which toggles every turn.
+ */
+function momentOf(
+  before: Session.Val,
+  body: Session.MovedBody,
+  until: number | null,
+): Moment | undefined {
+  const plain = { why: null, until: null, detail: null };
+  const text = (body.why ?? "").replace(/^failed: /, "");
+  switch (body.state) {
+    case "running":
+      // Running after a refused wake isn't back at work: a wake its runner refuses runs first too.
+      if (before.state === "starting") return { moment: "started", ...plain };
+      return before.waitsUntil !== null
+        ? { moment: "resumed", ...plain }
+        : undefined;
+    case "asleep": {
+      if (until !== null)
+        return { moment: "waiting", why: "limit", until, detail: null };
+      // A plain sleep after a refused wake: a turn got through, so it's back at work.
+      if (body.why === null)
+        return before.wakeRefused !== null
+          ? { moment: "resumed", ...plain }
+          : undefined;
+      if (before.wakeRefused !== null) return undefined;
+      const turn = /^its last turn failed: ?/;
+      return turn.test(text)
+        ? {
+            moment: "failed",
+            why: "turn",
+            until: null,
+            detail: wordsOf(text.replace(turn, "")),
+          }
+        : {
+            moment: "failed",
+            why: "wake-refused",
+            until: null,
+            detail: wordsOf(text),
+          };
+    }
+    case "ended":
+      return endedMoment(before, body.why ?? "");
+    default:
+      return undefined;
+  }
+}
+
+/** An end as its supervisors read it: asked for (stopped, retired, revoked, renewed), or not. */
+function endedMoment(before: Session.Val, why: string): Moment {
+  const ended = (w: Ingest.SessionWhy, detail: string | null = null): Moment => ({
+    moment: "ended",
+    why: w,
+    until: null,
+    detail,
+  });
+  if (why === "stopped") return ended("stopped");
+  if (why === "revoked") return ended("revoked");
+  if (why.startsWith("renewed")) return ended("renewed");
+  if (why === "retired") return ended("retired");
+  // A start, resume or renew whose job failed: it never got going.
+  if (why.startsWith("failed: "))
+    return {
+      moment: "failed",
+      why: "start",
+      until: null,
+      detail: wordsOf(why.slice("failed: ".length)),
+    };
+  // Stopped or retired without its runner's word, or ended there unasked.
+  return ended(
+    before.state === "starting" ? "start" : "runner-lost",
+    wordsOf(why),
+  );
+}
+
 /** The longest a limit holds an agent asleep: a week's limit, and a day to spare. */
 const MAX_WAIT_MS = 8 * 24 * 3_600_000;
 
@@ -2242,7 +2331,8 @@ function waitOf(body: Session.MovedBody, now: number): number | null {
  * The agent's own queue at the end of a wait (session/waited): its session, still asleep on the
  * limit, is woken by githost for the agent to carry on (1). A wait moved later since is queued again
  * for then; a session that ran or ended since, or a spent budget, ends it here. A refused wake ends
- * the wait (the runner's answer is the session's next move); one that may pass is tried again.
+ * the wait (the runner's answer is the session's next move); one that may pass is tried again. A
+ * queued wake leaves the wait on the session until it runs.
  */
 async function tellWaited(
   context: Account.Context,
@@ -2267,6 +2357,8 @@ async function tellWaited(
     );
     return;
   }
+  // The wait stays on the session until it runs (its running move clears it), so that move is said
+  // to be back at work. Past `until`, it no longer holds a wake.
   const over = (): void =>
     SessionSql.setWaitsUntil(context.sql, live, null);
   try {
@@ -2276,7 +2368,6 @@ async function tellWaited(
       id: agent.accountId,
       login: agent.login,
     });
-    over();
   } catch (error) {
     console.error("session/waited: waking", agent.accountId, error);
     if (error instanceof HttpError && error.status < 500) return over();
@@ -2320,6 +2411,7 @@ async function sessionMoved(
   const session = SessionSql.select(context.sql, ref);
   if (session === undefined || session.runner !== body.runner) return;
   const until = waitOf(body, now);
+  let moment: Moment | undefined;
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
@@ -2344,6 +2436,18 @@ async function sessionMoved(
         ref,
         after.state === "asleep" ? until : null,
       );
+    moment = after === undefined ? undefined : momentOf(session, body, until);
+    if (moment !== undefined)
+      StreamOps.record(
+        context,
+        {
+          type: "account/session",
+          accountId: ref.accountId,
+          session: ref.id,
+          ...moment,
+        },
+        now,
+      );
     if (after?.state === "asleep" && until !== null)
       QueueSql.enqueue(
         context.sql,
@@ -2358,6 +2462,31 @@ async function sessionMoved(
     }
     return after;
   });
+  // Back at work after a wait or a refused wake, or ended unasked: whoever made it hears (1).
+  if (moment?.moment === "resumed")
+    await tellMaker(
+      access,
+      context.entity,
+      context.entity.login + " is back at work",
+      "resumed",
+      now,
+    );
+  if (
+    moment?.moment === "failed" && moment.why === "start" ||
+    moment?.moment === "ended" &&
+      (moment.why === "runner-lost" || moment.why === "start")
+  )
+    await tellMaker(
+      access,
+      context.entity,
+      context.entity.login +
+        (moment.why === "start"
+          ? " couldn't start"
+          : " stopped without being asked") +
+        (moment.detail === null ? "" : ": " + moment.detail),
+      "ended",
+      now,
+    );
   if (moved?.state !== "asleep") return;
   if (body.why !== null) {
     if (session.wakeRefused === null)
