@@ -4823,8 +4823,21 @@ void describe("server rendering", () => {
       offsite.headers.get("location")!,
       /^\/acceptance\/atlas\/pull\/4\?/,
     );
-    const page = await fetch(`${base}${ok.headers.get("location")!}`, {
+    // The page after shows the outcome its redirect stamped (lib/flash.ts), and only that one.
+    const stampOf = /githost_flash=([^;]*)/.exec(
+      ok.headers.get("set-cookie") ?? "",
+    )?.[1];
+    assert.ok(stampOf !== undefined, "the redirect stamps its outcome");
+    const unstamped = await fetch(`${base}${ok.headers.get("location")!}`, {
       headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(unstamped.status, 303);
+    assert.equal(unstamped.headers.get("location"), "/acceptance/atlas/pull/2");
+    const page = await fetch(`${base}${ok.headers.get("location")!}`, {
+      headers: {
+        cookie: `githost_session=${SESSION}; githost_flash=${stampOf}`,
+      },
     });
     const html = await page.text();
     assert.match(html, /role="status"/);
