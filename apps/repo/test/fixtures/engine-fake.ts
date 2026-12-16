@@ -61,9 +61,10 @@ function enginePacks(
   return {
     ...noEngine,
     listPacks(repo, cursor, area) {
-      calls.push(area === "search" ? "list search" : "list");
-      // Code search's segments are listed whole (`search/<repo>/…`), packs under `<repo>/`.
-      const under = area === "search" ? `search/${repo}/` : `${repo}/`;
+      calls.push(area === undefined ? "list" : `list ${area}`);
+      // Code search's segments and flights' parts are listed whole (`search/<repo>/…`,
+      // `flights/<repo>/…`), packs under `<repo>/`.
+      const under = area === undefined ? `${repo}/` : `${area}/${repo}/`;
       const all = [...stored].filter((k) => k.startsWith(under)).sort();
       const from = cursor === null ? 0 : Number(cursor);
       const objects = all
@@ -77,7 +78,11 @@ function enginePacks(
     deletePacks(repo, keys) {
       calls.push("delete");
       for (const k of keys) {
-        if (!k.startsWith(`${repo}/`) && !k.startsWith(`search/${repo}/`))
+        if (
+          !k.startsWith(`${repo}/`) &&
+          !k.startsWith(`search/${repo}/`) &&
+          !k.startsWith(`flights/${repo}/`)
+        )
           return Promise.reject(new Error(`${k} isn't ${repo}'s`));
         stored.delete(k);
       }

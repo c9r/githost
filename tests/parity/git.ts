@@ -776,7 +776,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5299",
     check:
       "Fan-out per push: tags get no events past 3 in one push, other refs past 5,000, and only the first 20 refs start workflows; the pusher is told.",
-    system: "apps/repo/src/git/git-receive.ts:1047",
+    system: "apps/repo/src/git/git-receive.ts:1025",
     anchor: "const fanout = pushFanout(",
     status: "same",
     how: "[G-git-65] Same since push-fanout-2 (e9bae55b7): a push of more than 3 tags records no events for its tags, refs past the first 20 (the default branch apart) get events marked workflowsSkipped that start no run, and the pusher is told; main's 5,000-ref event cap is met by the 5,000-update cap (MAX_REF_UPDATES).",
@@ -826,7 +826,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/api.ts:283",
     check:
       'Writers only: `can("contents:write")` covers credential kind, token and grant narrowing, and chain.',
-    system: "apps/repo/src/imports/imports-ops.ts:88",
+    system: "apps/repo/src/imports/imports-ops.ts:92",
     anchor: "/** api's claim, and write. */",
     status: "same",
     how: "[G-import-4] ",
@@ -838,7 +838,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/imports.ts:51",
     check:
       "At most 4 open imports per repository, counted and recorded in one DO step.",
-    system: "apps/repo/src/imports/imports-ops.ts:146",
+    system: "apps/repo/src/imports/imports-ops.ts:150",
     anchor: "if (full()) return false;",
     status: "same",
     how: "[G-import-5] Same since imports-start-race-1 (657873c80): the open count is checked again in the transaction that records the import, and a start that loses the race aborts its R2 upload and gets 409.",
@@ -884,7 +884,7 @@ const IMPORTS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/imports.ts:225",
     check: "A presign on a host without S3 credentials gets 404.",
-    system: "apps/repo/src/imports/imports-ops.ts:100",
+    system: "apps/repo/src/imports/imports-ops.ts:104",
     anchor: "access: Repo.ContextAccess,",
     status: "same",
     how: "[G-import-9] ",
@@ -989,7 +989,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/imports.ts:105",
     check:
       "More than 5,000 asked updates gets 413 before the upload is completed.",
-    system: "apps/repo/src/imports/imports-ops.ts:259",
+    system: "apps/repo/src/imports/imports-ops.ts:263",
     anchor: "req.tips.length > MAX_REF_UPDATES ||",
     status: "same",
     how: "[G-import-18] I1 fixed.",
@@ -1050,7 +1050,7 @@ const IMPORTS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/imports.ts:327",
     check: 'Ref name must be valid ("funny refname")',
-    system: "apps/repo/src/imports/imports-ops.ts:435",
+    system: "apps/repo/src/imports/imports-ops.ts:430",
     anchor:
       "u.old ?? sent.get(u.ref) ?? RefsSql.select(sql, u.ref)?.oid ?? ZERO_OID,",
     status: "same",
@@ -1062,7 +1062,7 @@ const IMPORTS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/imports.ts:328",
     check: "`refs/for/*` is refused.",
-    system: "apps/repo/src/imports/imports-ops.ts:438",
+    system: "apps/repo/src/imports/imports-ops.ts:433",
     anchor: "const refused: RefReport[] = [];",
     status: "same",
     how: "[G-import-24] ",
@@ -1084,7 +1084,7 @@ const IMPORTS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/imports.ts:335",
     check: "Duplicate refs are refused.",
-    system: "apps/repo/src/imports/imports-ops.ts:435",
+    system: "apps/repo/src/imports/imports-ops.ts:430",
     anchor:
       "u.old ?? sent.get(u.ref) ?? RefsSql.select(sql, u.ref)?.oid ?? ZERO_OID,",
     status: "same",
@@ -1097,7 +1097,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/imports.ts:336",
     check:
       'Each ref passes `can("contents:write", ref, {delete, create})`: token, grant and chain ref scopes; protection lock, deletions, PR-required and bypass.',
-    system: "apps/repo/src/imports/imports-ops.ts:440",
+    system: "apps/repo/src/imports/imports-ops.ts:435",
     anchor: "const bypass: string[] = [];",
     status: "same",
     how: "[G-import-27] ",
@@ -1109,7 +1109,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/imports.ts:336",
     check:
       "Main checks no protected-branch force or linear-history rule on import: only can()'s PR rule applies, so an admin or bypass actor can import onto a protected branch.",
-    system: "apps/repo/src/imports/imports-ops.ts:362",
+    system: "apps/repo/src/imports/imports-ops.ts:363",
     anchor: "tips: [...req.tips],",
     status: "different",
     how: "[G-import-28] Fixed in e21c9dfd2 (imports-protect-platform-1): an import's updates get a push's protected-branch checks (the engine is sent the updates and current values under a rule). Stricter than main, which applied only can()'s PR rule: an import is also held to allow_force_pushes (unless can() lets the caller bypass) and required linear history, as a push of the same updates.",
@@ -1122,7 +1122,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/imports.ts:336",
     check:
       "Main checks no path grants on import: each update passes only pushPolicy's can(contents:write) on its ref, so a path-limited writer can import any tree.",
-    system: "apps/repo/src/imports/imports-ops.ts:399",
+    system: "apps/repo/src/imports/imports-ops.ts:396",
     anchor: "asked !== null || (!paths.limited && rules.length === 0)",
     status: "different",
     how: "[G-import-29] Stronger (e21c9dfd2): a path-limited writer's import is checked against their path grants by the engine, as a push is; main had no such check. Nothing main refused gets through.",
@@ -1134,7 +1134,7 @@ const IMPORTS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/imports.ts:340",
     check: '"nothing to update" when there are no updates and no bundle refs.',
-    system: "apps/repo/src/imports/imports-ops.ts:448",
+    system: "apps/repo/src/imports/imports-ops.ts:443",
     anchor: "const checked = !isRefName(c.ref)",
     status: "same",
     how: "[G-import-30] ",
@@ -1146,7 +1146,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/imports.ts:362",
     check:
       "All or nothing: one refusal refuses every update, and they apply atomically.",
-    system: "apps/repo/src/imports/imports-ops.ts:451",
+    system: "apps/repo/src/imports/imports-ops.ts:446",
     anchor: '? { error: "duplicate ref" }',
     status: "same",
     how: "[G-import-31] ",
@@ -1158,7 +1158,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/imports.ts:288",
     check:
       'A missing `old` is resolved from state read before the engine runs, so a push that lands during the import fails CAS with "stale info".',
-    system: "apps/repo/src/imports/imports-ops.ts:413",
+    system: "apps/repo/src/imports/imports-ops.ts:410",
     anchor: "pathGrant: engineScopes(paths.scopes),",
     status: "same",
     how: "[G-import-32] Fixed in e21c9dfd2: a missing old is resolved before the engine runs (importChecks) and commit applies against the value it sent, so a push that lands during the import fails compare-and-swap, as on main.",
@@ -1170,7 +1170,7 @@ const IMPORTS: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/imports.ts:307",
     check: "Main deletes the upload whenever an import is rejected or refused.",
-    system: "apps/repo/src/imports/imports-ops.ts:255",
+    system: "apps/repo/src/imports/imports-ops.ts:259",
     anchor: 'const { paths } = await can(access, "contents:write");',
     status: "different",
     how: "[G-import-33] As strong (I2 fixed in 799ba40de and dedbfe10f): a refused or rejected import keeps its object so the same import can be completed again, until it expires within a day (as an unfinished upload does on both), and it counts against the open-imports cap meanwhile; main deleted it at once.",
@@ -2485,7 +2485,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:750",
     check: "At most 20 refs of one push start runs.",
-    system: "apps/repo/src/git/git-receive.ts:1333",
+    system: "apps/repo/src/git/git-receive.ts:1311",
     anchor: "let left = MAX_PUSH_WORKFLOWS;",
     status: "same",
     how: "[G-ci-39] Same since push-fanout-2 (e9bae55b7): past a push's first 20 refs (the default branch apart) refs.pushed carries workflowsSkipped and ci-dispatch-ops dispatchFor starts no run for it.",
@@ -3023,7 +3023,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2289",
+    system: "apps/auth/src/session/session-ops.ts:2294",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3094,7 +3094,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:64",
     check: "an agent can't fund itself.",
-    system: "apps/auth/src/budget/budget-ops.ts:673",
+    system: "apps/auth/src/budget/budget-ops.ts:674",
     anchor: "if (AccountOps.isSelf(access))",
     status: "same",
     how: "[G-ci-91] ",
@@ -3106,7 +3106,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/budget-routes.ts:68",
     check:
       "an agent funds only agents it made, out of its own headroom (allot first)",
-    system: "apps/auth/src/budget/budget-ops.ts:668",
+    system: "apps/auth/src/budget/budget-ops.ts:669",
     anchor: 'caller.opened.claims.acting.kind === "for"',
     status: "same",
     how: "[G-ci-92] SYSTEM also needs a full credential to fund (351).",
@@ -3117,7 +3117,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:85",
     check: "an owner of the org that owns the agent may fund it.",
-    system: "apps/auth/src/budget/budget-ops.ts:636",
+    system: "apps/auth/src/budget/budget-ops.ts:637",
     anchor: "async function requireFunder(",
     status: "different",
     how: "[G-ci-93] Stricter: requireFunder takes the person owner, the chain and site admins but not an owner of the org that owns the agent, who gets 403 where main let them fund it. No one gains funding power.",
@@ -3128,7 +3128,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:5098",
     check: "a retired agent isn't funded (422)",
-    system: "apps/auth/src/budget/budget-ops.ts:702",
+    system: "apps/auth/src/budget/budget-ops.ts:703",
     anchor:
       'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
     status: "same",
@@ -4730,7 +4730,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:135",
     check:
       "Path grants on the edited paths, and on the default branch `.githost/register.ts` writable only by an admin or a grant naming it.",
-    system: "apps/repo/src/commits/commits-ops.ts:323",
+    system: "apps/repo/src/commits/commits-ops.ts:365",
     anchor: "answer.paths.check(",
     status: "different",
     how: "[G-rest-118] commitFiles checks the edited paths, known whole, against the caller's path grants, as main. The hooks are no admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -4742,7 +4742,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
-    system: "apps/repo/src/commits/commits-ops.ts:582",
+    system: "apps/repo/src/commits/commits-ops.ts:640",
     anchor: "forced: false,",
     status: "same",
     how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
@@ -4754,7 +4754,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:176",
     check:
       "Push hooks judge the server-side commit; a change to the hooks registration (register.ts or builtins in .githost/config) by a non-admin without a .githost/ grant is refused.",
-    system: "apps/repo/src/commits/commits-ops.ts:488",
+    system: "apps/repo/src/commits/commits-ops.ts:546",
     anchor: ": await PushHooksWrite.judgeWrite(access, {",
     status: "different",
     how: "[G-rest-120] commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: registered hooks and builtins), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite). A change to the registration isn't an admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -4896,7 +4896,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5569",
     check: "Per-edit base conflict, 409 naming the files.",
-    system: "apps/repo/src/commits/commits-ops.ts:451",
+    system: "apps/repo/src/commits/commits-ops.ts:509",
     anchor: 'fail(409, "changed", "changed since you read it: " + named);',
     status: "same",
     how: "The commit crate checks each edit's base against the tip it commits on: 409 naming the files, nothing written. Typed changed, or gone when none of the files is there now, so a contents delete can answer 404.",
@@ -5696,7 +5696,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1620",
+    system: "apps/api/src/service.ts:1629",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",
@@ -6173,7 +6173,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:1791",
     check:
       "A repository's purge sweeps its imports' objects under tmp/imports/<key>/, so a half-uploaded import goes with the repository.",
-    system: "apps/repo/src/imports/imports-ops.ts:558",
+    system: "apps/repo/src/imports/imports-ops.ts:552",
     anchor: "async function purgeAll(context: Repo.Context): Promise<void> {",
     status: "same",
     how: "",

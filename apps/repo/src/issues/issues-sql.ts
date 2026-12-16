@@ -340,6 +340,7 @@ function selectSource(
       state: null,
       draft: null,
       mergedAt: null,
+      sentence: data.sourceSentence ?? null,
     };
   const [row] = sql
     .exec<{
@@ -360,6 +361,7 @@ function selectSource(
     state: row === undefined ? null : oneOf(STATES, row.state, "open"),
     draft: null,
     mergedAt: row?.mergedAt ?? null,
+    sentence: data.sourceSentence ?? null,
   };
 }
 

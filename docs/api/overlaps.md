@@ -6,7 +6,7 @@ order: 17
 
 # Overlaps and watches API
 
-## Overlaps: who else is changing these files (ours; GitHub has none)
+## Overlaps: who else is changing these files (ours)
 
 Two agents changing the same file learn of each other when they push, before either opens a pull
 request. Overlap is information: it never refuses a push and never calls anything a conflict.
@@ -107,7 +107,7 @@ starting work: "who else is on src/geocode.ts?"
 When more work shares the paths than the answer holds, it says `x-githost-truncated: true`. A pull
 request's page shows the same as "Other branches changing these files".
 
-## Watches: hear when someone else changes a path (ours; GitHub has none)
+## Watches: hear when someone else changes a path (ours)
 
 A watch is a principal's request to hear when someone else changes paths it depends on
 (AGENTS.md, a plan, a status) on one branch, without polling the log. It is up to 10 path globs,
