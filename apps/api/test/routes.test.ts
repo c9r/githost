@@ -3317,6 +3317,10 @@ const CASES: readonly Case[] = [
         "/api/v3/users/mona/scout/timeline?with=mona",
       ],
       [
+        "/api/v3/users/:agent/timeline",
+        "/api/v3/users/mona/scout/timeline?kinds=status,message,session&told=steering",
+      ],
+      [
         "/api/v3/users/:login/timeline/agents",
         "/api/v3/users/mona/timeline/agents",
       ],
@@ -3340,10 +3344,21 @@ const CASES: readonly Case[] = [
             agent: "mona/scout",
             kind: "message",
             direction: "received",
-            from: { login: "acceptance", type: "User" },
-            to: { login: "mona/scout", type: "Bot" },
+            from: {
+              login: "acceptance",
+              type: "User",
+              avatar_url: expect.stringMatching(/\/avatars\/acceptance$/),
+            },
+            to: {
+              login: "mona/scout",
+              type: "Bot",
+              avatar_url: expect.stringMatching(/\/avatars\/mona\/scout$/),
+            },
             text: "Move the carriers first.",
             session: null,
+            steering: true,
+            read_at: "2026-12-03T00:00:00.003Z",
+            read_in: { session: "s-1", at: "2026-12-03T00:00:00.003Z" },
           },
           {
             id: "p501.9",
@@ -3371,13 +3386,21 @@ const CASES: readonly Case[] = [
           },
         ],
         next: null,
+        // One agent's whole read: its unheard notes, and whether the caller may send it one.
+        ...(path.includes("told=")
+          ? { unread_steering: 1, viewer: { can_steer: true } }
+          : {}),
       });
       const asked = w.sent.find(
         (s) => s.to === "tenant" && s.path.startsWith("/timeline"),
       );
       // A person's agents together are every agent at their home; an agent's, the ones it made.
       expect(asked?.path).toContain(
-        path.includes("agents") ? "all=1" : "with=",
+        path.includes("agents")
+          ? "all=1"
+          : path.includes("told=")
+            ? "told=steering"
+            : "with=",
       );
       return w;
     },

@@ -3647,6 +3647,8 @@ describe("the supervisor tools", () => {
           toKind: "agent",
           text: "Take the carriers next",
           session: null,
+          steering: true,
+          heard: null,
         },
         { id: "s4", at: SAID.at, agentId: SCOUT, kind: "status", status: SAID },
         {
@@ -3710,6 +3712,9 @@ describe("the supervisor tools", () => {
           from: { login: "mona", type: "User" },
           to: { login: "mona/scout", type: "Bot" },
           text: "Take the carriers next",
+          steering: true,
+          read_at: null,
+          read_in: null,
         },
         {
           agent: "mona/scout",

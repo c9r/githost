@@ -3108,7 +3108,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:871",
+      system: "apps/repo/src/inbox/inbox-domain.ts:879",
       anchor: "...DecisionsSql.list(",
       status: "same",
       how: "",
@@ -3132,7 +3132,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:800",
+      system: "apps/repo/src/inbox/inbox-domain.ts:808",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3664,7 +3664,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:941",
+      system: "apps/repo/src/inbox/inbox-domain.ts:949",
       anchor: "watches.filter((w) => reaches(scope, w.repoId)),",
       status: "same",
       how: "",
@@ -3676,7 +3676,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:1017",
+      system: "apps/repo/src/inbox/inbox-domain.ts:1025",
       anchor: "mutes.filter((m) => muteShown(scope, m)),",
       status: "same",
       how: "",
