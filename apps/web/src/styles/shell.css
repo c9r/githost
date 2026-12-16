@@ -160,6 +160,15 @@
   align-items: baseline;
   gap: var(--space-4);
 }
+/* The narrowest phones: closer together, so the bar stays inside the screen. */
+@media (max-width: 21.99rem) {
+  .sections-out {
+    margin-left: 0;
+  }
+  .app-header-tools > .signed-out {
+    gap: var(--space-2);
+  }
+}
 /* The docs' header: the fallback's Sign in alone and the island's Sign in and Get started take the
    same width, right-aligned, so the swap moves nothing (Get started measured 104px, the gap 16). */
 .app-header-tools > .signed-out-reader {
@@ -169,6 +178,7 @@
 .signin-link {
   font-size: var(--text-sm);
   font-weight: var(--fw-medium);
+  white-space: nowrap;
   color: var(--fg-default);
   text-decoration: none;
 }
