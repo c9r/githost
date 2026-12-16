@@ -7,6 +7,7 @@ import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as KeysClient from "./keys-client.ts";
 
+/** Repo's own call to its keys' object, as a service with nobody behind it. */
 const accessOf = async (context: Repo.Context): Promise<KeysClient.Access> => ({
   KeysDomain: context.env.KeysDomain,
   token: await mintRepoSeal(context.env.SERVICE_KEYS, {
@@ -48,4 +49,4 @@ async function tellPurged(
   }
 }
 
-export { tellMoved, tellPurged };
+export { accessOf, tellMoved, tellPurged };
