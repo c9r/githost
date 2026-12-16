@@ -1223,10 +1223,16 @@ async function canAs(
     return notFound(role === null ? undefined : outside);
   }
   const capped = f.reach?.cappedBy ?? null;
-  // An agent its chain leaves nothing here is told who, not that there's no such repository: it
-  // holds a role here of its own.
+  // An agent its chain leaves nothing here is told who, not that there's no such repository, only
+  // where its grant names this one: it was told of it. Any wider grant (all, or none) would let it
+  // probe for private names its chain can't see (rev-authority), so that stays a 404.
   if (role === null) {
-    if (capped !== null)
+    if (
+      capped !== null &&
+      f.grant !== null &&
+      f.grant.repos !== "all" &&
+      f.grant.repos.includes(repo.repoId)
+    )
       refuse(
         403,
         "forbidden",

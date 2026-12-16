@@ -672,13 +672,23 @@ describe("the one rule", () => {
       ),
     ).toMatchObject({ role: null, inside: false });
     // org's agent on org's private repository: its grant is its role there, and an unrestricted
-    // one may do all the organization may, capped by whoever is in its chain (a member's base read).
+    // one may do all the organization may, capped by whoever is in its chain (an owner: admin; a
+    // member: the base's read). With no person in its chain, nothing.
     expect(
       await role(tenantName("org"), REPOS.orgRepo, A.orgAgent, [], A.org),
     ).toMatchObject({
-      role: "admin",
+      role: null,
       grantVersion: 0,
     });
+    expect(
+      await role(
+        tenantName("org"),
+        REPOS.orgRepo,
+        A.orgAgent,
+        [A.person],
+        A.org,
+      ),
+    ).toMatchObject({ role: "admin" });
     expect(
       await role(
         tenantName("org"),
@@ -743,7 +753,13 @@ describe("the one rule", () => {
       ),
     ).toMatchObject({ role: null, inside: false });
     expect(
-      await role(tenantName("org"), REPOS.orgRepo, A.orgAgent, [], A.org),
+      await role(
+        tenantName("org"),
+        REPOS.orgRepo,
+        A.orgAgent,
+        [A.person],
+        A.org,
+      ),
     ).toMatchObject({
       role: "admin",
       grantVersion: 0,
@@ -770,7 +786,7 @@ describe("the one rule", () => {
   it("gives an org's agent its grant as its role in the org's repositories, whatever the base or a direct role says", async () => {
     await buildWorld();
     const t = tenantName("org");
-    const roleNow = async (chain: readonly number[] = []) =>
+    const roleNow = async (chain: readonly number[] = [A.person]) =>
       ok(
         t,
         "GET",

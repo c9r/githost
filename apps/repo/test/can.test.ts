@@ -1166,11 +1166,12 @@ describe("can: an agent its chain caps", () => {
   const capped = async (
     role: Reach.Role | null,
     cappedBy: Reach.CappedBy,
+    repos: Reach.AgentGrant["repos"] = "all",
   ): Promise<{ outcome: Outcome; said: string }> => {
     let said = "";
     const { outcome } = await decideCounted(
       {
-        claims: agent(grant()),
+        claims: agent(grant({ repos })),
         action: "contents:write",
         params: push("topic"),
         reach: { role, inside: role !== null, grantVersion: 1, cappedBy },
@@ -1196,12 +1197,16 @@ describe("can: an agent its chain caps", () => {
     );
   });
 
-  it("names who caps it to nothing, rather than hiding the repository", async () => {
-    const { outcome, said } = await capped(null, {
-      accountId: 9,
-      login: "githost/sh-sysdog",
-      role: null,
-    });
+  it("names who caps it to nothing where its grant names the repository, and hides it otherwise", async () => {
+    const sysdog = { accountId: 9, login: "githost/sh-sysdog", role: null };
+    // A grant of every repository would let it probe for private names its chain can't see.
+    expect((await capped(null, sysdog)).outcome).toEqual(
+      refused(404, "not-found"),
+    );
+    expect((await capped(null, sysdog, [2])).outcome).toEqual(
+      refused(404, "not-found"),
+    );
+    const { outcome, said } = await capped(null, sysdog, [1]);
     expect(outcome).toEqual(refused(403, "forbidden"));
     expect(said).toBe(
       "builder-7 is capped by githost/sh-sysdog, who has no role here (whoever gives githost/sh-sysdog a role here unblocks it)",

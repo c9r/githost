@@ -203,10 +203,17 @@ async function role(
     );
   const sql = context.sql;
   const accounts = [q.accountId, ...q.chain];
-  const lowest = ReachSql.chainRankOn(sql, q.repoId, accounts, {
-    public: false,
-    direct: true,
-  });
+  // An organization's agent ranks by its grant here, which a person in its chain caps: one with no
+  // person in its chain (none is made so: a person starts every chain) has nothing (rev-authority).
+  const unrooted =
+    accounts.every((id) => isAgentId(id)) &&
+    ReachSql.grantRankOn(sql, q.repoId, q.accountId) !== undefined;
+  const lowest = unrooted
+    ? 0
+    : ReachSql.chainRankOn(sql, q.repoId, accounts, {
+        public: false,
+        direct: true,
+      });
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
   for (const id of accounts) {
