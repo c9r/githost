@@ -2700,7 +2700,7 @@ describe("a push's hooks", () => {
                 role: "read" as const,
               })),
           }),
-        } as typeof ports.tenant,
+        },
         inbox: {
           deliver: async (a, b) => {
             for (const e of b.events)

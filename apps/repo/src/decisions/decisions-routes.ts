@@ -46,7 +46,7 @@ const DECISIONS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 3,
     summary:
-      'Act on a decision (issues:write; the decision\'s rules decide the rest): {action: approve|feedback|delegate|take_back, to?: account id or "asker", note?}. An account `to` is checked as an ask\'s askedOf (the Tenant\'s reach 1, the directory 1). Approving a review submits it as you; approving a merge turns on auto-merge as you, for the head approved; feedback needs a note. 200 with Decisions.Read.',
+      "Act on a decision (issues:write; pulls:write to approve or answer a review, pulls:merge on the base to approve a merge; the decision's rules decide the rest): {action: approve|feedback|delegate|take_back, to?: account id or \"asker\", note?}. An account `to` is checked as an ask's askedOf (the Tenant's reach 1, the directory 1). Approving a review submits it as you; approving a merge turns on auto-merge as you, for the head approved; feedback needs a note. 200 with Decisions.Read.",
   },
   {
     aspect: "decisions",

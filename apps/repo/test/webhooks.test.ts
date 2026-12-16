@@ -1085,6 +1085,7 @@ const acting = (accountId: number): Issues.Acting => ({
   actor: { accountId, ownerId: null },
   role: "admin",
   relation: "collaborator",
+  refs: [],
 });
 
 /** An engine commit. */

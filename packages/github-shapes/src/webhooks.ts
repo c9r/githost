@@ -599,7 +599,7 @@ const hex = (b: Uint8Array): string =>
  * HMAC of the body as sent, keyed with the hook's secret.
  */
 export async function hubSignature(
-  body: Uint8Array | string,
+  body: Uint8Array<ArrayBuffer> | string,
   secret: string,
   alg: "SHA-256" | "SHA-1" = "SHA-256",
 ): Promise<string> {

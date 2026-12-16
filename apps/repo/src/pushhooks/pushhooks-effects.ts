@@ -303,6 +303,7 @@ function comment(
         act: byHook(writer.act, m),
         role: writer.role,
         relation: "none",
+        refs: null,
         mod: true,
       }),
       { number: n, body, mentions: [], waits: true },
