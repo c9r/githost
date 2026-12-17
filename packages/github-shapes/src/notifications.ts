@@ -158,6 +158,8 @@ export interface ThreadShaping<R> {
   readonly people: (id: number) => Account | undefined;
   /** The reader's login, to quote the passage that mentions them; undefined when unknown. */
   readonly reader?: string | undefined;
+  /** Whether an id names a retired agent (the directory batch knows); absent: none is. */
+  readonly retired?: ((id: number) => boolean) | undefined;
 }
 
 /** Who caused a thread's latest update, as the gateway named them: an agent with its owner's login. */
@@ -165,6 +167,8 @@ export interface ThreadActor {
   readonly login: string;
   readonly type: string;
   readonly owner?: string | undefined;
+  /** Ours, present only as true: an agent since retired. A person's Notifications leaves it out. */
+  readonly retired?: true | undefined;
 }
 
 const threadUrl = (origin: string, threadId: number): string =>
@@ -232,9 +236,13 @@ function actorOf<R>(t: ThreadFacts, s: ThreadShaping<R>): ThreadActor | null {
   if (a === undefined) return null;
   // The Inbox may not know an agent's owner; the agent's own name comes with one.
   const owner = t.actor.ownerId === null ? a.owner : s.people(t.actor.ownerId);
-  return owner === undefined || owner === null
-    ? { login: a.login, type: t.actor.kind }
-    : { login: a.login, type: t.actor.kind, owner: owner.login };
+  const named: ThreadActor =
+    owner === undefined || owner === null
+      ? { login: a.login, type: t.actor.kind }
+      : { login: a.login, type: t.actor.kind, owner: owner.login };
+  return s.retired?.(t.actor.accountId) === true
+    ? { ...named, retired: true }
+    : named;
 }
 
 /** GitHub's notification thread, with our `actor`, `summary`, `message`, `watch` and `retired_mention`. */
@@ -254,6 +262,20 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     t.change === null
       ? []
       : saidShape(t.change.items, links.html_url, s.reader, s.people);
+  const facts: SummaryFacts | null =
+    t.change === null
+      ? null
+      : {
+          reason: t.reason,
+          actor: actor ?? undefined,
+          change: {
+            by: t.change.by.flatMap((id) => {
+              const p = s.people(id);
+              return p === undefined ? [] : [p.login];
+            }),
+            items: t.change.items,
+          },
+        };
   return {
     id: String(t.threadId),
     /** null only on an account notice, never in GitHub's list. */
@@ -275,23 +297,9 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     /** Ours: who caused the latest update. */
     actor,
     /** Ours: what changed since you last saw it, in the words a push uses; null once read. */
-    summary:
-      t.change === null
-        ? null
-        : notificationSummary(
-            {
-              reason: t.reason,
-              actor: actor ?? undefined,
-              change: {
-                by: t.change.by.flatMap((id) => {
-                  const p = s.people(id);
-                  return p === undefined ? [] : [p.login];
-                }),
-                items: t.change.items,
-              },
-            },
-            actor?.login,
-          ),
+    summary: facts === null ? null : notificationSummary(facts, actor?.login),
+    /** Ours: only what changed (changeWords), for a line that says why it's yours elsewhere. */
+    changed: facts === null ? null : changeWords(facts, actor?.login),
     /** Ours: what was written since you last saw it, each by its own author, quoted (githost#96). */
     ...(said.length === 0 ? {} : { said }),
     /** Ours: a message's whole text; its sender is `actor`. */
@@ -403,6 +411,11 @@ const TIERS: Readonly<Record<string, Tier>> = {
   delegated: "ready_for_you",
   // A build of the reader's own work failed.
   ci_activity: "ready_for_you",
+  // An agent would like a key the reader may give (keys-store, program#393 journey 5).
+  key_ask: "ready_for_you",
+  // A failure in what the reader answers for: an agent that couldn't start or wake, a failed
+  // backup, a deploy that rolled back (plat-record and selfhost-lead on program#393).
+  account: "ready_for_you",
   comment: "in_it",
   author: "in_it",
   subscribed: "in_it",
@@ -825,6 +838,21 @@ const EDITED: Readonly<
   milestone: "milestone changed",
 };
 
+/**
+ * A quoted sentence as plain words for a one-line summary: Markdown's emphasis, code ticks, links
+ * and list or quote markers dropped, so "*hooks-lead, 2026-12-17*" reads as words, not asterisks.
+ */
+function plainWords(md: string): string {
+  return md
+    .replace(/^\s*(?:[-*+]|\d+\.|>)\s+/, "")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=$|[^\w*])/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** One change as a phrase; undefined when the reason already says it. */
 function changeOf(c: ChangeFacts, reason: string): string | undefined {
   switch (c.kind) {
@@ -843,7 +871,11 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
     case "referenced":
       return c.from === "private"
         ? "mentioned in a private repository"
-        : "mentioned in #" + String(c.number) + ": " + c.words;
+        : "mentioned in #" +
+            String(c.number) +
+            (c.from === "public" ? " of another repository" : "") +
+            ": " +
+            plainWords(c.words);
     case "edited":
       return EDITED[c.field];
     case "state":
@@ -920,7 +952,16 @@ function commonDir(paths: readonly string[]): string {
  * named beside the line (the thread's actor): "from" with only them is left out.
  */
 export function notificationSummary(s: SummaryFacts, shown?: string): string {
-  const parts = [whyOf(s)];
+  const what = changeWords(s, shown);
+  return cut([whyOf(s), what].filter((x) => x !== "").join(" · "), BODY_MAX);
+}
+
+/**
+ * What changed, without why it's yours: "3 new comments from ana, bo", or "" when nothing says
+ * more than the reason. A person's Notifications leads with this for what's only for their
+ * information: why they follow a thread is the Participating view's business.
+ */
+export function changeWords(s: SummaryFacts, shown?: string): string {
   const said = s.change.items
     .map((c) => changeOf(c, s.reason))
     .filter((p): p is string => p !== undefined)
@@ -948,7 +989,5 @@ export function notificationSummary(s: SummaryFacts, shown?: string): string {
       ? "from " + by.join(", ") + (people.length > 2 ? " and others" : "")
       : "";
   // "3 new comments from ana, bo"; with nothing else to say, "from planner".
-  const what = [said.join(", "), from].filter((x) => x !== "").join(" ");
-  if (what !== "") parts.push(what);
-  return cut(parts.join(" · "), BODY_MAX);
+  return [said.join(", "), from].filter((x) => x !== "").join(" ");
 }

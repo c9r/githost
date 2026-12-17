@@ -78,6 +78,21 @@ const EDITED: Readonly<
   milestone: "milestone changed",
 };
 
+/**
+ * A quoted sentence as plain words for a one-line summary: Markdown's emphasis, code ticks, links
+ * and list or quote markers dropped, so "*hooks-lead, 2026-12-17*" reads as words, not asterisks.
+ */
+function plainWords(md: string): string {
+  return md
+    .replace(/^\s*(?:[-*+]|\d+\.|>)\s+/, "")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=$|[^\w*])/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** One change as a phrase; undefined when the reason already says it. */
 function phraseOf(c: Inbox.Change, reason: string): string | undefined {
   switch (c.kind) {
@@ -96,7 +111,11 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
     case "referenced":
       return c.from === "private"
         ? "mentioned in a private repository"
-        : "mentioned in #" + String(c.number) + ": " + c.words;
+        : "mentioned in #" +
+            String(c.number) +
+            (c.from === "public" ? " of another repository" : "") +
+            ": " +
+            plainWords(c.words);
     case "edited":
       return EDITED[c.field];
     case "state":

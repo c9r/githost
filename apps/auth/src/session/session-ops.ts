@@ -2876,27 +2876,21 @@ async function tellWakeRefused(
   );
 }
 
-/** Asleep on a limit until `until`, as its maker reads it: a UTC minute. */
-const untilWords = (until: number): string =>
-  new Date(until).toISOString().slice(0, 16).replace("T", " ") + " UTC";
-
 /**
  * Whoever made the agent hears, once a wait begins, that it sleeps on its owner's Claude limit and
- * carries on by itself when the limit resets (1). A courtesy, as tellWakeRefused is.
+ * carries on by itself when the limit resets (1). A courtesy, as tellWakeRefused is. No moment in
+ * the words: a person reads times in their own zone, and the agent's page says when, in theirs.
  */
 async function tellWaiting(
   access: Account.ContextAccess,
   agent: Account.BotDef,
-  until: number,
   now: number,
 ): Promise<void> {
   await tellMaker(
     access,
     agent,
     agent.login +
-      " is waiting on its owner's Claude usage limit until " +
-      untilWords(until) +
-      ", and carries on by itself then",
+      " is waiting for its owner's Claude usage limit to reset, and carries on by itself then",
     "waiting",
     now,
   );
@@ -3061,6 +3055,9 @@ async function tellMaker(
   await tellAbout(access, agent, to, title, kind, now);
 }
 
+/** What tellAbout says that asks nothing of a person: it reaches them as information. */
+const INFORMATION: ReadonlySet<string> = new Set(["resumed", "waiting"]);
+
 /** One delivery to `to` about the agent: its maker, or the agent itself (1); a failure is logged. */
 async function tellAbout(
   access: RunnerAccess,
@@ -3092,7 +3089,9 @@ async function tellAbout(
           title,
           url,
         },
-        reason: toAgent ? "state_change" : "account",
+        // A failure is ready for the person who answers for it; being back at work, or waiting on
+        // a limit it carries on from by itself, is only for their information (program#393).
+        reason: toAgent || INFORMATION.has(kind) ? "state_change" : "account",
         involved: null,
         actor: {
           accountId: agent.accountId,
@@ -3473,7 +3472,7 @@ async function sessionMoved(
   }
   // Each time a wait begins: at most once a reset, since it must have run since the last.
   if (until !== null && session.waitsUntil === null)
-    await tellWaiting(access, context.entity, until, now);
+    await tellWaiting(access, context.entity, now);
   // Asleep: whatever take its plugin held is dead. Its Inbox ends it and judges a wake now.
   try {
     const token = await signService({

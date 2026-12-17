@@ -90,6 +90,26 @@ export function pageOf(
   return repoPath(r);
 }
 
+/**
+ * The one act a thread asks, as the page it opens (program#393, journey 5): a review requested
+ * opens the pull request's changes, where it's reviewed; a mention opens the comment that names
+ * the reader; a message, its own page, where it's answered; anything else, its subject's page.
+ */
+export function actOf(t: Thread): string {
+  if (t.repository === null)
+    return t.subject.type === "Message"
+      ? `/notifications/${encodeURIComponent(t.id)}`
+      : localOf(t.subject.html_url);
+  const page = pageOf({ ...t, repository: t.repository });
+  if (t.reason === "review_requested" && t.subject.type === "PullRequest")
+    return numberOf(t) === null ? page : `${page}/files`;
+  if (t.reason === "mention" || t.reason === "team_mention") {
+    const named = t.said?.find((w) => w.mentions_you);
+    if (named !== undefined) return localOf(named.url);
+  }
+  return page;
+}
+
 /** The most threads one read lists (GitHub's default page of notifications). */
 export const THREADS_LISTED = Notifications.NOTIFICATIONS_LIMIT;
 

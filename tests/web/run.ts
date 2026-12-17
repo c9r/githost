@@ -1449,7 +1449,7 @@ jobs:
   }
 
   await check(
-    "notifications: a mention lands in the inbox grouped by repository, axe-clean; done removes it",
+    "notifications: a mention is ready for you, quoted, and opens on its comment; axe-clean; done removes it",
     async () => {
       // ada reads atlas as a site admin (no grant): the index counts that for notifications.
       const empty = await b.get(
@@ -1475,11 +1475,12 @@ jobs:
         "inbox",
       );
       for (const t of [
+        "Ready for you",
+        "Mentioned you",
         "atlas",
-        "mentioned",
         "builder",
+        "the parser notes are in; take a look?",
         'value="done"',
-        'value="read"',
         "Mark all read",
       ])
         expect(r.html.includes(t), `missing "${t}"`);
@@ -1488,13 +1489,22 @@ jobs:
       // The mention's own row: other threads can reach ada's inbox at their own pace (keeper's
       // invitation at setup, since invites-1), so the first id on the page may be another's.
       const row = r.html
-        .split('<li class="thread')
+        .split('<li class="notice')
         .find((li) => li.includes("Describe the parser"));
       const id =
         row === undefined
           ? undefined
           : /name="id" value="([^"]+)"/.exec(row)?.[1];
       expect(id !== undefined, "no thread id in the mention's row");
+      // Its line opens through its thread, which reads it and lands on the comment that names ada.
+      const opened = await b.get(`/notifications/${id}`);
+      expect(
+        opened.status === 303 &&
+          /\/acceptance\/atlas\/issues\/\d+#issuecomment-\d+$/.test(
+            opened.location ?? "",
+          ),
+        `opening the mention: ${opened.status} ${opened.location}`,
+      );
       const p = await b.post("/notifications", {
         action: "done",
         id,
@@ -1514,7 +1524,8 @@ jobs:
       // Inbox zero only when nothing else reached ada: its blankslate is checked then.
       if (!after.html.includes('name="id"'))
         expect(
-          after.html.includes("No unread notifications"),
+          after.html.includes("You&#39;re caught up") ||
+            after.html.includes("You're caught up"),
           "no blankslate at inbox zero",
         );
       const v2 = await audit("/notifications", after.html);
@@ -1523,7 +1534,7 @@ jobs:
   );
 
   await check(
-    "messages: an agent's message is listed under Messages, read whole on its page (which reads it), and answered there; axe-clean",
+    "messages: an agent's message is ready for you, read whole on its page (which reads it), and answered there; axe-clean",
     async () => {
       const courier = await api<{ login: string; token: string }>(
         "POST",
@@ -1541,7 +1552,7 @@ jobs:
         (x) => x.status === 200 && x.html.includes("The cache change is ready"),
         "the message in the inbox",
       );
-      expect(list.html.includes(">Messages<"), "no Messages group");
+      expect(list.html.includes(">Ready for you<"), "no Ready for you group");
       const id = /href="\/notifications\/(\d+)"/.exec(list.html)?.[1];
       expect(id !== undefined, "no link to the message's page");
       // Unread: the page's worst case (the thread, then marking it read).

@@ -1,0 +1,250 @@
+---
+/**
+ * One line of Notifications (program#393, journeys 5 and 6): what it is, in plain words; who it's
+ * from; where and when. Its title opens the one act it asks (Inbox.actOf, through the thread's own
+ * page, which reads it on the way). What was said comes quoted, one line of it, so a mention or a
+ * message is read without opening it. Done is the row's one quiet action; what's only for your
+ * information can be muted too.
+ *
+ * @example <NoticeRow thread={t} back="/notifications" whose={whose} />
+ */
+import Button from "./Button.astro";
+import Icon from "./Icon.astro";
+import type { IconName } from "./icons";
+import Time from "./Time.astro";
+import Who from "./Who.astro";
+import * as Inbox from "../lib/inbox/read";
+import { notificationsPath } from "../lib/format";
+
+interface Props {
+  thread: Inbox.Thread;
+  /** The page's own URL, where its forms post. */
+  back: string;
+  /** Whom an agent acts for, said only where it isn't obvious (the page decides). */
+  whose: (actor: { readonly login: string; readonly owner?: string | undefined }, where?: string) => { forWhom?: string; saidFor?: string; where?: string };
+  /** Offer Mute: for what's only information, never for what's ready for you. */
+  mutable?: boolean;
+}
+const { thread: t, back, whose, mutable = false } = Astro.props;
+
+/** The UI names acceptance repositories by their bare name (lib/format.ts). */
+const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
+const full = t.repository?.full_name;
+const where = full === undefined ? null : handle(full);
+const n = Inbox.numberOf(t);
+const path = Inbox.filePathOf(t.subject);
+const file = path !== null;
+/** Where it is: "githost/program #12", or an issue file with no number by its path. */
+const place = where === null ? null : n !== null ? `${where} #${n}` : path !== null ? `${where}: ${path}` : where;
+
+const ICON: Record<string, IconName | undefined> = {
+  PullRequest: "git-pull-request",
+  Issue: "issue-opened",
+  File: "issue-opened",
+  Commit: "git-commit",
+  Release: "tag",
+  CheckSuite: "play",
+  Discussion: "comment",
+  RepositoryInvitation: "person",
+  OrganizationInvitation: "organization",
+  KeyAsk: "key",
+  Message: "comment",
+  AccountNotice: "alert",
+  InstanceNotice: "alert",
+  Incident: "alert",
+};
+const icon: IconName = file ? "file" : (ICON[t.subject.type] ?? "bell");
+
+/**
+ * What the line asks, or what happened, in a person's words. Ready-for-you lines say what's asked
+ * ("Review requested"); the rest say what changed (the Inbox's summary).
+ */
+const ASKS: Record<string, string> = {
+  review_requested: "Review requested",
+  mention: "Mentioned you",
+  team_mention: "Mentioned your team",
+  assign: "Assigned to you",
+  key_ask: "Would like a key",
+  message: "Message",
+  invitation: "Invitation",
+  budget: "Budget",
+  ci_activity: "A build of yours failed",
+};
+const HAPPENED: Record<string, string> = {
+  author: "You opened it",
+  comment: "Commented",
+  state_change: "Changed",
+  manual: "Following",
+  subscribed: "Following",
+  reply: "Replied to your answer",
+};
+// A hook's notice is named for its hook, which only the whole summary says.
+const changed = t.reason === "hook" ? t.summary : t.changed;
+const what =
+  t.tier === "ready_for_you"
+    ? (ASKS[t.reason] ?? t.summary ?? null)
+    : changed !== null && changed !== ""
+      ? changed.charAt(0).toUpperCase() + changed.slice(1)
+      : (HAPPENED[t.reason] ?? null);
+
+/** One line of what was said: the passage that names you, else the newest words; a message's text. */
+function quoted(): string {
+  const said = t.said ?? [];
+  const words = said.find((w) => w.mentions_you)?.quote ?? said.at(-1)?.quote ?? "";
+  const text = words !== "" ? words : (() => {
+    const m = (t.message?.text ?? "").trim();
+    const first = m.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+    return m.startsWith(first) ? m.slice(first.length) : m;
+  })();
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > 200 ? `${one.slice(0, 199).trimEnd()}…` : one;
+}
+const quote = quoted();
+const href = `${notificationsPath()}/${encodeURIComponent(t.id)}`;
+const label = t.subject.title;
+const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
+---
+<li class:list={["notice", { unread: t.unread }]}>
+  <span class="n-kind" aria-hidden="true"><Icon name={icon} /></span>
+  <div class="n-body">
+    <a class="n-title" href={href}>{t.unread && <span class="sr-only">Unread: </span>}{label}</a>
+    {quote !== "" && <p class="n-quote">{quote}</p>}
+    <p class="n-meta">
+      {what !== null && <span class="n-what">{what}</span>}
+      {t.actor && <span class="n-dot n-by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor, full)} /></span>}
+      {t.retired_mention && <span class="n-dot">meant for {t.retired_mention.login}, since retired</span>}
+      {place !== null && <span class="n-dot n-where">{place}</span>}
+      {at > 0 && <span class="n-dot"><Time at={at} /></span>}
+    </p>
+  </div>
+  <div class="n-actions">
+    <form method="post" action={back}>
+      <input type="hidden" name="action" value="done" />
+      <input type="hidden" name="id" value={t.id} />
+      <input type="hidden" name="title" value={label} />
+      <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${label}”`}>Done</Button>
+    </form>
+    {mutable && (
+      <form method="post" action={back}>
+        <input type="hidden" name="action" value="mute" />
+        <input type="hidden" name="id" value={t.id} />
+        <input type="hidden" name="title" value={label} />
+        <Button type="submit" size="sm" variant="invisible" icon="bell-slash" aria-label={`Mute “${label}”`}>Mute</Button>
+      </form>
+    )}
+  </div>
+</li>
+<style>
+  .notice {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-3);
+    align-items: start;
+    padding: var(--space-3) var(--card-pad);
+  }
+  .notice + .notice {
+    border-top: 1px solid var(--border-muted);
+  }
+  /* Unread: the title at full weight and a clay icon; read ones are quieter. */
+  .n-kind {
+    color: var(--fg-subtle);
+    padding-top: 3px;
+  }
+  .unread .n-kind {
+    color: var(--fg-accent);
+  }
+  .n-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .n-title {
+    font-size: var(--text-body);
+    font-weight: var(--fw-normal);
+    color: var(--fg-default);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    line-height: 1.45;
+  }
+  .unread .n-title {
+    font-weight: var(--fw-medium);
+  }
+  .n-title:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration: underline;
+  }
+  /* What was said: one line of it, muted, cut where the row ends. */
+  .n-quote {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Each "·" belongs to the item after it and sits in the gap before it: a wrapped line never
+     starts with one (clip-path clips it). */
+  .n-meta {
+    --dot-gap: calc(var(--space-2) * 2 + 0.35em);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--dot-gap);
+    clip-path: inset(-3px);
+    min-height: 24px;
+    margin: 0;
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+  }
+  .n-what {
+    color: var(--fg-default);
+  }
+  .n-meta :global(.who a) {
+    line-height: 24px;
+  }
+  .n-dot {
+    position: relative;
+  }
+  .n-dot::before {
+    content: "·";
+    position: absolute;
+    right: 100%;
+    width: var(--dot-gap);
+    text-align: center;
+    color: var(--fg-subtle);
+  }
+  .n-meta > :first-child::before {
+    content: none;
+  }
+  .n-where {
+    overflow-wrap: anywhere;
+  }
+  .n-by {
+    display: inline-flex;
+    align-items: baseline;
+  }
+  .n-actions {
+    display: flex;
+    gap: var(--space-1);
+  }
+  .n-actions form {
+    margin: 0;
+  }
+  .n-actions :global(.btn-invisible) {
+    color: var(--fg-muted);
+  }
+  .n-actions :global(.btn-invisible:is(:hover, :focus-visible)) {
+    color: var(--fg-default);
+  }
+  /* Narrow: Done goes under the meta, so the words keep the width. */
+  @media (max-width: 599.98px) {
+    .notice {
+      grid-template-columns: 1.25rem minmax(0, 1fr);
+      padding: var(--space-3) var(--space-4);
+    }
+    .n-actions {
+      grid-column: 2;
+    }
+  }
+</style>

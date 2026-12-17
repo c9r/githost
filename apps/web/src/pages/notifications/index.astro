@@ -1,7 +1,10 @@
 ---
 /**
- * The signed-in account's inbox: its notification threads (repo's Inbox, through lib/inbox/read.ts),
- * grouped by repository. Read, done and "mark all read" are plain forms posting back here
+ * The signed-in account's inbox (program#393, journeys 5 and 6): what's ready for them first (a
+ * review, a mention, a key an agent would like, a message, a failure in what they answer for), then
+ * what's said where they take part; machinery and retired agents' threads never (lib/inbox/read.ts
+ * over repo's Inbox). Each line opens the one act it asks (NoticeRow, Inbox.actOf).
+ * Done, mute and "mark all read" are plain forms posting back here
  * (no JavaScript), then a 303 back to the same view. Filters are links: unread (default), all,
  * participating, and one repository.
  */
@@ -9,15 +12,13 @@ import Blankslate from "../../components/Blankslate.astro";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
-import type { IconName } from "../../components/icons";
+import NoticeRow from "../../components/NoticeRow.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Pagination from "../../components/Pagination.astro";
-import Time from "../../components/Time.astro";
-import Who from "../../components/Who.astro";
 import Layout from "../../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbox from "../../lib/inbox/read";
-import { notificationsPath, repoPath } from "../../lib/format";
+import { notificationsPath } from "../../lib/format";
 import { flash, load } from "../../lib/page";
 
 const s = Astro.locals.services;
@@ -85,29 +86,26 @@ if (data instanceof Response) return data;
 const [listed, { items: recentAll }] = data;
 type RepoThread = Inbox.Thread & { repository: NonNullable<Inbox.Thread["repository"]> };
 const inRepo = (t: Inbox.Thread): t is RepoThread => t.repository !== null;
-const threads = listed.items.filter(inRepo);
 const recent = recentAll.filter(inRepo);
-const noRepo = listed.items.filter((t) => t.repository === null);
-const messages = noRepo.filter((t) => t.subject.type === "Message");
-const notices = noRepo.filter((t) => t.subject.type !== "Message" && view !== "participating");
-/** What a message says after its first line (its title), on one line, for the row's second line. */
-function preview(t: Inbox.Thread): string {
-  const text = (t.message?.text ?? "").trim();
-  const first = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
-  const rest = (text.startsWith(first) ? text.slice(first.length) : text).replace(/\s+/g, " ").trim();
-  return rest.length > 160 ? `${rest.slice(0, 159).trimEnd()}…` : rest;
-}
-const note = flash(Astro.url);
-/** When the thread last changed (the Inbox always says; the shape allows none). */
-const updatedAt = (t: Inbox.Thread): number => (t.updated_at === null ? 0 : Date.parse(t.updated_at));
 
-// Groups in order of each repository's newest thread.
-const groups = new Map<string, RepoThread[]>();
-for (const t of threads) {
-  const g = groups.get(t.repository.full_name) ?? [];
-  g.push(t);
-  groups.set(t.repository.full_name, g);
-}
+/**
+ * What a person sees at all (program#393, journey 5): what's ready for them, then what's said where
+ * they take part. Machinery (overlaps, watches' rings) is agents' bookkeeping and never shows here,
+ * and nothing from an agent that has since retired does: what it asked can't be answered to it.
+ */
+const shown = listed.items.filter(
+  (t) => t.tier !== "machinery" && t.actor?.retired !== true && !(view === "participating" && t.repository === null && t.subject.type !== "Message"),
+);
+/**
+ * Ready for you, worst first: one cause that stopped many agents (an Incident) leads, then a failure
+ * in what you answer for, then what's asked of you, newest first within each.
+ */
+const RANK: Record<string, number> = { Incident: 0, InstanceNotice: 1, AccountNotice: 1 };
+const rank = (t: Inbox.Thread): number => RANK[t.subject.type] ?? (t.reason === "ci_activity" ? 1 : 2);
+const ready = shown.filter((t) => t.tier === "ready_for_you").toSorted((a, b) => rank(a) - rank(b));
+const info = shown.filter((t) => t.tier !== "ready_for_you");
+const note = flash(Astro.url);
+
 const inbox = [...new Set(recent.map((t) => t.repository.full_name))].sort();
 /** An org's invitation is the org's own thread (its "repository" is the org): listed under Organizations. */
 const isOrg = (full: string) => recent.filter((t) => t.repository.full_name === full).every((t) => t.subject.type === "OrganizationInvitation");
@@ -130,50 +128,6 @@ const whose = (actor: { readonly login: string; readonly owner?: string | undefi
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
 const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
 
-const ICON: Record<string, IconName | undefined> = {
-  PullRequest: "git-pull-request",
-  Issue: "issue-opened",
-  File: "issue-opened",
-  Commit: "git-commit",
-  Release: "tag",
-  CheckSuite: "play",
-  Discussion: "comment",
-  RepositoryInvitation: "person",
-  OrganizationInvitation: "organization",
-  KeyAsk: "key",
-};
-const KIND: Record<string, string | undefined> = {
-  PullRequest: "Pull request",
-  Issue: "Issue",
-  File: "Issue",
-  Commit: "Commit",
-  Release: "Release",
-  CheckSuite: "Workflow run",
-  Discussion: "Discussion",
-  RepositoryInvitation: "Invitation",
-  OrganizationInvitation: "Invitation",
-  KeyAsk: "Key",
-};
-const numberOf = Inbox.numberOf;
-/** What the subject is: a record file with no number is a file, not an issue. */
-const kindOf = (t: (typeof threads)[number]) => (Inbox.filePathOf(t.subject) !== null ? "File" : KIND[t.subject.type]);
-const link = Inbox.pageOf;
-const REASON: Record<string, string> = {
-  author: "author",
-  assign: "assigned",
-  comment: "commented",
-  mention: "mentioned",
-  review_requested: "review requested",
-  team_mention: "team mentioned",
-  state_change: "state changed",
-  ci_activity: "CI activity",
-  manual: "subscribed",
-  invitation: "invited",
-  key_ask: "would like a key",
-  subscribed: "watching",
-  reply: "replied to your answer",
-};
-
 const views = [
   { label: "Unread", href: here({ view: null, cursor: null }), icon: "inbox" as const, current: view === "unread" },
   { label: "Participating", href: here({ view: "participating", cursor: null }), icon: "person" as const, current: view === "participating" },
@@ -185,11 +139,11 @@ const repoItems = [
 ];
 const orgItems = orgs.map((r) => ({ label: r, full: r, href: here({ repo: r, cursor: null }), current: r === repo }));
 const older = listed.next !== null ? here({ cursor: listed.next }) : undefined;
-const anyUnread = threads.some((t) => t.unread) || noRepo.some((t) => t.unread);
+const anyUnread = listed.items.some((t) => t.unread);
 const empty = {
-  unread: { title: "No unread notifications", text: "New activity on pull requests, issues and runs you take part in appears here." },
+  unread: { title: "You're caught up", text: "What's ready for you, and what's said where you take part, appears here." },
   participating: { title: "No conversations you're in", text: "Pull requests and issues you opened, were assigned, mentioned in or asked to review appear here." },
-  all: { title: "No notifications", text: "Comments, reviews and mentions in conversations you take part in appear here." },
+  all: { title: "No notifications", text: "What's ready for you, and what's said where you take part, appears here." },
 }[view];
 const unreadIn = new Map<string, number>();
 for (const t of recent) if (t.unread) unreadIn.set(t.repository.full_name, (unreadIn.get(t.repository.full_name) ?? 0) + 1);
@@ -199,13 +153,10 @@ const unreadAll = recentAll.filter((t) => t.unread).length;
 const bounded = recentAll.length >= RECENT;
 const countText = (n: number) => (bounded ? `${n}+` : String(n));
 const countTitle = bounded ? `At least: counted from your newest ${RECENT} notifications` : undefined;
-// Messages and account notices are counted on this page of threads: a full page says "n+".
-const noticesCut = listed.next !== null;
-const noticeCount = (n: number) => (noticesCut ? `${n}+` : String(n));
-const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifications` : undefined;
+const self = here();
 ---
 <Layout title="Notifications" section={null}>
-  <PageHeader title="Notifications" description="Pull requests, issues and runs you take part in, newest first.">
+  <PageHeader title="Notifications" description="What's ready for you comes first; then what's said where you take part.">
     <div slot="actions" class="nt-actions">
       {anyUnread && (
         <form method="post" action={here()}>
@@ -243,149 +194,29 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
       )}
     </div>
     <div class="nt-main">
-      {messages.length > 0 && (
-        <section class="nt-group" aria-labelledby="g-messages">
+      {ready.length > 0 && (
+        <section class="nt-group nt-ready" aria-labelledby="g-ready">
           <div class="nt-group-head">
-            <h2 id="g-messages">Messages</h2>
-            <span class="nt-group-n" title={noticeTitle}>{noticeCount(messages.length)}</span>
+            <h2 id="g-ready">Ready for you</h2>
+            <span class="nt-group-n">{ready.length}</span>
           </div>
           <ul class="nt-rows">
-            {messages.map((t) => {
-              const from = t.actor?.login ?? "someone";
-              const more = preview(t);
-              return (
-                <li class:list={["thread", { unread: t.unread }]}>
-                  <span class="nt-kind" title="Message"><Icon name="comment" /></span>
-                  <div class="nt-body">
-                    <a class="title" href={`${notificationsPath()}/${encodeURIComponent(t.id)}`}>
-                      {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
-                    </a>
-                    {more !== "" && <p class="nt-preview">{more}</p>}
-                    <p class="meta">
-                      <span>Message</span>
-                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /></span>}
-                      <span class="nt-dot"><Time at={updatedAt(t)} /></span>
-                    </p>
-                  </div>
-                  <div class="actions">
-                    {t.unread && (
-                      <form method="post" action={here()}>
-                        <input type="hidden" name="action" value="read" />
-                        <input type="hidden" name="id" value={t.id} />
-                        <input type="hidden" name="title" value={`${from}'s message`} />
-                        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: ${from}'s message “${t.subject.title}”`}>Mark as read</Button>
-                      </form>
-                    )}
-                    <form method="post" action={here()}>
-                      <input type="hidden" name="action" value="done" />
-                      <input type="hidden" name="id" value={t.id} />
-                      <input type="hidden" name="title" value={`${from}'s message`} />
-                      <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with ${from}'s message “${t.subject.title}”`}>Done</Button>
-                    </form>
-                  </div>
-                </li>
-              );
-            })}
+            {ready.map((t) => <NoticeRow thread={t} back={self} whose={whose} />)}
           </ul>
         </section>
       )}
-      {notices.length > 0 && (
-        <section class="nt-group" aria-labelledby="g-account">
+      {info.length > 0 && (
+        <section class="nt-group" aria-labelledby="g-info">
           <div class="nt-group-head">
-            <h2 id="g-account">Your account</h2>
-            <span class="nt-group-n" title={noticeTitle}>{noticeCount(notices.length)}</span>
+            <h2 id="g-info">{ready.length > 0 ? "For your information" : "Where you take part"}</h2>
+            <span class="nt-group-n">{info.length}</span>
           </div>
           <ul class="nt-rows">
-            {notices.map((t) => (
-              <li class:list={["thread", { unread: t.unread }]}>
-                <span class="nt-kind" title="Account notice"><Icon name="alert" /></span>
-                <div class="nt-body">
-                  <a class="title" href={Inbox.localOf(t.subject.html_url)}>
-                    {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
-                  </a>
-                  <p class="meta">
-                    <span>Account notice</span>
-                    <span class="nt-dot"><Time at={updatedAt(t)} /></span>
-                  </p>
-                </div>
-                <div class="actions">
-                  {t.unread && (
-                    <form method="post" action={here()}>
-                      <input type="hidden" name="action" value="read" />
-                      <input type="hidden" name="id" value={t.id} />
-                      <input type="hidden" name="title" value="the account notice" />
-                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark as read: the account notice">Mark as read</Button>
-                    </form>
-                  )}
-                  <form method="post" action={here()}>
-                    <input type="hidden" name="action" value="done" />
-                    <input type="hidden" name="id" value={t.id} />
-                    <input type="hidden" name="title" value="the account notice" />
-                    <Button type="submit" size="sm" variant="invisible" icon="check" aria-label="Done with the account notice">Done</Button>
-                  </form>
-                </div>
-              </li>
-            ))}
+            {info.map((t) => <NoticeRow thread={t} back={self} whose={whose} mutable={t.repository !== null} />)}
           </ul>
         </section>
       )}
-      {threads.length === 0 ? (
-        noRepo.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
-      ) : (
-        <div class="groups">
-          {[...groups].map(([full, list]) => (
-            <section class="nt-group" aria-labelledby={`g-${handle(full).replace(/[^\w-]/g, "-")}`}>
-              <div class="nt-group-head">
-                {/* An org's invitation is the org's own thread (its "repository" is the org). */}
-                <h2 id={`g-${handle(full).replace(/[^\w-]/g, "-")}`}><a href={list.every((t) => t.subject.type === "OrganizationInvitation") ? `/${encodeURIComponent(full)}` : repoPath(handle(full))}>{handle(full)}</a></h2>
-                <span class="nt-group-n">{list.length}</span>
-              </div>
-              <ul class="nt-rows">
-                {list.map((t) => (
-                  <li class:list={["thread", { unread: t.unread }]}>
-                    <span class="nt-kind" title={kindOf(t)}>
-                      <Icon name={Inbox.filePathOf(t.subject) !== null ? "file" : (ICON[t.subject.type] ?? "bell")} />
-                    </span>
-                    <div class="nt-body">
-                      <a class="title" href={link(t)}>
-                        {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
-                      </a>
-                      <p class="meta">
-                        <span>{kindOf(t) ?? "Notification"}{numberOf(t) !== null ? ` #${numberOf(t)}` : ""}</span>
-                        <span class="nt-dot">{t.summary ?? REASON[t.reason] ?? t.reason}</span>
-                        {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor, full)} /></span>}
-                        <span class="nt-dot"><Time at={updatedAt(t)} /></span>
-                      </p>
-                    </div>
-                    <div class="actions">
-                      {t.unread && (
-                        <form method="post" action={here()}>
-                          <input type="hidden" name="action" value="read" />
-                          <input type="hidden" name="id" value={t.id} />
-                          <input type="hidden" name="title" value={t.subject.title} />
-                          <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: “${t.subject.title}”`}>Mark as read</Button>
-                        </form>
-                      )}
-                      <form method="post" action={here()}>
-                        <input type="hidden" name="action" value="done" />
-                        <input type="hidden" name="id" value={t.id} />
-                        <input type="hidden" name="title" value={t.subject.title} />
-                        <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${t.subject.title}”`}>Done</Button>
-                      </form>
-                      <form method="post" action={here()}>
-                        <input type="hidden" name="action" value="mute" />
-                        <input type="hidden" name="id" value={t.id} />
-                        <input type="hidden" name="title" value={t.subject.title} />
-                        <Button type="submit" size="sm" variant="invisible" icon="bell-slash" aria-label={`Mute “${t.subject.title}”`}>Mute</Button>
-                      </form>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-      )}
+      {ready.length === 0 && info.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>}
       {(older !== undefined || cursor !== undefined) && <Pagination label="Notification pages" newest={cursor !== undefined ? here({ cursor: null }) : undefined} older={older} />}
     </div>
   </div>
@@ -500,102 +331,6 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
     margin: 0;
     padding: 0;
   }
-  .thread {
-    position: relative;
-    display: grid;
-    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-3);
-    align-items: start;
-    padding: var(--space-3) var(--card-pad);
-  }
-  .thread + .thread {
-    border-top: 1px solid var(--border-muted);
-  }
-  /* Unread: the title at full ink (read ones are muted) and a clay icon; no mark on the row's edge,
-     which would read as a heavier side on a rounded box and adds nothing the title doesn't say. */
-  .nt-kind {
-    color: var(--fg-subtle);
-    padding-top: 3px;
-  }
-  .thread.unread .nt-kind {
-    color: var(--fg-accent);
-  }
-  .nt-body {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .title {
-    font-size: var(--text-body);
-    font-weight: var(--fw-medium);
-    color: var(--fg-default);
-    text-decoration: none;
-    overflow-wrap: anywhere;
-    line-height: 1.45;
-  }
-  .thread:not(.unread) .title {
-    font-weight: var(--fw-normal);
-  }
-  .title:is(:hover, :focus-visible) {
-    color: var(--fg-accent);
-    text-decoration: underline;
-  }
-  /* Each "·" belongs to the item after it and sits in the gap before it (CommitWho's way): an
-     item that starts a line has its dot left of the line's box, where clip-path clips it, so no
-     line starts or ends with a separator. */
-  .meta {
-    --dot-gap: calc(var(--space-2) * 2 + 0.35em);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 var(--dot-gap);
-    clip-path: inset(-3px);
-    min-height: 24px;
-    margin: 0;
-    font-size: var(--text-meta);
-    color: var(--fg-muted);
-  }
-  .meta :global(.who a) {
-    line-height: 24px;
-  }
-  .nt-dot {
-    position: relative;
-  }
-  /* A message's words after its first line: one line of them, muted, cut where the row ends. */
-  .nt-preview {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--fg-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .nt-dot::before {
-    content: "·";
-    position: absolute;
-    right: 100%;
-    width: var(--dot-gap);
-    text-align: center;
-    color: var(--fg-subtle);
-  }
-  .by {
-    display: inline-flex;
-    align-items: baseline;
-  }
-  .actions {
-    display: flex;
-    gap: var(--space-1);
-  }
-  .actions :global(.btn-invisible) {
-    color: var(--fg-muted);
-  }
-  .actions :global(.btn-invisible:is(:hover, :focus-visible)) {
-    color: var(--fg-default);
-  }
-  .actions form {
-    margin: 0;
-  }
   @media (max-width: 47.99rem) {
     .nt {
       grid-template-columns: minmax(0, 1fr);
@@ -621,16 +356,6 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
     }
     .nt-nav-h {
       display: none;
-    }
-  }
-  /* Narrow: Read and Done go on a row under the meta, so the title and meta keep the width. */
-  @media (max-width: 599.98px) {
-    .thread {
-      grid-template-columns: 1.25rem minmax(0, 1fr);
-      padding: var(--space-3) var(--space-4);
-    }
-    .thread .actions {
-      grid-column: 2;
     }
   }
 </style>

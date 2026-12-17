@@ -2919,7 +2919,7 @@ describe("a session asleep on its owner's Claude limit", () => {
     const notices = await heard();
     expect(notices).toMatchObject([{ path: "/deliver" }]);
     expect(JSON.stringify(notices[0])).toMatch(
-      /"title":"mona\/scout is waiting on its owner's Claude usage limit until \d{4}-\d\d-\d\d \d\d:\d\d UTC, and carries on by itself then"/,
+      /"title":"mona\/scout is waiting for its owner's Claude usage limit to reset, and carries on by itself then"/,
     );
     const before = (await jobs()).length;
     await new Promise((resolve) => setTimeout(resolve, 1_100));
@@ -3123,9 +3123,7 @@ describe("a session's moments, for its supervisors", () => {
       { moment: "ended", why: "stopped", until: null, detail: null },
     ]);
     expect(await toMaker()).toEqual([
-      expect.stringContaining(
-        "mona/scout is waiting on its owner's Claude usage limit until",
-      ),
+      "mona/scout is waiting for its owner's Claude usage limit to reset, and carries on by itself then",
       "mona/scout is back at work",
       "mona/scout couldn't be woken: its last turn failed: API Error: 400 away",
       "mona/scout is back at work",

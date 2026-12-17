@@ -159,6 +159,7 @@ function shapeThread(
     fullName: repository === null ? null : repository.full_name,
     people: (id) => names.accounts.get(id),
     reader: names.accounts.get(reader)?.login,
+    retired: (id) => names.retired.has(id),
   });
 }
 
