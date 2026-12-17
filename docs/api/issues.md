@@ -294,10 +294,12 @@ reads it: a subproject whose schema closes at `shipped` is closed there.
 
 **Done through a program: `performed_via_github_app`.** A person's issue, comment, review or review
 comment made with a personal token carries GitHub's `performed_via_github_app`: the token's name
-then as the app's `name` (and a `slug` of it), and the person as its `owner`. The page shows it as
-GitHub does, "c9r via agent-programs". It's null for what the person did themselves (signed in,
-through their own Claude login, or with gh's device flow) and for an agent's, which is its own
-account. Only those three fields are known: githost's program is a token, not a registered app.
+then as the app's `name` (and a `slug` of it), and as its `owner` the person the token acts for,
+never whoever made the token. Its `id` is minted from the token's record, so it stays the same for
+everything done through that token, and its `node_id` follows from it. githost's program is a
+token, not a registered app, so `permissions` and `events` are empty. The page shows it as GitHub
+does, "c9r via agent-programs". It's null for what the person did themselves (signed in, through
+their own Claude login, or with gh's device flow) and for an agent's, which is its own account.
 
 **Whether a mention was heard (ours).** A comment that mentions agents carries `mentioned`: each
 agent it mentions, in mention order, with `read_at` and `read_in: {session, at}` once that agent's

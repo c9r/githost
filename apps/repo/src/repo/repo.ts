@@ -50,6 +50,8 @@ interface RepoActor {
    * (githost#112, lib's viaOf). Absent for what they did themselves, and for an agent's.
    */
   readonly via?: string | undefined;
+  /** The app id GitHub's performed_via_github_app gives that program (lib's viaAppOf); with `via`. */
+  readonly viaApp?: number | undefined;
 }
 
 /**

@@ -10,7 +10,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type { Principal } from "@githost/lib/claims";
+import { type Principal, viaAppOf } from "@githost/lib/claims";
 import type * as Issues from "../src/issues/issues.ts";
 import type * as Merge from "../src/merge/merge.ts";
 import type * as Decisions from "../src/decisions/decisions.ts";
@@ -440,10 +440,22 @@ describe("the program a person acted through (githost#112)", () => {
       body: JSON.stringify({ title: "Keep the sandbox", body: "" }),
     });
     expect(opened.status).toBe(201);
+    // The app id is minted from the token's record id ("t-1"): the same for every act through it.
+    const viaApp = viaAppOf({
+      kind: "user",
+      credential: {
+        kind: "token",
+        id: "t-1",
+        expiresAt: null,
+        via: "agent-programs",
+      },
+    });
+    expect(viaApp).toBeGreaterThan(0);
     expect((await opened.json<Issues.Val>()).author).toEqual({
       accountId: OWNER,
       ownerId: null,
       via: "agent-programs",
+      viaApp,
     });
     const programs = await stub.fetch("https://repo/issues/1/comments", {
       method: "POST",
@@ -466,6 +478,7 @@ describe("the program a person acted through (githost#112)", () => {
     const read = (await call(stub, OWNER, "GET", "/issues/1/page"))
       .body as Issues.PageRead;
     expect(read.issue.author.via).toBe("agent-programs");
+    expect(read.issue.author.viaApp).toBe(viaApp);
     expect(
       read.timeline.head.map((item) =>
         item.kind === "comment"

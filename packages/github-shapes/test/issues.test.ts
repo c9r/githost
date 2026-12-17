@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  appNodeId,
   issueTypeNodeId,
   parseIssueTypeNodeId,
   parseNodeId,
@@ -269,17 +270,28 @@ void describe("issue comments", () => {
   void it("names the program a person wrote through as GitHub's performed_via_github_app (githost#112)", () => {
     const via = commentShape(s, {
       ...comment,
-      author: { ...OWNER, via: "Agent Programs" },
+      author: { ...OWNER, via: "Agent Programs", viaApp: 4242 },
     });
     assert.equal(via.user.login, "acme");
     assert.deepEqual(via.performed_via_github_app, {
+      id: 4242,
+      node_id: appNodeId(4242),
       slug: "agent-programs",
       name: "Agent Programs",
       owner: via.user,
+      permissions: {},
+      events: [],
     });
     assert.equal(commentShape(s, comment).performed_via_github_app, null);
     assert.equal(
-      issueShape(s, { ...issue, author: { ...OWNER, via: "ci" } })
+      commentShape(s, {
+        ...comment,
+        author: { ...OWNER, via: "Agent Programs" },
+      }).performed_via_github_app,
+      null,
+    );
+    assert.equal(
+      issueShape(s, { ...issue, author: { ...OWNER, via: "ci", viaApp: 7 } })
         .performed_via_github_app?.name,
       "ci",
     );

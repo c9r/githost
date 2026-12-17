@@ -433,6 +433,38 @@ function viaOf(
 }
 
 /**
+ * The app id GitHub's `performed_via_github_app` gives the program viaOf names (githost#112): minted
+ * from the token's record id, so it's stable for that token and the same wherever it's shown. A
+ * label only, never an id anything is looked up by. Undefined where viaOf is.
+ */
+function viaAppOf(
+  principal: Pick<ClaimsPrincipal, "kind" | "credential">,
+): number | undefined {
+  return viaOf(principal) === undefined || principal.credential.kind !== "token"
+    ? undefined
+    : mintedId(principal.credential.id);
+}
+
+/** A positive safe integer from a text, the same every time (cyrb53, a public-domain 53-bit hash). */
+function mintedId(text: string): number {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const n = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  return n === 0 ? 1 : n;
+}
+
+/**
  * What a fine-grained token may do, as GitHub names it: each permission it holds, in
  * TOKEN_PERMISSIONS' order; metadata read always, since any token sees a repository it reaches;
  * agents write for one that manages an organization's agents; and each instance permission it
@@ -2036,6 +2068,7 @@ export {
   TOKEN_PERMISSIONS,
   permissionsOfToken,
   viaOf,
+  viaAppOf,
   TOKEN_SCOPES,
   canonicalJson,
   capPerms,

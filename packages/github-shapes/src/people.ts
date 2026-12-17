@@ -2,6 +2,7 @@
 // Repo.Actor: the account, and an agent's owner); a front resolves every id a response holds
 // with one bulk directory read and hands the shapes a lookup over the result. A missing id is
 // the front's bug: the lookup decides what to do about it, the shapes never invent an account.
+import { appNodeId } from "./ids.ts";
 import { repoHtmlUrl } from "./repos.ts";
 import { simpleUser, type Account } from "./users.ts";
 
@@ -26,23 +27,31 @@ export interface ActorFacts {
   readonly ownerId: number | null;
   /** The program a person did it through, their token's name then (githost#112). */
   readonly via?: string | undefined;
+  /** Its app id, minted from the token's record id (lib's viaAppOf); with `via`. */
+  readonly viaApp?: number | undefined;
 }
 
 /**
  * GitHub's `performed_via_github_app`, beside `user`: the program a person did it through, as GitHub
  * names an app acting for a user ("c9r via agent-programs", githost#112). githost's program is the
- * person's personal token, named for it, so the app is what's known of it: its name then, a slug
- * of that name, and the person as its owner. null for what they did themselves, and for an agent's.
+ * person's personal token, named for it: its `id` is minted from the token's record id (so its
+ * `node_id` too), its name is the token's then, and its owner is the person it acts for, the author,
+ * never whoever made the token. It grants nothing and says nothing of the token's grant, so
+ * `permissions` and `events` are empty. null for what they did themselves, and for an agent's.
  */
 export function performedVia(s: Shaping, a: ActorFacts) {
-  if (a.via === undefined) return null;
+  if (a.via === undefined || a.viaApp === undefined) return null;
   return {
+    id: a.viaApp,
+    node_id: appNodeId(a.viaApp),
     slug: a.via
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, ""),
     name: a.via,
     owner: actor(s, { accountId: a.accountId, ownerId: a.ownerId }),
+    permissions: {},
+    events: [],
   };
 }
 

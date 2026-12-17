@@ -74,6 +74,14 @@ export function issueTypeNodeId(owner: string, typeId: number): string {
   return `IT_${b64u(`${owner}:${typeId}`)}`;
 }
 
+/**
+ * A program's node id as performed_via_github_app's app (`A_`): by its minted app id alone (lib's
+ * viaAppOf), since it's no repository's.
+ */
+export function appNodeId(appId: number): string {
+  return `A_${b64u(String(appId))}`;
+}
+
 /** The kinds of a Project's node ids (GitHub's prefixes), each naming the Project by its id. */
 const PROJECT_PREFIX = {
   ProjectV2: "PVT",

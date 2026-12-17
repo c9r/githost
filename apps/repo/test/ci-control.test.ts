@@ -56,6 +56,7 @@ const ownerAnswer: CanAnswer = {
     chain: [],
     app: null,
     via: null,
+    viaApp: null,
   },
   pushes: true,
   withheld: [],

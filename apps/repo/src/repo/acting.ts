@@ -50,9 +50,14 @@ function actorWithVia(
   accountId: Repo.AccountId,
   subject: CanAnswer["subject"],
 ): Repo.Actor {
-  return subject.via === null
+  return subject.via === null || subject.viaApp === null
     ? { accountId, ownerId: subject.ownerId }
-    : { accountId, ownerId: subject.ownerId, via: subject.via };
+    : {
+        accountId,
+        ownerId: subject.ownerId,
+        via: subject.via,
+        viaApp: subject.viaApp,
+      };
 }
 
 /** The Acting for a caller can() answered; refuses no one (can() already did). */
@@ -83,6 +88,7 @@ function actingOf(
       message: "authentication required",
     });
   return {
+    [judged]: true,
     actor: actorWithVia(id, answer.subject),
     act: answer.act,
     role: answer.role,
