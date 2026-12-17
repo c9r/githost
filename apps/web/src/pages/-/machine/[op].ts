@@ -12,11 +12,7 @@ import {
   wakeMachine,
 } from "../../../lib/machine";
 
-const refuse = (
-  status: number,
-  message: string,
-  type?: string,
-): Response =>
+const refuse = (status: number, message: string, type?: string): Response =>
   new Response(
     JSON.stringify(type === undefined ? { message } : { message, type }),
     {
