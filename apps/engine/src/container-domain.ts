@@ -37,6 +37,7 @@ import { prefixOf } from "./agent-egress.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import * as AgentKeys from "./agent-keys.ts";
 import * as AgentLogin from "./agent-login.ts";
+import * as CodespaceSecrets from "./codespace-secrets.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import { GATEWAY_HOST, agentStart, imageOf } from "./agent-start.ts";
 import { StartOnce } from "./container-start.ts";
@@ -139,6 +140,11 @@ class ContainerDomain extends DurableObject<EngineEnv> {
                   standIns,
                 }),
               );
+            const secrets = await CodespaceSecrets.forStart(
+              githostOf(env),
+              of,
+              env.KEYS_PRIVATE_KEYS,
+            );
             return agentStart(
               imageOf(
                 container.images,
@@ -148,6 +154,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
               claude,
               keys.env,
               kv.get<AgentSize>(SIZE) ?? DEFAULT_AGENT_SIZE,
+              CodespaceSecrets.besides(secrets, keys.env),
             );
           },
           idleMs: ContainerLife.INACTIVE_MS,
