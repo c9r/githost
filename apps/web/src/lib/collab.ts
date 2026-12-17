@@ -1074,7 +1074,9 @@ export function abilities(
   if (v === undefined) return rules;
   const out = {} as Abilities;
   for (const k of Object.keys(rules) as Ability[]) {
-    const r = v.reasons?.[k];
+    // repo read the page without the viewer's account (their sign-in's grant doesn't reach this
+    // part of the repository) and so says "You're not signed in": they are, so say what's true.
+    const r = signedInAs(me, v.reasons?.[k]);
     out[k] =
       v[k] === true
         ? yes
@@ -1092,6 +1094,16 @@ export function abilities(
           );
   }
   return out;
+}
+
+/** repo's word for a read made without an account, for a viewer who is signed in. */
+const NOT_SIGNED_IN = "You're not signed in.";
+/** A refusal as it is for `me`: signed in, a refusal for being signed out is their access's. */
+type Refusal = { reason: string; hint?: string };
+function signedInAs(me: Me, r: Refusal | undefined): Refusal | undefined {
+  return r === undefined || r.reason !== NOT_SIGNED_IN
+    ? r
+    : { reason: `Your access as ${me.name} doesn't include this here.` };
 }
 
 /** Signed out (a public repository's page): reading only, and every action says sign in first. */
