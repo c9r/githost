@@ -54,6 +54,16 @@ function nameOf(raw: string): string {
     );
   if (n.startsWith("GITHUB_"))
     invalid("secret names must not start with GITHUB_");
+  // What githostd sets or reads itself in a machine: a secret of that name would replace its runner's or
+  // its tools' own settings (rev-auth).
+  if (
+    n.startsWith("GITHOST_") ||
+    n.startsWith("GITHOSTD_") ||
+    n === "CLAUDE_ENV_FILE"
+  )
+    invalid(
+      "secret names must not start with GITHOST_ or GITHOSTD_, or be CLAUDE_ENV_FILE: githost sets those in a machine itself",
+    );
   return n;
 }
 

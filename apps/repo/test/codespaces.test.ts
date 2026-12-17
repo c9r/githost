@@ -306,7 +306,13 @@ describe("an account's codespace secrets", () => {
 
   it("holds GitHub's names and caps", async () => {
     const a = await account(fresh());
-    for (const bad of ["GITHUB_X", "1ABC"])
+    for (const bad of [
+      "GITHUB_X",
+      "1ABC",
+      "GITHOST_API",
+      "GITHOSTD_DOOR_KEY",
+      "claude_env_file",
+    ])
       expect(
         (
           await call(a.name, a.token, "PUT", "/secrets/" + bad, {
