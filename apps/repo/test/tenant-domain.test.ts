@@ -9585,14 +9585,12 @@ describe("the feed and reviews, as a reader sees them", () => {
     ]);
     expect(await texts("member")).toEqual(["Reading the logs"]);
     const latest = await ok(org, "GET", "/statuses/latest", as("member"));
-    expect(latest).toMatchObject({
-      agents: expect.arrayContaining([
-        expect.objectContaining({
-          agentId: A.orgAgent,
-          status: expect.objectContaining({ text: "Reading the logs" }),
-        }),
-      ]),
-    });
+    const agents: unknown = Reflect.get(Object(latest), "agents");
+    if (!Array.isArray(agents)) throw new Error("not a latest answer");
+    const theirs: unknown = agents.find(
+      (x): boolean => Reflect.get(Object(x), "agentId") === A.orgAgent,
+    );
+    expect(theirs).toMatchObject({ status: { text: "Reading the logs" } });
   });
 
   it("shows a status naming an issue only to a credential that reads the repository's issues", async () => {
