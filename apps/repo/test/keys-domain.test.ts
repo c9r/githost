@@ -19,7 +19,6 @@ import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import type * as Keys from "../src/keys/keys.ts";
 import type { KeysDomain } from "../src/keys/keys-domain.ts";
 import { handleRepoService } from "../src/service.ts";
-import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -151,7 +150,7 @@ async function tell(
       accountId: id,
       seq: from + i + 1,
       at: 0,
-    })) as unknown as Ingest.StreamEvent[],
+    })),
   });
 }
 

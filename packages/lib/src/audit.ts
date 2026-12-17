@@ -122,6 +122,20 @@ function parseThrough(v: unknown): AuditThrough | null {
     : { kind, id: textOrNull(v["id"]), session: textOrNull(v["session"]) };
 }
 
+/**
+ * An actor as another object sent it (Keys' writes carry the caller's): who, through what, their login.
+ * `by` null when it names nobody this version can read.
+ */
+function parseActor(v: unknown): AuditActor | null {
+  if (!isRecord(v)) return null;
+  const login = v["login"];
+  return {
+    by: parseBy(v["by"]),
+    through: parseThrough(v["through"]),
+    login: typeof login === "string" ? login : null,
+  };
+}
+
 /** A cause as another object sent it; null for one this version can't read, which names nobody. */
 function parseCause(v: unknown): AuditCause | null {
   if (!isRecord(v) || typeof v["act"] !== "string") return null;
@@ -331,4 +345,4 @@ export type {
   AuditListed as Listed,
   AuditPage as Page,
 };
-export { NOBODY, actorOf, actorOfClaims, causeOf, parseCause };
+export { NOBODY, actorOf, actorOfClaims, causeOf, parseActor, parseCause };
