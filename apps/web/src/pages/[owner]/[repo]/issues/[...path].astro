@@ -25,6 +25,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { candidates } from "@githost/rest/bodies";
 import Layout from "../../../../layouts/Layout.astro";
 import IssueFile from "../../../../components/record/IssueFile.astro";
+import IssueSpent from "../../../../components/standing/IssueSpent.astro";
 import { ApiError } from "../../../../lib/api";
 import { after, failure } from "../../../../lib/collab-forms";
 import { issuePath, repoParam } from "../../../../lib/format";
@@ -199,5 +200,7 @@ const numbered = data.conv.subject.number;
 if (numbered !== null && Astro.request.method !== "POST" && !byNumber) return Astro.redirect(issuePath(name, numbered) + Astro.url.search, 301);
 ---
 <Layout title={`${data.conv.subject.title} · ${repo.name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
-  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} postTo={issueFilePath(name, path)} oids={data.oids} named={data.named} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text} />
+  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} postTo={issueFilePath(name, path)} oids={data.oids} named={data.named} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text}>
+    {s.viewerId !== null && <IssueSpent slot="side-end" server:defer repoId={found.repoId} issue={{ path }} />}
+  </IssueFile>
 </Layout>

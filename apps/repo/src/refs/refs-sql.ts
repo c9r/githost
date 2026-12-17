@@ -2,6 +2,7 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -18,6 +19,7 @@ import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
 import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
+import migration0014 from "../../migrations/refs/0014-squashed.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -60,6 +62,7 @@ const refsMigrations: readonly Migration[] = [
     name: "commit-stands-for",
     sql: migration0013,
   },
+  { aspect: "refs", version: 14, name: "squashed", sql: migration0014 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -798,6 +801,27 @@ interface MovedAway {
  * The first `limit` ref_log rows after `seq` that moved a ref under `prefixes` away from its tip
  * (movedAwaySince's), oldest first.
  */
+/**
+ * Of `oids`, those a ref kept (a deletion or forced update moved away from it) after `seq`: each such
+ * move marked the packs again (ReclaimOps.noteHidden). Bounded by `oids`.
+ */
+function keptSince(
+  sql: SqlStorage,
+  seq: number,
+  oids: readonly string[],
+): Set<string> {
+  return new Set(
+    sql
+      .exec<{ old: string }>(
+        "SELECT DISTINCT old FROM ref_log WHERE seq > ? AND replaced = 1 AND old IN (SELECT value FROM json_each(?))",
+        seq,
+        JSON.stringify(oids),
+      )
+      .toArray()
+      .map((r) => r.old),
+  );
+}
+
 function movedAwayRows(
   sql: SqlStorage,
   seq: number,
@@ -1090,6 +1114,7 @@ export {
   selectPusherLogin,
   iterateBranches,
   selectLogSeq,
+  keptSince,
   movedAwayRows,
   movedAwaySince,
   ROOTS,

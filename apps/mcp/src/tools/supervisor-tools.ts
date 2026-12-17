@@ -864,6 +864,11 @@ const startAgent: Tool = {
           agentImagesSaid() +
           ". Left out, it keeps the image it has; a new agent gets the standard one. Ask for web only for an agent that judges pages in WebKit.",
       },
+      remote_control: {
+        type: "boolean",
+        description:
+          "true runs its sessions under Remote Control from this start on, so a person can talk to it live from the Claude app; false stops that. Only the person whose Claude login it runs on turns it on; any person who may start the agent turns it off. Left out, it keeps what it has (off for a new agent). Such a session runs on that Claude login rather than through githost, so its spend is counted from its usage reports, after the fact: a turn can go past its budget before it's stopped.",
+      },
     },
     ["agent"],
   ),
@@ -891,6 +896,9 @@ const startAgent: Tool = {
     const image = a.image;
     if (image !== undefined && !isAgentImage(image))
       return badArguments("image is one of " + agentImagesSaid());
+    const remoteControl = a.remote_control;
+    if (remoteControl !== undefined && typeof remoteControl !== "boolean")
+      return badArguments("remote_control is true or false");
     const making = makingOf(a, ctx);
     if (typeof making === "string") return badArguments(making);
     const report =
@@ -913,6 +921,7 @@ const startAgent: Tool = {
             resume: a.fresh !== true,
             ...(size === undefined ? {} : { size }),
             ...(image === undefined ? {} : { image }),
+            ...(remoteControl === undefined ? {} : { remoteControl }),
           },
         ),
       );

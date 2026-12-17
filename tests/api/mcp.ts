@@ -7,7 +7,7 @@
 //   (the old gateway's check that an MCP call costs exactly its route's subrequests is retired: the
 //   system sends no x-githost-subrequests header, and tests/system/subrequests.ts counts them);
 // - commit_files commits as the agent, refuses readers, and reports a stale base with what's there;
-// - project and board are their record routes (the decision tools are gone: back-word 34edaa379);
+// - project and board are their record routes;
 // - the transport refuses what the spec says to: no token (401 with WWW-Authenticate), a foreign
 //   Origin, batches, GET, mismatched headers, unsupported versions, unknown tools.
 import {
@@ -508,8 +508,6 @@ export async function run(t: Helpers): Promise<void> {
     });
     expect(c0.isError !== true, `config: ${c0.content[0]?.text}`);
 
-    // Retired: ask_decision's decision file and the record's open decisions. The decision tools are
-    // gone (back-word 34edaa379, parity A-714/A-715): a question is a comment on an issue.
     // The board is MCP's to read (docs/api/issues.md): its tool, as the reader.
     await poll(
       async () => (await tool<Board>(rd, "board", { repo })).out,
@@ -657,8 +655,7 @@ export async function run(t: Helpers): Promise<void> {
       (o: Page) => [o.project?.path, o.status?.markdown],
       (j: Page) => [j.project?.path, j.status?.markdown],
     );
-    // Retired: "board" and "decision" against `${R}/record/board` and `${R}/decisions/<path>`. Those
-    // routes aren't served: MCP's tools are the readers (docs/api/issues.md, docs/api/decisions.md).
+    // The board is read by MCP's tool (docs/api/issues.md), not a record route.
     const titles = (b: Board) =>
       b.columns.flatMap((c) => c.top.map((k) => k.title));
     const alpha = await tool<Board>(rd, "board", {
@@ -676,9 +673,6 @@ export async function run(t: Helpers): Promise<void> {
       pj.page.endsWith(`/acceptance/${name}/record`),
       `the root's page ${pj.page}`,
     );
-
-    // Retired: the refusals and answers of ask_decision, record_reported_decision and decide
-    // (parity A-714, A-715): those tools are gone with the decision files.
   });
 
   await check(

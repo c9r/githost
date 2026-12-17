@@ -22,6 +22,10 @@ void describe("a reader's egress", () => {
     assert.ok(readerMay("PUT", part));
     assert.ok(readerMay("DELETE", part));
     assert.ok(!readerMay("GET", part));
+    // A part past one request's body: a multipart upload, started and completed by POST.
+    assert.ok(readerMay("POST", `${part}/uploads`));
+    assert.ok(readerMay("PUT", `${part}/uploads/u/1`));
+    assert.ok(readerMay("POST", `${part}/uploads/u/complete`));
   });
 
   void it("refuses every write, an upload, and imports, search and CI objects", () => {

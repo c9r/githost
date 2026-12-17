@@ -9,7 +9,6 @@
 // the seal carries their digest, so the seal's size is fixed and no list meets a header's limit.
 // Every route verifies the seal and the digest before anything else.
 
-import { PART_MAX_BYTES } from "./flight-bounds.ts";
 import type {
   DurableObjectNamespace,
   Fetcher,
@@ -382,12 +381,13 @@ export type FlightEvent =
 
 /**
  * Part n's size in a flight's plan: part 0 small; then `size` up to the planned count; past the
- * estimate, each part twice the one before, up to PART_MAX_BYTES. The last part holds the rest.
+ * estimate, each part twice the one before, with no cap (a large part is a multipart upload,
+ * flight-bounds.ts PIECE_BYTES): flight.rs part_len. The last part holds the rest.
  */
 export function flightPartSize(plan: FlightPlan, n: number): number {
   if (n === 0) return plan.part0;
   if (n < plan.count) return plan.size;
-  return Math.min(plan.size * 2 ** (n - plan.count + 1), PART_MAX_BYTES);
+  return plan.size * 2 ** Math.min(n - plan.count + 1, 16);
 }
 
 /** What a follow asks: the flight, and the first part not yet seen stored. */
@@ -737,18 +737,12 @@ export interface CodeRecordProject {
 /** Front matter as the index reads it: top-level strings and lists. */
 export type CodeRecordFront = Record<string, string | string[]>;
 
-/** One index file (record/issues.rs `file`): gone, or an issue, comment, readme, schema or decision. */
+/** One index file (record/issues.rs `file`): gone, or an issue, comment, readme or schema. */
 export type CodeRecordFile =
   | {
       path: string;
       project: string;
-      kind:
-        | "issue"
-        | "decision"
-        | "comment"
-        | "issue_readme"
-        | "decision_readme"
-        | "issue_schema";
+      kind: "issue" | "comment" | "issue_readme" | "issue_schema";
       deleted: true;
     }
   | {
@@ -773,7 +767,7 @@ export type CodeRecordFile =
       /** A folder's README or schema file: the engine sends no blob id for these. */
       path: string;
       project: string;
-      kind: "issue_readme" | "decision_readme" | "issue_schema";
+      kind: "issue_readme" | "issue_schema";
       title: string;
       front: CodeRecordFront;
       changed_keys?: string[];
@@ -783,23 +777,6 @@ export type CodeRecordFile =
       added_by?: CodeRecordCommit | null;
       changed_by?: CodeRecordCommit | null;
       diverged?: boolean;
-    }
-  | {
-      path: string;
-      project: string;
-      kind: "decision";
-      title: string;
-      front: CodeRecordFront;
-      changed_keys?: string[];
-      oid: string;
-      body: string;
-      body_truncated: boolean;
-      decided_by: CodeRecordCommit | null;
-      known: boolean;
-      feedback_added?: boolean;
-      asked_by?: CodeRecordCommit | null;
-      feedback_by?: CodeRecordCommit | null;
-      changed_by?: CodeRecordCommit | null;
     };
 
 /** One commit in an issue file's history (record/issues.rs `history`). */
@@ -1620,8 +1597,14 @@ export type Job =
        * A whole cover built as a flight (program cover-flight.md): its parts at `<prefix>/<n>`,
        * each after part 0 (PART0) `size` bytes, so the clones waiting for it follow it as it's
        * written. Its flight's hash is sha256 of `<prefix>\nr2`. Never with `index` or `beyond`.
+       * `sources`: re-headed from these stored packs, oldest first, each with its length (the
+       * engine's rehead.rs), rather than counted and built; each one the job's grant lends.
        */
-      flight?: { prefix: string; size: number };
+      flight?: {
+        prefix: string;
+        size: number;
+        sources?: { key: string; bytes: number }[];
+      };
     }
   /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`

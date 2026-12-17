@@ -241,6 +241,11 @@ const merged = (pack = true): Engine.Answer<EngineMerge> => ({
   },
 });
 
+/** Whether the commit's provenance row says a squash made it (its trailers `via: "squash"`). */
+const squashedOf = (access: Repo.ContextAccess, oid: string): boolean =>
+  ProvenanceSql.selectCommitPushes(access.context.sql, [oid]).get(oid)
+    ?.squashed === true;
+
 const tipOf = (access: Repo.ContextAccess): string | undefined =>
   RefsSql.select(access.context.sql, "refs/heads/main")?.oid;
 
@@ -629,7 +634,7 @@ describe("MergePath", () => {
   });
 
   it("writes a squash's message as GitHub does", async () => {
-    const calls = await withCollab(async (base) => {
+    const out = await withCollab(async (base) => {
       const w = world(base, (p) => ({
         ok: true,
         value: {
@@ -654,18 +659,20 @@ describe("MergePath", () => {
         method: "squash",
         commitMessage: "Fixes the overlap.",
       });
-      return w.calls;
+      return { calls: w.calls, squashed: squashedOf(w.access, C) };
     });
-    expect(calls[1]?.params["message"]).toBe(
+    expect(out.calls[1]?.params["message"]).toBe(
       "Wrap the header (#1)\n\nFixes the overlap.\n",
     );
-    expect(calls[1]?.params["sessions"]).toEqual([
+    expect(out.calls[1]?.params["sessions"]).toEqual([
       "https://claude.ai/code/session_01Stored",
     ]);
+    // Its trailers read as carried by the squash (provenance's `via: "squash"`).
+    expect(out.squashed).toBe(true);
   });
 
   it("gives a merge commit no sessions: its originals keep theirs", async () => {
-    const calls = await withCollab(async (base) => {
+    const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
       const n = openPull(w.access);
       ProvenanceSql.addPullSessions(
@@ -676,10 +683,11 @@ describe("MergePath", () => {
         T0,
       );
       await MergePath.merge(w.access, asOwner, n, { method: "merge" });
-      return w.calls;
+      return { calls: w.calls, squashed: squashedOf(w.access, C) };
     });
-    expect(calls[1]?.action).toBe("merge");
-    expect(calls[1]?.params).not.toHaveProperty("sessions");
+    expect(out.calls[1]?.action).toBe("merge");
+    expect(out.calls[1]?.params).not.toHaveProperty("sessions");
+    expect(out.squashed).toBe(false);
   });
 
   it("keeps a pull's newest sessions, each URL once, and counts every one it was given", async () => {
@@ -1413,6 +1421,49 @@ describe("MergePath", () => {
       login: "queuer",
       reason: "queue",
     });
+  });
+
+  it("a queue's landing arms its closing range as the act that enqueued it, its credential too (githost#58)", async () => {
+    const land = (paths: Acts.Credential["paths"]) =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged(), {
+          ...CLEAN,
+          paths: { paths: ["team/a.md"], truncated: false },
+        });
+        const n = openPull(w.access);
+        const by = actOf(OWNER);
+        const ask = {
+          number: n,
+          base: "main",
+          head: B,
+          groupBase: A,
+          groupHead: C,
+          method: "merge" as const,
+          enqueuer: { accountId: OWNER, ownerId: null },
+          by: { ...by, credential: { ...by.credential, paths } },
+        };
+        const verdict = await MergePath.queuePrepareLand(w.access, ask);
+        const landed = MergePath.queueApplyLand(w.access, ask);
+        const { sql } = w.access.context;
+        return {
+          verdict: verdict.ok,
+          landed,
+          ranges: sql
+            .exec<{ actor: number; act: number }>(
+              "SELECT actor_id AS actor, act FROM issue_closing",
+            )
+            .toArray()
+            .map((r) => [r.actor, ActsSql.select(sql, r.act).credential.paths]),
+        };
+      });
+    const team = [{ source: "this token", paths: ["team/"] }];
+    expect(await land(team)).toEqual({
+      verdict: true,
+      landed: "ok",
+      ranges: [[OWNER, team]],
+    });
+    // One that narrows nothing.
+    expect((await land([])).ranges).toEqual([[OWNER, []]]);
   });
 
   it("a queue's landing registers the hooks its pull brought, as its enqueuer landed them, and building the group doesn't", async () => {

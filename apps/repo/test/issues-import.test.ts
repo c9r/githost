@@ -19,6 +19,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import {
   AGENT,
+  OTHER,
   OWNER,
   T0,
   acting,
@@ -156,6 +157,7 @@ function withDirectory(
         ...ports,
         directory: {
           ...ports.directory,
+          placeholders: () => Promise.resolve(new Map()),
           codeOwners: () =>
             Promise.resolve({
               owner: { login: "acme", organization: true },
@@ -196,13 +198,6 @@ function file(
     changed_sha: null,
     changed_at: T0 - HOUR,
     changed_by: null,
-    decided_sha: null,
-    decided_at: null,
-    decided_by: null,
-    known: 1,
-    feedback_sha: null,
-    feedback_at: null,
-    feedback_by: null,
     built_from: ADD,
     parent: null,
     parent_written: null,
@@ -272,13 +267,7 @@ describe("issues import", () => {
       const access = withEngine(plain, calls);
       const number = seed(access);
       const admin = acting(OWNER, "admin");
-      const made = await IssuesImport.importIssue(
-        access,
-        admin,
-        PATH,
-        true,
-        T0,
-      );
+      const made = await IssuesImport.importIssue(access, admin, PATH, T0);
       expect(made.outcome).toBe("made");
       const { issue } = made;
       expect(issue.number).toBe(number);
@@ -325,7 +314,7 @@ describe("issues import", () => {
       expect(IssuesSql.selectFileNumber(sql, PATH)).toBeUndefined();
       // Again: the walk takes the close, a front matter change whose event is made, and ends.
       const walk = () =>
-        IssuesImport.importIssue(access, admin, PATH, true, T0 + HOUR);
+        IssuesImport.importIssue(access, admin, PATH, T0 + HOUR);
       const step = await walk();
       expect(step.outcome).toBe("walked");
       expect(step.issue.body).toBe("What's wrong, and why.");
@@ -411,8 +400,7 @@ describe("issues import", () => {
         T0,
       );
       const admin = acting(OWNER, "admin");
-      const call = () =>
-        IssuesImport.importIssue(access, admin, PATH, true, T0);
+      const call = () => IssuesImport.importIssue(access, admin, PATH, T0);
       expect((await call()).outcome).toBe("made");
       const outcomes: string[] = [];
       for (let i = 0; i < 6; i++) outcomes.push((await call()).outcome);
@@ -516,7 +504,6 @@ describe("issues import", () => {
         access,
         acting(OWNER, "admin"),
         PATH,
-        true,
         T0,
       );
       // The opening's own commit, by its verified pusher; the file it came from.
@@ -588,13 +575,7 @@ describe("issues import", () => {
       const { sql } = access.context;
       // The mapping was pushed before the comment's commit was (at T0): the comment stays nobody's.
       ProvenanceSql.recordCommits(sql, [MAP], person(OWNER), 3, T0 - HOUR);
-      await IssuesImport.importIssue(
-        access,
-        acting(OWNER, "admin"),
-        PATH,
-        true,
-        T0,
-      );
+      await IssuesImport.importIssue(access, acting(OWNER, "admin"), PATH, T0);
       expect(
         sql
           .exec<{ author: number }>(
@@ -613,6 +594,125 @@ describe("issues import", () => {
           credits: { mapped: 0, ghost: 1 },
         },
       });
+    });
+  });
+
+  it("credits a legacy agent's commit to the owner's imported identity of its name, and only one pushed before the import began", async () => {
+    await withCollab(async (plain) => {
+      const asked: string[][] = [];
+      const base = withEngine(plain, []);
+      const access: Repo.ContextAccess = {
+        ...base,
+        context: {
+          ...base.context,
+          ports: {
+            ...base.context.ports,
+            directory: {
+              ...base.context.ports.directory,
+              placeholders: (_owner: number, names: readonly string[]) => {
+                asked.push([...names]);
+                return Promise.resolve(new Map([["sweep", SWEEP]]));
+              },
+            },
+          },
+        },
+      };
+      const number = seed(access);
+      const { sql } = access.context;
+      const author = () =>
+        sql
+          .exec<{ author: number }>(
+            "SELECT author_id AS author FROM issue_comments WHERE number = ?",
+            number,
+          )
+          .one().author;
+      const { issue } = await IssuesImport.importIssue(
+        access,
+        acting(OWNER, "admin"),
+        PATH,
+        T0 + HOUR,
+      );
+      // The comment's commit (pushed at T0, before the import at T0 + 1h) names sweep@agents.invalid.
+      expect(asked).toEqual([["sweep"]]);
+      expect(author()).toBe(SWEEP);
+      const id = sql
+        .exec<{ id: number }>(
+          "SELECT comment_id AS id FROM issue_comments WHERE number = ?",
+          number,
+        )
+        .one().id;
+      expect(IssuesSql.selectComment(sql, 1, id)?.importedFrom?.credit).toBe(
+        "placeholder",
+      );
+      expect(issue.importedFrom?.credit).toBe("push");
+    });
+    // One pushed by someone outside the owner (here a person who isn't it) borrows no legacy name.
+    await withCollab(async (plain) => {
+      const base = withEngine(plain, []);
+      const access: Repo.ContextAccess = {
+        ...base,
+        context: {
+          ...base.context,
+          ports: {
+            ...base.context.ports,
+            directory: {
+              ...base.context.ports.directory,
+              placeholders: () => Promise.resolve(new Map([["sweep", SWEEP]])),
+            },
+          },
+        },
+      };
+      const number = seed(access);
+      // The comment's commit pushed again first by an outsider: the push row keeps its first pusher.
+      access.context.sql.exec("DELETE FROM commit_pushes WHERE oid = ?", NOTE);
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [NOTE],
+        person(OTHER),
+        9,
+        T0,
+      );
+      await IssuesImport.importIssue(
+        access,
+        acting(OWNER, "admin"),
+        PATH,
+        T0 + HOUR,
+      );
+      expect(
+        access.context.sql
+          .exec<{ author: number }>(
+            "SELECT author_id AS author FROM issue_comments WHERE number = ?",
+            number,
+          )
+          .one().author,
+      ).toBe(0);
+    });
+    // An import begun no later than the commit's push leaves it nobody's.
+    await withCollab(async (plain) => {
+      const base = withEngine(plain, []);
+      const access: Repo.ContextAccess = {
+        ...base,
+        context: {
+          ...base.context,
+          ports: {
+            ...base.context.ports,
+            directory: {
+              ...base.context.ports.directory,
+              placeholders: () => Promise.resolve(new Map([["sweep", SWEEP]])),
+            },
+          },
+        },
+      };
+      const number = seed(access);
+      await IssuesImport.importIssue(access, acting(OWNER, "admin"), PATH, T0);
+      expect(
+        access.context.sql
+          .exec<{ author: number }>(
+            "SELECT author_id AS author FROM issue_comments WHERE number = ?",
+            number,
+          )
+          .one().author,
+      ).toBe(0);
     });
   });
 
@@ -652,7 +752,6 @@ describe("issues import", () => {
         access,
         acting(OWNER, "admin"),
         PATH,
-        true,
         T0,
       ).then(
         () => null,
@@ -672,31 +771,12 @@ describe("issues import", () => {
         access,
         acting(AGENT, "write", OWNER),
         PATH,
-        true,
         T0,
       ).then(
         () => null,
         (x: unknown) => x,
       );
       expect(e).toMatchObject({ status: 403 });
-    });
-  });
-
-  it("refuses an import that doesn't say it carries only the opening text", async () => {
-    await withCollab(async (plain) => {
-      const access = withEngine(plain, []);
-      seed(access);
-      const e = await IssuesImport.importIssue(
-        access,
-        acting(OWNER, "admin"),
-        PATH,
-        false,
-        T0,
-      ).then(
-        () => null,
-        (x: unknown) => x,
-      );
-      expect(e).toMatchObject({ status: 422 });
     });
   });
 

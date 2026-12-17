@@ -219,7 +219,6 @@ async function repository(
           refused: [],
         }),
         removeStatus: () => Promise.resolve(),
-        markAnswered: () => Promise.resolve(),
         audit: () => Promise.resolve(),
         unlist: async () => {},
         usage: () =>
@@ -274,6 +273,7 @@ async function repository(
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
+        placeholders: () => Promise.resolve(new Map()),
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         // The owner's login, for words that name the repository (a githost credential's refusal).
         logins: async (ids) =>

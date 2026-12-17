@@ -177,19 +177,6 @@ function tenantPort(env: Env): Tenant.Port {
         if (!(error instanceof HttpError && error.status === 404)) throw error;
       }
     },
-    async markAnswered(homeId, statusId, from) {
-      const ref = { tenantId: homeId };
-      try {
-        await TenantClient.markStatusAnswered(
-          await tenantAccess(env, ref, "status"),
-          ref,
-          statusId,
-          from,
-        );
-      } catch (error) {
-        if (!(error instanceof HttpError && error.status === 404)) throw error;
-      }
-    },
     async unlist(tenantId, repoId, cause) {
       const ref = { tenantId };
       await TenantClient.unlist(
@@ -357,6 +344,13 @@ function directoryPort(env: Env): Directory.Port {
       for (const [id, g] of named.agents)
         if (g.revoked || g.retiredAt !== undefined) out.add(id);
       return out;
+    },
+    placeholders(ownerId, names) {
+      return DirectoryRead.placeholdersByNames(
+        DirectoryRead.reads(env.directory),
+        ownerId,
+        names,
+      );
     },
     async ids(logins) {
       const chunks = (xs: readonly string[]): string[][] =>

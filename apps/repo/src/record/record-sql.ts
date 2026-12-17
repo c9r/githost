@@ -18,6 +18,7 @@ import migration0010 from "../../migrations/record/0010-parent-from-top.sql";
 import migration0011 from "../../migrations/record/0011-changed-keys.sql";
 import migration0012 from "../../migrations/record/0012-workers.sql";
 import migration0013 from "../../migrations/record/0013-unfound.sql";
+import migration0014 from "../../migrations/record/0014-no-decisions.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -39,6 +40,7 @@ const migrations: readonly Migration[] = [
   { aspect: "record", version: 11, name: "changed-keys", sql: migration0011 },
   { aspect: "record", version: 12, name: "workers", sql: migration0012 },
   { aspect: "record", version: 13, name: "unfound", sql: migration0013 },
+  { aspect: "record", version: 14, name: "no-decisions", sql: migration0014 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -61,13 +63,6 @@ type FileRow = {
   readonly changed_sha: string | null;
   readonly changed_at: number | null;
   readonly changed_by: string | null;
-  readonly decided_sha: string | null;
-  readonly decided_at: number | null;
-  readonly decided_by: string | null;
-  readonly known: number;
-  readonly feedback_sha: string | null;
-  readonly feedback_at: number | null;
-  readonly feedback_by: string | null;
   readonly built_from: string;
   /** An issue's parent in use (RecordBoard.parentNamed, settled by settleParents); else null. */
   readonly parent: string | null;
@@ -84,8 +79,7 @@ type Table = "record_files" | "record_files_next";
 
 const FILE_COLUMNS =
   "path, project, kind, issue, title, front, state, body, body_truncated, branch, diverged, oid, " +
-  "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, decided_sha, decided_at, " +
-  "decided_by, known, feedback_sha, feedback_at, feedback_by, built_from, parent, " +
+  "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, built_from, parent, " +
   "parent_written, parent_rel, parent_top, changed_keys";
 
 // ---- meta ----
@@ -103,10 +97,6 @@ type MetaKey =
   /** A page of the running rebuild came back cut short by the engine's budget: don't prune on it. */
   | "issues_build_truncated"
   | "build_tips"
-  /** The decision feed's last version (record-feed.ts): each step's is past it. */
-  | "feed_v"
-  /** When the feed's step was queued: one at a time, replaced when it's older than a minute. */
-  | "feed_armed"
   /** The last file a pass sought the adding commit of (record-ops applyFound); absent: from the start. */
   | "seek_after"
   /** The sweep under way has found some. */
@@ -352,6 +342,19 @@ function selectActivityBelow(sql: SqlStorage, p: string): Record_.Activity[] {
 
 // ---- files ----
 
+/** A stored front matter (JSON the record wrote), narrowed: strings and lists of strings only. */
+function frontOf(json: string): Record_.Front {
+  const v: unknown = JSON.parse(json);
+  const out: Record<string, string | string[]> = {};
+  if (typeof v === "object" && v !== null && !Array.isArray(v))
+    for (const [k, x] of Object.entries(v)) {
+      if (typeof x === "string") out[k] = x;
+      else if (Array.isArray(x))
+        out[k] = x.filter((i): i is string => typeof i === "string");
+    }
+  return out;
+}
+
 /** The fields a pass writes for one file (FileRow). */
 type FileInput = FileRow;
 
@@ -361,7 +364,7 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
       table +
       " (" +
       FILE_COLUMNS +
-      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     f.path,
     f.project,
     f.kind,
@@ -380,13 +383,6 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
     f.changed_sha,
     f.changed_at,
     f.changed_by,
-    f.decided_sha,
-    f.decided_at,
-    f.decided_by,
-    f.known,
-    f.feedback_sha,
-    f.feedback_at,
-    f.feedback_by,
     f.built_from,
     f.parent,
     f.parent_written,
@@ -500,18 +496,6 @@ function selectIssueChanges(
     .exec<{ path: string; project: string; changed_keys: string | null }>(
       "SELECT path, project, changed_keys FROM record_files WHERE kind = 'issue' AND branch IS NULL AND path IN (SELECT value FROM json_each(?))",
       JSON.stringify(paths),
-    )
-    .toArray();
-}
-
-/** Every decision file in an index, with its front matter. */
-function selectDecisionFronts(
-  sql: SqlStorage,
-  table: "record_files" | "record_files_next",
-): { readonly path: string; readonly front: string }[] {
-  return sql
-    .exec<{ path: string; front: string }>(
-      "SELECT path, front FROM " + table + " WHERE kind = 'decision'",
     )
     .toArray();
 }
@@ -662,7 +646,7 @@ function selectFiles(
 /** How many files of `kind` in `project` and below are open and closed (`state:` is `closed`). */
 function countFiles(
   sql: SqlStorage,
-  kind: "issue" | "decision",
+  kind: "issue",
   project: string,
   closed: string,
   filter: FileFilter = { label: null, assignee: null, author: null },
@@ -701,54 +685,6 @@ function underProject(project: string): {
     where: "(f.project = ? OR substr(f.project, 1, ?) = ?)",
     args: [project, under.length, under],
   };
-}
-
-/** A decision is open while its `decided:` is empty (a list's first item read as its value). */
-const OPEN_DECISION =
-  "TRIM(COALESCE(json_extract(f.front, '$.decided[0]'), json_extract(f.front, '$.decided'), '')) = ''";
-
-/**
- * Decisions in `project` and below, open or decided: open ones newest first, decided ones most
- * recently decided first (unknown last). At most `limit`.
- */
-function selectDecisions(
-  sql: SqlStorage,
-  project: string,
-  open: boolean,
-  limit: number,
-): ListedRow[] {
-  const u = underProject(project);
-  return sql
-    .exec<ListedRow & Record<string, SqlStorageValue>>(
-      LISTED +
-        " WHERE f.kind = 'decision' AND " +
-        u.where +
-        (open
-          ? " AND " +
-            OPEN_DECISION +
-            " ORDER BY f.changed_at IS NULL, f.changed_at DESC, f.path"
-          : " AND NOT " +
-            OPEN_DECISION +
-            " ORDER BY f.decided_at IS NULL, f.decided_at DESC, f.path") +
-        " LIMIT ?",
-      ...u.args,
-      limit,
-    )
-    .toArray();
-}
-
-/** How many decisions in `project` and below are open. */
-function countOpenDecisions(sql: SqlStorage, project: string): number {
-  const u = underProject(project);
-  return sql
-    .exec<{ n: number }>(
-      "SELECT count(*) AS n FROM record_files f WHERE f.kind = 'decision' AND " +
-        u.where +
-        " AND " +
-        OPEN_DECISION,
-      ...u.args,
-    )
-    .one().n;
 }
 
 /**
@@ -1381,108 +1317,6 @@ function selectHistory(
     }));
 }
 
-// ---- the decision feed (record-feed.ts) ----
-
-/** An open decision file as the feed reads it. */
-type FeedRow = {
-  readonly path: string;
-  readonly project: string;
-  readonly title: string;
-  readonly front: string;
-  readonly added_at: number | null;
-  readonly changed_at: number | null;
-  readonly added_by: string | null;
-};
-
-/** Mark decision `path` for the feed's next step. */
-function markFeed(sql: SqlStorage, path: string): void {
-  sql.exec("INSERT OR IGNORE INTO record_feed_pending (path) VALUES (?)", path);
-}
-
-/**
- * Mark every decision the feed knows of, or might: after a rebuild replaced the index whole, or the
- * index went (`files` false: only what was told, so it's withdrawn).
- */
-function markFeedAll(sql: SqlStorage, files: boolean): void {
-  sql.exec(
-    "INSERT OR IGNORE INTO record_feed_pending (path) SELECT DISTINCT path FROM record_feed_told",
-  );
-  if (files)
-    sql.exec(
-      "INSERT OR IGNORE INTO record_feed_pending (path) SELECT path FROM record_files WHERE kind = 'decision'",
-    );
-}
-
-/** The next pending paths, at most `limit`, in path order. */
-function selectFeedPending(sql: SqlStorage, limit: number): string[] {
-  return sql
-    .exec<{ path: string }>(
-      "SELECT path FROM record_feed_pending ORDER BY path LIMIT ?",
-      limit,
-    )
-    .toArray()
-    .map((r) => r.path);
-}
-
-function anyFeedPending(sql: SqlStorage): boolean {
-  return (
-    sql.exec("SELECT 1 FROM record_feed_pending LIMIT 1").toArray().length > 0
-  );
-}
-
-function deleteFeedPending(sql: SqlStorage, path: string): void {
-  sql.exec("DELETE FROM record_feed_pending WHERE path = ?", path);
-}
-
-/** The open decision files among `paths` (≤ the step's page). */
-function selectFeedRows(sql: SqlStorage, paths: readonly string[]): FeedRow[] {
-  return sql
-    .exec<FeedRow & Record<string, SqlStorageValue>>(
-      "SELECT f.path, f.project, f.title, f.front, f.added_at, f.changed_at, f.added_by " +
-        "FROM record_files f WHERE f.kind = 'decision' AND " +
-        OPEN_DECISION +
-        " AND f.path IN (SELECT value FROM json_each(?))",
-      JSON.stringify(paths),
-    )
-    .toArray();
-}
-
-/** What each account was last told of `path`. */
-function selectTold(
-  sql: SqlStorage,
-  path: string,
-): { readonly accountId: number; readonly card: string }[] {
-  return sql
-    .exec<{ accountId: number; card: string }>(
-      "SELECT account_id AS accountId, card FROM record_feed_told WHERE path = ?",
-      path,
-    )
-    .toArray();
-}
-
-function putTold(
-  sql: SqlStorage,
-  path: string,
-  accountId: number,
-  card: string,
-): void {
-  sql.exec(
-    "INSERT INTO record_feed_told (path, account_id, card) VALUES (?, ?, ?) " +
-      "ON CONFLICT (path, account_id) DO UPDATE SET card = excluded.card",
-    path,
-    accountId,
-    card,
-  );
-}
-
-function deleteTold(sql: SqlStorage, path: string, accountId: number): void {
-  sql.exec(
-    "DELETE FROM record_feed_told WHERE path = ? AND account_id = ?",
-    path,
-    accountId,
-  );
-}
-
 export type {
   NumberedRow,
   NumberedFilter,
@@ -1493,7 +1327,6 @@ export type {
   Table,
   StoredProject,
   MetaKey,
-  FeedRow,
 };
 
 /** The schema files the index holds for a project (kind issue_schema), whether or not they read. */
@@ -1589,6 +1422,7 @@ function pruneAssignedBy(sql: SqlStorage): void {
 }
 
 export {
+  frontOf,
   putWorkers,
   selectWorkers,
   selectIssueChanges,
@@ -1608,15 +1442,6 @@ export {
   keepAssignedBy,
   moveAssignedBy,
   pruneAssignedBy,
-  markFeed,
-  markFeedAll,
-  selectFeedPending,
-  anyFeedPending,
-  deleteFeedPending,
-  selectFeedRows,
-  selectTold,
-  putTold,
-  deleteTold,
   schemaFilesIn,
   migrations,
   metaGet,
@@ -1636,15 +1461,12 @@ export {
   deleteFile,
   selectFileRow,
   clearNext,
-  selectDecisionFronts,
   swapNext,
   clearFiles,
   pruneHistory,
   selectListed,
   selectFiles,
   countFiles,
-  selectDecisions,
-  countOpenDecisions,
   selectAssigned,
   selectChildIssues,
   insertRename,

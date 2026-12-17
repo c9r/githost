@@ -361,6 +361,8 @@ interface ReviewCommentVal extends Repo.Ref, Repo.Versioned {
   readonly updatedAt: Repo.Millis | null;
   /** The agents it asked to look now; absent when it asked none. */
   readonly reach?: readonly Issues.ReachMark[];
+  /** Whether its thread is resolved. */
+  readonly threadResolved: boolean;
 }
 
 interface ReviewThreadVal {

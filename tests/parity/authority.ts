@@ -804,7 +804,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1965",
       check:
         "Grants given at repository creation may name only agents the creator or the owner owns (threat review H6); others must be invited.",
-      system: "apps/repo/src/repo/repo-messages.ts:389",
+      system: "apps/repo/src/repo/repo-messages.ts:378",
       anchor: "function parseCreate(body: unknown): RepoCreate {",
       status: "different",
       how: "The system's create body takes no grants or collaborators at all; every grant goes through invitations afterwards, so no one can be added directly at creation.",
@@ -1249,7 +1249,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:666",
       check: "Writes to refs/archive/* (kept tips) are refused.",
-      system: "apps/repo/src/refs/refs-sql.ts:597",
+      system: "apps/repo/src/refs/refs-sql.ts:604",
       anchor: "r.agentId === null",
       status: "different",
       how: "Kept tips are rows in the Repo's SQL table, not refs, so no push to refs/archive/* can overwrite or forge one.",
@@ -2358,7 +2358,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "Fine-grained tokens are refused (fineGrainedWrite, auth/can.ts:511) on every write in this slice: POST/PATCH/DELETE /user|orgs/:org/runners[/:id], POST/PATCH /users/:agent/sessions[/:id], POST .../renew, .../stop, .../wake, POST /users/:agent/budget.",
-      system: "apps/auth/src/session/session-ops.ts:362",
+      system: "apps/auth/src/session/session-ops.ts:372",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "different",
       how: "REST reaches the same ops on the caller's seal: runners through apps/api/src/rest/runners-ops.ts, sessions through apps/api/src/rest/sessions-ops.ts; the budget's /api/v3 route isn't ported (web and MCP reach it). api's own fine-grained write rule (refuseFineGrainedWrite) refuses first; then per op in the Account DO: requireFullCredential in requireRunnerRole('owner') (runner-ops.ts:132), requireMayRun (session-ops.ts:317, every start/renew/stop/goal/role/wake) and requireFunder (budget-ops.ts:351). As strong: it sits on the op, so every front (web, MCP, a future REST route) is covered.",
@@ -2478,7 +2478,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4114",
       check:
         "mayRun on start, renew, stop, PATCH goal/role and wake (/users/:agent/sessions...): the agent's person owner, someone in its chain (a person only while still a member of the owning org, inChain account.ts:4136), or a site admin; anyone else 404.",
-      system: "apps/auth/src/session/session-ops.ts:351",
+      system: "apps/auth/src/session/session-ops.ts:360",
       anchor: "async function requireMayRun(",
       status: "same",
       how: "",
@@ -2490,7 +2490,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4689",
       check:
         "Reading sessions (GET /users/:agent/sessions), a transcript page (GET .../transcript, account.ts:4859) and the budget (GET /users/:agent/budget, account.ts:5007): mayRun or the agent itself; else 404.",
-      system: "apps/auth/src/session/session-ops.ts:379",
+      system: "apps/auth/src/session/session-ops.ts:389",
       anchor:
         "async function requireReader(access: Account.ContextAccess): Promise<void> {",
       status: "different",
@@ -2503,7 +2503,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1778",
+      system: "apps/auth/src/session/session-ops.ts:1833",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2526,7 +2526,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:1076",
+      system: "apps/auth/src/session/session-ops.ts:1121",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2587,7 +2587,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:294",
       check:
         "repos (repositories the runner clones) is at most 10 names, each owner/name matching REPO with no '..', else 422.",
-      system: "apps/auth/src/session/session-ops.ts:654",
+      system: "apps/auth/src/session/session-ops.ts:696",
       anchor: "function reposOf(",
       status: "different",
       how: "The same bound, at the fronts and again in auth (Session.parseRepos), and the job clones the repositories named, else the goal's. Different: two whose folders would be the same are refused 422, where main's runner skipped the second without a word. tests/system/session-start.test.ts.",
@@ -2599,7 +2599,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/guide.ts:127",
       check:
         "A role on start/renew/PATCH is read from its program repository as the caller: refused 422 unless the caller can contents:read that repository and roles/<role>.md exists on its default branch (sessions-routes.ts:171-198).",
-      system: "apps/auth/src/session/session-ops.ts:875",
+      system: "apps/auth/src/session/session-ops.ts:917",
       anchor: "async function readGuide(",
       status: "different",
       how: "The start, the renew and PATCH read the role from its program on the starter's own seal (the Repo's GET /record/guide: can() contents:read, then the role's file, githost's section and CLAUDE.md with its imports), and refuse 422 when the caller can't read the repository or there's no such role, naming it. Different: a repository that doesn't answer refuses with 503, and a config that doesn't parse refuses with 422 and its line, since it may name another roles folder. tests/system/session-start.test.ts.",
@@ -2611,7 +2611,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:410",
       check:
         "A start with a goal reads the goal repository's .githost/config transcripts setting: keep:false means the session's transcript is closed (keepDays 0, appends refused) and the runner is told to upload none (account.ts:4292-4302).",
-      system: "apps/auth/src/session/session-ops.ts:675",
+      system: "apps/auth/src/session/session-ops.ts:718",
       anchor: "async function keptDays(",
       status: "different",
       how: "The start asks the goal's Repo (GET /record/transcripts, S(auth, session)) and keeps its days with the session: 0 closes the transcript, so every append is refused for as long as the row lasts, and the job says transcripts: false. The repository's own policy, promised by docs/api/runners.md, so it stays. Different: only a repository of the agent's owner decides it, where main took any goal repository's word; a config that doesn't parse refuses the start (422, its line), where main recorded; a repository that doesn't answer refuses it (503), where main's start failed on the RPC; transcripts_days counts, where main compared the parser's string with a number and never applied it; and a session resuming one that kept none keeps none, since its log holds that conversation, where main took the new goal's setting. tests/system/session-start.test.ts.",
@@ -2754,7 +2754,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2607",
+      system: "apps/auth/src/session/session-ops.ts:2662",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -2901,7 +2901,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:243",
       check:
         "POST /repos/:o/:r/decisions/:id (approve/feedback/delegate/take_back) requires can(issues:write).",
-      system: "apps/repo/src/decisions/decisions-http.ts:132",
+      system: "apps/repo/src/decisions/decisions-http.ts:127",
       anchor: "const answer =",
       status: "different",
       how: "issues:write for most acts; approving a merge decision asks can(pulls:merge) on the pull's base ref (:130-137), stricter than main, which only re-checked write at auto-merge time.",
@@ -2925,11 +2925,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:199",
       check:
         "POST /decisions accepts only kind ask or merge, so callers cannot forge review or run_approval decisions.",
-      system: "apps/repo/src/decisions/decisions-http.ts:32",
-      anchor:
-        'kind: Parse.oneOf(["ask", "merge"] as const, b["kind"], "kind"),',
-      status: "same",
-      how: "",
+      system: "apps/repo/src/decisions/decisions-http.ts:28",
+      anchor: 'kind: Parse.oneOf(["merge"] as const, b["kind"], "kind"),',
+      status: "different",
+      how: "POST /decisions accepts only kind merge: the ask kind went with the decision files (back-word, landing 2), and asking happens in an issue or a comment that mentions whom it asks. Review and run_approval are still made only by their own flows, so neither can be forged.",
       owner: "collab-port",
     },
     {
@@ -2951,7 +2950,8 @@ export const area: Area = {
       check:
         "POST /decisions kind merge is refused unless the subject is an open, unmerged pull request.",
       system: "apps/repo/src/decisions/decisions-ops.ts:326",
-      anchor: 'input.kind === "merge" &&',
+      anchor:
+        'if (pull === undefined || pull.mergedAt !== null || issue.state !== "open")',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -3010,7 +3010,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7422",
       check:
         "POST /decisions/:id approve on an open run_approval decision is refused (409): runs are approved on the run's own endpoint, which applies the author rule.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:371",
+      system: "apps/repo/src/decisions/decisions-ops.ts:372",
       anchor: 'if (d.kind === "run_approval" && input.action === "approve")',
       status: "same",
       how: "",
@@ -3081,7 +3081,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1152",
       check:
         "GET /api/user/decisions (decisions asked of the caller across repositories) exists on the API for any credential, 401 for anonymous (user-decisions.ts:74).",
-      system: "packages/rest/src/decisions.ts:378",
+      system: "packages/rest/src/decisions.ts:382",
       anchor: "const found = await readReadable(deps.reads, {",
       status: "same",
       how: "GET /api/user/decisions (apps/api rest/decisions-ops.ts) answers any credential and gives 401 for anonymous (signedIn, :356). Readability is decided at the read, as main's readableEach did. The Inbox names the repositories holding the caller's open decisions (at most 100; past that incomplete_results), and repo's readable read on their seal (:371) keeps those they read now, with current names. Only those ids are asked of the Inbox, and none at all when none is readable. A narrowed token sees only its own repositories (the Inbox's scope).",
@@ -3200,7 +3200,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/events/inbox.ts:1110",
       check: "GET /notifications?wait holds at most WAIT_MAX_S (50) seconds.",
-      system: "packages/rest/src/notifications.ts:449",
+      system: "packages/rest/src/notifications.ts:442",
       anchor: "export const WAIT_MAX_S = 50;",
       status: "same",
       how: "The front holds the wait on the Inbox's hibernating channel (repo/inbox waitForDelivery); api refuses a longer one with 422.",
@@ -3344,7 +3344,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2468",
       check:
         "readersOf (notify consumer, inbox, forks): notification recipients are filtered to those who read the repository (public: all; else rank > 0 or site admin).",
-      system: "apps/repo/src/inbox/slots/slots-ops.ts:1093",
+      system: "apps/repo/src/inbox/slots/slots-ops.ts:995",
       anchor:
         "const answer = await context.ports.tenant.roles(turn.tenantId, {",
       status: "different",
@@ -3468,7 +3468,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:348",
       check:
         "The index keeps a repository description at most MAX_REPO_DESCRIPTION 350 characters (sliced).",
-      system: "apps/repo/src/repo/repo-messages.ts:234",
+      system: "apps/repo/src/repo/repo-messages.ts:225",
       anchor: "const MAX_DESCRIPTION = 350;",
       status: "different",
       how: "The repository refuses a description over 350 characters at the write (422), so no longer one reaches the Tenant.",
@@ -3517,7 +3517,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:235",
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
-      system: "apps/repo/src/repo/repo-messages.ts:400",
+      system: "apps/repo/src/repo/repo-messages.ts:389",
       anchor: 'description: description(body["description"]) ?? null,',
       status: "different",
       how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
@@ -4097,7 +4097,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/v3-repos.ts:167",
       check: "PATCH repo: description at most 350 characters.",
-      system: "apps/repo/src/repo/repo-messages.ts:241",
+      system: "apps/repo/src/repo/repo-messages.ts:232",
       anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
       status: "same",
       how: "",
@@ -4781,7 +4781,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-numbers.ts:1101",
+      system: "apps/repo/src/record/record-numbers.ts:1046",
       anchor: "async function editComment(",
       status: "different",
       how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
@@ -4912,7 +4912,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:981",
       check:
         "POST /labels and PATCH /labels/:name: name/new_name at most 100 characters, color at most 7, description at most 100.",
-      system: "apps/repo/src/issues/issues-parse.ts:441",
+      system: "apps/repo/src/issues/issues-parse.ts:437",
       anchor: 'name: within(name, "name", MAX_NAME),',
       status: "same",
       how: "",
@@ -4936,7 +4936,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1078",
       check:
         "POST/PATCH /milestones: title at most 255 characters, description at most 65,536, due_on at most 40 characters and ISO 8601.",
-      system: "apps/repo/src/issues/issues-parse.ts:461",
+      system: "apps/repo/src/issues/issues-parse.ts:457",
       anchor: 'title: within(optStr(b["title"], "title"), "title", 255),',
       status: "same",
       how: "",
@@ -4959,7 +4959,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/issues/routes.ts:609",
       check: "PUT /issues/:n/lock: lock_reason at most 40 characters.",
-      system: "apps/repo/src/issues/issues-parse.ts:377",
+      system: "apps/repo/src/issues/issues-parse.ts:373",
       anchor: 'reason: optOneOf(LOCK_REASONS, b["reason"], "reason"),',
       status: "different",
       how: "System accepts only the four GitHub reasons (enum), stricter than a 40-character free string.",
@@ -5054,7 +5054,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-numbers.ts:1000",
+      system: "apps/repo/src/record/record-numbers.ts:945",
       anchor: "if (patch.title !== undefined || patch.body !== undefined)",
       status: "same",
       how: "PATCH /issues/:n on an issue file's number refuses a title or body (422), naming the file to commit to (record-numbers.ts edit).",
@@ -6007,7 +6007,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1148",
       check:
         "Converting a pull to a draft turns its auto-merge off, so it needs re-enabling after it is ready again.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1272",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1279",
       anchor: '"the pull request was converted to a draft",',
       status: "same",
       how: "",
@@ -6054,7 +6054,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:280",
       check:
         "Enqueue refuses a merged/closed pull (422), a moved head vs expected_head_sha (409), and a base without a merge queue (422).",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:312",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:317",
       anchor: 'fail(422, "validation", "this pull request is already merged");',
       status: "same",
       how: "",
@@ -6066,7 +6066,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:296",
       check:
         "Jumping the queue is allowed only to someone who may bypass the base's rule (admin where admins aren't enforced, bypass user or team), else 403.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:337",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:341",
       anchor: "if (jump && !by.bypass)",
       status: "same",
       how: "",
@@ -6078,7 +6078,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:308",
       check:
         "Enqueue refuses (422) while any gate blocker other than merge_queue and strict stands for the enqueuer, including failing or pending required status checks at the head.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:348",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:352",
       anchor:
         "const blockers = gate.blockers.filter((b) => !QUEUE_DECIDES.has(b.rule));",
       status: "same",
@@ -6090,7 +6090,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/pulls/queue.ts:319",
       check: "A base's merge queue holds at most 100 entries (422 past it).",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:356",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:360",
       anchor:
         "if (MergeQueueSql.countBase(sql, pull.baseRef) >= MergeQueueSql.MAX_ENTRIES)",
       status: "same",
@@ -6149,7 +6149,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:1150",
       check:
         "At landing, the gate for the enqueuer (minus merge_queue, strict, required checks, check source, conflict) must pass, else the entry is removed.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1011",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1018",
       anchor: ").blockers.filter((b) => !LANDING_SKIPS.has(b.rule));",
       status: "same",
       how: "",
@@ -6523,7 +6523,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:1063",
+      system: "apps/repo/src/record/record-http.ts:1033",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -6703,7 +6703,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:243",
       check:
         "POST /decisions/:id (approve, feedback, delegate, take_back) requires issues:write.",
-      system: "apps/repo/src/decisions/decisions-http.ts:132",
+      system: "apps/repo/src/decisions/decisions-http.ts:127",
       anchor: "const answer =",
       status: "different",
       how: "Stronger: approving a merge decision also requires pulls:merge on the pull's base (decisions-http.ts:137); every other act requires issues:write.",
@@ -6715,11 +6715,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:199",
       check:
         "POST /decisions only asks decisions of kind ask or merge (review and run_approval are created by their own flows).",
-      system: "apps/repo/src/decisions/decisions-http.ts:32",
-      anchor:
-        'kind: Parse.oneOf(["ask", "merge"] as const, b["kind"], "kind"),',
-      status: "same",
-      how: "",
+      system: "apps/repo/src/decisions/decisions-http.ts:28",
+      anchor: 'kind: Parse.oneOf(["merge"] as const, b["kind"], "kind"),',
+      status: "different",
+      how: "POST /decisions accepts only kind merge: the ask kind went with the decision files (back-word, landing 2), and asking happens in an issue or a comment that mentions whom it asks. Review and run_approval are still made only by their own flows, so neither can be forged.",
       owner: "collab-port",
     },
     {
@@ -6739,7 +6738,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo/decisions.ts:886",
       check:
         "A decision act's note is at most 2,000 characters (also api/decisions.ts:257).",
-      system: "apps/repo/src/decisions/decisions-ops.ts:363",
+      system: "apps/repo/src/decisions/decisions-ops.ts:364",
       anchor: "if (note.length > Decisions.NOTE_CHARS)",
       status: "same",
       how: "",
@@ -6776,7 +6775,8 @@ export const area: Area = {
       check:
         "A merge decision is asked only on an open, unmerged pull request.",
       system: "apps/repo/src/decisions/decisions-ops.ts:326",
-      anchor: 'input.kind === "merge" &&',
+      anchor:
+        'if (pull === undefined || pull.mergedAt !== null || issue.state !== "open")',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6787,7 +6787,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7423",
       check:
         "Approving an open run_approval decision through POST /decisions/:id is refused with 409: the run's own approve endpoint does it.",
-      system: "apps/repo/src/decisions/decisions-ops.ts:371",
+      system: "apps/repo/src/decisions/decisions-ops.ts:372",
       anchor: 'if (d.kind === "run_approval" && input.action === "approve")',
       status: "same",
       how: "",
@@ -6944,7 +6944,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/close.ts:26",
       check:
         "'Closes #n' on a push closes at most 20 issue files per job envelope (CLOSE_BATCH), committing as the pusher.",
-      system: "apps/repo/src/issues/issues-closing.ts:363",
+      system: "apps/repo/src/issues/issues-closing.ts:378",
       anchor: "numbers: numbers.slice(i, i + Record_.CLOSE_BATCH)",
       status: "same",
       how: "The closing pass sends the issue-file numbers a commit names as record/close jobs of at most CLOSE_BATCH = 20, each one engine read and one commit as the pusher or the pull's merger, judged by canStill as they stand now (RecordWrites.closeFiles). It closes the default branch's issue files; one living only on another branch is left open, where the gateway committed on that branch too. closing.test and record-writes.test \"closes the issue files a push names\".",
@@ -7839,7 +7839,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:855",
       check:
         "Session acts — POST /users/:agent/sessions, PATCH, renew, stop, wake (:855-879) — refuse a fine-grained token.",
-      system: "apps/auth/src/session/session-ops.ts:362",
+      system: "apps/auth/src/session/session-ops.ts:372",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -8303,7 +8303,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:613",
       check:
         "transcript: offset must be a non-negative integer, and a read is at most TRANSCRIPT_BYTES 40,000 bytes.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1617",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1626",
       anchor:
         'if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0)',
       status: "same",
@@ -8315,7 +8315,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/mcp/supervise.ts:522",
       check: "fund: amount_usd must be a number before the route is called.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1810",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1819",
       anchor: "const usd = a.amount_usd;",
       status: "different",
       how: "Stricter: a positive number, and at least one micro-dollar (supervisor-tools.ts:719-723).",
@@ -8641,7 +8641,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/record-tool.ts:145",
       anchor: 'name: "program_status"',
       status: "same",
-      how: "program_status is record under the connector's name: the Repo's GET /record as the caller (S(mcp, collab)), so the route's contents:read is the tool's. The connector also sees record's reads, project, board, decision, search and decide, as main's did.",
+      how: "program_status is record under the connector's name: the Repo's GET /record as the caller (S(mcp, collab)), so the route's contents:read is the tool's. The connector also sees record's reads, project, board, search, issue and comment, and its agents' tools; main's decision and decide went with the decision files (back-word, landing 1 of 2).",
       owner: "plat-record",
     },
     {
@@ -8675,7 +8675,7 @@ export const area: Area = {
         "Decision-writing tools (ask_decision, decide, record_reported_decision) refuse a path that isn't a relative .md file or has empty/./.. segments, and an option/answer that is empty, multi-line or over 200 chars (choiceError, tools.ts:1664).",
       system: null,
       status: "declined",
-      how: "The decision-writing tools (ask_decision, decide, record_reported_decision) are gone with the decision files (back-word, landing 1 of 2), so no MCP tool takes a decision path or option. The Repo's own checks on a question's file (record-ask.ts, A-716) go with its store in landing 2.",
+      how: "The decision-writing tools (ask_decision, decide, record_reported_decision) are gone with the decision files (back-word, landing 1 of 2), so no MCP tool takes a decision path or option. The Repo's own checks on a question's file (record-ask.ts, A-716) went with its store in landing 2.",
       owner: "plat-record",
     },
     {
@@ -8684,10 +8684,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1749",
       check:
         "ask_decision refuses options outside 2..20 or not distinct, a recommend not among the options, `for` entries that aren't logins (tools.ts:1770), and `means` keys that aren't options (tools.ts:1781); decide refuses an answer not among the file's options (tools.ts:1954).",
-      system: "apps/repo/src/record/record-ask.ts:57",
-      anchor: "function fileOf(q: Record_.Question): {",
-      status: "same",
-      how: "The Repo writes the question's file and judges its parts (record-ask.ts): ask_decision refuses options outside 2..20 or not distinct, a recommend not among them, for entries that aren't logins, means keys that aren't options, and text that would add a Feedback heading; decide and record_reported_decision refuse an answer not among the file's options.",
+      system: null,
+      status: "declined",
+      how: "ask_decision, decide and record_reported_decision are gone with the decision files (back-word, landing 1 of 2), and the Repo's checks on a question's file (record-ask.ts) went with its store in landing 2, so nothing takes a decision's options or answer. A person who should choose is asked in an issue or a comment that mentions them.",
       owner: "plat-record",
     },
     {
