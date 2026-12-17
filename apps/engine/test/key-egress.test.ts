@@ -1,7 +1,7 @@
 // A container's call with a stand-in in it (key-egress.ts, key-swap.ts, stand-in.ts): what goes out, what's
 // refused, and that the key is in nothing that comes back.
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import * as KeyEgress from "../src/key-egress.ts";
 import * as KeyPlace from "@githost/lib/key-place";
 import { sealBox } from "@githost/lib/sealed-box";
@@ -355,20 +355,23 @@ void describe("egressSend", () => {
     // Measured on Cloudflare: without this the edge decodes gzip/br on the way in, and the body reaches
     // hidden.ts already decoded (with a stale header locally), which it then refuses. The option takes
     // effect only on the fetch call, so a send that drops it must fail here.
-    const seen: Record<string, unknown>[] = [];
-    const real = globalThis.fetch;
-    // oxlint-disable-next-line typescript/no-unnecessary-type-assertion
-    globalThis.fetch = ((_input: unknown, init?: unknown) => {
-      seen.push((init ?? {}) as Record<string, unknown>);
-      return Promise.resolve(new Response("ok"));
-    }) as typeof fetch;
+    const fetched = mock.method(
+      globalThis,
+      "fetch",
+      (
+        _input: Request | string | URL,
+        _init?: RequestInit,
+      ): Promise<Response> => Promise.resolve(new Response("ok")),
+    );
     try {
       await KeyEgress.egressSend(new Request("https://api.example.com/v1/me"));
     } finally {
-      globalThis.fetch = real;
+      fetched.mock.restore();
     }
-    assert.equal(seen.length, 1);
-    assert.equal(seen[0]?.encodeResponseBody, "manual");
+    assert.equal(fetched.mock.callCount(), 1);
+    const init = fetched.mock.calls[0]?.arguments[1] ?? {};
+    const encode: unknown = Reflect.get(init, "encodeResponseBody");
+    assert.equal(encode, "manual");
   });
 });
 

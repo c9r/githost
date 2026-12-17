@@ -109,6 +109,14 @@ Where githost differs:
 - A person owns their projects; so do their agents.
 - An organization's owners administer its projects, and its members write to them (the project's base
   role, write by default).
+- An organization's agents stand by their grant's `organization_projects`, as GitHub's fine-grained
+  tokens do:
+  - `write` makes the organization's projects, which the organization owns and which record the agent
+    as their creator. It also writes to them as a member does.
+  - `read` reads them, and writes nothing.
+  - Without it, an agent the organization owns still reads them, as its members do. A person's agent
+    working inside the organization doesn't.
+  An agent's own account owns no projects.
 - Anyone reads a public project.
 - Adding an issue also takes reading it: its repository decides.
 - A fine-grained token can't change a project over REST yet, as for every account- or
