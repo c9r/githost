@@ -319,21 +319,35 @@ void describe("git on serve:system", () => {
         await git(work, "add", ".");
         await git(work, "commit", "-m", `wait ${version} ${String(n)}`);
         await git(work, "push", "origin", "HEAD:refs/heads/main");
+        // Two clones at once, one quiet: the one with --progress says whether they waited (on the
+        // same cover job), and the quiet one waited on keepalives alone (git-sideband.test.ts).
         const dir = join(tmp, `waited-v${version}-${String(n)}`);
-        const stderr = await gitStderr(
-          tmp,
-          "-c",
-          `protocol.version=${version}`,
-          "clone",
-          "--progress",
-          url,
-          dir,
-        );
-        await git(dir, "fsck", "--strict");
-        strictEqual(
-          (await git(dir, "rev-parse", "HEAD")).trim(),
-          (await git(work, "rev-parse", "HEAD")).trim(),
-        );
+        const quiet = join(tmp, `waited-q-v${version}-${String(n)}`);
+        const [stderr] = await Promise.all([
+          gitStderr(
+            tmp,
+            "-c",
+            `protocol.version=${version}`,
+            "clone",
+            "--progress",
+            url,
+            dir,
+          ),
+          git(
+            tmp,
+            "-c",
+            `protocol.version=${version}`,
+            "clone",
+            "-q",
+            url,
+            quiet,
+          ),
+        ]);
+        const tip = (await git(work, "rev-parse", "HEAD")).trim();
+        for (const d of [dir, quiet]) {
+          await git(d, "fsck", "--strict");
+          strictEqual((await git(d, "rev-parse", "HEAD")).trim(), tip);
+        }
         if (stderr.includes("building one pack for this repository's clones"))
           waited = dir;
         else await new Promise((r) => setTimeout(r, 1_000));
