@@ -282,7 +282,7 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
     ) : cols;
   })}
 </div>
-{max !== undefined && doneCount > 0 && <p class="small muted board-done">{doneCount} {label(done).toLowerCase()} · on the board</p>}
+{max !== undefined && doneCount > 0 && <p class="small muted board-done">{doneCount} {label(done).toLowerCase()} · in the Board view</p>}
 <p id="board-drag-hint" hidden>Press Space to pick it up, then the arrow keys to move it, and Space to drop it. Escape puts it back.</p>
 <script>
   // Which ends of a row of columns are clipped: `data-more="start end"`, for the fade.

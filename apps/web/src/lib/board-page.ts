@@ -1480,7 +1480,7 @@ export async function boardPage(
       ? {
           text:
             project === ""
-              ? "Now first on the board"
+              ? `Now first in ${rootName}`
               : `Now first in ${projectName}${firstRaw === "all" ? ` and in all of ${rootName}` : ""}`,
           column: params.get("uc") !== "" ? params.get("uc") : null,
           rank: params.get("ur") !== "" ? params.get("ur") : null,

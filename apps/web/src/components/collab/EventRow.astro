@@ -86,7 +86,7 @@ const from = e.handed_from;
 const col = (c: string | null | undefined) => (c ? titleOf(c) : "no column");
 const run = e.run ?? (ev === "moved" ? { from: e.from ?? null, to: e.to ?? null, moves: 1, reordered: false } : { from: null, to: null, moves: 0, reordered: true });
 const boardLine =
-  run.moves === 0 ? (run.reordered ? "reordered this on the board" : "")
+  run.moves === 0 ? (run.reordered ? "changed its place in the project's order" : "")
   : run.moves === 1 ? `moved this from ${col(run.from)} to ${col(run.to)}${run.reordered ? ", and reordered it" : ""}`
   : run.from === run.to ? `moved this ${run.moves} times, back to ${col(run.to)}`
   : `moved this ${run.moves} times, from ${col(run.from)} to ${col(run.to)}`;

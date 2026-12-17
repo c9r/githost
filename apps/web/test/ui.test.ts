@@ -3214,7 +3214,7 @@ void describe("server rendering", () => {
       /Assigned to you .* Quote-aware fields Due Dec 20 · Doing/,
     );
     assert.match(overview, /csv: quoting is next/);
-    assert.match(overview, /1 done · on the board/);
+    assert.match(overview, /1 done · in the Board view/);
     assert.equal((await get("nope")).status, 404);
     assert.equal((await get("nope/overview")).status, 404);
     const send = (fields: Record<string, string>) =>
