@@ -197,6 +197,31 @@ const moved = {
   match: [],
 } satisfies Fixture<Session.MovedBody, null>;
 
+const disk = {
+  name: "the session-moved consumer tells of a disk filling",
+  method: "POST",
+  route: "/session/disk",
+  path: "/session/disk",
+  account: "agent",
+  caller: {
+    kind: "service",
+    iss: "auth",
+    purpose: "runner-queue/moved",
+    for: "agent",
+  },
+  body: {
+    kind: "runner/disk",
+    agentId: ACCOUNTS.agent,
+    runner: "r1",
+    free: 1_000_000_000,
+    total: 8_000_000_000,
+    at: 1,
+  },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<Inbound.RunnerDiskMessage, null>;
+
 const wakeCheck = {
   name: "the wake consumer finds no session to wake",
   method: "POST",
@@ -864,6 +889,7 @@ const SESSION_FIXTURES = {
   stopStranger,
   liftStop,
   moved,
+  disk,
   wakeCheck,
   mod,
   listed,

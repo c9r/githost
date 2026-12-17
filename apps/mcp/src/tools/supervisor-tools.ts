@@ -521,7 +521,7 @@ const agents: Tool = {
   name: "agents",
   title: "Your reports",
   description:
-    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when; `now`, where its newest session stands (`moment`: `started`, `resumed`, `waiting` `until` a time, `failed` or `ended`; `why`, such as `start`, `turn`, `budget`, `stopped` or `runner-lost`; and `detail`, the runner's or Claude Code's own words), null when none is known; `may_start`, whether you may start it (`start_agent`); and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
+    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when; `now`, where its newest session stands (`moment`: `started`, `resumed`, `waiting` `until` a time, `failed` or `ended`; `why`, such as `start`, `turn`, `budget`, `stopped` or `runner-lost`; and `detail`, the runner's or Claude Code's own words), null when none is known, and left out, with `now_unread` saying why, where it couldn't be read (you don't read that agent's statuses, or its home didn't answer); `may_start`, whether you may start it (`start_agent`); and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
   inputSchema: object(
     {
       org: ORG,
@@ -582,13 +582,22 @@ const agents: Tool = {
         children: g.children,
         state: g.session.state,
         since: iso(g.session.since),
-        now: nowOut(now.get(g.key.accountId)),
+        // Absent, never null, where it couldn't be read: null says no session is known.
+        ...nowOf(now, g.key.accountId),
         may_start: g.mayStart,
         // A goal on a repository the caller can't read says nothing of it; words, to who answers for it.
         on: goalShown(g.goal, reads, g.mayStart) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
         ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
       })),
+      ...(now.unread.size === 0
+        ? {}
+        : {
+            now_unread:
+              "Where an agent stands now (`now`) is left out for " +
+              String(now.unread.size) +
+              " of these: its home didn't answer, or you don't read its statuses. Left out isn't idle.",
+          }),
       next: page.next,
     });
   },
@@ -596,40 +605,52 @@ const agents: Tool = {
 
 /**
  * Where each of `ids` stands now, from its owner's Tenant (1 call): its newest session moment, with
- * the runner's or Claude Code's words when it failed. None where the Tenant won't say.
+ * the runner's or Claude Code's words when it failed, for those whose statuses the caller reads.
+ * `unread` holds the rest, and every one when the Tenant didn't answer: never read as "no session
+ * known", which is what a null moment says.
  */
 async function sessionsNow(
   ctx: ToolContext,
   owner: number,
   ids: readonly number[],
-): Promise<ReadonlyMap<number, TenantClient.Status.AgentNow>> {
-  if (ids.length === 0) return new Map();
+): Promise<{
+  readonly now: ReadonlyMap<number, TenantClient.Status.AgentNow | null>;
+  readonly unread: ReadonlySet<number>;
+}> {
+  if (ids.length === 0) return { now: new Map(), unread: new Set() };
   try {
     const answer = await ctx.call(
       "repo",
       (token) =>
-        TenantClient.feedAgents(
+        TenantClient.feedAgentsNow(
           { TenantDomain: ctx.bindings.TenantDomain, token },
           { tenantId: owner },
           ids,
         ),
       "status",
     );
-    return new Map(
-      answer.agents.flatMap((s) =>
-        s.now === null ? [] : [[s.agentId, s.now]],
-      ),
-    );
+    const now = new Map(answer.agents.map((s) => [s.agentId, s.now]));
+    return { now, unread: new Set(ids.filter((id) => !now.has(id))) };
   } catch (error) {
-    // The list stands without it: refused, or the Tenant down, each is "none known".
-    if (error instanceof HttpError) return new Map();
+    // The list stands without it, said as not read: refused, or the Tenant down or on the release before.
+    if (error instanceof HttpError)
+      return { now: new Map(), unread: new Set(ids) };
     throw error;
   }
 }
 
+/** `now` for one agent, or nothing where it wasn't read (`now_unread` on the page says so). */
+function nowOf(
+  read: Awaited<ReturnType<typeof sessionsNow>>,
+  agentId: number,
+): { now?: ReturnType<typeof nowOut> } {
+  const n = read.now.get(agentId);
+  return n === undefined || read.unread.has(agentId) ? {} : { now: nowOut(n) };
+}
+
 /** A session moment as `agents` answers it: why it isn't running, in the runner's words too. */
-function nowOut(n: TenantClient.Status.AgentNow | undefined) {
-  return n === undefined
+function nowOut(n: TenantClient.Status.AgentNow | null) {
+  return n === null
     ? null
     : {
         moment: n.moment,

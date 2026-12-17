@@ -22,7 +22,8 @@ import migration0013 from "../../migrations/issues/0013-sub-issues.sql";
 import migration0014 from "../../migrations/issues/0014-subscriptions.sql";
 import migration0015 from "../../migrations/issues/0015-issue-types.sql";
 import migration0016 from "../../migrations/issues/0016-mention-heard.sql";
-import migration0017 from "../../migrations/issues/0017-mention-told.sql";
+import migration0017 from "../../migrations/issues/0017-imports.sql";
+import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -69,7 +70,8 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 14, name: "subscriptions", sql: migration0014 },
   { aspect: "issues", version: 15, name: "issue-types", sql: migration0015 },
   { aspect: "issues", version: 16, name: "mention-heard", sql: migration0016 },
-  { aspect: "issues", version: 17, name: "mention-told", sql: migration0017 },
+  { aspect: "issues", version: 17, name: "imports", sql: migration0017 },
+  { aspect: "issues", version: 18, name: "mention-told", sql: migration0018 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */

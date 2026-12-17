@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use gix::objs::Kind;
 use gix_pack::data::entry::Header;
 
-use super::{Cfg, Res, fill_lock, internal_get, listed_index, objects_dir, reclaim, upload};
+use super::{Located, Cfg, Res, fill_lock, internal_get, listed_index, objects_dir, reclaim, upload};
 
 /// Reads of packs in R2, by range.
 pub(crate) trait Ranges: Sync {
@@ -575,12 +575,12 @@ pub(crate) fn index(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::in
         Err(ureq::Error::StatusCode(404)) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    std::fs::create_dir_all(index_dir(cfg, repo))?;
+    std::fs::create_dir_all(index_dir(cfg, repo)).at(&index_dir(cfg, repo))?;
     let part = path.with_extension("part");
-    std::io::copy(&mut resp.into_body().into_reader(), &mut std::fs::File::create(&part)?)?;
+    std::io::copy(&mut resp.into_body().into_reader(), &mut std::fs::File::create(&part).at(&part)?).at(&part)?;
     let f = gix_pack::index::File::at(&part, gix::hash::Kind::Sha1)?;
     f.verify_checksum(&mut gix::progress::Discard, &std::sync::atomic::AtomicBool::new(false)).map_err(|e| format!("index {k}: {e}"))?;
-    std::fs::rename(&part, &path)?;
+    std::fs::rename(&part, &path).at(&path)?;
     Ok(Some(f))
 }
 

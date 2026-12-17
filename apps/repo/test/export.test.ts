@@ -222,6 +222,20 @@ describe("export: the tables", () => {
 });
 
 describe("RepoService /export", () => {
+  it("never copies what each agent spent on each issue here (rev-auth, program #389)", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO costs (subject, agent_id, budget_id, owner_id, micro_usd, at) VALUES ('#1', ?, 1, 1, 4200000, 1)",
+        OTHER_ID,
+      );
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    expect(m.tables.map((t) => t.name)).not.toContain("costs");
+    const res = await call(r.name, "GET", `/${m.id}/tables/costs`);
+    expect(res.status).toBe(404);
+  });
+
   it("snapshots a moment: rows changed, removed or added after it are paged as they were", async () => {
     const r = await repository("private");
     const pack = "r" + String(r.repoId) + "/1-x.pack";
