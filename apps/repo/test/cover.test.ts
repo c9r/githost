@@ -1602,6 +1602,58 @@ describe("a cover built for a tip that has since moved", () => {
     ]);
   });
 
+  it("asks for the next rest while the old one serves, once the packs since are half what a clone streams beside it", async () => {
+    await messy(989, []);
+    const { base, rest } = await baseAndRest(989);
+    const clone = async (wants: string[]) =>
+      (
+        await (
+          await fetchPlan(989, cloneHead(989, wants), false)
+        ).json<{
+          concat: { packs: string[] };
+        }>()
+      ).concat.packs;
+    // One push since: base, rest and it are 3 of a stream's 8, and nothing more is asked.
+    const one = await inRepo(989, (c) =>
+      pushed(c, 989, 3, "refs/heads/one", MAIN, OLD),
+    );
+    expect(await clone([MAIN, BASE, OLD])).toEqual([
+      base.key,
+      rest.key,
+      one.key,
+    ]);
+    expect(
+      await inRepo(989, (c) => CoverSql.selectCoverBuilding(c.sql, "rest")),
+    ).toBeUndefined();
+    // A second: 4 of 8. The clone streams the old rest, and the next is asked beside the base, built
+    // while this one serves.
+    const two = await inRepo(989, (c) =>
+      pushed(c, 989, 4, "refs/heads/two", MAIN, TOPIC),
+    );
+    expect(await clone([MAIN, BASE, OLD, TOPIC])).toEqual([
+      base.key,
+      rest.key,
+      one.key,
+      two.key,
+    ]);
+    const next = await inRepo(989, (c) =>
+      CoverSql.selectCoverBuilding(c.sql, "rest"),
+    );
+    expect(next).toMatchObject({ baseId: base.id });
+    // Once it's built, it serves, with nothing since.
+    await built(989, next?.jobId ?? "", 7, 210);
+    await inRepo(989, (c) => {
+      expect(
+        CoverOps.covered(
+          c.sql,
+          PacksSql.select(c.sql),
+          [MAIN, BASE, OLD, TOPIC],
+          Date.now(),
+        ),
+      ).toMatchObject({ rest: { jobId: next?.jobId }, since: [] });
+    });
+  });
+
   it("never counts a tip its ref left by a rewrite, set by a queue ref, set after the ask, or on a ref not at a head", async () => {
     await messy(998, []);
     const GONE = "6".repeat(40);

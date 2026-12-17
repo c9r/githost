@@ -165,6 +165,8 @@ async function planFetch(
     );
     if (c !== undefined) {
       clonePath(`streamed from the cover, not the stored packs: ${declined}`);
+      // The next cover, asked while this one serves: queued, started by the repository's alarm.
+      if (CoverOps.renewDue(c)) CoverOps.ask(context, now, head.wants);
       return {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         ...(await CoverOps.concatOf(context, forId, packs, c)),

@@ -33,6 +33,7 @@ import type { CodeActions } from "@githost/engine/contract";
 import {
   concatBytes,
   jobLost,
+  MAX_STREAM_BYTES,
   type Job,
   type FlightPlan,
   type PackJobReport,
@@ -162,6 +163,24 @@ const readyOf = (c: CoverSql.Cover | undefined): Ready | undefined =>
   c === undefined || c.objects === null || c.bytes === null
     ? undefined
     : { ...c, objects: c.objects, bytes: c.bytes };
+
+/**
+ * Whether a clone served `c` should also ask for the next cover, built while this one serves: once
+ * its packs since are half of what a clone streams beside it, by count or by bytes. Asked only by a
+ * clone refused, the next cover would make that clone wait for a build on a busy repository: here
+ * it's asked while the old one still serves, and swaps in when ready (rev-eng: no clone waits on a
+ * cover about to be replaced).
+ */
+function renewDue(c: Covered): boolean {
+  if (c.since.length === 0) return false;
+  const stored =
+    (c.base === undefined ? 0 : 1) + (c.rest === undefined ? 0 : 1);
+  const bytes = c.since.reduce((n, p) => n + p.bytes, 0);
+  return (
+    c.since.length + stored >= MAX_STREAM_PACKS / 2 ||
+    bytes >= MAX_STREAM_BYTES / 2
+  );
+}
 
 /**
  * The ready base, unless its ref has moved away since it was built: then it's dropped, with the rest
@@ -1366,6 +1385,7 @@ export type {
 };
 export {
   ask,
+  renewDue,
   bound,
   concatBytes,
   concatOf,
