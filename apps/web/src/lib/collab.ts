@@ -112,6 +112,11 @@ export interface QueueEntry {
   /** In GET …/merge-queue's list. */
   title?: string | null;
   user?: User | null;
+  /**
+   * Its queued merge failed while the one ahead is still undecided: the failure may be that one's, so
+   * it waits (githost's; GitHub's state stays UNMERGEABLE). In GET …/merge-queue's list and on a pull.
+   */
+  waiting_ahead?: boolean | undefined;
   /** The merge group head's required checks (null before it's built). */
   checks?: {
     state: "success" | "failure" | "pending";

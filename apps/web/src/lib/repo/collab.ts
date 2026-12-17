@@ -958,6 +958,7 @@ export function queueEntryOf(
             head_ref: e.group.ref,
             base_sha: e.group.base,
           },
+    waiting_ahead: e.waitingAhead,
     // The pull's title and who opened it; null when its row is gone.
     title: e.title,
     user: e.author === null ? null : who(e.author.accountId),
