@@ -19,6 +19,8 @@ import StateLabel from "../../components/StateLabel.astro";
 import { agentState, fundedRecently, stateWords, type AgentState } from "../../lib/account/agent-state";
 import { workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
+import PullRows from "../../components/agents/PullRows.astro";
+import { pullsShown } from "../../lib/account/agent-pulls";
 import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
@@ -34,7 +36,7 @@ import Pagination from "../../components/Pagination.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
-import { agentPath, issuePath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, issuePath, loginParam, profilePath, pullPath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
@@ -341,7 +343,11 @@ const fundedAt = Number.isFinite(fundedParam) && fundedParam > 0 ? fundedParam :
 // <when>", and nothing else, until it's started again.
 const st: AgentState = retired === null && halt !== null ? { state: "none", label: "Stopped", at: halt.at, live: false, by: halt.by, why: null, session: null, next: "none" } : agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null, fundedAt, now });
 // Its work in people's terms, from the events the page read (lib/account/work.ts).
-const work = workOf(events);
+// Its pull requests by what the viewer does with each (lib/account/agent-pulls.ts): put in front of
+// them, going wrong, landed. Its work below leaves out what these say.
+const pulls = a?.pulls === null || a?.pulls === undefined ? null : pullsShown(a.pulls);
+const pullHrefs = new Set((a?.pulls ?? []).map((p) => pullPath(p.repo, p.number)));
+const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Landed" || w.kind === "Opened" || w.kind === "Closed")));
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -428,12 +434,30 @@ const haltRunner = live === undefined ? null : (() => {
         </Confirm>
       )}
       {canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
+      {pulls !== null && pulls.ready.length > 0 && (
+        <section aria-labelledby="ready-h" class="pf-sec">
+          <div class="pf-head"><h2 id="ready-h">Ready for you</h2><span class="pf-sub">{pulls.ready.length === 1 ? "1 pull request" : `${pulls.ready.length} pull requests`}</span></div>
+          <PullRows pulls={pulls.ready} as="ready" labelledby="ready-h" />
+        </section>
+      )}
+      {pulls !== null && pulls.wrong.length > 0 && (
+        <section aria-labelledby="wrong-h" class="pf-sec">
+          <div class="pf-head"><h2 id="wrong-h">Going wrong</h2></div>
+          <PullRows pulls={pulls.wrong} as="wrong" labelledby="wrong-h" />
+        </section>
+      )}
       {on !== null && (
         <OnCard status={on.latest} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
           {canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} inCard />}
         </OnCard>
       )}
       {on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
+      {pulls !== null && pulls.landed.length > 0 && (
+        <section aria-labelledby="landed-h" class="pf-sec">
+          <div class="pf-head"><h2 id="landed-h">Landed</h2><span class="pf-sub">its pull requests merged, newest first</span></div>
+          <PullRows pulls={pulls.landed} as="landed" labelledby="landed-h" />
+        </section>
+      )}
       <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Its work</h2></div>
         {work.length === 0 ? (
