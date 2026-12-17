@@ -1133,6 +1133,32 @@ describe("the channel", () => {
   });
 });
 
+describe("a remove", () => {
+  it("is refused on a person's own computer: it's for a container's home", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const base = start("a-1", 901, "ann");
+    const res = await call(RN1, "POST", "/jobs", session("session"), {
+      ...base,
+      spec: {
+        kind: "remove",
+        agent: base.spec.agent,
+        session: "a-1",
+        path: "program/.git",
+      },
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ type: "not-a-container" });
+  });
+});
+
 describe("a start no runner takes", () => {
   /** Run the queue's alarm as if `ms` had passed since everything was queued, `quiet` since the last report. */
   async function later(ms: number, quiet = ms): Promise<void> {

@@ -50,6 +50,15 @@ function enqueue(
     return refuse("wrong-owner", "A runner runs only its owner's agents");
   if (r.agentId !== null && r.agentId !== body.agentId)
     return refuse("wrong-agent", "This container is another agent's");
+  // A remove is for a container's home, where a full disk leaves nothing else to free it. On a person's
+  // own computer it would let whoever may stop the agent delete files on that person's machine.
+  if (spec.kind === "remove" && r.kind !== "container")
+    throw new HttpError({
+      status: 422,
+      type: "not-a-container",
+      message:
+        "Removing a folder is for an agent's container; on a computer of its owner's, they remove it there",
+    });
   const ends = spec.kind === "stop" || spec.kind === "retire";
   if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
     return full(
