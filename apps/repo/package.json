@@ -60,7 +60,6 @@
     "./pushhooks-client": "./src/pushhooks/pushhooks-client.ts",
     "./record": "./src/record/record.ts",
     "./record-client": "./src/record/record-client.ts",
-    "./pushhooks-client": "./src/pushhooks/pushhooks-client.ts",
     "./record-views-file": "./src/record/record-views-file.ts",
     "./refs": "./src/refs/refs.ts",
     "./check-client": "./src/packs/check-client.ts",
