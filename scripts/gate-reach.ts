@@ -198,7 +198,7 @@ const RULES: readonly Rule[] = [
       "README.md",
       "CHANGELOG.md",
       "ARCHITECTURE.md",
-      "CLAUDE.md",
+      "AGENTS.md",
       "LICENSE",
       ".github/",
       ".gitignore",

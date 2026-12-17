@@ -4625,6 +4625,41 @@ describe("a role's guide (GET /record/guide)", () => {
     expect(paths).toEqual(["a.md", "f.md", "g.md", "h.md"]);
   });
 
+  it("reads the program's AGENTS.md, and a CLAUDE.md as Claude Code would: alone, importing AGENTS.md, or after it", () => {
+    const read = new Map<string, string | null>([
+      ["style.md", "Write plainly.\n"],
+    ]);
+    const program = (agents: string | null, claude: string | null) => {
+      const tops = RecordGuide.agentFiles(agents, claude);
+      return {
+        files: tops.map((t) => t.name),
+        imports: RecordGuide.importsOf(tops),
+        text: RecordGuide.programOf(tops, read),
+      };
+    };
+    expect(program(null, null)).toEqual({ files: [], imports: [], text: null });
+    // AGENTS.md alone, its import in place.
+    expect(program("# Rules\n@style.md\n", null)).toEqual({
+      files: ["AGENTS.md"],
+      imports: ["style.md"],
+      text: "# Rules\nWrite plainly.\n",
+    });
+    // A CLAUDE.md alone, as before AGENTS.md: read in its place.
+    expect(program(null, "# Old\n@style.md\n").text).toBe(
+      "# Old\nWrite plainly.\n",
+    );
+    // A CLAUDE.md that imports AGENTS.md: AGENTS.md in its place, read once, its own imports too.
+    expect(program("# Rules\n@style.md\n", "@AGENTS.md\n")).toEqual({
+      files: ["AGENTS.md", "CLAUDE.md"],
+      imports: ["style.md"],
+      text: "# Rules\nWrite plainly.\n",
+    });
+    // Someone else's CLAUDE.md with content of its own: after AGENTS.md, not lost.
+    expect(program("# Rules\n", "# Theirs\n").text).toBe(
+      "# Rules\n\n# Theirs\n",
+    );
+  });
+
   it("reads a program's kit from .githost/settings.json and mcp.json, refusing one that isn't what Claude Code takes", () => {
     expect(RecordGuide.kitOf(null, null)).toBeNull();
     const servers = {
