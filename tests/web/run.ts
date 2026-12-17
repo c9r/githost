@@ -1482,8 +1482,16 @@ jobs:
         expect(r.html.includes(t), `missing "${t}"`);
       const v = await audit("/notifications", r.html);
       expect(v.length === 0, v.join("\n    "));
-      const id = /name="id" value="([^"]+)"/.exec(r.html)?.[1];
-      expect(id !== undefined, "no thread id in a form");
+      // The mention's own row: other threads can reach ada's inbox at their own pace (keeper's
+      // invitation at setup, since invites-1), so the first id on the page may be another's.
+      const row = r.html
+        .split('<li class="thread')
+        .find((li) => li.includes("Describe the parser"));
+      const id =
+        row === undefined
+          ? undefined
+          : /name="id" value="([^"]+)"/.exec(row)?.[1];
+      expect(id !== undefined, "no thread id in the mention's row");
       const p = await b.post("/notifications", {
         action: "done",
         id,
@@ -1497,13 +1505,15 @@ jobs:
       expect(
         after.status === 200 &&
           after.html.includes("Done.") &&
-          !after.html.includes('name="id"'),
+          !after.html.includes(`name="id" value="${id}"`),
         "thread still listed after done",
       );
-      expect(
-        after.html.includes("No unread notifications"),
-        "no blankslate at inbox zero",
-      );
+      // Inbox zero only when nothing else reached ada: its blankslate is checked then.
+      if (!after.html.includes('name="id"'))
+        expect(
+          after.html.includes("No unread notifications"),
+          "no blankslate at inbox zero",
+        );
       const v2 = await audit("/notifications", after.html);
       expect(v2.length === 0, v2.join("\n    "));
     },

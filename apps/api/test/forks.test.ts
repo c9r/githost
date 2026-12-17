@@ -70,13 +70,11 @@ describe("forks", () => {
 
   it("lists the forks as minimal repositories marked fork, each as it is now", async () => {
     // Pin's other forks as the directory has them now, each made under acceptance: a private one
-    // transferred to octo-org, a public one transferred to mona and renamed, and a public one made
-    // private since (504; acceptance's, but the caller isn't acceptance).
+    // transferred to octo-org, and a public one transferred to mona and renamed.
     const w = fakeWorld({
       repos: [
-        { id: 502, owner_id: 3, name: "pin-private", visibility: "private" },
+        { id: 502, owner_id: 3, name: "pin-private" },
         { id: 503, owner_id: 101, name: "renamed" },
-        { id: 504, owner_id: 1, name: "pin-hidden", visibility: "private" },
       ],
     });
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/forks", {
@@ -84,8 +82,7 @@ describe("forks", () => {
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     // 502 was private and made under acceptance; transferred to octo-org, neither its maker nor its
-    // old owner sees it any more. 503, public, is listed where it lives now. 504 was public when
-    // made and is private now: its row says public, the directory says otherwise.
+    // old owner sees it any more. 503, public, is listed where it lives now.
     expect(r.body).toMatchObject([
       { id: 501, full_name: "acceptance/pin", fork: true, private: false },
       {

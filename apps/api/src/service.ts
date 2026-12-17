@@ -514,6 +514,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "restore"
   )
     return await post(() => UserAgents.postRestore(call, c));
+  if (
+    s.length === 4 &&
+    a === "orgs" &&
+    b !== undefined &&
+    c === "agents" &&
+    s[3] === "placeholders"
+  )
+    return await post(() => PrincipalsOps.postPlaceholder(call, b));
   if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
     return routing.request.method === "POST"
       ? await PrincipalsOps.postAgent(call, b)

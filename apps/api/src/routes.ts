@@ -4972,6 +4972,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
       "{name, display_name?, grant?}: an agent of the organization's, by an owner's full credential or their token with agents: write for it (then grant is required, inside the token): the org by login (1), the grant's repositories as the caller reads them (1), its Account POST /agents on the caller's seal (1), the chain's names (1). 403 for an agent, which makes its own on /user/agents. Any other field is 422. 201.",
   },
   {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/orgs/:org/agents/placeholders",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, created_at?}: a placeholder agent of the organization for an identity from before githost (an import's author), made already retired, with no token, session, grant or budget: the org by login (1), its Account's POST /agents/placeholders on the caller's seal (1), which decides who may (an owner, or an org agent with agents: write). 201 made, 200 there already; 409 names a real agent of that name, live or retired; a reserved name 422. Any other field is 422.",
+  },
+  {
     aspect: "rest",
     method: "GET",
     path: "/api/v3/orgs/:org/agents",

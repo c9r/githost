@@ -31,7 +31,7 @@ import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
 import { tally } from "../../lib/feed";
 import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, type Goal } from "../../lib/sessions";
+import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { atLeast, exactly, withParam, type Tally } from "../../lib/paging";
@@ -223,6 +223,8 @@ const compact = sess?.compact ?? { state: "none" as const, since: null, session:
 const live = sess?.live;
 // A retired agent's page reads as it was left: nothing on it acts, and auth would refuse it anyway.
 const retired = a?.retired ?? null;
+// A placeholder for an identity from before githost: never an agent that worked here.
+const imported = a?.imported === true;
 const canAct = sess !== null && !isSelf && retired === null;
 const runners = a?.runners ?? [];
 const owner = a?.agent.owner ?? null;
@@ -277,7 +279,7 @@ const tabs = [
 const revoked = a?.revoked === true;
 // Revoked or retired, nothing it holds works: no credentials to manage, nothing to revoke.
 const gone = revoked || retired !== null;
-const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(retired !== null ? [{ text: "Retired" }] : revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
+const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(imported ? [] : retired !== null ? [{ text: "Retired" }] : revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
@@ -317,7 +319,7 @@ const haltRunner = live === undefined ? null : (() => {
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
 })();
 ---
-<ProfileLayout login={login} kind={a !== null ? "Bot" : "User"} name={a?.name ?? person?.name ?? null} owner={owner !== null && owner !== "acceptance" ? owner : null} person={agentPerson} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
+<ProfileLayout login={login} kind={imported ? "unknown" : a !== null ? "Bot" : "User"} name={a?.name ?? person?.name ?? null} owner={owner !== null && owner !== "acceptance" ? owner : null} person={agentPerson} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={a?.createdAt ?? person?.createdAt ?? 0} /></dd>
     {(everywhere || repoCount !== null) && <><dt>Repositories</dt><dd>{everywhere ? "all" : repoCount}</dd></>}
@@ -325,7 +327,12 @@ const haltRunner = live === undefined ? null : (() => {
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} halted={halt !== null} />}
-  {retired !== null && (
+  {imported && (
+    <Flash title="From before githost." class="profile-flash retired-at">
+      This name stands for someone who wrote here before githost, brought in with the record so its history keeps its author. It was never an agent on githost, and can't act here.
+    </Flash>
+  )}
+  {retired !== null && !imported && (
     <Flash title="Retired." class="profile-flash retired-at">
       {retired.by === null ? "It was retired" : <>{retired.by === me.name ? "You" : <a href={retired.by.includes("/") ? agentPath(retired.by) : profilePath(retired.by)}>{retired.by}</a>} retired it</>}{" "}<Time at={retired.at} />. It does nothing now, and nobody can start it again. What it did stays: its activity, its sessions and their transcripts, and its budget.
       {retired.returned !== null && (retired.to !== null
@@ -642,7 +649,7 @@ const haltRunner = live === undefined ? null : (() => {
           <ul class="sheet sheet-rows ledger" aria-labelledby="bought-h">
             {spentOn.goals.map((g) => (
               <li class="item-row ledger-row">
-                <span class="ledger-what ink-links">{goalHref(g.goal) !== null ? <a href={goalHref(g.goal)!}>{goalWords(g.goal)}</a> : <q>{goalWords(g.goal)}</q>}<span class="muted"> · {g.turns} {g.turns === 1 ? "turn" : "turns"}</span></span>
+                <span class="ledger-what ink-links">{goalHref(g.goal) !== null ? <a href={goalHref(g.goal)!}>{goalWords(g.goal)}</a> : <q>{goalWords(g.goal)}</q>}</span>
                 <span class="ledger-amt" title={usdExact(g.spent)}>{usdRow(g.spent)}</span>
                 <span class="ledger-when muted"><Time at={g.lastAt} /></span>
               </li>

@@ -558,6 +558,22 @@ describe("RepoService /export", () => {
     expect((await call(r.name, "GET", "/" + kept.id)).status).toBe(200);
   });
 
+  it("counts in people only ids an account can have: every one counted is served (plain-actions, 2026-12-17)", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO watches (account_id, watch_id, ref, paths, created_at, updated_at) VALUES (-5, 'w1', 'main', '[]', 1, 1)",
+      );
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const people = m.tables.find((t) => t.name === "people");
+    const served = await body<{ rows: unknown[][] }>(
+      await call(r.name, "GET", `/${m.id}/tables/people`),
+    );
+    expect(served.rows.length).toBe(people?.rows);
+    expect(served.rows.map((row) => row[0])).not.toContain(-5);
+  });
+
   it("holds a snapshot while its client reads, and drops it HOLD_MS after the last read: a dead client frees the repository", async () => {
     const r = await repository("private");
     const m = await body<Manifest>(await call(r.name, "POST", ""), 201);

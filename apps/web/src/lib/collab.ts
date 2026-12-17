@@ -13,6 +13,11 @@ export interface User {
   site_admin?: boolean;
   /** A Bot's owner, whom it acts for; older rows have none, and type null where it wasn't kept. */
   agent_owner?: AgentOwner | null;
+  /**
+   * An imported identity: a placeholder agent for someone who wrote before githost (the directory's
+   * `placeholder`). Its bylines read "imported", never as an agent that worked here. Absent otherwise.
+   */
+  imported?: true | undefined;
 }
 /**
  * Someone as a sentence names them: an agent by its own name ("builder-1"), where the page has said
@@ -964,8 +969,10 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
 }
 
 /** The identity kind of a v3 user, for IdentityMark / Who. */
-export const kindOf = (u: User | null | undefined): Kind | "User" | "Bot" =>
-  u?.type === "Bot" ? "agent" : "user";
+export const kindOf = (
+  u: User | null | undefined,
+): Kind | "User" | "Bot" | "imported" =>
+  u?.imported === true ? "imported" : u?.type === "Bot" ? "agent" : "user";
 export const ms = (iso: string | null | undefined) =>
   iso !== null && iso !== undefined && iso !== "" ? Date.parse(iso) : 0;
 
