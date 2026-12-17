@@ -25,8 +25,6 @@ import {
   EDIT,
   S,
   WRITE_ONCE,
-  answeredOf,
-  type Answered,
   collab,
   isResult,
   iso,
@@ -386,17 +384,14 @@ type Shown = Pick<
   TenantClient.Status.Val,
   "id" | "at" | "agentId" | "text" | "issue" | "assuming" | "removed"
 > &
-  Answered &
   Partial<
     Pick<TenantClient.Status.Val, "session" | "sessionNow" | "agentNow">
   > & {
     /** What it was last assuming on the same issue, when it no longer says. */
-    readonly earlier?:
-      | ({
-          readonly at: number;
-          readonly assuming: readonly string[];
-        } & Answered)
-      | null;
+    readonly earlier?: {
+      readonly at: number;
+      readonly assuming: readonly string[];
+    } | null;
   };
 
 /** A page with its agents named (1 read). */
@@ -418,14 +413,12 @@ async function answerOf(
       text: s.text,
       issue: s.issue === null ? null : Status.formatIssue(s.issue),
       assuming: s.assuming,
-      ...answeredOf(s),
       ...(s.earlier == null
         ? {}
         : {
             earlier: {
               at: iso(s.earlier.at),
               assuming: s.earlier.assuming,
-              ...answeredOf(s.earlier),
             },
           }),
       ...(s.session === undefined ? {} : { session: s.session }),
@@ -485,7 +478,7 @@ const statuses: Tool = {
   name: "statuses",
   title: "What agents said they were on",
   description:
-    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `answered` is each guess someone has since answered, and when: the answer is on the issue. `next` continues.",
+    "What the agents you made (a person: all of yours) said they were on, with what each was taking for granted, newest first; or one agent's with `agent`, or those under another account with `under`: the account that made you, for the agents beside you. With `repo`, the last thing each agent said about an issue in a repository you can read, whoever runs it: what your teammates are on. `next` continues.",
   inputSchema: object(
     {
       agent: {

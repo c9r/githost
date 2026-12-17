@@ -22,7 +22,6 @@ import * as Issues from "../issues/issues.ts";
 import { rank } from "../repo/actions.ts";
 import { allows, can, type Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
-import * as RecordFeed from "./record-feed.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordSql from "./record-sql.ts";
@@ -133,7 +132,7 @@ async function issuesOf(
 ): Promise<Issues.Val[]> {
   const { sql, entity } = context;
   const read = rows.map((r) => {
-    const front = RecordFeed.frontOf(r.front);
+    const front = RecordSql.frontOf(r.front);
     return { r, front, assignees: RecordOps.assigneesOf(front) };
   });
   const people = await RecordPeople.people(
@@ -414,7 +413,6 @@ async function writerOf(
     access,
     asks === "triage" ? "issues:triage" : "issues:write",
     folder === null ? null : issueFilesOnly(folder),
-    "issue",
     to,
     asked,
   );
@@ -446,7 +444,6 @@ async function behalfOf(
   access: Repo.ContextAccess,
   action: "issues:triage" | "issues:write",
   paths: CanAnswer["paths"] | null,
-  what: "issue" | "question",
   to: RecordWrites.Target,
   /** can()'s answer for `action`, from a caller that has asked. */
   asked?: CanAnswer,
@@ -454,17 +451,13 @@ async function behalfOf(
   const answer = asked ?? (await can(access, action));
   if (!answer.inside || answer.subject.accountId === null)
     return forbidden(
-      what === "issue"
-        ? "this issue is a file, and changing it takes a role in the repository"
-        : "a question is a file here, and asking takes a role in the repository",
+      "this issue is a file, and changing it takes a role in the repository",
     );
   // Consent to githost's files is the owner's, never a role's: a file on the default branch of a
   // mirror, or of a repository shared with GitHub, splits the two. So say what to do instead.
   if (paths === null)
     return forbidden(
-      what === "question"
-        ? "This repository doesn't keep decisions yet. Open an issue with your question, or ask an admin to let githost keep decisions here."
-        : "This repository doesn't keep issues as files yet. Open a numbered issue, or ask an admin to let githost keep issues here.",
+      "This repository doesn't keep issues as files yet. Open a numbered issue, or ask an admin to let githost keep issues here.",
     );
   return RecordWrites.writerOf(
     access.context,
@@ -490,54 +483,6 @@ const narrowed = (
       : { ok: true as const };
     return theirs.ok ? githost.check(changed, complete) : theirs;
   },
-});
-
-/**
- * Who asks the question to be filed at `path`: one who may push it, or anyone with a role here and
- * issues: write, for whom githost commits that one new file, where it's a decision of a project's
- * (`.githost/` is the owner's consent, as it is for issues). They choose the folder; the file is
- * `named`, which githost made. ≤ 2 subrequests.
- */
-async function askerOf(
-  access: Repo.ContextAccess,
-  path: string,
-  named: string,
-): Promise<RecordWrites.Writer> {
-  // Every decision is read from the default branch, so that's where one is asked.
-  const direct = await pusherOf(access, path, "record");
-  if (direct !== null) return direct;
-  const { sql } = access.context;
-  const folder = RecordOps.questionsFolderOf(sql);
-  const answer = await behalfOf(
-    access,
-    "issues:write",
-    folder === null ? null : onlyPath(named),
-    "question",
-    "record",
-  );
-  if (folder !== null && !RecordOps.inProjectFolder(sql, path, folder))
-    throw new HttpError({
-      status: 422,
-      type: "validation",
-      message: `a question goes in a project's ${folder}/ folder: ${folder}/<name>.md for the repository's own`,
-    });
-  return answer;
-}
-
-/** The one path githost may write for someone who can't push. */
-const onlyPath = (path: string): CanAnswer["paths"] => ({
-  limited: false,
-  scopes: [],
-  check: (changed) =>
-    changed.every((p) => p === path)
-      ? { ok: true }
-      : {
-          ok: false,
-          status: 403,
-          reason: "only the question is written this way",
-          path: null,
-          source: "githost",
-        },
 });
 
 /** Whether the caller is who githost saw add the file at `path`; a commit's author line isn't asked. */
@@ -938,7 +883,7 @@ async function change(
   const { sql, ports } = context;
   const row = rowAt(sql, f.path);
   if (row.oid === null) return gone("issue");
-  const front = RecordFeed.frontOf(row.front);
+  const front = RecordSql.frontOf(row.front);
   const closed = row.is_closed !== 0;
   const keys = RecordOps.issueKeysOf(
     sql,
@@ -1255,7 +1200,6 @@ async function list(
 export {
   numberedRow,
   issuesOf,
-  askerOf,
   writerOf,
   editorOf,
   speakerOf,

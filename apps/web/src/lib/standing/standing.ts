@@ -5,7 +5,6 @@
 //
 // Pure, so the counting is tested without a server (test/standing.test.ts). ./read.ts does the reads.
 
-import { answerTo, type Answered } from "./answered.ts";
 import { runOf, speaksNow, type Sessions } from "./run.ts";
 import {
   firstDifference,
@@ -30,8 +29,6 @@ export interface Status extends Sessions {
   readonly text: string;
   readonly issue: NamedIssue | null;
   readonly assuming: readonly string[];
-  /** Which of those someone answered; an agent's next words on the issue leave them behind. */
-  readonly answered: readonly Answered[];
 }
 
 /** An agent as the statuses' reader answers: its newest status, and when it last acted in this repository. */
@@ -103,8 +100,6 @@ export interface Assumption<C extends BoardCard> {
   readonly index: number;
   readonly text: string;
   readonly card: C | null;
-  /** What someone said to it; null while nobody has. */
-  readonly answered: Answered | null;
 }
 
 /** How many agents the first line counts, and where each one says it is. They add up to `total`. */
@@ -187,14 +182,12 @@ export interface StandingInput<C extends BoardCard> {
   /** Whether an agent's credentials are revoked: it can't be working, whatever it last said. */
   readonly isRevoked: (agentId: number) => boolean;
   readonly now: number;
-  /** The guess the viewer just answered: it keeps the place it had, so their words are where they wrote them. */
-  readonly told?: (agentId: number, status: number, index: number) => boolean;
 }
 
 export function standingOf<C extends BoardCard>(
   input: StandingInput<C>,
 ): Standing<C> {
-  const { repoId, open, firstAt, isAgent, isRevoked, now, told } = input;
+  const { repoId, open, firstAt, isAgent, isRevoked, now } = input;
   const order = inRankOrder(open);
   const place = new Map(order.map((c, i) => [c.path, i]));
   const byPath = new Map(open.map((c) => [c.path, c]));
@@ -265,10 +258,6 @@ export function standingOf<C extends BoardCard>(
       ? order.length
       : (place.get(ranked.path) ?? order.length);
   };
-  const settled = (a: Assumption<C>): number =>
-    Number(
-      a.answered !== null && told?.(a.agentId, a.said.id, a.index) !== true,
-    );
   const assuming = here
     .flatMap((a) => {
       const from = assumedIn(a);
@@ -280,13 +269,10 @@ export function standingOf<C extends BoardCard>(
             index,
             text,
             card: cardOf(from),
-            answered: answerTo(from.answered, index) ?? null,
           }));
     })
     .sort((a, b) =>
       firstDifference(
-        // What the viewer's words can still change comes first.
-        settled(a) - settled(b),
         places(a.card) - places(b.card),
         b.said.at - a.said.at,
         a.index - b.index,

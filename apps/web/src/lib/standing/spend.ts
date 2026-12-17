@@ -11,6 +11,7 @@
 
 import * as BudgetClient from "@githost/auth/budget-client";
 import { HttpError } from "@githost/lib/http-error";
+import type * as Spend from "@githost/repo/spend";
 import * as SpendClient from "@githost/repo/spend-client";
 import type { Services } from "../services/request";
 import { askOf, shownOf, type SpentHere } from "./spent";
@@ -28,10 +29,11 @@ const unlessRefused = <T>(p: Promise<T>): Promise<T | null> =>
     throw e;
   });
 
-/** What the viewer may see spent on issues in repository `repoId`. */
+/** What the viewer may see spent on issues in repository `repoId`, or on one issue there. */
 export async function spentHere(
   s: Services,
   repoId: number,
+  issue?: Spend.Issue,
 ): Promise<SpentHere> {
   if (s.viewerId === null) return NOTHING;
   const env = await s.env();
@@ -46,7 +48,7 @@ export async function spentHere(
           token: await s.claimOn("repo", "collab", on),
         },
         repoId,
-        { limit: ROWS, issue: undefined },
+        { limit: ROWS, issue },
       );
     }),
   );
