@@ -72,6 +72,15 @@ pub(crate) const WAIT_CAP: Duration = Duration::from_secs(5);
 
 /// The longest a job (a cover, a repack) waits for a permit: it has no client waiting on a stream.
 pub(crate) const JOB_WAIT_CAP: Duration = Duration::from_secs(1800);
+/// A repack merging at most this many pack bytes is admitted as a request, not a job
+/// ([`Gate::admit_merge`]). A push from a repository that doesn't share the remote's refs (a fresh
+/// clone, a fork, rewritten history) lands a pack holding duplicates, which keeps every clone from
+/// streaming the stored packs until a repack merges it away: a few objects, often a few hundred
+/// bytes. As a job it went only when no job was held and no request queued, so it waited behind a
+/// whole repository's cover or flight (githost.ai r117, 2026-12-17: 45 s for 1 object of 171
+/// bytes), and each clone meanwhile was built whole (first byte 11-29 s). A duplicate pack from such
+/// a push is this size or smaller (eng-flight).
+pub(crate) const SMALL_MERGE_BYTES: u64 = 16 * MIB;
 
 /// How long a finished flight's file stays after its last reader.
 const LINGER: Duration = Duration::from_secs(600);
@@ -352,6 +361,19 @@ impl Gate {
     /// history would turn every clone behind it into "busy" at [`WAIT_CAP`].
     pub(crate) fn admit_job(&'static self, weight: u64) -> Result<Permit, Busy> {
         self.enter(weight, JOB_WAIT_CAP, true)
+    }
+
+    /// A repack's permit for a merge of `merged` pack bytes and `objects` objects, at its
+    /// [`build_weight`]: a job's, or a request's when the merge is at most [`SMALL_MERGE_BYTES`].
+    /// As a request it queues in turn with clones, and goes in beside a job while the memory holds
+    /// both ([`Self::beside_jobs`]), so it's no way around the memory gate; it waits at most
+    /// [`JOB_WAIT_CAP`], as a job does.
+    pub(crate) fn admit_merge(&'static self, merged: u64, objects: u64) -> Result<Permit, Busy> {
+        if merged <= SMALL_MERGE_BYTES {
+            self.enter(build_weight(objects), JOB_WAIT_CAP, false)
+        } else {
+            self.admit_job(build_weight(objects))
+        }
     }
 
     fn enter(&'static self, weight: u64, cap: Duration, job: bool) -> Result<Permit, Busy> {
@@ -1807,6 +1829,27 @@ mod tests {
         let g = leak(Gate::new("t", 100, 0));
         let _job = g.admit_job(150).expect("alone");
         assert!(g.admit(1, Duration::from_millis(50)).is_err());
+    }
+
+    #[test]
+    fn a_small_merge_goes_in_beside_a_job_and_a_large_one_waits() {
+        // A merge of a duplicate pack's few objects isn't held behind a whole repository's cover:
+        // admitted as a request, it goes in beside the job while the memory holds both.
+        let g = leak(Gate::new("t", build_weight(1), 1 << 50));
+        let cover = g.admit_job(2 * build_weight(1)).expect("alone, past the budget");
+        let small = g.admit_merge(171, 1).expect("beside the cover");
+        assert!(!small.job);
+        drop(small);
+        // A merge past the bound is a job still: it doesn't go in beside another.
+        let big = std::thread::spawn(move || g.admit_merge(SMALL_MERGE_BYTES + 1, 1).map(|p| p.job));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(g.status().queued, 1, "the large merge waits");
+        drop(cover);
+        assert_eq!(big.join().unwrap().ok(), Some(true));
+        // Without a memory figure, nothing goes in beside a job, small merge or not.
+        let g = leak(Gate::new("t", 100, 0));
+        let _job = g.admit_job(150).expect("alone");
+        assert!(g.enter(build_weight(1), Duration::from_millis(50), false).is_err());
     }
 
     #[test]
