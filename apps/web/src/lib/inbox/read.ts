@@ -17,6 +17,7 @@ import {
   issuePath,
   pullPath,
   releasePath,
+  repoActionsPath,
   repoPath,
   runPath,
 } from "../format";
@@ -30,7 +31,9 @@ export type Thread = Notifications.NotificationThread;
 
 /** The subject's number, from its URL (…/pulls/7, …/issues/7); null when it has none. */
 export const numberOf = (t: Thread): string | null =>
-  /\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url)?.[1] ?? null;
+  t.subject.url === null
+    ? null
+    : (/\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url)?.[1] ?? null);
 
 /** The UI names acceptance repositories by their bare name (lib/format.ts); goes when web drops them (plat-fetch's acceptance-urls). */
 const handleOf = (full: string): string =>
@@ -70,8 +73,11 @@ export function pageOf(
   // An issue file with its number opens as the issue it is (its subject URL is the issue's).
   if (n !== null && (t.subject.type === "Issue" || t.subject.type === "File"))
     return issuePath(r, n);
-  if (t.subject.type === "Hook")
+  if (t.subject.type === "Hook" && t.subject.url !== null)
     return hookPage(r, t.subject.url) ?? repoPath(r);
+  // A build's thread has no URL on the wire, as GitHub sends a CheckSuite's: its repository's runs,
+  // where the failed one is first, until the thread carries its own page.
+  if (t.subject.type === "CheckSuite") return repoActionsPath(r);
   // GitHub's URL for accepting or declining (design-pages builds the page).
   if (t.subject.type === "RepositoryInvitation")
     return `${repoPath(r)}/invitations`;

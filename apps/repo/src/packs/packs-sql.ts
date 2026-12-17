@@ -22,7 +22,8 @@ import migration0011 from "../../migrations/packs/0011-reach.sql";
 import migration0012 from "../../migrations/packs/0012-receive-upload.sql";
 import migration0013 from "../../migrations/packs/0013-cover-base.sql";
 import migration0014 from "../../migrations/packs/0014-cover-floor.sql";
-import migration0015 from "../../migrations/packs/0015-cover-flight.sql";
+import migration0015 from "../../migrations/packs/0015-cover-reach.sql";
+import migration0016 from "../../migrations/packs/0016-cover-flight.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -51,7 +52,8 @@ const packsMigrations: readonly Migration[] = [
   },
   { aspect: "packs", version: 13, name: "cover-base", sql: migration0013 },
   { aspect: "packs", version: 14, name: "cover-floor", sql: migration0014 },
-  { aspect: "packs", version: 15, name: "cover-flight", sql: migration0015 },
+  { aspect: "packs", version: 15, name: "cover-reach", sql: migration0015 },
+  { aspect: "packs", version: 16, name: "cover-flight", sql: migration0016 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
