@@ -294,6 +294,7 @@ function make(
       ...gridQuery({ groups: { after: null } }, PER_CELL),
       startField: o.startField ?? null,
       targetField: o.targetField ?? null,
+      markers: o.markers ?? null,
       window,
     }),
     roadmapMoreQuery: (window) =>
@@ -303,6 +304,7 @@ function make(
             ...gridQuery({ cell: more }, MAX_PER_CELL),
             startField: o.startField ?? null,
             targetField: o.targetField ?? null,
+            markers: o.markers ?? null,
             window,
           },
   };

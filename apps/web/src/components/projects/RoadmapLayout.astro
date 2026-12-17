@@ -45,7 +45,7 @@ const settings: Projects.RoadmapSettings = {
   startField: o.startField ?? read.applied.startField ?? view.roadmap.startField,
   targetField: o.targetField ?? read.applied.targetField ?? view.roadmap.targetField,
   zoom: o.zoom ?? view.roadmap.zoom,
-  markers: o.markers ?? view.roadmap.markers,
+  markers: read.applied.markers,
 };
 /** This page with a roadmap change; every other override is kept. */
 type Change = { zoom?: Zoom; at?: string | undefined; startField?: number; targetField?: number; markers?: readonly Projects.RoadmapMarker[] };
