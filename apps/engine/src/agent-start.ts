@@ -15,7 +15,9 @@ const GATEWAY_HOST = "gateway.internal";
  * What an agent's container starts with (crates/githostd/Dockerfile): nothing that's a secret. `keys`: the
  * stand-ins for its saved keys and what makes programs trust the intercept (agent-keys.ts), passed on by
  * githostd to its sessions by name; none adds nothing, so a container without keys starts as before.
- * `size`: the instance type, as whoever started the agent chose it (lib's agent-size.ts).
+ * `size`: the instance type, as whoever started the agent chose it (lib's agent-size.ts). `secrets`: the codespace
+ * secrets' values and GITHOST_SECRET_ENV naming them (codespace-secrets.ts), which githostd gives to processes
+ * only; never named in GITHOST_PASS_ENV, whose values it writes to a settings file.
  */
 function agentStart(
   image: string | undefined,
@@ -23,13 +25,16 @@ function agentStart(
   claude: "key" | "token",
   keys: Readonly<Record<string, string>> = {},
   size: AgentSize = DEFAULT_AGENT_SIZE,
+  secrets: Readonly<Record<string, string>> = {},
 ): ContainerStartupOptions {
   const names = Object.keys(keys);
   return {
     ...(image !== undefined ? { image } : {}),
     instance: size,
     env: {
-      // First, so nothing of githost's own can be named over (agent-keys.ts keeps such names out too).
+      // First, so nothing of githost's own can be named over (agent-keys.ts and codespace-secrets.ts keep such
+      // names out too). A saved key's stand-in over a secret of its name (container-domain.ts drops that one).
+      ...secrets,
       ...keys,
       GITHOST_URL: origin,
       GITHOST_GATEWAY: "http://" + GATEWAY_HOST,
