@@ -1,0 +1,168 @@
+---
+/**
+ * Changing a bar's dates on a Project's roadmap by pointer and keyboard. Each change ends in the row's own
+ * dates form (RoadmapLayout's popover), which posts one write of the item's start and target fields; so this
+ * script only moves the bar and fills the form, and without it the form still works.
+ *
+ * - Pointer: press and move 4px to lift. The body moves both dates; the 8px ends change one. A pill reads
+ *   out the dates. Snaps to days. A press without movement opens the item, as GitHub's does (a draft, which
+ *   has no page, opens its dates). Touch lifts on a 350ms long press, so a swipe still scrolls.
+ * - Keyboard: Space lifts; ← → a day, Shift a week; Alt changes only the end; Enter or Space saves, Escape
+ *   puts it back. A polite live region says where it is. Enter on a bar that isn't lifted opens the item.
+ * - Only bars with both dates, from date fields, move this way: an iteration's bar changes by its dates
+ *   popover (GitHub's, too, doesn't drag iteration bars).
+ */
+---
+<script>
+  const MS = 86_400_000;
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const label = (d: number) => {
+    const t = new Date(d * MS);
+    return `${MONTHS[t.getUTCMonth()] ?? ""} ${t.getUTCDate()}`;
+  };
+  const length = (n: number) => (n === 1 ? "1 day" : n < 15 ? `${n} days` : n < 60 ? `${Math.round(n / 7)} weeks` : `${Math.round(n / 30.4)} months`);
+
+  type Mode = "move" | "start" | "end";
+  type Lift = { bar: HTMLElement; mode: Mode; s0: number; e0: number; ds: number; de: number; readout: HTMLElement; left: string; width: string };
+
+  for (const rm of document.querySelectorAll<HTMLElement>("[data-rm]")) {
+    const origin = Math.floor(Date.parse(`${rm.dataset.start ?? ""}T00:00:00Z`) / MS);
+    const px = Number(rm.dataset.px);
+    const live = rm.querySelector<HTMLElement>("[data-rm-live]");
+    const frame = rm.querySelector<HTMLElement>("[data-rm-frame]");
+    const iso = (d: number) => new Date((origin + d) * MS).toISOString().slice(0, 10);
+    let lift: Lift | undefined;
+    let swallow = false;
+
+    const next = (l: Lift) => {
+      let s = l.s0 + l.ds;
+      let e = l.e0 + l.de;
+      if (e < s) [s, e] = l.mode === "start" ? [e, e] : [s, s];
+      return { s, e };
+    };
+    const say = (l: Lift) => {
+      const { s, e } = next(l);
+      const text = `${label(origin + s)} – ${label(origin + e)} · ${length(e - s + 1)}`;
+      l.readout.textContent = text;
+      l.bar.style.left = `calc(${s} * var(--day))`;
+      l.bar.style.width = `max(calc(${e - s + 1} * var(--day)), 10px)`;
+      // The readout starts where the bar comes out from under the titles column, so it stays readable.
+      const col = l.bar.closest(".rm-row")?.querySelector<HTMLElement>(".rm-t");
+      const under = col === null || col === undefined ? 0 : col.getBoundingClientRect().right + 6 - l.bar.getBoundingClientRect().left;
+      l.readout.style.left = `${Math.max(0, under)}px`;
+      return `${l.bar.dataset.title ?? ""}, ${text}`;
+    };
+    const outOf = (bar: HTMLElement) => {
+      const out = bar.nextElementSibling;
+      return out instanceof HTMLElement && out.classList.contains("rm-outlabel") ? out : undefined;
+    };
+    const begin = (bar: HTMLElement, mode: Mode): Lift => {
+      const readout = document.createElement("span");
+      readout.className = "rm-readout";
+      bar.append(readout);
+      bar.classList.add("rm-lifted");
+      outOf(bar)?.classList.add("rm-out-lifted");
+      const l: Lift = { bar, mode, s0: Number(bar.dataset.s), e0: Number(bar.dataset.e), ds: 0, de: 0, readout, left: bar.style.left, width: bar.style.width };
+      say(l);
+      return l;
+    };
+    const end = (l: Lift, commit: boolean) => {
+      l.readout.remove();
+      l.bar.classList.remove("rm-lifted");
+      outOf(l.bar)?.classList.remove("rm-out-lifted");
+      lift = undefined;
+      const { s, e } = next(l);
+      const same = l.ds === 0 && l.de === 0;
+      if (!commit || same) {
+        l.bar.style.left = l.left;
+        l.bar.style.width = l.width;
+        if (live !== null && !same) live.textContent = `${l.bar.dataset.title ?? ""}: put back.`;
+        return;
+      }
+      const form = rm.querySelector<HTMLFormElement>(`form[data-dates="${CSS.escape(l.bar.dataset.item ?? "")}"]`);
+      const dates = form === null ? [] : [...form.querySelectorAll<HTMLInputElement>("input[data-date]")];
+      if (form === null || dates.length !== 2) return;
+      dates[0]!.value = iso(s);
+      dates[1]!.value = iso(e);
+      l.bar.setAttribute("aria-busy", "true");
+      if (live !== null) live.textContent = `${l.bar.dataset.title ?? ""}: saving.`;
+      form.requestSubmit();
+    };
+    const openDates = (bar: HTMLElement) => {
+      const pop = document.getElementById(bar.dataset.pop ?? "");
+      if (pop !== null) pop.showPopover();
+    };
+
+    // Pointer: lift after 4px (touch: after a 350ms hold), then follow in whole days.
+    rm.addEventListener("pointerdown", (ev) => {
+      const target = ev.target instanceof Element ? ev.target : null;
+      const bar = target?.closest<HTMLElement>("[data-bar][data-edit]") ?? null;
+      if (bar === null || ev.button !== 0 || lift !== undefined) return;
+      const hit = target?.closest(".rm-handle");
+      const mode: Mode = hit?.classList.contains("rm-handle-s") === true ? "start" : hit?.classList.contains("rm-handle-e") === true ? "end" : "move";
+      const x0 = ev.clientX, sl0 = frame?.scrollLeft ?? 0;
+      let held = ev.pointerType !== "touch";
+      let l: Lift | undefined;
+      const timer = ev.pointerType === "touch" ? window.setTimeout(() => { held = true; l = lift = begin(bar, mode); bar.setPointerCapture(ev.pointerId); }, 350) : 0;
+      const move = (e: PointerEvent) => {
+        const dx = e.clientX - x0 + ((frame?.scrollLeft ?? 0) - sl0);
+        if (!held) { if (Math.abs(e.clientX - x0) > 8) cleanup(); return; }
+        if (l === undefined) { if (Math.abs(dx) < 4) return; l = lift = begin(bar, mode); bar.setPointerCapture(e.pointerId); }
+        e.preventDefault();
+        const d = Math.round(dx / px);
+        if (mode !== "end") l.ds = d;
+        if (mode !== "start") l.de = d;
+        say(l);
+        if (frame !== null) {
+          const r = frame.getBoundingClientRect();
+          if (e.clientX > r.right - 40) frame.scrollLeft += 12;
+          else if (e.clientX < r.left + (rm.querySelector<HTMLElement>(".rm-corner")?.offsetWidth ?? 0) + 40) frame.scrollLeft -= 12;
+        }
+      };
+      const up = () => { const was = l; cleanup(); if (was !== undefined) { swallow = true; end(was, true); } };
+      const cancel = () => { const was = l; cleanup(); if (was !== undefined) end(was, false); };
+      const cleanup = () => {
+        window.clearTimeout(timer);
+        bar.removeEventListener("pointermove", move);
+        bar.removeEventListener("pointerup", up);
+        bar.removeEventListener("pointercancel", cancel);
+      };
+      bar.addEventListener("pointermove", move);
+      bar.addEventListener("pointerup", up);
+      bar.addEventListener("pointercancel", cancel);
+    });
+    // A drag isn't a click: don't open the item after one. A draft's bar (no page) opens its dates.
+    rm.addEventListener("click", (ev) => {
+      const bar = ev.target instanceof Element ? ev.target.closest<HTMLElement>("[data-bar]") : null;
+      if (bar !== null && swallow) { ev.preventDefault(); ev.stopPropagation(); }
+      else if (bar !== null && !bar.hasAttribute("href")) { ev.preventDefault(); openDates(bar); }
+      swallow = false;
+    }, true);
+
+    rm.addEventListener("keydown", (ev) => {
+      const target = ev.target instanceof Element ? ev.target : null;
+      const bar = target?.closest<HTMLElement>("[data-bar]") ?? null;
+      if (bar === null) return;
+      if (lift === undefined) {
+        if (ev.key === " " && bar.hasAttribute("data-edit")) {
+          ev.preventDefault();
+          lift = begin(bar, "move");
+          if (live !== null) live.textContent = `Picked up ${say(lift)}. Arrows move it a day, Shift a week, Alt changes its end. Enter saves, Escape puts it back.`;
+        } else if (ev.key === "Enter" && !bar.hasAttribute("href")) { ev.preventDefault(); openDates(bar); }
+        return;
+      }
+      const l = lift;
+      if (ev.key === "Escape") { ev.preventDefault(); end(l, false); return; }
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); end(l, true); return; }
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      ev.preventDefault();
+      const d = (ev.key === "ArrowLeft" ? -1 : 1) * (ev.shiftKey ? 7 : 1);
+      l.mode = ev.altKey ? "end" : "move";
+      if (l.mode === "move") { l.ds += d; l.de += d; } else l.de += d;
+      const said = say(l);
+      if (live !== null) live.textContent = said;
+      bar.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    rm.addEventListener("focusout", (ev) => { if (lift !== undefined && ev.target === lift.bar) end(lift, false); });
+  }
+</script>
