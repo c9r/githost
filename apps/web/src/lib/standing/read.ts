@@ -293,11 +293,6 @@ export async function readStanding(
         : countWords(standing.count, {
             more: said.more,
             yours: said.agents.every((a) => a.ownerId === s.viewerId),
-            // On the owner's own page an agent is its short name, as everywhere else on it.
-            name: (id) => {
-              const u = who(id);
-              return agentShown(u.login, u.agent_owner?.login ?? owner);
-            },
             assigned: (standing.rows[0]?.assigned ?? []).map((a) =>
               agentShown(a, owner),
             ),

@@ -3,7 +3,8 @@
  * One thing the viewer said to agents here (a question or a correction): their comment's first words, on which issue and when, and
  * under it, for each agent it mentioned, whether its session heard it and when (linking the session),
  * whether it has said what it's on since, in its own words, and, when it hasn't heard, why: its
- * session is over (with a restart), or it's asleep until a time (lib/standing/after.ts).
+ * session is over (with a restart; how it ended is Since's to tell), or it's asleep for a while
+ * (lib/standing/after.ts).
  *
  * @example <Asked asked={a} href="/geo/relay/issues/12" title="Seams between tiles at zoom 14" agents={[{ agent: who(21), heard: null, since: null, run: { kind: "at-work" } }]} />
  */
@@ -12,7 +13,7 @@ import { accountPath, agentShown, sessionPath } from "../../lib/format";
 import type { User } from "../../lib/collab";
 import type { Asked } from "../../lib/standing/after";
 import { firstWords } from "../../lib/standing/after";
-import { notNowWords } from "../../lib/standing/run";
+import { sleepsFor } from "../../lib/standing/run";
 interface Props {
   asked: Asked;
   /** The issue's page, where the comment is. */
@@ -29,11 +30,11 @@ const called = (u: User) => (u.type === "Bot" ? agentShown(u.login, u.agent_owne
 <div class="asked">
   <p class="asked-q ink-links">You said to {agents.map((a, i) => <>{i > 0 && (i === agents.length - 1 ? " and " : ", ")}{called(a.agent)}</>)} on <a href={`${href}#issuecomment-${asked.commentId}`}>{title ?? `#${asked.issue}`}</a>, <Time at={asked.at} />{asked.words !== "" && <>: <q>{asked.words}</q></>}</p>
   <ul class="asked-a">
-    {agents.map(({ agent, heard, since, run }) => { const why = heard === null ? notNowWords("It", run) : undefined; const again = run.kind === "over" ? restart?.(agent) : undefined; const name = <a href={accountPath(agent.login, "agent")}>{called(agent)}</a>; const said = since !== null && <>has said what it's on since, <Time at={since.at} />: <q>{firstWords(since.text)}</q></>; return (
+    {agents.map(({ agent, heard, since, run }) => { const again = run.kind === "over" ? restart?.(agent) : undefined; const name = <a href={accountPath(agent.login, "agent")}>{called(agent)}</a>; const said = since !== null && <>has said what it's on since, <Time at={since.at} />: <q>{firstWords(since.text)}</q></>; return (
       <li>
         {heard !== null
           ? <>{name} <a href={heard.session !== null ? sessionPath(agent.login, heard.session) : accountPath(agent.login, "agent")}>heard you</a> <Time at={heard.at} />{since !== null ? <>, and {said}</> : <>, and hasn't said anything since.</>}</>
-          : <>{name} hasn't heard you yet.{run.kind === "over" && why !== undefined && <> {why} <Time at={run.at} />{run.detail !== undefined && <> ({run.detail})</>}.{again !== undefined && <> <a href={again}>Restart it</a>.</>}</>}{run.kind === "waiting" && <> It's asleep until <Time at={run.until} />, and hears you then.</>}{since !== null && <> It {said}</>}</>}
+          : <>{name} hasn't heard you yet.{run.kind === "over" && <> Its session is over{again !== undefined ? <>: <a href={again}>restart it</a></> : ""}.</>}{run.kind === "waiting" && <> It's asleep for {sleepsFor(run.until, Date.now())}, and hears you then.</>}{since !== null && <> It {said}</>}</>}
       </li>
     ); })}
   </ul>

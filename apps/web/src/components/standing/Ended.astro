@@ -1,0 +1,31 @@
+---
+/**
+ * Sessions that ended, one to a line, in "Since you were last caught up": what happened and when, the
+ * runner's own first line where a turn failed, and "Restart it" where the viewer may (their own
+ * agent). The one place Standing says how a session ended, so it's also where to act on it.
+ *
+ * @example <Ended ended={[{ agentId: 7, words: "tiler's last turn failed", at, detail: "API Error: 529 overloaded", restart: "/agents/stopped" }]} />
+ */
+import Time from "../Time.astro";
+interface Props {
+  ended: readonly {
+    readonly agentId: number;
+    /** "tiler's last turn failed", "indexer was stopped" (lib/standing/run.ts notNowWords). */
+    readonly words: string;
+    readonly at: number;
+    readonly detail: string | undefined;
+    readonly restart: string | undefined;
+  }[];
+}
+const { ended } = Astro.props;
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+---
+<ul class="ended ink-links">
+  {ended.map((e) => (
+    <li>{capital(e.words)} <Time at={e.at} />{e.detail !== undefined && <>: {e.detail}</>}.{e.restart !== undefined && <> <a href={e.restart}>Restart it</a></>}</li>
+  ))}
+</ul>
+<style>
+  .ended { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-1); }
+  .ended li { line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+</style>

@@ -3,8 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  lastWord,
   notNowWords,
   runOf,
+  sleepsFor,
   speaksNow,
   type Moment,
   type Sessions,
@@ -150,4 +152,25 @@ void test('what happened to it, after its name or as "It"', () => {
     "pricer is at work again without saying on what",
   );
   assert.equal(notNowWords("router", { kind: "at-work" }), undefined);
+});
+
+void test("asleep for a while reads as a duration: another hour, not \"until in 1 h\"", () => {
+  const now = 1_000_000_000;
+  const min = 60_000;
+  assert.equal(sleepsFor(now + 65 * min, now), "another hour");
+  assert.equal(sleepsFor(now + 20 * min, now), "another 20 minutes");
+  assert.equal(sleepsFor(now + 30_000, now), "another minute");
+  assert.equal(sleepsFor(now + 3 * 60 * min, now), "another 3 hours");
+  assert.equal(sleepsFor(now + 50 * 60 * min, now), "another 2 days");
+});
+
+void test("words from a session that's over, or left for a newer one, are its last word", () => {
+  assert.equal(lastWord(undefined), false);
+  assert.equal(lastWord({ kind: "at-work" }), false);
+  assert.equal(lastWord({ kind: "waiting", until: 1 }), false);
+  assert.equal(lastWord({ kind: "back", at: 1 }), true);
+  assert.equal(
+    lastWord({ kind: "over", words: "stopped", at: 1, detail: undefined }),
+    true,
+  );
 });

@@ -6,7 +6,6 @@
 // Pure, so the counting is tested without a server (test/standing.test.ts). ./read.ts does the reads.
 
 import {
-  notNowWords,
   runOf,
   speaksNow,
   type Run,
@@ -165,7 +164,8 @@ export interface Count {
   readonly silent: number;
   /**
    * Said something, from a session that has ended since or been left for another (./run.ts): its
-   * words don't say what it's on now, and what happened to it does.
+   * words don't say what it's on now. Not counted in `total`: what happened to it is said once, in
+   * "Since you were last caught up" and beside its words, not in the lede.
    */
   readonly notNow: readonly { readonly agentId: number; readonly run: Run }[];
 }
@@ -386,7 +386,9 @@ export function standingOf<C extends BoardCard>(
       }
     }
     return {
-      total: here.length,
+      // Those whose words no longer stand are Since's to tell (each fact once, design-head): the lede
+      // counts the rest.
+      total: here.length - notNow.length,
       onFirst,
       other,
       otherOnBoard,
@@ -423,17 +425,14 @@ const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
  * card was put first, is said as what isn't known yet, never as something it failed to do.
  * Null when nobody has said anything since: there is nothing to count, and the page shows the board
  * and who's assigned. `more`: there are agents the read didn't reach, so the whole is a lower bound.
+ * The lede says where the work stands against the order; what happened (a session that ended) is
+ * "Since you were last caught up"'s to say, so each fact is told once (design-head).
  */
-/** Past this many, the agents whose sessions are over are counted, not named. */
-const NOT_NOW_NAMED = 3;
-
 export function countWords(
   c: Count,
   opts: {
     readonly more: boolean;
     readonly yours: boolean;
-    /** What the page calls an agent. */
-    readonly name: (agentId: number) => string;
     /**
      * Whom the first card is assigned to, as the page names them: when no status names the card, the
      * lede says this rather than "nobody", which read as nobody working on it (design-head, live).
@@ -441,10 +440,8 @@ export function countWords(
     readonly assigned: readonly string[];
   },
 ): string | null {
-  const { total, onFirst, other, unnamed, silent, notNow } = c;
-  const word = numbers(
-    Math.max(onFirst, other, unnamed, silent, notNow.length, total),
-  );
+  const { total, onFirst, other, unnamed, silent } = c;
+  const word = numbers(Math.max(onFirst, other, unnamed, silent, total));
   if (silent === total) return null;
   const agents = opts.yours ? "of your" : "of";
   // One agent counted is one that has said something here, not the only one at work: many may
@@ -472,11 +469,6 @@ export function countWords(
       ? `${word(unnamed)} ${unnamed === 1 ? "hasn't said which card it's" : "haven't said which card they're"} on`
       : "",
     silent > 0 ? `there's no word yet from ${word(silent)}` : "",
-    ...(notNow.length > NOT_NOW_NAMED
-      ? [
-          `${word(notNow.length)} aren't on what they said, their sessions over or moved on`,
-        ]
-      : notNow.flatMap((n) => notNowWords(opts.name(n.agentId), n.run) ?? [])),
   ].filter((x) => x !== "");
   const lead =
     onFirst === 0

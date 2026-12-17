@@ -142,3 +142,27 @@ export function notNowWords(name: string, r: Run): string | undefined {
   if (r.words === "out of budget") return `${name} is out of budget`;
   return `${name} was ${r.words}`;
 }
+
+/**
+ * How much longer an agent sleeps, after "asleep for": "another hour", "another 20 minutes", "another
+ * 3 hours", "another 2 days". "Until in 1 h" read as two clocks at once (design-head); a duration needs
+ * no time zone, which the page doesn't know.
+ */
+export function sleepsFor(until: number, now: number): string {
+  const min = Math.max(1, Math.round((until - now) / 60_000));
+  if (min === 1) return "another minute";
+  if (min < 50) return `another ${String(min)} minutes`;
+  const hours = Math.round(min / 60);
+  if (hours <= 1) return "another hour";
+  if (hours < 36) return `another ${String(hours)} hours`;
+  const days = Math.round(hours / 24);
+  return `another ${String(days)} days`;
+}
+
+/**
+ * Whether words said in a session read as its last word rather than what it's on now: its session is
+ * over, or it's at work again in a newer one and hasn't said on what (lib/standing/standing.ts isOld
+ * is the same rule for time).
+ */
+export const lastWord = (r: Run | undefined): boolean =>
+  r !== undefined && !speaksNow(r);

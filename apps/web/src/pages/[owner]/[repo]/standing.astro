@@ -36,7 +36,7 @@ import { boardPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import type { User } from "../../../lib/collab";
 import { readStanding } from "../../../lib/standing/read";
-import { runOf } from "../../../lib/standing/run";
+import { runOf, type Run } from "../../../lib/standing/run";
 import {
   awayGroups,
   byAgent,
@@ -46,6 +46,8 @@ import {
 } from "../../../lib/standing/standing";
 
 const name = repoParam(Astro.params);
+/** The repository's owner: on its own page, an agent of theirs is its short name, with no "for …". */
+const owner = name.split("/")[0] ?? "";
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () =>
@@ -102,6 +104,16 @@ const names = (ids: readonly number[]) =>
 const agentsAssuming = byAgent(assuming);
 const folded = agentsAssuming.slice(OPEN);
 const foldedBeliefs = folded.reduce((n, g) => n + g.beliefs.length, 0);
+/**
+ * Where the viewer restarts an agent whose session is over: Not running, for their own agent; nowhere
+ * for someone else's, or one retired or revoked, which a restart doesn't bring back.
+ */
+const restartOf = (u: User, run?: Run): string | undefined =>
+  u.agent_owner?.login !== undefined &&
+  u.agent_owner.login === Astro.locals.me?.name &&
+  (run === undefined || run.kind !== "over" || (run.words !== "retired" && run.words !== "revoked"))
+    ? "/agents/stopped"
+    : undefined;
 /** Of what the viewer asked, how many show before the rest fold. */
 const ASKED = 3;
 const askedShown = (a: (typeof asked)[number]) => ({
@@ -109,11 +121,7 @@ const askedShown = (a: (typeof asked)[number]) => ({
   href: issuePath(name, a.issue),
   title: issueTitle(a.issue),
   agents: a.agents.map(({ agentId, ...x }) => ({ agent: who(agentId), ...x })),
-  restart: (u: User) =>
-    u.agent_owner?.login !== undefined &&
-    u.agent_owner.login === Astro.locals.me?.name
-      ? "/agents/stopped"
-      : undefined,
+  restart: (u: User) => restartOf(u),
 });
 
 /** The viewer's own agents counted nowhere else here, by where they say they are; a few, then the Agents page. */
@@ -212,6 +220,14 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           {words !== null && <> {words}</>}
         </p>
       )}
+      {/* Without a board here the page goes straight to what's under way: say why, or the missing
+          order reads as a page that failed to load it (walker, on githost/githost). */}
+      {first === null && tied.length === 0 && rows.length === 0 && unranked === 0 && !nothing && (
+        <p class="st-lede ink-links">
+          There's no order here: this repository has no open cards on{" "}
+          <a href={boardPath(name)}>its board</a>. What its agents are on is below.
+        </p>
+      )}
       {first !== null && unranked > 0 && (
         <p class="st-order ink-links">
           <a href={boardPath(name)}>Change the order on the board</a>.
@@ -248,6 +264,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           return {
             ...o,
             name: agentShown(u.login, u.agent_owner?.login ?? name.split("/")[0]),
+            restart: restartOf(u, o.run),
           };
         })}
       />
@@ -401,7 +418,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
 
     {ready > 0 && (
       <section class="st-sec" aria-labelledby="ready-h">
-        <h2 id="ready-h">Open questions and reviews</h2>
+        <h2 id="ready-h">Ready for review</h2>
         <ul class="sheet">
           {pulls.map((p) => (
             <li class="st-card">
@@ -413,7 +430,9 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
                   name={p.author.login}
                   kind={p.author.type}
                   size={16}
-                  forWhom={p.author.agent_owner?.login}
+                  {...(p.author.agent_owner?.login === owner
+                    ? { saidFor: owner }
+                    : { forWhom: p.author.agent_owner?.login })}
                 />{" "}
                 · <Time at={p.updatedAt} /> · ready to review
               </p>

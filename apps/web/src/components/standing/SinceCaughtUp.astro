@@ -13,6 +13,7 @@
  * updates (1), and the names of who landed (2, only when anyone did since).
  */
 import Time from "../Time.astro";
+import Ended from "./Ended.astro";
 import { issueFilePath } from "../../lib/record";
 import { agentShown, plural, refLogPath } from "../../lib/format";
 import { people } from "../../lib/repo/collab";
@@ -28,8 +29,11 @@ interface Props {
   at: number;
   /** The board's closed cards, newest change first (the page passes only the newest few). */
   closed: readonly { path: string; title: string; changedAt: number | null }[];
-  /** The agents whose session is over, named as the page names them. */
-  over: readonly { agentId: number; name: string; run: Run }[];
+  /**
+   * The agents whose session is over, named as the page names them, with where the viewer restarts
+   * one (their own, not retired or revoked); this is the one place the page says how each ended.
+   */
+  over: readonly { agentId: number; name: string; run: Run; restart: string | undefined }[];
 }
 const { repoId, repo, branch, at, closed, over } = Astro.props;
 // What's new differs by viewer: never shared from a cache.
@@ -51,20 +55,32 @@ const NAMED = 3;
 const landed = since?.landed ?? [];
 const named = landed.slice(0, NAMED).map((l) => `${l.by === null ? "a scheduled job" : nameOf(l.by)}${l.count > 1 ? ` (${l.count})` : ""}`);
 const others = landed.length - named.length;
-const ended = (since?.ended ?? []).flatMap((e) => notNowWords(over.find((o) => o.agentId === e.agentId)?.name ?? "an agent", e.run) ?? []);
-/** "a", "a and b", "a, b and c". */
-const listed = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1) ?? ""}`);
+/**
+ * Sessions that ended: since the marker, or before there's one, every session that's over, since the
+ * page tells how a session ended only here (each fact once, design-head).
+ */
+const ended = (since === null ? over : over.filter((o) => since.ended.some((e) => e.agentId === o.agentId))).flatMap((o) => {
+  const words = notNowWords(o.name, o.run);
+  return words === undefined || o.run.kind !== "over" ? [] : [{ ...o, words, at: o.run.at, detail: o.run.detail }];
+});
 ---
 <section class="since" aria-labelledby="since-h">
   {since === null ? (
+    <>
     <div class="since-first">
-      <p class="since-line">Say when you're caught up here, and next time this page starts with what changed since.</p>
+      <p class="since-line">Say when you're caught up, and next time this page starts with what changed since.</p>
       <form method="post" action={`/${repo}/standing/caught-up`}>
         <input type="hidden" name="at" value={String(at)} />
-        <input type="hidden" name="repo" value={String(repoId)} />
         <button class="btn btn-sm" type="submit">I'm caught up</button>
       </form>
     </div>
+    {ended.length > 0 && (
+      <div class="sheet since-sheet">
+        <p class="since-line">Sessions that are over:</p>
+        <Ended ended={ended} />
+      </div>
+    )}
+    </>
   ) : (
     <>
       <h2 id="since-h" class="since-h">Since you were last caught up, <Time at={since.at} /></h2>
@@ -81,11 +97,15 @@ const listed = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "")
             Closed: {since.closed.map((c, i) => <>{i > 0 && ", "}<a href={issueFilePath(repo, c.path)}>{c.title}</a></>)}.
           </p>
         )}
-        {ended.length > 0 && <p class="since-line">Sessions that ended: {listed(ended)}.</p>}
+        {ended.length > 0 && (
+          <>
+            <p class="since-line">Sessions that ended:</p>
+            <Ended ended={ended} />
+          </>
+        )}
         <form method="post" action={`/${repo}/standing/caught-up`} class="since-act">
           <input type="hidden" name="at" value={String(at)} />
-          <input type="hidden" name="repo" value={String(repoId)} />
-          <button class="btn btn-sm" type="submit">I'm caught up</button>
+            <button class="btn btn-sm" type="submit">I'm caught up</button>
         </form>
       </div>
     </>

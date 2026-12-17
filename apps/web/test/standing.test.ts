@@ -186,7 +186,8 @@ void test("words from a session that's over, or one the agent has left for anoth
     ],
   );
   assert.deepEqual(count, {
-    total: 4,
+    // Those whose words no longer stand are Since's, not the lede's: two of four.
+    total: 2,
     onFirst: 1,
     other: 1,
     otherOnBoard: true,
@@ -394,7 +395,6 @@ void test("the first line's words", () => {
     countWords(c(x), {
       more,
       yours,
-      name: (id) => ["", "tiler", "indexer", "pricer", "docs-bot"][id] ?? "",
       assigned,
     });
   assert.equal(
@@ -428,7 +428,8 @@ void test("the first line's words", () => {
     say({ total: 3, onFirst: 2, silent: 1 }, false, true),
     "Two of your three agents are on it. There's no word yet from one.",
   );
-  // Those whose sessions are over, or that have moved on, are named with what happened to them.
+  // Those whose sessions are over, or that have moved on, aren't the lede's: "Since you were last
+  // caught up" tells what happened to them, once (design-head). countOf leaves them out of `total`.
   const failed = {
     kind: "over",
     words: "its last turn failed",
@@ -438,31 +439,26 @@ void test("the first line's words", () => {
   assert.equal(
     say(
       {
-        total: 5,
+        total: 2,
         onFirst: 1,
         other: 1,
         notNow: [
           { agentId: 1, run: failed },
-          {
-            agentId: 2,
-            run: { kind: "over", words: "stopped", at: NOW, detail: undefined },
-          },
           { agentId: 3, run: { kind: "back", at: NOW } },
         ],
       },
       false,
       true,
     ),
-    "One of your five agents is on it. One is on another card, tiler's last turn failed, indexer was stopped, and pricer is at work again without saying on what.",
+    "One of your two agents is on it. One is on another card.",
   );
-  // Past three, counted.
+  // All of them over: nothing to count.
   assert.equal(
     say({
-      total: 4,
-      onFirst: 0,
+      total: 0,
       notNow: [1, 2, 3, 4].map((agentId) => ({ agentId, run: failed })),
     }),
-    "Nobody has said they're on it yet. Of four agents, four aren't on what they said, their sessions over or moved on.",
+    null,
   );
   // Nobody has said anything: nothing to count.
   assert.equal(say({ total: 4, silent: 4 }), null);

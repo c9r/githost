@@ -1,5 +1,5 @@
 // "Since you were last caught up": what githost knows has happened in a repository since the viewer
-// last said they were caught up on its standing (their read marker, "standing:<repoId>"). Only what
+// last said they were caught up (their one marker, FEED_MARK, which Home's "I'm caught up" moves too). Only what
 // githost records: what landed on the default branch, which cards closed, and whose sessions ended.
 // A deploy, or anything else outside githost, isn't here, because githost doesn't know it.
 //
@@ -9,9 +9,8 @@
 import type * as Repo from "@githost/repo/repo";
 import type { Run } from "./run";
 
-/** The read marker a repository's standing keeps for each viewer. */
-export const standingMark = (repoId: number): string =>
-  `standing:${String(repoId)}`;
+// The marker is the person's own, one for all of githost (lib/page.ts FEED_MARK), shared with Home:
+// being caught up is about the person, not a repository (design-head, program#392).
 
 /** A branch as the repository names it ("refs/heads/main", or "main"): its full ref and its short name. */
 export const branchRef = (

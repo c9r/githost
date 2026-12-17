@@ -54,6 +54,7 @@ const linkOf = (i: IssueSpent) =>
     <p class="sp-lede">
       <strong class="sp-sum">{dollars(spent.total)}</strong> spent so far on issues here{spent.withheld ? ", of what you can see" : ""}.
       {onBoard.length > 0 && elsewhereTotal > 0 && <> {dollars(spent.total - elsewhereTotal)} of it on the board.</>}
+      {onBoard.length === 0 && elsewhereTotal > 0 && <> None of it on the board's open cards.</>}
     </p>
     {onBoard.length > 0 && (
       <ul class="sheet">
@@ -75,7 +76,8 @@ const linkOf = (i: IssueSpent) =>
     )}
     {elsewhere.length > 0 && (
       <>
-        <h3 class="sp-sub sp-row"><span>Spent elsewhere</span> <span class="sp-amount">{dollars(elsewhereTotal)}</span></h3>
+        {/* With nothing on the board, the total above is this one: said once (walker). */}
+        <h3 class="sp-sub sp-row"><span>Off the board</span> {onBoard.length > 0 && <span class="sp-amount">{dollars(elsewhereTotal)}</span>}</h3>
         <ul class="sp-else">
           {elsewhere.map((i) => { const to = linkOf(i); const top = i.shares[0]; const u = top === undefined ? null : who(top.agentId); return (
             <li class="sp-row ink-links"><span><a href={to.href}>{to.text}</a>{u !== null && <span class="sp-when"> · most by {agentShown(u.login, u.agent_owner?.login)}{i.shares.length > 1 ? ` and ${plural(i.shares.length - 1, "other")}` : ""}</span>}</span> <span class="sp-amount">{dollars(i.microUsd)}</span></li>
