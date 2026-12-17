@@ -37,6 +37,7 @@ import type { DirectoryRepo } from "@githost/directory/read";
 import { machineOf, CODESPACE_MACHINES } from "@githost/lib/codespace-machines";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
 import { repoNamedShape } from "@githost/github-shapes/repos";
+import { readable as readReadable } from "@githost/repo/reads";
 import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "./deps.ts";
@@ -51,10 +52,10 @@ import { idKeyOf, cursorOf, spanOf, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  listOwnCodespaces: 4,
-  getOwnCodespace: 3,
-  actOnCodespace: 4,
-  codespaceMachines: 3,
+  listOwnCodespaces: 5,
+  getOwnCodespace: 4,
+  actOnCodespace: 5,
+  codespaceMachines: 4,
   repoMachines: 2,
 } as const;
 
@@ -217,7 +218,12 @@ function repoNameOf(
     : { owner, name };
 }
 
-/** The repositories some codespaces' goals name, by `owner/name` lowercased: one batch (1), none for none. */
+/**
+ * The repositories some codespaces' goals name that the caller reads, by `owner/name` lowercased: the
+ * directory's batch and repo's readable read, side by side (2), none for none. A goal someone else set
+ * in a repository the caller can't read shows no repository (rev-auth on #394): its id, owner and clone
+ * URL are not theirs to learn here.
+ */
 async function reposNamed(
   deps: Deps,
   fulls: readonly (string | null)[],
@@ -231,11 +237,16 @@ async function reposNamed(
     ).values(),
   ];
   if (names.length === 0) return new Map();
-  const found = await reposByNames(deps.directory, names);
+  const [found, reads] = await Promise.all([
+    reposByNames(deps.directory, names),
+    readReadable(deps.reads, { names }),
+  ]);
+  const read = new Set(reads.found.map((f) => f.repo.repoId));
   const out = new Map<string, DirectoryRepo>();
   names.forEach((n, i) => {
     const r = found[i];
-    if (r !== undefined) out.set((n.owner + "/" + n.name).toLowerCase(), r);
+    if (r !== undefined && read.has(r.id))
+      out.set((n.owner + "/" + n.name).toLowerCase(), r);
   });
   return out;
 }
@@ -253,7 +264,7 @@ export interface CodespacesPage {
  * `GET /user/codespaces` (`?repository_id=`) and `GET /repos/{owner}/{repo}/codespaces`: a page of the
  * caller's agents' machines they may open, by agent id. An agent, or anyone but a person, has none: only
  * a person opens a machine. Calls: the repository by id when asked (1), the person's list (1), its names
- * and its repositories (2).
+ * and its repositories (3).
  */
 export async function listOwnCodespaces(
   deps: Deps,
@@ -377,7 +388,7 @@ function agentNamed(name: string): number {
 /**
  * `GET /user/codespaces/{name}`: one, by the agent's Account (its machine rule; 404 to anyone else, or
  * where it has no machine). Calls: the Account (1, which asks an asleep agent's container), its names
- * and repository (2).
+ * and repository (3).
  */
 export async function getOwnCodespace(
   deps: Deps,
@@ -394,7 +405,7 @@ export async function getOwnCodespace(
  * `POST /user/codespaces/{name}/start` or `/stop`: GitHub's start (the machine woken, the agent left
  * asleep) or stop (an asleep agent's machine sent down; 409 while its agent works in it), then the
  * codespace. The name's words are checked before acting, against the directory (1). Calls: that, the
- * Account (1), its repository (1).
+ * Account (1), its repository (2).
  */
 export async function actOnCodespace(
   deps: Deps,
@@ -427,7 +438,7 @@ const machinesBody = () => ({
 
 /**
  * `GET /user/codespaces/{name}/machines`: the machine types it may move to, for one who may open it:
- * every size, as a start may name any (getOwnCodespace's 3).
+ * every size, as a start may name any (getOwnCodespace's 4).
  */
 export async function codespaceMachines(deps: Deps, name: string, now: number) {
   await getOwnCodespace(deps, name, now);

@@ -337,8 +337,14 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
     if (url.pathname.startsWith("/codespace") && id === AGENT) {
       if (viewer?.accountId !== MONA) throw notFound();
       if (method === "GET" && url.pathname === "/codespace") return CODESPACE;
+      // Its start's answer: its goal since moved, by someone else, to a repository Mona can't read.
       if (method === "POST" && url.pathname === "/codespace/start")
-        return { ...CODESPACE, running: false, wokenAt: CODESPACE_NOW };
+        return {
+          ...CODESPACE,
+          machine: { ...CODESPACE.machine, repo: "hubber/secret" },
+          running: false,
+          wokenAt: CODESPACE_NOW,
+        };
       if (method === "POST" && url.pathname === "/codespace/stop")
         return { ...CODESPACE, running: true, stopping: true };
     }
@@ -786,7 +792,22 @@ function readsHandler(
         ? []
         : [{ asked: repo.ownerLogin + "/" + repo.name, repo }];
     });
-    return { found } satisfies ReadableAnswer;
+    const names: unknown =
+      typeof body === "object" && body !== null && "names" in body
+        ? body.names
+        : [];
+    const named = (Array.isArray(names) ? names : []).flatMap((n: unknown) => {
+      const asked =
+        typeof n === "object" && n !== null && "owner" in n && "name" in n
+          ? String(n.owner) + "/" + String(n.name)
+          : "";
+      const repo = [...READABLE.values()].find(
+        (r) =>
+          (r.ownerLogin + "/" + r.name).toLowerCase() === asked.toLowerCase(),
+      );
+      return repo === undefined ? [] : [{ asked, repo }];
+    });
+    return { found: [...found, ...named] } satisfies ReadableAnswer;
   }
   if (method === "GET" && url.pathname === "/reads/search") {
     READS_ASKED.push(url);

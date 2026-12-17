@@ -127,6 +127,8 @@ void describe("one codespace", () => {
     const { deps, counts } = world(mona);
     const started = await actOnCodespace(deps, NAME, "start", CODESPACE_NOW);
     assert.equal(started.state, "Starting");
+    // A goal in a repository the caller can't read shows none (rev-auth on #394).
+    assert.equal(started.repository, null);
     assert.ok(total(counts) <= BOUNDS.actOnCodespace);
     const stopped = await actOnCodespace(
       world(mona).deps,
@@ -135,6 +137,7 @@ void describe("one codespace", () => {
       CODESPACE_NOW,
     );
     assert.equal(stopped.state, "ShuttingDown");
+    assert.equal(stopped.repository?.full_name, "mona/kiosk");
   });
 
   void it("answers the machine types", async () => {
