@@ -3635,7 +3635,9 @@ void describe("server rendering", () => {
     assert.match(mine, /ada\/builder-1[\s\S]*ada\/old-bot/);
     assert.match(
       mine.slice(mine.indexOf(">ada/old-bot<")),
-      /^[\s\S]*?Created<\/dt><dd[^>]*><time[^>]*>Nov 3/,
+      // In the reader's zone: with no tz cookie, Cloudflare's guess, which Miniflare's stand-in cf
+      // (scripts/workers.ts, cf: false) says is America/Chicago, where 00:00 UTC on Nov 3 is Nov 2.
+      /^[\s\S]*?Created<\/dt><dd[^>]*><time[^>]*>Nov 2/,
     );
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
@@ -4179,7 +4181,9 @@ void describe("server rendering", () => {
     assert.equal(described.status, 303);
     assert.match(described.headers.get("location") ?? "", /done=/);
     // auth's period end is Stripe's, in seconds.
-    assert.match(org, /It renews on <time[^>]*>[^<]*2027<\/time>/);
+    // In the reader's zone (America/Chicago here, Miniflare's guess): Jan 1, 2027 00:00 UTC is the
+    // evening before.
+    assert.match(org, /It renews on <time[^>]*>December 31, 2026<\/time>/);
     // A team's page is about the team.
     assert.doesNotMatch(
       await get("/orgs/acceptance/settings?team=core"),
