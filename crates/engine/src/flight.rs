@@ -1170,12 +1170,20 @@ fn doomed() -> &'static Mutex<Vec<(String, String, u32)>> {
     D.get_or_init(Mutex::default)
 }
 
-/// Drop a repository's flights no one reads (its packs were deleted or replaced).
+/// Drop a repository's finished local flights no one reads (its packs were deleted or replaced, so
+/// they'd never be joined again: their keys name the packs).
+///
+/// Never an R2 flight: its parts are its own, in R2, whatever happens to the packs it was built
+/// from, and one built before its follow opens (or between two opens) reads as unread. A pack small
+/// enough for part 0 is never in R2 at all, only in the follow's inline event, so dropping its
+/// flight cut the clone about to follow it ("the engine no longer has this pack's build") whenever
+/// a repack landed first (plat-git, git.test.ts:305). [`sweep`] drops an R2 flight once it has
+/// lingered past its last reader.
 pub(crate) fn forget(repo: &str) {
     let mut map = lock(&flights().map);
     map.retain(|key, fl| {
         let s = lock(&fl.state);
-        let drop = s.readers == 0 && key.split('\n').next() == Some(repo);
+        let drop = !fl.r2 && s.readers == 0 && key.split('\n').next() == Some(repo);
         if drop {
             std::fs::remove_file(&fl.path).ok();
         }
@@ -2031,6 +2039,18 @@ mod tests {
     /// A fileless flight's pack: its parts as a file's would be, each past PIECE put a piece at a
     /// time as it's built, the build's end cutting the last short; the follow's end says its total
     /// and trailer (a growing part's object says none), and the spool never holds more than SPOOL.
+    #[test]
+    fn a_repack_forgets_no_r2_flight_a_clone_may_still_follow() {
+        let repo = format!("forget-{}", crate::unique_id());
+        let start = begin(r2_plan(&repo, Some(format!("{repo}\npacks\nwants\n")), 1 << 20)).unwrap();
+        let hash = start.hash().to_owned();
+        // A small pack, built and stored (inline: only the follow can give it) before its follow
+        // opens; then a repack lands.
+        start.fly(&Kept::default(), part_size(100), |w| Ok(w.write_all(&[7u8; 64])?)).unwrap();
+        forget(&repo);
+        assert!(find(&repo, &hash).is_some(), "forget dropped an R2 flight a clone was about to follow");
+    }
+
     #[test]
     fn a_flight_in_memory_stores_its_parts_as_they_are_built() {
         let repo = format!("mem-{}", crate::unique_id());

@@ -357,14 +357,22 @@ function revoked(context: Tenant.Context, accountId: number): void {
   ReachSql.clearRetired(context.sql, accountId);
 }
 
-/** `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners. 422 past it. */
-function which(context: Tenant.Context, ids: readonly number[]): WhichAnswer {
+/**
+ * `POST /reach/members/which`: of ≤ MAX_WHICH ids, the members and the owners, and how the caller
+ * stands (null for a service). 422 past it.
+ */
+function which(
+  context: Tenant.Context,
+  ids: readonly number[],
+  caller: "owner" | "member" | null,
+): WhichAnswer {
   if (ids.length > MAX_WHICH)
     refuse(422, "too-many-ids", "At most " + String(MAX_WHICH) + " ids");
   const rows = ReachSql.whichMembers(context.sql, ids);
   return {
     members: rows.map((r) => r.accountId),
     owners: rows.filter((r) => r.role === "owner").map((r) => r.accountId),
+    caller,
   };
 }
 

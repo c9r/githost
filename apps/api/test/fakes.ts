@@ -2090,7 +2090,11 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     return Array.isArray(ids) && ids.includes(102)
       ? {
           status: 200,
-          body: { members: [102], owners: [] } satisfies Reach.WhichAnswer,
+          body: {
+            members: [102],
+            owners: [],
+            caller: "member",
+          } satisfies Reach.WhichAnswer,
         }
       : NOT_FOUND;
   }
@@ -4911,6 +4915,8 @@ async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
       body: {
         members: [],
         owners: asked.filter((x) => x === 101),
+        // Only 101 gets this far: the org's owner.
+        caller: "owner",
       } satisfies Reach.WhichAnswer,
     };
   }

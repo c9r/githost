@@ -7,6 +7,7 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { GRANT_RETRY_CAP_MS } from "../../src/stream/stream-ops.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import {
@@ -60,6 +61,19 @@ async function runQueuedDelivery(): Promise<void> {
       .toArray(),
   );
   await runDurableObjectAlarm(stubOf("agent"));
+}
+
+/** When the agent's queued delivery is due. */
+async function queuedDue(): Promise<number> {
+  return await runInDurableObject(
+    stubOf("agent"),
+    (_instance, state) =>
+      state.storage.sql
+        .exec<{ scheduled: number }>(
+          "SELECT scheduled FROM actor_queue WHERE type = 'stream/deliver' ORDER BY scheduled DESC LIMIT 1",
+        )
+        .one().scheduled,
+  );
 }
 
 async function heldEvents(): Promise<number> {
@@ -156,6 +170,30 @@ describe("the Account stream", () => {
       seq: 4,
       version: 1,
     });
+  });
+
+  it("tries a grant still on its way home at least every 30 seconds, and never sooner than the home asks", async () => {
+    const f = AGENTS_FIXTURES.narrowGrant;
+    await makeWorld(f);
+    // The home refuses for a while, as one did while a deploy changed over (githost#77).
+    await onTenant("deliverFails", 12);
+    expect((await send(f)).status).toBe(503);
+    const waits: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      const before = Date.now();
+      waits.push((await queuedDue()) - before);
+      await runQueuedDelivery();
+    }
+    // Doubling from 2 s, held at 30 s: never the 10 minutes other deliveries back off to.
+    expect(Math.max(...waits)).toBeLessThanOrEqual(GRANT_RETRY_CAP_MS);
+    expect(waits.at(-1)).toBeGreaterThan(GRANT_RETRY_CAP_MS - 1000);
+    // A home that asks for longer is given it, up to the general cap.
+    await onTenant("deliverRetryAfter", 90);
+    await runQueuedDelivery();
+    expect((await queuedDue()) - Date.now()).toBeGreaterThan(85_000);
+    await onTenant("deliverFails", 0);
+    await runQueuedDelivery();
+    expect(await heldEvents()).toBe(0);
   });
 
   it("catches up when the home asks to resend from past what it holds", async () => {
