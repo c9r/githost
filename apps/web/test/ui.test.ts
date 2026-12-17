@@ -478,8 +478,8 @@ void describe("server rendering", () => {
     assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 18);
     const page = await res.text();
     // Its stream under the note box, newest first (program#384): ada's note it hasn't
-    // heard, its answer to her, her earlier note heard in its session; its status on atlas#3 with
-    // what it assumed; back at work after its limit; an older status.
+    // heard, its answer to her, her earlier note heard in its session; its status on atlas#3, as
+    // written; back at work after its limit; an older status.
     const stream = page.slice(page.indexOf('id="stream-h"'));
     assert.match(stream, /1 note not heard yet/);
     // It agrees with its card: s2 runs, after s1 was renewed into it.
@@ -499,7 +499,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       stream,
-      /Status<\/strong> on <a[^>]*>[\w-]+\/atlas#3<\/a>[\s\S]*?Latest[\s\S]*?Assuming[\s\S]*?A note links to one file, never a folder/,
+      /Status<\/strong> on <a[^>]*>[\w-]+\/atlas#3<\/a>[\s\S]*?Latest[\s\S]*?Making a note(?:’|&#39;|')s link open the file it names, at its line/,
     );
     assert.match(stream, /Waiting for its Claude usage limit to reset/);
     assert.match(stream, /Making the index load faster/);

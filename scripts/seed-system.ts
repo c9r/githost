@@ -1468,20 +1468,22 @@ function orbit(
   commit(O, who, msg, files, ago(m + 3));
   git(O, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
 }
-/** An agent says what it's on (docs/api/statuses.md), for orbit's issue file at `path` when there's one. */
+/**
+ * An agent says what it's on (docs/api/statuses.md), for orbit's issue file at `path` when there's
+ * one: its words, then what it hasn't checked, in the same prose.
+ */
 async function says(
   who: Who,
   text: string,
   path: string | undefined,
-  assuming: readonly string[] = [],
+  unchecked: readonly string[] = [],
 ): Promise<void> {
   await api(
     "POST",
     "/api/v3/user/statuses",
     {
-      text,
+      text: [text, ...unchecked].join(" "),
       ...(path === undefined ? {} : { issue: `${ORG}/orbit:${path}` }),
-      assuming,
     },
     who.token,
   );
@@ -2087,7 +2089,7 @@ await says(
     "07:00 is before the morning rush everywhere we serve. I took that from the London logs alone.",
   ],
 );
-// Its next status leaves the guess out, as agents often do when a piece is done. Nobody checked it.
+// Its next status says nothing of the fonts, as agents often do when a piece is done. Nobody checked them.
 await says(
   builder,
   "Finding which fonts drop the accents from street labels at zoom 16.",

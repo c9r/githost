@@ -106,7 +106,6 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     status: {
       text: "Moving the carriers",
       issue: "mona/kiosk#7",
-      assuming: ["One server runs it; I haven't checked."],
     },
     statuses: { agent: "mona/scout" },
     timeline: {},
@@ -890,7 +889,7 @@ const board = (
   ...b,
 });
 
-/** Status 4 of mona/scout's, as mona/kiosk keeps it: one belief, about issue 7 there. */
+/** Status 4 of mona/scout's, as mona/kiosk keeps it: about issue 7 there. */
 const SCOUT_STATUS: Said.Val = {
   homeId: 101,
   statusId: 4,
@@ -898,7 +897,6 @@ const SCOUT_STATUS: Said.Val = {
   at: Date.UTC(2026, 11, 3),
   text: "Moving the carriers",
   issue: { number: 7 },
-  assuming: ["One server runs it; I haven't checked."],
   removed: null,
 };
 
@@ -1482,7 +1480,6 @@ const SAID: Tenant.Status.Val = {
   session: null,
   text: "Moving the carriers",
   issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
-  assuming: ["One server runs it; I haven't checked."],
   removed: null,
   sessionNow: null,
   agentNow: null,
@@ -1566,9 +1563,7 @@ function tenantAnswer(s: Sent): Answer {
         body: {
           ...SAID,
           issue: statusIssueOf(at(s.body, "issue")),
-          dropped: [],
-          notDropped: [],
-        } satisfies Tenant.Status.Said,
+        } satisfies Tenant.Status.Val,
       }
     : {
         status: 200,
@@ -2015,74 +2010,6 @@ describe("each tool", () => {
     expect(w.repoCalls()).toHaveLength(1);
   });
 
-  it("status asks once about a belief it dropped, to be answered in the next status", async () => {
-    const dropped: Tenant.Status.Said["dropped"] = [
-      { status: 3, n: 2, belief: "Nobody calls it." },
-    ];
-    const notDropped: Tenant.Status.Said["notDropped"] = [{ status: 2, n: 1 }];
-    const w = fakeWorld({
-      reads: answerFor,
-      tenant: (s) =>
-        s.method === "POST" && s.path === "/statuses"
-          ? {
-              status: 201,
-              body: {
-                ...SAID,
-                issue: null,
-                dropped,
-                notDropped,
-              } satisfies Tenant.Status.Said,
-            }
-          : tenantAnswer(s),
-      repo: repoAnswer,
-    });
-    const agent = w.accounts.agent.token;
-    const r = await callTool(w, agent, "status", {
-      text: "Moving the carriers",
-    });
-    expect(at(r.body, "result", "structuredContent")).toMatchObject({
-      id: 4,
-      dropped,
-    });
-    expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn\'t already say, say so in your next one, with how you know; if your status tool takes `answers`, name it there too.',
-    );
-    // A belief named as answered that the status doesn't drop is said back, so a typo shows.
-    const answered = await callTool(w, agent, "status", {
-      text: "Moving the carriers",
-      answers: [{ status: 2, n: 1 }],
-    });
-    expect(w.repoCalls().at(-1)?.body).toMatchObject({
-      answers: [{ status: 2, n: 1 }],
-    });
-    expect(at(answered.body, "result", "structuredContent")).toMatchObject({
-      not_dropped: [{ status: 2, n: 1 }],
-    });
-    expect(
-      String(at(answered.body, "result", "structuredContent", "note")),
-    ).toContain(
-      "answers named status 2 belief 1, which this status doesn't drop",
-    );
-    for (const answers of [
-      [{ status: 2 }],
-      [{ status: 2, n: 0 }],
-      [{ status: "2", n: 1 }],
-      "2.1",
-    ]) {
-      const refused = await callTool(w, agent, "status", {
-        text: "Moving the carriers",
-        answers,
-      });
-      expect(at(refused.body, "result", "isError")).toBe(true);
-    }
-    // There's nothing to settle with: an argument the tool doesn't take is refused.
-    const bad = await callTool(w, agent, "status", {
-      text: "Moving the carriers",
-      settle: [{ status: 3, n: 2, as: "moot" }],
-    });
-    expect(at(bad.body, "result", "isError")).toBe(true);
-  });
-
   it("status says it at the agent's home, its issue's repository as the agent reads it", async () => {
     const w = fakeWorld({
       reads: answerFor,
@@ -2093,7 +2020,6 @@ describe("each tool", () => {
     const r = await callTool(w, agent, "status", {
       text: "Moving the carriers",
       issue: "mona/kiosk#7",
-      assuming: ["One server runs it; I haven't checked."],
     });
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
@@ -2116,8 +2042,6 @@ describe("each tool", () => {
         {
           text: "Moving the carriers",
           issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
-          assuming: ["One server runs it; I haven't checked."],
-          answers: [],
         },
       ],
       [
@@ -2130,7 +2054,6 @@ describe("each tool", () => {
           at: Date.UTC(2026, 11, 3),
           text: "Moving the carriers",
           issue: { number: 7 },
-          assuming: ["One server runs it; I haven't checked."],
         },
       ],
     ]);
@@ -2140,8 +2063,23 @@ describe("each tool", () => {
     expect(w.repoCalls().at(-1)?.body).toEqual({
       text: "On it",
       issue: null,
-      assuming: [],
-      answers: [],
+    });
+  });
+
+  it("status folds an `assuming` list from a session started before statuses were prose into its text", async () => {
+    const w = fakeWorld({
+      reads: answerFor,
+      tenant: tenantAnswer,
+      repo: repoAnswer,
+    });
+    const r = await callTool(w, w.accounts.agent.token, "status", {
+      text: "On it",
+      assuming: ["One server"],
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(w.repoCalls().at(-1)?.body).toEqual({
+      text: "On it. Assuming: One server.",
+      issue: null,
     });
   });
 
@@ -2244,7 +2182,6 @@ describe("each tool", () => {
           agent: "mona/scout",
           text: "Moving the carriers",
           issue: "mona/kiosk#7",
-          assuming: ["One server runs it; I haven't checked."],
           session: null,
           session_now: null,
         },
@@ -2324,7 +2261,6 @@ describe("each tool", () => {
                     at: Date.UTC(2026, 11, 3),
                     text: "Moving the carriers",
                     issue: { number: 7 },
-                    assuming: ["One server; not checked."],
                     removed: null,
                   },
                 ],
@@ -2352,7 +2288,6 @@ describe("each tool", () => {
           agent: "mona/scout",
           text: "Moving the carriers",
           issue: "mona/kiosk#7",
-          assuming: ["One server; not checked."],
         },
       ],
       next: 4,
@@ -2881,19 +2816,18 @@ describe("the issue tools", () => {
     });
   });
 
-  it("issue shows each agent's newest status and its earlier guesses, not one removed, and answers without them", async () => {
+  it("issue shows each agent's newest status, not one removed, and answers without them", async () => {
     const said = (
       statusId: number,
       text: string,
-      assuming: string[] = [],
+      agentId: number = SCOUT,
     ): Said.Val => ({
       homeId: 101,
       statusId,
-      agentId: SCOUT,
+      agentId,
       at: Date.UTC(2026, 11, statusId),
       text,
       issue: { number: 7 },
-      assuming,
       removed: null,
     });
     const read = async (
@@ -2917,20 +2851,14 @@ describe("the issue tools", () => {
           statuses: [
             said(5, "Done"),
             said(4, "Writing the tests"),
-            said(3, "Starting", ["One server; not checked."]),
-            { ...said(2, ""), removed: { by: 101, at: 9 } },
+            said(3, "Starting. Assuming: One server; not checked."),
+            { ...said(2, "", 102), removed: { by: 101, at: 9 } },
           ],
           next: null,
         } satisfies Said.List,
       }),
     ).toEqual([
       { agent: "mona/scout", at: "2026-12-05T00:00:00.000Z", text: "Done" },
-      {
-        agent: "mona/scout",
-        at: "2026-12-03T00:00:00.000Z",
-        text: "Starting",
-        assuming: ["One server; not checked."],
-      },
     ]);
     // It says they couldn't be read, so it doesn't look as if nobody said anything.
     const failed = { status: 403, body: { type: "forbidden", message: "no" } };
@@ -5171,17 +5099,12 @@ describe("whoami", () => {
     });
   });
 
-  it("reads a Tenant still on the previous release, which sends no session moments nor dropped beliefs, as having none", async () => {
+  it("reads a Tenant still on the previous release, which sends no session moments, as having none", async () => {
     // What a Durable Object not yet moved to new code answers, for a few minutes after a deploy.
     const previous = (body: object): unknown =>
       JSON.parse(
         JSON.stringify(body, (k, v: unknown) =>
-          k === "sessionNow" ||
-          k === "agentNow" ||
-          k === "dropped" ||
-          k === "notDropped"
-            ? undefined
-            : v,
+          k === "sessionNow" || k === "agentNow" ? undefined : v,
         ),
       );
     const own = { ...SAID, agentId: SCOUT };
@@ -5193,15 +5116,10 @@ describe("whoami", () => {
         status: s.method === "POST" ? 201 : 200,
         body: previous(
           s.method === "POST"
-            ? ({
-                ...own,
-                dropped: [],
-                notDropped: [],
-              } satisfies Tenant.Status.Said)
+            ? own
             : ({
                 readsIssues: true,
                 own,
-                earlier: null,
                 maker: { accountId: 101, status: null },
                 beside: {
                   agents: [{ agentId: 32, status: { ...SAID, agentId: 32 } }],
@@ -5222,9 +5140,6 @@ describe("whoami", () => {
       text: "Landing the fix",
     });
     expect(at(said.body, "result", "isError")).toBeUndefined();
-    expect(
-      at(said.body, "result", "structuredContent", "dropped"),
-    ).toBeUndefined();
   });
 
   it("says what the agent is on and those around it, without what it can't read or when that was said", async () => {
@@ -5259,7 +5174,6 @@ describe("whoami", () => {
         body: {
           readsIssues: true,
           own: status(SCOUT, "Moving the carriers", 900, 9),
-          earlier: status(SCOUT, "Starting", 900, 2),
           maker: { accountId: 101, status: null },
           beside: { agents: beside, total: 15, capped: false },
           made: { agents: [], total: 0, capped: false },
@@ -5273,12 +5187,10 @@ describe("whoami", () => {
     const asked = sent.find((s) => s.path === "/reads/readable");
     expect(asked?.body).toEqual({ names: [], ids: [900, 501] });
     // Its own in full, wherever it is.
-    expect(at(out, "status")).toMatchObject({
+    expect(at(out, "status")).toEqual({
       text: "Moving the carriers",
-      assuming: SAID.assuming,
-      earlier: {
-        assuming: SAID.assuming,
-      },
+      issue: "mona/kiosk#7",
+      at: "1970-01-01T00:00:00.009Z",
     });
     expect(at(out, "answers_to")).toEqual({ login: "mona", text: null });
     const list = at(out, "beside", "agents");
@@ -5339,7 +5251,6 @@ describe("what an agent sees of those around it", () => {
         body: {
           readsIssues: true,
           own: null,
-          earlier: null,
           maker: null,
           beside: NONE,
           made: NONE,
@@ -5428,7 +5339,6 @@ describe("status_since", () => {
         id: 4,
         text: "Moving the carriers",
         issue: "mona/kiosk#7",
-        assuming: ["One server runs it; I haven't checked."],
         at: "2026-12-03T00:00:00.000Z",
       },
       since: [

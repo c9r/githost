@@ -269,15 +269,15 @@ const says = (
   token: string,
   text: string,
   card: Card | null,
-  assuming: readonly string[] = [],
+  // What it hasn't checked, said in the same prose after its words.
+  unchecked: readonly string[] = [],
 ) =>
   api(
     "POST",
     "/api/v3/user/statuses",
     {
-      text,
+      text: [text, ...unchecked].join(" "),
       ...(card === null ? {} : { issue: `${ORG}/${REPO}:${card.path}` }),
-      assuming,
     },
     token,
   );

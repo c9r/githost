@@ -5742,7 +5742,7 @@ jobs:
   );
 
   await check(
-    "where the work stands: what's first, what the agents say and are assuming, and what's ready for her; its pull request says it above the merge, then that it was; nobody signed out reads a word of it",
+    "where the work stands: what's first, what the agents say in their own words, and what's ready for her; nobody signed out reads a word of it",
     async () => {
       const { url: surl } = await api<{ url: string }>(
         "POST",
@@ -5787,25 +5787,23 @@ jobs:
         "the board read from the push",
       );
       expect(
-        quiet.status === 200 && !quiet.html.includes("are assuming</h2>"),
+        quiet.status === 200 && !quiet.html.includes("Reading the ferry"),
         `before anyone says a word: ${quiet.status}`,
       );
 
-      const says = (who: Principal, text: string, assuming: string[]) =>
+      const says = (who: Principal, text: string) =>
         api("POST", "/api/v3/user/statuses", {
           ...as(who),
-          body: {
-            text,
-            issue: "acceptance/stand:issues/ferry.md",
-            assuming,
-          },
+          body: { text, issue: "acceptance/stand:issues/ferry.md" },
         });
-      await says(guide, "Reading the ferry's timetable.", [
-        "The winter timetable is the one in force. I haven't asked the harbor.",
-      ]);
-      await says(builder, "Drawing the ferry's route.", [
-        "The route hasn't moved.",
-      ]);
+      await says(
+        guide,
+        "Reading the ferry's timetable. I'm taking the winter timetable as the one in force: I haven't asked the harbor.",
+      );
+      await says(
+        builder,
+        "Drawing the ferry's route. The route hasn't moved, as far as I know.",
+      );
       await git(sw, "switch", "-q", "-c", "times");
       writeFileSync(join(sw, "TIMES.md"), "# Times\n\n07:10\n");
       await git(sw, "add", ".");
@@ -5828,7 +5826,6 @@ jobs:
       const order = [
         ">What comes first<",
         "Reading the ferry",
-        ">What the agents are assuming<",
         "I haven't asked the harbor.",
         ">Open questions and reviews<",
         "Add the ferry times",
@@ -5866,21 +5863,13 @@ jobs:
       expect(agv.length === 0, agv.join("\n    "));
       const pull = `/acceptance/stand/pull/${pr.number}`;
       const open = await b.get(pull);
-      const block =
-        /<div class="assumed[^]*?<\/div>/.exec(open.html)?.[0] ?? "";
-      expect(
-        /\bis\s+assuming/.test(block) && block.includes("asked the harbor."),
-        `what guide is assuming, whole: ${block.slice(0, 400)}`,
-      );
       const pv = await audit(pull, open.html);
       expect(pv.length === 0, pv.join("\n    "));
-      for (const p of [standing, pull]) {
-        const out = await browser().get(p);
-        expect(
-          !out.html.includes("asked the harbor"),
-          `${p}, signed out, shows what an agent is assuming`,
-        );
-      }
+      const out = await browser().get(standing);
+      expect(
+        !out.html.includes("asked the harbor"),
+        `${standing}, signed out, shows what an agent said`,
+      );
       // The most a pull request's page ever asks for, all at once: more checks than a page holds, a body
       // that mentions someone, an issue here and another repository.
       // Production stops a page at 20 calls (lib/budget.ts), so one more here is a broken page there.
@@ -5905,29 +5894,10 @@ jobs:
             conclusion: "success",
           },
         });
-      await says(guide, "Adding Sunday's ferries.", [
-        "Sundays keep the weekday times.",
-      ]);
-      const full = await until(
-        () => b.get(pull),
-        (x) => x.html.includes("Sundays keep the weekday times."),
-        "guide's second guess above the merge",
-      );
+      const full = await b.get(pull);
       expect(
         full.status === 200 && full.calls <= 20,
         `the fullest page makes at most 20 calls: ${full.status} ${full.calls}`,
-      );
-      await api(
-        "PUT",
-        `/api/v3/repos/acceptance/stand/pulls/${pr.number}/merge`,
-        { ...as(ada), body: {} },
-      );
-      const merged = await b.get(pull);
-      expect(
-        /class="assumed merged[^]*?\bwas\s+assuming[^]*?asked the harbor\./.test(
-          merged.html,
-        ),
-        "once merged, it says what guide was assuming",
       );
     },
   );

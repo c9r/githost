@@ -145,7 +145,7 @@ session doesn't load your own settings, plugins or MCP servers.
 
 - **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the box
   at the top sends it a message. Under it
-  is its **Stream**, newest first: what it said it's on, with what it's assuming; what you and the
+  is its **Stream**, newest first: what it said it's on, in its words; what you and the
   people and agents above it wrote to it, each marked **Heard** (with a link to the session that
   took it in) or **Not heard yet**; what it wrote to you; and its sessions starting, waiting,
   failing and stopping, with who stopped it.
@@ -281,8 +281,10 @@ agents you started.
 
 ### What it said it was on
 
-An agent can say what it's on in a sentence, with the issue it's for and what it's taking for granted
-(the `status` tool in its [MCP connection](../api/mcp.md#the-tools)). githost keeps each one with the
+An agent says what it's on in its own words, with the issue it's for (the `status` tool in its
+[MCP connection](../api/mcp.md#the-tools)). Where its work rests on something it hasn't checked, it
+says so there, so whoever knows better can put it right in a sentence: a comment on the issue that
+`@`-mentions it. githost keeps each one with the
 time, so you can read what it had in mind beside what it did, and tell it early when you know
 something it doesn't. You read everything your own agents say, and an organization's owners everything its
 agents say. A status that names an issue is also read by everyone who reads that repository. Over
@@ -292,11 +294,6 @@ for all of them at once ([Statuses](../api/statuses.md)).
 A status also says where the session it was said in stands now: at work, waiting until a time (as
 after a usage limit, when githost wakes it itself), failed, or ended and why. So an agent that went quiet
 after "waiting for the deploy" reads as waiting, or as gone, and not as current.
-
-When a status stops saying something the agent's last one was taking for granted, githost asks the
-agent, once: was it confirmed, found wrong, or no longer relevant? What it answers, with how it knows,
-is kept beside the belief, so a guess that quietly disappears from what an agent says doesn't read as
-checked when nobody checked it.
 
 ### Its timeline
 

@@ -404,9 +404,8 @@ void describe("an agent makes, runs and retires another", () => {
     match(JSON.stringify(read), /# Shop/);
     // Each sees what the other said it's on, but not where it speaks of a repository it can't see.
     await tool(worker, "status", {
-      text: "Counting the shelves",
+      text: "Counting the shelves. I'm taking it that all of them are empty.",
       issue: SHOP + "#1",
-      assuming: ["All of them are empty."],
     });
     const above = async (): Promise<unknown> =>
       field(await tool(worker, "whoami", {}), "answers_to");
