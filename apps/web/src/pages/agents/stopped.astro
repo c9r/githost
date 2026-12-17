@@ -55,6 +55,11 @@ if (Astro.request.method === "POST") {
 // The tree's cursor is a path of names; a list's trail separates keys with commas.
 const at = keyAt(Astro.url, (k) => k.length > 0 && k.length <= 2000 && !k.includes(","));
 const page = await stoppedPage(services, owner, at.after);
+// A person whose agents all belong to an organization they own (the program's owner: every agent is
+// githost's) has none of their own: "Yours" goes to that organization's, never to an empty list.
+const ownedOrg = orgs.find((o) => o.role === "owner");
+if (org === null && at.after === null && page !== null && page.scanned === 0 && ownedOrg !== undefined)
+  return Astro.redirect(`${Astro.url.pathname}?${new URLSearchParams({ org: ownedOrg.org })}`, 303);
 const links = keyLinks(Astro.url, at, page?.next ?? null);
 const note = flash(Astro.url);
 const allHref = org !== null ? `/agents?org=${encodeURIComponent(org.org)}` : "/agents";

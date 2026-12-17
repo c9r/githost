@@ -39,6 +39,11 @@ const under = below !== null ? below.id : org === null && viewer !== null && isA
 // The tree's cursor is a path of names; a list's trail separates keys with commas.
 const at = keyAt(Astro.url, (k) => k.length > 0 && k.length <= 2000 && !k.includes(","));
 const page = await treePage(services, owner, under, at.after);
+// A person whose agents all belong to an organization they own (the program's owner: every agent is
+// githost's) has none of their own: "Yours" goes to that organization's tree, never to an empty one.
+const ownedOrg = orgs.find((o) => o.role === "owner");
+if (org === null && below === null && under === null && at.after === null && page !== null && page.roots.length === 0 && ownedOrg !== undefined)
+  return Astro.redirect(`${Astro.url.pathname}?${new URLSearchParams({ org: ownedOrg.org })}`, 303);
 const links = keyLinks(Astro.url, at, page?.next ?? null);
 const whose = org !== null ? `${org.org}'s agents` : "Your agents";
 const belowShort = below !== null ? agentShown(below.login, Astro.locals.me?.name) : null;
