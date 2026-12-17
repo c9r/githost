@@ -739,6 +739,19 @@ const CALLS = {
       from: num1(params, "from"),
     });
   },
+  "GET /transcripts/:session/whole": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const key = paramsOf(f).get("key");
+    return SessionClient.getWholeTranscript(
+      access,
+      ref,
+      arg(f, 0),
+      key === null ? undefined : key,
+    );
+  },
+  "POST /transcripts/:session/whole/link": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.linkWholeTranscript(account(f, sent), refOf(f), arg(f, 0)),
   "PUT /transcripts/:session": (
     f: Fixture<Session.TranscriptCheckBody, unknown>,
     sent: Sent[],
@@ -759,6 +772,8 @@ const CALLS = {
       { start: num1(params, "start"), final: params.get("final") === "true" },
     );
   },
+  "GET /budget/reader": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getReader(account(f, sent), refOf(f)),
   "GET /budget": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
