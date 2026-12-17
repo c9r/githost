@@ -136,6 +136,11 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.endSession(access, ref);
   },
+  "GET /apps/:appId": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.getApp(access, ref, 4242);
+  },
   "GET /tokens": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

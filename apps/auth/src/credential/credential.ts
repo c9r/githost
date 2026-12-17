@@ -134,6 +134,12 @@ interface TokenVal extends TokenDef {
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
   readonly createdAt: number;
+  /**
+   * A personal token's program's app id, random (lib's newTokenAppId): what its acts carry as
+   * GitHub's performed_via_github_app, and what GET /apps/:appId finds it by. A rotation keeps it.
+   * null for a session (githost#112).
+   */
+  readonly appId: number | null;
 }
 
 /** The SQL row: booleans as 0 or 1, the narrowing as JSON. */
@@ -157,6 +163,7 @@ type TokenRow = {
   readonly madeBy: number | null;
   readonly madeWith: string | null;
   readonly ownHands: number;
+  readonly appId: number | null;
 };
 
 /** A stored row that doesn't decode: the row is damaged, never the caller's error. */
@@ -369,7 +376,8 @@ const SESSION_COOKIE_S = SESSION_MAX_MS / 1000;
 const TOUCH_MS = 60 * 1000;
 
 /** A token as its account, owner or an administrator sees it: never its hash. */
-type TokenView = Omit<TokenVal, "hash" | "openedBy">;
+/** A token as its account and those over it see it: never its hash, its opener, or its app id. */
+type TokenView = Omit<TokenVal, "hash" | "openedBy" | "appId">;
 
 /**
  * POST /verify's body; the raw credential is the request's bearer. `aud` names the Workers the seal
@@ -508,6 +516,15 @@ type CredentialTokenAgent = {
 interface CredentialTokenAgents {
   readonly agents: readonly CredentialTokenAgent[];
   readonly next: number | null;
+}
+
+/**
+ * GET /apps/:appId: a person's named token as GitHub's app (githost#112), to the person and site
+ * administrators only: its app id and its name, which the record's acts already carry.
+ */
+interface CredentialApp {
+  readonly appId: number;
+  readonly name: string;
 }
 
 /** POST /tokens/:tokenId/agents: the agent the token made, issued a token for or changed the grant of. */
@@ -705,6 +722,7 @@ export type {
   MadeWith,
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
+  CredentialApp as App,
   CredentialTokenAgentBody as TokenAgentBody,
   CredentialCarryBody as CarryBody,
   CredentialEndBody as EndBody,

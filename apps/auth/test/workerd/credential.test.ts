@@ -1133,6 +1133,45 @@ describe("a token's name, on what's done with it (githost#112)", () => {
     expect(longest.status).toBe(201);
     await longest.body?.cancel();
   });
+
+  it("answers GET /apps/:appId to api for anyone, by the token's random app id; the same 404 otherwise", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("agent-programs");
+    expect(made.status).toBe(201);
+    const { token, view } = await made.json<Credential.TokenCreated>();
+    expect(view).not.toHaveProperty("appId");
+    const credential = await credentialOf(token);
+    const viaApp: unknown = Reflect.get(credential ?? {}, "viaApp");
+    if (typeof viaApp !== "number" || !Number.isSafeInteger(viaApp))
+      throw new Error("no viaApp in the seal");
+    const appId = viaApp;
+    const ask = async (path: string, seal: string): Promise<Response> =>
+      await stubOf("person").fetch("https://auth" + path, {
+        headers: { Authorization: "Bearer " + seal },
+      });
+    const api = await serviceSeal("api", "apps", { anonymous: true });
+    const read = await ask("/apps/" + String(appId), api);
+    expect(read.status).toBe(200);
+    expect(await read.json<unknown>()).toEqual({
+      appId,
+      name: "agent-programs",
+    });
+    const missing = await ask("/apps/" + String(appId + 1), api);
+    expect(missing.status).toBe(404);
+    const missingBody = await missing.text();
+    for (const path of ["/apps/0" + String(appId), "/apps/x"]) {
+      const refused = await ask(path, api);
+      expect(refused.status).toBe(404);
+      expect(await refused.text()).toBe(missingBody);
+    }
+    // A principal's own seal isn't how it's asked: only api, for whoever holds the slug.
+    const direct = await ask(
+      "/apps/" + String(appId),
+      await principalSeal("person", "full"),
+    );
+    expect(direct.status).toBe(403);
+    await direct.body?.cancel();
+  });
 });
 
 describe("an account made by older code", () => {

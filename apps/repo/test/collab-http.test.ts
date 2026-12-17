@@ -10,7 +10,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import { type Principal, viaAppOf } from "@githost/lib/claims";
+import type { Principal } from "@githost/lib/claims";
 import type * as Issues from "../src/issues/issues.ts";
 import type * as Merge from "../src/merge/merge.ts";
 import type * as Decisions from "../src/decisions/decisions.ts";
@@ -422,6 +422,7 @@ describe("the program a person acted through (githost#112)", () => {
           id: "t-1",
           expiresAt: null,
           via: "agent-programs",
+          viaApp: 4242,
         },
       },
     });
@@ -440,17 +441,8 @@ describe("the program a person acted through (githost#112)", () => {
       body: JSON.stringify({ title: "Keep the sandbox", body: "" }),
     });
     expect(opened.status).toBe(201);
-    // The app id is minted from the token's record id ("t-1"): the same for every act through it.
-    const viaApp = viaAppOf({
-      kind: "user",
-      credential: {
-        kind: "token",
-        id: "t-1",
-        expiresAt: null,
-        via: "agent-programs",
-      },
-    });
-    expect(viaApp).toBeGreaterThan(0);
+    // The token's app id, as auth puts it in the seal: the same for every act through it.
+    const viaApp = 4242;
     expect((await opened.json<Issues.Val>()).author).toEqual({
       accountId: OWNER,
       ownerId: null,

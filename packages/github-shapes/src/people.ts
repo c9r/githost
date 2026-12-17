@@ -2,7 +2,7 @@
 // Repo.Actor: the account, and an agent's owner); a front resolves every id a response holds
 // with one bulk directory read and hands the shapes a lookup over the result. A missing id is
 // the front's bug: the lookup decides what to do about it, the shapes never invent an account.
-import { appNodeId } from "./ids.ts";
+import { appNodeId, appSlug } from "./ids.ts";
 import { repoHtmlUrl } from "./repos.ts";
 import { simpleUser, type Account } from "./users.ts";
 
@@ -27,29 +27,45 @@ export interface ActorFacts {
   readonly ownerId: number | null;
   /** The program a person did it through, their token's name then (githost#112). */
   readonly via?: string | undefined;
-  /** Its app id, minted from the token's record id (lib's viaAppOf); with `via`. */
+  /** Its app id, the token's own random one (lib's viaAppOf); with `via`. */
   readonly viaApp?: number | undefined;
 }
 
 /**
  * GitHub's `performed_via_github_app`, beside `user`: the program a person did it through, as GitHub
  * names an app acting for a user ("c9r via agent-programs", githost#112). githost's program is the
- * person's personal token, named for it: its `id` is minted from the token's record id (so its
- * `node_id` too), its name is the token's then, and its owner is the person it acts for, the author,
+ * person's personal token, named for it: its `id` is the token's own random one (so its `node_id`
+ * too), its slug finds it again (GET /apps/{slug}), its name is the token's then, and its owner is the person it acts for, the author,
  * never whoever made the token. It grants nothing and says nothing of the token's grant, so
  * `permissions` and `events` are empty. null for what they did themselves, and for an agent's.
  */
 export function performedVia(s: Shaping, a: ActorFacts) {
   if (a.via === undefined || a.viaApp === undefined) return null;
+  return appShape(
+    s.origin,
+    { id: a.viaApp, name: a.via, ownerId: a.accountId },
+    s.people(a.accountId),
+  );
+}
+
+/** A person's named token as GitHub's app: its app id, its name, and the person it acts for. */
+export interface AppFacts {
+  readonly id: number;
+  readonly name: string;
+  readonly ownerId: number;
+}
+
+/**
+ * GitHub's app object, as performed_via_github_app carries it and GET /apps/{slug} answers it: the
+ * slug finds it again (ids.ts appSlug), and the owner is the person, `owner` their account.
+ */
+export function appShape(origin: string, app: AppFacts, owner: Account) {
   return {
-    id: a.viaApp,
-    node_id: appNodeId(a.viaApp),
-    slug: a.via
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, ""),
-    name: a.via,
-    owner: actor(s, { accountId: a.accountId, ownerId: a.ownerId }),
+    id: app.id,
+    node_id: appNodeId(app.id),
+    slug: appSlug(app.name, app.ownerId, app.id),
+    name: app.name,
+    owner: simpleUser(origin, owner),
     permissions: {},
     events: [],
   };

@@ -260,6 +260,8 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["tokenId"] ?? "",
         );
+      case "GET /apps/:appId":
+        return CredentialDomain.getApp(access, params["appId"] ?? "");
       case "GET /tokens/:tokenId/agents":
         return CredentialDomain.getTokenAgents(
           access,

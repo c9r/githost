@@ -347,6 +347,9 @@ const MAX_PRINCIPAL_JSON =
   // token.id, credential (a token's id or an app's name), the token's via and session.
   jsonStrings(4, MAX_CLAIMS_NAME) +
   '"via":'.length +
+  // the token's viaApp, with its via.
+  '"viaApp":,'.length +
+  JSON_ID +
   // id, owner, token.expiresAt, token.agentsOrg and credential.expiresAt.
   5 * JSON_ID +
   // grantVersion: an agent's, at its longest (a person's or connector's null is shorter).
@@ -433,34 +436,23 @@ function viaOf(
 }
 
 /**
- * The app id GitHub's `performed_via_github_app` gives the program viaOf names (githost#112): minted
- * from the token's record id, so it's stable for that token and the same wherever it's shown. A
- * label only, never an id anything is looked up by. Undefined where viaOf is.
+ * The app id GitHub's `performed_via_github_app` gives the program viaOf names (githost#112): the
+ * token's own, random (newTokenAppId), so it's the same wherever that token's acts are shown and
+ * derives from nothing anyone else is shown. A slug carrying it is what finds the token's name and
+ * person (GET /apps/{slug}); nothing grants or decides anything by it. Undefined where viaOf is.
  */
 function viaAppOf(
   principal: Pick<ClaimsPrincipal, "kind" | "credential">,
 ): number | undefined {
   return viaOf(principal) === undefined || principal.credential.kind !== "token"
     ? undefined
-    : mintedId(principal.credential.id);
+    : principal.credential.viaApp;
 }
 
-/** A positive safe integer from a text, the same every time (cyrb53, a public-domain 53-bit hash). */
-function mintedId(text: string): number {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 2654435761);
-    h2 = Math.imul(h2 ^ c, 1597334677);
-  }
-  h1 =
-    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
-    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 =
-    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
-    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  const n = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+/** A new personal token's app id (viaAppOf): a random positive safe integer, 53 bits. */
+function newTokenAppId(): number {
+  const [high = 0, low = 0] = crypto.getRandomValues(new Uint32Array(2));
+  const n = (high & 0x1fffff) * 4294967296 + low;
   return n === 0 ? 1 : n;
 }
 
@@ -514,6 +506,11 @@ type ClaimsCredential =
        * whose row is gone. Only a person's is shown (viaOf).
        */
       readonly via?: string;
+      /**
+       * Its program's app id, with `via` (viaAppOf): random, kept on the token's row, so it derives
+       * from nothing anyone else is shown. Absent where `via` is.
+       */
+      readonly viaApp?: number;
     }
   /** An agent's session token, its runner's (`session` names the session). */
   | { readonly kind: "session" }
@@ -1127,17 +1124,23 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
         "expiresAt",
         "madeSignedIn",
         "via",
+        "viaApp",
       ]) &&
         isName(value.id) &&
         (value.expiresAt === null || isId(value.expiresAt)) &&
         (value.madeSignedIn === undefined || value.madeSignedIn === true) &&
-        (value.via === undefined || isName(value.via))
+        (value.via === undefined || isName(value.via)) &&
+        (value.viaApp === undefined ||
+          (value.via !== undefined && isId(value.viaApp)))
         ? {
             kind: "token",
             id: value.id,
             expiresAt: value.expiresAt,
             ...(value.madeSignedIn === true ? { madeSignedIn: true } : {}),
             ...(typeof value.via === "string" ? { via: value.via } : {}),
+            ...(typeof value.viaApp === "number"
+              ? { viaApp: value.viaApp }
+              : {}),
           }
         : undefined;
     default:
@@ -2069,6 +2072,7 @@ export {
   permissionsOfToken,
   viaOf,
   viaAppOf,
+  newTokenAppId,
   TOKEN_SCOPES,
   canonicalJson,
   capPerms,

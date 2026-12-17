@@ -278,6 +278,10 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
   },
+  noSuchApp: {
+    f: CredentialF.noSuchApp,
+    call: (sent) => CALLS["GET /apps/:appId"](CredentialF.noSuchApp, sent),
+  },
   noSuchDeviceCode: {
     f: CredentialF.noSuchDeviceCode,
     call: (sent) =>

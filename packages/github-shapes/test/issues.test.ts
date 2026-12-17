@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   appNodeId,
+  appSlug,
+  parseAppSlug,
   issueTypeNodeId,
   parseIssueTypeNodeId,
   parseNodeId,
@@ -266,6 +268,29 @@ void describe("issue files", () => {
   });
 });
 
+void describe("app slugs (githost#112)", () => {
+  void it("finds the ids again, and only from the slug appSlug makes", () => {
+    const slug = appSlug("Agent Programs!", 1099511629847, 9007199254740991);
+    assert.equal(slug, "agent-programs-e13wu39z-2gosa7pa2gv");
+    assert.deepEqual(parseAppSlug(slug), {
+      ownerId: 1099511629847,
+      appId: 9007199254740991,
+    });
+    assert.deepEqual(parseAppSlug(appSlug("///", 5, 6)), {
+      ownerId: 5,
+      appId: 6,
+    });
+    for (const bad of [
+      "Agent-Programs-e13wu39z-2gosa7pa2gv",
+      "agent-programs-0e13wu39z-2gosa7pa2gv",
+      "agent-programs-e13wu39z-0",
+      "agent-programs-e13wu39z-zzzzzzzzzzz",
+      "-5-6",
+    ])
+      assert.equal(parseAppSlug(bad), undefined, bad);
+  });
+});
+
 void describe("issue comments", () => {
   void it("names the program a person wrote through as GitHub's performed_via_github_app (githost#112)", () => {
     const via = commentShape(s, {
@@ -276,7 +301,7 @@ void describe("issue comments", () => {
     assert.deepEqual(via.performed_via_github_app, {
       id: 4242,
       node_id: appNodeId(4242),
-      slug: "agent-programs",
+      slug: "agent-programs-b-39u",
       name: "Agent Programs",
       owner: via.user,
       permissions: {},

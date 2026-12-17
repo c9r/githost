@@ -473,6 +473,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/apps/:slug",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The program a person acted through, as GitHub's app (githost#112), by the slug its acts' performed_via_github_app carries: apps getApp (auth's app, the person's account; 2). One 404 for any other slug.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/users/:username",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 4,

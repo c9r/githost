@@ -129,9 +129,12 @@ const madeSignedIn = (
 const viaOf = (
   context: Account.Context,
   token: Credential.Val,
-): { via: string } | Record<string, never> =>
+): { via: string; viaApp?: number } | Record<string, never> =>
   context.entity.type === "User" && !token.ownHands && token.name !== ""
-    ? { via: token.name }
+    ? {
+        via: token.name,
+        ...(token.appId === null ? {} : { viaApp: token.appId }),
+      }
     : {};
 
 /**
@@ -1127,6 +1130,8 @@ interface CredentialMint
   readonly openedBy: string | null;
   /** gh's device flow's: its person's own hands (Credential.Def's ownHands). */
   readonly ownHands: boolean;
+  /** A rotation's: the old token's app id, kept. Undefined: a new one (a session's none). */
+  readonly appId?: number | undefined;
   /** The act this token is part of (a rotation's, which ends the old one too). Undefined: its own. */
   readonly act?: string | undefined;
 }
@@ -1233,6 +1238,7 @@ function store(
         madeBy: params.madeBy,
         madeWith: params.madeWith,
         ownHands: params.ownHands,
+        ...(params.appId === undefined ? {} : { appId: params.appId }),
       }),
   );
   if (params.kind === "p") scheduleAfterChange(context);
@@ -1705,6 +1711,7 @@ async function rotateToken(
       madeWith: by.madeWith,
       name: old.name,
       ownHands: old.ownHands,
+      ...(old.appId === null ? {} : { appId: old.appId }),
       full: old.full,
       permissions: old.permissions,
       repositories: old.repositories,

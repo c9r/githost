@@ -13,6 +13,8 @@ import migration0007 from "../../migrations/credential/0007-made-with.sql";
 import migration0008 from "../../migrations/credential/0008-audit.sql";
 import migration0009 from "../../migrations/credential/0009-browser.sql";
 import migration0010 from "../../migrations/credential/0010-own-hands.sql";
+import migration0011 from "../../migrations/credential/0011-app-id.sql";
+import { newTokenAppId } from "@githost/lib/claims";
 import type { Migration } from "@githost/lib/migrate";
 import * as Caps from "../caps/caps.ts";
 import * as Credential from "./credential.ts";
@@ -50,11 +52,12 @@ const credentialMigrations: readonly Migration[] = [
     name: "own-hands",
     sql: migration0010,
   },
+  { aspect: "credential", version: 11, name: "app-id", sql: migration0011 },
 ];
 
 const TOKEN_COLUMNS =
   "accountId, tokenId, kind, name, hash, full, permissions, repositories, refs, paths, " +
-  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg, madeBy, madeWith, ownHands";
+  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg, madeBy, madeWith, ownHands, appId";
 
 /** When a token ended: the earlier of its revocation and its expiry (TokenEnded's expression). */
 const ENDED =
@@ -79,6 +82,20 @@ function selectTokenByHash(
     .exec<Credential.Row>(
       "SELECT " + TOKEN_COLUMNS + " FROM Token WHERE hash = ?",
       hash,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Credential.fromRow(row);
+}
+
+/** A personal token by its app id (TokenApp), live or not; undefined when none has it. */
+function selectTokenByAppId(
+  sql: SqlStorage,
+  appId: number,
+): Credential.Val | undefined {
+  const row = sql
+    .exec<Credential.Row>(
+      "SELECT " + TOKEN_COLUMNS + " FROM Token WHERE appId = ? AND kind = 'p'",
+      appId,
     )
     .toArray()[0];
   return row === undefined ? undefined : Credential.fromRow(row);
@@ -109,7 +126,7 @@ function insertToken(
     .exec<Credential.Row>(
       "INSERT INTO Token (" +
         TOKEN_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         TOKEN_COLUMNS,
       params.accountId,
       params.tokenId,
@@ -130,6 +147,7 @@ function insertToken(
       params.madeBy,
       params.madeWith,
       params.ownHands ? 1 : 0,
+      params.appId ?? (params.kind === "p" ? newTokenAppId() : null),
     )
     .one();
   return Credential.fromRow(row);
@@ -662,6 +680,7 @@ export type { TokenPage as Page, CredentialRetentionVal as RetentionVal };
 export {
   credentialMigrations as migrations,
   selectTokenByHash as selectByHash,
+  selectTokenByAppId as selectByAppId,
   selectToken as select,
   insertToken as insert,
   revokeTokensMadeBy,
