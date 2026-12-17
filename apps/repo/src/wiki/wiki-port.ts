@@ -8,12 +8,7 @@ import { mintRepoSeal } from "../repo/mint.ts";
 import { constructRepo } from "../repo/repo-service.ts";
 import type * as Wiki from "./wiki.ts";
 
-interface WikiPort {
-  /** Construct wiki `wikiId`'s object with `body` (repo-messages parseConstruct reads it). */
-  construct(wikiId: number, body: Record<string, unknown>): Promise<void>;
-  /** `POST /wiki/sync` in wiki `wikiId`: what it follows of its parent's row. */
-  sync(wikiId: number, sync: Wiki.Sync): Promise<void>;
-}
+type WikiPort = Wiki.Port;
 
 function wikiPort(env: Env): WikiPort {
   return {

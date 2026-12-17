@@ -23,7 +23,7 @@ import type {
 import type { Env } from "../cloudflare.ts";
 import type { Claims, IssuerName } from "@githost/lib/claims";
 import type * as Directory from "./directory-port.ts";
-import type * as WikiPort from "../wiki/wiki-port.ts";
+import type * as Wiki from "../wiki/wiki.ts";
 import type * as Engine from "./engine-port.ts";
 import type * as JobsPort from "./jobs-port.ts";
 import type * as PlanPort from "./plan-port.ts";
@@ -305,7 +305,7 @@ interface RepoPorts {
   /** The hooks leaf (pushhooks-write.ts); absent: env's HooksService binding. */
   readonly hooks?: HooksService;
   /** Other repositories' objects, for a wiki's construction and sync; absent: env's (wiki-port.ts). */
-  readonly wikis?: WikiPort.Port | undefined;
+  readonly wikis?: Wiki.Port | undefined;
   /** Where a hook's `$.start` goes (pushhooks-start.ts); absent: env's ModStartQueue, which auth consumes. */
   readonly starts?: RepoStartsPort;
 }

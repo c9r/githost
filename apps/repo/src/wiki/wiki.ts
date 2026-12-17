@@ -77,6 +77,15 @@ interface WikiSync {
   readonly archived: boolean;
 }
 
+/** What the wiki aspect calls in other repositories' objects (wiki-port.ts has the Worker's). Here, with
+ * the types alone, so repo.ts names it without reaching wiki-port.ts's imports. */
+interface WikiPort {
+  /** Construct wiki `wikiId`'s object with `body` (repo-messages parseConstruct reads it). */
+  construct(wikiId: number, body: Record<string, unknown>): Promise<void>;
+  /** `POST /wiki/sync` in wiki `wikiId`: what it follows of its parent's row. */
+  sync(wikiId: number, sync: WikiSync): Promise<void>;
+}
+
 /** The name a repository's wiki takes. */
 const wikiName = (parentName: string): string => parentName + ".wiki";
 
@@ -87,5 +96,6 @@ export type {
   WikiSave as Save,
   WikiSaved as Saved,
   WikiSync as Sync,
+  WikiPort as Port,
 };
 export { MAX_PAGE_BYTES, wikiName };
