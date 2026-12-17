@@ -340,6 +340,33 @@ pre.cmd {
   overflow-x: auto;
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
 }
+/* Code that runs past the edge says so: its right edge fades while there's more to scroll to, and
+   stops fading at the end. The fade follows the scroll position (a scroll-driven animation of the
+   mask), so code that fits has none, and it needs no script. A mask, not a shadow in the background,
+   because the rows paint their own backgrounds over the box's. Search's code excerpts too. */
+@property --more-r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes more-r {
+  from { --more-r: 2.5rem; }
+  to { --more-r: 0px; }
+}
+@supports (animation-timeline: scroll()) {
+  .file .body,
+  .sr-code {
+    mask-image: linear-gradient(to left, transparent 0, #000 var(--more-r));
+    animation: more-r linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+@supports not (animation-timeline: scroll()) {
+  .file .body[data-more],
+  .sr-code[data-more] {
+    mask-image: linear-gradient(to left, transparent 0, #000 2.5rem);
+  }
+}
 .adds {
   color: var(--fg-success);
   font-weight: var(--fw-semibold);
