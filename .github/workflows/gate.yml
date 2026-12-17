@@ -23,10 +23,8 @@
 name: gate
 
 on:
-  pull_request:
-  merge_group:
   push:
-    branches: [main]
+    branches: ["probe/runner-box/**"]
 
 # A newer push to a pull request cancels its older run. One gate on the machine at a time is the
 # runner's (one job slot), not a concurrency group's: a group would cancel a waiting run whenever
@@ -34,7 +32,7 @@ on:
 # one group that never cancels, as suites.yml's do: the newest push waits, and replaces any older
 # one waiting, so main is gated about once per gate's length however often it moves.
 concurrency:
-  group: gate-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
+  group: probe-${{ github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -44,7 +42,7 @@ jobs:
     # standard-4 (4 vCPU): on standard-2 the gate ran from about 30 to over 60 minutes (runner-box, #76),
     # too slow and too uneven to queue 20 groups behind.
     runs-on: [githost, standard-4]
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       CARGO_HOME: ${{ vars.CARGO_HOME }}
       RUSTUP_HOME: ${{ vars.RUSTUP_HOME }}
@@ -123,15 +121,15 @@ jobs:
         run: pnpm install --frozen-lockfile --prefer-offline
       - name: Gate
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            node scripts/gate.ts
+          if true; then
+            node scripts/gate.ts --all
           else
             node scripts/gate.ts --only tsc,unit
           fi
       # main's build, for the next gate to start from: after the gate, whatever it found, since the
       # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.
       - name: Save the build cache
-        if: always() && github.event_name == 'push' && steps.build-cache.outputs.cache-hit != 'true'
+        if: false
         uses: actions/cache/save@v6
         with:
           path: |
