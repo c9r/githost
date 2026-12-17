@@ -87,6 +87,15 @@ const INBOX_ROUTES: readonly Route[] = [
       "From a retired agent's Inbox: a message to it. Whether its sender may message this account is asked as of one sent here (the directory, and an organization's Tenant).",
   },
   {
+    aspect: "held",
+    method: "POST",
+    path: "/held",
+    accepts: [service(["repo"], "forward")],
+    subrequests: 0,
+    summary:
+      "At an agent's own Inbox, from the Inbox it's messaging while its other acts are refused: one more such send this hour, counted here across every recipient. Past the rate, 429 with when the next may go.",
+  },
+  {
     aspect: "stream",
     method: "POST",
     path: "/replication/deliver",
@@ -165,9 +174,9 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/messages",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 9,
+    subrequests: 11,
     summary:
-      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply. The directory says where both stand (1), and an organization's Tenant who's in it when that settles it (1); otherwise whether each was given a role in one repository, by their homes (2) and the Tenants they have in common (≤3). To a retired agent, it goes to who stands in for it (the directory, their Inbox), and the answer says who.",
+      "A message from the principal to this Inbox's owner, as a Message thread. An agent whose other acts are refused (suspended, its grant not home, a fine-grained token) may still message its owner and up its chain: the directory says whether this account is one (1) and its own Inbox counts the send (1), and the message and answer say why it's held. Mutes apply. The directory says where both stand (1), and an organization's Tenant who's in it when that settles it (1); otherwise whether each was given a role in one repository, by their homes (2) and the Tenants they have in common (≤3). To a retired agent, it goes to who stands in for it (the directory, their Inbox), and the answer says who.",
   },
   {
     aspect: "threads",

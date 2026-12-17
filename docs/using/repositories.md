@@ -109,6 +109,10 @@ If you may only read a repository, fork it and push to your fork:
 Keep it current with `POST /api/v3/repos/<you>/<fork>/merge-upstream` `{"branch": "main"}`, and
 propose changes back with a pull request.
 
+A pull request from your fork gives its head to the base repository, as on GitHub: deleting the
+fork doesn't take it back, and the base keeps `refs/pull/<n>/head`. To remove a commit for good,
+see [Removing one for good](../api/archived-refs.md#removing-one-for-good).
+
 ## Releases
 
 GitHub's release API works (`gh release create`, Octokit), and releases show on the repository's

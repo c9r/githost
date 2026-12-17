@@ -9,7 +9,9 @@ import type {
   CodeActions,
   CodeGranted,
 } from "@githost/engine/contract";
-import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { credentialHash } from "@githost/lib/claims-cache";
 import { parseCommit } from "../src/commits/commits-http.ts";
 import * as CommitsOps from "../src/commits/commits-ops.ts";
 import type * as Commits from "../src/commits/commits.ts";
@@ -251,6 +253,62 @@ async function first(w: World): Promise<Commits.Committed> {
 }
 
 describe("POST /commits", () => {
+  it("secret scanning: a commit from files holding a githost credential, in a file or its message, is refused whole before anything is stored, and the holder's Account is sent its hash", async () => {
+    // Made up: the shape of a token, no real one.
+    const token = `ghp_${"A".repeat(43)}.1.${String(OTHER)}`;
+    const sent: unknown[] = [];
+    const spy = vi
+      .spyOn(env.CredentialLeakedQueue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+      });
+    onTestFinished(() => spy.mockRestore());
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const inFile = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          expect: one.commit,
+          message: "Config\n",
+          edits: [edit("config/env.txt", `KEY=${token}\n`)],
+        }),
+      );
+      const inMessage = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          expect: one.commit,
+          message: `Config\n\nwith ${token}\n`,
+          edits: [edit("config/env.txt", "KEY=\n")],
+        }),
+      );
+      return { one, inFile, inMessage, tip: tipOf(w.access), calls: w.calls };
+    });
+    expect(out.inFile).toMatchObject({ status: 422, type: "credential-found" });
+    expect(out.inFile.message).toContain("in config/env.txt");
+    expect(out.inMessage.message).toContain("in its message");
+    for (const r of [out.inFile, out.inMessage])
+      expect(r.message).not.toContain(token);
+    // Nothing stored after the first commit, and the branch where it was.
+    expect(out.calls.filter((c) => c.startsWith("put "))).toHaveLength(1);
+    expect(out.tip).toBe(out.one.commit);
+    const hash = await credentialHash(token);
+    expect(sent).toEqual([
+      expect.objectContaining({
+        kind: "credential-leaked",
+        accountId: OTHER,
+        hashes: [hash],
+      }),
+      expect.objectContaining({
+        kind: "credential-leaked",
+        accountId: OTHER,
+        hashes: [hash],
+      }),
+    ]);
+    expect(JSON.stringify(sent)).not.toContain(token);
+  });
+
   it("makes an empty repository's first branch its default for an administrator, and for nobody else", async () => {
     const after = (by: ReturnType<typeof owner>) =>
       withCollab(async (base) => {
