@@ -189,6 +189,7 @@ async function decideCounted(
         countsAs: null,
         cappedBy: null,
         grantVersion: null,
+        stopped: null,
         teams: [],
         ...c.reach,
         grant:
@@ -1238,6 +1239,64 @@ describe("can: an agent's grant", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("acts for an agent without a seal as its home has it now: stopped there, it writes nothing and still reads", async () => {
+    // No seal carries a stop here, so the home's is the one that counts, on both of canStill's
+    // paths: the owner's Tenant's answer, and the home asked alone where the floor is enough.
+    const stop = { at: 1, by: "mona" };
+    const acting = (
+      action: Action,
+      visibility: "public" | "private",
+      stopped: Reach.AgentStop | null,
+      params?: Params,
+    ) =>
+      decideCounted(
+        {
+          claims: agent(
+            grant({ scopes: { contents: "write", issues: "write" } }),
+            AGENT_OWNER,
+            4,
+          ),
+          action,
+          ...(params === undefined ? {} : { params }),
+          reach: { role: "write", grantVersion: 4, stopped },
+          home: { stopped },
+        },
+        "canStill",
+        visibility,
+      ).then((d) => d.outcome);
+    for (const visibility of ["private", "public"] as const) {
+      expect(
+        await acting("contents:write", visibility, null, push("topic")),
+      ).toMatchObject({ ok: true });
+      expect(
+        await acting("contents:write", visibility, stop, push("topic")),
+      ).toEqual(refused(403, "agent-stopped"));
+      expect(await acting("issues:write", visibility, stop)).toEqual(
+        refused(403, "agent-stopped"),
+      );
+      // Asked with no ref, as a schedule asks before it runs: nothing names a ref after it.
+      expect(await acting("contents:write", visibility, stop)).toEqual(
+        refused(403, "agent-stopped"),
+      );
+      expect(await acting("contents:read", visibility, stop)).toMatchObject({
+        ok: true,
+      });
+    }
+    // Its role gone at the owner's, it's refused as it would be with a seal.
+    expect(
+      await decideCounted(
+        {
+          claims: agent(grant(), AGENT_OWNER, 4),
+          action: "contents:write",
+          params: push("topic"),
+          reach: { role: null, grantVersion: 4 },
+        },
+        "canStill",
+        "private",
+      ).then((d) => d.outcome),
+    ).toEqual(refused(404, "not-found"));
+  });
+
   it("reads a session's guide from auth's queue as its agent starter, as the starter stands now (guideReaderOf)", async () => {
     // auth's claim acting for the starter by id says nothing of its owner: without the owner auth
     // records, every agent's start was refused (no-role, 2026-12-17).
@@ -1458,6 +1517,7 @@ describe("can: path grants", () => {
           cappedBy: null,
           grantVersion: null,
           grant: null,
+          stopped: null,
           teams: [],
         });
         const ports = (answer: Reach.RoleAnswer): Repo.Ports => ({

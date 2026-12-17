@@ -154,14 +154,27 @@ export function orgTenantsOf(answer: unknown): number[] {
   return ids.slice(0, PROBED_TENANTS);
 }
 
-/** Why one probe isn't on `tag` yet, or undefined when web and the Tenant both run it. */
-export function behind(p: Probed, tag: string): string | undefined {
+/** Which answers must be on the tag: both for a whole deploy, one for `--only web` or `--only repo`. */
+export interface Watched {
+  web: boolean;
+  tenant: boolean;
+}
+const BOTH: Watched = { web: true, tenant: true };
+
+/** Why one probe isn't on `tag` yet, or undefined when what's watched (web and the Tenant) runs it. */
+export function behind(
+  p: Probed,
+  tag: string,
+  watch: Watched = BOTH,
+): string | undefined {
   if (typeof p.answer === "string") return `t${p.tenant}: ${p.answer}`;
   const { web, tenant } = p.answer;
-  if (web === tag && tenant === tag) return undefined;
+  const webOff = watch.web && web !== tag;
+  const tenantOff = watch.tenant && tenant !== tag;
+  if (!webOff && !tenantOff) return undefined;
   const off: string[] = [];
-  if (web !== tag) off.push(`web on ${web ?? "no tag"}`);
-  if (tenant !== tag)
+  if (webOff) off.push(`web on ${web ?? "no tag"}`);
+  if (tenantOff)
     off.push(
       tenant === null
         ? "the Tenant on earlier code (no /version)"
@@ -228,6 +241,8 @@ export interface WaitOptions {
   sleep?: ((ms: number) => Promise<void>) | undefined;
   waitMs?: number | undefined;
   everyMs?: number | undefined;
+  /** What must be on `tag`: web and the Tenants unless said. */
+  watch?: Watched | undefined;
 }
 
 /**
@@ -254,7 +269,7 @@ export async function waitForObjects(o: WaitOptions): Promise<string[]> {
     lines = [];
     const still: number[] = [];
     for (const p of probed) {
-      const why = behind(p, o.tag);
+      const why = behind(p, o.tag, o.watch);
       if (why === undefined) continue;
       lines.push(why);
       still.push(p.tenant);

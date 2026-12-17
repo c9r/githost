@@ -75,6 +75,11 @@ interface AgentsGrantBody {
   readonly grant: AgentsGrant | null;
   /** The version this was decided on: 409 when it has changed. Null: a restored agent's first grant. */
   readonly version: number | null;
+  /**
+   * A restore's only (S(api, admin)): the choice a person made of it, as the backup kept it, put
+   * back as it was. Absent or null: none. Anyone else giving it is 422.
+   */
+  readonly chosen?: AgentsChosen | null | undefined;
 }
 
 /** POST /tree/narrow: the creator's grant, and its version. */

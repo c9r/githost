@@ -212,6 +212,7 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
               cappedBy: null,
               grantVersion: q.accountId === AGENT ? 3 : null,
               grant: null,
+              stopped: null,
               teams: [],
             });
           },
