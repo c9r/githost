@@ -97,6 +97,7 @@ const RULES: readonly Rule[] = [
       "scripts/vapid-keys.ts",
       "scripts/gate.ts",
       "scripts/gate-reach.ts",
+      "scripts/turns.ts",
       "tests/port.ts",
     ],
     suites: EVERY,

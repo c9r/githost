@@ -23,7 +23,7 @@ import RepoStart from "../../../components/repo/RepoStart.astro";
 import { viewerCan } from "../../../lib/can";
 import { missingDefault, sideIds, sideOf, sideReads } from "../../../lib/code-home";
 import NoDefault from "../../../components/repo/NoDefault.astro";
-import { cloneUrl, repoParam, repoPath, treePath } from "../../../lib/format";
+import { cloneUrl, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { recentPushes } from "../../../lib/propose";
 import { people } from "../../../lib/repo/collab";
@@ -78,7 +78,6 @@ const reading = !noBranch && summary !== null && summary.pending;
   {own !== null ? (
     <RecordHome repo={name} record={own.record} statusHtml={own.statusHtml} seenAt={own.seenAt} watches={own.watches} planHtml={own.planHtml} board={own.board} canWrite={viewerCan(repo, "contents:write")}>
       <Fragment slot="before">
-        {Astro.locals.me !== null && <p class="stands small ink-links"><a href={`${repoPath(name)}/standing`}>Where the work stands</a>: what comes first, who's on it and what's open.</p>}
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {missing !== undefined && <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} />}
         {leading !== null && <RepoReadme name={name} ref={ref} readme={leading} />}
@@ -106,7 +105,6 @@ const reading = !noBranch && summary !== null && summary.pending;
   )}
 </Layout>
 <style>
-  .stands,
   .no-readme,
   .reading { margin: 0; }
 </style>

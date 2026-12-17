@@ -17,8 +17,11 @@ import AgentHeader from "../../components/agents/AgentHeader.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
 import StateLabel from "../../components/StateLabel.astro";
 import { agentState, fundedRecently, stateWords, type AgentState } from "../../lib/account/agent-state";
-import { workOf } from "../../lib/account/work";
+import { asksOf, workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
+import PullRows from "../../components/agents/PullRows.astro";
+import SaidToNote from "../../components/agents/SaidToNote.astro";
+import { pullsShown } from "../../lib/account/agent-pulls";
 import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
@@ -34,7 +37,7 @@ import Pagination from "../../components/Pagination.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
-import { agentPath, issuePath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, issuePath, loginParam, profilePath, pullPath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
@@ -341,7 +344,15 @@ const fundedAt = Number.isFinite(fundedParam) && fundedParam > 0 ? fundedParam :
 // <when>", and nothing else, until it's started again.
 const st: AgentState = retired === null && halt !== null ? { state: "none", label: "Stopped", at: halt.at, live: false, by: halt.by, why: null, session: null, next: "none" } : agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null, fundedAt, now });
 // Its work in people's terms, from the events the page read (lib/account/work.ts).
-const work = workOf(events);
+// Its pull requests by what the viewer does with each (lib/account/agent-pulls.ts): put in front of
+// them, going wrong, landed. Its work below leaves out what these say.
+const pulls = a?.pulls === null || a?.pulls === undefined ? null : pullsShown(a.pulls);
+const pullHrefs = new Set((a?.pulls ?? []).map((p) => pullPath(p.repo, p.number)));
+// What it asked the viewer in its comments, from the same events: Ready for you, whole, not Its work.
+const asks = a !== null && me.kind === "user" ? asksOf(events, me.name) : [];
+const askHrefs = new Set(asks.map((q) => q.href));
+const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Landed" || w.kind === "Opened" || w.kind === "Closed")) && !(w.kind === "Said" && askHrefs.has(w.href)));
+const readyCount = asks.length + (pulls?.ready.length ?? 0);
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -428,12 +439,42 @@ const haltRunner = live === undefined ? null : (() => {
         </Confirm>
       )}
       {canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
+      {readyCount > 0 && (
+        <section aria-labelledby="ready-h" class="pf-sec">
+          <div class="pf-head"><h2 id="ready-h">Ready for you</h2></div>
+          <PullRows pulls={pulls?.ready ?? []} asks={asks} as="ready" labelledby="ready-h" />
+        </section>
+      )}
+      {pulls !== null && pulls.wrong.length > 0 && (
+        <section aria-labelledby="wrong-h" class="pf-sec">
+          <div class="pf-head"><h2 id="wrong-h">Going wrong</h2></div>
+          <PullRows pulls={pulls.wrong} as="wrong" labelledby="wrong-h" />
+        </section>
+      )}
       {on !== null && (
         <OnCard status={on.latest} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
+          {a.saidTo !== null && a.saidTo.length > 0 && (
+            <ul class="said-list" aria-label={`What you said to ${short} in comments`}>
+              {a.saidTo.map((x) => <li><SaidToNote said={x} agent={login} /></li>)}
+            </ul>
+          )}
+          {a.saidTo === null && <p class="pf-quiet">What you said to {short} in comments couldn't be read just now.</p>}
           {canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} inCard />}
         </OnCard>
       )}
       {on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
+      {pulls !== null && pulls.landed.length > 0 && (
+        <section aria-labelledby="landed-h" class="pf-sec">
+          <div class="pf-head"><h2 id="landed-h">Landed</h2><span class="pf-sub">its pull requests merged, newest first</span></div>
+          <PullRows pulls={pulls.landed} as="landed" labelledby="landed-h" />
+        </section>
+      )}
+      {pulls !== null && pulls.open.length > 0 && (
+        <section aria-labelledby="open-h" class="pf-sec">
+          <div class="pf-head"><h2 id="open-h">Open</h2><span class="pf-sub">its pull requests in review</span></div>
+          <PullRows pulls={pulls.open} as="open" labelledby="open-h" />
+        </section>
+      )}
       <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Its work</h2></div>
         {work.length === 0 ? (
@@ -445,14 +486,14 @@ const haltRunner = live === undefined ? null : (() => {
                 <span class:list={["work-kind", { "is-done": w.tone === "done" }]}>{w.kind}</span>
                 <span class="work-what">{w.said !== undefined && (w.whole !== undefined ? (
                   <details class="work-whole"><summary><span class="work-said">“{w.said}”</span> <span class="work-show">Show all</span><span class="work-less">Show less</span></summary><p class="work-all">{w.whole}</p></details>
-                ) : <span class="work-said">“{w.said}”</span>)}<span><a href={w.href}>{w.title}</a>{w.times > 1 && <span class="muted"> · {w.times} times</span>} <span class="muted">{w.repo} · <Time at={w.at} /></span></span></span>
+                ) : <span class="work-said">“{w.said}”</span>)}<span><a href={w.href}>{w.title}</a> <span class="muted">{w.repo}{w.number !== undefined && `#${w.number}`}{w.times > 1 && ` · ${w.times} times`} · <Time at={w.at} /></span></span></span>
               </li>
             ))}
           </ul>
         )}
         <p class="pf-links"><a href={tabPath("activity")}>Everything it did</a></p>
       </section>
-      {on !== null && on.rest.entries.length > 0 && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
+      {on !== null && on.rest.entries.some((e) => !(e.kind === "session" && (e.moment === "started" || e.moment === "resumed"))) && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {a.started.length > 0 && (
         <section aria-labelledby="started-h" class="pf-sec">
           <div class="pf-head"><h2 id="started-h">Agents it started</h2></div>
@@ -747,6 +788,7 @@ const haltRunner = live === undefined ? null : (() => {
   )}
 </ProfileLayout>
 <style>
+  .said-list { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
   .sess-form-h { margin: 0; font-size: var(--text-md); }
   .sess-list { list-style: none; margin: 0; padding: 0; }
   /* A dollar amount: the $ sits inside the field's left edge, so the number typed reads as money. */

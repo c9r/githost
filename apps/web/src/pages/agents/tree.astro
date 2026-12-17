@@ -1,9 +1,8 @@
 ---
-// Who started whom: your agents (or, with ?org=, an organization's you belong to) as auth keeps their
-// tree, each under the one that started it, with its state and the issue it's on
-// (lib/account/tree.ts). An agent sees those below itself. ?under=<owner/name> is the part of the
-// tree below one agent, where "started N" leads when the page doesn't hold them. /agents has what
-// each last said.
+// Who started whom: the team as a tree (lib/account/team.ts readMembers), each agent under the one
+// that started it, with its state, its newest words whole and the issue they name, its spend and what
+// the agents below it spent. An agent sees those below itself. ?under=<owner/name> is the part of the
+// tree below one agent. /agents has what's ready for you, what's going wrong and what landed.
 import { isAgentId } from "@githost/directory/read";
 import AgentTreeList from "../../components/AgentTreeList.astro";
 import Blankslate from "../../components/Blankslate.astro";
@@ -16,7 +15,9 @@ import type { AgentsOwner } from "../../lib/account/agents";
 import { myOrgs } from "../../lib/account/orgs";
 import { viewerOwner } from "../../lib/account/people-index";
 import { agentNamed } from "../../lib/account/sessions";
-import { treePage } from "../../lib/account/tree";
+import { hasAgents, nestTeam, readMembers } from "../../lib/account/team";
+import { usdDown } from "../../lib/money";
+import { plural } from "../../lib/format";
 import { agentShown, agentPath, loginParam } from "../../lib/format";
 import { keyAt, keyLinks } from "../../lib/paging";
 
@@ -26,21 +27,27 @@ const { services } = Astro.locals;
 if (Astro.locals.me === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: `${Astro.url.pathname}${Astro.url.search}` })}`, 303);
 const orgs = await myOrgs(services);
 const asked = Astro.url.searchParams.get("org");
-const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : null;
+const self = await viewerOwner(services, Astro.locals.me?.name);
+// As /agents: a person whose team is all in an organization meets it, not an empty "Yours".
+const viewerId = services.viewerId;
+const fallback = asked === null && Astro.url.searchParams.get("under") === null && Astro.url.searchParams.get("mine") !== "1" && self !== null && orgs.length > 0 && viewerId !== null && !isAgentId(viewerId) && !(await hasAgents(services, self)) ? orgs[0]! : null;
+const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : fallback;
 // Below one agent: its owner's tree, from it. auth decides whether the viewer may read it.
 const belowName = Astro.url.searchParams.get("under");
 const below = belowName !== null && belowName !== "" ? await agentNamed(services, loginParam(belowName)).catch(() => null) : null;
 if (belowName !== null && below === null) return Astro.rewrite("/404");
-const owner: AgentsOwner | null = below !== null ? { id: below.ownerId, login: below.owner } : org !== null ? { id: org.id, login: org.org } : await viewerOwner(services, Astro.locals.me?.name);
+const owner: AgentsOwner | null = below !== null ? { id: below.ownerId, login: below.owner } : org !== null ? { id: org.id, login: org.org } : self;
 if (owner === null) return Astro.rewrite("/404");
 const viewer = services.viewerId;
 // An agent reads its own part of the tree: those below it.
 const under = below !== null ? below.id : org === null && viewer !== null && isAgentId(viewer) ? viewer : null;
 // The tree's cursor is a path of names; a list's trail separates keys with commas.
 const at = keyAt(Astro.url, (k) => k.length > 0 && k.length <= 2000 && !k.includes(","));
-const page = await treePage(services, owner, under, at.after);
+const page = await readMembers(services, owner, { under, after: at.after });
+const spent = (page?.agents ?? []).reduce((n, a) => n + (a.spent ?? 0), 0);
+const stopped = (page?.agents ?? []).filter((a) => a.standing.why !== null).length;
 const links = keyLinks(Astro.url, at, page?.next ?? null);
-const whose = org !== null ? `${org.org}'s agents` : "Your agents";
+const whose = org !== null ? `${org.org}'s agents` : "Agents you started";
 const belowShort = below !== null ? agentShown(below.login, Astro.locals.me?.name) : null;
 const description = belowShort !== null ? `The agents ${belowShort} started, and those they started.` : `${whose}, each under the agent that started it.`;
 ---
@@ -52,20 +59,23 @@ const description = belowShort !== null ? `The agents ${belowShort} started, and
   <div class="tr">
     {orgs.length > 0 && below === null && (
       <ListState label="Whose agents" items={[
-        { label: "Yours", href: "/agents/tree", current: org === null },
+        { label: "Yours", href: "/agents/tree?mine=1", current: org === null },
         ...orgs.map((o) => ({ label: o.org, href: `/agents/tree?org=${encodeURIComponent(o.org)}`, current: org?.id === o.id })),
       ]} />
     )}
     {page === null ? (
       <p class="tr-note">Only those who answer for {owner.login}'s agents see how they started one another.</p>
-    ) : page.roots.length === 0 && at.after === null ? (
+    ) : page.agents.length === 0 && at.after === null ? (
       <Blankslate icon="cpu" title={under !== null ? "You haven't started any agents" : "No agents yet"} level={2}>
         When an agent starts another for part of its work, it shows here under the one that started it.
       </Blankslate>
-    ) : page.roots.length === 0 ? (
+    ) : page.agents.length === 0 ? (
       <p class="tr-note">Nobody on this page.</p>
     ) : (
-      <AgentTreeList nodes={page.roots} owner={owner.login} top />
+      <div class="tr-sheet">
+        <p class="tr-sum">{plural(page.agents.length, "agent")}{page.next !== null && " on this page"}{spent > 0 && <> · {usdDown(spent)} spent</>}{stopped > 0 && <> · <span class="tr-stopped">{stopped} stopped</span></>}</p>
+        <AgentTreeList nodes={nestTeam(page.agents)} owner={owner.login} full top />
+      </div>
     )}
     <Pagination label="Tree pages" previous={links.previous} following={links.next} />
   </div>
@@ -76,6 +86,9 @@ const description = belowShort !== null ? `The agents ${belowShort} started, and
     flex-direction: column;
     gap: var(--space-4);
   }
+  .tr-sheet { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
+  .tr-sum { margin: 0; padding: var(--space-3) var(--card-pad); border-bottom: 1px solid var(--border-muted); font-size: var(--text-sm); color: var(--fg-muted); }
+  .tr-stopped { color: var(--fg-danger); }
   .tr-note {
     margin: 0;
     padding: var(--space-4) var(--card-pad);
