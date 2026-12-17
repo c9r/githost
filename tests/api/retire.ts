@@ -273,8 +273,6 @@ export async function run(t: Helpers) {
         403,
         "an agent retires its creator",
       );
-      // Gap: docs/api/accounts.md:292 says not an agent is 404; apps/api/src/service.ts's retire route
-      // needs an `owner/name` login, so a person's falls through to 405.
       eq(
         (await call("POST", `/api/v3/users/${person.name}/retire`, as(lead)))
           .status,
@@ -388,17 +386,14 @@ export async function run(t: Helpers) {
         tl.some((e) => e.event === "auto_merge_disabled"),
         `auto_merge_disabled on the timeline: ${JSON.stringify(tl.map((e) => e.event))}`,
       );
-      // Gap: docs/api/accounts.md:310 gives each hand-back event `handed_from`; the Repo keeps it
-      // (agent-work-ops.ts handBack) but REST's timeline (apps/api/src/rest/timeline-ops.ts) never says it.
-      // Each hand-back says whose work it was, as a user (the web's timeline reads it).
+      // Each hand-back says whose work it was, as a user (the web's timeline reads it too).
       const handed = tl.filter((e) => e.handed_from !== undefined);
       expect(
         handed.length > 0 &&
           handed.every((e) => e.handed_from?.login === workerLogin),
         `handed_from on the hand-back's events: ${JSON.stringify(tl.map((e) => [e.event, e.handed_from?.login]))}`,
       );
-      // Gap, asserted last: docs/api/accounts.md:277 shows the retired agent's page with retired_at
-      // and the cascade until it's done; the system answers 404 for it.
+      // The retired agent's page: retired_at, and the cascade done.
       const page = await call<Agent>(
         "GET",
         `/api/v3/users/${encodeURIComponent(workerLogin)}`,

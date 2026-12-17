@@ -480,6 +480,27 @@ describe("notify at ingest: the rule", () => {
     ).toBe(false);
   });
 
+  it("tells whom a retired agent's work was handed to, though the hand-back acted as them", () => {
+    const handed = {
+      ...base,
+      type: "issues.assigned" as const,
+      actorId: OTHER,
+      named: OTHER,
+    };
+    expect(NotifyRecipients.recipients(handed).has(OTHER)).toBe(false);
+    expect(
+      NotifyRecipients.recipients({ ...handed, handedBack: true }).get(OTHER),
+    ).toBe("assign");
+    // Only the one it names: an actor it doesn't name still isn't told of its own act.
+    expect(
+      NotifyRecipients.recipients({
+        ...handed,
+        handedBack: true,
+        named: AGENT,
+      }).has(OTHER),
+    ).toBe(false);
+  });
+
   it("tells a mentioned team's members only where nothing else tells them, and never the actor", () => {
     expect([
       ...NotifyRecipients.recipients({

@@ -513,6 +513,7 @@ function deliver(
     ]),
     teamMentions,
     named,
+    handedBack: event.payload.handedFrom !== undefined,
     told,
   };
   const recipients = NotifyRecipients.recipients(input);
