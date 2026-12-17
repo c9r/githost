@@ -39,6 +39,7 @@ import * as RepoKeysOps from "./rest/repo-keys-ops.ts";
 import * as RepoMirrorOps from "./rest/repo-mirror-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
+import { routeTunnels } from "./rest/tunnels-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
 import * as NotificationsOps from "./rest/notifications-ops.ts";
 import * as WatchesOps from "./rest/watches-ops.ts";
@@ -2523,6 +2524,19 @@ async function routeApiService(routing: ApiRouting): Promise<Response> {
       return await routeAcceptance({ ...routing, path });
     case "api":
       return await routeApi({ ...routing, path });
+    // gh's Dev Tunnels calls for a codespace, at its serviceUri: this origin's root (program#394).
+    case "tunnels": {
+      const segments = path.split("/").filter((x) => x !== "");
+      if (segments.length === 0) return notFound();
+      return await routeTunnels(
+        routing.env,
+        routing.request,
+        routing.url,
+        // Names and port numbers only: nothing here is percent-encoded.
+        segments,
+        ridOf(routing.request),
+      );
+    }
     default:
       return notFound();
   }

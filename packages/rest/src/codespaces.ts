@@ -194,6 +194,8 @@ export function codespaceShape(
     pulls_url: null,
     recent_folders: [],
     pending_operation: false,
+    // Only the private kind: a port is forwarded to whoever may open the machine, no further.
+    runtime_constraints: { allowed_port_privacy_settings: ["private"] },
     pending_operation_disabled_reason: null,
     idle_timeout_notice: null,
     retention_period_minutes: null,
@@ -395,11 +397,59 @@ export async function getOwnCodespace(
   deps: Deps,
   name: string,
   now: number,
-): Promise<CodespaceShape> {
+  internal = false,
+): Promise<CodespaceShape & { readonly connection?: CodespaceConnection }> {
   signedIn(deps);
   const agentId = agentNamed(name);
-  const c = await getCodespace(deps.auth, { accountId: agentId });
-  return await shaped(deps, name, agentId, c, now);
+  const c = await getCodespace(deps.auth, { accountId: agentId }, internal);
+  const shape = await shaped(deps, name, agentId, c, now);
+  const tunnel = c.tunnel ?? null;
+  return internal && tunnel !== null
+    ? { ...shape, connection: connectionOf(deps.origin, shape.name, tunnel) }
+    : shape;
+}
+
+/**
+ * How gh reaches a codespace (`?internal=true`: `gh codespace ssh`, `cp`, `ports`), GitHub's
+ * `connection.tunnelProperties`: the Dev Tunnels management API on this instance's own origin, its
+ * tunnel named as the codespace is, and the two tokens its Account minted for the reader. gh's SDK puts
+ * the cluster in front of the host unless the host already starts with it, so the cluster is the host's
+ * first label and the calls stay on this origin (runner-tunnel tried it with gh 2.108).
+ */
+export interface CodespaceConnection {
+  readonly tunnelProperties: {
+    readonly connectAccessToken: string;
+    readonly managePortsAccessToken: string;
+    readonly serviceUri: string;
+    readonly tunnelId: string;
+    readonly clusterId: string;
+    readonly domain: string;
+  };
+}
+
+/** The cluster and domain gh's SDK takes for this origin: its host's first label, and its host. */
+export function tunnelClusterOf(origin: string): {
+  readonly clusterId: string;
+  readonly domain: string;
+} {
+  const url = new URL(origin);
+  return { clusterId: url.hostname.split(".")[0] ?? "", domain: url.host };
+}
+
+function connectionOf(
+  origin: string,
+  name: string,
+  tunnel: Session.CodespaceTunnel,
+): CodespaceConnection {
+  return {
+    tunnelProperties: {
+      connectAccessToken: tunnel.connect,
+      managePortsAccessToken: tunnel.ports,
+      serviceUri: new URL("/", origin).href,
+      tunnelId: name,
+      ...tunnelClusterOf(origin),
+    },
+  };
 }
 
 /**

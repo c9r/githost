@@ -334,9 +334,25 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
           : [];
       return { codespaces: all, next: null, total: all.length };
     }
+    // A Dev Tunnels call's check, on api's claim: its token is the whole credential.
+    if (method === "POST" && url.pathname === "/codespace/tunnel") {
+      const token: unknown = Reflect.get(Object(body), "token");
+      if (id !== AGENT || token !== TUNNEL_PORTS) throw notFound();
+      return { agentId: AGENT, by: MONA };
+    }
     if (url.pathname.startsWith("/codespace") && id === AGENT) {
       if (viewer?.accountId !== MONA) throw notFound();
-      if (method === "GET" && url.pathname === "/codespace") return CODESPACE;
+      if (method === "GET" && url.pathname === "/codespace")
+        return url.searchParams.get("internal") === "1"
+          ? {
+              ...CODESPACE,
+              tunnel: {
+                connect: TUNNEL_CONNECT,
+                ports: TUNNEL_PORTS,
+                expiresAt: CODESPACE_NOW + 15 * 60_000,
+              },
+            }
+          : CODESPACE;
       // Its start's answer: its goal since moved, by someone else, to a repository Mona can't read.
       if (method === "POST" && url.pathname === "/codespace/start")
         return {
@@ -359,6 +375,10 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
     throw notFound();
   };
 }
+
+/** The tunnel tokens Mona's agent's Account mints for her (tunnel-token.ts's form, not signed here). */
+export const TUNNEL_CONNECT = "ght1.connect.sig";
+export const TUNNEL_PORTS = "ght1.ports.sig";
 
 /** When the codespace fixtures were read: a wake just before it says Starting. */
 export const CODESPACE_NOW = 1_800_000_000_000;

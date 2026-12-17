@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import * as Orgs from "@githost/rest/orgs";
 import * as CodespacesRest from "@githost/rest/codespaces";
+import * as TunnelsRest from "@githost/rest/tunnels";
 import * as Archived from "@githost/rest/archived";
 import * as Actions from "@githost/rest/actions";
 import * as Ci from "@githost/rest/ci";
@@ -2011,8 +2012,44 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
 
 const projectsRoute = (path: string): boolean => path.includes("/projectsV2");
 
+/** gh's Dev Tunnels calls for a codespace (tunnels-ops.ts): a token the Account turns down, within the bound. */
+const TUNNEL =
+  "/tunnels/" +
+  CodespacesRest.codespaceName({
+    id: 2 ** 40 + 5,
+    owner: "mona",
+    name: "helper",
+  });
+const TUNNEL_CASES: readonly Case[] = (
+  [
+    ["GET", "/tunnels/:tunnel_id", ""],
+    ["GET", "/tunnels/:tunnel_id/ports", "/ports"],
+    ["POST", "/tunnels/:tunnel_id/ports", "/ports"],
+    ["GET", "/tunnels/:tunnel_id/ports/:port", "/ports/22"],
+    ["PUT", "/tunnels/:tunnel_id/ports/:port", "/ports/22"],
+    ["DELETE", "/tunnels/:tunnel_id/ports/:port", "/ports/22"],
+  ] as const
+).map(([method, route, suffix]) => ({
+  method,
+  route,
+  name: "gh's tunnel call",
+  exact: false,
+  async run() {
+    const w = fakeWorld();
+    await call(w, method, TUNNEL + suffix, {
+      auth: "Tunnel ght1.x.y",
+      body:
+        method === "GET" || method === "DELETE"
+          ? undefined
+          : { portNumber: 22 },
+    });
+    return w;
+  },
+}));
+
 const CASES: readonly Case[] = [
   ...ORG_PEOPLE_CASES,
+  ...TUNNEL_CASES,
   ...PROJECTS.map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -4727,6 +4764,12 @@ describe("each route's subrequest bound", () => {
     ).toEqual({
       "POST /acceptance/agents": 1,
       "POST /acceptance/repos": 4,
+      "GET /tunnels/:tunnel_id": TunnelsRest.BOUNDS.tunnelCall,
+      "GET /tunnels/:tunnel_id/ports": 1,
+      "POST /tunnels/:tunnel_id/ports": 1,
+      "GET /tunnels/:tunnel_id/ports/:port": 1,
+      "PUT /tunnels/:tunnel_id/ports/:port": 1,
+      "DELETE /tunnels/:tunnel_id/ports/:port": 1,
       "GET /acceptance/repos/:name/log": 2,
       "GET /api/admin/repos": 5,
       "POST /api/admin/repos": 6,

@@ -2,7 +2,7 @@
 // codespace is here, its name and its states):
 //   GET  /api/v3/user/codespaces                          ?repository_id=&per_page=&cursor=: {total_count, codespaces}
 //   GET  /api/v3/repos/:owner/:repo/codespaces            the same, for that repository
-//   GET  /api/v3/user/codespaces/:name                    one
+//   GET  /api/v3/user/codespaces/:name                    one; ?internal=true adds `connection`
 //   POST /api/v3/user/codespaces/:name/start              its machine woken, the agent left asleep
 //   POST /api/v3/user/codespaces/:name/stop               an asleep agent's machine down; 409 while it works
 //   GET  /api/v3/user/codespaces/:name/machines           {total_count, machines}
@@ -66,13 +66,18 @@ async function getRepoCodespaces(
 
 /** @route GET /api/v3/user/codespaces/:name */
 async function getCodespace(call: RestCall, name: string): Promise<Response> {
-  return json(
+  // gh's `?internal=true`: with `connection`, the tunnel tokens minted for this reader.
+  const internal = call.url.searchParams.get("internal") === "true";
+  const res = json(
     await Codespaces.getOwnCodespace(
       await depsOf(call, READ_METER),
       name,
       Date.now(),
+      internal,
     ),
   );
+  if (internal) res.headers.set("cache-control", "no-store");
+  return res;
 }
 
 /** @route POST /api/v3/user/codespaces/:name/start */
