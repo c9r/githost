@@ -484,6 +484,8 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   /* Sticky from the track's start to the scrollport's right edge, then back by its own width: a sticky box's
      margin can't leave the track, so pushing it to the end with a margin would pin it there. */
   .rm-off-after { position: sticky; left: calc(100% - 4px); translate: -100% 0; padding: 0 2px 0 6px; }
+  /* A bar off the window, peeking at the track's edge: baseline: never shows, as the chip is alone in
+     its track and set by its top (vertical-align: top), as BoardRoadmap's is. */
   :global(.rm-peek) { position: sticky; top: 9px; margin-top: 9px; display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; height: 20px; border: 0; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); font: inherit; font-size: var(--text-xs); cursor: pointer; vertical-align: top; }
   :global(.rm-peek-before) { left: calc(var(--title) + 4px); }
   :global(.rm-peek-after) { left: calc(100% - 4px); translate: -100% 0; }
