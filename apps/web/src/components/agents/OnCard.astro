@@ -8,12 +8,18 @@
  * Its data is what the page already read (lib/account/profile.ts): the status from the stream's own
  * read (AgentStream.latest), the state from its sessions, so it costs the page no call.
  *
+ * The note box sits on it (the default slot), so the person answers where they read. The notes
+ * sent since its status before this one sit on it too, each with whether it heard them, and that
+ * earlier status under them in gray: what was said, and how its words changed after.
+ *
  * @example <OnCard status={a.stream.latest} short="builder-7" compact={c} newest={sessions[0]} budget={b} />
  */
-import { issuePath, sessionPath } from "../../lib/format";
-import type { StreamStatus } from "../../lib/account/profile";
+import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
+import type { StreamEntry, StreamStatus } from "../../lib/account/profile";
 import { issueFilePath } from "../../lib/record";
 import { failedWhy, type AgentSession, type Budget, type Compact } from "../../lib/sessions";
+import Button from "../Button.astro";
+import IdentityMark from "../IdentityMark.astro";
 import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 
@@ -32,8 +38,19 @@ interface Props {
   gone?: "Retired" | "Revoked" | null | undefined;
   /** Who's reading, so a stop of theirs reads "you". */
   viewer: string;
+  /** The viewer may start it again or fund it (the server still decides). */
+  canAct?: boolean | undefined;
+  /** Notes to it since `before`, newest first, with whether it heard them. */
+  notes?: readonly Extract<StreamEntry, { kind: "note" }>[] | undefined;
+  /** Its live session, for Remote Control: Talk live where its runner has said the link. */
+  live?: AgentSession | undefined;
+  /** Its status before this one, shown under the notes when there are some. */
+  before?: StreamStatus | null | undefined;
 }
-const { status, login, short, compact, newest, budget = null, gone = null, viewer } = Astro.props;
+const { status, login, short, compact, newest, budget = null, gone = null, viewer, canAct = false, notes = [], before = null, live } = Astro.props;
+// Remote Control: the link only reaches whoever the session reads it to (its person); others see
+// that it's on.
+const remote = gone === null && live !== undefined && live.remoteControl ? live.remoteControlUrl : undefined;
 
 /** Its state as a label (a StateLabel's state and word), when since, and who, for a stop someone chose. */
 interface Shown {
@@ -60,6 +77,13 @@ const shown = ((): Shown => {
 const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
 const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
 const running = compact.state !== "none" && gone === null;
+// What went wrong is fixed from here, in one step: a failed or stopped one started again, an
+// exhausted one funded. The Sessions tab has the forms.
+const next =
+  !canAct || gone !== null ? null
+  : shown.state === "exhausted" ? { label: "Fund…", href: `${sessionsPath(login, { fund: "1" })}#fund` }
+  : shown.state === "failed" || (shown.state === "none" && newest !== undefined) ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
+  : null;
 ---
 <section class="on" aria-labelledby="on-h">
   <header class="on-head">
@@ -80,7 +104,25 @@ const running = compact.state !== "none" && gone === null;
   ) : (
     <p class="on-none">{short} hasn't said what it's on yet.</p>
   )}
-  {shown.why !== null && <p class="on-why">{shown.why}</p>}
+  {shown.why !== null && <p class="on-why"><span class="on-why-h">Its session couldn't start:</span> <code>{shown.why}</code></p>}
+  {notes.length > 0 && (
+    <ul class="on-notes" aria-label={`Said to ${short} lately`}>
+      {notes.map((n) => (
+        <li class="on-note">
+          <IdentityMark name={n.from} kind={n.from.includes("/") ? "Bot" : "User"} size={20} />
+          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />: {n.text} <span class:list={["on-heard", { "is-not": n.heard === null }]}>{n.heard === null ? "Not heard yet" : <>Heard <Time at={n.heard.at} /></>}</span></p>
+        </li>
+      ))}
+    </ul>
+  )}
+  {notes.length > 0 && before !== null && <p class="on-before"><Time at={before.at} />: {before.text}</p>}
+  {(next !== null || remote !== undefined) && (
+    <p class="on-next">
+      {next !== null && <Button size="sm" href={next.href}>{next.label}</Button>}
+      {remote !== undefined && (remote !== null ? <a class="btn btn-sm" href={remote} target="_blank" rel="noopener noreferrer">Talk live</a> : <span class="on-remote">Remote Control is on, in its person's Claude app.</span>)}
+    </p>
+  )}
+  {Astro.slots.has("default") && <div class="on-box"><slot /></div>}
 </section>
 <style>
   .on { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); padding: var(--space-3) var(--card-pad) var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
@@ -91,9 +133,24 @@ const running = compact.state !== "none" && gone === null;
   .on-state-link { text-decoration: none; }
   .on-since { font-size: var(--text-meta); color: var(--fg-muted); }
   /* The status as it wrote it: in ink, a size up, its line breaks kept. */
-  .on-text { margin: 0; font-size: var(--text-md); line-height: 1.5; color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .on-text { margin: 0; font-size: var(--text-lg); line-height: 1.45; color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
   .on-meta { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .on-issue { font-weight: var(--fw-medium); color: var(--fg-default); overflow-wrap: anywhere; }
   .on-none { margin: 0; color: var(--fg-muted); }
-  .on-why { margin: 0; font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
+  /* What was said to it since, each line a fact in ink; whether it heard, after it. */
+  .on-notes { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .on-note { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--space-2); align-items: start; font-size: var(--text-sm); }
+  .on-note p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .on-note strong { font-weight: var(--fw-semibold); }
+  .on-heard { color: var(--fg-muted); white-space: nowrap; margin-left: var(--space-1); }
+  .on-heard.is-not { color: var(--fg-attention); font-weight: var(--fw-medium); }
+  /* The words its status replaced: gray, so the change shows. */
+  .on-before { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .on-box { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
+  .on-next { margin: var(--space-1) 0 0; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .on-remote { font-size: var(--text-meta); color: var(--fg-muted); }
+  @media (max-width: 47.99rem) { .on-text { font-size: var(--text-md); line-height: 1.5; } }
+  .on-why-h { font-size: var(--text-sm); }
+  .on-why code { font-family: var(--font-mono); font-size: var(--text-xs); }
+  .on-why { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
 </style>

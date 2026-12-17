@@ -483,37 +483,40 @@ void describe("server rendering", () => {
       page.indexOf('id="on-h"'),
       page.indexOf('id="stream-h"'),
     );
-    assert.ok(page.indexOf('id="on-h"') < page.indexOf('id="note-to-h"'));
     assert.match(
       on,
       /Running[\s\S]*?Making a note\u2019s link open the file it names, at its line[\s\S]*?on <a[^>]*>[\w-]+\/atlas#3<\/a>/,
     );
     assert.doesNotMatch(on, /Assuming/);
-    // Then its stream under the note box, newest first (program#384): ada's note it hasn't
-    // heard, its answer to her, her earlier note heard in its session; back at work after its
-    // limit; the status before; and s2's start. The newest status is the card's, not the stream's.
+    // ada's notes since the status before it sit on the card, each with whether it heard them, and
+    // that earlier status under them, in gray; the note box is on the card too.
+    assert.match(
+      on,
+      /You<\/strong>, <time[^>]*>[^<]*<\/time>: Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
+    );
+    assert.match(on, /Is the index still slow to load\?[\s\S]*?Heard <time/);
+    assert.match(
+      on,
+      /class="on-before"[^>]*><time[^>]*>[^<]*<\/time>: Making the index load faster/,
+    );
+    assert.match(on, /id="note-to-h"/);
+    // Then its stream, newest first (program#384): its answer to her, back at work after its
+    // limit, renewed, and s2's start. What the card shows isn't said again.
     const stream = page.slice(page.indexOf('id="stream-h"'));
     assert.match(stream, /1 note not heard yet/);
     // It agrees with its card: s2 runs, after s1 was renewed into it.
     assert.match(stream, /Renewed: a fresh session took over/);
     assert.doesNotMatch(stream, /Stopped/);
-    assert.match(
-      stream,
-      /You<\/strong> wrote to builder-1[\s\S]*?Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
-    );
+    assert.doesNotMatch(stream, /Leave the reload retries/);
     assert.match(
       stream,
       /builder-1<\/strong> wrote to you[\s\S]*?The index loads in 4 s now\./,
     );
-    assert.match(
-      stream,
-      /Is the index still slow to load\?[\s\S]*?Heard <a href="\/agents\/ada\/builder-1\/sessions\/s2"[^>]*>in its session<\/a> <time/,
-    );
+
     assert.doesNotMatch(stream, /open the file it names/);
     assert.doesNotMatch(stream, /Assuming/);
     assert.match(stream, /Waiting for its Claude usage limit to reset/);
-    assert.match(stream, /Making the index load faster/);
-    // With the newest status on the card, s2's start is the eighth (STREAM_SHOWN).
+    assert.doesNotMatch(stream, /Making the index load faster/);
     assert.match(stream, /Started a session/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
