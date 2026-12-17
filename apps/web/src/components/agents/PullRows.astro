@@ -4,7 +4,7 @@
  * each its title and where, then the evidence it carries (its size, its checks, its reviews), when,
  * and the one act beside it. "ready": put in front of the viewer, with Review. "wrong": what's
  * wrong in a few words, the failing checks named, with Open #N. "landed": merged, with its size and
- * checks as they were, no act.
+ * checks as they were, no act. "open": the rest of what it has open, with whose move it is.
  *
  * "ready" also takes its questions to the viewer (`asks`, lib/account/work.ts asksOf), first, each
  * in its own words whole, with Reply.
@@ -21,7 +21,7 @@ import Time from "../Time.astro";
 
 interface Props {
   pulls: readonly AgentPull[];
-  as: "ready" | "wrong" | "landed";
+  as: "ready" | "wrong" | "open" | "landed";
   /** The list's accessible name: its section's heading's id. */
   labelledby: string;
   /** Its questions to the viewer, for "ready". */
@@ -48,7 +48,7 @@ const ASKED: Record<AgentPull["move"], string> = { reviewers: "Your review", mer
     const wrong = troubles(p);
     return (
       <li class="item-row pull-row">
-        <span class:list={["pull-mark", `is-${as}`]} aria-hidden="true"><Icon name={as === "landed" ? "git-merge" : as === "wrong" ? "x-circle" : "git-pull-request"} /></span>
+        <span class:list={["pull-mark", `is-${as}`]} aria-hidden="true"><Icon name={as === "landed" ? "git-merge" : as === "wrong" ? "x-circle" : as === "open" && p.draft ? "git-pull-request-draft" : "git-pull-request"} /></span>
         <div class="pull-body">
           <p class="pull-title"><a href={href}>{p.title}</a> <span class="pull-where">{p.repo}#{p.number}</span></p>
           {as === "wrong" && <p class="pull-wrong">{wrong.join(", ").replace(/^./, (c) => c.toUpperCase())}{p.failing.length > 0 && <>: {p.failing.map((f, i) => <>{i > 0 && ", "}{f.url !== undefined ? <a href={f.url}>{f.name}</a> : f.name}</>)}</>}</p>}
@@ -58,6 +58,9 @@ const ASKED: Record<AgentPull["move"], string> = { reviewers: "Your review", mer
             {as !== "wrong" && p.checks === "pending" && <span class="pull-checks">checks running</span>}
             {as !== "wrong" && p.review === "approved" && <span>approved</span>}
             {as === "ready" && ASKED[p.move] !== "" && <span class="pull-asked">{ASKED[p.move]}</span>}
+            {as === "open" && p.draft && <span>draft</span>}
+            {as === "open" && !p.draft && p.move === "reviewers" && p.moveBy.length > 0 && <span>review asked of {p.moveBy.join(", ")}</span>}
+            {as === "open" && !p.draft && p.move === "merger" && p.moveBy.length > 0 && <span>{p.moveBy.join(", ")} to merge</span>}
             {as === "landed" && p.mergedAt !== undefined ? <span>merged <Time at={p.mergedAt} /></span> : <span>opened <Time at={p.createdAt} /></span>}
           </p>
         </div>
@@ -75,6 +78,7 @@ const ASKED: Record<AgentPull["move"], string> = { reviewers: "Your review", mer
   .pull-mark.is-landed { color: var(--fg-done); }
   .pull-mark.is-wrong { color: var(--fg-danger); }
   .pull-mark.is-ready { color: var(--fg-accent); }
+  .pull-mark.is-open { color: var(--fg-open); }
   .pull-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
   .pull-body p { margin: 0; }
   .pull-title a { font-weight: var(--fw-medium); }

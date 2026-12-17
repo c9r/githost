@@ -18,6 +18,8 @@ export interface WorkRow {
   readonly said?: string | undefined;
   /** The comment whole, where `said` is only its start: the row opens it in place. */
   readonly whole?: string | undefined;
+  /** The pull request's or issue's number; undefined for a branch. */
+  readonly number?: number | undefined;
   /** For a fold: how many times ("4 pushes"). */
   readonly times: number;
   readonly at: number;
@@ -42,7 +44,13 @@ export function workOf(
     const had = rows.get(key);
     rows.set(key, had === undefined ? row : { ...had, times: had.times + 1 });
   }
-  return [...rows.values()].slice(0, limit);
+  // A merge closes too: one event to a person, said as Landed.
+  const landed = new Set(
+    [...rows.values()].filter((r) => r.kind === "Landed").map((r) => r.href),
+  );
+  return [...rows.values()]
+    .filter((r) => !(r.kind === "Closed" && landed.has(r.href)))
+    .slice(0, limit);
 }
 
 /** How much of a comment a row quotes. */
@@ -89,7 +97,9 @@ function rowOf(e: GitEvent): WorkRow | null {
   const on = (kind: string, tone: WorkRow["tone"] = "default"): WorkRow => ({
     kind,
     tone,
-    title: e.title,
+    // A review's event can come without its pull's title: its number names it then.
+    title: e.title.trim() !== "" ? e.title : `#${String(e.number)}`,
+    number: e.title.trim() !== "" ? e.number : undefined,
     href,
     repo,
     times: 1,

@@ -58,7 +58,7 @@ const unnamedPulls = left === null ? 0 : left.merging - left.pulls.length;
 const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
 ---
 <section class="panel halt" aria-labelledby="halt-h">
-  <h2 id="halt-h" class="halt-h">{heading}.</h2>
+  <h2 id="halt-h" class="halt-h">{heading}</h2>
   <p class="halt-p">
     {byYou ? "You" : halt.by} stopped it <Time at={halt.at} />{halt.why !== "" ? <>: “{halt.why}”{/[.!?…]$/.test(halt.why.trim()) ? "" : "."}</> : "."}{" "}
     {silent

@@ -469,6 +469,12 @@ const haltRunner = live === undefined ? null : (() => {
           <PullRows pulls={pulls.landed} as="landed" labelledby="landed-h" />
         </section>
       )}
+      {pulls !== null && pulls.open.length > 0 && (
+        <section aria-labelledby="open-h" class="pf-sec">
+          <div class="pf-head"><h2 id="open-h">Open</h2><span class="pf-sub">its pull requests in review</span></div>
+          <PullRows pulls={pulls.open} as="open" labelledby="open-h" />
+        </section>
+      )}
       <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Its work</h2></div>
         {work.length === 0 ? (
@@ -480,7 +486,7 @@ const haltRunner = live === undefined ? null : (() => {
                 <span class:list={["work-kind", { "is-done": w.tone === "done" }]}>{w.kind}</span>
                 <span class="work-what">{w.said !== undefined && (w.whole !== undefined ? (
                   <details class="work-whole"><summary><span class="work-said">“{w.said}”</span> <span class="work-show">Show all</span><span class="work-less">Show less</span></summary><p class="work-all">{w.whole}</p></details>
-                ) : <span class="work-said">“{w.said}”</span>)}<span><a href={w.href}>{w.title}</a>{w.times > 1 && <span class="muted"> · {w.times} times</span>} <span class="muted">{w.repo} · <Time at={w.at} /></span></span></span>
+                ) : <span class="work-said">“{w.said}”</span>)}<span><a href={w.href}>{w.title}</a> <span class="muted">{w.repo}{w.number !== undefined && `#${w.number}`}{w.times > 1 && ` · ${w.times} times`} · <Time at={w.at} /></span></span></span>
               </li>
             ))}
           </ul>

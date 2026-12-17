@@ -1147,8 +1147,12 @@ jobs:
     ["/agents", [">Agents</h1>", "Everyone here"]],
     // Every agent on the instance, for its administrator.
     ["/agents?everyone=1", ["builder", "critic"]],
-    // Its work in people's terms (journey 3): the pull request it opened, as a row of Its work.
-    ["/agents/acceptance-agents/builder", ['id="work-h"', ">Opened<"]],
+    // The pull request it opened is one of its page's pull requests (Ready for you, Going wrong or
+    // its open ones), with its size, not a bare "Opened" row of Its work, which still stands below.
+    [
+      "/agents/acceptance-agents/builder",
+      ['id="work-h"', 'class="pull-title"', "Describe the parser", 'class="pull-size"'],
+    ],
     ["/activity", ["builder"]],
     [
       "/acceptance/atlas",
