@@ -5760,7 +5760,7 @@ jobs:
       expect(
         orderLine.status === 200 &&
           orderLine.html.includes("Ferry times") &&
-          orderLine.html.includes("first in the order"),
+          /first in the order/i.test(orderLine.html),
         `who put what first: ${orderLine.status} ${orderLine.html.slice(0, 400)}`,
       );
 
@@ -5794,8 +5794,13 @@ jobs:
       );
 
       // Agents: guide's pull request is ready for her review, and guide's words are on its line of the
-      // team; builder, an agent of someone else's, isn't on her team.
-      const agents = await b.get("/agents");
+      // team; builder, an agent of someone else's, isn't on her team. The pull request reaches /agents
+      // once it's been read (Standing's wait did this before).
+      const agents = await until(
+        () => b.get("/agents"),
+        (x) => x.html.includes(`href="/acceptance/stand/pull/${pr.number}"`),
+        "the pull request ready for ada on /agents",
+      );
       const readyGroup = agents.html.slice(
         agents.html.indexOf('id="needs-h"'),
         agents.html.indexOf('id="wrong-h"'),
