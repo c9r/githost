@@ -63,14 +63,14 @@ const PACKS_OBJECT_ROUTES: readonly Route[] = [
   },
 ];
 
-/** The githost-pack-jobs consumer: one RepoDomain call per report. */
+/** The githost-pack-jobs consumer: one RepoDomain call per report, beside a stored one's get and delete. */
 const PACKS_CONSUMERS: readonly Consumer[] = [
   {
     queue: "githost-pack-jobs",
     maxBatchSize: 10,
-    subrequestsPerMessage: 1,
+    subrequestsPerMessage: 3,
     summary:
-      "The engine's pack-job reports: each to its repository's RepoDomain, POST /packs/jobs/:job_id.",
+      "The engine's pack-job reports: each to its repository's RepoDomain, POST /packs/jobs/:job_id; one too large for a message read back from R2 first and deleted once delivered.",
   },
 ];
 
