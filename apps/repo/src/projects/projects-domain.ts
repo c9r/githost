@@ -92,13 +92,22 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
   const writer = { reads: directory, expected: DIRECTORY_MIGRATIONS.length };
   const repo = { RepoDomain: env.RepoDomain, token: seal };
   return {
-    standing: async (ownerId) =>
-      (
-        await TenantClient.standing(
-          { TenantDomain: env.TenantDomain, token: seal },
-          { tenantId: ownerId },
-        )
-      ).standing,
+    standing: async (ownerId, repos) =>
+      repos.length === 0
+        ? {
+            standing: (
+              await TenantClient.standing(
+                { TenantDomain: env.TenantDomain, token: seal },
+                { tenantId: ownerId },
+              )
+            ).standing,
+            readable: [],
+          }
+        : TenantClient.standingWith(
+            { TenantDomain: env.TenantDomain, token: seal },
+            { tenantId: ownerId },
+            repos,
+          ),
     issue: (repoId, number) => IssuesClient.get(repo, repoId, number),
     join: async (repoId, number, m) =>
       ProjectItemsClient.join(
