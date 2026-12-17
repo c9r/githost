@@ -141,6 +141,7 @@ const ports: Repo.Ports = {
     move: () => Promise.reject(new Error("unused")),
     ended: () => Promise.resolve(new Set()),
     siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
+    askHearers: () => Promise.resolve({ owner: null, saver: null, people: [] }),
     takenNames: () => Promise.reject(new Error("unused")),
     ids: () => Promise.reject(new Error("unused")),
     rename: () => Promise.resolve("renamed" as const),

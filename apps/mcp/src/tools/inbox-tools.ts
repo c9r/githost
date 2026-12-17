@@ -131,7 +131,7 @@ const notifications: Tool = {
         : answer.threads.filter((t) => t.reason === reason);
     // As GET /notifications answers them (docs/api/v3.md): `id`, `updated_at`, `watch.id`.
     const names = { origin: ctx.links, directory: ctx.directory };
-    const shaped = await shapeThreads(names, threads);
+    const shaped = await shapeThreads(names, threads, inboxOf(ctx).accountId);
     return toolResult(false, {
       threads: shaped.map(({ repository, ...t }) => ({
         repo: repository?.full_name ?? null,
@@ -325,6 +325,7 @@ const takeDelivery: Tool = {
       ...(await namedDelivery(
         { directory: ctx.directory, origin: ctx.links },
         answer,
+        inboxOf(ctx).accountId,
       )),
     });
   },

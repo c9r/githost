@@ -940,7 +940,13 @@ async function queueGroup(
       },
       at,
     );
-    return { ok: true, oid: out.oid, login: logins.get(by) ?? null };
+    return {
+      ok: true,
+      oid: out.oid,
+      login: logins.get(by) ?? null,
+      // A fork's head carried what it lacks here, looked for in every listed pack, hidden ones too.
+      ...(fork ? {} : { from: [ask.onto, ask.head] }),
+    };
   });
 }
 
@@ -1100,6 +1106,7 @@ function queueWriteRefs(
   access: Repo.ContextAccess,
   writes: readonly QueuePath.RefWrite[],
   act: Acts.Def,
+  from?: readonly Repo.Oid[],
 ): void {
   if (writes.length === 0) return;
   const results = RefsOps.apply(
@@ -1114,6 +1121,11 @@ function queueWriteRefs(
       act,
       reason: "queue",
       session: null,
+      // A group made from its `onto` and a head here alone, both roots a clone reaches still: as a
+      // pull's merge (mergePull), it reaches into no hidden pack.
+      ...(from !== undefined && roots(access, from)
+        ? { visibleOnly: true }
+        : {}),
     },
     Date.now(),
     true,

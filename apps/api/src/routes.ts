@@ -3846,7 +3846,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "An agent with a role in the repository asks for a key it lacks: {name, where: {hosts, headers, calls?}, why}. 201 Keys.Ask; asked again, it replaces its last for that name. 409 has-it, 422 asks-full (20 waiting): directory repoByName (1), the Repo (1).",
+      "An agent with a role in the repository asks for a key it lacks: {name, where: {hosts, headers, calls?}, why}. 201 the ask, with `reached`: the logins of the people told, in Notifications, who may give it (none, when nobody on the agent's chain may); asked again, it replaces its last for that name and tells nobody again. 409 has-it, 422 asks-full (20 waiting): directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -3873,7 +3873,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Decline an ask (secrets:write). 204: directory repoByName (1), the Repo (1).",
+      "Decline an ask (secrets:write): the agent is told. 204: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",

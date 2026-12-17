@@ -456,7 +456,20 @@ class InboxDomain extends DurableObject<Env> {
     const key = route.method + " " + route.path;
     if (key === "POST /") return this.construct(request);
     if (key === "DELETE /") return this.remove();
-    if (this.initContext() === undefined) return notFound();
+    const here = this.initContext();
+    if (here === undefined) return notFound();
+    // A delivery sealed for one recipient (repo's key asks) is theirs alone: another Inbox refuses it.
+    if (
+      key === "POST /deliver" &&
+      opened?.claims.kind === "service" &&
+      opened.claims.acting.kind === "for" &&
+      opened.claims.acting.id !== here.entity.accountId
+    )
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: "This delivery is for another account",
+      });
     // A message is the one call an agent's authority refusals are held for (held-ops.ts): what
     // refuses it here is kept, and goes through only to whoever answers for it.
     const isMessage = key === "POST /messages";

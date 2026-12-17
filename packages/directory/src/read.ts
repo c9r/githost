@@ -979,6 +979,53 @@ export async function answersFor(
   return row !== undefined && row.above !== 0;
 }
 
+/** A person who answers for an agent, as `peopleAbove` finds them. */
+export interface PersonAbove {
+  readonly id: number;
+  readonly login: string;
+}
+
+/**
+ * The people who answer for the live agent `agent`, as the directory says now: those up its chain through who made
+ * it, nearest first, then its owner when that's a person; none revoked or retired, at most `max`. Empty for a retired
+ * or revoked agent. One query, however long the chain. For an agent's ask that a person must answer (repo's key
+ * asks): read here rather than from a seal's chain, which keeps whoever stood there when it was minted.
+ */
+export function peopleAboveQuery(
+  agent: number,
+  max: number,
+): Query<PersonAbove[]> {
+  const live = "g.id = ?1 AND g.retired_at IS NULL AND g.revoked = 0";
+  return {
+    sql:
+      "WITH RECURSIVE up (at, depth) AS (SELECT " +
+      MAKER +
+      ", 1 FROM agents g WHERE " +
+      live +
+      " UNION ALL SELECT " +
+      MAKER +
+      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?3), " +
+      "near (at, depth) AS (SELECT at, depth FROM up UNION ALL " +
+      "SELECT g.owner_id, ?3 + 1 FROM agents g WHERE " +
+      live +
+      ") " +
+      "SELECT a.id, a.login FROM near JOIN accounts a ON a.id = near.at " +
+      "WHERE a.type = 'User' AND a.revoked = 0 AND a.retired_at IS NULL " +
+      "GROUP BY a.id ORDER BY MIN(near.depth) LIMIT ?2",
+    params: [isAgentId(agent) ? agent : -1, Math.max(0, max), MAX_CLIMB],
+  };
+}
+
+/** peopleAboveQuery, read. */
+export async function peopleAbove(
+  r: Reads,
+  agent: number,
+  max: number,
+): Promise<readonly PersonAbove[]> {
+  const rows = await query(r, peopleAboveQuery(agent, max));
+  return rows.map((row) => ({ id: row.id, login: row.login }));
+}
+
 /**
  * Owned agents by `owner/name` login, any case: one query, for display (a mention's link). The
  * owner goes by its login or an old one; an agent's current name only. Retired agents are left
