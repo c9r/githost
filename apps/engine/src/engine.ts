@@ -1721,6 +1721,15 @@ export interface CoverResult {
   bytes: number;
   /** A cover built as a flight: its parts, `<prefix>/<n>` for n below `parts`, `total` bytes. */
   parted?: PartedPack;
+  /** The engine's account of its time, in ms: filling packs, waiting for the gate, building. */
+  ms?: CoverTimes;
+}
+
+/** A cover's time as the engine spent it, in ms (cover.rs). */
+export interface CoverTimes {
+  fill: number;
+  wait: number;
+  build: number;
 }
 
 /** A mirror's push (push.rs): each ref's outcome, and what it cost. */
