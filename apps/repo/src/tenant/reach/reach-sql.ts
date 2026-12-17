@@ -381,6 +381,26 @@ function chainRankOn(
   return row?.rank ?? 0;
 }
 
+/**
+ * The rank `/reach/role` gives `accounts` (the principal, then its chain) on `repoId`: the lowest
+ * over the chain, an organization's agent ranking by its grant in its organization's repositories,
+ * and nothing for an organization's agent with no person in its chain. One rule for role(), and
+ * for whatever else asks whether an account reaches a repository here (statuses, removal).
+ */
+function roleRankOn(
+  sql: SqlStorage,
+  repoId: number,
+  accounts: readonly number[],
+  options: RankOptions,
+): number {
+  const [principal] = accounts;
+  if (principal === undefined) return 0;
+  const unrooted =
+    accounts.every((id) => isAgentId(id)) &&
+    grantRankOn(sql, repoId, principal) !== undefined;
+  return unrooted ? 0 : chainRankOn(sql, repoId, accounts, options);
+}
+
 /** Shut an agent out of a repository, whatever its maker's role there; whether it wasn't already. */
 function shutOut(sql: SqlStorage, repoId: number, accountId: number): boolean {
   return (
@@ -2250,6 +2270,7 @@ export {
   staleMemberLogins,
   lowestRank,
   chainRankOn,
+  roleRankOn,
   publicRankOn,
   inherits,
   isShutOut,

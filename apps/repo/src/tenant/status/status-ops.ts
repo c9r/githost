@@ -247,7 +247,7 @@ function wordsShown(
     const held = repos.get(repoId);
     if (held !== undefined) return held;
     const reads =
-      ReachSql.chainRankOn(access.context.sql, repoId, [p.id, ...p.chain], {
+      ReachSql.roleRankOn(access.context.sql, repoId, [p.id, ...p.chain], {
         public: true,
         direct: true,
       }) > 0;
