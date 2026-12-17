@@ -33,13 +33,16 @@
 // fine-grained token (adminCaller), as main. The agent's Account sets it with S(api, admin) only
 // while it has the restore's empty grant (409 after); grants don't nest (#105), so its creator's
 // doesn't bound it. With `chosen` ({by: login | null, at: ISO, grant}, as GET /api/admin/accounts/:name
-// exported it), the choice a person made of it is put back with it (#105). `by` is read as a person
-// here; one gone since (null, or no longer a person) is attributed to the agent's owner when that's a
-// person, else to the administrator restoring it, so a choice is never lost to no ceiling (rev-auth).
-// Its grant's end may have passed. Subrequests: the caller's (CALLER_CALLS), auth's site-admin (1),
-// the agent and the chooser on the directory's primary (1), both grants' repositories in one batch
-// (≤1), its Account's PUT /grant (1).
-import { revokeAccount, setGrant } from "@githost/auth/agents-client";
+// exported it), the choice a person made of it is put back with it (#105). `by` is a login, and a
+// login here may be someone else's than when it was kept (another instance, or a name taken again),
+// so it counts only for a person who is the agent's owner or in its chain as the restore rebuilt it
+// (its Account's GET /tree). Any other (null, gone, no person, a stranger by that name) is attributed
+// to the agent's owner when that's a person, else to the administrator restoring it, so a choice is
+// never lost to no ceiling (rev-auth). Its grant's end may have passed. Subrequests: the caller's
+// (CALLER_CALLS), auth's site-admin (1), the agent and the chooser on the directory's primary (1),
+// both grants' repositories in one batch (≤1), the agent's GET /tree when a chooser is found (≤1),
+// its Account's PUT /grant (1).
+import { getTree, revokeAccount, setGrant } from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import { restoreIdentity } from "@githost/auth/service-client";
 import {
@@ -386,10 +389,24 @@ async function putAccountGrant(
     named.set(repo.id, repo.owner + "/" + repo.name);
   }
   const grant = grantOf(input, ids);
-  // The person who chose it, if still one here; else its owner, if a person; else whoever restores it.
-  const chooser = choosers.find(
+  const auth = {
+    AccountDomain: call.env.AccountDomain,
+    token: (await adminAccess(call.env, caller, req)).token,
+  };
+  // The person who chose it, if still one here and one with standing over this agent: its owner, or
+  // a person its chain runs through. Else its owner, if a person; else whoever restores it.
+  const person = choosers.find(
     (a) => a.type === "User" && a.retired_at === null,
   );
+  const chooser =
+    person === undefined
+      ? undefined
+      : person.id === agent.owner_id ||
+          (await getTree(auth, { accountId: agent.id })).chain.includes(
+            person.id,
+          )
+        ? person
+        : undefined;
   const by =
     chooser !== undefined
       ? { id: chooser.id, login: chooser.login }
@@ -401,10 +418,7 @@ async function putAccountGrant(
       ? null
       : { by: by.id, at: kept.at, grant: grantOf(kept.grant, ids) };
   const view = await setGrant(
-    {
-      AccountDomain: call.env.AccountDomain,
-      token: (await adminAccess(call.env, caller, req)).token,
-    },
+    auth,
     { accountId: agent.id },
     { grant, version: null, chosen },
   );

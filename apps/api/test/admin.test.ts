@@ -1223,12 +1223,13 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
         body: { grant: { permissions: {}, repositories: "all" }, chosen },
       },
     );
-    const set = w.sent.find((s) => s.to === "account");
+    const set = w.sent.find((s) => s.to === "account" && s.method === "PUT");
     return {
       status: r.status,
       answered: field(r.body, "chosen"),
       sent: set === undefined ? undefined : field(set.body, "chosen"),
       directory: w.sent.filter((s) => s.to === "directory").length,
+      trees: w.sent.filter((s) => s.path === "/tree").length,
     };
   };
   const KEPT = {
@@ -1247,7 +1248,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
   };
   const AT = "2026-12-01T00:00:00.000Z";
 
-  it("puts back a person's choice with it: by its chooser, the person's id; its repositories resolved", async () => {
+  it("puts back a person's choice with it: by its chooser, a person in its chain, by id; its repositories resolved", async () => {
     expect(
       await restoreChosen("acceptance-agents/w", {
         by: "Mona",
@@ -1258,8 +1259,9 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
       status: 200,
       answered: { by: "mona", at: AT },
       sent: { by: 101, at: Date.parse(AT), grant: KEPT_AUTH },
-      // The chooser with the agent, the repositories in one batch: no more calls than before.
+      // The chooser with the agent, the repositories in one batch, and its chain once.
       directory: 2,
+      trees: 1,
     });
   });
 
@@ -1288,14 +1290,32 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
       answered: { by: "mona" },
       sent: { by: 101 },
     });
-    // A login that's no account at all: the owner, never no ceiling.
+    // A person by that login who is neither its owner nor in its chain (another instance's, or a name
+    // taken again) has no standing over it: the administrator, for an organization's agent.
+    expect(
+      await restoreChosen("acceptance/deployer", {
+        by: "acceptance-agents",
+        at: AT,
+        grant: KEPT,
+      }),
+    ).toMatchObject({
+      status: 200,
+      answered: { by: "mona" },
+      sent: { by: 101 },
+      trees: 1,
+    });
+    // A login that's no account at all: the owner, never no ceiling, and no chain to read.
     expect(
       await restoreChosen("acceptance-agents/w", {
         by: "nobody",
         at: AT,
         grant: KEPT,
       }),
-    ).toMatchObject({ status: 200, sent: { by: 2, grant: KEPT_AUTH } });
+    ).toMatchObject({
+      status: 200,
+      sent: { by: 2, grant: KEPT_AUTH },
+      trees: 0,
+    });
   });
 
   it("refuses a malformed choice (422) and sends the Account nothing", async () => {
