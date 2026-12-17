@@ -175,6 +175,7 @@ describe("making an agent", () => {
         displayName: "builder",
         creatorId: ACCOUNTS.person,
         createdAt: 0,
+        placeholder: false,
       });
     });
     const made = await create("builder");

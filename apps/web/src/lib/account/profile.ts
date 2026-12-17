@@ -400,6 +400,11 @@ export interface AgentProfile {
   readonly halt: AgentHalt | null;
   /** It was retired: its page reads as it was left, and nothing on it acts. Null while it works. */
   readonly retired: AgentRetired | null;
+  /**
+   * A placeholder for an identity from before githost (an import's author): retired from the start,
+   * it never acted here, and its page says so rather than reading as an agent that worked.
+   */
+  readonly imported: boolean;
   readonly cascade: Agents.Cascade | null;
   readonly narrowed: readonly Narrowed[];
   /** Its repositories on the first page its home lists; `more`: there are more. */
@@ -971,6 +976,7 @@ export async function agentProfile(
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
     stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    imported: account.placeholder,
     retired:
       tree.retired === null
         ? null

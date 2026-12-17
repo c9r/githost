@@ -488,3 +488,69 @@ describe("POST /api/v3/admin/users/:username/authorizations", () => {
     expect(w.sent.filter((s) => s.path.startsWith("/tokens"))).toEqual([]);
   });
 });
+
+describe("an organization's placeholder agents", () => {
+  const placeholderAnswer = (created: boolean) => ({
+    status: created ? 201 : 200,
+    body: {
+      agent: {
+        accountId: 2 ** 40 + 7,
+        ownerId: 3,
+        name: "sweep-account",
+        login: "octo-org/sweep-account",
+        revoked: false,
+      },
+      created,
+    },
+  });
+
+  it("asks the organization's Account on the caller's seal, with the identity's time, and answers what it made", async () => {
+    const w = fakeWorld({
+      account: (s) =>
+        s.path === "/agents/placeholders" ? placeholderAnswer(true) : undefined,
+    });
+    const r = await call(
+      w,
+      "POST",
+      "/api/v3/orgs/octo-org/agents/placeholders",
+      {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { name: "sweep-account", created_at: "2025-06-01T00:00:00Z" },
+      },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({
+      login: "octo-org/sweep-account",
+      type: "Bot",
+      placeholder: true,
+      created: true,
+    });
+    expect(r.body).not.toHaveProperty("token");
+    const sent = w.sent.find((s) => s.path === "/agents/placeholders");
+    expect(sent?.name).toBe("a3");
+    expect(sent?.body).toEqual({
+      name: "sweep-account",
+      createdAt: Date.UTC(2025, 5, 1),
+    });
+  });
+
+  it("answers 200 for one made already, and refuses a bad time, an unknown field or a person's account", async () => {
+    const w = fakeWorld({
+      account: (s) =>
+        s.path === "/agents/placeholders"
+          ? placeholderAnswer(false)
+          : undefined,
+    });
+    const at = (org: string, body: unknown) =>
+      call(w, "POST", "/api/v3/orgs/" + org + "/agents/placeholders", {
+        auth: "Bearer " + w.accounts.person.token,
+        body,
+      });
+    expect((await at("octo-org", { name: "sweep-account" })).status).toBe(200);
+    expect(
+      (await at("octo-org", { name: "x", created_at: "yesterday" })).status,
+    ).toBe(422);
+    expect((await at("octo-org", { name: "x", grant: null })).status).toBe(422);
+    expect((await at("mona", { name: "x" })).status).toBe(404);
+  });
+});

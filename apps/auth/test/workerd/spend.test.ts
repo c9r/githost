@@ -2080,6 +2080,7 @@ describe("the owner's list", () => {
         displayName: "scout",
         creatorId: ACCOUNTS.person,
         createdAt: Date.now(),
+        placeholder: false,
       });
       AgentsSql.markMade(context.sql, ACCOUNTS.agent);
     });

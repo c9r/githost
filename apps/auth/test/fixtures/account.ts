@@ -15,6 +15,7 @@ const personVal: Account.Val = {
   createdAt: 0,
   revokedAt: null,
   retiredAt: null,
+  placeholder: false,
 };
 
 const personPublic: Account.PublicView = {
@@ -28,6 +29,7 @@ const personPublic: Account.PublicView = {
   ownerId: null,
   revokedAt: null,
   siteAdmin: false,
+  placeholder: false,
 };
 
 const agentVal: Account.Val = {

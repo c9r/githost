@@ -3643,6 +3643,43 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "POST",
+    route: "/api/v3/orgs/:org/agents/placeholders",
+    name: "a placeholder for an identity from before githost",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/agents/placeholders"
+            ? {
+                status: 201,
+                body: {
+                  agent: {
+                    accountId: 2 ** 40 + 7,
+                    ownerId: 3,
+                    name: "sweep-account",
+                    login: "octo-org/sweep-account",
+                    revoked: false,
+                  },
+                  created: true,
+                },
+              }
+            : undefined,
+      });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/orgs/octo-org/agents/placeholders",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { name: "sweep-account" },
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
   // An agent's budget, its adoption, and a message (sessions-ops.ts, principals-ops.ts, messages-ops.ts).
   ...(
     [

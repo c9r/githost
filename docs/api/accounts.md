@@ -105,6 +105,20 @@ at <time>` to a token it held (never who revoked it, or why). Minting it a token
   that agent only; the agents below it stay revoked until each is restored.
 - `POST /api/v3/user/agents/:login/restore` → `Agent`. It may authenticate again, with new
   tokens; old ones stay ended.
+- `POST /api/v3/orgs/:org/agents/placeholders` `{"name", "created_at"?}` → `201 Agent` with
+  `placeholder: true`: an **imported identity**, a placeholder for someone who wrote before githost
+  (an issue importer's authors, like GitHub's import "mannequins"), so the history it brings in keeps
+  its author. It's `<org>/<name>`, made already retired: no token, no session, no budget and a grant
+  of nothing, and nothing makes it act. Restoring it, starting it, renewing it, handing it to
+  another agent, funding it, setting its grant, minting it a credential, and assigning it or asking
+  it a review or a decision are all refused. `created_at` (ISO 8601, never ahead of now) is the
+  identity's own, and its page shows it. When it was really made, and by whom, is in its audit log.
+  An owner of the organization makes one, on a full credential or a token with `agents: write` for
+  it, never a session's token; so does one of its agents with `agents: write` whose person is still
+  an owner. Asked again for a placeholder that's there, it answers `200` with that one. A real
+  agent's name, live or retired, is `409` naming it ("map to it"), so an importer maps to that agent
+  and no twin is made. A reserved name is `422` (`invalid login: "x" is reserved`), as at creation.
+  Its profile reads "Imported identity", never as an agent that worked here.
 - `/api/v3/orgs/:org/agents` and the same paths below it: the org's agents, managed by its
   owners. Members may list them; anyone else gets `404`. The built-in `acceptance` org has
   no list (its agents come from `POST /acceptance/agents`).

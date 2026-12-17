@@ -65,6 +65,26 @@ async function createAgent(
   return response.json<Agents.Created>();
 }
 
+/**
+ * `POST /agents/placeholders`: at an organization, a placeholder agent for an identity from before
+ * githost, made already retired (201), or the one there already (200). 409 names a real agent of
+ * that name.
+ */
+async function makePlaceholder(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.PlaceholderBody,
+): Promise<Agents.PlaceholderMade> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/agents/placeholders",
+    { json: body },
+  );
+  return response.json<Agents.PlaceholderMade>();
+}
+
 /** `POST /acceptance/agents`: at the acceptance org, an agent of the acceptance interface (auth `acceptance`). */
 async function createAcceptanceAgent(
   access: Client.AccountAccess,
@@ -347,6 +367,7 @@ export {
   rechainAgent,
   replaceAgentTokens,
   restoreAgent,
+  makePlaceholder,
   retireAgent,
   setCreator,
   addChild,
