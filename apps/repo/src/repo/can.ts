@@ -258,6 +258,9 @@ async function factsOf(
     token: principal?.token ?? null,
     grantVersion: principal?.grantVersion ?? null,
     jobPerms: c?.kind === "job" ? c.perms : null,
+    arranged,
+    // A seal carries its own stop. Without one (canStill), the agent's home answers it below: acting
+    // for an agent follows the home's state, as the agent itself would.
     stopped: principal?.stopped ?? null,
   };
   // A job's token holds write here while its job runs (its run's current attempt, not completed),
@@ -331,7 +334,14 @@ async function factsOf(
         subject.ownerId,
         subject.accountId,
       );
-      return { ...base, role: floor, reach: null, ...home };
+      return {
+        ...base,
+        role: floor,
+        reach: null,
+        grant: home.grant,
+        latest: home.latest,
+        stopped: base.stopped ?? home.stopped,
+      };
     }
   }
   const reach = await reachOf(
@@ -350,6 +360,7 @@ async function factsOf(
     reach,
     grant: reach.grant,
     latest: reach.grantVersion,
+    stopped: base.stopped ?? reach.stopped,
   };
 }
 
@@ -554,11 +565,16 @@ async function homeGrantOf(
   access: Repo.ContextAccess,
   homeId: Repo.AccountId,
   accountId: Repo.AccountId,
-): Promise<{ grant: Reach.RoleGrant | null; latest: number }> {
+): Promise<{
+  grant: Reach.RoleGrant | null;
+  latest: number;
+  stopped: Reach.AgentStop | null;
+}> {
   const a = await readHomeGrant(access, homeId, accountId);
   return {
     grant: a.grant === null ? null : { ...a.grant, version: a.version },
     latest: a.version,
+    stopped: a.stopped,
   };
 }
 
