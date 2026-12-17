@@ -405,12 +405,24 @@ function offsetOf(prefix: string, cursor: string | null): number {
 function appliedOf(
   view: Projects.ViewVal,
   q: Projects.GridQuery,
+  fields: readonly Projects.FieldVal[],
 ): Projects.Grid["applied"] {
+  const layout = q.layout ?? view.layout;
+  // A board's columns: the query's, else the view's, else Status (a table saved without any).
+  const status = fields.find((f) => f.name === "Status")?.fieldId;
+  const columns =
+    q.verticalGroupBy ??
+    (layout === "board" &&
+    view.verticalGroupBy.length === 0 &&
+    status !== undefined
+      ? [status]
+      : view.verticalGroupBy);
   return {
+    layout,
     filter: q.filter ?? view.filter,
     sortBy: q.sortBy ?? view.sortBy,
     groupBy: q.groupBy ?? view.groupBy,
-    verticalGroupBy: q.verticalGroupBy ?? view.verticalGroupBy,
+    verticalGroupBy: columns,
   };
 }
 
@@ -442,7 +454,7 @@ function build(input: GridInput): {
   >;
 } {
   const { view, fields, query } = input;
-  const applied = appliedOf(view, query);
+  const applied = appliedOf(view, query, fields);
   const { items: matched, errors } = matching(input, applied);
   // GitHub's slice panel: the slice field's values under the filter, each counted; then the slice.
   const sliceField =
@@ -495,7 +507,7 @@ function build(input: GridInput): {
   };
   // Columns are a board's: a table or a roadmap is one column.
   const colField =
-    view.layout === "board" ? fieldOf(applied.verticalGroupBy) : undefined;
+    applied.layout === "board" ? fieldOf(applied.verticalGroupBy) : undefined;
   const rowField = fieldOf(applied.groupBy);
   const colKeys = (i: Projects.ItemVal): string[] => {
     if (colField === undefined) return [ALL];
@@ -681,6 +693,7 @@ function roadmap(
   const { grid: g, cells } = build({
     ...input,
     view: { ...view, layout: "roadmap" },
+    query: { ...query, layout: "roadmap" },
   });
   const fieldOf = (id: number | null) =>
     id === null ? undefined : fields.find((f) => f.fieldId === id);
@@ -793,15 +806,20 @@ function viewItems(
 } {
   const { items } = matching(
     input,
-    appliedOf(input.view, {
-      filter: null,
-      sortBy: null,
-      groupBy: null,
-      verticalGroupBy: null,
-      perCell: 1,
-      page: { groups: { after: null } },
-      slice: null,
-    }),
+    appliedOf(
+      input.view,
+      {
+        layout: null,
+        filter: null,
+        sortBy: null,
+        groupBy: null,
+        verticalGroupBy: null,
+        perCell: 1,
+        page: { groups: { after: null } },
+        slice: null,
+      },
+      input.fields,
+    ),
   );
   const from = offsetOf("V", q.after);
   const page = items.slice(from, from + q.first);

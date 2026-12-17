@@ -2004,7 +2004,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:294",
       check:
         "GET /user/agents and /orgs/:org/agents page at most 100 per page (paging, v3.ts per_page cap) and answer empty past MAX_AGENTS rows of offset.",
-      system: "apps/auth/src/agents/agents-ops.ts:1782",
+      system: "apps/auth/src/agents/agents-ops.ts:1787",
       anchor:
         "if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)",
       status: "same",
@@ -2140,7 +2140,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:582",
       check:
         "DELETE …/agents/:login and POST …/restore act only on an agent in the owner's own list (ownsAgent, 404 otherwise; agents.ts:740).",
-      system: "apps/api/src/rest/principals-ops.ts:345",
+      system: "apps/api/src/rest/principals-ops.ts:350",
       anchor:
         "const key = await resolveAgent(access, { accountId: o.id }, name);",
       status: "same",
@@ -2297,7 +2297,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/restore-tree.ts:104",
       check:
         "POST /api/principals with `restore`: a restored agent's creator must resolve to its owner, an agent of the same owner or (org) a person, its chain capped at MAX_CHAIN, and it fails closed with an empty grant until an administrator sets it; the owner must be a user or org (422, api.ts:1307).",
-      system: "apps/auth/src/agents/agents-ops.ts:1704",
+      system: "apps/auth/src/agents/agents-ops.ts:1709",
       anchor: 'const creator: Agents.Rebuilt["report"]["creator"] =',
       status: "same",
       how: "restoredLineage takes as creator only the owner itself, another of this owner's live agents, or for an organization a person here who isn't revoked or retired, and no chain past MAX_CLAIMS_CHAIN. Anything else is unresolved, which makeOwned gives EMPTY_GRANT until an administrator sets it (A-188), as it does a grant still to come. postPrincipal refuses an owner that isn't a live user or organization (422).",
@@ -6008,7 +6008,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1148",
       check:
         "Converting a pull to a draft turns its auto-merge off, so it needs re-enabling after it is ready again.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1265",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1272",
       anchor: '"the pull request was converted to a draft",',
       status: "same",
       how: "",
@@ -6150,7 +6150,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:1150",
       check:
         "At landing, the gate for the enqueuer (minus merge_queue, strict, required checks, check source, conflict) must pass, else the entry is removed.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1005",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1011",
       anchor: ").blockers.filter((b) => !LANDING_SKIPS.has(b.rule));",
       status: "same",
       how: "",
@@ -7464,7 +7464,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:319",
       check:
         "Legacy /api/* (index.ts:424), /api/billing/* writes (index.ts:415) and git smart HTTP (index.ts:448) run under limited(): a core meter charged 1 per request (writes toward the secondary limit for /api), refusing 403/429 with Retry-After and X-RateLimit-* headers.",
-      system: "apps/git/src/serve.ts:652",
+      system: "apps/git/src/serve.ts:656",
       anchor: "const charged = await deps.chargeSeal(credential, cached, rid);",
       status: "different",
       how: "Every request is charged to its account's core meter, 1 each, as main's limited() does. api and mcp charge every request on a cached seal at the Account (apps/api/src/caller/caller-ops.ts:190, apps/mcp/src/caller/caller-ops.ts:189); api's writes count toward the secondary limit and it answers X-RateLimit-* headers. git charges every request it serves on a cached seal through auth's POST /service/rate/charge (apps/auth/src/ratelimit/ratelimit-service.ts), on S(git, rate) acting on that seal, because git holds no Account binding. A request on a cache miss is charged inside verify. A git refusal is 429 with the account's Retry-After. A credential revoked or expired since git cached its seal answers 401: git drops the seal and challenges, so it stops on its very next request. This is as strong as main. Git doesn't send X-RateLimit-* headers, which git clients don't read, and it answers 429 where main's git path could answer 403.",

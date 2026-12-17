@@ -96,6 +96,15 @@ const MIGRATIONS: readonly Migration[] = [
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
+/**
+ * The subrequests one alarm's drain may make: the larger of its routes' and its messages' fixed
+ * costs, so its costliest message runs. A step of a whole transcript's assembly
+ * (Transcript.WHOLE_COST) reads more parts than any request does (program#390). Fixed either way.
+ */
+function alarmSubrequests(): number {
+  return Math.max(maxSubrequests(), QueueOps.maxCost(AccountActor.policies));
+}
+
 /** A route the port hasn't reached yet: its contract stands, its body comes. */
 const notPorted = (route: Route): HttpError =>
   new HttpError({
@@ -128,12 +137,7 @@ class AccountDomain extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
-    // The larger of its routes' and its messages' fixed costs: a step of a whole transcript's
-    // assembly (Transcript.WHOLE_COST) reads more parts than any request does (program#390).
-    let left = Math.max(
-      maxSubrequests(),
-      QueueOps.maxCost(AccountActor.policies),
-    );
+    let left = alarmSubrequests();
     try {
       await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
         entity: "account:" + context.selfName,
@@ -759,4 +763,4 @@ const exists = (): HttpError =>
     message: "This account is already constructed",
   });
 
-export { AccountDomain };
+export { AccountDomain, alarmSubrequests };

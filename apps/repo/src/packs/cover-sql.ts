@@ -20,6 +20,10 @@ interface CoverVal {
   readonly baseId: number | null;
   /** A base's: the bytes of the first rest that went ready beside it (0014), the share's floor. */
   readonly restFloor: number | null;
+  /** A ready rest's: the last ref_log row its reach checks found nothing unreachable in (0015). */
+  readonly clearedSeq: number | null;
+  /** A ready rest's: suspended while a reach check covers the ref_log rows up to this one (0015). */
+  readonly checkingSeq: number | null;
   /** Where the engine stores it: `<repo>/cover-<name>.pack`. */
   readonly key: string;
   /** The live keys it was built from. */
@@ -45,6 +49,8 @@ type CoverRow = {
   readonly tip: string | null;
   readonly base_id: number | null;
   readonly rest_floor: number | null;
+  readonly cleared_seq: number | null;
+  readonly checking_seq: number | null;
   readonly key: string;
   readonly packs: string;
   readonly log_seq: number;
@@ -57,7 +63,7 @@ type CoverRow = {
 };
 
 const COLUMNS =
-  "id, job_id, kind, state, ref, tip, base_id, rest_floor, key, packs, log_seq, objects, bytes, started_at, deadline, result, error";
+  "id, job_id, kind, state, ref, tip, base_id, rest_floor, cleared_seq, checking_seq, key, packs, log_seq, objects, bytes, started_at, deadline, result, error";
 
 const coverOf = (r: CoverRow): CoverVal => ({
   id: r.id,
@@ -68,6 +74,8 @@ const coverOf = (r: CoverRow): CoverVal => ({
   tip: r.tip,
   baseId: r.base_id,
   restFloor: r.rest_floor,
+  clearedSeq: r.cleared_seq,
+  checkingSeq: r.checking_seq,
   key: r.key,
   packs: JSON.parse(r.packs) as string[],
   logSeq: r.log_seq,
@@ -189,6 +197,19 @@ function setCoverReady(
   );
 }
 
+/** Cover `id` is built from `packs` now: a repack merged some of what it was built from into one. */
+function setCoverPacks(
+  sql: SqlStorage,
+  id: number,
+  packs: readonly string[],
+): void {
+  sql.exec(
+    "UPDATE pack_covers SET packs = ? WHERE id = ?",
+    JSON.stringify(packs),
+    id,
+  );
+}
+
 /** Base `id`'s rest floor, `bytes`, unless it has one: set once, by the first rest ready beside it. */
 function setRestFloor(sql: SqlStorage, id: number, bytes: number): void {
   sql.exec(
@@ -196,6 +217,24 @@ function setRestFloor(sql: SqlStorage, id: number, bytes: number): void {
     bytes,
     id,
   );
+}
+
+/** Rest `id` is suspended while a reach check covers the ref_log rows up to `seq`; undefined: it isn't. */
+function setChecking(
+  sql: SqlStorage,
+  id: number,
+  seq: number | undefined,
+): void {
+  sql.exec(
+    "UPDATE pack_covers SET checking_seq = ? WHERE id = ?",
+    seq ?? null,
+    id,
+  );
+}
+
+/** Rest `id`'s reach check found nothing unreachable through ref_log row `seq`. */
+function setCleared(sql: SqlStorage, id: number, seq: number): void {
+  sql.exec("UPDATE pack_covers SET cleared_seq = ? WHERE id = ?", seq, id);
 }
 
 /** Cover `id` ends `failed` or `dropped`, with why; its heads go. */
@@ -242,6 +281,9 @@ export {
   selectCoverHeads,
   selectCoverReady,
   selectPrevious,
+  setCoverPacks,
   setCoverReady,
+  setCleared,
+  setChecking,
   setRestFloor,
 };
