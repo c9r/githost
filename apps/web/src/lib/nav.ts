@@ -137,6 +137,8 @@ export interface RepoTabContext {
   permissions?: RepoPermissions | null | undefined;
   openPulls?: number | null | undefined;
   openIssues?: number | null | undefined;
+  /** The repository's wiki is on (GitHub's `has_wiki`, on by default). Unknown shows the tab. */
+  hasWiki?: boolean | undefined;
 }
 
 export type RepoTabKey =
@@ -146,6 +148,7 @@ export type RepoTabKey =
   | "pulls"
   | "projects"
   | "actions"
+  | "wiki"
   | "settings";
 export interface RepoTab {
   key: RepoTabKey;
@@ -203,6 +206,14 @@ export const REPO_TABS: readonly RepoTab[] = [
     icon: "play",
     href: repoActionsPath,
     enabled: true,
+  },
+  /** The repository's wiki (program#395): its pages, read like the docs, in `<repo>.wiki`. */
+  {
+    key: "wiki",
+    label: "Wiki",
+    icon: "pages",
+    href: (r) => `${repoPath(r)}/wiki`,
+    enabled: (c) => c.hasWiki !== false,
   },
   {
     key: "settings",

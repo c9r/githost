@@ -279,6 +279,8 @@ export function codeReads(d: CodeReadDeps) {
         ref?: string | undefined;
         path?: string | undefined;
         limit?: number | undefined;
+        /** Every file under `path`, not just its own entries (a wiki's page list). */
+        recursive?: boolean | undefined;
       },
     ) =>
       json(
@@ -288,6 +290,7 @@ export function codeReads(d: CodeReadDeps) {
         given({
           ref: q.ref,
           path: q.path ?? "",
+          recursive: q.recursive,
           limit: Math.min(q.limit ?? TREE_MAX, TREE_MAX),
         }),
       ),
@@ -303,7 +306,12 @@ export function codeReads(d: CodeReadDeps) {
     /** The directory's README, or null when it has none. */
     readme: async (
       r: string,
-      q: { ref?: string | undefined; path?: string | undefined },
+      q: {
+        ref?: string | undefined;
+        path?: string | undefined;
+        /** Where its relative links go, when not the repository's blob and tree pages (a wiki's pages). */
+        links?: { blob: string; tree: string; raw: string } | undefined;
+      },
     ) => {
       try {
         return await json(
@@ -315,7 +323,7 @@ export function codeReads(d: CodeReadDeps) {
             path: q.path ?? "",
             file: true,
             // The links name the ref as asked: the Repo DO resolves it the same way for both.
-            links: readmeLinks(r, q.ref ?? "HEAD"),
+            links: q.links ?? readmeLinks(r, q.ref ?? "HEAD"),
           }),
         );
       } catch (e) {
