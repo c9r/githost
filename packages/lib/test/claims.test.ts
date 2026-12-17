@@ -284,6 +284,10 @@ function payloadOf(
   };
 }
 
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** A request carrying `token` as a client would. */
 function requestWith(token: string | undefined): Request {
   return new Request("https://repo.local/", {
@@ -1281,6 +1285,55 @@ void describe("a principal seal carries no authority", () => {
         .credential,
       opened,
     );
+  });
+
+  void it("knows every key a principal's parsers read: a wrong value at any of them is refused outright, never a later release's", async () => {
+    at(T0);
+    const auth = await principalKey();
+    const subs: readonly Principal[] = [
+      {
+        ...user,
+        credential: {
+          kind: "token",
+          id: "tok-1",
+          expiresAt: null,
+          madeSignedIn: true,
+          opened: true,
+        },
+      },
+      signedIn,
+      { ...agent, stopped: { at: T0, by: "ana" } },
+      connector,
+    ];
+    /** Every path to a key in `value`. */
+    const paths = (value: unknown, at: readonly string[]): string[][] =>
+      isRecordValue(value)
+        ? Object.entries(value).flatMap(([key, item]) => [
+            [...at, key],
+            ...paths(item, [...at, key]),
+          ])
+        : [];
+    /** `value` with what's at `path` made `{}`: a wrong value for nearly any key, and no key of its own. */
+    const emptied = (value: unknown, path: readonly string[]): unknown => {
+      const [key, ...rest] = path;
+      if (key === undefined || !isRecordValue(value)) return {};
+      return { ...value, [key]: emptied(value[key], rest) };
+    };
+    for (const sub of subs) {
+      const all = paths(sub, []);
+      assert.ok(all.length >= 10, String(all.length));
+      for (const path of all) {
+        const seal = await signRaw(auth, payloadOf(auth, emptied(sub, path)));
+        // Opened (`{}` is a token's scopes when it has none) or refused, the key itself is known:
+        // never the 503 that says a later release's shape.
+        const answer = await open(seal).then(
+          () => "opened",
+          (e: unknown) =>
+            e instanceof HttpError ? { status: e.status, type: e.type } : e,
+        );
+        assert.notDeepEqual(answer, unknownShape, path.join("."));
+      }
+    }
   });
 
   void it("refuses a principal missing a field: a token's narrowing, its end, its organization, the credential or session", async () => {
