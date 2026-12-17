@@ -204,10 +204,10 @@ async function receiveSchedule(
         " stopped you at ",
         " stopped them at ",
       );
-      // A stop is undone by starting them again, not by landing the file again.
+      // A stop is undone by unsuspending them (not a start, which a suspension refuses), not by landing the file again.
       const why =
         may.stopped === true
-          ? `didn't run: ${who} is stopped (${stopped}), and a schedule runs only for those who can act here; it runs again once they're started again`
+          ? `didn't run: ${who} is stopped (${stopped}), and a schedule runs only for those who can act here; it runs again once they're unsuspended ("Start it again" on their page, or unsuspend_agent)`
           : `didn't run: ${who} can no longer push here, and a schedule runs only for those who can; land register.ts again`;
       record(
         context,
