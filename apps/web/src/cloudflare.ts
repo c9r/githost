@@ -33,6 +33,8 @@ export interface Env {
   readonly TenantDomain: DomainNamespace;
   readonly InboxDomain: DomainNamespace;
   readonly RunnerQueueDomain: DomainNamespace;
+  /** repo's Projects (GitHub's Projects v2), one object per Project (`p<id>`). */
+  readonly ProjectDomain: DomainNamespace;
   /** The directory D1 (repo's): names to ids, read only (`@githost/directory/read`). */
   readonly directory: D1Like;
   /** The facts D1 (repo's): repositories' public facts, read only. */
