@@ -33,11 +33,13 @@ const name = repoParam(Astro.params);
 const q = Astro.url.searchParams;
 const pageNo = Math.max(1, Number.parseInt(q.get("page") ?? "1", 10) || 1);
 const deletedBefore = q.get("deleted_before") ?? undefined;
+// A filter keeps the branches whose name contains it, ignoring case: the Repo DO reads them by name.
+const filter = (q.get("q") ?? "").trim().slice(0, 100);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
 const code = await Astro.locals.services.code();
-const list = await load(Astro, () => code.branches(name, { page: pageNo }));
+const list = await load(Astro, () => code.branches(name, { page: pageNo, q: filter !== "" ? filter : undefined }));
 if (list instanceof Response) return list;
 const canWrite = viewerCan(repo, "contents:write");
 let refusal: Refusal | null = null;
@@ -53,6 +55,7 @@ const deleted = canWrite ? await load(Astro, () => readDeleted(Astro.locals.serv
 if (deleted instanceof Response) return deleted;
 const here = (extra: Record<string, string> = {}) => {
   const p = new URLSearchParams();
+  if (filter !== "") p.set("q", filter);
   if (pageNo > 1) p.set("page", String(pageNo));
   if (deletedBefore) p.set("deleted_before", deletedBefore);
   for (const [k, v] of Object.entries(extra)) {
@@ -70,13 +73,18 @@ const asked = refusal?.offer?.archive ?? (refusal === null && q.get("confirm") =
 const confirming = canWrite && asked ? deletedRows.find((a) => a.name === asked) : undefined;
 const { branches, total, perPage } = list;
 const pages = Math.max(1, Math.ceil(total / perPage));
-const at = (p: number) => (p === 1 ? branchesPath(name) : `${branchesPath(name)}?page=${p}`);
+const at = (p: number) => {
+  const s = new URLSearchParams();
+  if (filter !== "") s.set("q", filter);
+  if (p > 1) s.set("page", String(p));
+  return `${branchesPath(name)}${s.size > 0 ? `?${s}` : ""}`;
+};
 const url = cloneUrl(repo.url, Astro.url.origin);
 const base = list.default ? refName(list.default) : null;
 const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 ---
 <Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches", detail: repo, openPulls: found.openPulls }}>
-  <PageHeader title="Branches" named><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
+  <PageHeader title="Branches" named><Fragment slot="description">{filter !== "" ? <>{plural(total, "branch", "branches")} matching “{filter}” · <a href={branchesPath(name)}>all branches</a></> : <>{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}</>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
   <div class="stack">
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} {...(note.kind === "ok" ? {} : { title: "Not restored." })} focus>{note.text}</Flash>}
   {refusal && !refusal.field && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
@@ -93,11 +101,20 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
         nameError={refusal?.field ? refusal.text : undefined}
     />
   )}
-  {total === 0 ? (
+  {(total > 1 || filter !== "") && (
+    <form method="get" action={branchesPath(name)} class="br-filter" role="search" aria-label="Branches">
+      <Icon name="search" />
+      <input id="branch-q" type="search" name="q" value={filter} placeholder="Find a branch" aria-label="Find a branch by name" autocomplete="off" spellcheck="false" maxlength="100" />
+      <button type="submit" class="btn btn-sm">Find</button>
+    </form>
+  )}
+  {total === 0 && filter !== "" ? (
+    <p class="blankslate inline">No branch name contains “{filter}”. <a href={branchesPath(name)}>See all branches</a></p>
+  ) : total === 0 ? (
     <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div>
   ) : (
     <>
-      <DataTable caption="Branches, the default first, then the most recently committed" captionHidden>
+      <DataTable caption={filter !== "" ? `Branches matching ${filter}, the default first, then the most recently committed` : "Branches, the default first, then the most recently committed"} captionHidden>
         <thead>
           <tr>
             <th scope="col">Branch</th>
@@ -118,14 +135,14 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                   <span class="muted when"><Time at={b.committedAt} /></span>
                 </span>
               </td>
-              <td class="nowrap small" data-label={base ? `Against ${base}` : "Against the default"}>
+              <td class:list={["nowrap small", { nil: b.default || b.ahead === null || b.behind === null }]} data-label={base ? `Against ${base}` : "Against the default"}>
                 {b.default || b.ahead === null || b.behind === null ? (
                   <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">{b.default ? "the default branch" : "no default branch"}</span></span>
                 ) : (
                   <span class="ab" title={`${count(b.behind, b.behindCapped ?? b.countsCapped)} behind, ${count(b.ahead, b.aheadCapped ?? b.countsCapped)} ahead of ${base}`}>{count(b.behind, b.behindCapped ?? b.countsCapped)} behind <span class="muted" aria-hidden="true">·</span><span class="sr-only">,</span> {count(b.ahead, b.aheadCapped ?? b.countsCapped)} ahead</span>
                 )}
               </td>
-              <td class="small" data-label="Pull request">
+              <td class:list={["small", { nil: !b.pull }]} data-label="Pull request">
                 {b.pull ? (
                   <span class="pr">
                     <StateLabel state={b.pull.draft ? "draft" : b.pull.state} size="sm" />{" "}
@@ -143,7 +160,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
           ))}
         </tbody>
       </DataTable>
-      <Pagination label="Branch pages" newest={pageNo > 2 ? at(1) : undefined} newer={pageNo > 1 ? at(pageNo - 1) : undefined} older={pageNo < pages ? at(pageNo + 1) : undefined} />
+      <Pagination label="Branch pages" page={pageNo} last={pages} href={at} />
     </>
   )}
   </div>
@@ -223,6 +240,23 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
     /* Room for both, so History stays in one column where a card has no Compare (the default). */
     .tools-in { inline-size: calc(2 * var(--control-sm) + var(--space-1)); }
     :global(.cards table.data) tbody th { padding-inline-end: 4rem; }
+    /* A card says only what's there: no "—" against the default for the default, no "no PR". */
+    :global(.cards table.data) td.nil { display: none; }
+  }
+  /* Find a branch: a field the width of a short name, the search glyph inside its start. */
+  .br-filter { position: relative; display: flex; gap: var(--space-2); align-items: center; max-inline-size: 28rem; }
+  .br-filter > :global(svg) { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-muted); pointer-events: none; }
+  .br-filter > input { flex: 1; min-inline-size: 0; padding-inline-start: calc(var(--space-2) * 2 + 16px); }
+  /* The name column takes what the others leave and never more: a long name ends in an ellipsis
+     (its title has it whole) rather than pushing the table past the page's edge. */
+  @media (min-width: 40.01rem) {
+    tbody th { inline-size: 100%; max-inline-size: 0; }
+    .name { max-inline-size: 100%; }
+  }
+  /* Between a phone and a desktop (an iPad), the author is their avatar alone, named on hover and to
+     a screen reader, so the row's five columns fit without scrolling sideways. */
+  @media (max-width: 64rem) and (min-width: 40.01rem) {
+    .last > .by :global(.who > span:not(.mark)) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
   .pr { display: inline-flex; align-items: baseline; gap: var(--space-1, 0.25rem); }
 </style>
