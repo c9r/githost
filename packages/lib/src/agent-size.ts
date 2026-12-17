@@ -27,6 +27,14 @@ const AGENT_SIZE_WORDS: Readonly<Record<AgentSize, string>> = {
   "standard-4": "4 vCPU, 12 GiB memory, 20 GB disk",
 };
 
+/** Each size's disk, bytes, as Cloudflare gives it (GB, not GiB): what githostd's free space is out of. */
+const AGENT_SIZE_DISK: Readonly<Record<AgentSize, number>> = {
+  "standard-1": 8e9,
+  "standard-2": 12e9,
+  "standard-3": 16e9,
+  "standard-4": 20e9,
+};
+
 const isAgentSize = (v: unknown): v is AgentSize =>
   typeof v === "string" && (AGENT_SIZES as readonly string[]).includes(v);
 
@@ -37,6 +45,7 @@ const agentSizesSaid = (): string =>
 export type { AgentSize };
 export {
   AGENT_SIZES,
+  AGENT_SIZE_DISK,
   AGENT_SIZE_WORDS,
   DEFAULT_AGENT_SIZE,
   agentSizesSaid,
