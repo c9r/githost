@@ -38,6 +38,7 @@
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
+import * as SecretsOps from "./secrets-ops.ts";
 import * as Claude from "@githost/auth/claude";
 import * as ClaudeClient from "@githost/auth/claude-client";
 import * as RunnerClient from "@githost/auth/runner-client";
@@ -213,6 +214,26 @@ async function claudeLogin(
         );
         return new Response(null, { status: 204 });
     }
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/**
+ * POST /api/runner/secrets: the codespace secrets a container's start gets (secrets-ops.ts), on the engine's
+ * claim for that container alone. Answered no-store: boxes only the engine opens.
+ */
+async function secrets(call: ProtocolCall): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  await call.request.body?.cancel();
+  try {
+    const response = answer(
+      await SecretsOps.startSecrets({ env: call.env, ...container }),
+    );
+    response.headers.set("Cache-Control", "no-store");
+    return response;
   } catch (error) {
     if (isRefusedCredential(error)) throw await badCredential(call);
     throw error;
@@ -798,6 +819,8 @@ async function dispatch(
     m === "POST"
   )
     return await claudeUsed(call);
+  if (parts.length === 1 && parts[0] === "secrets" && m === "POST")
+    return await secrets(call);
   if (parts.length === 1 && parts[0] === "claude-login") {
     if (m === "POST") return await claudeLogin(call, "ask");
     if (m === "PUT") return await claudeLogin(call, "put");
