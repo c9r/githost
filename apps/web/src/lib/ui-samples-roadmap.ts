@@ -270,6 +270,7 @@ export function roadmapSample(today: string): {
       targetField: TARGET,
     },
     filterErrors: [],
+    slice: null,
     manualOrder: true,
     fields,
     groups,

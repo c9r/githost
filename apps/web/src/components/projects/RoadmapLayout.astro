@@ -19,9 +19,10 @@
  *
  * It reads nothing itself: ProjectView makes the read and hands it here.
  *
- * @example <RoadmapLayout read={roadmap} settings={applied} at={at} today={today} href={href} can={can} action={action} />
+ * @example <RoadmapLayout {...layoutProps} read={page.roadmap} today={page.today} />
  */
 import type * as Projects from "@githost/repo/projects";
+import type { LayoutProps } from "../../lib/projects/layout";
 import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
 import Menu from "../Menu.astro";
@@ -30,33 +31,27 @@ import ProjectRoadmapDrag from "./ProjectRoadmapDrag.astro";
 import { roadmapOf, daysOf, type Bar, type Row } from "../../lib/project-roadmap";
 import { dayLabel, dayOf, firstOf, isoOf, monthKey, monthLines, monthSpan, rangeLabel, rulerOf, stepped, yearOf, ZOOMS, type Zoom } from "../../lib/roadmap";
 
-/** The overrides a roadmap's links set; every other override the URL carries is kept. */
-export interface RoadmapChange {
-  zoom?: Zoom;
-  at?: string | undefined;
-  startField?: number | null;
-  targetField?: number | null;
-  markers?: readonly Projects.RoadmapMarker[];
-}
-
-interface Props {
-  read: Projects.Roadmap;
-  /** The roadmap's settings as applied: the view's, with the URL's unsaved changes over them. */
-  settings: Projects.RoadmapSettings;
-  /** The day the window is drawn around (YYYY-MM-DD); today when unset. */
-  at: string | undefined;
+interface Props extends LayoutProps<Projects.Roadmap> {
+  /** Today (YYYY-MM-DD): where the window opens. */
   today: string;
-  /** This page with a change (ProjectView's href.with). */
-  href: (change: RoadmapChange) => string;
-  /** A group's next page. */
-  more: (group: string, after: string) => string;
-  can: { write: boolean; admin: boolean };
-  /** Where a row's dates post (op=set, the page's own route). */
-  action: string;
   /** The item a write just landed on: its bar takes focus, as a card does after a move. */
   landed?: number | undefined;
 }
-const { read, settings, at, today: todayIso, href, more, can, action, landed } = Astro.props;
+const { view, read, href, can, today: todayIso, landed } = Astro.props;
+const o = href.overrides;
+const at = o.at;
+// The settings as applied: the view's roadmap, with the address's unsaved changes over it.
+const settings: Projects.RoadmapSettings = {
+  startField: o.startField ?? read.applied.startField ?? view.roadmap.startField,
+  targetField: o.targetField ?? read.applied.targetField ?? view.roadmap.targetField,
+  zoom: o.zoom ?? view.roadmap.zoom,
+  markers: o.markers ?? view.roadmap.markers,
+};
+/** This page with a roadmap change; every other override is kept. */
+type Change = { zoom?: Zoom; at?: string | undefined; startField?: number; targetField?: number; markers?: readonly Projects.RoadmapMarker[] };
+const go = (c: Change): string => href.with(c);
+const more = (group: string, after: string) => href.loadMore({ group, column: "all", after });
+const action = href.base;
 type R = Projects.RoadmapRow;
 const m = roadmapOf<R>(read, settings, { zoom: settings.zoom, at, today: todayIso });
 const w = m.window;
@@ -141,31 +136,29 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
       <Menu label="Date fields" caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
         <p class="menu-head small">Start date</p>
         <ul class="menu-list">
-          {dated.map((f) => <li><a href={href({ startField: f.fieldId })} aria-current={f.fieldId === settings.startField ? "true" : undefined}><Icon name={f.dataType === "ITERATION" ? "history" : "calendar"} />{f.name}</a></li>)}
-          <li><a href={href({ startField: null })} aria-current={settings.startField === null ? "true" : undefined}>No start date</a></li>
+          {dated.map((f) => <li><a href={go({ startField: f.fieldId })} aria-current={f.fieldId === settings.startField ? "true" : undefined}><Icon name={f.dataType === "ITERATION" ? "history" : "calendar"} />{f.name}</a></li>)}
         </ul>
         <p class="menu-head small">Target date</p>
         <ul class="menu-list">
-          {dated.map((f) => <li><a href={href({ targetField: f.fieldId })} aria-current={f.fieldId === settings.targetField ? "true" : undefined}><Icon name={f.dataType === "ITERATION" ? "history" : "calendar"} />{f.name}</a></li>)}
-          <li><a href={href({ targetField: null })} aria-current={settings.targetField === null ? "true" : undefined}>No target date</a></li>
+          {dated.map((f) => <li><a href={go({ targetField: f.fieldId })} aria-current={f.fieldId === settings.targetField ? "true" : undefined}><Icon name={f.dataType === "ITERATION" ? "history" : "calendar"} />{f.name}</a></li>)}
         </ul>
         {dated.length === 0 && <p class="menu-note small">This project has no date or iteration fields yet. Add one in its settings.</p>}
       </Menu>
       <Menu label="Markers" caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
         <ul class="menu-list">
-          {offers.map((o) => <li><a href={href({ markers: toggled(o.marker) })} aria-current={on.has(markerKey(o.marker)) ? "true" : undefined}><span class="rm-check" aria-hidden="true">{on.has(markerKey(o.marker)) && <Icon name="check" />}</span>{o.label}<span class="sr-only">{on.has(markerKey(o.marker)) ? ", shown" : ", hidden"}</span></a></li>)}
+          {offers.map((o) => <li><a href={go({ markers: toggled(o.marker) })} aria-current={on.has(markerKey(o.marker)) ? "true" : undefined}><span class="rm-check" aria-hidden="true">{on.has(markerKey(o.marker)) && <Icon name="check" />}</span>{o.label}<span class="sr-only">{on.has(markerKey(o.marker)) ? ", shown" : ", hidden"}</span></a></li>)}
         </ul>
       </Menu>
       <Menu label={`Zoom: ${ZL[zoom]}`} caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
         <span slot="summary"><Icon name="search" /> {ZL[zoom]}</span>
         <ul class="menu-list">
-          {ZOOMS.map((z) => <li><a href={href({ zoom: z })} aria-current={z === zoom ? "true" : undefined}><span class="rm-check" aria-hidden="true">{z === zoom && <Icon name="check" />}</span>{ZL[z]}</a></li>)}
+          {ZOOMS.map((z) => <li><a href={go({ zoom: z })} aria-current={z === zoom ? "true" : undefined}><span class="rm-check" aria-hidden="true">{z === zoom && <Icon name="check" />}</span>{ZL[z]}</a></li>)}
         </ul>
       </Menu>
-      <a class="btn btn-sm" href={href({ at: undefined })} aria-current={at === undefined || atDay === today ? "true" : undefined}>Today</a>
+      <a class="btn btn-sm" href={go({ at: undefined })} aria-current={at === undefined || atDay === today ? "true" : undefined}>Today</a>
       <span class="rm-step">
-        <a class="btn btn-sm btn-icon" href={href({ at: isoOf(stepped(zoom, atDay, -1)) })} aria-label={`Back a ${zoom}`}><Icon name="chevron-left" /></a>
-        <a class="btn btn-sm btn-icon" href={href({ at: isoOf(stepped(zoom, atDay, 1)) })} aria-label={`Forward a ${zoom}`}><Icon name="chevron-right" /></a>
+        <a class="btn btn-sm btn-icon" href={go({ at: isoOf(stepped(zoom, atDay, -1)) })} aria-label={`Back a ${zoom}`}><Icon name="chevron-left" /></a>
+        <a class="btn btn-sm btn-icon" href={go({ at: isoOf(stepped(zoom, atDay, 1)) })} aria-label={`Forward a ${zoom}`}><Icon name="chevron-right" /></a>
       </span>
     </div>
   </div>
@@ -252,7 +245,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                           // GitHub's way: an undated row's empty track sets dates where it's clicked (a week from that day).
                           <button type="button" class="rm-set" popovertarget={pop(r)} data-set={edit ? "" : undefined} data-item={r.itemId} aria-label={`Set dates: ${r.title}`}><span class="rm-set-t small"><Icon name="calendar" />{edit ? "Set dates" : "No dates"}</span></button>
                         ) : b.outside !== undefined ? (
-                          <a class:list={["rm-off", `rm-off-${b.outside}`]} href={href({ at: isoOf(b.outside === "before" ? b.e : b.s) })} aria-label={`${words(row)} Show ${dayLabel(b.outside === "before" ? b.e : b.s, thisYear)}.`}>
+                          <a class:list={["rm-off", `rm-off-${b.outside}`]} href={go({ at: isoOf(b.outside === "before" ? b.e : b.s) })} aria-label={`${words(row)} Show ${dayLabel(b.outside === "before" ? b.e : b.s, thisYear)}.`}>
                             {b.outside === "before" ? <><Icon name="chevron-left" /><span class="rm-off-t">{r.title}</span></> : <><span class="rm-off-t">{r.title}</span><Icon name="chevron-right" /></>}
                           </a>
                         ) : (

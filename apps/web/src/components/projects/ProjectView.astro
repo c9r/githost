@@ -12,6 +12,7 @@ import Blankslate from "../Blankslate.astro";
 import Label from "../Label.astro";
 import BoardLayout from "./BoardLayout.astro";
 import TableLayout from "./TableLayout.astro";
+import RoadmapLayout from "./RoadmapLayout.astro";
 import ViewBar from "./ViewBar.astro";
 import type { ProjectPage } from "../../lib/projects/project-page";
 import type { LayoutProps } from "../../lib/projects/layout";
@@ -24,11 +25,12 @@ interface Props {
   base: string;
 }
 const { page: p, base } = Astro.props;
-const { project, view, grid } = p;
+const { project, view, frame } = p;
 const owner = project.ownerLogin;
-const props: LayoutProps<Grid> = { project, view, read: grid, href: p.href, can: p.can, gap: p.gap };
-const filtered = (grid.applied.filter ?? "") !== "";
-const empty = grid.total === 0;
+const props = (read: Grid): LayoutProps<Grid> => ({ project, view, read, href: p.href, can: p.can, gap: p.gap });
+const filtered = (frame.applied.filter ?? "") !== "";
+// A roadmap with no items still draws: its date fields, markers and today are worth seeing.
+const empty = frame.total === 0 && p.layout !== "roadmap";
 ---
 <Layout title={`${view.name} · ${project.title}`} crumbs={[{ label: owner, href: project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner) }, { label: project.title }]}>
   <div class="pj stack">
@@ -36,19 +38,20 @@ const empty = grid.total === 0;
       <h1 class="pj-title">{project.title}{project.closedAt !== null && <Label>Closed</Label>}{!project.public && <Label>Private</Label>}</h1>
       {project.shortDescription !== null && project.shortDescription !== "" && <p class="pj-desc muted">{project.shortDescription}</p>}
     </header>
-    <ViewBar views={p.views} current={view.number} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={grid.applied.filter} errors={grid.filterErrors} shown={grid.total} />
-    {view.layout === "roadmap" && p.href.overrides.layout === undefined && <p class="small muted">This view is a roadmap. Until the roadmap layout arrives, its items are shown as a table.</p>}
+    <ViewBar views={p.views} current={view.number} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
     {empty ? (
       filtered ? (
         <Blankslate level={2} icon="filter" title="No items match this filter">Change the filter, or <a href={p.href.with({ filter: "" })}>clear it</a>.</Blankslate>
       ) : (
         <Blankslate level={2} icon="project" title="No items yet">Issues, pull requests and drafts added to {project.title} show here.</Blankslate>
       )
-    ) : p.layout === "board" ? (
-      <BoardLayout {...props} />
-    ) : (
-      <TableLayout {...props} />
-    )}
+    ) : p.roadmap !== undefined ? (
+      <RoadmapLayout project={project} view={view} read={p.roadmap} href={p.href} can={p.can} gap={p.gap} today={p.today} />
+    ) : p.grid !== undefined && p.layout === "board" ? (
+      <BoardLayout {...props(p.grid)} />
+    ) : p.grid !== undefined ? (
+      <TableLayout {...props(p.grid)} />
+    ) : null}
   </div>
 </Layout>
 <style>
