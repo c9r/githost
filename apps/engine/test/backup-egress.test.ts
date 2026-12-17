@@ -209,25 +209,64 @@ void describe("backupStart", () => {
 void describe("notDue", () => {
   const H = 3_600_000;
   const now = 1_000 * H;
-  void it("is due at once with none, a day after a success, and 3 h after a failure or an unseen end", () => {
-    assert.equal(notDue(null, now), null);
+  const S = "0123456789ab";
+  void it("is due at once after a failure on another commit, a deploy being how it's fixed; a success holds a day whatever the commit", () => {
     assert.equal(
-      notDue({ startedAt: now - 23 * H, ended: { ok: true } }, now),
+      notDue(
+        { startedAt: now - 1 * H, sha: "aaaaaaaaaaaa", ended: { ok: false } },
+        now,
+        "bbbbbbbbbbbb",
+      ),
+      null,
+    );
+    assert.equal(
+      notDue(
+        { startedAt: now - 1 * H, sha: "aaaaaaaaaaaa" },
+        now,
+        "bbbbbbbbbbbb",
+      ),
       null,
     );
     assert.match(
-      notDue({ startedAt: now - 22 * H, ended: { ok: true } }, now) ?? "",
+      notDue(
+        { startedAt: now - 1 * H, sha: "aaaaaaaaaaaa", ended: { ok: true } },
+        now,
+        "bbbbbbbbbbbb",
+      ) ?? "",
+      /succeeded/,
+    );
+  });
+
+  void it("is due at once with none, a day after a success, and 3 h after a failure or an unseen end", () => {
+    assert.equal(notDue(null, now, S), null);
+    assert.equal(
+      notDue({ startedAt: now - 23 * H, sha: S, ended: { ok: true } }, now, S),
+      null,
+    );
+    assert.match(
+      notDue(
+        { startedAt: now - 22 * H, sha: S, ended: { ok: true } },
+        now,
+        S,
+      ) ?? "",
       /succeeded/,
     );
     assert.equal(
-      notDue({ startedAt: now - 3 * H, ended: { ok: false } }, now),
+      notDue({ startedAt: now - 3 * H, sha: S, ended: { ok: false } }, now, S),
       null,
     );
     assert.match(
-      notDue({ startedAt: now - 2 * H, ended: { ok: false } }, now) ?? "",
+      notDue(
+        { startedAt: now - 2 * H, sha: S, ended: { ok: false } },
+        now,
+        S,
+      ) ?? "",
       /failed/,
     );
-    assert.match(notDue({ startedAt: now - 2 * H }, now) ?? "", /unseen/);
-    assert.equal(notDue({ startedAt: now - 3 * H }, now), null);
+    assert.match(
+      notDue({ startedAt: now - 2 * H, sha: S }, now, S) ?? "",
+      /unseen/,
+    );
+    assert.equal(notDue({ startedAt: now - 3 * H, sha: S }, now, S), null);
   });
 });
