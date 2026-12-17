@@ -182,10 +182,14 @@ interface TimelineEvent {
 }
 /** An event of GET …/events (GitHub's): `actor` is an object. */
 type V3Event = Omit<RepoEvent, "actor"> & { actor: { login: string } };
+/** An event's actor as a login, whichever shape it came in. */
+const actorLogin = (actor: RepoEvent["actor"]): string | null =>
+  typeof actor === "string" || actor === null ? actor : actor.login;
 /** An event of GET /api/events (docs/api/events.md): GitHub's `type` and `payload` where it has one. */
 interface RepoEvent {
   type: string;
-  actor: string | null;
+  /** A login (docs/api/events.md); the system serve has answered the account's shape. */
+  actor: string | { login: string } | null;
   payload: {
     action?: string;
     number?: number;
@@ -838,9 +842,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
           e.payload.issue?.number === i2,
       );
       expect(
-        opened !== undefined &&
-          ((opened.actor as unknown as { login?: string } | null)?.login ??
-            opened.actor) === rita.name,
+        opened !== undefined && actorLogin(opened.actor) === rita.name,
         `IssuesEvent opened by rita: ${JSON.stringify(opened)}`,
       );
       const comm = f.find(
@@ -853,8 +855,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       // (docs/api/events.md), not its id.
       expect(
         comm !== undefined &&
-          ((comm.actor as unknown as { login?: string } | null)?.login ??
-            comm.actor) === alice.name &&
+          actorLogin(comm.actor) === alice.name &&
           comm.payload.comment?.body === "looking now",
         `IssueCommentEvent created by alice: ${JSON.stringify(comm)}`,
       );
