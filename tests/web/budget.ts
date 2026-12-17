@@ -157,6 +157,8 @@ export const CEILINGS: Record<string, number> = {
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners,
   // then its goal's repository, its words rendered (3) and its goal's title.
   "agents/[...name]/sessions/[id].astro": 14,
+  // An agent's codespace: the shell's alone; its island reads the codespace itself, through -/machine/[op].ts.
+  "agents/[...name]/codespace.astro": 2,
   "agents/index.astro": 19, // at most, whatever the number of agents: your organizations (2), the owner's agents, who else is in their repositories and the names of other owners' agents there (3), the latest events (1), each agent's newest words, the decisions and pull requests waiting on you (3), in an organization your own agents' words (1), who and which repositories they name (2), the titles of the issues named newest (3), the words of the newest answers (2, or 1 and the sentence just sent), plus the shell's 2 (lib/account/at-work.ts)
   "agents/stopped.astro": 8, // your organizations (1), the viewer as owner (1), the tree (again from the top for a refused cursor, 2), the sessions' moments (1), which goals' repositories the viewer reads (1), plus the shell's 2; a restart is one call and a redirect (lib/account/stopped.ts)
   "agents/tree.astro": 8, // your organizations (2), below one agent its name (1), the tree (again from the top for a refused cursor, 1), which of its goals' repositories the viewer reads (1), and for an agent its person (1), plus the shell's 2 (lib/account/tree.ts)
