@@ -124,6 +124,7 @@ void test("the groups add up, and only an agent that names other work is counted
     otherOnBoard: true,
     unnamed: 1,
     silent: 1,
+    notNow: [],
   });
 });
 
@@ -186,7 +187,20 @@ void test("words from a session that's over, or one the agent has left for anoth
     other: 1,
     otherOnBoard: true,
     unnamed: 0,
-    silent: 2,
+    // They said something: what happened to them is said, not "no word yet".
+    silent: 0,
+    notNow: [
+      {
+        agentId: 2,
+        run: {
+          kind: "over",
+          words: "its runner was lost",
+          at: NOW,
+          detail: undefined,
+        },
+      },
+      { agentId: 3, run: { kind: "back", at: NOW } },
+    ],
   });
   // The page still shows what each said, beside why it stopped.
   assert.deepEqual(
@@ -364,10 +378,15 @@ void test("the first line's words", () => {
     otherOnBoard: true,
     unnamed: 0,
     silent: 0,
+    notNow: [],
     ...x,
   });
   const say = (x: Partial<Count>, more = false, yours = false) =>
-    countWords(c(x), { more, yours });
+    countWords(c(x), {
+      more,
+      yours,
+      name: (id) => ["", "tiler", "indexer", "pricer", "docs-bot"][id] ?? "",
+    });
   assert.equal(
     say({ total: 8, onFirst: 3, other: 2, unnamed: 1, silent: 2 }),
     "Three of eight agents are on it. Two are on other cards, one hasn't said which card it's on, and there's no word yet from two.",
@@ -385,6 +404,42 @@ void test("the first line's words", () => {
   assert.equal(
     say({ total: 3, onFirst: 2, silent: 1 }, false, true),
     "Two of your three agents are on it. There's no word yet from one.",
+  );
+  // Those whose sessions are over, or that have moved on, are named with what happened to them.
+  const failed = {
+    kind: "over",
+    words: "its last turn failed",
+    at: NOW,
+    detail: "529",
+  } as const;
+  assert.equal(
+    say(
+      {
+        total: 5,
+        onFirst: 1,
+        other: 1,
+        notNow: [
+          { agentId: 1, run: failed },
+          {
+            agentId: 2,
+            run: { kind: "over", words: "stopped", at: NOW, detail: undefined },
+          },
+          { agentId: 3, run: { kind: "back", at: NOW } },
+        ],
+      },
+      false,
+      true,
+    ),
+    "One of your five agents is on it. One is on another card, tiler's last turn failed, indexer was stopped, and pricer is at work again without saying on what.",
+  );
+  // Past three, counted.
+  assert.equal(
+    say({
+      total: 4,
+      onFirst: 0,
+      notNow: [1, 2, 3, 4].map((agentId) => ({ agentId, run: failed })),
+    }),
+    "Nobody has said they're on it yet. Of four agents, four aren't on what they said, their sessions over or moved on.",
   );
   // Nobody has said anything: nothing to count.
   assert.equal(say({ total: 4, silent: 4 }), null);

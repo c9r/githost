@@ -125,6 +125,7 @@ function withLog(
         engine,
         directory: {
           ...access.context.ports.directory,
+          placeholders: () => Promise.resolve(new Map()),
           codeOwners: () =>
             Promise.resolve({
               owner: { login: "acme", organization: true },
@@ -800,6 +801,7 @@ describe("closes #n", () => {
             ...logged.context.ports,
             directory: {
               ...logged.context.ports.directory,
+              placeholders: () => Promise.resolve(new Map()),
               codeOwners: (...args) => {
                 reads += 1;
                 return reads === 1

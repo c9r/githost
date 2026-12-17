@@ -345,6 +345,13 @@ function directoryPort(env: Env): Directory.Port {
         if (g.revoked || g.retiredAt !== undefined) out.add(id);
       return out;
     },
+    placeholders(ownerId, names) {
+      return DirectoryRead.placeholdersByNames(
+        DirectoryRead.reads(env.directory),
+        ownerId,
+        names,
+      );
+    },
     async ids(logins) {
       const chunks = (xs: readonly string[]): string[][] =>
         Array.from(
