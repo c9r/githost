@@ -65,6 +65,7 @@ const liveSession = session !== undefined && session.state !== "none" && session
     {said !== null && (out ? <p class="agent-quote">“{said.text}”</p> : <p class="agent-words">{said.text}</p>)}
     {said === null && !out && <p class="agent-none">{row.silent ? "Hasn't said what it's on yet." : "Hasn't said anything you can read."}</p>}
     <p class="agent-meta">
+      {agent.revoked === true && <span>No token works until it's restored</span>}
       {liveSession !== undefined && <a class="agent-state" href={liveSession.session !== null ? sessionPath(agent.name, liveSession.session) : sessionsPath(agent.name)}><StateLabel kind="session" state={liveSession.state} size="sm" /></a>}
       {said !== null && said.issue !== null && <span><a href={said.issue.href}>{said.issue.text}</a>{said.issue.closed && ", closed"}</span>}
       {said !== null && <Time at={said.at} />}
