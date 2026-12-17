@@ -2556,8 +2556,8 @@ function machineActOf(
 
 /**
  * GET /machine/:op, PUT /machine/file: a person in the agent's machine (program#394, journey 1), carried
- * to its container through its runner's queue (1). Who may: whoever may steer it (mayRun), and only a
- * person, by their own hand. An agent whose sessions run on someone's Claude login (Remote Control) has that
+ * to its container through its runner's queue (1). Who may: its person owner, or a person in its chain
+ * (mayRun without its deputy and site-administrator branches), by their own hand. An agent whose sessions run on someone's Claude login (Remote Control) has that
  * login on its disk, and since githost#111 a shell there can read it, so its machine opens only for that
  * person (rev-auth on #394, rule 2). A shell holds the agent's own token, so its acts are the agent's: each
  * arrival, shell and file in or out goes on the agent's stream, by who did it (rule 4).
@@ -2568,15 +2568,26 @@ async function openMachine(
   request: Request,
   now: number,
 ): Promise<Response> {
-  await requireMayRun(access, "open the machine of", now);
+  const { context } = access;
+  if (context.entity.type !== "Bot") throw notFound();
   const principal = AccountOps.principalOf(access);
-  if (principal?.kind !== "user")
+  if (principal === undefined || principal.id === context.entity.accountId)
+    throw notFound();
+  AccountOps.requireFullCredential(access);
+  // mayRun's person owner and chain, and nothing wider: no deputy (an agent), and no site administrator,
+  // who could otherwise read any person's agent's work and use their saved keys through it (rev-auth). One
+  // who needs in can stop the agent, or impersonate, both on the record.
+  if (
+    !AccountOps.isPersonOwner(access) &&
+    !(await AccountOps.isChainMember(access, chainOf(context)))
+  )
+    throw notFound();
+  if (principal.kind !== "user")
     throw new HttpError({
       status: 403,
       type: "machine-person-only",
       message: "Only a person opens an agent's machine, from its page",
     });
-  const { context } = access;
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined || live.state !== "running")
@@ -2598,12 +2609,71 @@ async function openMachine(
     });
   const { token } = await runnerQueueAccess(access, "machine");
   if (token === undefined) throw notFound();
-  return await RunnerQueueClient.machine(
+  const res = await RunnerQueueClient.machine(
     { RunnerQueueDomain: context.env.RunnerQueueDomain, token },
     { runnerId: live.runner },
     op,
     request,
   );
+  if (op !== "shell" || res.status !== 101 || res.webSocket === null)
+    return res;
+  // A shell is relayed here, so its end is seen and recorded where its start was (rule 4): the visit's
+  // "to" doesn't rest on anything that ends with an isolate.
+  return relayShell(res.webSocket, () => {
+    AuditActs.byCaller(access, Date.now(), () => {
+      AuditSql.entry(context.sql, {
+        what: "machine",
+        who: { kind: "account", id: principal.id },
+        on: { kind: "agent", id: agent.accountId },
+        before: null,
+        after: { op: "closed", session: live.id },
+      });
+    });
+  });
+}
+
+/** Relay a shell's WebSocket through this object, calling `ended` once when either end closes. */
+function relayShell(door: WebSocket, ended: () => void): Response {
+  door.accept();
+  const pair = new WebSocketPair();
+  const [client, server] = [pair[0], pair[1]];
+  server.accept();
+  let open = true;
+  const end = (code: number, reason: string): void => {
+    if (!open) return;
+    open = false;
+    try {
+      ended();
+    } catch (error) {
+      console.error("machine shell: recording its close", error);
+    }
+    const shown = code === 1005 || code === 1006 ? 1000 : code;
+    for (const ws of [door, server])
+      try {
+        ws.close(shown, reason);
+      } catch {
+        // Already closed.
+      }
+  };
+  server.addEventListener("message", (event) => {
+    try {
+      door.send(event.data);
+    } catch {
+      end(1011, "the machine went away");
+    }
+  });
+  door.addEventListener("message", (event) => {
+    try {
+      server.send(event.data);
+    } catch {
+      end(1000, "closed");
+    }
+  });
+  server.addEventListener("close", (e) => end(e.code, e.reason));
+  door.addEventListener("close", (e) => end(e.code, e.reason));
+  server.addEventListener("error", () => end(1011, "error"));
+  door.addEventListener("error", () => end(1011, "the machine went away"));
+  return new Response(null, { status: 101, webSocket: client });
 }
 
 /**

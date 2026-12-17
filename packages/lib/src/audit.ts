@@ -190,6 +190,8 @@ type AuditWhat =
   | "export"
   /**
    * Someone in an agent's machine (program#394), `on` the agent, by them: `{op}` is `open` (arriving at its
+   * files), `shell` (a shell opened), `closed` (a shell ended), `take` (a file or folder taken out) or `put`
+   * (a file put in). Never a
    * path, which could hold a secret: what was done, and when, so the agent's next reader knows someone was
    * in there and can tell their acts, done with the agent's own token, from the agent's.
   | "machine"

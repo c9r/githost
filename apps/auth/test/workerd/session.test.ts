@@ -4973,17 +4973,22 @@ describe("an agent's machine (program#394)", () => {
     expect(JSON.stringify(after)).not.toContain("secret");
   });
 
-  it("running on someone's Claude login, opens only for that person", async () => {
+  it("opens for a person in its chain, never a site administrator; on someone's Claude login, only for them", async () => {
     await world();
     const id = await started();
     await move(moveOf(id, 1, "running"));
+    await setChain("agent", ["stranger"]);
+    await setMembers("person", [], ["stranger"]);
+    // A site administrator may steer it, but never reaches in (rev-auth): its work and its keys are its person's.
+    expect((await open("admin")).status).toBe(404);
+    expect((await open("stranger")).status).toBe(204);
     await runInDurableObject(stubOf("agent"), (_i, state) => {
       SessionSql.setRemoteControl(state.storage.sql, AGENT, {
         by: ACCOUNTS.person,
         at: Date.now(),
       });
     });
-    expect(await open("admin")).toMatchObject({
+    expect(await open("stranger")).toMatchObject({
       status: 403,
       type: "machine-login-person-only",
     });
