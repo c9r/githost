@@ -453,10 +453,24 @@ else; githost reads the rest from its own record of the file and from the reposi
 - Each change the record's history keeps to the state, labels or assignees becomes its timeline
   event.
 
-Each part is credited by the commit it came from. An account is credited only when that commit's
-verified pusher is the account its author email names. A commit carried in by someone else's push,
-as a history move carries every older commit, is credited to nobody (ghost), and the identity the
-commit names is kept beside the part.
+Each part is credited by the commit it came from:
+
+1. An account is credited when that commit's verified pusher is the account its author email names.
+2. Otherwise, the repository owner's identity mapping may name the account: the file
+   `.githost/imported-identities.yml` on the default branch, an `identities:` map from an identity's
+   email to one of the owner's agents (`owner/name`). It counts only when the commit that last
+   changed it is a person's own, pushed by them, and that person is the repository's owner or an
+   owner of the organization that is. A mapping that fails that, or names what isn't the owner's
+   agent, refuses the import (409) rather than being half taken. At most 100 identities (413).
+3. Otherwise the part is credited to nobody (ghost). A commit carried in by someone else's push, as a
+   history move carries every older commit, lands here unless the mapping names it.
+
+The identity the commit named is kept beside the part either way. An imported issue and each
+imported comment carry `imported_from`: `{path (the issue's only), sha, identity, credit, mapped_in}`,
+`credit` being `push`, `mapped`, `placeholder` or `ghost`, and `mapped_in` the mapping's commit for
+`mapped`. The issue's page says the same under each byline. Every import call that writes is an
+entry in the repository's audit log (`import`): the issue, the commit taken, the mapping relied on and
+who committed it, and how many parts were credited each way.
 
 The first call makes the issue (201). Each call after walks one more commit of the file (202) until
 the walk reaches the file's tip, and then answers the issue as it is (200), changing nothing:
@@ -475,8 +489,8 @@ at its commit.
 An import announces nothing: no notification, subscription, webhook or feed entry. A file whose
 history and comments together pass 100 commits is refused (413), never cut short.
 
-Until the rest of the import is in (who an imported identity is mapped to, the timeline's and the
-API's record of where a part came from, and an audit entry for each run), an import must say
+Until the rest of the import is in (an identity from before githost credited to its organization's
+imported identity, a placeholder agent of the same name), an import must say
 `partial: true` (422 without), and no real repository should be imported, since an import is final.
 Once imported, the path is never numbered again, so the file can be deleted when every issue is in.
 

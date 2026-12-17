@@ -7,7 +7,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Issues from "./issues.ts";
 
 /** How a part was credited: its verified pusher is its author (`push`), or nobody (`ghost`). */
-type ImportCredit = "push" | "ghost";
+type ImportCredit = "push" | "mapped" | "placeholder" | "ghost";
 
 /** The number the path holds, of either kind: an issue file's, or an issue imported from it. */
 function selectPathNumber(
@@ -156,18 +156,22 @@ function insertCredit(
   sql: SqlStorage,
   part: string,
   number: number,
-  sha: string | null,
-  source: string,
-  credit: ImportCredit,
+  c: {
+    readonly sha: string | null;
+    readonly source: string;
+    readonly credit: ImportCredit;
+    readonly mappedIn: string | null;
+  },
 ): void {
   sql
     .exec(
-      "INSERT OR REPLACE INTO issue_import_credits (part, number, sha, source, credit) VALUES (?, ?, ?, ?, ?) RETURNING part",
+      "INSERT OR REPLACE INTO issue_import_credits (part, number, sha, source, credit, mapped_in) VALUES (?, ?, ?, ?, ?, ?) RETURNING part",
       part,
       number,
-      sha,
-      source,
-      credit,
+      c.sha,
+      c.source,
+      c.credit,
+      c.mappedIn,
     )
     .toArray();
 }

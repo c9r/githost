@@ -33,6 +33,7 @@ const LEGACY = "d".repeat(40);
 const PATH = "projects/api/issues/fix-it.md";
 const COMMENT = "projects/api/issues/fix-it/2026-12-14-sweep.md";
 const HOUR = 3_600_000;
+const MAPPING = ".githost/imported-identities.yml";
 
 const commit = (
   oid: string,
@@ -77,6 +78,8 @@ const TEXT =
 interface Story {
   readonly history: readonly CodeEngineCommit[];
   readonly texts: ReadonlyMap<string, string>;
+  /** The owner's identity mapping: the commit that last changed it, with its text in `texts`. */
+  readonly mapping?: CodeEngineCommit | undefined;
 }
 
 // Added, then closed: the close changes only front matter.
@@ -103,7 +106,14 @@ function withEngine(
         return Promise.resolve({
           ok: true,
           value: {
-            commits: p.path === PATH ? story.history : [note, legacy],
+            commits:
+              p.path === PATH
+                ? story.history
+                : p.path === MAPPING
+                  ? story.mapping === undefined
+                    ? []
+                    : [story.mapping]
+                  : [note, legacy],
             next: null,
             scanned: 2,
           },
@@ -120,6 +130,40 @@ function withEngine(
   return {
     ...access,
     context: { ...access.context, ports: { ...access.context.ports, engine } },
+  };
+}
+
+const SWEEP = 55;
+
+/** A person's own push, as provenance records it. */
+const person = (accountId: number) => ({
+  act: actOf(accountId),
+  reason: "push" as const,
+  session: null,
+});
+
+/** A directory that knows the owner as `acme` and the agents `ids` names. */
+function withDirectory(
+  access: Repo.ContextAccess,
+  ids: Record<string, number>,
+): Repo.ContextAccess {
+  const { ports } = access.context;
+  return {
+    ...access,
+    context: {
+      ...access.context,
+      ports: {
+        ...ports,
+        directory: {
+          ...ports.directory,
+          codeOwners: () =>
+            Promise.resolve({
+              owner: { login: "acme", organization: true },
+              ids: new Map(Object.entries(ids)),
+            }),
+        },
+      },
+    },
   };
 }
 
@@ -423,6 +467,130 @@ describe("issues import", () => {
           ["comment", APPEND, "ghost"],
         ]),
       );
+    });
+  });
+
+  it("credits an identity the owner's mapping names, cites the mapping, and logs the import", async () => {
+    const MAP = "9".repeat(40);
+    const mapped = commit(
+      MAP,
+      String(OWNER) + "+owner@noreply.githost.test",
+      T0 - 4 * HOUR,
+      "owner",
+    );
+    const story: Story = {
+      ...PLAIN,
+      mapping: mapped,
+      texts: new Map([
+        ...PLAIN.texts,
+        [MAP, "identities:\n  Sweep@agents.invalid: acme/sweep\n"],
+      ]),
+    };
+    await withCollab(async (plain) => {
+      const access = withDirectory(withEngine(plain, [], story), {
+        "acme/sweep": SWEEP,
+      });
+      const number = seed(access);
+      const { sql } = access.context;
+      // The owner (a person, the repository's owner) committed the mapping and pushed it.
+      ProvenanceSql.recordCommits(sql, [MAP], person(OWNER), 3, T0);
+      const { issue } = await IssuesImport.importIssue(
+        access,
+        acting(OWNER, "admin"),
+        PATH,
+        true,
+        T0,
+      );
+      // The opening's own commit, by its verified pusher; the file it came from.
+      expect(issue.importedFrom).toEqual({
+        path: PATH,
+        sha: ADD,
+        identity:
+          "builder <" + String(AGENT) + "+acme.builder@noreply.githost.test>",
+        credit: "push",
+        mappedIn: null,
+      });
+      // The legacy comment: its pusher isn't the identity, but the owner's mapping names its agent.
+      const id = sql
+        .exec<{ id: number }>(
+          "SELECT comment_id AS id FROM issue_comments WHERE number = ?",
+          number,
+        )
+        .one().id;
+      const comment = IssuesSql.selectComment(sql, 1, id);
+      expect(comment?.author.accountId).toBe(SWEEP);
+      expect(comment?.importedFrom).toEqual({
+        sha: NOTE,
+        identity: "sweep <sweep@agents.invalid>",
+        credit: "mapped",
+        mappedIn: MAP,
+      });
+      // One entry: the issue, its opening commit, the mapping and who committed it, the credits.
+      const entries = sql
+        .exec<{ entry: string }>("SELECT entry FROM audit_log")
+        .toArray()
+        .map((r): unknown => JSON.parse(r.entry));
+      expect(entries).toEqual([
+        expect.objectContaining({
+          what: "import",
+          after: {
+            number,
+            step: "made",
+            sha: ADD,
+            mapping: MAP,
+            mappedBy: OWNER,
+            credits: { push: 2, mapped: 1, placeholder: 0, ghost: 0 },
+          },
+        }),
+      ]);
+    });
+  });
+
+  it("refuses a mapping committed by anyone but a person who owns the repository", async () => {
+    const MAP = "9".repeat(40);
+    const byAgent = commit(
+      MAP,
+      String(AGENT) + "+acme.builder@noreply.githost.test",
+      T0 - 4 * HOUR,
+      "builder",
+    );
+    const story: Story = {
+      ...PLAIN,
+      mapping: byAgent,
+      texts: new Map([
+        ...PLAIN.texts,
+        [MAP, "identities:\n  sweep@agents.invalid: acme/sweep\n"],
+      ]),
+    };
+    await withCollab(async (plain) => {
+      const access = withDirectory(withEngine(plain, [], story), {
+        "acme/sweep": SWEEP,
+      });
+      const number = seed(access);
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [MAP],
+        {
+          act: actOf(AGENT, OWNER),
+          reason: "push",
+          session: null,
+        },
+        3,
+        T0,
+      );
+      const e = await IssuesImport.importIssue(
+        access,
+        acting(OWNER, "admin"),
+        PATH,
+        true,
+        T0,
+      ).then(
+        () => null,
+        (x: unknown) => x,
+      );
+      expect(e).toMatchObject({ status: 409 });
+      // Nothing was made: the number is still the file's.
+      expect(IssuesSql.selectFileNumber(access.context.sql, PATH)).toBe(number);
     });
   });
 

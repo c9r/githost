@@ -112,6 +112,8 @@ type IssueRow = {
   readonly subClosed: number;
   /** Its type's id (migration 15); null for none. */
   readonly typeId: number | null;
+  /** Where it was imported from, as JSON (migration 17); null for an issue not imported. */
+  readonly imported: string | null;
 };
 
 const ISSUE_COLUMNS =
@@ -124,7 +126,9 @@ const ISSUE_COLUMNS =
   "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) AS comments, " +
   "i.parent, (SELECT COUNT(*) FROM issues s WHERE s.parent = i.number) AS subTotal, " +
   "(SELECT COUNT(*) FROM issues s WHERE s.parent = i.number AND s.state = 'closed') AS subClosed, " +
-  "i.type_id AS typeId";
+  "i.type_id AS typeId, " +
+  "(SELECT json_object('path', m.path, 'sha', c.sha, 'identity', c.source, 'credit', c.credit, 'mappedIn', c.mapped_in) " +
+  "FROM issue_import_credits c JOIN issue_imports m ON m.number = c.number WHERE c.part = 'issue/' || i.number) AS imported";
 
 type LabelRow = {
   readonly labelId: number;
@@ -173,12 +177,15 @@ type CommentRow = {
   readonly deletedAt: number | null;
   readonly version: number;
   readonly reach: string | null;
+  readonly imported: string | null;
 };
 
 const COMMENT_COLUMNS =
   "comment_id AS commentId, number, author_id AS authorId, author_owner_id AS authorOwnerId, " +
   "author_relation AS authorRelation, body, created_at AS createdAt, updated_at AS updatedAt, " +
-  "deleted_at AS deletedAt, version, reach";
+  "deleted_at AS deletedAt, version, reach, " +
+  "(SELECT json_object('sha', c.sha, 'identity', c.source, 'credit', c.credit, 'mappedIn', c.mapped_in) " +
+  "FROM issue_import_credits c WHERE c.part = 'comment/' || comment_id) AS imported";
 
 const EVENT_COLUMNS =
   "event_id AS eventId, number, actor_id AS actorId, actor_owner_id AS actorOwnerId, at, data";
@@ -300,6 +307,33 @@ function fromCommentRow(
     updatedAt: row.updatedAt,
     version: String(row.version),
     ...reachField(row.reach),
+    ...importedField(row.imported),
+  };
+}
+
+const CREDITS = ["push", "mapped", "placeholder", "ghost"] as const;
+
+/** An imported issue's or comment's `importedFrom`, from the column's JSON: present only when imported. */
+function importedField(stored: string | null): {
+  readonly importedFrom?: Issues.ImportedFrom;
+} {
+  if (stored === null) return {};
+  const j: unknown = JSON.parse(stored);
+  if (typeof j !== "object" || j === null) return {};
+  const fields = new Map<string, unknown>(Object.entries(j));
+  const text = (k: string): string | null => {
+    const v = fields.get(k);
+    return typeof v === "string" ? v : null;
+  };
+  const path = text("path");
+  return {
+    importedFrom: {
+      ...(path === null ? {} : { path }),
+      sha: text("sha"),
+      identity: text("identity") ?? "",
+      credit: oneOf(CREDITS, text("credit") ?? "", "ghost"),
+      mappedIn: text("mappedIn"),
+    },
   };
 }
 
@@ -720,6 +754,7 @@ function fromIssueRow(
     type:
       row.typeId === null ? null : (selectHeldType(sql, row.typeId) ?? null),
     version: String(row.version),
+    ...importedField(row.imported),
   };
 }
 
