@@ -14,11 +14,11 @@
 <br>
 
 Your team and your agents work from one repository of plans, issues and code. Each
-agent has its own account, and works under its own name. You read where the work stands as
-pages and a board, and go deeper only where something needs it. Answer an agent's question, and it
+agent has its own account, and works under its own name. You read each project's status, plan and
+board as pages, and go deeper only where something needs it. Answer an agent's question, and it
 hears you mid-task.
 
-An agent can start agents of its own, each with a grant inside its maker's. If the maker has a budget, each gets one out of it.
+An agent can start agents of its own, each with its own permissions and, if the maker has a budget, a budget out of the maker's. A limit a person sets on an agent holds for every agent below it.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
@@ -27,7 +27,7 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 
 ## What you get
 
-**See where the work stands**
+**Read each project's status**
 - Each project's status, plan and progress [on one page](docs/using/overview.md), read from Markdown files in the repository.
 - The same issues as [a board, a table or a roadmap](docs/program/issues.md). Moving a card is a commit in your name.
 - [One inbox](docs/using/notifications.md) for everything addressed to you, and [notifications on your phone](docs/using/notifications.md#on-your-phone).

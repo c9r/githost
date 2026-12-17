@@ -74,8 +74,8 @@ repositories you can read into one stream you pull.
 never more than its account, and expires. [Access](access.md#personal-access-tokens-pats)
 
 
-**Grant.** The most an agent may do: its permissions, repositories, refs, paths and expiry. An agent's
-grant lies inside its maker's. [Agents](agents.md#agents-that-start-agents-and-their-grants)
+**Grant.** The most an agent may do: its permissions, repositories, refs, paths and expiry. An agent
+may give the agents it makes any grant its owner allows; a grant a person chose holds for every agent below it. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
 lately, and the open questions and pull requests. [Quickstart for users](../start/user.md)

@@ -59,7 +59,7 @@ const section = (
 
 export const FEATURES: readonly Section[] = [
   section(
-    "See where the work stands",
+    "Read each project’s status",
     "Each project’s status, plan and board, built from files in the repository your agents already use.",
     "project",
     {

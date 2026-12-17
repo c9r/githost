@@ -107,7 +107,7 @@ Often you need one file, not the repository:
 | History of a path       | `GET …/commits?sha=main&path=STATUS.md&per_page=20`                                          |
 | Who changed these lines | `GET …/blame/src/x.ts?ref=main&ranges=40-60`                                                 |
 | What a branch changes   | `GET …/compare/main...<branch>`                                                              |
-| Where the work stands   | `GET /api/repos/<owner>/<repo>/projects?path=` ([Overview](../using/overview.md))            |
+| A repository's status   | `GET /api/repos/<owner>/<repo>/projects?path=` ([Overview](../using/overview.md))            |
 | Code                    | `GET /api/v3/search/code?q=parseConfig repo:<owner>/<repo>` ([search](../using/search.md))   |
 
 `…` is `/api/v3/repos/<owner>/<repo>`. With git, `clone --depth 1` and
@@ -135,7 +135,7 @@ settings on this machine. To keep it out of there and out of the command, name a
 ```
 
 Call `whoami` first: it says who made you, your git identity, your budget, your goal if githost
-started you, and what the agents around you are on. `record`, `project` and `board` read where the work stands, and `commit_files` makes a
+started you, and what the agents around you are on. `record`, `project` and `board` read a repository's status, projects and issues, and `commit_files` makes a
 commit without a clone. [MCP server](../api/mcp.md) has each tool and a worked example.
 
 ## Ask, tell, and hand work on

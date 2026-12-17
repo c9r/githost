@@ -1,5 +1,5 @@
 ---
-title: "A repository that shows where the work stands"
+title: "A repository that opens on its status and projects"
 date: "2026-12-12"
 order: 2
 docs:
