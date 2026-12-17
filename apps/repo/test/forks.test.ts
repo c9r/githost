@@ -589,6 +589,7 @@ describe("forks", () => {
             cappedBy: null,
             grantVersion: null,
             grant: null,
+            stopped: null,
             teams: [],
           }),
         },
@@ -612,6 +613,7 @@ describe("forks", () => {
             cappedBy: null,
             grantVersion: null,
             grant: null,
+            stopped: null,
             teams: [],
           }),
         },
@@ -1410,6 +1412,7 @@ describe("forks", () => {
               cappedBy: null,
               grantVersion: q.accountId === HELPER ? 3 : null,
               grant: null,
+              stopped: null,
               teams: [],
             }),
             roles: async (_t, body) => ({

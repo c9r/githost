@@ -4,6 +4,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/threads/0001-threads.sql";
 import migration0002 from "../../../migrations/threads/0002-who.sql";
+import migration0003 from "../../../migrations/threads/0003-unread.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import {
@@ -22,7 +23,11 @@ import type * as Inbox from "../inbox.ts";
 const threadsMigrations: readonly Migration[] = [
   { aspect: "threads", version: 1, name: "threads", sql: migration0001 },
   { aspect: "threads", version: 2, name: "who", sql: migration0002 },
+  { aspect: "threads", version: 3, name: "unread", sql: migration0003 },
 ];
+
+/** The most the unread count counts (countUnread): past it, the header says "99+". */
+const UNREAD_MOST = 100;
 
 /** How long an event is remembered as seen: far past any queue's retries. */
 const SEEN_MS = 7 * 86_400_000;
@@ -375,13 +380,21 @@ function getThreadByKey(
   return r === undefined ? undefined : threadOf(r);
 }
 
+/**
+ * The unread open threads, counted to at most UNREAD_MOST: the header's dot and its label ("99+")
+ * need no more, and then every signed-in page's chrome costs the same however many there are.
+ */
 function countUnread(sql: SqlStorage, scope: Inbox.Scope | null): number {
   const scoped = scopeTerm(scope);
   return sql
     .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0 AND " +
-        scoped.sql,
+      // threads_unread, named: without statistics the planner takes threads_list (done=?) and
+      // reads every open thread kept, read or not, on every signed-in page.
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM threads INDEXED BY threads_unread WHERE unread = 1 AND done = 0 AND " +
+        scoped.sql +
+        " LIMIT ?)",
       ...scoped.args,
+      UNREAD_MOST,
     )
     .one().n;
 }
@@ -488,6 +501,7 @@ function oldestThread(sql: SqlStorage): number | null {
 
 export type { ThreadState, ThreadWrite };
 export {
+  UNREAD_MOST,
   oldestThread as oldest,
   pruneThreads as prune,
   countUnread,
