@@ -4089,6 +4089,7 @@ function fakePulls(s: Sent): Answer | undefined {
     enqueuedAt: 0,
     head: "e".repeat(40),
     group: null,
+    waitingAhead: false,
   };
   if (s.method === "PUT" && /^\/pulls\/\d+\/queue$/.test(path))
     return { status: 201, body: entry };
