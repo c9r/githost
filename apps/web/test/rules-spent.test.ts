@@ -13,14 +13,14 @@ import {
 } from "../src/lib/repo/rules-shown.ts";
 
 const row = (
-  hook: string,
+  rule: string,
   agentId: number,
   ownerId: number,
   microUsd: number,
   kind = "mod",
 ): Spend.RuleRow => ({
   kind,
-  hook,
+  rule,
   agentId,
   budgetId: agentId,
   ownerId,
@@ -29,12 +29,16 @@ const row = (
 });
 
 const stale: RuleHook = {
+  kind: "mod",
+  rule: "staleStatus",
   name: "staleStatus",
   event: "schedule",
   schedule: { every: "day", next: 99 },
   starts: { agent: "acme/clerk" },
 };
 const docs: RuleHook = {
+  kind: "mod",
+  rule: "tryFromDocs",
   name: "tryFromDocs",
   event: "issues.labeled",
   schedule: null,
@@ -56,7 +60,7 @@ void test("each registered rule gets a line, in register.ts's order, with what i
   );
   assert.deepEqual(
     lines.map((l) => [
-      l.hook,
+      l.rule,
       l.spent.microUsd,
       l.spent.agents,
       l.spent.lastAt,
@@ -83,7 +87,7 @@ void test("an agent the viewer can't read isn't counted, and its rule's line say
   );
   assert.deepEqual(
     lines.map((l) => [
-      l.hook,
+      l.rule,
       l.spent.microUsd,
       l.spent.agents,
       l.spent.withheld,
@@ -120,7 +124,12 @@ void test("a rule no longer registered, and assignment, follow with what they sp
     new Map([[40, new Set([5, 6])]]),
   );
   assert.deepEqual(
-    lines.map((l) => [l.kind, l.hook, l.registered === null, l.spent.microUsd]),
+    lines.map((l) => [
+      l.kind,
+      l.label,
+      l.registered === null,
+      l.spent.microUsd,
+    ]),
     [
       ["mod", "tryFromDocs", false, 0],
       ["assignment", "", true, 400],
@@ -189,12 +198,16 @@ void test("only hooks with start are rules, a schedule's with when it's next due
   } as unknown as Listing;
   assert.deepEqual(startingHooks(listing), [
     {
+      kind: "mod",
+      rule: "staleStatus",
       name: "staleStatus",
       event: "schedule",
       schedule: { every: "day", next: 1234 },
       starts: { agent: "acme/clerk" },
     },
     {
+      kind: "mod",
+      rule: "fix",
       name: "fix",
       event: "issues.assigned",
       schedule: null,

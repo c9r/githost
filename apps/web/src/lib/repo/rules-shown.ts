@@ -9,6 +9,10 @@ import type * as Spend from "@githost/repo/spend";
 
 /** A hook register.ts registered that starts agents, as the Agents tab names it. */
 export interface RuleHook {
+  /** The rule's kind and identity, as a session's cause keys its spend: a mod's hook name. */
+  readonly kind: string;
+  readonly rule: string;
+  /** What the page names it by. */
   readonly name: string;
   /** Its event ("issues.labeled", "schedule"). */
   readonly event: string;
@@ -39,6 +43,8 @@ export function startingHooks(listing: Listing | null): RuleHook[] {
           : { reviewer: start.reviewer };
     return [
       {
+        kind: "mod",
+        rule: h.name,
         name: h.name,
         event: h.event,
         schedule:
@@ -65,8 +71,10 @@ export interface RuleSpent {
 /** One line under "What starts agents here". */
 export interface RuleLine {
   readonly kind: string;
-  /** The hook, "" for a kind without one (assignment). */
-  readonly hook: string;
+  /** The rule's identity, opaque; "" for a kind without one (assignment). */
+  readonly rule: string;
+  /** What the page names it by. */
+  readonly label: string;
   /** The registered hook; null when it's no longer in register.ts, or for a kind that has none. */
   readonly registered: RuleHook | null;
   readonly spent: RuleSpent;
@@ -79,7 +87,7 @@ const NONE: RuleSpent = {
   withheld: false,
 };
 
-const keyOf = (kind: string, hook: string): string => kind + "\u0000" + hook;
+const keyOf = (kind: string, rule: string): string => kind + "\u0000" + rule;
 
 /**
  * The lines: each registered rule that starts agents, in register.ts's order, then rules that spent
@@ -95,13 +103,18 @@ export function rulesShown(
 ): RuleLine[] {
   const spent = new Map<
     string,
-    { kind: string; hook: string; shown: Spend.RuleRow[]; hidden: number }
+    {
+      kind: string;
+      rule: string;
+      shown: Spend.RuleRow[];
+      hidden: number;
+    }
   >();
   for (const r of rows) {
-    const key = keyOf(r.kind, r.hook);
+    const key = keyOf(r.kind, r.rule);
     const at = spent.get(key) ?? {
       kind: r.kind,
-      hook: r.hook,
+      rule: r.rule,
       shown: [],
       hidden: 0,
     };
@@ -120,18 +133,20 @@ export function rulesShown(
       withheld: more || at.hidden > 0,
     };
   };
-  const registered = new Set(hooks.map((h) => keyOf("mod", h.name)));
+  const registered = new Set(hooks.map((h) => keyOf(h.kind, h.rule)));
   const lines: RuleLine[] = hooks.map((h) => ({
-    kind: "mod",
-    hook: h.name,
+    kind: h.kind,
+    rule: h.rule,
+    label: h.name,
     registered: h,
-    spent: sum(keyOf("mod", h.name)),
+    spent: sum(keyOf(h.kind, h.rule)),
   }));
   const rest = [...spent.entries()]
     .filter(([key, at]) => !registered.has(key) && at.shown.length > 0)
     .map(([key, at]) => ({
       kind: at.kind,
-      hook: at.hook,
+      rule: at.rule,
+      label: at.rule,
       registered: null,
       spent: sum(key),
     }))

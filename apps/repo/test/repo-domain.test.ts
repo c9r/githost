@@ -1571,7 +1571,8 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
     const rule = {
       ownerId: OWNER,
       kind: "mod",
-      hook: "staleStatus",
+      rule: "staleStatus",
+      budgetId: MINE,
       microUsd: 300,
       at: 9,
     };
@@ -1595,7 +1596,7 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
       await tellRule(MINE, {
         ...rule,
         kind: "assignment",
-        hook: "",
+        rule: "",
         microUsd: 40,
       }),
     ).toBe(204);
@@ -1639,29 +1640,7 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
             microUsd: 900,
           },
           { ...rule, agentId: MINE, ownerId: OWNER },
-        ].map(
-          ({
-            ownerId,
-            kind,
-            hook,
-            agentId,
-            microUsd,
-            turns,
-            sessions,
-            firstAt,
-            lastAt,
-          }) => ({
-            kind,
-            hook,
-            agentId,
-            ownerId,
-            microUsd,
-            turns,
-            sessions,
-            firstAt,
-            lastAt,
-          }),
-        ),
+        ],
         more: true,
       },
     });

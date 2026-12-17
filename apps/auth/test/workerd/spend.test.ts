@@ -706,14 +706,17 @@ describe("usage", () => {
     });
     await report([turn("t3", 3, 2)]);
     expect(await queued()).toEqual([
-      { type: "usage/cause", repoId: REPO, kind: "mod", hook: "staleStatus" },
+      {
+        type: "usage/cause",
+        rule: String(REPO) + ":mod:staleStatus",
+        agentId: ACCOUNTS.agent,
+      },
     ]);
     await inAgent(ACCOUNTS.agent, async (context) => {
       await UsageCauseOps.tellCause(context, {
         type: "usage/cause",
-        repoId: REPO,
-        kind: "mod",
-        hook: "staleStatus",
+        rule: String(REPO) + ":mod:staleStatus",
+        agentId: ACCOUNTS.agent,
       });
     });
     const sent = (await sentTo(env.RepoDomain, "r" + String(REPO))).filter(
@@ -724,7 +727,7 @@ describe("usage", () => {
         ownerId: ACCOUNTS.person,
         budgetId: ACCOUNTS.agent,
         kind: "mod",
-        hook: "staleStatus",
+        rule: "staleStatus",
         microUsd: 100,
         at: anyNumber,
       },

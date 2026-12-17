@@ -295,35 +295,22 @@ function listSpend(access: Repo.ContextAccess, q: ListQuery): Spend.Rows {
   };
 }
 
-/** A cause's kind ("mod", "assignment"), and the longest hook name kept. */
+/** A cause's kind ("mod", "assignment"), and the longest rule name kept. */
 const KIND = /^[a-z][a-z-]{0,31}$/;
-const MAX_HOOK = 200;
+const MAX_RULE = 400;
 
 /** POST /spend/rule's body, or null when it isn't one. */
 function parseRule(body: unknown): Spend.RuleBody | null {
   const told = parseTold(body);
   const kind = field(body, "kind");
-  const hook = field(body, "hook");
-  const microUsd = field(body, "microUsd");
-  const turns = field(body, "turns");
-  const sessions = field(body, "sessions");
-  const firstAt = field(body, "firstAt");
-  const lastAt = field(body, "lastAt");
-  if (
-    !isCount(ownerId) ||
-    ownerId === 0 ||
-    typeof kind !== "string" ||
-    !KIND.test(kind) ||
-    typeof hook !== "string" ||
-    hook.length > MAX_HOOK ||
-    !isCount(microUsd) ||
-    !isCount(turns) ||
-    !isCount(sessions) ||
-    !isCount(firstAt) ||
-    !isCount(lastAt)
-  )
-    return null;
-  return { ownerId, kind, hook, microUsd, turns, sessions, firstAt, lastAt };
+  const rule = field(body, "rule");
+  return told !== null &&
+    typeof kind === "string" &&
+    KIND.test(kind) &&
+    typeof rule === "string" &&
+    rule.length <= MAX_RULE
+    ? { ...told, kind, rule }
+    : null;
 }
 
 /**

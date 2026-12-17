@@ -61,24 +61,16 @@ interface SpendRows {
 }
 
 /**
- * POST /spend/rule's body, from auth acting for the agent (the agent is the claim's, never the body's):
- * its running totals in the sessions one rule here started. A rule is a session's cause: its kind
- * ("mod" for a register.ts hook) and hook ("" for a kind without one).
+ * POST /spend/rule's body, from auth acting for the agent: what it has spent in the sessions one rule
+ * here started. A rule is a session's cause: its kind ("mod" for a register.ts hook) and its name here.
  */
 interface SpendRuleBody extends SpendTold {
   readonly kind: string;
-  readonly hook: string;
-  readonly microUsd: number;
-  readonly turns: number;
-  readonly sessions: number;
-  readonly firstAt: number;
-  readonly lastAt: number;
+  readonly rule: string;
 }
 
-/** One agent's totals in one rule's sessions, as GET /spend/rules answers them. */
-interface SpendRuleRow {
-  readonly kind: string;
-  readonly hook: string;
+/** One agent's spend in one rule's sessions from one budget, as GET /spend/rules answers them. */
+interface SpendRuleRow extends SpendRuleBody {
   readonly agentId: number;
 }
 
