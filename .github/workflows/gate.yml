@@ -56,8 +56,20 @@ jobs:
         run: |
           node -e 'const [a, b] = process.versions.node.split(".").map(Number);
             if (!(a >= 26 || (a === 24 && b >= 15))) { console.error(`githost needs Node ^24.15.0 || >=26.0.0 (package.json engines); this runner has ${process.version}`); process.exit(1); }'
+      # pnpm as package.json pins it (packageManager), from Node's corepack, where the machine has
+      # none of its own: githost's job Containers (crates/runner/Dockerfile) carry Node and corepack
+      # but no pnpm, like GitHub's runners. Every gate there failed here, `pnpm: command not found`.
+      - name: pnpm
+        run: |
+          if ! command -v pnpm > /dev/null; then
+            mkdir -p "$HOME/.githost-bin"
+            corepack enable --install-directory "$HOME/.githost-bin" pnpm
+            echo "$HOME/.githost-bin" >> "$GITHUB_PATH"
+          fi
+      # From the store when it has what the lockfile names (a machine keeping one, PNPM_STORE), and
+      # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
-        run: pnpm install --frozen-lockfile --offline
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Gate
         run: |
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
