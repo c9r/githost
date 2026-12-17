@@ -1361,7 +1361,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:242",
     check: "merge-upstream needs a JSON body (400) and `branch` (422)",
-    system: "packages/rest/src/forks.ts:221",
+    system: "packages/rest/src/forks.ts:236",
     anchor: "signedIn(deps);",
     status: "same",
     how: "[G-fork-15] ",
