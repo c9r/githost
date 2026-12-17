@@ -7,6 +7,15 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as SessionOps from "./session-ops.ts";
 
+/** GET /machine/:op, PUT /machine/file: a person in the agent's machine, its answer as it comes. */
+async function machine(
+  access: Account.ContextAccess,
+  op: string,
+  request: Request,
+): Promise<Response> {
+  return await SessionOps.openMachine(access, op, request, Date.now());
+}
+
 /** POST /session: start the agent's session (or renew it). */
 async function postSession(
   access: Account.ContextAccess,
@@ -244,6 +253,7 @@ export {
   getById,
   deleteSession,
   deleteStop,
+  machine,
   getList,
   getReach,
   getSession,

@@ -11,6 +11,10 @@
 //     503            not now: why
 //   POST /forget, the same body    the agent is retired: end it for good and delete its saved folder
 //     202            taken; the alarm does it, a page of the folder at a time
+//   GET|PUT /machine/<op>?…        a person in the agent's machine (machine-door.ts), under repo's seal
+//                  `container.machine` for the agent, who decided they may: carried to githostd's door
+//     101 | 2xx     the door's answer (a shell is a WebSocket)
+//     409            the machine isn't running
 //
 // The container is on the internet, as its agent would be on a person's computer, and holds no
 // lasting secret: what needs one goes through ContainerEgress (agent-egress.ts).
@@ -41,10 +45,14 @@ import type { EngineEnv } from "./cloudflare.ts";
 import { GATEWAY_HOST, agentStart, imageOf } from "./agent-start.ts";
 import { StartOnce } from "./container-start.ts";
 import * as ContainerLife from "./container-life.ts";
+import * as MachineDoor from "./machine-door.ts";
 
 /** repo's seal on a boot, acting for the agent (routes.ts CONTAINER_ROUTES). */
 const BOOT = { iss: ["repo"], purpose: "container.boot" } as const;
 const FORGET = { iss: ["repo"], purpose: "container.forget" } as const;
+const MACHINE = { iss: ["repo"], purpose: "container.machine" } as const;
+/** The machine door's key for the container running now (machine-door.ts). */
+const DOOR_KEY = "door-key";
 /** Set once the agent is retired: "due" until its folder is gone, then "done". */
 const FORGOTTEN = "forgotten";
 /** Objects deleted at a time: R2's most for one list and one delete. */
@@ -101,6 +109,7 @@ function githostOf(env: EngineEnv): AgentGithost.Githost {
 
 class ContainerDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
+  private readonly visits = new MachineDoor.Visits();
   /** Undefined where no Container is bound (local development, tests, an instance without them). */
   private readonly life: ContainerLife.ContainerLife | undefined;
 
@@ -139,6 +148,8 @@ class ContainerDomain extends DurableObject<EngineEnv> {
                   standIns,
                 }),
               );
+            const door = MachineDoor.newDoorKey();
+            kv.put(DOOR_KEY, door);
             return agentStart(
               imageOf(
                 container.images,
@@ -148,6 +159,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
               claude,
               keys.env,
               kv.get<AgentSize>(SIZE) ?? DEFAULT_AGENT_SIZE,
+              door,
             );
           },
           idleMs: ContainerLife.INACTIVE_MS,
@@ -171,6 +183,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       now: () => Date.now(),
       maxMs: maxMsOf(env.AGENT_MAX_MINUTES),
       githost: githostOf(env),
+      visiting: () => this.visits.under(Date.now()),
     });
     this.life = life;
     // Cloudflare stops a container shortly after its object goes idle unless told otherwise, and a
@@ -193,6 +206,8 @@ class ContainerDomain extends DurableObject<EngineEnv> {
   override async fetch(request: Request): Promise<Response> {
     try {
       const { pathname } = new URL(request.url);
+      if (pathname.startsWith("/machine/"))
+        return await this.machine(request, pathname.slice("/machine/".length));
       if (pathname !== "/boot" && pathname !== "/forget")
         throw new HttpError({ status: 404, message: "Not found" });
       if (request.method !== "POST")
@@ -244,6 +259,49 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       await this.ctx.storage.setAlarm(Date.now());
     }
     return new Response(null, { status: 202 });
+  }
+
+  /**
+   * A person in the agent's machine: repo decided they may, and sealed the call for the agent. Carried to
+   * the door while the container runs; an asleep agent's machine is woken by repo, never here.
+   */
+  private async machine(request: Request, op: string): Promise<Response> {
+    if (!MachineDoor.isMachineOp(op))
+      throw new HttpError({ status: 404, message: "Not found" });
+    if (!MachineDoor.allowed(op, request.method))
+      throw new HttpError({ status: 405, message: "Method not allowed" });
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    const { acting } = requireService(
+      await getAuthClaims(request, { keys, self: "engine" }),
+      MACHINE,
+    );
+    const { kv } = this.ctx.storage;
+    const of = kv.get<ContainerLife.Record>(RECORD)?.of;
+    if (of === undefined || acting.kind !== "for" || acting.id !== of.agentId)
+      throw new HttpError({
+        status: 403,
+        type: "service-refused",
+        message: "A machine call is for the agent whose container this is",
+      });
+    const { container } = this.ctx;
+    const key = kv.get<string>(DOOR_KEY);
+    if (container?.running !== true || key === undefined)
+      throw new HttpError({
+        status: 409,
+        type: "not-running",
+        message: "its machine isn't running",
+      });
+    return await MachineDoor.relay(
+      container.getTcpPort(MachineDoor.DOOR_PORT),
+      key,
+      op,
+      request,
+      this.visits,
+      Date.now,
+    );
   }
 
   /** Whose container the call is about, its seal checked for this call and that agent, and the body. */

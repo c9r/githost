@@ -439,6 +439,10 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.putGoal(access, request);
       case "PUT /session/role":
         return await SessionDomain.putRole(access, request);
+      case "GET /machine/:op":
+        return await SessionDomain.machine(access, params["op"] ?? "", request);
+      case "PUT /machine/file":
+        return await SessionDomain.machine(access, "file", request);
       case "POST /session/wake":
         return await SessionDomain.postWake(access);
       case "POST /session/undo":

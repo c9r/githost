@@ -288,6 +288,24 @@ const CONTAINER_ROUTES: readonly Route[] = [
     summary:
       "A retired agent's Container ended for good and its saved folder deleted, by the alarm: each makes 2 at most, one R2 list and one delete of up to 1,000 objects, or the Container's end.",
   },
+  {
+    aspect: "container",
+    method: "GET",
+    path: "/machine/:op",
+    accepts: [service(["repo"], "container.machine")],
+    subrequests: 1,
+    summary:
+      "A person in an agent's machine (machine-door.ts), repo having decided they may: one call to githostd's door in the Container. A shell is one WebSocket relayed for as long as it's open, whatever is typed.",
+  },
+  {
+    aspect: "container",
+    method: "PUT",
+    path: "/machine/file",
+    accepts: [service(["repo"], "container.machine")],
+    subrequests: 1,
+    summary:
+      "A file put into an agent's machine: its body streamed to githostd's door in one call.",
+  },
 ];
 
 /** ContainerEgress (agent-egress.ts): an agent's Container's calls to gateway.internal. */

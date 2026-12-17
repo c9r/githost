@@ -180,7 +180,40 @@ async function runnerRan(
   await callRunnerQueue(access, ref, "POST", "/ran", { ran });
 }
 
+/**
+ * `GET /machine/:op` or `PUT /machine/file` (auth, for the runner's agent): a person's call into a container
+ * runner's agent's machine (program#394), carried as it came. The answer is returned as it is, a refusal
+ * included, so a shell's WebSocket (101) and a file's body pass through untouched. One call.
+ */
+async function machineCall(
+  access: {
+    readonly RunnerQueueDomain: {
+      getByName(name: string): {
+        fetch(input: string, init?: RequestInit): Promise<Response>;
+      };
+    };
+    readonly token: string;
+  },
+  ref: RunnerQueue.Ref,
+  op: string,
+  request: Request,
+): Promise<Response> {
+  const stub = access.RunnerQueueDomain.getByName(objectName(ref));
+  const url = new URL(request.url);
+  const headers = new Headers(formatAuthorization(access.token));
+  for (const name of ["upgrade", "content-type", "content-length", "if-none-match"]) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  const put = request.method === "PUT";
+  return await stub.fetch(
+    "https://runner-queue.local/machine/" + seg(op) + url.search,
+    { method: put ? "PUT" : "GET", headers, ...(put ? { body: request.body } : {}) },
+  );
+}
+
 export {
+  machineCall as machine,
   runnerRan as ran,
   ackRunnerJob as ack,
   createRunnerQueue as create,

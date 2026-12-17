@@ -845,6 +845,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "GET",
+    path: "/machine/:op",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 4,
+    summary:
+      "A person in the agent's machine (program#394): whoever may steer it (mayRun, an administrator's check 1), a person only, and only the login's person where it runs on a Claude login; its running session's runner's queue carries it to the container (1). A shell is a WebSocket passed through as it comes.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
+    path: "/machine/file",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 4,
+    summary:
+      "A file put into the agent's machine, by the same rule: its body streamed through its runner's queue (1).",
+  },
+  {
+    aspect: "session",
     method: "POST",
     path: "/session/wake",
     accepts: [principal, service(FRONTS, "session")],

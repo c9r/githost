@@ -189,6 +189,10 @@ type AuditWhat =
    */
   | "export"
   /**
+   * Someone in an agent's machine (program#394), `on` the agent, by them: `{op}` is `open` (arriving at its
+   * path, which could hold a secret: what was done, and when, so the agent's next reader knows someone was
+   * in there and can tell their acts, done with the agent's own token, from the agent's.
+  | "machine"
    * An issue made from an issue file, or walked one more commit of it (issues-import.ts), `on` the
    * repository: the issue's number, the commit taken, the identity mapping relied on (its commit, and
    * the account that committed it), and how many parts were credited each way. A write of history, not

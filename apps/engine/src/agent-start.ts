@@ -15,7 +15,8 @@ const GATEWAY_HOST = "gateway.internal";
  * What an agent's container starts with (crates/githostd/Dockerfile): nothing that's a secret. `keys`: the
  * stand-ins for its saved keys and what makes programs trust the intercept (agent-keys.ts), passed on by
  * githostd to its sessions by name; none adds nothing, so a container without keys starts as before.
- * `size`: the instance type, as whoever started the agent chose it (lib's agent-size.ts).
+ * `size`: the instance type, as whoever started the agent chose it (lib's agent-size.ts). `door`: the
+ * machine door's key for this start (machine-door.ts).
  */
 function agentStart(
   image: string | undefined,
@@ -23,6 +24,7 @@ function agentStart(
   claude: "key" | "token",
   keys: Readonly<Record<string, string>> = {},
   size: AgentSize = DEFAULT_AGENT_SIZE,
+  door?: string,
 ): ContainerStartupOptions {
   const names = Object.keys(keys);
   return {
@@ -40,6 +42,8 @@ function agentStart(
       GITHOST_CLAUDE: claude,
       // githostd sends one with each call, and ContainerEgress drops it.
       GITHOSTD_TOKEN: "added-outside",
+      // The machine door's key, fresh at each start (machine-door.ts); githostd keeps it from sessions.
+      ...(door === undefined ? {} : { GITHOSTD_DOOR_KEY: door }),
       ...(names.length === 0
         ? {}
         : {

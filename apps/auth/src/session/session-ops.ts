@@ -645,7 +645,7 @@ function undo(
 /** The RunnerQueue access for this agent: a service seal from auth for `purpose`, for the agent. */
 async function runnerQueueAccess(
   access: RunnerAccess,
-  purpose: "session" | "wake",
+  purpose: "session" | "wake" | "machine",
 ): Promise<RunnerQueue.DomainAccess> {
   const { context } = access;
   const token = await signService({
@@ -2540,6 +2540,72 @@ async function wakeSession(
   }
 }
 
+/** What a machine call records on the agent's stream: arriving, a shell, a file taken out or put in. */
+function machineActOf(
+  op: string,
+  request: Request,
+): "open" | "shell" | "take" | "put" | null {
+  const url = new URL(request.url);
+  if (op === "shell") return "shell";
+  if (op === "file" && request.method === "PUT") return "put";
+  if (op === "tar" || (op === "file" && url.searchParams.get("take") === "1"))
+    return "take";
+  if (op === "ls" && (url.searchParams.get("path") ?? "") === "") return "open";
+  return null;
+}
+
+/**
+ * GET /machine/:op, PUT /machine/file: a person in the agent's machine (program#394, journey 1), carried
+ * to its container through its runner's queue (1). Who may: whoever may steer it (mayRun), and only a
+ * person, by their own hand. An agent whose sessions run on someone's Claude login (Remote Control) has that
+ * login on its disk, and since githost#111 a shell there can read it, so its machine opens only for that
+ * person (rev-auth on #394, rule 2). A shell holds the agent's own token, so its acts are the agent's: each
+ * arrival, shell and file in or out goes on the agent's stream, by who did it (rule 4).
+ */
+async function openMachine(
+  access: Account.ContextAccess,
+  op: string,
+  request: Request,
+  now: number,
+): Promise<Response> {
+  await requireMayRun(access, "open the machine of", now);
+  const principal = AccountOps.principalOf(access);
+  if (principal?.kind !== "user")
+    throw new HttpError({
+      status: 403,
+      type: "machine-person-only",
+      message: "Only a person opens an agent's machine, from its page",
+    });
+  const { context } = access;
+  const agent = refreshAgent(context);
+  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  if (live === undefined || live.state !== "running")
+    throw new HttpError({
+      status: 409,
+      type: "not-running",
+      message: "Its machine isn't running",
+    });
+  const act = machineActOf(op, request);
+  if (act !== null)
+    AuditActs.byCaller(access, now, () => {
+      AuditSql.entry(context.sql, {
+        what: "machine",
+        who: { kind: "account", id: principal.id },
+        on: { kind: "agent", id: agent.accountId },
+        before: null,
+        after: { op: act, session: live.id },
+      });
+    });
+  const { token } = await runnerQueueAccess(access, "machine");
+  if (token === undefined) throw notFound();
+  return await RunnerQueueClient.machine(
+    { RunnerQueueDomain: context.env.RunnerQueueDomain, token },
+    { runnerId: live.runner },
+    op,
+    request,
+  );
+}
+
 /**
  * POST /session/undo: undo a start whose enqueue failed (auth `session`, for this agent). Only a
  * session still starting; the one it renewed goes back to asleep, which its runner's next report
@@ -3788,6 +3854,7 @@ function putListed(
 
 export type { SessionRenewed as Renewed, SessionRoleAsk as RoleAsk };
 export {
+  openMachine,
   tellPrepare,
   startByMod,
   compactOf,
