@@ -1714,8 +1714,10 @@ describe("when an agent's run ends", () => {
 });
 
 describe("a renewal that fails while its agent is stopped or ended", () => {
-  it("has the session it was renewing stopped, not put back to work", async () => {
-    for (const way of ["stopped", "revoked", "retired"] as const) {
+  // One test per way: each builds its own world, and three in one ran past the timeout under load.
+  it.each(["stopped", "revoked", "retired"] as const)(
+    "has the session it was renewing stopped, not put back to work: %s",
+    async (way) => {
       await world();
       const id = await started();
       await move(moveOf(id, 1, "running"));
@@ -1772,8 +1774,8 @@ describe("a renewal that fails while its agent is stopped or ended", () => {
           by: "mona",
         },
       });
-    }
-  });
+    },
+  );
 });
 
 describe("a stopped agent", () => {

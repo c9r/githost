@@ -2317,7 +2317,9 @@ describe("each route's calls, within its row", () => {
     expect(await asks()).toEqual(["a" + String(ACCOUNTS.agent)]);
     for (const path of ["POST /session", "POST /session/wake"])
       expect(ceiling(path)).toBeGreaterThanOrEqual(6);
-  });
+    // Seven agents made one under another is the point, and each is a real start: more than the
+    // default 5 s when every package's suite runs at once.
+  }, 20_000);
 
   it("POST /session/usage: never on a fine-grained token, though it's the agent's own", async () => {
     await world();
