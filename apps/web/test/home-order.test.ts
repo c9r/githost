@@ -74,7 +74,7 @@ function framed(
       {
         fieldId: 9,
         name: "Status",
-        dataType: "single_select",
+        dataType: "SINGLE_SELECT",
         position: 1,
         options: [{ id: "t", name: "Todo", color: "GRAY", description: "" }],
         iteration: null,
@@ -83,7 +83,7 @@ function framed(
       },
     ],
     page: { rows, total: rows.length, after },
-  } as Projects.FramedItems;
+  };
 }
 
 void test("a Project's first open items, in its order, with their Status and who's assigned", () => {
