@@ -148,6 +148,62 @@ function forward(stream: Readable, prefix: string): void {
   });
 }
 
+// ---- ports: $PORT must be free (else a stranger would answer the probe), and three of our own ----
+
+/** A port this serve holds, listening, until whatever serves on it is about to bind it. */
+interface HeldPort {
+  port: number;
+  /** Stop listening, so the Workers, the engine or the runner can bind it next. */
+  free: () => Promise<void>;
+}
+/**
+ * `at` if it's free, else an error; with no `at`, a free port from below the ephemeral range
+ * (tests/port.ts says why). Held, not let go: a port checked and closed is anyone's again, and the
+ * build, the turn and the Workers' start-up come between this and its binding, minutes on a busy
+ * machine. Let go, another serve's pick took it in that gap ("Address already in use" from
+ * Miniflare after a 200 s build, 2026-12-17). Held, the gap is the moment between `free` and bind.
+ */
+async function holdPort(at = 0): Promise<HeldPort> {
+  // Connections to a held port are closed at once: nothing is served from it.
+  const s = createServer((c) => c.destroy());
+  const p =
+    at === 0
+      ? await listenFree(s)
+      : await new Promise<number>((resolve, reject) => {
+          s.once("error", reject);
+          s.listen(at, "127.0.0.1", () => {
+            resolve(at);
+          });
+        });
+  let freed: Promise<void> | undefined;
+  return {
+    port: p,
+    free: () => (freed ??= new Promise<void>((r) => s.close(() => r()))),
+  };
+}
+let webHeld: HeldPort;
+try {
+  webHeld = await holdPort(port);
+} catch (e) {
+  console.error(
+    `error: 127.0.0.1:${String(port)} is not available (${String(e)})`,
+  );
+  process.exit(1);
+}
+const engineHeld = await holdPort();
+const enginePort = engineHeld.port;
+const ownRunner = (process.env.RUNNER_URL ?? "") === "";
+const runnerHeld = await holdPort();
+const runnerPort = runnerHeld.port;
+const runnerUrl = ownRunner
+  ? `http://127.0.0.1:${String(runnerPort)}`
+  : (process.env.RUNNER_URL ?? "");
+const runnerSecret = ownRunner
+  ? randomBytes(32).toString("hex")
+  : (process.env.RUNNER_SECRET ?? "");
+const egressHeld = await holdPort();
+const egressPort = egressHeld.port;
+
 // ---- a turn on the machine (scripts/turns.ts), before anything heavy ----
 
 // A test's serve holds its turn while it lives: the load is the test's requests. A serve someone
@@ -166,42 +222,6 @@ const machineTurn = await takeTurn({
   say: log,
 });
 for (const [k, v] of Object.entries(machineTurn.env)) process.env[k] = v;
-
-// ---- ports: $PORT must be free (else a stranger would answer the probe), and two of our own ----
-
-/** `at` if it's free, else an error; with no `at`, a free port from below the ephemeral range (tests/port.ts says why). */
-async function freePort(at = 0): Promise<number> {
-  const s = createServer();
-  const p =
-    at === 0
-      ? await listenFree(s)
-      : await new Promise<number>((resolve, reject) => {
-          s.once("error", reject);
-          s.listen(at, "127.0.0.1", () => {
-            resolve(at);
-          });
-        });
-  await new Promise<void>((resolve) => s.close(() => resolve()));
-  return p;
-}
-try {
-  await freePort(port);
-} catch (e) {
-  console.error(
-    `error: 127.0.0.1:${String(port)} is not available (${String(e)})`,
-  );
-  process.exit(1);
-}
-const enginePort = await freePort();
-const ownRunner = (process.env.RUNNER_URL ?? "") === "";
-const runnerPort = await freePort();
-const runnerUrl = ownRunner
-  ? `http://127.0.0.1:${String(runnerPort)}`
-  : (process.env.RUNNER_URL ?? "");
-const runnerSecret = ownRunner
-  ? randomBytes(32).toString("hex")
-  : (process.env.RUNNER_SECRET ?? "");
-const egressPort = await freePort();
 
 // ---- build: wire.wasm, every Worker, and the native engine ----
 
@@ -358,6 +378,7 @@ const projects = systemProjects({
       : p,
 );
 try {
+  await Promise.all([webHeld.free(), egressHeld.free()]);
   miniflare = await startWorkers({
     // gh's local hosts last: the first Worker takes what no route does (tests/gh, tests/serve).
     workers: [
@@ -432,6 +453,7 @@ function startEngine(bin: string): ChildProcess {
   });
   return child;
 }
+await engineHeld.free();
 let engine = startEngine(engineBin);
 let restarting = false;
 /**
@@ -494,14 +516,18 @@ if (kept) machineTurn.release();
 
 // ---- the native runner, standing in for each job's Container, after "ready" ----
 
+// The runner's port, held for it, goes back unless the runner starts below (it then binds it).
+if (!ownRunner) await runnerHeld.free();
 if (ownRunner) {
   const why =
     runnerBin === undefined
       ? "cargo built no githost-runner"
       : staleBinary("githost-runner", runnerBin);
-  if (why !== null || runnerBin === undefined)
+  if (why !== null || runnerBin === undefined) {
+    await runnerHeld.free();
     log(`runner not started: ${why ?? "no binary"}; serving on without it`);
-  else {
+  } else {
+    await runnerHeld.free();
     const runner = spawn(
       runnerBin,
       [
