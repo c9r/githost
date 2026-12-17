@@ -92,7 +92,7 @@ pub(crate) fn make_room(cfg: &Cfg, repo: &str) -> Vec<String> {
 }
 
 /// `make_room` to free bytes `want`, else to `target`.
-fn make_room_to(cfg: &Cfg, repo: &str, want: Option<u64>) -> Vec<String> {
+pub(crate) fn make_room_to(cfg: &Cfg, repo: &str, want: Option<u64>) -> Vec<String> {
     let mut gone = Vec::new();
     let Some((free, total)) = space(&cfg.data) else { return gone };
     let want = want.unwrap_or_else(|| target(total));

@@ -17,6 +17,13 @@ void describe("a reader's egress", () => {
     );
   });
 
+  void it("puts and deletes its flights' parts, and reads none of them through the egress", () => {
+    const part = `/internal/flights/r5/${"a".repeat(64)}/0`;
+    assert.ok(readerMay("PUT", part));
+    assert.ok(readerMay("DELETE", part));
+    assert.ok(!readerMay("GET", part));
+  });
+
   void it("refuses every write, an upload, and imports, search and CI objects", () => {
     for (const [method, path] of [
       ["PUT", `/internal/packs/${PACK}`],

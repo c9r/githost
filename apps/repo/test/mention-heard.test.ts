@@ -59,6 +59,24 @@ describe("a comment's mentions heard", () => {
         { accountId: AGENT, heard: { at: T0 + 5_000, session: "s-1" } },
         { accountId: OTHER, heard: null },
       ]);
+      // An issue's page (the MCP issue tool's read) carries it on its timeline's comments.
+      const page = IssuesSql.withMentionedPage(sql, {
+        timeline: {
+          total: 1,
+          head: [{ kind: "comment" as const, comment }],
+          headNext: null,
+          middle: null,
+          tailFrom: 1,
+          tail: [],
+        },
+      });
+      const [first] = page.timeline.head;
+      expect(
+        first?.kind === "comment" ? first.comment.mentioned : null,
+      ).toEqual([
+        { accountId: AGENT, heard: { at: T0 + 5_000, session: "s-1" } },
+        { accountId: OTHER, heard: null },
+      ]);
       // A comment that mentions no agent has no field.
       const plain = IssuesOps.commentOn(
         access,
