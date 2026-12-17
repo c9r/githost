@@ -8,6 +8,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type {
   ConcatRequest,
   FlightPlan,
+  GrantScope,
   PathsOutside,
   ProtectCheck,
   ReceiveHead as EngineReceiveHead,
@@ -50,6 +51,11 @@ type FetchPlan =
     })
   | {
       engine: UploadPackHead;
+      /**
+       * The flight's follow grant and its scope, where the build may go to R2 for a reader nothing
+       * is judged for: the follow's opens use it, for FOLLOW_CAP_MS, where `engine`'s lasts 10 minutes.
+       */
+      follow?: { grant: string; scope: GrantScope };
       /**
        * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
        * one, so a fork and its parent share a reader's cache, else its own storage key.
