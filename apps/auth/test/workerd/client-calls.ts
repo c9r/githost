@@ -397,6 +397,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.createAgent(access, ref, f.body);
   },
+  "POST /agents/placeholders": (
+    f: Fixture<Agents.PlaceholderBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.makePlaceholder(access, ref, f.body);
+  },
   "POST /agents/restore": (
     f: Fixture<Agents.RebuildBody, unknown>,
     sent: Sent[],
