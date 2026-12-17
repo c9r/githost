@@ -103,6 +103,9 @@ const MOVED_TIP = "moved";
  */
 const MOVED_PREFIX = "moved:";
 const movedMark = (oid: string): string => MOVED_PREFIX + oid;
+/** Whether a stray mark is a move's (MOVED_TIP or `moved:<tip>`): what it covers may be read by id. */
+const isMoveMark = (mark: string): boolean =>
+  mark === MOVED_TIP || mark.startsWith(MOVED_PREFIX);
 /** More stray tips than this aren't named: every fetch reads the row. */
 const MAX_STRAY = 64;
 
@@ -1821,6 +1824,7 @@ export {
   selectRootsPage,
   nameStray,
   clearMoved,
+  isMoveMark,
   markMoved,
   markUnknown,
   MOVED_TIP,
