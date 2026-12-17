@@ -152,6 +152,9 @@ function bodyMediaOf(request: Request): BodyMedia {
  */
 function mediaTypeFor(request: Request): string {
   const param = mediaParamOf(request);
+  // A preview is read as a version, as GitHub reads it: `github.mercy-preview; format=json`.
+  if (param?.endsWith("-preview") === true)
+    return "github." + param + "; format=json";
   return param === undefined
     ? MEDIA_TYPE
     : "github.v3; param=" + param + "; format=json";

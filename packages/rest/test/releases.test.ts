@@ -104,6 +104,8 @@ void describe("releases", () => {
       ),
       'New\n\nFast & small <3, "it\'s" \u2713\n\none\n\ntwo',
     );
+    // A reference no string can hold reads as U+FFFD, never a throw.
+    assert.equal(textOf("<p>&#99999999;&#xD800;</p>"), "\ufffd\ufffd");
   });
 
   void it("creates from GitHub's body, refusing what it doesn't keep before any call", async () => {

@@ -83,6 +83,10 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
         "application/vnd.github.v3.full+json",
         "github.v3; param=full; format=json",
       ],
+      [
+        "application/vnd.github.mercy-preview+json",
+        "github.mercy-preview; format=json",
+      ],
     ] as const) {
       const r = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
         headers: { accept },
