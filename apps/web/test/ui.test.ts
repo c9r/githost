@@ -817,7 +817,7 @@ void describe("server rendering", () => {
       order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1]!)),
       `not depth first: ${order.join(",")}`,
     );
-    assert.ok((page.match(/<ul class="tt/g)?.length ?? 0) >= 3, "not nested");
+    assert.ok((page.match(/<ul class="at/g)?.length ?? 0) >= 3, "not nested");
     // A revoked agent isn't on the team.
     assert.doesNotMatch(page, />old-bot<\/a>/);
     assert.doesNotMatch(page, /vault|hidden\.md/);
