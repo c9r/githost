@@ -220,6 +220,9 @@ interface CommitState {
   /** How many contexts reported (newest check run per name, newest status per context). */
   readonly total: number;
   readonly failing: number;
+  /** Of the failing, how many are check runs that were canceled: a page may say "canceled" for a
+   *  commit whose only failing checks are those, while the state stays GitHub's failure. */
+  readonly canceled: number;
   readonly pending: number;
 }
 
