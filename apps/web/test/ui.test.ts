@@ -2589,7 +2589,9 @@ void describe("server rendering", () => {
     assert.match(await at("blob/%E0%A4%A/x"), /^40[04] /);
   });
 
-  void test("every code page's header names the owner, the viewer's role and the open pulls", async () => {
+  // A permission is a setting, not part of the repository's name (design-head, program#393): the
+  // header shows no role.
+  void test("every code page's header names the owner and the open pulls, never the viewer's role", async () => {
     for (const p of ["branches", "tags", "commits", "blob?path=README.md"]) {
       const page = await (
         await fetch(`${base}/acceptance/atlas/${p}`, {
@@ -2597,7 +2599,7 @@ void describe("server rendering", () => {
         })
       ).text();
       assert.match(page, /class="repo-owner"[^>]*>acceptance</, p);
-      assert.match(page, /Your role: <\/span>/, p);
+      assert.doesNotMatch(page, /Your role/, p);
       assert.match(
         page,
         /Pull requests<\/span>\s*<span class="counter"[^>]*><span class="sr-only">, <\/span>[1-9]/,
@@ -2641,7 +2643,8 @@ void describe("server rendering", () => {
     );
     // An agent in a sentence is its bare name.
     assert.doesNotMatch(open, /ada\/builder-1 needs/);
-    // builder-1's draft is its to finish, and its pull open to any reviewer asks ada (who may review).
+    // builder-1's draft is its to finish, and its pull open to any reviewer is ready for review to ada (who may
+    // review): nobody asked her by name, so it never says it was requested.
     const row = (html: string, title: string) =>
       html
         .replace(/<[^>]+>/g, " ")
@@ -2652,10 +2655,7 @@ void describe("server rendering", () => {
       row(open, "Stream large files"),
       /builder-1 is still working on it/,
     );
-    assert.match(
-      row(open, "Trim trailing commas"),
-      /Review requested from you/,
-    );
+    assert.match(row(open, "Trim trailing commas"), /Ready for review/);
     // The agent itself, signed in: its draft is its own, and it isn't asked to review its own pull.
     const asAgent = await (
       await fetch(`${base}/acceptance/atlas/pulls`, {
@@ -3186,7 +3186,6 @@ void describe("server rendering", () => {
       ).text(),
     );
     assert.match(read, /Quote-aware fields/);
-    assert.match(read, /reader/);
     assert.doesNotMatch(read, /Add column|Move to top|Set limit|Edit details/);
     const overview = text(await (await get("csv/overview")).text());
     assert.match(

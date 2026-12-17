@@ -54,10 +54,24 @@ export async function claimIdp(
   return { env, close: idp.close };
 }
 
+let browsers = 0;
+/** A sign-in's own address, in 198.18.0.0/15 (RFC 2544's, reserved for tests), one per browser. */
+function nextAddress(): string {
+  const n = browsers++;
+  return `198.18.${Math.floor(n / 250) % 250}.${(n % 250) + 1}`;
+}
+
 /** A browser at `base`: its cookies, and one request at a time with redirects not followed. */
 class Browser {
   readonly cookies = new Map<string, string>();
   private readonly base: string;
+  /**
+   * Where this browser says it is (`CF-Connecting-IP`): a person signs in from an address of their
+   * own, and auth sheds anonymous sign-in steps by address. On a local system every request comes
+   * from 127.0.0.1, so a run that signs in many people would meet the limit meant for one address.
+   * In production Cloudflare sets the header itself and a client's is ignored.
+   */
+  private readonly address = nextAddress();
   constructor(base: string) {
     this.base = base;
   }
@@ -71,6 +85,7 @@ class Browser {
     const url = to.startsWith("http") ? to : this.base + to;
     const own = url.startsWith(this.base);
     const headers: Record<string, string> = {};
+    if (own) headers["cf-connecting-ip"] = this.address;
     if (own && this.cookies.size > 0)
       headers["cookie"] = [...this.cookies]
         .map(([k, v]) => `${k}=${v}`)

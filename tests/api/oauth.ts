@@ -28,6 +28,7 @@ import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 import type * as Playwright from "playwright-core";
 import { must, type Helpers } from "./types.ts";
+import { withAddress } from "./addresses.ts";
 
 type Tokens = {
   access_token: string;
@@ -252,11 +253,19 @@ export async function run(t: Helpers): Promise<void> {
   });
 
   /** A request that doesn't follow redirects. */
-  const raw = (path: string, init: RequestInit = {}) =>
-    fetch(path.startsWith("http") ? path : `${BASE}${path}`, {
+  const raw = (path: string, init: RequestInit = {}) => {
+    // A person's browser, from an address of its own (addresses.ts), keyed by its cookie.
+    const h = new Headers(init.headers);
+    const own = withAddress(
+      Object.fromEntries(h.entries()),
+      h.get("cookie") ?? h.get("authorization"),
+    );
+    return fetch(path.startsWith("http") ? path : `${BASE}${path}`, {
       redirect: "manual",
       ...init,
+      headers: own,
     });
+  };
   const authorizeUrl = (q: Record<string, string>) =>
     `/oauth/authorize?${new URLSearchParams(q).toString()}`;
 
