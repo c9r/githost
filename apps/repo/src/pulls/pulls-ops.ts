@@ -2225,6 +2225,17 @@ function resolveThread(
       rootId,
       resolved ? { at: now, by: acting.actor } : null,
     );
+    // The pull's timeline says it too, as the repository's stream does (githost#18).
+    IssuesSql.insertEvent(
+      context.sql,
+      thread.number,
+      acting.actor,
+      {
+        event: resolved ? "review_thread_resolved" : "review_thread_unresolved",
+        threadId: rootId,
+      },
+      now,
+    );
     IssuesOps.emit(
       access,
       acting,
