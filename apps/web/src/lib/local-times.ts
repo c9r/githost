@@ -1,6 +1,6 @@
 // In the browser: every `<time data-f>` (components/Time.astro) written again in the browser's own
 // zone, with its hover text. The server writes moments in the zone the request carried, which is
-// the browser's own once Layout's head has set the `tz` cookie; this covers the renders that
+// the browser's own once a page has set the `tz` cookie (rememberZone, below); this covers the renders that
 // couldn't know it (a stranger's cached page, which reads relative) and a guess from the address
 // that was wrong. lib/format.ts reads the browser's zone here, so it writes what the server would.
 import {
@@ -39,4 +39,13 @@ export function localizeAll(root: ParentNode | Element): void {
     localize(root);
   for (const el of root.querySelectorAll<HTMLTimeElement>("time[data-f]"))
     localize(el);
+}
+
+/** The browser's zone in the `tz` cookie (lib/zone.ts reads it), for a year, when it isn't there already. */
+export function rememberZone(): void {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const cookie = `tz=${encodeURIComponent(zone)}`;
+  if (document.cookie.split("; ").includes(cookie)) return;
+  const secure = location.protocol === "https:" ? "; secure" : "";
+  document.cookie = `${cookie}; path=/; max-age=31536000; samesite=lax${secure}`;
 }

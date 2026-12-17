@@ -1,5 +1,5 @@
 // The reader's time zone, per request (design-head, 2026-12-17: every moment a person reads is in
-// their own zone, never UTC). Layout's head sets the `tz` cookie from the browser's own zone on the
+// their own zone, never UTC). every page's script (components/LocalTimes.astro) sets the `tz` cookie from the browser's own zone on the
 // first page anyone loads; before it exists, Cloudflare's guess from the address stands in. The
 // middleware runs each request inside `run`, and lib/format.ts reads the zone back through
 // setZoneSource: the zone lives in the request's async context, never in a module's state, which
@@ -10,7 +10,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setZoneSource } from "./format.ts";
 
-/** The cookie Layout's head script writes: the browser's IANA zone, URI-encoded. */
+/** The cookie every page's script writes (lib/local-times.ts rememberZone): the browser's IANA zone, URI-encoded. */
 export const ZONE_COOKIE = "tz";
 
 /** The request's zone, where it's known; mutable so the middleware can drop it once it learns the render is kept. */

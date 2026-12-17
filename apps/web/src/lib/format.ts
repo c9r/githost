@@ -32,7 +32,7 @@ export function iso(ms: number): string {
 
 // ---- Time zones. A moment a person reads is in their own zone (design-head, 2026-12-17: never in
 // UTC). In the browser that's the browser's zone. On the server it's the zone the request carries
-// (lib/zone.ts: the `tz` cookie Layout's head sets, else Cloudflare's guess from the address), read
+// (lib/zone.ts: the `tz` cookie each page sets, else Cloudflare's guess from the address), read
 // per request through zoneSource; undefined is a render that mustn't depend on who asked (a cached
 // stranger's page, a prerendered one), where a moment reads relative and the browser writes the
 // rest in its own zone (Layout's script, `<time data-f>`). Calendar days (a due date, an API's

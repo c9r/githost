@@ -1,24 +1,16 @@
 ---
 /**
- * The reader's own time zone, in every page's head (design-head, 2026-12-17: no moment a person
- * reads is in UTC). The inline script sets the `tz` cookie from the browser's zone before anything
- * else loads, so every page after the first renders on the server in that zone (lib/zone.ts); it's
- * no secret and no credential, readable by script. The module writes each `<time data-f>` again in
- * the browser's zone (lib/local-times.ts), the page's and any added later (a fragment, an island),
+ * The reader's own time zone, on every page (design-head, 2026-12-17: no moment a person reads is
+ * in UTC). The script, bundled so the site's CSP hashes it, sets the `tz` cookie from the
+ * browser's zone, so every page after the first renders on the server in that zone (lib/zone.ts);
+ * the cookie is no secret and no credential. It also writes each `<time data-f>` again in the
+ * browser's zone (lib/local-times.ts), the page's and any added later (a fragment, an island),
  * which is what covers the first page and a stranger's cached one.
  */
 ---
-<script is:inline>
-  (function () {
-    try {
-      var c = "tz=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
-      if (document.cookie.split("; ").indexOf(c) < 0)
-        document.cookie = c + "; path=/; max-age=31536000; samesite=lax" + (location.protocol === "https:" ? "; secure" : "");
-    } catch (e) {}
-  })();
-</script>
 <script>
-  import { localizeAll } from "../lib/local-times";
+  import { localizeAll, rememberZone } from "../lib/local-times";
+  rememberZone();
   localizeAll(document);
   new MutationObserver((records) => {
     for (const r of records)
