@@ -293,3 +293,29 @@ void test("a pack that comes short fails its export at once, and the export is d
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+void test("a body that isn't JSON says which call answered it, and how", async () => {
+  // githost.ai 2026-12-17 03:21: an export's manifest arrived missing its start, and the error
+  // named neither the call nor the answer.
+  const s = await serve((_n, _b, res) => {
+    res
+      .writeHead(201, { "content-type": "application/json" })
+      .end('ory builds its own when a clone asks"}');
+  });
+  try {
+    await assert.rejects(
+      client(s.base, "t").json("POST", "/api/repos/o%2Fn/export"),
+      (e: Error) => {
+        assert.match(
+          e.message,
+          /^POST \/api\/repos\/o%2Fn\/export → 201, 38 characters/,
+        );
+        assert.match(e.message, /content-length (38|unset)/);
+        assert.match(e.message, /Unexpected token 'o', "ory builds"/);
+        return true;
+      },
+    );
+  } finally {
+    await s.close();
+  }
+});

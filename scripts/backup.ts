@@ -289,7 +289,17 @@ export function client(
     opts?: ReqOptions,
   ): Promise<T> => {
     const r = await req(method, path, opts);
-    return (r.status === 204 ? null : await r.json()) as T;
+    if (r.status === 204) return null as T;
+    // A body that isn't JSON says which call answered it, and how: on 2026-12-17 one arrived
+    // missing its start, and the error alone named none of this.
+    const text = await r.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch (e) {
+      throw new Error(
+        `${method} ${path} → ${String(r.status)}, ${String(text.length)} characters (content-length ${r.headers.get("content-length") ?? "unset"}, content-encoding ${r.headers.get("content-encoding") ?? "none"}): ${(e as Error).message}`,
+      );
+    }
   };
   return { base, req, json };
 }
@@ -302,6 +312,9 @@ const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
  * pack can take longer than that to come down; a pack collected under a download cuts it short.
  */
 const HOLD_EVERY_MS = 10 * 60_000;
+
+/** How often a repository's download says how far it has come: a long silence reads as stuck. */
+const PROGRESS_EVERY_MS = 60_000;
 
 /**
  * The exports this process holds open, by id, each with how to drop it. A signal (a Container
@@ -559,13 +572,32 @@ export async function exportRepo(
       );
   }, HOLD_EVERY_MS);
   hold.unref();
+  // Counts only: the name is the run's stand-in when the log is published (redact).
+  const packBytes = m.packs.reduce((a, p) => a + p.bytes, 0);
+  const progress = { bytes: 0, objects: 0 };
+  const mib = (n: number) => (n / 2 ** 20).toFixed(0);
+  const told = setInterval(() => {
+    log(
+      `${full}: ${mib(progress.bytes)} MiB of ${mib(packBytes)} MiB of packs come, ${String(progress.objects)} objects, ${((Date.now() - t0) / 1000).toFixed(0)} s`,
+    );
+  }, PROGRESS_EVERY_MS);
+  told.unref();
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
   const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
     for (const p of m.packs)
       contents.objects.push(
-        (await download(c, api, m.id, `packs/${p.key}`, dir, false, p.bytes))!,
+        (await download(
+          c,
+          api,
+          m.id,
+          `packs/${p.key}`,
+          dir,
+          false,
+          p.bytes,
+          progress,
+        ))!,
       );
     for (const t of m.tables) {
       const file = join(dir, "tables", `${t.name}.jsonl`);
@@ -608,7 +640,16 @@ export async function exportRepo(
         // removed) is recorded as gone, not a failure: the rows of the moment still name it, and
         // a restore's first retention pass removes what is past its window anyway.
         for (const o of page.objects) {
-          const got = await download(c, api, m.id, o.path, dir, true);
+          const got = await download(
+            c,
+            api,
+            m.id,
+            o.path,
+            dir,
+            true,
+            undefined,
+            progress,
+          );
           if (got !== null) contents.objects.push(got);
           else (contents.gone ??= []).push(o.path);
         }
@@ -631,6 +672,7 @@ export async function exportRepo(
       used: keys.used.length,
     };
   } finally {
+    clearInterval(told);
     clearInterval(hold);
     openExports.delete(m.id);
     await drop().catch(() => {});
@@ -653,6 +695,8 @@ async function download(
   mayBeGone = false,
   /** The length it must come to, where the manifest says (a pack): a short one fails here, at once. */
   bytes?: number,
+  /** Where the bytes that come are counted as they come, for the run's progress lines. */
+  progress?: { bytes: number; objects: number },
 ): Promise<ObjectEntry | null> {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
@@ -673,6 +717,7 @@ async function download(
       for await (const chunk of src) {
         h.update(chunk);
         size += chunk.length;
+        if (progress !== undefined) progress.bytes += chunk.length;
         yield chunk;
       }
     },
@@ -682,6 +727,7 @@ async function download(
     throw new Error(
       `${path}: ${String(size)} bytes came, the export lists ${String(bytes)}`,
     );
+  if (progress !== undefined) progress.objects++;
   return { path, size, sha256: h.digest("hex") };
 }
 
