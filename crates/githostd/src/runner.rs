@@ -84,6 +84,10 @@ pub struct Session {
     /// Worked out again at each launch (a respawn keeps it, a resume makes a new one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_control_url: Option<String>,
+    /// Without a link, why not, as its log last said (harness.rs `remote_problem`): reported
+    /// beside the session, so the owner hears that Remote Control didn't start, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_control_problem: Option<String>,
     /// What its role's program gives it (kit.rs), kept for every launch of the session.
     #[serde(default)]
     pub kit: crate::kit::Kit,
@@ -1747,6 +1751,20 @@ impl Runner {
                 json!({ "warning": format!("trusting {}: {e}", s.workdir.display()) }),
             );
         }
+        // The one-time "Enable Remote Control?" can't be asked of a session with no terminal, as
+        // `claude --bg` starts it; the owner said yes by opting the agent in. Only in a container:
+        // on a person's own computer the state file is theirs, and so is the question, for every
+        // session they start there. `state_file` is githostd's own HOME's, which is the sessions'
+        // in a container (they run as githostd's user); a launch as another user would need its own.
+        if s.agent.remote_control
+            && self.cfg.container.is_some()
+            && let Err(e) = crate::trust::consent_to_remote_control(&crate::trust::state_file())
+        {
+            record(
+                &self.home,
+                json!({ "warning": format!("answering Remote Control's question: {e}") }),
+            );
+        }
         Ok(Launch {
             workdir: s.workdir.clone(),
             prompt,
@@ -1832,18 +1850,23 @@ impl Runner {
         }
         let env = self.base_env();
         let began = Instant::now();
-        let url = loop {
-            if let Some(u) = self.claude.remote_url(&s.native, &env) {
-                break Some(u);
-            }
-            if began.elapsed() >= wait {
-                break None;
+        let (url, problem) = loop {
+            let (u, p) = self.claude.remote_url(&s.native, &env);
+            if u.is_some() || began.elapsed() >= wait {
+                break (u, p.map(str::to_string));
             }
             std::thread::sleep(Duration::from_millis(500));
         };
+        if problem.is_some() && problem != s.remote_control_problem {
+            record(
+                &self.home,
+                json!({ "session": session, "agent": s.agent.login, "remote_control": problem }),
+            );
+        }
         self.with_state(|st| {
             if let Some(x) = st.sessions.get_mut(session) {
                 x.remote_control_url = url.clone();
+                x.remote_control_problem = problem.clone();
             }
         });
         url
@@ -2267,6 +2290,7 @@ impl Runner {
             plugin: self.budget_plugin().is_ok(),
             kit: job.kit.clone().unwrap_or_default(),
             remote_control_url: None,
+            remote_control_problem: None,
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         // Capacity is checked again as the slot is taken: other agents' starts run alongside.
@@ -2720,6 +2744,7 @@ impl Runner {
             plugin,
             kit: job.kit.clone().unwrap_or_default(),
             remote_control_url: None,
+            remote_control_problem: None,
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
@@ -3483,6 +3508,9 @@ impl Runner {
                 if let Some(u) = &s.remote_control_url {
                     v["remote_control_url"] = json!(u);
                 }
+                if let Some(p) = &s.remote_control_problem {
+                    v["remote_control_problem"] = json!(p);
+                }
                 v
             })
             .collect();
@@ -3819,6 +3847,7 @@ impl Runner {
                 plugin: false,
                 kit: crate::kit::Kit::default(),
                 remote_control_url: None,
+                remote_control_problem: None,
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(

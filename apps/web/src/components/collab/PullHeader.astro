@@ -54,10 +54,12 @@ const draft = open && pull.draft;
 const conflict = open && !draft && pull.mergeable === false;
 const failing = open && !draft && !conflict && checksFailing(pull);
 const w = conflict || failing ? { kind: "author" as const, logins: [pull.user.login] } : pull.waiting_on;
+// An agent in a sentence goes by its own name: "runner-cloud", never "githost/runner-cloud".
+const bare = (login: string): string => login.slice(login.indexOf("/") + 1);
 const waitLine = !open || !w || w.kind === "nobody" ? null
   : w.kind === "author" ? (draft ? `${sentenceName(pull.user)} is still working on it` : failing ? "Required checks are failing" : authorMove(sentenceName(pull.user), pull.base.ref, conflict))
-  : w.kind === "reviewers" ? (w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review")
-  : w.logins.length ? `Ready to merge: ${names(w.logins)}` : "Ready to merge";
+  : w.kind === "reviewers" ? (w.logins.length ? `Ready for ${names(w.logins.map(bare))} to review` : "Ready for review")
+  : w.logins.length ? `Ready for ${names(w.logins.map(bare))} to merge` : "Ready to merge";
 // Provenance: whom the author acts for, and the latest session that says why (from GET pull).
 const owners = ownersOf(pull.provenance, [pull.user]);
 const session = pull.provenance?.sessions.at(-1) ?? null;
@@ -91,7 +93,7 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
       </NextBand>
     ) : waitLine && w && w.kind !== "nobody" && (
       <NextBand tone={conflict || failing ? "bad" : w.kind} mine={mine} icon={w.kind === "author" ? (draft ? "git-pull-request-draft" : conflict || failing ? "x-circle" : "pencil") : w.kind === "reviewers" ? "eye" : "git-merge"}>
-        {wanted ? <span>{waitLine}. <strong>Your review is requested.</strong></span> : named ? <span>{mineKind === "merger" ? <strong>You can merge it.</strong> : mineKind === "reviewers" ? <><strong>Your review is requested.</strong>{others.length > 0 && ` Also requested from ${names(others)}.`}</> : mineKind === "draft" ? <><strong>Your draft:</strong> mark it ready for review when it's done.</> : mineKind === "checks" ? <><strong>Required checks are failing</strong> on your branch.</> : mineKind === "conflict" ? <><strong>Update your branch with {pull.base.ref}:</strong> it has conflicts.</> : <><strong>New review comments</strong> to address.</>}</span> : <span>{waitLine}.</span>}
+        {wanted ? <span><strong>Ready for review.</strong></span> : named ? <span>{mineKind === "merger" ? <strong>You can merge it.</strong> : mineKind === "reviewers" ? <><strong>Your review is requested.</strong>{others.length > 0 && ` Also requested from ${names(others)}.`}</> : mineKind === "draft" ? <><strong>Your draft:</strong> mark it ready for review when it's done.</> : mineKind === "checks" ? <><strong>Required checks are failing</strong> on your branch.</> : mineKind === "conflict" ? <><strong>Update your branch with {pull.base.ref}:</strong> it has conflicts.</> : <><strong>New review comments</strong> to address.</>}</span> : <span>{waitLine}.</span>}
         {/* The merge box and review form are on the Conversation tab: there the band needs no second
             button for them; on Commits and Files changed it leads to them. */}
         {mine && tab !== "conversation" && <a slot="action" class="btn btn-sm" href={`${pullPath(repo, n)}${w.kind === "merger" || draft ? "#merge" : "#review"}`}>{draft ? "Ready for review" : w.kind === "merger" ? "Merge" : "Review"}</a>}

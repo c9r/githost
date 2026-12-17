@@ -14,12 +14,18 @@ interface Walk {
   readonly indexedTip: string | null;
   readonly walkTip: string | null;
   readonly frontier: readonly string[];
+  /** Steps failed in a row since the last that read a page. */
+  readonly failures: number;
+  /** After a failure, no step before this (ms), whatever pushes come meanwhile. */
+  readonly retryAt: number | undefined;
 }
 
 type WalkRow = {
   indexed_tip: string | null;
   walk_tip: string | null;
   frontier: string;
+  failures: number;
+  retry_at: number | null;
 };
 
 function parseOids(text: string): string[] {
@@ -33,24 +39,29 @@ function parseOids(text: string): string[] {
 function selectWalk(sql: SqlStorage): Walk {
   const [r] = sql
     .exec<WalkRow>(
-      "SELECT indexed_tip, walk_tip, frontier FROM commit_walk WHERE id = 1",
+      "SELECT indexed_tip, walk_tip, frontier, failures, retry_at FROM commit_walk WHERE id = 1",
     )
     .toArray();
   return {
     indexedTip: r?.indexed_tip ?? null,
     walkTip: r?.walk_tip ?? null,
     frontier: r === undefined ? [] : parseOids(r.frontier),
+    failures: r?.failures ?? 0,
+    retryAt: r?.retry_at ?? undefined,
   };
 }
 
 function setWalk(sql: SqlStorage, w: Walk): void {
   sql.exec(
-    `INSERT INTO commit_walk (id, indexed_tip, walk_tip, frontier) VALUES (1, ?, ?, ?)
+    `INSERT INTO commit_walk (id, indexed_tip, walk_tip, frontier, failures, retry_at) VALUES (1, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET indexed_tip = excluded.indexed_tip,
-       walk_tip = excluded.walk_tip, frontier = excluded.frontier`,
+       walk_tip = excluded.walk_tip, frontier = excluded.frontier, failures = excluded.failures,
+       retry_at = excluded.retry_at`,
     w.indexedTip,
     w.walkTip,
     JSON.stringify(w.frontier),
+    w.failures,
+    w.retryAt ?? null,
   );
 }
 
