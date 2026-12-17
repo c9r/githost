@@ -43,6 +43,12 @@ interface BackupReportBody {
   /** The repositories exported whole, by name. */
   readonly done: readonly string[];
   readonly failed: readonly BackupFailure[];
+  /**
+   * Repositories the run listed that were deleted before their export started (its start answered
+   * 404), by name: neither saved nor failed, and out of the run's N of M. Absent from a Container
+   * older than this, read as none.
+   */
+  readonly gone: readonly string[];
   /** Its folder in the bucket (`backups/<stamp>-<sha12>`), or null when nothing was uploaded. */
   readonly uploaded: string | null;
   /** Why the run stopped short of an upload (the disk, a failed verify), or null. */
@@ -203,7 +209,7 @@ function cut(s: string): string {
 /** A report's body as the Container sent it, checked, its errors scrubbed and cut; undefined for anything else. */
 function parseReport(v: unknown): BackupReportBody | undefined {
   if (!isRecord(v)) return undefined;
-  const { sha, accounts, done, failed, uploaded, stopped } = v;
+  const { sha, accounts, done, failed, gone, uploaded, stopped } = v;
   if (typeof sha !== "string" || !/^[0-9a-f]{12,40}$/.test(sha))
     return undefined;
   if (
@@ -222,6 +228,8 @@ function parseReport(v: unknown): BackupReportBody | undefined {
     if (!isName(what) || typeof error !== "string") return undefined;
     failures.push({ what, error: cut(error) });
   }
+  if (gone !== undefined && (!Array.isArray(gone) || !gone.every(isName)))
+    return undefined;
   if (uploaded !== null && !isName(uploaded)) return undefined;
   if (stopped !== null && typeof stopped !== "string") return undefined;
   return {
@@ -229,6 +237,7 @@ function parseReport(v: unknown): BackupReportBody | undefined {
     accounts,
     done: [...done],
     failed: failures,
+    gone: gone === undefined ? [] : [...gone],
     uploaded,
     stopped: stopped === null ? null : cut(stopped),
   };
