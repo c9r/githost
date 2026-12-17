@@ -1469,13 +1469,13 @@ const deployed = await deployInOrder(
       : {}),
   },
 );
-if (deployed !== null) {
-  // A failure partway: the guard rolled back what it had uploaded, if it says so.
-  if (guardToken !== undefined && deployed.includes("Rolled back"))
+if (deployed !== undefined) {
+  // Rolled back, or stopped partway on two versions: either way the admins hear it.
+  if (guardToken !== undefined)
     say(
-      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: `Sign-in failed after an upload, so the uploaded Workers went back: ${deployed.split("\n")[0] ?? ""}` })}`,
+      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: deployed.why })}`,
     );
-  fail(deployed);
+  fail(deployed.message);
 }
 // Through the changeover: objects adopt the new code for up to five minutes after an upload, so a
 // fault only the new objects have shows late (2026-12-17's did). Every Worker goes back if it does.
