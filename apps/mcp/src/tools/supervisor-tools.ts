@@ -22,6 +22,7 @@ import {
 import * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
+import * as Ending from "@githost/auth/ending";
 import * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
 import {
@@ -398,6 +399,32 @@ const sessionIds = (s: Session.View): number[] => [
 ];
 
 /** A session as a supervisor reads it: what it's doing and how it ended, not the runner's paths. */
+/** `ending` (@githost/auth/ending) while it isn't working; nothing while it is. */
+function endingOut(
+  s: Session.View,
+  named: Named,
+): { ending?: Record<string, unknown> } {
+  const e = Ending.endingOf({
+    state: s.state,
+    endedWhy: s.endedWhy,
+    wakeRefused: s.wakeRefused,
+    waitsUntil: s.waitsUntil ?? null,
+    exhausted: false,
+    by: loginOf(named, s.endedBy),
+  });
+  return e === null
+    ? {}
+    : {
+        ending: {
+          cause: e.cause,
+          why: e.why,
+          ...(e.until !== null ? { until: iso(e.until) } : {}),
+          ...(e.detail !== null ? { detail: e.detail } : {}),
+          next: e.next,
+        },
+      };
+}
+
 function sessionView(s: Session.View, named: Named): Record<string, unknown> {
   return {
     id: s.id,
@@ -417,6 +444,8 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
       : {}),
     // What it can't get past by itself, while that lasts, in the runner's own words.
     ...(failedOut(s.failed) !== null ? { failed: failedOut(s.failed) } : {}),
+    // Why it isn't working, in a person's words, with the one act beside it.
+    ...endingOut(s, named),
     ...(s.state === "ended"
       ? {
           ended_at: iso(s.endedAt),

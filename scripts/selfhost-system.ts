@@ -146,6 +146,7 @@ import { takeCheckout } from "./selfhost/one-at-a-time.ts";
 import {
   ageOf,
   BACKUP_BUCKET,
+  countOf,
   indexKey,
   localBackupProblems,
   recentBackup,
@@ -1295,8 +1296,13 @@ else {
           broken.push(`${name}: ${p}`);
       problems.push(...broken);
       if (broken.length === 0) {
-        backupNote = `${dir}, taken ${ageOf({ at: sum.at }, now)} ago (${sum.at})${sum.version !== undefined ? ` on ${sum.version}` : ", on a version it doesn't record"}, ${sum.done.length} repositories, verified now`;
+        const failed = (summary as { failed: unknown[] }).failed.length;
+        backupNote = `${dir}, taken ${ageOf({ at: sum.at }, now)} ago (${sum.at})${sum.version !== undefined ? ` on ${sum.version}` : ", on a version it doesn't record"}, ${countOf({ repositories: sum.done.length, failed })}, verified now`;
         say(`  the way back: ${backupNote}`);
+        if (failed > 0)
+          say(
+            `  !! ${failed} failed in it, named in ${join(dir, "backup.json")}: they have no way back from this backup`,
+          );
       }
     }
     if (problems.length > 0)
@@ -1318,8 +1324,12 @@ else {
     }
     const backup = recentBackup(index, now);
     if (backup !== undefined) {
-      backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${backup.repositories} repositories`;
+      backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${countOf(backup)}`;
       say(`  the way back: ${backupNote}`);
+      if (backup.failed > 0)
+        say(
+          `  !! ${backup.failed} failed in it, named in ${BACKUP_BUCKET}/${host}/${backup.dir}/backup.json: they have no way back from this backup`,
+        );
     } else
       missing = `no backup named (--backup <dir>), and no verified one from the last 24 hours in ${BACKUP_BUCKET}/${indexKey(host)}`;
   }

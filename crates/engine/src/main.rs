@@ -3146,7 +3146,7 @@ struct Shallow {
     unshallow: Vec<ObjectId>,
 }
 
-fn peel_to_commit(db: &gix::odb::Handle, mut id: ObjectId, buf: &mut Vec<u8>) -> Res<Option<ObjectId>> {
+fn peel_to_commit(db: &impl Odb, mut id: ObjectId, buf: &mut Vec<u8>) -> Res<Option<ObjectId>> {
     loop {
         let o = db.find(&id, buf).map_err(|_| format!("not our ref {id}"))?;
         match o.kind {
@@ -3165,7 +3165,7 @@ const SHALLOW_HISTORY_MAX: usize = 200_000;
 
 /// The commits a shallow client has: `haves` and their ancestors, down to its `shallow` commits,
 /// whose parents it doesn't have. Commits only, a set of ids; at most SHALLOW_HISTORY_MAX of them.
-fn shallow_history(db: &gix::odb::Handle, haves: &[ObjectId], shallow: &HashSet<ObjectId>, buf: &mut Vec<u8>) -> Res<HashSet<ObjectId>> {
+fn shallow_history(db: &impl Odb, haves: &[ObjectId], shallow: &HashSet<ObjectId>, buf: &mut Vec<u8>) -> Res<HashSet<ObjectId>> {
     let mut has = HashSet::new();
     let mut queue: Vec<ObjectId> = haves.to_vec();
     while let Some(id) = queue.pop() {
@@ -3181,18 +3181,18 @@ fn shallow_history(db: &gix::odb::Handle, haves: &[ObjectId], shallow: &HashSet<
     Ok(has)
 }
 
-fn commit_parents(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Vec<ObjectId>> {
+fn commit_parents(db: &impl Odb, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Vec<ObjectId>> {
     let c = db.find(id, buf)?.decode()?.into_commit().ok_or("not a commit")?;
     Ok(c.parents().collect())
 }
 
-fn commit_time(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<i64> {
+fn commit_time(db: &impl Odb, id: &ObjectId, buf: &mut Vec<u8>) -> Res<i64> {
     let c = db.find(id, buf)?.decode()?.into_commit().ok_or("not a commit")?;
     Ok(c.committer()?.seconds())
 }
 
 /// Breadth-first from `starts` (generation 1); commits at generation `limit` are not expanded.
-fn generations(db: &gix::odb::Handle, starts: &[ObjectId], limit: u32, buf: &mut Vec<u8>) -> Res<Vec<(ObjectId, u32)>> {
+fn generations(db: &impl Odb, starts: &[ObjectId], limit: u32, buf: &mut Vec<u8>) -> Res<Vec<(ObjectId, u32)>> {
     let mut best: std::collections::HashMap<ObjectId, u32> = Default::default();
     let mut queue: std::collections::VecDeque<(ObjectId, u32)> = starts.iter().map(|c| (*c, 1)).collect();
     let mut order = Vec::new();
@@ -3214,7 +3214,7 @@ fn generations(db: &gix::odb::Handle, starts: &[ObjectId], limit: u32, buf: &mut
 
 /// Commits to send for a deepening fetch, the new shallow boundary among them, and the
 /// shallow/unshallow lines for the client.
-fn shallow_walk(db: &gix::odb::Handle, spec: &FetchSpec, deepen: &Deepen) -> Res<Shallow> {
+fn shallow_walk(db: &impl Odb, spec: &FetchSpec, deepen: &Deepen) -> Res<Shallow> {
     let mut buf = Vec::new();
     let mut tips = Vec::new();
     for w in &spec.wants {
@@ -3327,8 +3327,23 @@ fn shallow_walk(db: &gix::odb::Handle, spec: &FetchSpec, deepen: &Deepen) -> Res
     Ok(out)
 }
 
+/// What a fetch's pack is built from: the view's object database (the packs in the cache), or the
+/// listed packs read by range (ranged.rs `Store`, as `&Store`), when the cache doesn't hold them.
+pub(crate) trait Odb: gix::objs::Find + gix::objs::FindHeader + gix::objs::Exists + gix_pack::Find + Clone + Send {
+    /// Read ahead what reading `ids` will need, where reading one at a time costs a round trip each.
+    fn prefetch(&self, _ids: &[ObjectId]) {}
+}
+
+impl Odb for gix::odb::Handle {}
+
+impl Odb for &ranged::Store<'_> {
+    fn prefetch(&self, ids: &[ObjectId]) {
+        ranged::Store::prefetch(self, ids);
+    }
+}
+
 fn count(
-    db: &gix::odb::Handle,
+    db: &impl Odb,
     ids: Vec<ObjectId>,
     mode: gix_pack::data::output::count::objects::ObjectExpansion,
 ) -> Res<Vec<gix_pack::data::output::Count>> {
@@ -3375,51 +3390,81 @@ impl gix::Count for CountStep {
 /// already had: on githost/program, whose main is merges of project branches, a fetch a few
 /// commits behind on every branch got 750-900 MB of history it held. Per path, as git's own
 /// walk and gix's: an object the client has elsewhere (a moved file) may still be sent.
-fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId]) -> Res<Vec<ObjectId>> {
-    use gix::objs::FindExt;
-    let (mut buf, mut pbuf) = (Vec::new(), Vec::new());
+fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId], prefetch: &dyn Fn(&[ObjectId])) -> Res<Vec<ObjectId>> {
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut out = Vec::new();
-    for c in commits {
-        let commit = db.find_commit(c, &mut buf)?;
-        let tree = commit.tree();
-        let parents: Vec<ObjectId> = commit.parents().collect();
-        let mut added: Option<HashSet<ObjectId>> = None;
-        if parents.is_empty() {
-            let mut all = HashSet::new();
-            tree_additions(db, None, tree, &mut all)?;
-            added = Some(all);
-        }
-        for p in parents {
-            let base = db.find_commit(&p, &mut pbuf)?.tree();
-            let mut these = HashSet::new();
-            tree_additions(db, Some(base), tree, &mut these)?;
-            added = Some(match added {
-                None => these,
-                Some(mut so_far) => {
-                    so_far.retain(|id| these.contains(id));
-                    so_far
-                }
-            });
-            if added.as_ref().is_some_and(HashSet::is_empty) {
-                break;
+    // A batch at a time: a merge's comparison with its other side holds all that side changed, which
+    // is never sent, so every commit's at once held far more than the fetch is weighed at (rev-eng).
+    for batch in commits.chunks(NEW_OBJECTS_BATCH) {
+        for (c, added) in batch.iter().zip(batch_additions(db, batch, prefetch)?) {
+            if seen.insert(*c) {
+                out.push(*c);
             }
-        }
-        if seen.insert(*c) {
-            out.push(*c);
-        }
-        for id in added.unwrap_or_default() {
-            if seen.insert(id) {
-                out.push(id);
+            for id in added {
+                if seen.insert(id) {
+                    out.push(id);
+                }
             }
         }
     }
     Ok(out)
 }
 
-/// The trees and blobs `new` holds that `old` doesn't hold at the same path (`new` itself
-/// included when it differs), into `out`. Submodule entries (commits) are never objects here.
-fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>) -> Res<()> {
+/// Commits `new_objects` compares at once.
+const NEW_OBJECTS_BATCH: usize = 256;
+
+/// What each of `commits` adds (`new_objects`): each against each of its parents (none: a root,
+/// against nothing), compared a level of the trees at a time across all of them, so that each
+/// level's trees are read ahead together (`prefetch`): read by range, one tree after another was a
+/// round trip each.
+fn batch_additions(db: &impl gix::objs::Find, commits: &[ObjectId], prefetch: &dyn Fn(&[ObjectId])) -> Res<Vec<HashSet<ObjectId>>> {
+    use gix::objs::FindExt;
+    let mut buf = Vec::new();
+    prefetch(commits);
+    let mut pairs: Vec<(usize, Option<ObjectId>, ObjectId)> = Vec::new();
+    let mut parents = Vec::new();
+    for (i, c) in commits.iter().enumerate() {
+        let commit = db.find_commit(c, &mut buf)?;
+        let ps: Vec<ObjectId> = commit.parents().collect();
+        parents.extend(ps.iter().map(|p| (i, commit.tree(), *p)));
+        if ps.is_empty() {
+            pairs.push((i, None, commit.tree()));
+        }
+    }
+    let ids: Vec<ObjectId> = parents.iter().map(|(_, _, p)| *p).collect();
+    prefetch(&ids);
+    for (i, tree, p) in parents {
+        pairs.push((i, Some(db.find_commit(&p, &mut buf)?.tree()), tree));
+    }
+    let mut adds: Vec<HashSet<ObjectId>> = vec![HashSet::new(); pairs.len()];
+    let mut level: Vec<(usize, Option<ObjectId>, ObjectId)> = pairs.iter().enumerate().map(|(j, (_, old, new))| (j, *old, *new)).collect();
+    while !level.is_empty() {
+        let ids: Vec<ObjectId> = level.iter().filter(|(_, old, new)| *old != Some(*new)).flat_map(|(_, old, new)| old.iter().copied().chain([*new])).collect();
+        prefetch(&ids);
+        let mut next = Vec::new();
+        for (j, old, new) in level {
+            tree_step(db, old, new, &mut adds[j], &mut |sub, id| next.push((j, sub, id)))?;
+        }
+        level = next;
+    }
+    // A commit adds what it adds against every parent.
+    let mut added: Vec<Option<HashSet<ObjectId>>> = vec![None; commits.len()];
+    for ((i, _, _), these) in pairs.iter().zip(adds) {
+        added[*i] = Some(match added[*i].take() {
+            None => these,
+            Some(mut so_far) => {
+                so_far.retain(|id| these.contains(id));
+                so_far
+            }
+        });
+    }
+    Ok(added.into_iter().map(Option::unwrap_or_default).collect())
+}
+
+/// One level of a tree comparison: `new` itself when it differs from `old`, the blobs it holds that
+/// `old` doesn't hold at the same path, into `out`, and each subtree that differs to `deeper`, with
+/// the tree `old` holds at its path, if any. Submodule entries (commits) are never objects here.
+fn tree_step(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>, deeper: &mut dyn FnMut(Option<ObjectId>, ObjectId)) -> Res<()> {
     use gix::objs::FindExt;
     if old == Some(new) {
         return Ok(());
@@ -3442,8 +3487,7 @@ fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectI
             continue;
         }
         if mode.is_tree() {
-            let sub = before.filter(|(m, _)| m.is_tree()).map(|(_, b)| *b);
-            tree_additions(db, sub, id, out)?;
+            deeper(before.filter(|(m, _)| m.is_tree()).map(|(_, b)| *b), id);
         } else {
             out.insert(id);
         }
@@ -3453,7 +3497,7 @@ fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectI
 
 /// Write a pack with everything reachable from the wants that the client lacks, cut at the
 /// shallow boundary and thinned by the filter.
-fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write, built: &mut Built) -> Res<()> {
+fn write_pack(db: &impl Odb, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write, built: &mut Built) -> Res<()> {
     write_pack_with(db, spec, shallow, None, None, out, built).map(|_| ())
 }
 
@@ -3461,7 +3505,7 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
 /// this one (a clone's base cover: cover.rs), and listing each entry into `index` for a pack index.
 /// → the pack's checksum.
 pub(crate) fn write_pack_with(
-    db: &gix::odb::Handle,
+    db: &impl Odb,
     spec: &FetchSpec,
     shallow: Option<&Shallow>,
     skip: Option<&dyn Fn(&ObjectId) -> bool>,
@@ -3572,7 +3616,7 @@ pub(crate) fn write_pack_with(
         }
         let mut edge_roots = Vec::with_capacity(edges.len());
         for e in edges {
-            if let Some(o) = db.try_find(&e, &mut buf)? {
+            if let Some(o) = gix::objs::Find::try_find(db, &e, &mut buf)? {
                 edge_roots.extend(o.decode()?.into_commit().map(|c| c.tree()));
             }
         }
@@ -3598,7 +3642,9 @@ pub(crate) fn write_pack_with(
             count(db, additions.into_iter().chain(trees).collect(), TreeContents)?
         } else if opens {
             let mut c = count(db, full.into_iter().chain(trees).collect(), TreeContents)?;
-            c.extend(count(db, new_objects(db, &additions)?, AsIs)?);
+            let added = new_objects(db, &additions, &|ids| db.prefetch(ids))?;
+            db.prefetch(&added);
+            c.extend(count(db, added, AsIs)?);
             c
         } else {
             // Nothing below a commit passes (tree:0, object:type=commit or tag): trees go unread.
@@ -3623,7 +3669,6 @@ pub(crate) fn write_pack_with(
         counts.retain(|c| !drop.contains(&c.id));
     }
     if !f.is_none() && f.depth().is_none() {
-        use gix::objs::FindHeader;
         let mut keep = Vec::with_capacity(counts.len());
         for c in counts {
             if explicit.contains(&c.id) {
@@ -3703,8 +3748,7 @@ impl std::fmt::Display for Built {
     }
 }
 
-fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
-    use gix::objs::FindHeader;
+fn blob_size(db: &impl Odb, id: &ObjectId) -> Res<u64> {
     Ok(db.try_header(id)?.ok_or("missing object")?.size)
 }
 
@@ -4247,7 +4291,7 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 /// this request's packs don't list (the hidden ones, unless a want or a shallow may need them).
 /// The ones skipped are logged: the have walk can't stop at a boundary it can't see, so it walks
 /// on below it (bounded by SHALLOW_HISTORY_MAX) and may send what the client already holds.
-fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId> {
+fn client_shallows(db: &impl Odb, lines: &[String]) -> HashSet<ObjectId> {
     let (here, gone): (Vec<ObjectId>, Vec<ObjectId>) = parse_oids(lines).into_iter().partition(|id| db.exists(id));
     if let Some(first) = gone.first() {
         eprintln!("upload-pack: {} of the client's shallow commits aren't in this view, skipped (first {first})", gone.len());
@@ -6731,9 +6775,12 @@ mod fill_tests {
         assert_eq!(filled.fetched, n, "{filled}");
         // Every pack at once, its index beside its first range: up to 2n. Four packs at a time,
         // index then range, was 4. The ranges share the process's FILL_STREAMS with whatever else
-        // runs, so only the indexes are sure to be in flight together.
+        // runs, so only the indexes are sure to be in flight together, and not all n of them: on
+        // CI's one loaded core the packs' threads start more than a round trip apart (12 of 16,
+        // run 674). Half of them is still twice what the waves allowed.
         let most = peak.1.load(std::sync::atomic::Ordering::SeqCst);
-        assert!(most >= n, "{most} gets in flight at once for {n} packs");
+        assert!(n / 2 > 4, "too few packs for half of them to tell a wide fill from waves of 4");
+        assert!(most >= n / 2, "{most} gets in flight at once for {n} packs");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -6893,5 +6940,59 @@ mod leaked_tests {
         assert!(!answered.contains(&in_file[4..47]) && !answered.contains(&in_message[4..47]), "never a token's text");
 
         std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+mod by_range_fetch_bench {
+    use super::*;
+    use std::os::unix::fs::FileExt;
+
+    /// A pack's ranges from its file, each read after a round trip of `rtt`.
+    struct Slow {
+        path: PathBuf,
+        rtt: std::time::Duration,
+    }
+
+    impl ranged::Ranges for Slow {
+        fn read(&self, _: &str, start: u64, end: u64) -> Res<(Vec<u8>, u64)> {
+            thread::sleep(self.rtt);
+            let f = std::fs::File::open(&self.path)?;
+            let len = f.metadata()?.len();
+            let mut out = vec![0; (end.min(len) - start) as usize];
+            f.read_exact_at(&mut out, start)?;
+            Ok((out, len))
+        }
+    }
+
+    /// A fetch with haves, built from a pack read by range against the same from its file: the gets
+    /// and time it costs. BENCH_PACK (a .pack with its .idx), BENCH_WANT, BENCH_HAVE, BENCH_RTT_MS.
+    #[test]
+    #[ignore]
+    fn a_fetch_with_haves_by_range() {
+        let pack = PathBuf::from(std::env::var("BENCH_PACK").unwrap());
+        let want = ObjectId::from_hex(std::env::var("BENCH_WANT").unwrap().as_bytes()).unwrap();
+        let have = ObjectId::from_hex(std::env::var("BENCH_HAVE").unwrap().as_bytes()).unwrap();
+        let rtt = std::time::Duration::from_millis(std::env::var("BENCH_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+        let spec = || FetchSpec { wants: vec![want], common: vec![have], client_shallow: HashSet::new(), deepen: None, filter: filter::Filter::default(), tags: Vec::new() };
+
+        let t = std::time::Instant::now();
+        let db = odb_at(pack.parent().unwrap().parent().unwrap()).unwrap();
+        let mut local = Vec::new();
+        let mut built = Built::default();
+        write_pack_with(&db, &spec(), None, None, None, &mut local, &mut built).unwrap();
+        eprintln!("from the file: {} bytes in {:?}: {built}", local.len(), t.elapsed());
+
+        let t = std::time::Instant::now();
+        let idx = gix_pack::index::File::at(pack.with_extension("idx"), gix::hash::Kind::Sha1).unwrap();
+        let ranges = Slow { path: pack.clone(), rtt };
+        let cache = ranged::Cache::default();
+        let store = ranged::Store::new(vec![ranged::Pack::new("r/p.pack", idx, None)], &ranges, &cache);
+        let mut remote = Vec::new();
+        let mut built = Built::default();
+        write_pack_with(&&store, &spec(), None, None, None, &mut remote, &mut built).unwrap();
+        let (gets, bytes) = store.cost();
+        eprintln!("by range (rtt {rtt:?}): {} bytes in {:?}, {gets} gets of {bytes} bytes: {built}", remote.len(), t.elapsed());
+        assert!(local == remote, "the same pack, byte for byte");
     }
 }

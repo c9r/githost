@@ -135,7 +135,8 @@ async function roleOf(
       ? "admin"
       : standing === "member"
         ? p.baseRole
-        : standing === "reader" && p.baseRole !== "none"
+        : standing === "owner-reader" ||
+            (standing === "reader" && p.baseRole !== "none")
           ? "read"
           : "none";
   // A collaborator's own role here, when it's higher (GitHub's project collaborators).
