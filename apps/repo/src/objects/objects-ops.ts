@@ -468,8 +468,6 @@ async function push(
         session: null,
         propose: { title: null, description: null, topic: null },
         staged: false,
-        // What a made object names may be in a hidden pack alone: the write marks them.
-        stored: true,
       },
       // A ref at stored objects brings no pack, so it holds no new token.
       true,

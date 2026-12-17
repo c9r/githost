@@ -254,12 +254,6 @@ interface ReceiveCommit {
    * there whatever the engine answered, so it's garbage unless this commit lists it.
    */
   readonly staged: boolean;
-  /**
-   * The new tips were stored already, pointed at with no pack (objects-ops point). The engine's check
-   * trusts a listed pack to hold what its objects name, and a made object's pack can name what only a
-   * hidden one holds, so the write doesn't say it's built on visible packs alone (Refs.Write.visibleOnly).
-   */
-  readonly stored?: true | undefined;
 }
 
 /**
