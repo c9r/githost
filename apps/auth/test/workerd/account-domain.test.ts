@@ -81,7 +81,10 @@ function metered(
   };
   const exec = proto.exec;
   const seen: { query: string; rowsRead: number; rowsWritten: number }[] = [];
-  const cursors: { query: string; cursor: { rowsRead: number; rowsWritten: number } }[] = [];
+  const cursors: {
+    query: string;
+    cursor: { rowsRead: number; rowsWritten: number };
+  }[] = [];
   proto.exec = function (this: unknown, query: string, ...bindings: unknown[]) {
     const cursor = exec.call(this, query, ...bindings) as {
       rowsRead: number;
@@ -96,8 +99,14 @@ function metered(
     proto.exec = exec;
   }
   for (const { query, cursor } of cursors)
-    seen.push({ query, rowsRead: cursor.rowsRead, rowsWritten: cursor.rowsWritten });
-  const schema = seen.filter((s) => /\b(_migrations|_schema|sqlite_master)\b/.test(s.query));
+    seen.push({
+      query,
+      rowsRead: cursor.rowsRead,
+      rowsWritten: cursor.rowsWritten,
+    });
+  const schema = seen.filter((s) =>
+    /\b(_migrations|_schema|sqlite_master)\b/.test(s.query),
+  );
   return {
     read: seen.reduce((n, s) => n + s.rowsRead, 0),
     written: seen.reduce((n, s) => n + s.rowsWritten, 0),
@@ -114,7 +123,8 @@ describe("the schema, once per wake (lib/migrate.ts Schema)", () => {
       Account.objectName({ accountId: ACCOUNTS.person }),
     );
     await runInDurableObject(stub, (instance, state) => {
-      if (!(instance instanceof AccountDomain)) throw new Error("not an Account");
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
       const sql = state.storage.sql;
       instance.schema.forget();
       const wake = metered(sql, () => instance.initContext());

@@ -25,15 +25,11 @@ import {
 import * as CodespacesClaudeSql from "../src/codespaces/codespaces-claude-sql.ts";
 import * as CodespacesSql from "../src/codespaces/codespaces-sql.ts";
 import * as KeysSql from "../src/keys/keys-sql.ts";
-import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import { MIGRATIONS as INBOX } from "../src/inbox/inbox-domain.ts";
 import type { NetworkDomain } from "../src/network/network-domain.ts";
 import type { ProjectDomain } from "../src/projects/projects-domain.ts";
-import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import { MIGRATIONS as REPO } from "../src/repo/repo-domain.ts";
-import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
 import { MIGRATIONS as RUNNER_QUEUE } from "../src/runner-queue/runner-queue-domain.ts";
-import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { MIGRATIONS as TENANT } from "../src/tenant/tenant-domain.ts";
 
 /** Rows one call cost: all of them, and those spent on the schema itself. */
@@ -103,36 +99,39 @@ interface Initiated {
 
 let next = 0;
 
+/** Run `fn` in the object `stub` names, as the Domain it is (each KINDS class has both members). */
+const inObject = (
+  stub: DurableObjectStub,
+  fn: (instance: Initiated, state: DurableObjectState) => void,
+): Promise<void> =>
+  runInDurableObject(stub, (instance: unknown, state: DurableObjectState) =>
+    fn(instance as Initiated, state),
+  );
+
 /** Each kind of object with an initContext, by its binding and its class's migrations. */
 const KINDS: readonly {
   readonly kind: string;
-  readonly stub: (name: string) => DurableObjectStub<Initiated & never>;
+  readonly stub: (name: string) => DurableObjectStub;
   readonly list: readonly Migration[];
 }[] = [
   {
     kind: "Repo",
-    stub: (n) =>
-      env.RepoDomain.getByName(n) as DurableObjectStub<RepoDomain & never>,
+    stub: (n) => env.RepoDomain.getByName(n),
     list: REPO,
   },
   {
     kind: "Tenant",
-    stub: (n) =>
-      env.TenantDomain.getByName(n) as DurableObjectStub<TenantDomain & never>,
+    stub: (n) => env.TenantDomain.getByName(n),
     list: TENANT,
   },
   {
     kind: "Inbox",
-    stub: (n) =>
-      env.InboxDomain.getByName(n) as DurableObjectStub<InboxDomain & never>,
+    stub: (n) => env.InboxDomain.getByName(n),
     list: INBOX,
   },
   {
     kind: "RunnerQueue",
-    stub: (n) =>
-      env.RunnerQueueDomain.getByName(n) as DurableObjectStub<
-        RunnerQueueDomain & never
-      >,
+    stub: (n) => env.RunnerQueueDomain.getByName(n),
     list: RUNNER_QUEUE,
   },
 ];
@@ -141,7 +140,7 @@ describe("the schema, once per wake", () => {
   for (const { kind, stub, list } of KINDS) {
     it(`${kind}: a wake reads 1 row, a request after it 0, and neither writes`, async () => {
       next += 1;
-      await runInDurableObject(
+      await inObject(
         stub("floor-" + kind + String(next)),
         (instance: Initiated, state: DurableObjectState) => {
           const sql = state.storage.sql;
@@ -162,14 +161,13 @@ describe("the schema, once per wake", () => {
           // ≤ 2 R of overhead a request: here, its entity row alone (none in this object).
           expect(request.read).toBeLessThanOrEqual(2);
           expect(request.written).toBe(0);
-          void list;
         },
       );
     });
 
     it(`${kind}: an object nobody constructed builds nothing and writes nothing`, async () => {
       next += 1;
-      await runInDurableObject(
+      await inObject(
         stub("stray-" + kind + String(next)),
         (instance: Initiated, state: DurableObjectState) => {
           const sql = state.storage.sql;
@@ -184,7 +182,7 @@ describe("the schema, once per wake", () => {
 
     it(`${kind}: a moved version applies what's new once, then reads 1 row a wake`, async () => {
       next += 1;
-      await runInDurableObject(
+      await inObject(
         stub("moved-" + kind + String(next)),
         (instance: Initiated, state: DurableObjectState) => {
           const sql = state.storage.sql;
