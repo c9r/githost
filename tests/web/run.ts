@@ -11309,6 +11309,8 @@ jobs:
       const sid = "agent=ada%2Fada-runs&session=none";
       await asked(`/-/read/session?${sid}`, 404);
       await asked(`/-/read/transcript?${sid}&from=0`, 404);
+      // An agent's codespace page: the shell's calls alone, whatever its codespace holds.
+      await asked("/agents/ada/ada-runs/codespace", 200);
       // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its
       // person's) after the same two calls as an open one.
       const machine = (await b.get("/-/machine/ls?agent=ada%2Fada-runs&path="))
