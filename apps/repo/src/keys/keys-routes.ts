@@ -16,7 +16,7 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [MANAGE],
     subrequests: 0,
     summary:
-      "The agent the claim is for asks for a key: Keys.AskBody and whose the repository is. 201 Keys.Ask; asked again, it replaces the last. 409 has-it, 422 asks-full.",
+      "The agent the claim is for asks for a key: Keys.AskBody and whose the repository is. 201 Keys.Asked; asked again, it replaces the last. 409 has-it, 422 asks-full.",
   },
   {
     aspect: "keys",
@@ -33,7 +33,7 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [MANAGE],
     subrequests: 2,
     summary:
-      "Answer an ask (Keys.AnswerBody): the key saved, with value, and the agent given it in one write, or the one saved already given. The payer's Tenant (1) and the agent's home (1). Keys.View.",
+      "Answer an ask (Keys.AnswerBody): the key saved, with value, and the agent given it in one write, or the one saved already given. The payer's Tenant (1) and the agent's home (1). Keys.Answered.",
   },
   {
     aspect: "keys",
@@ -41,7 +41,16 @@ const KEYS_ROUTES: readonly Route[] = [
     path: "/asks/:id(\\d+)",
     accepts: [MANAGE],
     subrequests: 0,
-    summary: "Decline an ask. 204.",
+    summary: "Decline an ask: the ask as it stood, Keys.Ask, for Repo to tell.",
+  },
+  {
+    aspect: "keys",
+    method: "PUT",
+    path: "/asks/:id(\\d+)/told",
+    accepts: [MANAGE],
+    subrequests: 0,
+    summary:
+      "Who Repo told of an ask, [{id, login}] (at most Keys.MAX_TOLD), so its answer settles their lines. 204.",
   },
   {
     aspect: "keys",
@@ -286,9 +295,9 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/keys/asks",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 9,
     summary:
-      "An agent with a role here asks for a key it lacks: {name, where, why}. 201 Keys.Ask. People see it on the keys page.",
+      "An agent with a role here asks for a key it lacks: {name, where, why}. 201 the ask, with `reached`: the logins of those told (key-asks.md). can() (1), the keys object (1), the directory (1), canNow for at most 3 people (3), a delivery to at most 2 (2), and who was told kept (1).",
   },
   {
     aspect: "keys",
@@ -303,17 +312,18 @@ const REPO_KEYS_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/keys/asks/:id(\\d+)",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 6,
     summary:
-      "Answer an ask (secrets:write, a person who chose to): {value?, where?, until?}. Keys.View.",
+      "Answer an ask (secrets:write, a person who chose to): {value?, where?, until?}. Keys.View. can() (1), the keys object (1), the owner's login (1), the agent told (1), and each person told settled (2).",
   },
   {
     aspect: "keys",
     method: "DELETE",
     path: "/keys/asks/:id(\\d+)",
     accepts: [principal],
-    subrequests: 2,
-    summary: "Decline an ask (secrets:write). 204.",
+    subrequests: 6,
+    summary:
+      "Decline an ask (secrets:write). 204. can() (1), the keys object (1), the owner's login (1), the agent told (1), and each person told settled (2).",
   },
   {
     aspect: "keys",

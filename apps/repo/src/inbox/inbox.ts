@@ -60,7 +60,9 @@ type SubjectType =
   | "Message"
   | "RepositoryInvitation"
   | "OrganizationInvitation"
-  | "Hook";
+  | "Hook"
+  /** An agent's ask for a key, at its repository (`id` is the ask's): answered on its own page. */
+  | "KeyAsk";
 
 interface Subject {
   readonly type: SubjectType;
@@ -94,6 +96,8 @@ type Reason =
   | "goal"
   | "message"
   | "budget"
+  /** An agent asks you for a key you may give it (repo's keys/asks): yours to give or decline. */
+  | "key_ask"
   /** A watch on one thing, answered: the recipient asked to be told (watches-once-ops.ts). */
   | "watch_done";
 

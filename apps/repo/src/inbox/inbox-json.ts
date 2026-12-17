@@ -30,6 +30,7 @@ const SUBJECT_TYPES: readonly Inbox.SubjectType[] = [
   "RepositoryInvitation",
   "OrganizationInvitation",
   "Hook",
+  "KeyAsk",
 ];
 
 const REASONS: readonly Inbox.Reason[] = [
@@ -53,6 +54,7 @@ const REASONS: readonly Inbox.Reason[] = [
   "goal",
   "message",
   "budget",
+  "key_ask",
   "watch_done",
 ];
 

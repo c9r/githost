@@ -2094,6 +2094,25 @@ describe("threads: settling, counts and reads", () => {
       reason: "account",
     });
   });
+
+  it("refuses a delivery sealed for another account, and takes one sealed for its own (repo's key asks)", async () => {
+    const name = await fresh("stranger");
+    const forPerson = await call(
+      name,
+      "POST",
+      "/deliver",
+      { kind: "service", iss: "repo", purpose: "deliver", for: "person" },
+      delivery(0, { event: "key-ask:1:1" }),
+    );
+    expect(forPerson.status).toBe(403);
+    await ok(
+      name,
+      "POST",
+      "/deliver",
+      { kind: "service", iss: "repo", purpose: "deliver", for: "stranger" },
+      delivery(0, { event: "key-ask:1:2" }),
+    );
+  });
 });
 
 // ---- mutes ----

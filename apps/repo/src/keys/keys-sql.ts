@@ -15,6 +15,7 @@ import migration0009 from "../../migrations/keys/0009-workflows.sql";
 import migration0010 from "../../migrations/keys/0010-sealed-as.sql";
 import migration0011 from "../../migrations/keys/0011-mirror.sql";
 import migration0012 from "../../migrations/keys/0012-agent-saver.sql";
+import migration0013 from "../../migrations/keys/0013-asks-told.sql";
 import type * as Keys from "./keys.ts";
 
 /** Append only. */
@@ -36,6 +37,7 @@ const migrations: readonly Migration[] = [
   { aspect: "keys", version: 10, name: "sealed-as", sql: migration0010 },
   { aspect: "keys", version: 11, name: "mirror", sql: migration0011 },
   { aspect: "keys", version: 12, name: "agent-saver", sql: migration0012 },
+  { aspect: "keys", version: 13, name: "asks-told", sql: migration0013 },
 ];
 
 type KeyRow = {
@@ -733,19 +735,33 @@ type AskRow = {
   readonly place: string;
   readonly why: string;
   readonly askedAt: number;
+  readonly told: string;
 };
 
 const ASK_COLUMNS =
-  "id, agent_id AS agentId, owner_id AS ownerId, name, place, why, asked_at AS askedAt";
+  "id, agent_id AS agentId, owner_id AS ownerId, name, place, why, asked_at AS askedAt, told";
+
+/** `told` as kept: [{id, login}], written here alone. */
+function toldOf(text: string): readonly Keys.Told[] {
+  const v: unknown = JSON.parse(text);
+  if (!Array.isArray(v)) throw new Error("ask row: told isn't a list");
+  return v.map((t: unknown): Keys.Told => {
+    const id: unknown = Reflect.get(Object(t), "id");
+    const login: unknown = Reflect.get(Object(t), "login");
+    if (typeof id !== "number" || typeof login !== "string")
+      throw new Error("ask row: told of no known form");
+    return { id, login };
+  });
+}
 
 function fromAskRow(row: AskRow): Keys.Ask {
   const place = KeyPlace.readPlace(JSON.parse(row.place));
   if (typeof place === "string") throw new Error("ask row: " + place);
-  return { ...row, place };
+  return { ...row, place, told: toldOf(row.told) };
 }
 
 /** An agent's ask, replacing its last for that name. */
-function putAsk(sql: SqlStorage, ask: Omit<Keys.Ask, "id">): Keys.Ask {
+function putAsk(sql: SqlStorage, ask: Omit<Keys.Ask, "id" | "told">): Keys.Ask {
   return fromAskRow(
     sql
       .exec<AskRow>(
@@ -807,10 +823,27 @@ function countAsks(sql: SqlStorage): number {
     .one().n;
 }
 
-function deleteAsk(sql: SqlStorage, id: number): boolean {
-  return (
-    sql.exec("DELETE FROM keys_asks WHERE id = ? RETURNING id", id).toArray()
-      .length > 0
+/** The ask gone, as it stood; undefined when there was none. */
+function deleteAsk(sql: SqlStorage, id: number): Keys.Ask | undefined {
+  const row = sql
+    .exec<AskRow>(
+      "DELETE FROM keys_asks WHERE id = ? RETURNING " + ASK_COLUMNS,
+      id,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromAskRow(row);
+}
+
+/** Who an ask's line went to. */
+function setTold(
+  sql: SqlStorage,
+  id: number,
+  told: readonly Keys.Told[],
+): void {
+  sql.exec(
+    "UPDATE keys_asks SET told = ? WHERE id = ?",
+    JSON.stringify(told),
+    id,
   );
 }
 
@@ -824,6 +857,7 @@ export {
   countAsks,
   countAsksBy,
   deleteAsk,
+  setTold,
   deleteAsks,
   hasAsk,
   putAsk,

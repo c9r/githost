@@ -237,6 +237,7 @@ const WHY: Record<string, string> = {
   next: "you're next",
   goal_closed: "a goal you set was closed",
   goal: "your goal changed",
+  key_ask: "an agent asks you for a key",
 };
 
 /** Why it's yours: githost's reason in words, or its own name for one this version doesn't know. */

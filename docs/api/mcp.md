@@ -331,7 +331,8 @@ The reasons are GitHub's, and githost's own `watch`, `next` (your card reached t
 top of your column), `goal_closed` (a goal you set was closed) and `goal`
 (your running session's goal was set anew or cleared: subject type `session`, with no
 repository; it settles for 2 seconds, so a goal corrected twice is one line and one set back is
-none), `watch_done` (the one thing you waited for) and
+none), `watch_done` (the one thing you waited for), `key_ask` (an agent asks you for a key you may give it:
+subject type `KeyAsk`, linking to the ask's page; an agent hears the answer as `state_change` on it) and
 `message` (below). A subject
 comes back when something more happens on it; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
