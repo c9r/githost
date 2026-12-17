@@ -71,6 +71,8 @@ export function backupBucket(r2: R2Bucket): BackupBucket {
     begin: async (key) => (await r2.createMultipartUpload(key)).uploadId,
     part: async (key, uploadId, partNumber, body, size) => {
       const h = hashed(body, size);
+      // If the part fails, its digest is abandoned: its rejection is expected, not unhandled (rev-eng).
+      h.sha256.catch(() => undefined);
       const p = await r2
         .resumeMultipartUpload(key, uploadId)
         .uploadPart(partNumber, h.stream);
