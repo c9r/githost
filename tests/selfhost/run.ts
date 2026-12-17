@@ -39,6 +39,7 @@ import { ROLLBACK_FLOOR } from "../../config/rollback-floor.ts";
 import { WORKERS } from "../../config/workers.ts";
 import {
   dockerfileInputs,
+  ignoredInputs,
   imageTag,
   root,
 } from "../../scripts/selfhost/images.ts";
@@ -398,6 +399,12 @@ await check(
     }));
     for (const { dockerfile: df } of images) {
       const inputs = dockerfileInputs(df);
+      // The hash reads the Dockerfile; the build reads the context .dockerignore leaves it.
+      const ignored = ignoredInputs(df);
+      assert(
+        ignored.length === 0,
+        `${df}: .dockerignore leaves out ${ignored.join(", ")}, which it copies`,
+      );
       assert(inputs.includes(df), `${df}: not among its own inputs`);
       assert(/^src-[0-9a-f]{24}$/.test(imageTag(df)), `tag ${imageTag(df)}`);
       const own = members.find((m) => m.dir === dirOf(join(root, df)));
@@ -447,6 +454,15 @@ await check(
           `${df}: workspace member ${dir} isn't among its inputs`,
         );
     }
+    // A scratch context: .dockerignore's last matching rule decides, for a path or a parent of it.
+    const ctx = join(dir, "ignore");
+    mkdirSync(join(ctx, "d"), { recursive: true });
+    writeFileSync(
+      join(ctx, "Dockerfile"),
+      "FROM x\nCOPY a.txt b.txt d/c.txt d/e.txt /src/\n",
+    );
+    writeFileSync(join(ctx, ".dockerignore"), "*\n!a.txt\n!d/\nd/e.*\n");
+    eqSet(ignoredInputs("Dockerfile", ctx), ["b.txt", "d/e.txt"], "ignored");
     // A scratch repository: COPY sources are inputs, --from copies aren't, COPY . is refused.
     const g = join(dir, "repo");
     execFileSync("git", ["init", "-q", g]);
