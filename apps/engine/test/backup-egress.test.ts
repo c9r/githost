@@ -283,6 +283,30 @@ void describe("backupEgress's bucket", () => {
     assert.equal((await call(h, "PUT", part, "xyz")).status, 200);
   });
 
+  void it("answers a marker's sha256 as it is, whatever was asked, and reads back an object whose marker isn't 64 hex", async () => {
+    const h = harness();
+    const key = "githost.example/packs/w/o/r/m.pack";
+    const bytes = Buffer.from("the pack");
+    // Stored in parts: no checksum kept.
+    h.bucket.objects.set(key, bytes);
+    // A marker that names something else is answered as it is: the Container sees a mismatch.
+    h.bucket.objects.set(key + ".sha256", Buffer.from("ab".repeat(32)));
+    const other = await call(h, "HEAD", key);
+    assert.equal(
+      sha256OfDigest(other.headers.get(CONTENT_DIGEST)),
+      "ab".repeat(32),
+    );
+    assert.equal(other.headers.get("x-object-proved"), "marker");
+    // One that doesn't parse vouches for nothing: the object is read back.
+    h.bucket.objects.set(key + ".sha256", Buffer.from("not a sum"));
+    const read = await call(h, "HEAD", key);
+    assert.equal(
+      sha256OfDigest(read.headers.get(CONTENT_DIGEST)),
+      sha256(bytes),
+    );
+    assert.equal(read.headers.get("x-object-proved"), "read");
+  });
+
   void it("streams a body to the bucket as it came, at its stated length", async () => {
     const h = harness();
     const req = new Request(B + "githost.example/backups/1/a", {
@@ -331,13 +355,22 @@ void describe("backupEgress's bucket", () => {
       [...(h.bucket.objects.get(key) ?? [])],
       [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3],
     );
-    // R2 keeps no sha256 of a write in parts: a HEAD reads it back and hashes it.
+    // R2 keeps no sha256 of a write in parts: with no marker, a HEAD reads it back and hashes it.
+    const whole = sha256(Buffer.from([1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3]));
     const head = await call(h, "HEAD", key);
-    assert.equal(
-      sha256OfDigest(head.headers.get(CONTENT_DIGEST)),
-      sha256(Buffer.from([1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3])),
-    );
+    assert.equal(sha256OfDigest(head.headers.get(CONTENT_DIGEST)), whole);
+    assert.equal(head.headers.get("x-object-proved"), "read");
     assert.ok(h.bucket.seen.includes(`digest ${key}`));
+    // Once its marker is written, a HEAD answers it, and reads the object no more.
+    assert.equal((await call(h, "PUT", key + ".sha256", whole)).status, 200);
+    const reads = h.bucket.seen.filter((x) => x === `digest ${key}`).length;
+    const marked = await call(h, "HEAD", key);
+    assert.equal(sha256OfDigest(marked.headers.get(CONTENT_DIGEST)), whole);
+    assert.equal(marked.headers.get("x-object-proved"), "marker");
+    assert.equal(
+      h.bucket.seen.filter((x) => x === `digest ${key}`).length,
+      reads,
+    );
     const big = await backupEgress(
       new Request(`${B}${key}2`, {
         method: "PUT",

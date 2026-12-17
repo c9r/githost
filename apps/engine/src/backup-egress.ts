@@ -26,9 +26,9 @@
 //
 // At most three subrequests a request: the call itself (to the origin, both ways streamed, a redirect
 // handed back and never followed; or one R2 call, its body streamed at its stated length, or for a
-// HEAD of an object R2 kept no sha256 of, two: its head and its bytes), and, when it was accepted,
-// telling BackupDomain, which keeps the Container from being stopped as idle while it works
-// (backup-domain.ts IDLE_MS).
+// HEAD of an object R2 kept no sha256 of, up to three: its head, its marker, and with none its bytes),
+// and, when a write was accepted, telling BackupDomain, which keeps the Container from being stopped
+// as idle while it works (backup-domain.ts IDLE_MS). A HEAD tells it nothing, so its three are its all.
 import {
   REPORT_MAX_BYTES,
   parseReport,
@@ -64,6 +64,35 @@ const BUCKET_PATH = "/bucket/";
  * would look missing and be sent again, into the bucket lock's refusal (rev-eng).
  */
 const OBJECT_SIZE = "x-object-size";
+/**
+ * How a HEAD knows the sha256 it answers: R2's own checksum of a whole write ("checksum"), the
+ * marker written once an object in parts was read back and proved ("marker"), or a read of it now
+ * ("read"), after which the Container writes its marker, so the next run reads it no more.
+ */
+const OBJECT_PROVED = "x-object-proved";
+type ProvedBy = "checksum" | "marker" | "read";
+/**
+ * Where an object written in parts has its sha256 kept, once it was read back and found to be what
+ * was sent: `<key>.sha256`, a whole write (so R2 checks it too) of the 64 hex. Written only after
+ * that proof, so its being there vouches for the object; a stored object that failed its proof has
+ * none, and is read back every time.
+ */
+const MARKER_SUFFIX = ".sha256";
+
+/** The sha256 an object's marker gives, or null for none, or one that isn't 64 hex (read it back then). */
+async function markerOf(
+  bucket: BackupBucket,
+  key: string,
+): Promise<string | null> {
+  const got = await bucket.get(key + MARKER_SUFFIX);
+  if (got === null) return null;
+  if (got.size > 128) {
+    await got.body.cancel();
+    return null;
+  }
+  const text = (await new Response(got.body).text()).trim();
+  return /^[0-9a-f]{64}$/.test(text) ? text : null;
+}
 
 /**
  * The most one write carries: an object put whole, or one part of one put in parts. A Container's
@@ -210,18 +239,24 @@ async function bucketCall(
     if (req.method === "HEAD") {
       const head = await bucket.head(key);
       if (head === null) return new Response(null, { status: 404 });
-      const whole =
-        head.sha256 === null
-          ? await bucket.digest(key)
-          : { ...head, sha256: head.sha256 };
-      return whole === null
+      const answer = (size: number, sha256: string, from: ProvedBy) =>
+        new Response(null, {
+          headers: {
+            [OBJECT_SIZE]: String(size),
+            [CONTENT_DIGEST]: contentDigest(sha256),
+            [OBJECT_PROVED]: from,
+          },
+        });
+      if (head.sha256 !== null)
+        return answer(head.size, head.sha256, "checksum");
+      // Written in parts, so R2 kept no sha256: its marker's, if one was written once it was proved;
+      // whatever the marker says, even what the Container didn't ask about, so a mismatch is seen.
+      const marked = await markerOf(bucket, key);
+      if (marked !== null) return answer(head.size, marked, "marker");
+      const read = await bucket.digest(key);
+      return read === null
         ? new Response(null, { status: 404 })
-        : new Response(null, {
-            headers: {
-              [OBJECT_SIZE]: String(whole.size),
-              [CONTENT_DIGEST]: contentDigest(whole.sha256),
-            },
-          });
+        : answer(read.size, read.sha256, "read");
     }
     const got = await bucket.get(key);
     return got === null
@@ -434,4 +469,11 @@ async function witnessed(answer: Response): Promise<Response> {
 }
 
 export type { BackupBucket, BucketObject, BucketPart };
-export { BACKUP_EGRESS_HOST, BUCKET_PATH, PART_BYTES, backupEgress };
+export {
+  BACKUP_EGRESS_HOST,
+  BUCKET_PATH,
+  MARKER_SUFFIX,
+  OBJECT_PROVED,
+  PART_BYTES,
+  backupEgress,
+};

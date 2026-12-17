@@ -51,6 +51,8 @@ import {
 export interface Stored {
   size: number;
   sha256: string | null;
+  /** True when the sha256 came from reading the object back just now: it wants its marker written. */
+  read?: boolean;
 }
 
 /** Where a copy is kept: what upload and download need of a bucket. */
@@ -59,6 +61,11 @@ export interface Target {
   head(key: string): Promise<Stored | null>;
   /** Store `file`, whose sha256 (hex) is `sha256`: the bucket refuses it if what arrives differs. */
   put(key: string, file: string, sha256: string): Promise<void>;
+  /**
+   * Record that the object under `key`, read back, is `sha256`, so it isn't read back again (the
+   * egress's MARKER_SUFFIX). Only a target that reads back what it can't keep a checksum of has it.
+   */
+  mark?(key: string, sha256: string): Promise<void>;
   getJson<T>(key: string): Promise<T | null>;
   putJson(key: string, value: unknown): Promise<void>;
   /** Write the object to `file`; returns its size. */
@@ -406,6 +413,22 @@ export function bindingTarget(base: string): Target {
     const stored = await head(key);
     if (stored?.sha256 !== sha256)
       throw new StoredChanged(key, sha256, stored?.sha256 ?? null);
+    await mark(key, sha256);
+  }
+
+  /**
+   * The marker that vouches for an object in parts, once it's been read back and found whole
+   * (the egress's MARKER_SUFFIX): best effort, since without it the object is only read back again.
+   */
+  async function mark(key: string, sha256: string): Promise<void> {
+    const bytes = Buffer.from(sha256);
+    const r = await send("PUT", `${key}.sha256`, "", {
+      stream: () => Readable.from([bytes]),
+      size: bytes.length,
+      type: "text/plain",
+      sha256: sha256Bytes(bytes),
+    }).catch(() => undefined);
+    await r?.arrayBuffer();
   }
 
   async function head(key: string): Promise<Stored | null> {
@@ -421,11 +444,17 @@ export function bindingTarget(base: string): Target {
     const sum = sha256OfDigest(r.headers.get(CONTENT_DIGEST));
     if (sum === undefined)
       throw new Error(`HEAD ${key}: no sha-256 Content-Digest in the answer`);
-    return { size, sha256: sum };
+    // The egress's OBJECT_PROVED: "read" when it read the object back to answer.
+    return {
+      size,
+      sha256: sum,
+      read: r.headers.get("x-object-proved") === "read",
+    };
   }
 
   return {
     head,
+    mark,
     async put(key, file, sha256) {
       const size = statSync(file).size;
       if (size > PART_BYTES) return putParts(key, file, size, sha256);
@@ -667,6 +696,9 @@ export async function upload(
           const key = n === 1 ? base : `${base}.${String(n)}`;
           const stored = await timed(() => target.head(key));
           if (stored?.sha256 === sha256) {
+            // Proved by a read just now (in parts, and no marker yet): marked, so it's read no more.
+            if (stored.read === true && target.mark !== undefined)
+              await timed(() => target.mark!(key, sha256));
             listed.push({ path, key, size, sha256 });
             out.packsHeld++;
             return;

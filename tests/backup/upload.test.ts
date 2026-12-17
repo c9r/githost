@@ -478,7 +478,7 @@ void test("through BackupEgress's binding: the Container's upload and download, 
       bytes,
     );
     assert.deepEqual(
-      store.seen.filter((s) => s.endsWith(key) || s.includes(`${key} `)),
+      store.seen.filter((s) => s.includes(key)),
       [
         `head ${key}`,
         `begin ${key}`,
@@ -486,11 +486,26 @@ void test("through BackupEgress's binding: the Container's upload and download, 
         `part ${key} 2`,
         `part ${key} 3`,
         `complete ${key}`,
-        // Read back whole: R2 keeps no sha256 of a write in parts.
+        // Read back whole, R2 keeping no sha256 of a write in parts, then marked as proved.
         `head ${key}`,
+        `get ${key}.sha256`,
         `digest ${key}`,
+        `put ${key}.sha256`,
       ],
     );
+    // The next run finds it by its marker, and reads none of it.
+    const before = store.seen.length;
+    const next = backupFolder(root, "2026-12-17T23:00:00.000Z", {
+      "o/a": "pack-a.pack",
+      "o/b": "pack-b.pack",
+    });
+    writeFileSync(
+      join(next, "o", "b", "objects", "packs", "pack-b.pack"),
+      bytes,
+    );
+    const up2 = await upload(next, "githost.example", SHA, target, whole);
+    assert.equal(up2.packsHeld, 2);
+    assert.ok(!store.seen.slice(before).some((x) => x.startsWith("digest ")));
     assert.equal(store.objects.get(key)?.equals(bytes), true);
     // index.json last, and every write kept the Container's run alive.
     assert.equal(store.seen.at(-1), "put githost.example/index.json");
