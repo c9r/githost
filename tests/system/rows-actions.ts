@@ -1,0 +1,458 @@
+// Rows per agent action, whole: everything one action costs in Durable Object storage, every object
+// it reaches and every alarm it leaves behind, not one route's share. What turns a program's pace
+// (pushes, tool calls and polls per agent-hour) into rows per hour.
+//
+//   node tests/system/rows-actions.ts
+//
+// starts its own counting serve, claimed by a person (the mock IdP, as tests/system/agents.test.ts
+// claims it), with a runner and two agents in running sessions, so it prices what only agents a
+// person made do: messages between agents, a session's usage reports, the runner's polls, reports
+// and transcript appends. SYSTEM_LOG=1 shows the serve's log.
+//
+// Each action runs REPEAT times, alone, with the serve's alarms quiet before and after, and its
+// rows are everything the trace holds between. Prints a Markdown table: per action, rows read and
+// written (mean of the runs), and the objects and alarms it reached.
+import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+import { servePort } from "../port.ts";
+import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
+import { readRows, traceNow, useKey } from "./rows.ts";
+import { alarmsQuiet } from "./subrequests.ts";
+
+const TOKEN = randomBytes(12).toString("hex");
+const REPEAT = Number(process.env.REPEAT ?? "3");
+const PERSON = "rhea";
+const BASE = `http://127.0.0.1:${String(await servePort(""))}`;
+const idp = await claimIdp(BASE, [PERSON]);
+const code = randomBytes(24).toString("base64url");
+const serve = spawn(process.execPath, ["scripts/serve-system.ts"], {
+  cwd: join(import.meta.dirname, "../.."),
+  env: {
+    ...process.env,
+    ...idp.env,
+    PORT: new URL(BASE).port,
+    ACCEPTANCE_TOKEN: TOKEN,
+    ADMIN_CLAIM: code,
+    GITHOST_COUNT_SUBREQUESTS: "1",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+createInterface({ input: serve.stderr }).on("line", (l) => {
+  if (process.env.SYSTEM_LOG === "1") console.error(l);
+});
+const ready = await new Promise<boolean>((resolve) => {
+  createInterface({ input: serve.stdout }).on("line", (l) => {
+    if (l.includes("ready")) resolve(true);
+  });
+  serve.on("exit", () => {
+    resolve(false);
+  });
+});
+if (!ready)
+  throw new Error("serve exited before ready (SYSTEM_LOG=1 shows why)");
+const tmp = mkdtempSync(join(tmpdir(), "rows-actions-"));
+const run = promisify(execFile);
+
+interface Agent {
+  readonly name: string;
+  readonly token: string;
+}
+
+function field(v: unknown, ...keys: readonly string[]): unknown {
+  let at: unknown = v;
+  for (const k of keys) {
+    if (typeof at !== "object" || at === null) return undefined;
+    at = Reflect.get(at, k);
+  }
+  return at;
+}
+
+async function admin(path: string, body: unknown): Promise<unknown> {
+  const res = await fetch(`${BASE}/acceptance/${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (res.status !== 201) throw new Error(`${path}: ${text}`);
+  return JSON.parse(text);
+}
+
+async function agent(name: string): Promise<Agent> {
+  return {
+    name,
+    token: String(field(await admin("agents", { name }), "token")),
+  };
+}
+
+let rpc = 0;
+async function tool(who: Agent, name: string, args: unknown): Promise<unknown> {
+  const res = await fetch(BASE + "/mcp", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + who.token,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: ++rpc,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const answer: unknown = await res.json();
+  if (field(answer, "result", "isError") === true)
+    throw new Error(`${name}: ${JSON.stringify(answer).slice(0, 400)}`);
+  return field(answer, "result", "structuredContent");
+}
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const { stdout } = await run("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+      HOME: tmp,
+      GIT_AUTHOR_NAME: "rows",
+      GIT_AUTHOR_EMAIL: "rows@example.invalid",
+      GIT_COMMITTER_NAME: "rows",
+      GIT_COMMITTER_EMAIL: "rows@example.invalid",
+    },
+  });
+  return stdout;
+}
+
+const as = (who: Agent, url: string): string =>
+  url.replace("://", `://${who.name}:${who.token}@`);
+
+const suffix = Date.now().toString(36);
+const writer = await agent("act-w-" + suffix);
+const reader = await agent("act-r-" + suffix);
+const url = String(
+  field(
+    await admin("repos", {
+      name: "act-" + suffix,
+      writers: [writer.name, reader.name],
+    }),
+    "url",
+  ),
+);
+const repo = new URL(url).pathname.replace(/^\//, "").replace(/\.git$/, "");
+const work = join(tmp, "work");
+const copy = join(tmp, "copy");
+await git(tmp, "clone", "-q", as(writer, url), work);
+writeFileSync(join(work, "README.md"), "# act\n");
+await git(work, "add", ".");
+await git(work, "commit", "-q", "-m", "first");
+await git(work, "push", "-q", "origin", "HEAD:refs/heads/main");
+await git(tmp, "clone", "-q", as(reader, url), copy);
+const issue = Number(
+  field(
+    await tool(writer, "open_issue", { repo, title: "t", body: "x" }),
+    "number",
+  ),
+);
+let n = 0;
+
+/** Each action an agent takes, as the program's agents take them. */
+const ACTIONS: readonly [string, () => Promise<unknown>][] = [
+  [
+    "git push (one commit)",
+    async () => {
+      n++;
+      writeFileSync(join(work, `f${String(n)}.txt`), String(n));
+      await git(work, "add", ".");
+      await git(work, "commit", "-q", "-m", String(n));
+      await git(work, "push", "-q", "origin", "HEAD:refs/heads/main");
+    },
+  ],
+  ["git fetch (one new commit)", () => git(copy, "fetch", "-q", "origin")],
+  ["git ls-remote", () => git(copy, "ls-remote", "origin")],
+  ["whoami", () => tool(writer, "whoami", {})],
+  ["record", () => tool(writer, "record", { repo })],
+  ["read_file", () => tool(writer, "read_file", { repo, path: "README.md" })],
+  ["issues", () => tool(writer, "issues", { repo })],
+  ["issue", () => tool(writer, "issue", { repo, number: issue })],
+  [
+    "open_issue",
+    () => tool(writer, "open_issue", { repo, title: "a", body: "x" }),
+  ],
+  [
+    "comment (by the other agent)",
+    () => tool(reader, "comment", { repo, number: issue, markdown: "c" }),
+  ],
+  [
+    "commit_files",
+    async () => {
+      n++;
+      await tool(writer, "commit_files", {
+        repo,
+        message: String(n),
+        edits: [{ path: `g${String(n)}.txt`, content: String(n), base: null }],
+      });
+    },
+  ],
+  ["notifications", () => tool(writer, "notifications", {})],
+  [
+    "take_delivery, nothing waiting",
+    () => tool(writer, "take_delivery", { wait: 0 }),
+  ],
+  [
+    "take_delivery, a 25 s long-poll, nothing arrives",
+    () => tool(writer, "take_delivery", { wait: 25 }),
+  ],
+];
+
+/** One REST call that must succeed: its JSON. */
+async function rest(
+  method: string,
+  path: string,
+  token: string,
+  body?: unknown,
+  raw?: string,
+): Promise<unknown> {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type":
+        raw === undefined ? "application/json" : "application/octet-stream",
+    },
+    ...(raw !== undefined
+      ? { body: raw }
+      : body === undefined
+        ? {}
+        : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  if (res.status >= 300)
+    throw new Error(
+      `${method} ${path}: ${String(res.status)} ${text.slice(0, 400)}`,
+    );
+  return text === "" ? null : JSON.parse(text);
+}
+
+// ---- agents a person made, running on a runner (docs/api/runners.md) ----
+const person = (await claimFirstAdminSession(BASE, code, PERSON)).token;
+const runner = String(
+  field(
+    await rest("POST", "/api/v3/user/runners", person, {
+      name: "box",
+      capacity: 4,
+    }),
+    "token",
+  ),
+);
+const shop = PERSON + "/shop";
+await rest("POST", "/api/v3/user/repos", person, {
+  name: "shop",
+  private: true,
+});
+
+interface Running {
+  readonly login: string;
+  readonly session: string;
+  readonly token: string;
+}
+
+/** Make agent `name` with a grant on the shop, start it, and take its start job as the runner. */
+async function started(name: string): Promise<Running> {
+  const login = String(
+    field(
+      await rest("POST", "/api/v3/user/agents", person, {
+        name,
+        grant: {
+          permissions: { contents: "write", issues: "write" },
+          repositories: [shop],
+          budget_usd: 10,
+        },
+      }),
+      "login",
+    ),
+  );
+  await rest(
+    "PUT",
+    `/api/v3/repos/${shop}/collaborators/${encodeURIComponent(login)}`,
+    person,
+    {
+      permission: "push",
+    },
+  );
+  await tool({ name: PERSON, token: person }, "start_agent", {
+    agent: login,
+    message: "work",
+  });
+  const taken = await rest("POST", "/api/runner/jobs/take", runner, {
+    wait: 20,
+  });
+  const session = String(field(taken, "job", "session"));
+  await rest(
+    "POST",
+    `/api/runner/jobs/${String(field(taken, "job", "id"))}/ack`,
+    runner,
+    {
+      ok: true,
+      native_id: "native-" + session,
+      workdir: "/w/" + name,
+    },
+  );
+  const token = String(
+    field(
+      await rest("POST", `/api/runner/sessions/${session}/token`, runner),
+      "token",
+    ),
+  );
+  return { login, session, token };
+}
+
+const lead = await started("lead");
+const worker = await started("worker");
+const leadAgent: Agent = { name: lead.login, token: lead.token };
+const workerAgent: Agent = { name: worker.login, token: worker.token };
+let turn = 0;
+let transcriptAt = 0;
+const LINE =
+  JSON.stringify({ type: "assistant", message: "x".repeat(900) }) + "\n";
+
+/** What only running agents and their runner do. */
+const RUNNING: readonly [string, () => Promise<unknown>][] = [
+  [
+    "send, one agent to another",
+    () => tool(leadAgent, "send", { to: worker.login, text: "a message" }),
+  ],
+  [
+    "send, then the receiver takes and acks it",
+    async () => {
+      await tool(leadAgent, "send", { to: worker.login, text: "a message" });
+      const took = await tool(workerAgent, "take_delivery", { wait: 5 });
+      const id = field(took, "delivery", "id");
+      if (id !== undefined && id !== null)
+        await tool(workerAgent, "ack_delivery", { id });
+    },
+  ],
+  [
+    "report_usage, one turn (the plugin, per turn)",
+    async () => {
+      turn++;
+      await tool(workerAgent, "report_usage", {
+        session: worker.session,
+        turns: [
+          {
+            turn: `t-${String(turn)}-${suffix}`,
+            state: "idle",
+            at: new Date().toISOString(),
+            cost_usd: 0.01,
+            usage: [
+              {
+                model: "claude-opus-5-5",
+                requests: 3,
+                input_tokens: 1000,
+                output_tokens: 200,
+                cache_creation_input_tokens: 300,
+                cache_read_input_tokens: 5000,
+              },
+            ],
+          },
+        ],
+      });
+    },
+  ],
+  [
+    "runner report, two sessions unchanged (every 60 s)",
+    () =>
+      rest("POST", "/api/runner/report", runner, {
+        sessions: [lead, worker].map((r) => ({
+          session: r.session,
+          agent: r.login,
+          state: "running",
+          native_id: "native-" + r.session,
+        })),
+        folders: [],
+        disk_free: 50_000_000_000,
+        budgets: [],
+      }),
+  ],
+  [
+    "transcript append, ~1 KB (every 30 s in a turn)",
+    async () => {
+      await rest(
+        "PUT",
+        `/api/runner/sessions/${worker.session}/transcript?offset=${String(transcriptAt)}`,
+        runner,
+        undefined,
+        LINE,
+      );
+      transcriptAt += Buffer.byteLength(LINE);
+    },
+  ],
+  [
+    "runner jobs/take, nothing waiting",
+    () => rest("POST", "/api/runner/jobs/take", runner, { wait: 0 }),
+  ],
+  [
+    "session asleep, then running (a working/idle change)",
+    async () => {
+      await rest(
+        "POST",
+        `/api/runner/sessions/${worker.session}/state`,
+        runner,
+        { state: "asleep" },
+      );
+      await rest(
+        "POST",
+        `/api/runner/sessions/${worker.session}/state`,
+        runner,
+        { state: "running" },
+      );
+    },
+  ],
+  [
+    "session token refresh (hourly)",
+    () => rest("POST", `/api/runner/sessions/${worker.session}/token`, runner),
+  ],
+];
+
+const rows: string[] = [
+  "| Action | Read | Written | What it reached (invocations per action) |",
+  "|---|--:|--:|---|",
+];
+for (const [name, act] of [...RUNNING, ...ACTIONS]) {
+  await act(); // warm: a first use's own costs (a cache's fill) aren't the action's
+  await alarmsQuiet(BASE);
+  const since = await traceNow(BASE);
+  for (let i = 0; i < REPEAT; i++) await act();
+  await alarmsQuiet(BASE);
+  const uses = await readRows(BASE, since);
+  const read = uses.reduce((s, u) => s + u.read, 0) / REPEAT;
+  const written = uses.reduce((s, u) => s + u.written, 0) / REPEAT;
+  const reached = new Map<string, number>();
+  for (const u of uses)
+    reached.set(useKey(u), (reached.get(useKey(u)) ?? 0) + 1);
+  const what = [...reached]
+    .sort(([, a], [, b]) => b - a)
+    .map(
+      ([k, c]) => `${k}${c === REPEAT ? "" : ` ×${(c / REPEAT).toFixed(1)}`}`,
+    )
+    .join("; ");
+  rows.push(
+    `| ${name} | ${String(Math.round(read))} | ${String(Math.round(written))} | ${what} |`,
+  );
+  console.error(
+    `${name}: ${String(Math.round(read))} read, ${String(Math.round(written))} written`,
+  );
+}
+console.log(rows.join("\n"));
+rmSync(tmp, { recursive: true, force: true });
+serve.kill("SIGTERM");
+await idp.close();
