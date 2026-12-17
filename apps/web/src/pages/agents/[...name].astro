@@ -500,7 +500,8 @@ const haltRunner = live === undefined ? null : (() => {
     <div class="pf">
       {/* A person's profile leads with what they did, not a count of it: one tally ("10 pushes") said
           nothing the feed below doesn't say better. */}
-      {events.length === 0 && <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>}
+      {/* With nothing yet, this stands where the first section would, under the h1, so an h2. */}
+      {events.length === 0 && <Blankslate icon="pulse" title="No activity yet" level={2}>{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>}
       {events.length > 0 && (
         <section aria-labelledby="act-h" class="pf-sec">
           <div class="pf-head"><h2 id="act-h">Latest activity</h2><a class="pf-more" href={tabPath("activity")}>All activity</a></div>

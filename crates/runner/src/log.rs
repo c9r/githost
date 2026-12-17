@@ -4,6 +4,8 @@
 //! masker holds back a tail that could be the start of a secret, so a value split across two
 //! writes (or two flushes) is still caught.
 
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MASK: &[u8] = b"***";
@@ -111,6 +113,105 @@ impl Masker {
 pub trait Sink: Send {
     /// Post part `seq`.
     fn part(&mut self, seq: u32, bytes: &[u8]);
+    /// What went wrong with parts since last asked, for the job's own log.
+    fn notes(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The job is finishing: post what waits, for a bounded time.
+    fn close(&mut self) {}
+}
+
+/// How many live parts may wait on githost. Past that a part is dropped and the job's log says so:
+/// a step's output never waits on the gateway, whose post can take 4 tries of 120 s each.
+pub const PARTS_QUEUED: usize = 16;
+/// How long a finishing job waits for its queued parts before leaving them (the whole log has them).
+pub const PARTS_DRAIN: Duration = Duration::from_secs(30);
+
+/// Posts one part to githost: Err with what it answered.
+pub type Post = Arc<dyn Fn(u32, &[u8]) -> Result<(), String> + Send + Sync>;
+
+/// Live parts posted from a thread of their own, through a bounded queue, so the step's output loop
+/// (and its pipes) never wait on githost. A part refused or dropped is said in the job's log.
+pub struct Poster {
+    post: Post,
+    queue: Option<SyncSender<(u32, Vec<u8>)>>,
+    /// Said when the thread has posted everything it was given.
+    done: Option<Receiver<()>>,
+    notes: Arc<Mutex<Vec<String>>>,
+    drain: Duration,
+}
+
+impl Poster {
+    pub fn new(post: Post) -> Poster {
+        Poster {
+            post,
+            queue: None,
+            done: None,
+            notes: Arc::default(),
+            drain: PARTS_DRAIN,
+        }
+    }
+
+    fn note(notes: &Mutex<Vec<String>>, n: String) {
+        notes.lock().unwrap_or_else(|e| e.into_inner()).push(n);
+    }
+
+    /// The queue, its thread started at the first part.
+    fn queue(&mut self) -> Option<&SyncSender<(u32, Vec<u8>)>> {
+        if self.queue.is_none() && self.done.is_none() {
+            let (tx, rx) = mpsc::sync_channel::<(u32, Vec<u8>)>(PARTS_QUEUED);
+            let (done_tx, done_rx) = mpsc::channel();
+            let (post, notes) = (self.post.clone(), self.notes.clone());
+            let spawned = std::thread::Builder::new().name("log-parts".into()).spawn(move || {
+                for (seq, bytes) in rx {
+                    if let Err(e) = post(seq, &bytes) {
+                        Poster::note(&notes, format!("Live log part {seq} wasn't posted ({e}); the stored log has it."));
+                    }
+                }
+                let _ = done_tx.send(());
+            });
+            if spawned.is_ok() {
+                self.queue = Some(tx);
+                self.done = Some(done_rx);
+            }
+        }
+        self.queue.as_ref()
+    }
+}
+
+impl Sink for Poster {
+    fn part(&mut self, seq: u32, bytes: &[u8]) {
+        let why = match self.queue().map(|q| q.try_send((seq, bytes.to_vec()))) {
+            Some(Ok(())) => return,
+            Some(Err(TrySendError::Full(_))) => {
+                format!("{PARTS_QUEUED} parts were already waiting on githost")
+            }
+            Some(Err(TrySendError::Disconnected(_))) | None => {
+                "its poster wasn't running".to_string()
+            }
+        };
+        Poster::note(
+            &self.notes,
+            format!("Live log part {seq} was dropped: {why}; the stored log has it."),
+        );
+    }
+
+    fn notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut *self.notes.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn close(&mut self) {
+        self.queue = None;
+        if let Some(done) = self.done.take()
+            && done.recv_timeout(self.drain).is_err()
+        {
+            let left = format!(
+                "Live log parts still waiting on githost after {} s were left; the stored log has them.",
+                self.drain.as_secs()
+            );
+            Poster::note(&self.notes, left);
+        }
+    }
 }
 
 pub struct JobLog<S: Sink> {
@@ -190,13 +291,25 @@ impl<S: Sink> JobLog<S> {
         if !self.part.is_empty() && self.last_flush.elapsed() >= FLUSH_EVERY {
             self.flush_parts(true);
         }
+        for n in self.sink.notes() {
+            self.line(&format!("##[warning]{n}"));
+        }
     }
 
-    /// Flush what the masker holds and the last part; returns the whole log.
+    /// Flush what the masker holds and the last part; returns the whole log, with what went wrong
+    /// posting its parts.
     pub fn finish(mut self) -> Vec<u8> {
         let m = self.masker.finish();
         self.append(&m);
         self.flush_parts(true);
+        self.sink.close();
+        if !self.truncated {
+            for n in self.sink.notes() {
+                let line = format!("{} ##[warning]{n}\n", timestamp());
+                self.whole
+                    .extend_from_slice(self.masker.mask_str(&line).as_bytes());
+            }
+        }
         self.whole
     }
 
@@ -276,6 +389,76 @@ mod tests {
         fn part(&mut self, seq: u32, bytes: &[u8]) {
             self.0.lock().unwrap().push((seq, bytes.to_vec()));
         }
+    }
+
+    #[test]
+    fn a_gateway_that_hangs_on_a_part_never_holds_up_the_steps_output() {
+        // githost takes the first part and never answers, as the runs that went quiet (880, 890, 929, 939).
+        let (release, hang) = std::sync::mpsc::channel::<()>();
+        let hang = std::sync::Mutex::new(hang);
+        let mut poster = Poster::new(std::sync::Arc::new(move |_, _| {
+            let _ = hang.lock().unwrap().recv();
+            Ok(())
+        }));
+        poster.drain = Duration::from_millis(100);
+        let mut log = JobLog::new(poster, Masker::new());
+        let at = Instant::now();
+        let chunk = vec![b'x'; PART_MAX];
+        for _ in 0..PARTS_QUEUED + 4 {
+            log.write(&chunk);
+        }
+        log.tick();
+        assert!(
+            at.elapsed() < Duration::from_secs(5),
+            "the output loop waited {:?}",
+            at.elapsed()
+        );
+        let whole = log.finish();
+        assert!(
+            at.elapsed() < Duration::from_secs(5),
+            "finishing waited {:?}",
+            at.elapsed()
+        );
+        let text = String::from_utf8_lossy(&whole[(PARTS_QUEUED + 4) * PART_MAX..]).into_owned();
+        // The first part hangs in the post, the queue holds the next ones, and the rest are dropped.
+        let dropped = format!(
+            "Live log part {} was dropped: {PARTS_QUEUED} parts were already waiting on githost",
+            PARTS_QUEUED + 1
+        );
+        assert!(text.contains(&format!("##[warning]{dropped}")), "{text}");
+        assert!(text.contains("Live log part 19 was dropped"), "{text}");
+        assert!(
+            text.contains("##[warning]Live log parts still waiting on githost after 0 s were left"),
+            "{text}"
+        );
+        drop(release);
+    }
+
+    #[test]
+    fn a_part_githost_refuses_is_said_in_the_jobs_log_by_number_and_status() {
+        let mut log = JobLog::new(
+            Poster::new(std::sync::Arc::new(|seq, _| {
+                if seq == 1 {
+                    Err("posting a log part: githost answered 413".to_string())
+                } else {
+                    Ok(())
+                }
+            })),
+            Masker::new(),
+        );
+        let chunk = vec![b'y'; PART_MAX];
+        for _ in 0..3 {
+            log.write(&chunk);
+        }
+        let text = String::from_utf8_lossy(&log.finish()[3 * PART_MAX..]).into_owned();
+        assert!(
+            text.contains("##[warning]Live log part 1 wasn't posted (posting a log part: githost answered 413); the stored log has it."),
+            "{text}"
+        );
+        assert!(
+            !text.contains("part 0") && !text.contains("part 2"),
+            "{text}"
+        );
     }
 
     #[test]
