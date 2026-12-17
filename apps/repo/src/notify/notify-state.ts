@@ -229,14 +229,19 @@ function subjectChange(
       };
     }
     case "issues.closed":
-    case "pulls.closed":
       return facet("state", "open", "closed");
+    // A merge writes pulls.merged and then pulls.closed saying `merged` (recordMerged), in one
+    // transaction: both are the one move from open to merged, so the line says only "merged",
+    // whichever comes first.
+    case "pulls.closed":
+      return p.merged === true
+        ? facet("state", "open", "merged")
+        : facet("state", "open", "closed");
     case "issues.reopened":
     case "pulls.reopened":
       return facet("state", "closed", "open");
-    // A merge closes first, in the same transaction: the one facet, so the line says only "merged".
     case "pulls.merged":
-      return facet("state", "closed", "merged");
+      return facet("state", "open", "merged");
     case "pulls.ready_for_review":
       return facet("draft", "1", "0");
     case "pulls.converted_to_draft":

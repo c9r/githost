@@ -346,6 +346,7 @@ interface ThreadsAnswer extends Withheld {
 }
 
 interface CountAnswer extends Withheld {
+  /** The unread open threads, at most 100: past 99 a reader shows "99+". */
   readonly unread: number;
 }
 
