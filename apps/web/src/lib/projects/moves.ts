@@ -150,7 +150,9 @@ export interface RawSet {
 /**
  * `op=set`, as roadmap-ux's RoadmapLayout and a table's cell post it: one `value:<fieldId>` per
  * field (a date YYYY-MM-DD, an option's or iteration's id, a number, text; empty clears it), and
- * `clear=1` to clear every field the form names.
+ * `clear=1` to clear every field the form names. A form that shows several fields may say what each
+ * held as it was drawn, `was:<fieldId>`: a value posted unchanged is left out, so the write and its
+ * outcome name only what the person changed (unless nothing changed, when every value stays).
  */
 export interface SetForm {
   readonly op: "set";
@@ -560,6 +562,15 @@ export function writeFormOf(
       sets.push({ fieldId, raw: clear || raw === "" ? null : raw });
     }
     if (sets.length === 0) return { bad: "the form sets nothing" };
+    const was = (fieldId: number): string | undefined => {
+      const w = form.get(`was:${fieldId}`);
+      return typeof w === "string" ? w.trim() : undefined;
+    };
+    const changed = clear
+      ? sets
+      : sets.filter((x) => was(x.fieldId) !== (x.raw ?? ""));
+    if (changed.length > 0 && changed.length < sets.length)
+      sets.splice(0, sets.length, ...changed);
     if (sets.length > MAX_VALUES)
       return { bad: "the form sets too many values" };
     return {
