@@ -32,13 +32,13 @@ interface AgentGithost {
     readonly token: string | undefined;
   };
   /**
-   * The owner's claude.ai sign-in for opted-in agents under Remote Control (agent-login.ts): CLAUDE_LOGIN, the one
-   * account whose agents may hold it, and the half that seals it (CLAUDE_PUBLIC_KEYS).
+   * The keys ring codespace secrets are sealed to: what opens the owner's Claude credential and a person's Remote
+   * Control login (KEYS_PRIVATE_KEYS), and what seals a refreshed login back (KEYS_PUBLIC_KEYS, the same value repo
+   * has). Either "" or undefined: no codespace secret opens here.
    */
-  readonly login: {
-    readonly text: string | undefined;
-    readonly account: string;
-    readonly publicKeys: string;
+  readonly keys: {
+    readonly open: string | undefined;
+    readonly seal: string;
   };
   readonly send: (request: Request) => Promise<Response>;
 }
@@ -135,6 +135,10 @@ async function used(
     throw new Error("githost answered " + String(response.status));
 }
 
+/** What an account's codespace secret is bound to: as repo's Codespaces.boxContext, at an account's level. */
+const secretContext = (accountId: number, name: string): string =>
+  "codespace-secret a" + String(accountId) + " " + name;
+
 /** What a key's box is bound to: as auth's claude.ts boxContext. */
 const boxContext = (ownerId: number): string =>
   "claude-key a" + String(ownerId);
@@ -210,6 +214,40 @@ async function spendOf(
   const from = (spend: AgentSpend): AgentSpend =>
     spend.may && typeof budgetId === "number" ? { ...spend, budgetId } : spend;
   const box = part("box");
+  const name = part("name");
+  if (name === "CLAUDE_CODE_OAUTH_TOKEN" || name === "ANTHROPIC_API_KEY") {
+    // The owner's own codespace secret (program projects/keys/notebooks/codespace-secrets.md), opened in memory
+    // for this call only. A value pasted with a trailing newline is the same token.
+    const opened =
+      typeof box === "string" && githost.keys.open !== undefined
+        ? (
+            await openBox(
+              githost.keys.open,
+              secretContext(of.ownerId, name),
+              box,
+            )
+          )?.trim()
+        : undefined;
+    return opened === undefined || opened === ""
+      ? {
+          may: false,
+          message:
+            "githost can't open this agent's " +
+            name +
+            " codespace secret: set it again",
+        }
+      : from(
+          onlyToAnthropic(githost, {
+            may: true,
+            kind:
+              name === "CLAUDE_CODE_OAUTH_TOKEN" ||
+              SUBSCRIPTION_TOKEN.test(opened)
+                ? "token"
+                : "key",
+            key: opened,
+          }),
+        );
+  }
   if (box === null) {
     // auth said whose agent it is, from its own record. Checked against this Worker's setting too, so
     // neither one alone gives the token to an account.
@@ -288,4 +326,12 @@ export type {
   AgentSpend as Spend,
   AgentUsed as Used,
 };
-export { boxContext, callAs, claimOf, keyRefused, spendOf, used };
+export {
+  boxContext,
+  callAs,
+  claimOf,
+  keyRefused,
+  secretContext,
+  spendOf,
+  used,
+};

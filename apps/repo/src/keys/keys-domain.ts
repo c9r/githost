@@ -26,6 +26,9 @@ import * as Codespaces from "../codespaces/codespaces.ts";
 import * as CodespacesHttp from "../codespaces/codespaces-http.ts";
 import { CODESPACES_ROUTES } from "../codespaces/codespaces-routes.ts";
 import * as CodespacesSql from "../codespaces/codespaces-sql.ts";
+import * as CodespacesClaudeHttp from "../codespaces/codespaces-claude-http.ts";
+import { CODESPACES_CLAUDE_ROUTES } from "../codespaces/codespaces-claude-routes.ts";
+import * as CodespacesClaudeSql from "../codespaces/codespaces-claude-sql.ts";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -121,10 +124,25 @@ class KeysDomain extends DurableObject<Env> {
         type: "not-found",
         message: "Not Found",
       });
-    const matched = matchRoute(CODESPACES_ROUTES, request.method, url.pathname);
+    const claude = url.pathname.startsWith("/codespaces/claude/");
+    const matched = matchRoute(
+      claude ? CODESPACES_CLAUDE_ROUTES : CODESPACES_ROUTES,
+      request.method,
+      url.pathname,
+    );
     requireAccepted(matched.route, opened);
     CodespacesHttp.requireScope(scope, opened);
-    applyAspectMigrations(this.ctx.storage, CodespacesSql.migrations);
+    applyAspectMigrations(this.ctx.storage, [
+      ...CodespacesSql.migrations,
+      ...CodespacesClaudeSql.migrations,
+    ]);
+    if (claude)
+      return await CodespacesClaudeHttp.answer(
+        { storage: this.ctx.storage, sql: this.ctx.storage.sql },
+        request,
+        matched,
+        opened,
+      );
     return await CodespacesHttp.answer(
       {
         env: this.env,

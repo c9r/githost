@@ -154,12 +154,35 @@ interface TimelineSession extends TimelineBase {
   readonly by: number | null;
 }
 
+/**
+ * Someone's visit to the agent's machine (program#394): the `machine` acts one person did on it, each within
+ * VISIT_GAP_MS of the one before, folded into one event as they're read, so every page and tool says it
+ * as one line. Read with the acts (kind `act`); `at` is its last act's.
+ */
+interface TimelineVisit extends TimelineBase {
+  readonly kind: "visit";
+  readonly by: Audit.By | null;
+  /** Its first act and its last, ms. */
+  readonly from: number;
+  readonly to: number;
+  /** The agent's session it was in, as its last act said. */
+  readonly session: string | null;
+  /** How many shells it opened, files it took out, and files it put in. */
+  readonly shell: number;
+  readonly took: number;
+  readonly put: number;
+}
+
+/** A gap with nothing done that ends a visit: the design's ten minutes. */
+const VISIT_GAP_MS = 10 * 60_000;
+
 type TimelineEvent =
   | TimelineMessage
   | TimelineStatus
   | TimelinePush
   | TimelineAct
-  | TimelineSession;
+  | TimelineSession
+  | TimelineVisit;
 
 /** Whose: one agent's, those of the agents one account made, or every agent's here. */
 type TimelineOf =
@@ -216,5 +239,6 @@ export type {
   TimelineRecordBody as RecordBody,
   TimelineRecorded as Recorded,
   TimelineStatus as StatusEvent,
+  TimelineVisit as Visit,
 };
-export { KINDS, MAX_AGENTS, MAX_PAGE, MAX_RECORD, MAX_TEXT };
+export { KINDS, MAX_AGENTS, MAX_PAGE, MAX_RECORD, MAX_TEXT, VISIT_GAP_MS };

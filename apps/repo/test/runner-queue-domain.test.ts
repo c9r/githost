@@ -118,6 +118,9 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       f.booted = v;
     },
     ports: {
+      async machine(runner, op) {
+        return Response.json({ runner, op });
+      },
       async forget(runner) {
         f.forgets.push(runner);
         return f.forgot;
