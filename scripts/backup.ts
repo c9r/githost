@@ -272,6 +272,51 @@ export function client(
 
 const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
 
+/**
+ * The exports this process holds open, by id, each with how to drop it. A signal (a Container
+ * stopped, a run timed out, Ctrl-C) ends Node without running exportRepo's `finally`, and an export
+ * left open keeps its snapshot's triggers on the repository: on 2026-12-16 one left open by a run
+ * that died mid-download made every write to githost/program fail once a deploy added a column
+ * (program projects/selfhost/notebooks/restore-plan.md). So a signal drops them first. A SIGKILL
+ * can't be caught: the server's lease on a snapshot is the guard for that.
+ */
+const openExports = new Map<string, () => Promise<unknown>>();
+
+/** The signals dropExportsOnSignal answers, with the exit code each would have given. */
+const SIGNALS = [
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+  ["SIGHUP", 129],
+] as const;
+
+/**
+ * Drop every export this process holds open, waiting at most `ms` for the server. For whatever ends
+ * a run with process.exit rather than by returning: exportRepo's `finally` doesn't run then.
+ */
+export async function dropOpenExports(ms = 20_000): Promise<void> {
+  if (openExports.size === 0) return;
+  log(`dropping ${openExports.size} open export(s) first`);
+  await Promise.race([
+    Promise.allSettled([...openExports.values()].map((drop) => drop())),
+    new Promise<void>((done) => setTimeout(done, ms).unref()),
+  ]);
+}
+
+/**
+ * On SIGTERM, SIGINT or SIGHUP: drop every export this process holds open (dropOpenExports), then
+ * exit with the signal's code. Install it once, where a run starts.
+ */
+export function dropExportsOnSignal(ms = 20_000): void {
+  let dropping = false;
+  for (const [signal, code] of SIGNALS)
+    process.on(signal, () => {
+      if (dropping) return;
+      dropping = true;
+      log(`${signal}`);
+      void dropOpenExports(ms).finally(() => process.exit(code));
+    });
+}
+
 /** `owner/name` split; a bare name is the acceptance organization's, as main's POST /api/repos defaulted it. */
 function ownerAndName(full: string): { owner: string; name: string } {
   const [owner = "", name = ""] = full.includes("/")
@@ -471,6 +516,9 @@ export async function exportRepo(
   const { owner, name } = ownerAndName(full);
   const api = repoPath(owner + "/" + name);
   const m = await c.json<Manifest>("POST", `${api}/export`);
+  const drop = () =>
+    c.req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] });
+  openExports.set(m.id, drop);
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
   const contents: Contents = { tables: {}, objects: [] };
   try {
@@ -543,9 +591,8 @@ export async function exportRepo(
       used: keys.used.length,
     };
   } finally {
-    await c
-      .req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] })
-      .catch(() => {});
+    openExports.delete(m.id);
+    await drop().catch(() => {});
   }
   contents.complete = true;
   contents.seconds = (Date.now() - t0) / 1000;
@@ -1394,6 +1441,7 @@ export async function restoreAll(
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  dropExportsOnSignal();
   // The command and its operands; an empty one ("") reads as missing, as does an unset variable.
   const [cmd, a, b] = process.argv
     .slice(2, 5)
