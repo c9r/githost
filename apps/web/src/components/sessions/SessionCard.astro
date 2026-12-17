@@ -3,8 +3,9 @@
  * The agent's session at a glance, in its profile card (ProfileLayout's `aside`), so every tab of
  * the agent's page answers "is it working, asleep or stuck" first, and offers what to do about it:
  * Stop and Renew… while a session is live, Wake while it sleeps, Start a session when none is. Stop
- * asks nothing, since Start it again undoes it, and holds with no session too: an agent working
- * outside githost can't change anything on it once stopped.
+ * ends the session and asks nothing: the agent isn't suspended, and can be started again anywhere.
+ * Suspend… is its own act, confirmed with why, and holds with no session too: an agent working
+ * outside githost can't change anything on it once suspended.
  * Unreachable (running, but nothing takes its deliveries) says what that usually means.
  *
  * @example <SessionCard agent="builder-7" compact={c} live={s} runner="studio" canAct />
@@ -93,8 +94,11 @@ const words = budget !== null ? budgetWords(budget) : { spent: "", rest: "", ove
           {state !== "stopping" && !halted && <Button size="sm" href={sessionsPath(agent, { confirm: "renew" })}>Renew…</Button>}
         </>
       )}
-      {canAct && revoked === null && !halted && state !== "stopping" && (
+      {canAct && revoked === null && !halted && !none && state !== "stopping" && (
         <form method="post" action={agentPath(agent)}><Button size="sm" variant="outline-danger" type="submit" name="action" value="stop">Stop</Button></form>
+      )}
+      {canAct && revoked === null && !halted && (
+        <Button size="sm" variant="outline-danger" href={`${agentPath(agent)}?confirm=suspend#suspend`}>Suspend…</Button>
       )}
     </div>
   )}
