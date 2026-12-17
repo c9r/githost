@@ -541,6 +541,10 @@ pub(crate) fn index_key(key: &str) -> Option<String> {
 pub(crate) fn store_index(cfg: &Cfg, key: &str, idx: &Path) -> Res<()> {
     let Some(k) = index_key(key) else { return Ok(()) };
     upload(cfg, &k, idx).or_else(|e| {
+        // Refused (4xx: a call that may not write, a bad key) is refused again in 400 ms.
+        if let Some(ureq::Error::StatusCode(400..=499)) = e.downcast_ref::<ureq::Error>() {
+            return Err(e);
+        }
         eprintln!("index of {key}: not stored ({e}); once more");
         // A moment first, so one passing R2 failure doesn't fail the push.
         std::thread::sleep(std::time::Duration::from_millis(400));
@@ -634,7 +638,7 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
         eprintln!("packs {repo}: {} have no index stored: filled whole, and their indexes stored", without.len());
         let _using = super::ensure_packs(cfg, repo, &without)?;
         let own = format!("{repo}/");
-        let own: Vec<&String> = without.iter().filter(|k| k.starts_with(&own)).collect();
+        let own: Vec<&String> = if cfg.may_store() { without.iter().filter(|k| k.starts_with(&own)).collect() } else { Vec::new() };
         each(&own, FETCHES, |k| {
             // The receive goes on without it: the pack is filled now, and the next cold one tries again.
             if let Err(e) = listed_index(cfg, repo, k).and_then(|(_, f)| store_index(cfg, k, f.path())) {
