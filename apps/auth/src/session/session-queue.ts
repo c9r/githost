@@ -199,7 +199,14 @@ async function consume<M>(
       message.ack();
     } catch (error) {
       if (isFinal(error)) {
-        console.error(batch.queue + ": refused", error);
+        // The status and type, which an HttpError's message alone leaves out: a refusal names itself.
+        console.error(
+          batch.queue + ": refused",
+          error instanceof HttpError
+            ? String(error.status) + " " + (error.type ?? "-")
+            : "",
+          error,
+        );
         message.ack();
       } else {
         console.error(batch.queue + ": failed", error);

@@ -1071,6 +1071,11 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? { reason: d.code, detail: d.detail }
       : {}),
     ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
+    // Ours: which review thread was resolved or reopened (its first comment's id).
+    ...(d.event === "review_thread_resolved" ||
+    d.event === "review_thread_unresolved"
+      ? { thread_id: d.threadId }
+      : {}),
     // Ours: a commit closes it by its words, and the path rule held it open (issues-closing.ts).
     ...(d.event === "referenced" && d.heldOpen !== undefined
       ? { held_open: d.heldOpen }
