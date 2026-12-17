@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { assumedFor, elsewhereNamed } from "../src/lib/standing/assumed.ts";
 import { inRankOrder } from "../src/lib/board-order.ts";
 import {
+  awayGroups,
   countWords,
   orderWords,
   HERE_FOR,
@@ -640,4 +641,38 @@ void test("how much of the board is in order is said whenever an open card isn't
   );
   assert.equal(orderWords(3, 3), null);
   assert.equal(orderWords(0, 3), null);
+});
+
+void test("every agent read and counted nowhere is away, by the repository it names; the revoked aren't", () => {
+  const { away } = stand(
+    [move],
+    [
+      agent(1, { issue: at("move") }),
+      // Named no issue, and did nothing here: not counted, but not lost either.
+      agent(2, {}, null),
+      agent(3, { issue: at("x", ELSEWHERE) }, null),
+      agent(4, null, null),
+      agent(5, { issue: at("y", ELSEWHERE) }, null),
+    ],
+    null,
+    [5],
+  );
+  assert.deepEqual(away, [
+    { agentId: 2, repo: null },
+    { agentId: 3, repo: "ada/site" },
+    { agentId: 4, repo: null },
+  ]);
+  assert.deepEqual(
+    awayGroups([
+      { name: "tiler", repo: "geo/atlas" },
+      { name: "mapper", repo: null },
+      { name: "scout", repo: "geo/atlas" },
+      { name: "planner", repo: "geo/orbit" },
+    ]),
+    [
+      { repo: null, names: ["mapper"] },
+      { repo: "geo/atlas", names: ["scout", "tiler"] },
+      { repo: "geo/orbit", names: ["planner"] },
+    ],
+  );
 });
