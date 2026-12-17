@@ -119,7 +119,8 @@ before(async () => {
             "fetch\n",
           ])
             res.write(pkt(line));
-          return res.end(FLUSH);
+          res.end(FLUSH);
+          return;
         }
         res.writeHead(200, {
           "Content-Type": "application/x-git-upload-pack-result",
@@ -127,7 +128,8 @@ before(async () => {
         if (body.includes("command=ls-refs")) {
           res.write(pkt(`${head} HEAD symref-target:refs/heads/main\n`));
           res.write(pkt(`${head} refs/heads/main\n`));
-          return res.end(FLUSH);
+          res.end(FLUSH);
+          return;
         }
         // command=fetch: the packfile section, a pause between its pieces as between a pack's parts.
         for (const piece of answer()) {
