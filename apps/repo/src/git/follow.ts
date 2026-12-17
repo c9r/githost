@@ -162,7 +162,8 @@ export function followAnswer(
   framing: Framing,
 ): ReadableStream<Uint8Array> {
   const parts = follow(f);
-  const began = Date.now();
+  const clock = f.now ?? Date.now;
+  const began = clock();
   /** The last count said, so `done` closes the line git keeps rewriting; undefined while none was. */
   let said: number | undefined;
   let packed = false;
@@ -176,8 +177,18 @@ export function followAnswer(
             return c.close();
           }
           if (!(r.value instanceof Uint8Array)) {
-            // git's Worker gives an empty progress line as a keepalive.
-            if ("alive" in r.value) return c.enqueue(framing.progress(""));
+            // Nothing new for KEEPALIVE_MS. Before the engine has counted anything (a cover or a
+            // pack still in its gate, or counting a large repository's first commits), git hears
+            // how long it has waited, as git-routes' own wait lines tick; once it counts, the count
+            // says it's alive, and git's Worker gives an empty line as a keepalive.
+            if ("alive" in r.value)
+              return c.enqueue(
+                framing.progress(
+                  said === undefined
+                    ? `githost: waiting for the pack to be built, ${String(Math.round((clock() - began) / 1000))} s so far\r`
+                    : "",
+                ),
+              );
             if ("filling" in r.value) {
               const f = r.value.filling;
               return c.enqueue(
@@ -200,7 +211,7 @@ export function followAnswer(
             if (framing.timed === true)
               c.enqueue(
                 framing.progress(
-                  `githost: first pack byte ${((Date.now() - began) / 1000).toFixed(1)} s after the engine's answer\n`,
+                  `githost: first pack byte ${((clock() - began) / 1000).toFixed(1)} s after the engine's answer\n`,
                 ),
               );
             c.enqueue(framing.pack);
