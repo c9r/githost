@@ -612,6 +612,13 @@ const SPENT: &str = "this container start already gave back the owner's Claude l
                      not under Remote Control first, and githost gives the login once per container \
                      start, before anything else asks: the session starts in a new container";
 
+/// How long since the container (its own VM) started, ms: the kernel's uptime. None off Linux.
+fn uptime_ms() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/uptime").ok()?;
+    let secs: f64 = text.split_whitespace().next()?.parse().ok()?;
+    Some((secs * 1000.0) as u64)
+}
+
 /// This container start: the kernel's boot id, new with each container (each its own VM).
 fn boot_id() -> String {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
@@ -910,17 +917,20 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     // this are still woken (wake_clones).
     let mut memory = Memory::new(&person, skip, Box::new(store));
     let from = std::time::Instant::now();
+    let began_at = uptime_ms();
     let found = memory
         .restore()
         .map_err(|e| format!("putting the agent's memory back: {e}"))?;
-    eprintln!(
-        "githostd: {} ({} ms)",
-        if found {
-            "the agent's memory is back"
-        } else {
-            "a new agent: no memory yet"
-        },
-        from.elapsed().as_millis()
+    // In the record, which the restore just brought back (or made): how long it took, and when in the
+    // container's life it began and ended, so a cold start's time can be told apart (liveness.md).
+    record(
+        home,
+        json!({
+            "memory_restored": found,
+            "ms": from.elapsed().as_millis() as u64,
+            "began_ms_after_boot": began_at,
+            "ended_ms_after_boot": uptime_ms(),
+        }),
     );
     // One saved before these were skipped has them still.
     for p in &processes {
