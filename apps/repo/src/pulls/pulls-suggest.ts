@@ -164,10 +164,12 @@ async function applySuggestions(
         "not-found",
         `review comment ${String(id)} isn't on this pull request`,
       );
+    // The lines changed since: a conflict with what's there now, 409 as for a moved head
+    // (docs/api/pulls.md), not a request that could never have worked.
     if (c.line === null)
       fail(
-        422,
-        "validation",
+        409,
+        "conflict",
         `comment ${String(id)} is outdated: its lines have changed since`,
       );
     if (c.side !== "RIGHT" || (c.startSide !== null && c.startSide !== "RIGHT"))
