@@ -315,6 +315,43 @@ describe("fetch", () => {
     );
   });
 
+  it("keeps a quiet client's answer alive inside the pack section, and never before it", async () => {
+    // Before the engine's bytes, an empty line says nothing; after them, a count the client asked
+    // not to hear, and an empty line, are each git's keepalive: an empty band-1 packet.
+    const sent = [
+      enc.encode(`${JSON.stringify({ progress: "" })}\n`),
+      enc.encode(`${JSON.stringify({ engine: { bytes: 53, sideband: 2 } })}\n`),
+      raw("53 bytes"),
+      enc.encode(`${JSON.stringify({ progress: "Counting objects: 7\r" })}\n`),
+      enc.encode(`${JSON.stringify({ progress: "" })}\n`),
+      enc.encode(`${JSON.stringify({ pack: true, bytes: PACK.length })}\n`),
+      PACK,
+    ];
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        const next = sent.shift();
+        if (next === undefined) c.close();
+        else c.enqueue(next);
+      },
+    });
+    const out = await all(
+      renderFetch(new Framed(body), {
+        v2: false,
+        caps: [...fetchEngine.request.head.caps, "no-progress"],
+        done: true,
+        max: 65515,
+      }),
+    );
+    const engine = raw("53 bytes");
+    expect(out.subarray(0, engine.length)).toEqual(engine);
+    expect(pkts(out.subarray(engine.length), true)).toEqual([
+      "1|",
+      "1|",
+      `1|${dec.decode(PACK)}`,
+      "0000",
+    ]);
+  });
+
   it("says on band 3 an answer that broke after the engine's bytes, before its pack line", async () => {
     // A flight's follow: the engine's lines opened the packfile section, its count went on band 2,
     // then the build failed before the pack's first byte.

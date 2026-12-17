@@ -37,7 +37,9 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(repoPath(full), 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      formError = e.status === 422 || e.status === 409 ? `${owner}/${name} can't be created: ${e.message}.` : `That wasn't allowed: ${e.message}.`;
+      // GitHub's 422 says "Repository creation failed." and puts why in its field error.
+      const why = e.errors?.[0]?.message ?? e.message;
+      formError = e.status === 422 || e.status === 409 ? `${owner}/${name} can't be created: ${why}.` : `That wasn't allowed: ${why}.`;
     }
   }
 }
