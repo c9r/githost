@@ -8,13 +8,14 @@
 // elsewhere. A used, expired or stopped code goes to /signin, which says so.
 import { HttpError } from "@githost/lib/http-error";
 import * as Credential from "../credential/credential.ts";
+import type * as Service from "../service/service.ts";
 import * as CredentialClient from "../credential/credential-client.ts";
 import { signService } from "../sign.ts";
 import * as SignInFlow from "./signin-flow.ts";
 import { randomToken } from "./seal.ts";
 
 /** Where a refused code is said to be. */
-const REFUSED = "/signin?error=agent_code";
+const REFUSED = "/signin?error=" + ("agent_code" satisfies Service.SignInError);
 
 /** A code's text is shorter than this; anything longer is junk. */
 const MAX_CODE = 200;
@@ -100,7 +101,9 @@ async function signIn(
 ): Promise<Response> {
   const origin = SignInFlow.originOf(access.env);
   if (!SignInFlow.sameOrigin(request, origin))
-    return SignInFlow.redirect("/signin?error=cross_site");
+    return SignInFlow.redirect(
+      "/signin?error=" + ("cross_site" satisfies Service.SignInError),
+    );
   const code = codeOf((await SignInFlow.form(request)).get("code"));
   const parsed = code === undefined ? undefined : Credential.parse(code);
   if (code === undefined || parsed === undefined)
