@@ -91,7 +91,12 @@ if (writing) {
           save: { page: pageName, content: form.content, base: form.base === "" ? null : form.base, message },
         });
         if (saved.saved) return Astro.redirect(`${wikiPath(name, pageName)}${saved.merged ? "?merged=1" : ""}`, 303);
-        write.overlap = { by: undefined, passages: saved.passages, theirs: wikiPath(name, pageName) };
+        // The editor reopens on the draft: the page merged as far as it goes, the overlapping
+        // passages as this save had them, over the page as it is now, so the next save writes
+        // exactly what the writer reviewed (and keeps the other edit's other lines).
+        write.content = saved.draft;
+        write.base = saved.current?.blob ?? "";
+        write.overlap = { by: undefined, passages: saved.passages.map((p) => ({ line: p.draftLine, theirs: p.theirs, ours: p.ours })), theirs: wikiPath(name, pageName) };
       } catch (e) {
         if (!(e instanceof HttpError) || (e.status !== 422 && e.status !== 403)) throw e;
         write.problem = e.status === 403 ? "You can't write this wiki." : e.message;
