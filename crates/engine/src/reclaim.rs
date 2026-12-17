@@ -1194,8 +1194,8 @@ pub(crate) mod tests {
     }
 
     /// r105, 2026-12-17: a rewrite's pack forgotten here before a push began, by a list made before
-    /// the Repo DO's swap. Opened for that push, it's left out rather than failing the push, and
-    /// never read from R2; one never forgotten that's lost still fails.
+    /// the Repo DO's swap. Opened for that push (open_listed), it's left out rather than failing
+    /// the push, and never read from R2; opened for anything else, it fails as before.
     #[test]
     fn a_listed_pack_forgotten_before_the_request_is_left_out_not_read() {
         let root = std::env::temp_dir().join(format!("forgotten-listed-{}", std::process::id()));
@@ -1217,9 +1217,13 @@ pub(crate) mod tests {
         let gets = || seen.lock().unwrap().iter().filter(|c| c.0 == "GET").count();
         let before = gets();
         let _using = crate::Using::new(&cfg, repo);
-        let packs = crate::ranged::open(&cfg, repo, &[k("old"), k("pushed")]).expect("the push goes on");
+        let packs = crate::ranged::open_listed(&cfg, repo, &[k("old"), k("pushed")]).expect("the push goes on");
         assert_eq!(packs.iter().map(|p| p.key().to_owned()).collect::<Vec<_>>(), vec![k("pushed")]);
         assert_eq!(gets(), before, "nothing read from R2 for it");
+        // A repack or a fork's copy, which leave out what a kept pack holds or slice by position,
+        // fail instead (rev-eng): their meaning never changes quietly.
+        assert!(crate::ranged::open(&cfg, repo, &[k("old"), k("pushed")]).is_err());
+        assert_eq!(gets(), before, "nor for them");
         std::fs::remove_dir_all(root).ok();
     }
 

@@ -2610,7 +2610,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let _using = Using::new(cfg, repo);
     adopt_local(cfg, repo, &r.packs)?;
     let gateway = ranged::Gateway(cfg);
-    let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1)) };
+    let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open_listed(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1)) };
     sweep_staging(cfg, repo);
     timing!("receive {repo}: packs ready {:?}", t0.elapsed());
     let mut client = BufReader::with_capacity(1 << 20, body);
