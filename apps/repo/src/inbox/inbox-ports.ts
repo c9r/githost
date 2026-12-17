@@ -5,7 +5,7 @@ import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import { storageKey } from "../git/git-fetch.ts";
 import type { Env } from "../cloudflare.ts";
 import { reads } from "@githost/directory/d1";
-import { messageSender, standIns } from "@githost/directory/read";
+import { answersFor, messageSender, standIns } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import { noGrant } from "../tenant/reach/reach-grant.ts";
@@ -51,6 +51,13 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
     wake: {
       async send(message) {
         await env.WakeQueue.send(message);
+      },
+    },
+    held: {
+      answersFor: (agent, recipient) =>
+        answersFor(reads(env.directory), agent, recipient),
+      async take(agent) {
+        await InboxClient.held(await forwardAccess(env), { accountId: agent });
       },
     },
     heir: {

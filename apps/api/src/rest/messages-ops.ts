@@ -81,6 +81,8 @@ async function postMessage(call: RestCall, login: string): Promise<Response> {
       from: caller.principal.login,
       to: sent.to?.login ?? to.login,
       ...(sent.to === undefined ? {} : { retired: to.login }),
+      // Sent though the caller's other acts are refused (githost#77): what, and why.
+      ...(sent.held === undefined ? {} : { held: sent.held }),
       at: new Date(caller.now).toISOString(),
     },
     201,
