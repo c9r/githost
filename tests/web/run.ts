@@ -1741,7 +1741,8 @@ jobs:
           expect(
             porter.transcript.length === 1 &&
               porter.transcript[0]!.includes(
-                "Message from ada (your person):\n  > Open the gates.",
+                // ada's token is named (tests/signin/claim.ts), so it's a program, for her (githost#112).
+                "Message from first administrator, for ada (a program, for your person):\n  > Open the gates.",
               ),
             `the organization's agent heard ${JSON.stringify(porter.transcript)}`,
           );
