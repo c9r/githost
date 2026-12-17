@@ -202,12 +202,14 @@ function rolesFolder(sql: SqlStorage): string {
   return stored?.roles ?? ROLES;
 }
 
-/** GET /record/guide?role=: the guide for `role`, at the default branch's tip. */
-async function guide(
+/**
+ * What a guide's read needs before any file: a role's name, a default branch with commits, and the
+ * roles folder its config names. Refused 422 no-role, saying which.
+ */
+function guideAt(
   access: Repo.ContextAccess,
-  answer: CanAnswer,
   role: string,
-): Promise<Record_.Guide> {
+): { readonly commit: string; readonly path: string } {
   const { context } = access;
   if (!ROLE.test(role))
     throw fail(422, "no-role", "role: a file's name in the roles folder");
@@ -217,7 +219,26 @@ async function guide(
   )?.oid;
   if (commit === undefined)
     throw fail(422, "no-role", "its repository has no commits yet");
-  const path = rolesFolder(context.sql) + "/" + role + ".md";
+  return { commit, path: rolesFolder(context.sql) + "/" + role + ".md" };
+}
+
+/**
+ * GET /record/guide/check?role=: what guide() checks before it reads a file, so a start can be
+ * refused in its request without the engine (the caller was authorized by the route). Whether the
+ * role's file is there is the read's to say.
+ */
+function checkGuide(access: Repo.ContextAccess, role: string): void {
+  guideAt(access, role);
+}
+
+/** GET /record/guide?role=: the guide for `role`, at the default branch's tip. */
+async function guide(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  role: string,
+): Promise<Record_.Guide> {
+  const { context } = access;
+  const { commit, path } = guideAt(access, role);
   const [own, claude, settings, mcp] = await textsAt(access, answer, commit, [
     path,
     "CLAUDE.md",
@@ -265,4 +286,12 @@ async function guide(
   return { role, commit, files, cut, text, kit };
 }
 
-export { capped, guide, importLines, kitOf, GUIDE_MAX, MAX_IMPORTS };
+export {
+  capped,
+  checkGuide,
+  guide,
+  importLines,
+  kitOf,
+  GUIDE_MAX,
+  MAX_IMPORTS,
+};
