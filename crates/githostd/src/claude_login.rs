@@ -9,9 +9,9 @@
 //! - `GET  /claude-login`: `{claudeAiOauth, generation}`, and the lease for this agent; 409 while
 //!   another container holds it, 404 when the agent isn't opted in (or this container start was
 //!   given it already: it's answered once per boot, before any agent process runs).
-//! - `PUT  /claude-login` `{claudeAiOauth, generation}`: a pair Claude Code refreshed, kept (204)
-//!   only if its `expiresAt` is newer (200 `{kept:false}`; a refresh rotates the refresh token, so
-//!   the one githostd was given goes stale). It renews the lease too.
+//! - `PUT  /claude-login` `{claudeAiOauth, generation}`: a pair Claude Code refreshed, kept only
+//!   if its `expiresAt` is newer (200 `{kept}`, or 204 for kept; a refresh rotates the refresh
+//!   token, so the one githostd was given goes stale). It renews the lease too.
 //! - `POST /claude-login/lease` `{generation}`: renewed every minute; the lease lasts five.
 //! - `DELETE /claude-login/lease`: given back when the last session under it ends.
 //!
@@ -113,7 +113,7 @@ impl Store {
             "claudeAiOauth": pair["claudeAiOauth"],
             "generation": generation,
         });
-        let r = self
+        let mut r = self
             .http
             .put(&self.url)
             .header("content-type", "application/json")
@@ -121,7 +121,14 @@ impl Store {
             .map_err(|e| format!("keeping the refreshed Claude login: {e}"))?;
         match r.status().as_u16() {
             204 => Ok(Put::Kept),
-            200 => Ok(Put::NotNewer),
+            200 => {
+                let said: serde_json::Value = r.body_mut().read_json().unwrap_or_default();
+                Ok(if said["kept"] == true {
+                    Put::Kept
+                } else {
+                    Put::NotNewer
+                })
+            }
             404 | 409 => Ok(Put::Lost),
             s => Err(format!(
                 "keeping the refreshed Claude login: the store answered {s}"
@@ -227,7 +234,7 @@ mod tests {
         let url = format!("http://{}", server.server_addr().to_ip().unwrap());
         let answers = std::thread::spawn(move || {
             let mut seen = Vec::new();
-            for status in [200, 409, 404, 204, 200, 409, 204, 409, 204] {
+            for status in [200, 409, 404, 204, 200, 200, 409, 204, 409, 204] {
                 let mut rq = server.recv().unwrap();
                 let mut body = String::new();
                 let _ = rq.as_reader().read_to_string(&mut body);
@@ -235,7 +242,8 @@ mod tests {
                 let given = r#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":5},"generation":3}"#;
                 let r = tiny_http::Response::from_string(match (seen.len(), status) {
                     (1, 200) => given,
-                    (_, 200) => r#"{"kept":false}"#,
+                    (5, 200) => r#"{"kept":false}"#,
+                    (6, 200) => r#"{"kept":true}"#,
                     _ => "",
                 })
                 .with_status_code(status);
@@ -259,6 +267,7 @@ mod tests {
         use super::Put;
         assert_eq!(store.put(&pair, 3), Ok(Put::Kept));
         assert_eq!(store.put(&pair, 3), Ok(Put::NotNewer));
+        assert_eq!(store.put(&pair, 3), Ok(Put::Kept));
         assert_eq!(store.put(&pair, 3), Ok(Put::Lost));
         assert_eq!(store.renew(3), Ok(true));
         assert_eq!(store.renew(3), Ok(false));
@@ -269,7 +278,7 @@ mod tests {
             seen[3],
             r#"PUT /claude-login {"claudeAiOauth":{"expiresAt":9},"generation":3}"#
         );
-        assert_eq!(seen[6], r#"POST /claude-login/lease {"generation":3}"#);
-        assert_eq!(seen[8], "DELETE /claude-login/lease ");
+        assert_eq!(seen[7], r#"POST /claude-login/lease {"generation":3}"#);
+        assert_eq!(seen[9], "DELETE /claude-login/lease ");
     }
 }
