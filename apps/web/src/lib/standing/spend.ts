@@ -38,10 +38,13 @@ export async function spentHere(
   // GET /spend takes only the fronts' S(web, collab) on the viewer's seal, never the seal itself
   // (rev-auth on githost#51): unfiltered rows go to a page that filters them, and to nothing else.
   const read = await unlessRefused(
-    s.withSeal(async () => {
+    s.withSeal(async (on) => {
       s.budget.spend("repo spend");
       return SpendClient.listSpend(
-        { RepoDomain: env.RepoDomain, token: await s.claim("repo", "collab") },
+        {
+          RepoDomain: env.RepoDomain,
+          token: await s.claimOn("repo", "collab", on),
+        },
         repoId,
         { limit: ROWS, issue: undefined },
       );
