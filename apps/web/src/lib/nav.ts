@@ -145,6 +145,7 @@ export type RepoTabKey =
   | "issues"
   | "pulls"
   | "projects"
+  | "agents"
   | "actions"
   | "settings";
 export interface RepoTab {
@@ -195,6 +196,14 @@ export const REPO_TABS: readonly RepoTab[] = [
     label: "Projects",
     icon: "table",
     href: (r) => `${repoPath(r)}/projects`,
+    enabled: true,
+  },
+  /** The agents working here, by what's happening, and what starts agents here (program#393). */
+  {
+    key: "agents",
+    label: "Agents",
+    icon: "cpu",
+    href: (r) => `${repoPath(r)}/agents`,
     enabled: true,
   },
   {

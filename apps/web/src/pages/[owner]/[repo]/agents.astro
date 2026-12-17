@@ -1,0 +1,89 @@
+---
+/**
+ * A repository's Agents tab (`/<owner>/<repo>/agents`, program#393 journeys 3 and 9, design-head):
+ * the agents working here, by what's happening, as /agents shows them (AgentRow, groups from
+ * lib/account/agent-order.ts): those whose latest words name this repository's issues, or with
+ * something here ready for you. No sessions and no prompt box: an agent's own page has those. Then
+ * "What starts agents here", the repository's rules and what the agents they started spent
+ * (components/repo/RulesHere.astro, githost#114).
+ *
+ * Bounds, in subrequests: /agents' reads for the repository's owner (lib/account/at-work.ts, its
+ * ceiling), with no organization joining, and RulesHere's 4: fixed, however many agents.
+ */
+import AgentRow from "../../../components/AgentRow.astro";
+import Button from "../../../components/Button.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import RulesHere from "../../../components/repo/RulesHere.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { groupRows } from "../../../lib/account/agent-order";
+import { agentsAtWork, type WorkRow } from "../../../lib/account/at-work";
+import { peopleIndex } from "../../../lib/account/people-index";
+import { readEvents, shownEvents } from "../../../lib/events/read";
+import { repoIssuesPath, repoParam, repoPath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+import { repoPage } from "../../../lib/repo/page";
+
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const name = found.detail.name;
+const ownerLogin = found.detail.owner ?? name.slice(0, name.indexOf("/"));
+const { services } = Astro.locals;
+const owner = { id: found.view.repo.tenantId, login: ownerLogin };
+const ACTS = { cursor: null, after: null, wait: 0, limit: 100 } as const;
+const work = await load(Astro, () =>
+  agentsAtWork(
+    services,
+    owner,
+    null,
+    peopleIndex(services, owner, null, null, { everyone: false }),
+    readEvents(services, ACTS).then((a) => shownEvents(a, ACTS)),
+    { ofOwnerOnly: false, also: null },
+  ),
+);
+if (work instanceof Response) return work;
+// Here: its words name this repository's issues, or something of it here is ready for you.
+const here = `${repoPath(name)}/`.toLowerCase();
+const isHere = (href: string): boolean => href.toLowerCase().startsWith(here);
+const rows: WorkRow[] = [...work.ready, ...work.rest]
+  .filter((r) => (r.said?.issue !== null && r.said?.issue !== undefined && isHere(r.said.issue.href)) || r.open.some((o) => isHere(o.href)))
+  .map((r) => ({ ...r, open: r.open.filter((o) => isHere(o.href)) }));
+const sessionOf = (agent: string) => work.alsoSessions.get(agent);
+const now = Date.now();
+const grouped = groupRows(rows, sessionOf, () => undefined, now);
+const total = grouped.ready.length + grouped.working.length + grouped.asleep.length + grouped.idle.length;
+const sections = [
+  { key: "ready", title: "Ready for you", rows: grouped.ready },
+  { key: "working", title: "Working", rows: grouped.working },
+  { key: "asleep", title: "Asleep", rows: grouped.asleep },
+  { key: "idle", title: "Not running", rows: grouped.idle },
+].filter((s) => s.rows.length > 0);
+const plural = (n: number, one: string): string => `${n} ${n === 1 ? one : `${one}s`}`;
+---
+<Layout title={`Agents · ${name}`} repo={{ name, tab: "agents", detail: found.detail, openPulls: found.openPulls }}>
+  <PageHeader title="Agents">
+    <Button slot="actions" href={repoIssuesPath(name)} size="sm">Assign an issue…</Button>
+  </PageHeader>
+  <div class="ra">
+    {total > 0 ? (
+      <p class="ra-lede">{plural(total, "agent")} working in {name}: <strong>{grouped.working.length} working</strong>{grouped.ready.length > 0 && <>, <strong>{grouped.ready.length} ready for you</strong></>}.</p>
+    ) : (
+      <p class="ra-note">No agent has said it's on {name}'s issues lately. Assign one an issue and it starts on it.</p>
+    )}
+    {sections.map((s) => (
+      <section aria-labelledby={`ra-${s.key}-h`} class="ra-sec">
+        <h2 id={`ra-${s.key}-h`} class="ra-h">{s.title}</h2>
+        <ul class="ra-sheet">{s.rows.map((r) => <AgentRow row={r} owners={[ownerLogin]} session={sessionOf(r.agent.name)} groupState={s.key === "working" ? "running" : s.key === "asleep" ? "asleep" : undefined} />)}</ul>
+      </section>
+    ))}
+    <RulesHere found={found} />
+  </div>
+</Layout>
+<style>
+  .ra { display: flex; flex-direction: column; gap: var(--space-6); }
+  .ra-sec { display: flex; flex-direction: column; gap: var(--space-3); }
+  .ra-h { margin: 0; padding-inline: var(--head-inset); font-size: var(--text-lg); }
+  .ra-lede { margin: 0; font-size: var(--text-lg); line-height: var(--lh-normal); color: var(--fg-muted); text-wrap: pretty; }
+  .ra-lede strong { font-weight: var(--fw-normal); color: var(--fg-default); }
+  .ra-note { margin: 0; padding: var(--space-4) var(--card-pad); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); font-size: var(--text-sm); color: var(--fg-muted); }
+  .ra-sheet { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+</style>

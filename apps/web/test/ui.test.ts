@@ -4393,6 +4393,17 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a repository's Agents tab: its own tab, the agents on its issues, and what starts agents here", async () => {
+    const res = await fetch(`${base}/acceptance/atlas/agents`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /aria-current="page"[^>]*>[\s\S]{0,200}?Agents/);
+    assert.match(html, /Assign an issue/);
+    assert.match(html, /What starts agents here/);
+  });
+
   void test("Agents lists the owner's from auth, other owners' in its repositories, and for an administrator everyone", async () => {
     const getAs = async (path: string, session: string) =>
       (

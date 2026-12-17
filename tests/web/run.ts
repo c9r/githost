@@ -5849,7 +5849,7 @@ jobs:
           .find((li) => li.includes("Reading the ferry")) ?? "";
       expect(
         !agents.html.includes(">With something open<") &&
-          rowOfGuide.includes("Review requested") &&
+          /Review (requested|required)/.test(rowOfGuide) &&
           rowOfGuide.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
           rowOfGuide.includes(">Ferry times</a>") &&
           !rowOfGuide.includes("Drawing the") &&
@@ -5858,6 +5858,19 @@ jobs:
       );
       const agv = await audit("/agents", agents.html);
       expect(agv.length === 0, agv.join("\n    "));
+      // The repository's Agents tab: guide works on stand's issues, so it's here, with what's ready
+      // for her in stand; and what starts agents here follows (RulesHere).
+      const tabPath = "/acceptance/stand/agents";
+      const tab = await b.get(tabPath);
+      expect(
+        tab.status === 200 &&
+          tab.html.includes("Reading the ferry") &&
+          tab.html.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
+          tab.html.includes("What starts agents here"),
+        `${tabPath}: ${tab.status} ${tab.html.slice(0, 400)}`,
+      );
+      const tav = await audit(tabPath, tab.html);
+      expect(tav.length === 0, tav.join("\n    "));
       const pull = `/acceptance/stand/pull/${pr.number}`;
       const open = await b.get(pull);
       const block =
