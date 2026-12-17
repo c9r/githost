@@ -134,9 +134,11 @@ interface Calls {
   /** Each landing step's entries, by pull number, in the order prepared. */
   readonly steps: number[][];
   readonly prepared: number[];
+  /** What a prepare kept and neither an apply nor forgetLand let go of, as MergePath's `landing` map. */
+  readonly kept: Set<number>;
 }
 
-const newCalls = (): Calls => ({ steps: [], prepared: [] });
+const newCalls = (): Calls => ({ steps: [], prepared: [], kept: new Set() });
 
 /**
  * A MergePath whose nth build answers groupOf(n), whose prepare answers `verdictOf(number)` after
@@ -161,9 +163,14 @@ function fakePath(
     prepareLand: (access, ask) => {
       beforePrepare(access);
       calls.prepared.push(ask.number);
+      calls.kept.add(ask.number);
       return Promise.resolve(verdictOf(ask.number));
     },
+    forgetLand: (ask) => {
+      calls.kept.delete(ask.number);
+    },
     applyLand: (access, ask) => {
+      calls.kept.delete(ask.number);
       const moved = access.context.sql.exec(
         "UPDATE refs SET oid = ? WHERE name = ? AND oid = ?",
         ask.groupHead,
@@ -376,8 +383,9 @@ describe("merge queue: landing a run of passed groups", () => {
       };
     });
     const [a, b] = out.numbers;
-    // The prepares stopped at the refusal: the third's was never asked.
+    // The prepares stopped at the refusal: the third's was never asked. The refused one's was let go of.
     expect(calls.steps).toEqual([[a, b]]);
+    expect(calls.kept.size).toBe(0);
     expect(out.merged).toEqual([true, false, false]);
     expect(out.removed).toBe("BRANCH_PROTECTIONS");
     expect(out.tip).toBe(groupOf(1));
@@ -416,6 +424,8 @@ describe("merge queue: landing a run of passed groups", () => {
     });
     const [a, b] = out.numbers;
     expect(calls.steps).toEqual([[a, b]]);
+    // Neither applied: what both prepares kept was let go of.
+    expect(calls.kept.size).toBe(0);
     expect(out.merged).toEqual([false, false]);
     expect(out.tip).toBe(PUSHED);
     expect(out.left).toEqual([

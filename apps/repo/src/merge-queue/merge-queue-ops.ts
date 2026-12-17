@@ -1162,8 +1162,8 @@ function landOne(
   }
   if (blockers.length > 0)
     return leave("BRANCH_PROTECTIONS", blockers.map((b) => b.hint).join("; "));
-  if (RefsSql.select(sql, refOf(e.base))?.oid !== ask.groupBase) {
-    // Only the first can find it so: each after it is built on the head the one ahead just wrote.
+  // Only the first can find the base elsewhere: each after it is built on the head the one ahead just wrote.
+  if (first && RefsSql.select(sql, refOf(e.base))?.oid !== ask.groupBase) {
     invalidateFrom(access, path, e.base, null, now);
     return "stopped";
   }

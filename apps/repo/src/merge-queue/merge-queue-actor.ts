@@ -60,12 +60,21 @@ async function receiveWith(
       // In turn, not at once: a refusal stops the run (those behind it hold the refused change), and
       // the prepares after it would be spent for nothing.
       const verdicts: Path.LandVerdict[] = [];
-      for (const ask of asks) {
-        const verdict = await path.prepareLand(access, ask);
-        verdicts.push(verdict);
-        if (!verdict.ok) break;
+      try {
+        for (const ask of asks) {
+          const verdict = await path.prepareLand(access, ask);
+          verdicts.push(verdict);
+          if (verdict.ok) continue;
+          // Refused for its enqueuer's stop: it leaves saying so, and tells the agent, before `land`.
+          if (verdict.refused === "merge")
+            await MergeArranged.settle(access, path, ask.number);
+          break;
+        }
+        MergeQueueOps.land(access, path, asks, ref, verdicts, Date.now());
+      } finally {
+        // What each prepare kept and no apply used (a run that stopped partway, a stale step, a throw).
+        for (const ask of asks.slice(0, verdicts.length)) path.forgetLand(ask);
       }
-      MergeQueueOps.land(access, path, asks, ref, verdicts, Date.now());
       return;
     }
     case "merge-queue/tick":
