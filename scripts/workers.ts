@@ -214,6 +214,8 @@ export async function startWorkers({
    * Record every invocation and every subrequest it makes: workerd's own trace, each call a span
    * under the invocation that made it, kept by Miniflare's collector and read back by SQL at
    * COUNT_QUERY on the serve's port (tests/system/subrequests.ts holds each to its route's bound).
+   * Each Durable Object invocation's rows read and written go into the same trace, as a `rows`
+   * span (packages/lib/src/row-meter.ts; tests/system/rows.ts reads them).
    * For tests: the query answers anyone who reaches the port.
    */
   count?: boolean | undefined;
@@ -225,7 +227,8 @@ export async function startWorkers({
             {
               ...workerOptions(
                 (await readBuildOutput(w.dir)).workers.default,
-                w.text,
+                // A counting serve meters its Durable Objects' rows too (lib/row-meter.ts).
+                count ? { ...w.text, GITHOST_ROW_METER: "1" } : w.text,
                 w.outbound,
               ),
               ...(w.dev !== undefined ? { dev: w.dev } : {}),

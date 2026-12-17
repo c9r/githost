@@ -13,3 +13,11 @@ declare module "cloudflare:workers" {
   import { CloudflareWorkersModule } from "@cloudflare/workers-types";
   export = CloudflareWorkersModule;
 }
+// Node's AsyncLocalStorage, as workerd provides it under nodejs_compat: what the row meter carries an
+// invocation's count in (row-meter-part.ts). Only what githost uses.
+declare module "node:async_hooks" {
+  export class AsyncLocalStorage<T> {
+    getStore(): T | undefined;
+    run<R>(store: T, callback: () => R): R;
+  }
+}
