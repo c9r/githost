@@ -319,3 +319,31 @@ void test("a body that isn't JSON says which call answered it, and how", async (
     await s.close();
   }
 });
+
+void test("an answer that comes in pieces, a pause between, is read whole from its first byte", async () => {
+  // 2026-12-17 03:21: an answer arrived missing its start. The client's own part in reading a body is
+  // quiet()'s stall watch; this rules it out: a first chunk alone, a pause, then the rest.
+  const manifest = JSON.stringify({
+    id: "x",
+    skipped: "a restored repository builds its own when a clone asks",
+    pad: "y".repeat(200_000),
+  });
+  const s = await serve((_n, _b, res) => {
+    res.writeHead(201, { "content-type": "application/json" });
+    res.write(manifest.slice(0, 1));
+    setTimeout(() => {
+      res.write(manifest.slice(1, 40));
+      setTimeout(() => res.end(manifest.slice(40)), 300);
+    }, 300);
+  });
+  try {
+    const got = await client(s.base, "t").json<{ id: string; pad: string }>(
+      "POST",
+      "/api/repos/o%2Fn/export",
+    );
+    assert.equal(got.id, "x");
+    assert.equal(got.pad.length, 200_000);
+  } finally {
+    await s.close();
+  }
+});
