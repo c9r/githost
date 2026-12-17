@@ -110,6 +110,7 @@ import {
   rollBack,
   type Before,
 } from "./selfhost/token-guard.ts";
+import { recordDeploy } from "./selfhost/deploy-record.ts";
 import {
   resumePlan,
   standingOf,
@@ -1468,7 +1469,14 @@ const deployed = await deployInOrder(
       : {}),
   },
 );
-if (deployed !== null) fail(deployed);
+if (deployed !== null) {
+  // A failure partway: the guard rolled back what it had uploaded, if it says so.
+  if (guardToken !== undefined && deployed.includes("Rolled back"))
+    say(
+      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: `Sign-in failed after an upload, so the uploaded Workers went back: ${deployed.split("\n")[0] ?? ""}` })}`,
+    );
+  fail(deployed);
+}
 // Through the changeover: objects adopt the new code for up to five minutes after an upload, so a
 // fault only the new objects have shows late (2026-12-17's did). Every Worker goes back if it does.
 if (guardToken !== undefined) {
@@ -1481,6 +1489,9 @@ if (guardToken !== undefined) {
   );
   if (failing !== undefined) {
     const back = await rollBackTo(order.map((role) => workerName(role)));
+    say(
+      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so every Worker went back.` })}`,
+    );
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
@@ -1635,6 +1646,10 @@ step("As an agent: a push, MCP's whoami and a write");
 }
 
 step("Done");
+if (guardToken !== undefined)
+  say(
+    `  the deploy: ${await recordDeploy(host, guardToken, { version: commit, outcome: "held" })}`,
+  );
 if (gaps !== undefined && gaps.assumed.length > 0)
   say(
     `  routes taken as in place, unread (the token can't read the zone's routes):\n    ${gaps.assumed.join("\n    ")}`,
