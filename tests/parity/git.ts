@@ -3022,7 +3022,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2861",
+    system: "apps/auth/src/session/session-ops.ts:2857",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3168,7 +3168,7 @@ const CI: readonly Row[] = [
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, an",
     status: "different",
-    how: "[G-ci-97] SYSTEM also refuses fine-grained tokens. And one more may: an agent of the agent's organization, outside its chain, with agents: write, while this agent's grant lies within its own (DeputyOps; product-head's decision, agent-admin-1). It never starts one above it or wider than itself.",
+    how: "[G-ci-97] SYSTEM also refuses fine-grained tokens. And one more may: an agent of the agent's owner, outside its chain, with agents: write (DeputyOps; product-head's decision, agent-admin-1, widened by githost#105: whatever its own grant holds). It never starts one above it.",
     owner: "plat-md",
   },
   {
@@ -3249,7 +3249,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:1",
     check:
       "the runner holds only a per-dispatch HMAC token (its repository and dispatch), never INTERNAL_SECRET; its own door takes a per-dispatch derived secret.",
-    system: "apps/engine/src/index.ts:82",
+    system: "apps/engine/src/index.ts:87",
     anchor: "mint: (job) => mintReportClaims(this.env.SERVICE_KEYS, job),",
     status: "same",
     how: "[G-ci-104] Stronger: the container holds nothing that opens githost. JobEgress adds a claim for that one job, good for a minute, to each of its calls on the way out; the runner's own door takes a secret derived for that job.",
@@ -5695,7 +5695,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1655",
+    system: "apps/api/src/service.ts:1659",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",
