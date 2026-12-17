@@ -312,6 +312,44 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
           b.addEventListener("scroll", () => mark(b), { passive: true });
         }
       }
+
+      // 7. "Load diff" (Diff.astro): a folded file's diff fills in place from the page its link
+      //    goes to (that file alone), and the link stays a plain link where this can't run or the
+      //    load fails. One marked data-auto loads as it nears the screen.
+      const loadDiff = async (a: HTMLAnchorElement): Promise<void> => {
+        if (a.dataset.loading !== undefined) return;
+        a.dataset.loading = "";
+        const body = a.closest(".file")?.querySelector(".body");
+        const path = a.dataset.loadDiff ?? "";
+        try {
+          const res = await fetch(a.href, { credentials: "same-origin" });
+          if (!res.ok) throw new Error(String(res.status));
+          const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+          const got = [...doc.querySelectorAll<HTMLElement>(".file[data-path]")].find((f) => f.dataset.path === path)?.querySelector(".body");
+          if (body === null || body === undefined || got === null || got === undefined || got.querySelector("table") === null) throw new Error("no diff");
+          body.replaceWith(document.importNode(got, true));
+        } catch {
+          location.assign(a.href);
+        }
+      };
+      const near = new IntersectionObserver(
+        (es) => {
+          for (const e of es) {
+            if (!e.isIntersecting || !(e.target instanceof HTMLAnchorElement)) continue;
+            near.unobserve(e.target);
+            void loadDiff(e.target);
+          }
+        },
+        { rootMargin: "800px 0px" },
+      );
+      for (const a of document.querySelectorAll<HTMLAnchorElement>("a[data-load-diff]")) {
+        if (a.dataset.auto !== undefined) near.observe(a);
+        a.addEventListener("click", (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          void loadDiff(a);
+        });
+      }
     </script>
     <Mermaid />
   </body>

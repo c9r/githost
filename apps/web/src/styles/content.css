@@ -401,6 +401,11 @@ table.code td.mk {
   padding: 0 var(--space-1) 0 var(--space-2);
   user-select: none;
 }
+/* A diff row's marker, drawn rather than sent: two spans a row were a large diff's weight. The
+   generated text has its own alternative for screen readers ("added", "removed"); the first
+   declaration stands where that syntax isn't known. A marker cell with content (FileDiff) keeps it. */
+table.code tr.add > td.mk:empty::before { content: "+"; content: "+" / "added"; }
+table.code tr.del > td.mk:empty::before { content: "−"; content: "−" / "removed"; }
 table.code tr.add {
   background: var(--diff-add-bg);
 }
@@ -422,14 +427,14 @@ table.code tr.hunk td {
    line per line, both numbers, and scrolls. */
 @media (max-width: 39.99rem) {
   /* Diff rows only (they have a +/- marker cell) and their hunk headers: file and blame views keep scrolling. */
-  .file .body table.code :is(tr:has(> td.mk), tr.hunk) > td:last-child {
+  .file .body table.code :is(tr.add, tr.del, tr.ctx, tr.hunk) > td:last-child {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     padding-left: calc(var(--space-2) + var(--ind, 0ch) + 2ch);
     text-indent: calc(-1 * (var(--ind, 0ch) + 2ch));
   }
-  .file .body table.code tr:has(> td.mk) > td.ln { min-width: 2rem; padding-inline: var(--space-1); }
-  .file .body table.code tr:has(> td.mk):not(.del) > td.ln:first-child,
+  .file .body table.code :is(tr.add, tr.del, tr.ctx) > td.ln { min-width: 2rem; padding-inline: var(--space-1); }
+  .file .body table.code :is(tr.add, tr.ctx) > td.ln:first-child,
   .file .body table.code tr.del > td.ln:nth-child(2) { display: none; }
   .file .body table.code tr.hunk > td:last-child {
     padding-left: calc(var(--space-4) + 2ch);

@@ -1142,7 +1142,7 @@ void describe("server rendering", () => {
     assert.match(
       page,
       new RegExp(
-        `As the host recorded:</span> pushed by[\\s\\S]*?builder-1[\\s\\S]*? to main on [\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
+        `As the host recorded:</span> pushed by[\\s\\S]*?builder-1[\\s\\S]*? to main [\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
       ),
     );
   });

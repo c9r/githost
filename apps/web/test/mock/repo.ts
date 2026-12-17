@@ -1767,6 +1767,7 @@ const ciRun = (runId: number, over: Record<string, unknown>) => ({
   conclusion: "failure",
   suiteId: runId,
   cancelRequested: false,
+  canceled: null,
   approved: null,
   noSecrets: null,
   dispatch: null,
