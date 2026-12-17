@@ -32,8 +32,11 @@ import {
 } from "./egress-auth.ts";
 import { PARTS_MAX } from "./flight-bounds.ts";
 import {
-  JOB_DEADLINE_MS,
   JOB_LOST,
+  jobDeadlineMs,
+  REPORT_INLINE_MAX,
+  reportKey,
+  type StoredPackJobReport,
   LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
@@ -75,7 +78,13 @@ import {
 import { commandList, nativeHead } from "./framing.ts";
 import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
 import { Ingest } from "./ingest.ts";
-import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
+import {
+  deadlineOf,
+  jobKey,
+  type JobRecord,
+  LAUNCH_MS,
+  pollDelay,
+} from "./job-poll.ts";
 import {
   PART,
   packKey,
@@ -1330,11 +1339,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
     if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
       const now = Date.now();
+      const bytes: unknown =
+        typeof r === "object" && r !== null
+          ? Reflect.get(r, "bytes")
+          : undefined;
       const record: JobRecord = {
         jobId,
         repo: v.claim.repo,
         kind: job.kind,
         startedAt: now,
+        // From the Sizing repo worked its own deadline out from (jobDeadlineMs), so this one is no
+        // earlier: it may be later, by the time the start took to arrive.
+        deadline: now + jobDeadlineMs(typeof bytes === "number" ? bytes : 0),
         launched: false,
         polls: 0,
         due: now + LAUNCH_MS,
@@ -1480,7 +1496,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * repo's deadline; else polled again, later. A poll never starts a Container.
    */
   private async pollJob(record: JobRecord, now: number): Promise<void> {
-    if (now > record.startedAt + JOB_DEADLINE_MS) {
+    if (now > deadlineOf(record)) {
       await this.endJob(record, {
         ok: false,
         error: "past the job's deadline",
@@ -1576,7 +1592,23 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       this.ctx.storage.kv.get<JobRecord>(jobKey(record.jobId))?.door ??
       record.door;
     if (door !== undefined) await this.closeDoor(door);
-    await this.env.PackJobQueue.send(report);
+    const whole = JSON.stringify(report);
+    if (new TextEncoder().encode(whole).byteLength <= REPORT_INLINE_MAX)
+      await this.env.PackJobQueue.send(report);
+    else {
+      // Too large for a message: stored, and the message says where (repo's consumer reads it back).
+      const stored = reportKey(record.repo, record.jobId);
+      await this.env.packs.put(stored, whole, {
+        httpMetadata: { contentType: "application/json" },
+      });
+      const pointer: StoredPackJobReport = {
+        repo: record.repo,
+        job_id: record.jobId,
+        kind: record.kind,
+        stored,
+      };
+      await this.env.PackJobQueue.send(pointer);
+    }
     this.ctx.storage.kv.delete(jobKey(record.jobId));
     // The last job ended: a restart held for it goes now.
     if (this.jobRecords().length === 0 && this.restartHeld !== null) {
@@ -2280,10 +2312,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * outgrown or a push refused isn't held: the job would fail there anyway, and fails fast.
    */
   private restart(c: Container): void {
-    const at = restartAt(
-      this.jobRecords().map((j) => j.startedAt),
-      Date.now(),
-    );
+    const at = restartAt(this.jobRecords().map(deadlineOf), Date.now());
     if (at === undefined) {
       if (this.restartHeld !== null) clearTimeout(this.restartHeld);
       this.restartHeld = null;
