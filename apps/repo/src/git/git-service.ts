@@ -339,7 +339,7 @@ async function storedPack(
       packLine(plan.bytes),
       await engine.service.concat(service, plan.concat),
     );
-  let tail: Uint8Array;
+  let tail: Uint8Array[];
   try {
     tail = await engine.domain.tail(
       { EngineDomain: env.EngineDomain },
@@ -354,7 +354,7 @@ async function storedPack(
   const bytes =
     plan.bytes === undefined
       ? undefined
-      : plan.bytes + tailBytes(tail.byteLength);
+      : plan.bytes + tailBytes(tail.reduce((n, c) => n + c.byteLength, 0));
   return prefixed(
     packLine(bytes),
     await engine.service.concat(service, plan.concat, tail),

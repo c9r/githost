@@ -79,7 +79,11 @@ before(async () => {
             let t;
             if (tail !== undefined) {
               try {
-                t = await tailOf(Uint8Array.from(atob(tail), (c) => c.charCodeAt(0)));
+                // In 7-byte chunks, as a body may come: header, entries and trailer across them.
+                const whole = Uint8Array.from(atob(tail), (c) => c.charCodeAt(0));
+                const chunks = [];
+                for (let at = 0; at < whole.length; at += 7) chunks.push(whole.subarray(at, at + 7));
+                t = await tailOf(chunks);
               } catch (e) {
                 return new Response(e.message, { status: 400 });
               }

@@ -2023,11 +2023,12 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
       listPack(c.sql, pack(978, 3, null, 1), 2);
     });
     const concats: ConcatRequest[] = [];
-    const tails: (Uint8Array | undefined)[] = [];
+    const tails: (readonly Uint8Array[] | undefined)[] = [];
     const asked: TailRequest[] = [];
     const uploads: unknown[] = [];
     let refuse = false;
-    const TAIL = new Uint8Array(40);
+    // As the engine's answer came: in chunks, never joined.
+    const TAIL = [new Uint8Array(30), new Uint8Array(10)];
     const engine: EnginePort = {
       ...concatOnly(concats),
       domain: {

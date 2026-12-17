@@ -1926,10 +1926,11 @@ export const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
 /**
  * Most bytes a clone's tail may be (POST /tail, the engine's tail.rs MAX_TAIL_BYTES): what its
  * wants reach beyond the cover it streams, built by the engine and spliced after the cover by
- * POST /packs/concat. Held whole in memory by RepoService and EngineService, well under a Worker's
- * 128 MB beside the concat's 1 MiB slices; past it the clone is built by the engine instead.
+ * POST /packs/concat. Held once, as the chunks it came in, by RepoService and by EngineService: an
+ * isolate serves many requests within one 128 MB, so ten tails at once there stay under 100 MB
+ * (rev-eng). A tail is a few pushes between rest renewals; past it the engine builds the clone.
  */
-export const MAX_TAIL_BYTES = 32 * 2 ** 20;
+export const MAX_TAIL_BYTES = 8 * 2 ** 20;
 
 /**
  * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the
@@ -2290,8 +2291,11 @@ export interface EngineDomainClient {
     head: UploadPackHead,
     request: ReadableStream<Uint8Array>,
   ): Promise<UploadPackResult & Forgotten>;
-  /** POST /tail: a clone's tail, whole, at most MAX_TAIL_BYTES; an HttpError when the engine refused it. */
-  tail(access: DomainAccess, req: TailRequest): Promise<Uint8Array>;
+  /**
+   * POST /tail: a clone's tail, whole, as the chunks it came in (never joined: one copy), at most
+   * MAX_TAIL_BYTES in all; an HttpError when the engine refused it.
+   */
+  tail(access: DomainAccess, req: TailRequest): Promise<Uint8Array[]>;
   /**
    * POST /flight/follow: the flight's events as NDJSON (FlightEvent), under the same grant as the
    * upload-pack that answered it; "unknown" when the engine has no such flight (404).
@@ -2329,7 +2333,7 @@ export interface EngineServiceClient {
   concat(
     access: ServiceAccess,
     req: ConcatRequest,
-    tail?: Uint8Array,
+    tail?: readonly Uint8Array[],
   ): Promise<ReadableStream<Uint8Array>>;
   deleteKeys(
     access: ServiceAccess,

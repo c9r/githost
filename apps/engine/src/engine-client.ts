@@ -644,7 +644,8 @@ export const engineService: Pick<
 > = {
   async concat(access, req: ConcatRequest, tail) {
     // With a tail, framed: the request, then the tail's bytes (service.ts concat).
-    const body = tail === undefined ? JSON.stringify(req) : framed(req, tail);
+    const body =
+      tail === undefined ? JSON.stringify(req) : framed(req, chunked(tail));
     return streamOf(await post(access.EngineService, "/packs/concat", body));
   },
   async deleteKeys(access: ServiceAccess, req: DeleteRequest) {
@@ -785,10 +786,10 @@ export const engineService: Pick<
 };
 
 /**
- * A body read whole, refused past `max` bytes however long the sender says it is: what a Worker
- * holds of it stops at the cap, not at the engine's word.
+ * A body's chunks, as they came (never joined: one copy), refused past `max` bytes in all however
+ * long the sender says it is: what a Worker holds of it stops at the cap, not at the engine's word.
  */
-async function readCapped(res: Response, max: number): Promise<Uint8Array> {
+async function readCapped(res: Response, max: number): Promise<Uint8Array[]> {
   if (res.body === null)
     throw new HttpError({
       status: 502,
@@ -802,9 +803,8 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array> {
   let n = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
-    const c = value;
-    n += c.byteLength;
+    if (done) return chunks;
+    n += value.byteLength;
     if (n > max) {
       await reader.cancel().catch(() => undefined);
       throw new HttpError({
@@ -813,15 +813,19 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array> {
         message: `The engine's answer is past ${String(max)} bytes`,
       });
     }
-    chunks.push(c);
+    chunks.push(value);
   }
-  const out = new Uint8Array(n);
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.byteLength;
-  }
-  return out;
+}
+
+/** `chunks` as a stream, each passed on as it is. */
+function chunked(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+  const { readable, writable } = new IdentityTransformStream();
+  void (async () => {
+    const w = writable.getWriter();
+    for (const c of chunks) await w.write(c);
+    await w.close();
+  })().catch(() => undefined);
+  return readable;
 }
 
 async function streamOf(res: Response): Promise<ReadableStream<Uint8Array>> {

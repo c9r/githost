@@ -106,17 +106,17 @@ export async function concatTailRoute(
   return concat(ctx.packs, v, field("packs"), field("objects"), tail);
 }
 
-/** At most `max` bytes of `body`, whole; a 413 past them. */
+/** At most `max` bytes of `body`, as the chunks they came in (never joined); a 413 past them. */
 async function readAll(
   body: ReadableStream<Uint8Array>,
   max: number,
-): Promise<Uint8Array> {
+): Promise<Uint8Array[]> {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let n = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) return chunks;
     n += value.byteLength;
     if (n > max) {
       await reader.cancel().catch(() => undefined);
@@ -128,41 +128,71 @@ async function readAll(
     }
     chunks.push(value);
   }
-  const out = new Uint8Array(n);
+}
+
+/** A tail's entries, as views into the chunks it came in, and their count. */
+interface Tail {
+  readonly entries: readonly Uint8Array[];
+  readonly objects: number;
+}
+
+/** Views of bytes `from`..`to` of `chunks` taken as one run: no byte copied. */
+function spanOf(
+  chunks: readonly Uint8Array[],
+  from: number,
+  to: number,
+): Uint8Array[] {
+  const out: Uint8Array[] = [];
   let at = 0;
   for (const c of chunks) {
-    out.set(c, at);
+    const start = Math.max(from - at, 0);
+    const end = Math.min(to - at, c.byteLength);
+    if (start < end) out.push(c.subarray(start, end));
     at += c.byteLength;
   }
   return out;
 }
 
-/** A tail's entries and their count, once its header and trailer say it's one whole pack. */
-interface Tail {
-  readonly entries: Uint8Array;
-  readonly objects: number;
+/** Bytes `from`..`to` of `chunks` taken as one run, copied: for a header or a trailer. */
+function bytesOf(
+  chunks: readonly Uint8Array[],
+  from: number,
+  to: number,
+): Uint8Array {
+  const out = new Uint8Array(to - from);
+  let at = 0;
+  for (const part of spanOf(chunks, from, to)) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out;
 }
 
 /**
- * `pack` checked as one whole version 2 pack, its trailer the SHA-1 of what precedes it: its
- * entries and count, spliced after the packs. Its entries aren't parsed: the engine wrote them
- * (tail.rs), and git's index-pack checks each as it reads the whole.
+ * `chunks` checked as one whole version 2 pack, its trailer the SHA-1 of what precedes it, hashed
+ * as the chunks are with no copy: its entries and count, spliced after the packs. Its entries
+ * aren't parsed: the engine wrote them (tail.rs), and git's index-pack checks each as it reads.
  */
-async function tailOf(pack: Uint8Array): Promise<Tail> {
-  const view = new DataView(pack.buffer, pack.byteOffset, pack.byteLength);
+async function tailOf(chunks: readonly Uint8Array[]): Promise<Tail> {
+  const length = chunks.reduce((n, c) => n + c.byteLength, 0);
+  const head = bytesOf(chunks, 0, Math.min(12, length));
+  const view = new DataView(head.buffer);
   if (
-    pack.byteLength < 32 ||
+    length < 32 ||
     view.getUint32(0) !== 0x5041434b ||
     view.getUint32(4) !== 2
   )
     throw bad("The tail isn't a version 2 pack");
-  const body = pack.subarray(0, pack.byteLength - 20);
-  const sum = new Uint8Array(await crypto.subtle.digest("SHA-1", body));
-  const trailer = pack.subarray(pack.byteLength - 20);
+  const hash = new crypto.DigestStream("SHA-1");
+  const hashing = hash.getWriter();
+  for (const part of spanOf(chunks, 0, length - 20)) await hashing.write(part);
+  await hashing.close();
+  const sum = new Uint8Array(await hash.digest);
+  const trailer = bytesOf(chunks, length - 20, length);
   if (!sum.every((b, i) => b === trailer[i]))
     throw bad("The tail's trailer isn't its checksum");
   return {
-    entries: pack.subarray(12, pack.byteLength - 20),
+    entries: spanOf(chunks, 12, length - 20),
     objects: view.getUint32(8),
   };
 }
@@ -257,7 +287,7 @@ function concatenated(
   const hash = new crypto.DigestStream("SHA-1");
   const hashing = hash.getWriter();
   const header = packHeader(objects + (tail?.objects ?? 0));
-  let tailed = tail === undefined || tail.entries.byteLength === 0;
+  let tailed = 0;
   let i = 0;
   let cur: ReadableStreamDefaultReader<Uint8Array> | undefined;
   return new ReadableStream<Uint8Array>(
@@ -270,11 +300,12 @@ function concatenated(
         for (;;) {
           if (cur === undefined) {
             const key = keys[i++];
-            if (key === undefined && !tailed && tail !== undefined) {
-              // The tail's entries, after every pack's: one piece, held already.
-              tailed = true;
-              await hashing.write(tail.entries);
-              c.enqueue(tail.entries);
+            const entry =
+              key === undefined ? tail?.entries[tailed++] : undefined;
+            if (entry !== undefined) {
+              // The tail's entries, after every pack's, chunk by chunk as they came.
+              await hashing.write(entry);
+              c.enqueue(entry);
               return;
             }
             if (key === undefined) {

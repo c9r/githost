@@ -22,7 +22,12 @@ use serde::Deserialize;
 use crate::{Cfg, FetchSpec, Res, View, filter, flight, ranged, valid_cover_key, write_pack_with};
 
 /// Most bytes a tail may be: apps/engine/src/engine.ts `MAX_TAIL_BYTES`, which the Worker reads to.
-pub(crate) const MAX_TAIL_BYTES: usize = 32 << 20;
+pub(crate) const MAX_TAIL_BYTES: usize = 8 << 20;
+
+/// Most gets a tail read by range makes (eng-flight's FETCH_GETS for a fetch with haves): a walk that
+/// runs on (a have it can't find) fails there, never makes egress gets without end, and the clone is
+/// built by the engine instead.
+const MOST_GETS: usize = 1000;
 
 /// Most covers a tail is built beyond: a base and its rest.
 const MAX_EXCLUDE: usize = 2;
@@ -118,7 +123,7 @@ pub(crate) fn tail(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Vec<u8>> {
         (tail_pack(&view.odb()?, wants, haves, &held, &mut built)?, "from the cache".to_owned())
     } else {
         let gateway = ranged::Gateway(cfg);
-        let store = ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1);
+        let store = ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1).most_gets(MOST_GETS);
         let out = tail_pack(&&store, wants, haves, &held, &mut built);
         // A read that failed is never taken for an answer: the walk would hide less, or count less.
         if let Some(f) = store.failure() {
