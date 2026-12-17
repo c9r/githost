@@ -290,6 +290,45 @@ function recordQueued(
   );
 }
 
+/** What a run that failed adds to its `runs.completed` payload: whom it tells, and its title. */
+type FailedTell =
+  | {
+      readonly tell: readonly {
+        readonly accountId: number;
+        readonly reason: "ci_activity";
+        readonly mine: true;
+      }[];
+      readonly title: string;
+    }
+  | Readonly<Record<string, never>>;
+
+/**
+ * Whom a finished run tells that it failed or timed out (notifications' ci_activity), as GitHub's
+ * Actions notifications do: only whoever triggered it (a re-run's, whoever re-ran it), though
+ * they're its actor. With GitHub's title, its head branch's even for a pull's run. Nothing for any
+ * other conclusion.
+ */
+function failedTell(
+  run: Ci.RunVal,
+  conclusion: Ci.Conclusion | null,
+): FailedTell {
+  if (conclusion !== "failure" && conclusion !== "timed_out") return {};
+  const on =
+    run.headBranch !== null
+      ? run.headBranch + " branch"
+      : run.headOid.slice(0, 7);
+  return {
+    tell: [
+      {
+        accountId: run.triggeringActor.accountId,
+        reason: "ci_activity",
+        mine: true,
+      },
+    ],
+    title: run.workflowName + " workflow run failed for " + on,
+  };
+}
+
 /**
  * A job's new state, in its caller's transaction: the job, its events, its rank at its head (the
  * merge aspects told when what counts there moved), and its run's rollup and the run's events. The
@@ -414,7 +453,10 @@ function writeJob(
           type: ("runs." + state.status) as "runs.in_progress",
           actor,
           subject: { kind: "run", id: String(runId) },
-          payload,
+          payload:
+            state.status === "completed"
+              ? { ...payload, ...failedTell(run, state.conclusion) }
+              : payload,
         },
         now,
         by,

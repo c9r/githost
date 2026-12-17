@@ -256,6 +256,19 @@ interface SessionStartBody {
   readonly image?: AgentImage | undefined;
 }
 
+/** What a start or recast still has to do from the agent's queue: its role's guide to read, its runner's job to queue. */
+type SessionPending = "guide" | "runner";
+
+/**
+ * POST /session's and PUT /session/role's answer: the session, what's still `pending` for it (none
+ * once it's all done), and whether this was the same start asked again (`again`), answered with the
+ * session it started.
+ */
+interface SessionStarted extends SessionView {
+  readonly pending: readonly SessionPending[];
+  readonly again: boolean;
+}
+
 /** PUT /session/goal. */
 interface SessionGoalBody {
   readonly goal: SessionGoal | null;
@@ -1081,6 +1094,8 @@ export type {
   SessionView as View,
   SessionCompact as Compact,
   SessionStartBody as StartBody,
+  SessionStarted as Started,
+  SessionPending as Pending,
   SessionGoalBody as GoalBody,
   SessionRoleBody as RoleBody,
   SessionLine as Line,

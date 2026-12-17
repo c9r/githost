@@ -197,6 +197,19 @@ function setCoverReady(
   );
 }
 
+/** Cover `id` is built from `packs` now: a repack merged some of what it was built from into one. */
+function setCoverPacks(
+  sql: SqlStorage,
+  id: number,
+  packs: readonly string[],
+): void {
+  sql.exec(
+    "UPDATE pack_covers SET packs = ? WHERE id = ?",
+    JSON.stringify(packs),
+    id,
+  );
+}
+
 /** Base `id`'s rest floor, `bytes`, unless it has one: set once, by the first rest ready beside it. */
 function setRestFloor(sql: SqlStorage, id: number, bytes: number): void {
   sql.exec(
@@ -268,6 +281,7 @@ export {
   selectCoverHeads,
   selectCoverReady,
   selectPrevious,
+  setCoverPacks,
   setCoverReady,
   setCleared,
   setChecking,

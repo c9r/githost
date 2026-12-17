@@ -883,6 +883,58 @@ function dropAll(sql: SqlStorage, why: string, now: number): void {
   }
 }
 
+/**
+ * The covers whose `packs` a merge must respect (JobsOps planned): the rest ready or being built,
+ * whose serving depends on them (restCovered), and the base being built. A ready base needs none:
+ * what it holds is its own, and its ref keeps it. In the caller's transaction.
+ */
+function bound(sql: SqlStorage): CoverSql.Cover[] {
+  return [
+    CoverSql.selectCoverReady(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "base"),
+  ].filter((c) => c !== undefined);
+}
+
+/**
+ * A repack merged `inputs` into `output` (none when it stored nothing), in its swap's transaction. A
+ * merge drops no object a cover needs (only what another live pack also holds), so a cover built from
+ * every input is built from the output now, and serves as before: the output is no pack listed since
+ * it (restCovered), and its base, rest and since-packs are the same. A rest built from only some of
+ * them can't say what of the output it holds, so it's dropped (its building one's waiter woken to ask
+ * again), as a merge did to it before; JobsOps planned keeps such merges for when no other is due. A
+ * base answers only to its ref, so it keeps whatever it was built from with the output in the inputs'
+ * place.
+ */
+function repacked(
+  sql: SqlStorage,
+  inputs: readonly string[],
+  output: string | undefined,
+  now: number,
+): void {
+  const merged = new Set(inputs);
+  const covers = (["base", "rest"] as const).flatMap((kind) => [
+    CoverSql.selectCoverReady(sql, kind),
+    CoverSql.selectCoverBuilding(sql, kind),
+  ]);
+  for (const cover of covers) {
+    if (cover === undefined) continue;
+    const taken = cover.packs.filter((k) => merged.has(k)).length;
+    if (taken === 0) continue;
+    if (taken < merged.size && cover.kind === "rest") {
+      drop(sql, cover, "a repack merged some of its packs with others", now);
+      if (cover.state !== "ready") queueMicrotask(() => wake(cover.jobId));
+      continue;
+    }
+    const kept = cover.packs.filter((k) => !merged.has(k));
+    CoverSql.setCoverPacks(
+      sql,
+      cover.id,
+      output === undefined ? kept : [...kept, output],
+    );
+  }
+}
+
 /** Why the cover job `jobId` didn't make a cover, once it ended; undefined while it runs or if it did. */
 function failure(sql: SqlStorage, jobId: string): string | undefined {
   const cover = CoverSql.selectCoverByJob(sql, jobId);
@@ -938,6 +990,7 @@ export type {
 };
 export {
   ask,
+  bound,
   concatBytes,
   concatOf,
   covered,
@@ -947,6 +1000,7 @@ export {
   reach,
   recordReport,
   refsMoved,
+  repacked,
   start,
   swap,
   wait,
