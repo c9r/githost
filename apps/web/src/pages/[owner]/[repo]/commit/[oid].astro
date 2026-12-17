@@ -52,7 +52,7 @@ const body = bodyOf(c.message);
 const mergedIn = pulls.find((p) => p.merged)?.number;
 // Two lines carry who, as old main's (64b8d78f9): what the commit claims (its author, its dates) and
 // what the host recorded (who pushed it, for whom, when, and the session behind it). Only the push
-// is verified. The commit is the subject here, so its dates are written out.
+// is verified.
 const p = c.provenance;
 const pusher = p?.pushed_by?.login ?? c.pushedBy?.agent ?? null;
 const pusherKind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "user") : undefined;
@@ -66,6 +66,11 @@ const pushedRef = c.pushedBy?.ref ?? null;
 const pushedTo: string | null =
   pushedRef === null ? null : pushedRef.replace(/^refs\/(heads|tags)\//, "");
 const sessionUrl = p?.sessions.at(-1)?.url ?? null;
+// Who wrote it is who pushed it, and nobody else committed it: one line says so, naming them once.
+// Times read as people read them ("33 min ago"), the moment in each one's title; the author's
+// address is in their name's title, since a noreply address says nothing a name doesn't.
+const one = pusher !== null && pusher === c.author.name && !committerOther;
+const pushedLater = pushedAt !== null && Math.abs(pushedAt - c.author.at) >= 60_000;
 const linked = Astro.locals.me !== null;
 // A file the diff budget left out loads alone on compare's fragment URL, parent to commit.
 const parent = c.parents[0];
@@ -81,13 +86,17 @@ const loadDiff = parent === undefined || from !== undefined ? undefined : (path:
         <div class="ch-who">
           {/* What the commit itself claims: who wrote it and when, and when it was committed (into
              this history) where that differs. */}
-          <p class="ch-line"><span class="ch-note">As the commit claims:</span> authored by <Who name={c.author.name} kind={pusher === c.author.name ? pusherKind : undefined} link={linked && pusher === c.author.name} size={16} /> on <Time at={c.author.at} format="moment" />{committedApart && <> · committed{committerOther && <> by {c.committer.name}</>} on <Time at={c.committer.at} format="moment" /></>}<span class="ch-mail"> · {c.author.email}</span></p>
+          {one && pusher !== null ? (
+            <p class="ch-line"><span title={c.author.email}><Who name={pusher} kind={pusherKind} link={linked} forWhom={owner} size={16} /></span> wrote this <Time at={c.author.at} />{pushedTo !== null ? <> and pushed it to {pushedTo}</> : <> and pushed it</>}{pushedLater && pushedAt !== null && <> <Time at={pushedAt} /></>} · <span class="ch-verified" title="The push was recorded by the host as it happened; who wrote it and when is the commit's own claim"><Icon name="shield-check" size={12} />verified push</span>{sessionUrl && <> · <Session url={sessionUrl} commit={c.oid} /></>}</p>
+          ) : <>
+          <p class="ch-line"><span class="ch-note">As the commit claims:</span> authored by <span title={c.author.email}><Who name={c.author.name} kind={pusher === c.author.name ? pusherKind : undefined} link={linked && pusher === c.author.name} size={16} /></span> <Time at={c.author.at} />{committedApart && <> · committed{committerOther && <> by <span title={c.committer.email}>{c.committer.name}</span></>} <Time at={c.committer.at} /></>}</p>
           {/* What the host recorded: the push that brought it here. This is what's verified. */}
           {pusher !== null ? (
-            <p class="ch-line"><span class="ch-note">As the host recorded:</span> pushed by <Who name={pusher} kind={pusherKind} link={linked} forWhom={owner} size={16} />{pushedTo !== null && <> to {pushedTo}</>}{pushedAt !== null && <> on <Time at={pushedAt} format="moment" /></>} · <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span>{sessionUrl && <> · <Session url={sessionUrl} commit={c.oid} /></>}</p>
+            <p class="ch-line"><span class="ch-note">As the host recorded:</span> pushed by <Who name={pusher} kind={pusherKind} link={linked} forWhom={owner} size={16} />{pushedTo !== null && <> to {pushedTo}</>}{pushedAt !== null && <> <Time at={pushedAt} /></>} · <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span>{sessionUrl && <> · <Session url={sessionUrl} commit={c.oid} /></>}</p>
           ) : (
             <p class="ch-line" title="This commit arrived in the same push as a newer one; the ref log names who pushed it."><span class="ch-note">As the host recorded:</span> pushed within a push</p>
           )}
+          </>}
         </div>
         <dl class="ch-ids">
           <div><dt>Commit</dt><dd class="mono">{c.oid}</dd></div>
@@ -121,7 +130,6 @@ const loadDiff = parent === undefined || from !== undefined ? undefined : (path:
   .ch-line { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); line-height: 1.6; overflow-wrap: anywhere; }
   .ch-line :global(.who) { vertical-align: baseline; }
   .ch-line :global(time) { color: var(--fg-default); }
-  .ch-mail { color: var(--fg-subtle); }
   .ch-note { color: var(--fg-subtle); }
   .ch-verified { display: inline-flex; align-items: baseline; gap: 2px; color: var(--fg-success); font-weight: var(--fw-normal); }
   .ch-verified > :global(svg) { align-self: baseline; position: relative; top: calc((12px - 1cap) / 2); margin-block-start: calc(1cap - 12px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
