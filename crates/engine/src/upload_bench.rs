@@ -322,20 +322,26 @@ fn commit_read_bench() {
     crate::highlight::tokens("x.ts", b"let x = 1;\n");
     let body = serde_json::to_vec(&serde_json::json!({"repo": "r", "packs": keys, "oid": oid, "hl": hl})).unwrap();
     let mut answers = Vec::new();
-    for (label, data) in [("by range", "ranged"), ("filled", "filled")] {
-        let cfg = Cfg { data: root.join(data), ..crate::upload_tests::cfg(&url) };
+    // By range, then by range again (its indexes, blocks and highlighting kept), then filled.
+    let ranged = Cfg { data: root.join("ranged"), ..crate::upload_tests::cfg(&url) };
+    let filled = Cfg { data: root.join("filled"), ..crate::upload_tests::cfg(&url) };
+    for (label, cfg) in [("by range", &ranged), ("by range again", &ranged), ("filled", &filled)] {
         let before = gets.load(std::sync::atomic::Ordering::Relaxed);
+        if label == "by range again" {
+            // What the first left going on behind it.
+            std::thread::sleep(Duration::from_secs(5));
+        }
         let t = Instant::now();
         if label == "filled" {
-            drop(View::of(&cfg, "r", &keys).unwrap());
+            drop(View::of(cfg, "r", &keys).unwrap());
         }
-        let out = crate::code::handle(&cfg, "commit", &body, None);
+        let out = crate::code::handle(cfg, "commit", &body, None);
         let crate::api::Out::Json(200, v) = out else { panic!("{out:?}") };
         eprintln!("bench code commit {label}: {} files in {:?}, {} gets; gets wait {:?}, at {:?} MB/s", v["totalFiles"], t.elapsed(), gets.load(std::sync::atomic::Ordering::Relaxed) - before, net.rtt, net.mbps);
         answers.push(v);
     }
     if !hl {
-        assert_eq!(answers[0], answers[1], "by range and filled answer differently");
+        assert_eq!(answers[0], answers[2], "by range and filled answer differently");
     }
     std::fs::remove_dir_all(&root).ok();
 }

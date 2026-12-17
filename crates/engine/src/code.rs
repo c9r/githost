@@ -809,12 +809,22 @@ impl DiffHl {
                 todo.push_back((path.to_owned(), *id, data));
             }
         }
-        self.budget = 0;
         if todo.is_empty() {
             return;
         }
         let n = todo.len();
-        let workers = std::thread::available_parallelism().map_or(2, |p| p.get()).clamp(1, HL_THREADS).min(n);
+        let wanted = std::thread::available_parallelism().map_or(2, |p| p.get()).clamp(1, HL_THREADS).min(n);
+        // Threads highlighting across the engine stay under HL_RUNNING_MOST, so a burst of cold views
+        // (a crawler walking history) can't stack them: past it, this response highlights inline
+        // as before, within what's left of its budget.
+        let Ok(running) = HL_RUNNING.fetch_update(std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire, |r| (r < HL_RUNNING_MOST).then(|| r + wanted.min(HL_RUNNING_MOST - r))) else {
+            for (_, _, data) in &todo {
+                self.budget += data.len();
+            }
+            return;
+        };
+        let workers = wanted.min(HL_RUNNING_MOST - running);
+        self.budget = 0;
         let todo = std::sync::Arc::new(std::sync::Mutex::new(todo));
         let (done, finished) = std::sync::mpsc::channel::<()>();
         for _ in 0..workers {
@@ -828,6 +838,7 @@ impl DiffHl {
                     // goes into the cache.
                     done.send(()).ok();
                 }
+                HL_RUNNING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             });
         }
         drop(done);
@@ -864,6 +875,9 @@ impl DiffHl {
 
 /// Blobs highlighted at once for one response (`DiffHl::prewarm`).
 const HL_THREADS: usize = 4;
+/// Threads highlighting at once across the engine, for every response (`DiffHl::prewarm`).
+const HL_RUNNING_MOST: usize = 8;
+static HL_RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// How long a response waits for its highlighting (`DiffHl::prewarm`).
 const HL_WAIT: std::time::Duration = std::time::Duration::from_millis(1_000);
 
