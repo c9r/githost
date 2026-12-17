@@ -13,7 +13,8 @@ import type {
   Granted,
   HookChanges,
 } from "@githost/engine/contract";
-import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import { describe, expect, it, vi } from "vitest";
 import { HttpError } from "@githost/lib/http-error";
 import { BRANCH_LOCKED } from "../src/repo/can.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";

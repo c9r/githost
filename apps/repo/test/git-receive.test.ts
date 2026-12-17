@@ -693,7 +693,7 @@ describe("RepoService POST /git/receive", () => {
     const H2 = "2".repeat(64);
     const { engine } = fakeEngine((h) =>
       stored(h, {
-        error: "this push holds githost credentials (2 found)",
+        error: "this write holds githost credentials (2 found)",
         stored: false,
         tokens: [
           {
@@ -764,7 +764,7 @@ describe("RepoService POST /git/receive", () => {
     const H2 = "4".repeat(64);
     const { engine } = fakeEngine((h) =>
       stored(h, {
-        error: "this push holds githost credentials (2 found)",
+        error: "this write holds githost credentials (2 found)",
         stored: false,
         tokens: [
           { account: 9401, hash: H1, object: B, commit: A, path: "a.txt" },

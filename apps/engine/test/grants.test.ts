@@ -9,6 +9,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { makeKeys } from "../../../config/keys.ts";
 import type { GrantScope, Purpose } from "../src/engine.ts";
 import { CALL_GRANT_MS, scopeDigest, verifyGranted } from "../src/grants.ts";
+import { FOLLOW_CAP_MS } from "../src/flight-bounds.ts";
 import {
   mintEgress,
   mintKeyGrants,
@@ -140,6 +141,38 @@ void describe("pack grants", () => {
     const job = await grantFrom({ purpose: "job", for: null }, scope, long);
     const v = await verifyGranted({ grant: job, scope }, issuer, ["job"], NOW);
     assert.equal(v.claim.purpose, "job");
+  });
+
+  void it("lets a follow's grant live for the follow, only where a follow is taken", async () => {
+    // Past a call's 10 minutes, within FOLLOW_CAP_MS: a reopen late in a long build.
+    const late = NOW + CALL_GRANT_MS + 60_000;
+    const follow = await grantFrom({ purpose: "follow" }, scope, late);
+    const v = await verifyGranted(
+      { grant: follow, scope },
+      issuer,
+      ["fetch", "follow"],
+      NOW,
+    );
+    assert.equal(v.claim.purpose, "follow");
+    // Never past the follow's own end.
+    const past = await grantFrom(
+      { purpose: "follow" },
+      scope,
+      NOW + FOLLOW_CAP_MS + 60_000,
+    );
+    assert.equal(
+      await refusal(
+        verifyGranted({ grant: past, scope }, issuer, ["fetch", "follow"], NOW),
+      ),
+      "401 grant-invalid",
+    );
+    // And never on a route that builds or reads packs: an upload-pack takes a fetch grant only.
+    assert.equal(
+      await refusal(
+        verifyGranted({ grant: follow, scope }, issuer, fetchOnly, NOW),
+      ),
+      "403 grant-purpose",
+    );
   });
 
   void it("refuses an expired grant and a missing one", async () => {

@@ -2380,6 +2380,40 @@ struct Found {
     tokens: leaked::Seen,
 }
 
+/// A pack the engine made (a merge's, a suggestion's, the git database API's), looked through whole before any of
+/// it is stored, as receive looks through a push: githost's own tokens always (leaked.rs). Indexed into `scratch`
+/// and decoded once. Found clean, `clean` runs (the
+/// pack's upload, so the cache never holds what isn't stored), then its pack and index move into `into`, the
+/// repository's pack folder, and the outcome names them there: indexed once, not again to store it (rev-eng's
+/// note on scan-writes). Refused, or `clean` failing, they're removed with `scratch`.
+fn look_made(
+    scratch: &Path,
+    pack: &Path,
+    into: &Path,
+    clean: impl FnOnce() -> Res<()>,
+) -> Res<gix_pack::bundle::write::Outcome> {
+    struct Gone<'a>(&'a Path);
+    impl Drop for Gone<'_> {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(self.0).ok();
+        }
+    }
+    std::fs::remove_dir_all(scratch).ok();
+    let _gone = Gone(scratch);
+    let out = index_in(&scratch.join("pack"), &mut std::io::BufReader::new(std::fs::File::open(pack)?))?;
+    let (Some(idx_path), Some(data_path)) = (out.index_path.as_ref(), out.data_path.as_ref()) else {
+        return Ok(Vec::new());
+    };
+    let found = references(idx_path, data_path)?;
+    let db = gix::odb::at(scratch, gix::hash::Kind::Sha1)?;
+    let commits: Vec<ObjectId> = found.commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
+        let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
+    if !found.tokens.is_empty() {
+        return Err(Box::new(leaked::TokensFound { found: found.tokens.found(&db, &commits)?, more: found.tokens.more }));
+    }
+    Ok(Vec::new())
+}
+
 /// Decode every object of a pack once, in parallel, walking its delta trees (each base is
 /// inflated once and each delta applied once, however deep the chains), and collect what the
 /// commits, trees and tags reference. Blobs reference nothing. Cost grows with the pack, not

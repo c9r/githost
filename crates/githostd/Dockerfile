@@ -34,8 +34,8 @@ RUN cargo build --release --locked -p githostd
 FROM node:24-trixie-slim AS agent
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash build-essential ca-certificates curl git jq less openssh-client pkg-config procps \
-      python3 python3-pip python3-pytest python3-venv ripgrep sudo tini unzip xz-utils \
+      bash bubblewrap build-essential ca-certificates curl git jq less openssh-client pkg-config \
+      procps python3 python3-pip python3-pytest python3-venv ripgrep socat sudo tini unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
 # GitHub's CLI, from GitHub's own repository (Debian's lags): the first thing people and agents reach
 # for, and GH_TOKEN saved as a key reaches it through githost's door.

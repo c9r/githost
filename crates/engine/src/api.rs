@@ -822,10 +822,9 @@ fn store(cfg: &Cfg, repo: &str, o: &Value, write: impl FnOnce(&mut dyn std::io::
     let bytes = std::fs::metadata(&path)?.len();
     // What was made, looked through whole before any of it is stored, as receive does a push, for
     // githost's own tokens.
-    // Clean, it's uploaded, then moved into the repository's cache as the same pass indexed it.
-    let look = tmp.join(format!("look-{}", key.replace('/', "_")));
-    let into = super::objects_dir(cfg, repo).join("pack");
-    let indexed = super::look_made(&look, &path, &into, || super::upload(cfg, key, &path))?;
+    super::look_made(&tmp.join(format!("look-{}", key.replace('/', "_"))), &path)?;
+    super::upload(cfg, key, &path)?;
+    let indexed = super::index_into(cfg, repo, &mut std::io::BufReader::new(std::fs::File::open(&path)?))?;
     // Stored with its index, or not at all (the delete takes both).
     if let Some(i) = &indexed.index_path
         && let Err(e) = super::ranged::store_index(cfg, key, i)
@@ -1283,6 +1282,7 @@ mod carry_tests {
         assert_eq!(able(false, 1).0, 200, "only a carrying pull is capped");
     }
 
+        assert!(super::super::make::make(&cfg, repo, &g(), &o).is_err());
     /// githost's own tokens in what the engine makes: a suggestion's line or a blob made
     /// over the API holding one, or a merge whose message does, is refused with its account and hash (never
     /// its text) and stores nothing. What a merge stores is only what it makes: a head's own objects were
