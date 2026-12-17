@@ -496,9 +496,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/access/:repoId",
     accepts: [service(["api"], "acceptance")],
-    subrequests: TOLD_AT_ONCE,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
-      "Direct grants in bulk (≤100) for accounts whose home is here, at once, in one transaction: acceptance's writers and readers. No invitations. Idempotent.",
+      "Direct grants in bulk (≤100) at once, in one transaction: acceptance's writers and readers. Another owner's agent's home is learned first, from the directory in one read (none when every one is held), so the grant reaches its lists. No invitations. Idempotent.",
   },
   {
     aspect: "reach",

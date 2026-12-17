@@ -93,6 +93,12 @@ interface RoleAnswer {
    * agent and for a person. An agent whose home holds no grant row isn't answered: 403 `no-grant`.
    */
   readonly grant: RoleGrant | null;
+  /**
+   * For an agent, its stop at its home while one stands (null: none, and null for a person). A
+   * sealed caller carries its own; whatever acts for the agent without a seal (repo/can.ts canStill)
+   * is held to this one.
+   */
+  readonly stopped: AgentStop | null;
   /** The principal's teams in the org that owns the repository (protection's team bypass); empty otherwise. */
   readonly teams: readonly number[];
 }

@@ -875,8 +875,10 @@ function applyReceive(
       );
     // Provenance: the pack's commits are this push's (pushed_by), each first one kept, in the
     // transaction that moved the refs naming them, with the ref that carried each (provenance-ops).
-    // A push that moved nothing attributes nothing.
-    if (applied.length > 0)
+    // A refs/for push brings its commits in by the pull request's head, so a merge that lands them
+    // later (a fast-forward, a rebase's originals) finds them already this pusher's. A push that
+    // moved nothing and proposed nothing attributes nothing.
+    if (applied.length > 0 || proposed.opened > 0)
       ProvenanceSql.recordCommits(
         sql,
         o.commits,
@@ -885,7 +887,7 @@ function applyReceive(
         now,
         "push",
         ProvenanceOps.carriedRefs(
-          applied,
+          [...applied, ...proposed.heads],
           context.entity.defaultBranch,
           o.carriedBy === null
             ? null

@@ -165,6 +165,11 @@ interface CanFacts {
   readonly jobPerms: CanPerms | null;
   /** The caller's stop, if it was stopped: it reads, and saves its work to ended/. */
   readonly stopped: ClaimsStopped | null;
+  /**
+   * The caller holds a seal of its own, so a write it's let through coarsely names each ref next (a
+   * push). Without one (canStill), nothing comes next: the coarse check is the whole of it.
+   */
+  readonly sealed: boolean;
 }
 
 type CanFactsBase = Omit<CanFacts, "role" | "reach" | "grant" | "latest">;
@@ -266,7 +271,11 @@ async function factsOf(
     token: principal?.token ?? null,
     grantVersion: principal?.grantVersion ?? null,
     jobPerms: c?.kind === "job" ? c.perms : null,
+    arranged,
+    // A seal carries its own stop. Without one (canStill), the agent's home answers it below: acting
+    // for an agent follows the home's state, as the agent itself would.
     stopped: principal?.stopped ?? null,
+    sealed: principal !== undefined,
   };
   // A job's token holds write here while its job runs (its run's current attempt, not completed),
   // and nothing once it ends or a re-run replaces it (mint.ts promises this check). One an agent set
@@ -338,9 +347,15 @@ async function factsOf(
         access,
         subject.ownerId,
         subject.accountId,
-        read ? null : grantedId(repo),
       );
-      return { ...base, role: floor, reach: null, ...home };
+      return {
+        ...base,
+        role: floor,
+        reach: null,
+        grant: home.grant,
+        latest: home.latest,
+        stopped: base.stopped ?? home.stopped,
+      };
     }
   }
   const reach = await reachOf(
@@ -359,6 +374,7 @@ async function factsOf(
     reach,
     grant: reach.grant,
     latest: reach.grantVersion,
+    stopped: base.stopped ?? reach.stopped,
   };
 }
 
@@ -564,11 +580,16 @@ async function homeGrantOf(
   access: Repo.ContextAccess,
   homeId: Repo.AccountId,
   accountId: Repo.AccountId,
-): Promise<{ grant: Reach.RoleGrant | null; latest: number }> {
+): Promise<{
+  grant: Reach.RoleGrant | null;
+  latest: number;
+  stopped: Reach.AgentStop | null;
+}> {
   const a = await readHomeGrant(access, homeId, accountId);
   return {
     grant: a.grant === null ? null : { ...a.grant, version: a.version },
     latest: a.version,
+    stopped: a.stopped,
   };
 }
 
@@ -746,10 +767,13 @@ function checkStopped(
   params: CanParams,
 ): void {
   if (action.endsWith(":read")) return;
-  // Without a ref it's the coarse check: the push names each ref next.
+  // Without a ref it's the coarse check: the push names each ref next. Work acting without a seal
+  // names none after it, so for that a write without a ref is refused.
   if (
     action === "contents:write" &&
-    (params.ref === undefined || isEnded(normalizePattern(params.ref)))
+    (params.ref === undefined
+      ? f.sealed
+      : isEnded(normalizePattern(params.ref)))
   )
     return;
   throw stoppedRefusal(f.subject.login ?? "<agent>", stopped);
