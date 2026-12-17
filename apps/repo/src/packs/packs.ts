@@ -200,9 +200,11 @@ export type ReceiveLine =
         link?: { text: string; path: string };
         /**
          * The pull requests a push to refs/for opened or updated, one line each after the messages
-         * and before the link, written as `link` is (≤ MAX_PROPOSALS of them).
+         * and before the link, written as `link` is (≤ MAX_PROPOSALS of them), and what a push that
+         * took commits back says of them. `root`: the path is under the site's own root (its docs),
+         * not the repository's.
          */
-        links?: { text: string; path: string }[];
+        links?: { text: string; path: string; root?: true | undefined }[];
       };
     };
 
