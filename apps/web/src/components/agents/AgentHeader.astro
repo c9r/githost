@@ -81,7 +81,8 @@ const asleep = state.live && state.state === "done" && live !== undefined && liv
 // Working: on its goal, in the person's terms.
 const goal = state.label === "Working" && live !== undefined ? live.goal : null;
 const working = goal === null ? null : { words: goalWords(goal), href: goalHref(goal) };
-const running = state.live && state.state !== "stopping";
+const ending = live !== undefined && live.state === "stopping";
+const running = state.live && !ending;
 // What it may use: its keys (null: not the viewer's to see) and whether it holds its owner's Claude login now.
 const keys = uses?.keys ?? null;
 const holds = uses?.claudeLogin?.holds === true;
@@ -137,7 +138,7 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
       <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
         <ul class="menu-list">
           {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
-          {steer && !halted && state.live && state.state !== "stopping" && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />End session</button></form></li>}
+          {steer && !halted && running && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />End session</button></form></li>}
           {canFund && limited && !budget.exhausted && <li><a href={`${sessionsPath(login, { fund: "1" })}#fund`}><Icon name="plus" />Fund…</a></li>}
           {tokens !== null && !gone && <li><a href={tokens}><Icon name="key" />Its tokens…</a></li>}
           {steer && !halted && <li><a href={`${here}?confirm=stop#stop`} class="ah-danger"><Icon name="stop" />Stop…</a></li>}

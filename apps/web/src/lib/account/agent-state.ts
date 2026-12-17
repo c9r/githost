@@ -100,7 +100,8 @@ export function agentState(f: AgentStateFacts): AgentState {
     return {
       state: out
         ? "exhausted"
-        : compact.state === "asleep"
+        : // Stopping is a session ending (End session): between turns, from the person's side.
+          compact.state === "asleep" || compact.state === "stopping"
           ? "done"
           : compact.state === "starting"
             ? "running"
