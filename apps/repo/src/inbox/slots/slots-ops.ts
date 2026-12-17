@@ -42,6 +42,7 @@ import {
   stored,
   subjectOf,
   watchMatchOf,
+  wroteOf,
 } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
 import { NOTHING, narrower, parseScope, withheldBy } from "../inbox-scope.ts";
@@ -120,13 +121,15 @@ function kindOf(reason: string): SettleKind {
     reason === "assign" ||
     reason === "review_requested" ||
     reason === "delegated" ||
-    reason === "decision" ||
-    reason === "answer" ||
     reason === "goal" ||
     reason === "message" ||
     reason === "watch_done" ||
     // An agent stopped or goes on by it.
-    reason === "budget"
+    reason === "budget" ||
+    // Theirs to accept or decline: nothing else comes with it.
+    reason === "invitation" ||
+    // An agent waits on it: theirs to give or decline.
+    reason === "key_ask"
   )
     return "ask";
   if (
@@ -134,8 +137,6 @@ function kindOf(reason: string): SettleKind {
     reason === "mention" ||
     reason === "team_mention" ||
     reason === "hook" ||
-    // Replies to an answer gather while they come in: one thread, read together.
-    reason === "reply" ||
     // An overlap, or the repository's guidance changed: the work under way may be wrong already.
     reason === "subscribed"
   )
@@ -143,6 +144,12 @@ function kindOf(reason: string): SettleKind {
   if (reason === "next" || reason === "watch") return "board";
   return "file";
 }
+
+/** The subjects an invitation is about, which its invitee hears of before they can read the repository. */
+const INVITATION_TYPES: ReadonlySet<string> = new Set([
+  "RepositoryInvitation",
+  "OrganizationInvitation",
+]);
 
 /** The facets that are what's said or done on a subject, not what's asked of whoever hears. */
 const FACET_KIND: Readonly<Record<string, SettleKind>> = {
@@ -159,7 +166,33 @@ const FACET_KIND: Readonly<Record<string, SettleKind>> = {
 /** How long a facet waits: an assignee's comments and edits aren't asks, though their reason is. */
 function facetKind(k: string, reason: string): SettleKind {
   const kind = kindOf(reason);
-  return kind === "ask" ? (FACET_KIND[k] ?? kind) : kind;
+  if (kind !== "ask") return kind;
+  return k.startsWith(WROTE) ? "comment" : (FACET_KIND[k] ?? kind);
+}
+
+/** The facets that keep what someone wrote (notify-state.ts `wroteFacet`). */
+const WROTE = "wrote:";
+/** Written texts a slot keeps unheard at most, the latest: the line's comment count says the rest. */
+const WROTE_KEPT = 20;
+
+/**
+ * Drop the words a slot holds that are heard or taken back, and all but the latest WROTE_KEPT still
+ * unheard. A slot keeps someone's words only until they're told, so a busy subject's row doesn't
+ * grow with its comments, and a copy doesn't outlive its purpose.
+ */
+function forgetWords(seen: Held, now: Held): void {
+  const unheard: [string, number][] = [];
+  for (const [k, n] of Object.entries(now)) {
+    if (!k.startsWith(WROTE)) continue;
+    if (n[0] === "" || seen[k]?.[0] === n[0]) {
+      delete now[k];
+      delete seen[k];
+    } else unheard.push([k, n[1]]);
+  }
+  for (const [k] of unheard.toSorted((a, b) => b[1] - a[1]).slice(WROTE_KEPT)) {
+    delete now[k];
+    delete seen[k];
+  }
 }
 
 /**
@@ -171,15 +204,12 @@ const PRIORITY: readonly string[] = [
   "message",
   "watch_done",
   "delegated",
-  "decision",
-  "answer",
   "review_requested",
   "assign",
   "goal_closed",
   "next",
   "mention",
   "team_mention",
-  "reply",
   "comment",
   "hook",
   "watch",
@@ -356,6 +386,7 @@ function deliverSlot(
     const old = row === undefined ? undefined : stored(row.watch, watchMatchOf);
     watch = old === undefined ? d.watch : widen(old, d.watch);
   }
+  forgetWords(seen, now);
   SlotsSql.upsert(sql, {
     key,
     repoId: d.repo?.repoId ?? null,
@@ -605,6 +636,17 @@ interface BuiltChange {
   readonly text: string;
 }
 
+/** The longest someone's words run in the plain line: the rest is on the subject's page. */
+const WORDS_SAID = 200;
+
+/** Words on one line, cut to fit the plain line. */
+function flatWords(s: string): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length <= WORDS_SAID
+    ? '"' + one + '"'
+    : '"' + one.slice(0, WORDS_SAID - 1).trimEnd() + '…"';
+}
+
 /** The net change between what was seen and what is now, facet by facet. */
 function netChange(
   seen: Held,
@@ -634,8 +676,6 @@ function netChange(
     });
   for (const k of keys) {
     if (k.startsWith("path:") || k === "rest") continue;
-    // The answer says it's decided, or open again.
-    if (k === "state" && keys.includes("answer")) continue;
     const c = changeFor(
       k,
       seen[k]?.[0] ?? "",
@@ -645,55 +685,13 @@ function netChange(
     );
     if (c !== undefined) items.push(c);
   }
-  // A reply that asks something comes before those that only report, so it isn't lost among them.
-  items.sort((a, b) => Number(asks(b)) - Number(asks(a)));
-  const words = items.map(say);
+  // What was written goes in the items alone: who wrote it is a login only the front can name.
+  const words = items.flatMap((c) => (c.kind === "wrote" ? [] : [say(c)]));
   return {
     by,
     items,
     text: words.join(", "),
   };
-}
-
-/** An answer's facet (AnswersOps.answerFacet, tell) as its change. */
-function answerChange(
-  kind: "answered" | "told",
-  facet: string,
-  was: string | null = null,
-): Inbox.Change | undefined {
-  const v = parseText(facet);
-  return typeof v === "object" && v !== null && !Array.isArray(v)
-    ? changeOf({ ...v, kind, was })
-    : undefined;
-}
-
-/** A reply's facet (AnswersOps.reply) as its change. */
-function repliedChange(facet: string): Inbox.Change | undefined {
-  const v = parseText(facet);
-  return typeof v === "object" && v !== null && !Array.isArray(v)
-    ? changeOf({ ...v, kind: "replied" })
-    : undefined;
-}
-
-/** A reply that asks whoever answered something. */
-const asks = (c: Inbox.Change): boolean =>
-  c.kind === "replied" && c.question !== null;
-
-/** The longest a reply's words run in the plain line: the rest is on the decision's page. */
-const REPLY_SAID = 200;
-
-/** Words on one line, cut to fit the plain line. */
-function flatWords(s: string): string {
-  const one = s.replace(/\s+/g, " ").trim();
-  return one.length <= REPLY_SAID
-    ? '"' + one + '"'
-    : '"' + one.slice(0, REPLY_SAID - 1).trimEnd() + '…"';
-}
-
-/** The choice an answer's facet holds; null for none. */
-function choiceIn(facet: string): string | null {
-  const c = facet === "" ? undefined : answerChange("answered", facet);
-  return c?.kind === "answered" ? c.choice : null;
 }
 
 function changeFor(
@@ -732,8 +730,7 @@ function changeFor(
     case "state":
       return {
         kind: "state",
-        to:
-          to === "closed" || to === "decided" || to === "merged" ? to : "open",
+        to: to === "closed" || to === "merged" ? to : "open",
       };
     case "draft":
       return { kind: "draft", on: to === "1" };
@@ -743,30 +740,10 @@ function changeFor(
       return { kind: "reviewed", verdict: "changes_requested" };
     case "reviewed":
       return { kind: "reviewed", verdict: "commented" };
-    case "asked":
-      return { kind: "asked", on: to === "1" };
-    case "feedback":
-      return { kind: "feedback" };
-    case "answer":
-      return to === ""
-        ? {
-            kind: "answered",
-            choice: null,
-            was: choiceIn(from),
-            words: null,
-            byId: null,
-            belief: false,
-          }
-        : answerChange("answered", to, choiceIn(from));
     case "merge_off:auto_merge":
       return { kind: "merge_off", what: "auto_merge", by: to };
     case "merge_off:queue":
       return { kind: "merge_off", what: "queue", by: to };
-    case "answered":
-      // Taken back, or answered again on the page: the reopening says so.
-      return to === "" ? undefined : { kind: "recorded", to };
-    case "through":
-      return to === "" ? undefined : { kind: "through", app: to };
     case "head":
       return { kind: "head", from, to };
     case "range":
@@ -791,8 +768,7 @@ function changeFor(
     }
     default:
       if (k.startsWith("said:")) return saidOf(k.slice("said:".length), to);
-      if (k.startsWith("told:")) return answerChange("told", to);
-      if (k.startsWith("replied:")) return repliedChange(to);
+      if (k.startsWith("wrote:")) return wroteOf(k, to);
       // A mention with no state of its own (its event is its facet) says what a mention facet does.
       if (reason === "mention" || reason === "team_mention")
         return { kind: "mentioned" };
@@ -822,9 +798,6 @@ const VERDICT: Readonly<
   changes_requested: "changes requested",
   commented: "reviewed",
 };
-
-const quoted = (choice: string, words: string | null): string =>
-  '"' + choice + '"' + (words === null ? "" : ': "' + words + '"');
 
 /** One change as the agents' plain line says it. */
 function say(c: Inbox.Change): string {
@@ -858,41 +831,10 @@ function say(c: Inbox.Change): string {
       return c.on ? "back to draft" : "ready for review";
     case "reviewed":
       return VERDICT[c.verdict];
-    case "asked":
-      return c.on ? "decision asked of you" : "no longer asked of you";
-    case "feedback":
-      return "feedback";
     case "merge_off":
       return c.what === "auto_merge"
         ? "auto-merge turned off when " + c.by + " stopped you"
         : "taken out of the merge queue when " + c.by + " stopped you";
-    case "answered":
-      return c.choice === null
-        ? "the answer was taken back"
-        : c.belief
-          ? "on what you were assuming: " + quoted(c.choice, c.words)
-          : "answered " + quoted(c.choice, c.words);
-    case "told":
-      return (
-        (c.belief
-          ? "something an agent was assuming may reach "
-          : "an answer that may reach ") +
-        (c.number === null
-          ? "your work"
-          : (c.repo ?? "") + "#" + String(c.number)) +
-        ", " +
-        quoted(c.choice, c.words)
-      );
-    case "replied":
-      return c.question !== null
-        ? "asks you: " + flatWords(c.question)
-        : c.text === null
-          ? "replied; read it on the decision's page"
-          : "replied: " + flatWords(c.text);
-    case "recorded":
-      return "recorded as your answer: " + c.to;
-    case "through":
-      return "through " + c.app;
     case "head":
       return "new commits " + short(c.from) + ".." + short(c.to);
     case "range":
@@ -909,6 +851,8 @@ function say(c: Inbox.Change): string {
       return c.to === "" ? "goal cleared" : "goal: " + c.to;
     case "message":
       return "message";
+    case "wrote":
+      return flatWords(c.words);
     case "said":
       return (
         "register.ts's hook " +
@@ -1030,9 +974,19 @@ async function settle(
   const self = context.entity.accountId;
   const chain = ChainSql.select(sql);
   const maker = ChainSql.makerOf(chain);
+  // Whether the account must read the repository for the line to reach it. An invitation is to a
+  // repository they don't read yet, and only the inviting Tenant sends one (/deliver is repo's and
+  // auth's): it's what lets them in, so it never waits for access. Only the invitation itself, so
+  // nothing richer that comes to carry the reason skips the hold.
+  const invitation = (r: SlotsSql.DueRow): boolean =>
+    r.reason === "invitation" &&
+    INVITATION_TYPES.has(r.key.split("|")[1] ?? "");
   const checked = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
     const repo = stored(r.repo, repoRefOf);
-    return repo !== undefined && repo.visibility !== "public" && r.admin === 0
+    return repo !== undefined &&
+      repo.visibility !== "public" &&
+      r.admin === 0 &&
+      !invitation(r)
       ? repo
       : undefined;
   };

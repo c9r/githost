@@ -27,7 +27,6 @@ import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as Path from "../merge-queue/merge-queue-path.ts";
 import * as NotifyTeams from "../notify/notify-teams.ts";
 import * as IssuesImport from "./issues-import.ts";
-import * as IssuesImportSql from "./issues-import-sql.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as Parse from "./issues-parse.ts";
 import { ISSUES_ROUTES } from "./issues-routes.ts";
@@ -628,17 +627,19 @@ async function routeIssues(
       });
     }
     case "POST /issues/import": {
-      const { path, partial } = Parse.parseImport(await readBody(request));
+      const { path } = Parse.parseImport(await readBody(request));
       const acting = await writer(access, "members:admin");
-      const before = IssuesImportSql.selectPathNumber(sql, path);
-      const issue = await IssuesImport.importIssue(
+      const { issue, outcome } = await IssuesImport.importIssue(
         access,
         acting,
         path,
-        partial,
         now,
       );
-      return json(issue, before?.kind === "issue" ? 200 : 201);
+      // 201 made it, 202 walked one more commit of its file (call again), 200 the walk is done.
+      return json(
+        issue,
+        outcome === "made" ? 201 : outcome === "walked" ? 202 : 200,
+      );
     }
     case "PUT /issues/:number(\\d+)/lock": {
       const lock = Parse.parseLock(await readBody(request));

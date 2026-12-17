@@ -219,7 +219,6 @@ async function repository(
           refused: [],
         }),
         removeStatus: () => Promise.resolve(),
-        markAnswered: () => Promise.resolve(),
         audit: () => Promise.resolve(),
         unlist: async () => {},
         usage: () =>
@@ -271,11 +270,18 @@ async function repository(
         move: async () => "moved" as const,
         ended: async () => new Set<number>(),
         siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
+        askHearers: () =>
+          Promise.resolve({ owner: null, saver: null, people: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
+        placeholders: () => Promise.resolve(new Map()),
         codeOwners: async () => ({ owner: null, ids: new Map() }),
-        logins: async () => new Map(),
+        // The owner's login, for words that name the repository (a githost credential's refusal).
+        logins: async (ids) =>
+          new Map(
+            ids.filter((id) => id === OWNER_ID).map((id) => [id, "acme"]),
+          ),
       },
     };
   });
@@ -392,6 +398,7 @@ function fakeEngine(
       domain: {
         follow: async () => "unknown" as const,
         uploadPack: unused,
+        tail: unused,
         code: unused,
         importPack: unused,
         receivePack: async (_, head, pack) => {
@@ -667,6 +674,127 @@ describe("RepoService POST /git/receive", () => {
       })),
     ).toEqual({ packs: 0, garbage: [{ key }] });
     await env.packs.delete(`packs/${key}`);
+  });
+
+  /** What a queue's sendBatch answers, for a spy standing in for it. */
+  const QUEUED = {
+    metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+  };
+
+  it("refuses a push holding githost credentials whole, kept nowhere, and has them revoked by queue (secret scanning)", async () => {
+    const r = await repository("public");
+    const sent: unknown[] = [];
+    const queue = env.CredentialLeakedQueue;
+    const spy = vi
+      .spyOn(queue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return QUEUED;
+      });
+    onTestFinished(() => spy.mockRestore());
+    const H1 = "1".repeat(64);
+    const H2 = "2".repeat(64);
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        error: "this write holds githost credentials (2 found)",
+        stored: false,
+        tokens: [
+          {
+            account: 9401,
+            hash: H1,
+            object: B,
+            commit: A,
+            path: "config/env.txt",
+          },
+          { account: 9402, hash: H2, object: A, commit: A },
+        ],
+      }),
+    );
+    const answer = await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    expect(answer).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          {
+            ref: "refs/heads/main",
+            error: "secret scanning: holds a githost credential",
+          },
+        ],
+        messages: [
+          "githost: secret scanning refused this push: it holds githost credentials, and none of it was kept.",
+          `githost:   commit ${A.slice(0, 12)}: in config/env.txt`,
+          `githost:   commit ${A.slice(0, 12)}: in its message`,
+          "githost: if it's live, it's being revoked. Remove it from those commits (rewrite them), then push again.",
+        ],
+      },
+    });
+    // One message a holder, hashes only; a public repository is named to each.
+    expect(sent).toEqual([
+      {
+        kind: "credential-leaked",
+        accountId: 9401,
+        hashes: [H1],
+        where: `in a push to acme/${r.name}`,
+      },
+      {
+        kind: "credential-leaked",
+        accountId: 9402,
+        hashes: [H2],
+        where: `in a push to acme/${r.name}`,
+      },
+    ]);
+    expect(
+      await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")),
+    ).toBeUndefined();
+  });
+
+  it("names a private repository only to the holder who pushed: anyone else hears it was a repository on githost (rev-auth)", async () => {
+    const r = await repository("private");
+    const sent: unknown[] = [];
+    const spy = vi
+      .spyOn(env.CredentialLeakedQueue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return QUEUED;
+      });
+    onTestFinished(() => spy.mockRestore());
+    const H1 = "3".repeat(64);
+    const H2 = "4".repeat(64);
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        error: "this write holds githost credentials (2 found)",
+        stored: false,
+        tokens: [
+          { account: 9401, hash: H1, object: B, commit: A, path: "a.txt" },
+          { account: OWNER_ID, hash: H2, object: B, commit: A, path: "a.txt" },
+        ],
+      }),
+    );
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    expect(sent).toEqual([
+      {
+        kind: "credential-leaked",
+        accountId: 9401,
+        hashes: [H1],
+        where: "in a push to a repository on githost",
+      },
+      {
+        kind: "credential-leaked",
+        accountId: OWNER_ID,
+        hashes: [H2],
+        where: `in a push to acme/${r.name}`,
+      },
+    ]);
   });
 
   it("aborts the upload of a push its client left mid-pack when the receive expires", async () => {
@@ -1100,9 +1228,14 @@ describe("RepoService POST /git/receive", () => {
         links: [
           {
             text: expect.stringMatching(
-              /^New clones, and anyone with a SHA, can still get the old commits until \w+ \d+, \d{4}\. An administrator can remove them now$/,
+              /^githost keeps the replaced commits until \w+ \d+, \d{4}, and anyone who can read this repository can still get them$/,
             ) as unknown,
             path: "/log",
+          },
+          {
+            text: "If they held a secret, change it first, then have an administrator remove them for good",
+            path: "/docs/api/archived-refs#removing-one-for-good",
+            root: true,
           },
         ],
       },
@@ -3387,7 +3520,10 @@ describe("push hooks on a push", () => {
     });
     expect(calls.map((c) => c.path)).toEqual(["/pre-receive"]);
     expect(got.report.refs).toEqual([
-      { ref: "refs/heads/topic", error: "refused by hook no-secrets" },
+      {
+        ref: "refs/heads/topic",
+        error: "refused by hook no-secrets: a secret in x.env",
+      },
     ]);
     // The hook's logs, then its refusal (main's order).
     expect(got.report.messages).toEqual([
@@ -3432,7 +3568,7 @@ describe("push hooks on a push", () => {
         leaf,
       ),
     );
-    expect(got).toContain('"error":"refused: register.ts failed"');
+    expect(got).toContain('"error":"refused: register.ts failed: ');
     expect(got).toContain("the hooks timed out after 5 s");
   });
 
@@ -4233,6 +4369,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
       domain: {
         follow: async () => "unknown" as const,
         uploadPack: unused,
+        tail: unused,
         code: unused,
         receivePack: unused,
         importPack: async (_, req) => {

@@ -491,6 +491,7 @@ async function routeRefs(
   const items = RefsSql.selectMany(access.context.sql, {
     prefix: url.searchParams.get("prefix") ?? "",
     after: url.searchParams.get("after") ?? "",
+    descending: url.searchParams.get("order") === "desc",
     limit,
     skip: skipParam(url),
   });

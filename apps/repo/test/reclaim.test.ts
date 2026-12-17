@@ -7,7 +7,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
 import type { Claims } from "@githost/lib/claims";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Job, JobRequest, PackJobReport } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -218,7 +218,242 @@ async function step(repoId: number): Promise<void> {
   });
 }
 
+describe("reclaim and repack", () => {
+  it("lets a repack due go between reclaim's jobs, and goes on once it has", async () => {
+    const started: JobRequest[] = [];
+    await repository(9266, 2, started);
+    const ended = (sql: SqlStorage, id: string, kind: string, at: number) =>
+      sql.exec(
+        "INSERT INTO pack_jobs (job_id, kind, state, inputs, output_key, started_at, deadline) VALUES (?, ?, 'swapped', '[]', NULL, ?, ?)",
+        id,
+        kind,
+        at,
+        at + 1,
+      );
+    // A repack marked with no message behind it holds nothing up.
+    await inRepo(9266, (c) => {
+      ended(c.sql, "s-1", "scan", 1);
+      PacksSql.markWork(c.sql, "repack", Date.now());
+    });
+    await step(9266);
+    expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
+    started.length = 0;
+    // The last job was a reclaim step, and a repack is due and queued: reclaim waits its turn.
+    await inRepo(9266, (c) => {
+      c.sql.exec("DELETE FROM pack_jobs");
+      ended(c.sql, "s-1", "scan", 1);
+      QueueSql.enqueue(
+        c.sql,
+        { type: "packs/repack" },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+    });
+    await step(9266);
+    expect(started).toEqual([]);
+    // The repack went (here, as one that ended): reclaim goes now.
+    await inRepo(9266, (c) => {
+      ended(c.sql, "r-1", "repack", 2);
+    });
+    await step(9266);
+    expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
+  });
+
+  it("wakes the reclaim step that let it go first when a repack finds nothing to merge", async () => {
+    await repository(9267, 2, []);
+    await inRepo(9267, async (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.markReclaim(c.sql, Date.now());
+        c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/reclaim'");
+      });
+      await JobsOps.repack(c);
+      expect(queued(c.sql, "packs/reclaim")).toBe(1);
+    });
+  });
+
+  it("marks the visible packs after a hidden one as holding duplicates when a rewrite makes it visible", async () => {
+    const [p0, p1] = await repository(9268, 2, []);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    await inRepo(9268, (c) => {
+      const hidden = "r9268/1700000000005-h.pack";
+      const later = "r9268/1700000000006-later.pack";
+      const cut = { bottom: [], heads: ["a".repeat(40)] };
+      c.storage.transactionSync(() => {
+        listPack(
+          c.sql,
+          {
+            key: hidden,
+            objects: 4,
+            bytes: 400,
+            duplicates: 0,
+            agent: "x",
+            cut: null,
+            merged: null,
+            hidden: true,
+          },
+          1,
+        );
+        // Counted without the hidden pack, as insertPack and a scan count it.
+        listPack(
+          c.sql,
+          {
+            key: later,
+            objects: 4,
+            bytes: 400,
+            duplicates: 0,
+            agent: "x",
+            cut,
+            merged: null,
+          },
+          2,
+        );
+        PacksSql.replaceInPlace(c.sql, hidden, {
+          key: "r9268/1700000000007-out.pack",
+          objects: 3,
+          bytes: 300,
+          deduplicated: 0,
+        });
+      });
+      const byKey = new Map(PacksSql.select(c.sql).map((p) => [p.key, p]));
+      // Older than the hidden pack: counted against it as against any.
+      expect(byKey.get(p0)?.duplicates).toBe(0);
+      expect(byKey.get(later)).toMatchObject({ duplicates: 1, cut });
+      expect(byKey.get("r9268/1700000000007-out.pack")).toMatchObject({
+        duplicates: 0,
+        hidden: false,
+      });
+      // A visible pack's rewrite marks nothing.
+      c.sql.exec("UPDATE packs SET duplicates = 0 WHERE key = ?", later);
+      PacksSql.replaceInPlace(c.sql, p1, {
+        key: "r9268/1700000000008-p1.pack",
+        objects: 9,
+        bytes: 900,
+        deduplicated: 0,
+      });
+      expect(
+        PacksSql.select(c.sql).find((p) => p.key === later)?.duplicates,
+      ).toBe(0);
+    });
+  });
+});
+
 describe("reclaim", () => {
+  it("merges unmarked hidden packs among themselves into a hidden pack, given every pack", async () => {
+    const started: JobRequest[] = [];
+    const visible = await repository(9270, 2, started);
+    const hidden = Array.from(
+      { length: 70 },
+      (_, i) => `r9270/${String(1700000000100 + i)}-h${String(i)}.pack`,
+    );
+    const marked = "r9270/1700000000200-marked.pack";
+    await inRepo(9270, (c) => {
+      c.storage.transactionSync(() => {
+        for (const key of [...hidden, marked])
+          listPack(
+            c.sql,
+            {
+              key,
+              objects: 2,
+              bytes: 200,
+              duplicates: 0,
+              agent: "githost",
+              cut: null,
+              merged: null,
+              hidden: true,
+              ...(key === marked ? { stray: [PacksSql.UNKNOWN_TIP] } : {}),
+            },
+            1,
+          );
+      });
+    });
+    await inRepo(9270, (c) => JobsOps.repack(c));
+    const req = started.at(-1);
+    const job = req?.job;
+    if (req === undefined || job?.kind !== "repack")
+      throw new Error("no repack started");
+    const merge = job.merge;
+    // The visible two aren't due; the hidden ones are, the oldest 64 at most, the marked one left out.
+    expect(merge).toEqual(hidden.slice(0, 64));
+    expect(merge.every((k) => hidden.includes(k))).toBe(true);
+    expect(merge).not.toContain(marked);
+    // Given every pack, so what it leaves out stays listed.
+    expect(req.scope.keys).toEqual(
+      expect.arrayContaining([...visible, ...hidden, marked]),
+    );
+    await reportAndSwap(9270, req, {
+      ok: true,
+      kind: "repack",
+      value: { key: job.key, objects: 2 * merge.length, bytes: 300 },
+    });
+    await inRepo(9270, (c) => {
+      const listed = PacksSql.select(c.sql);
+      const out = listed.find((p) => p.key === job.key);
+      expect(out).toMatchObject({ hidden: true, cut: null });
+      expect(out?.stray ?? []).toEqual([]);
+      expect(listed.some((p) => merge.includes(p.key))).toBe(false);
+      expect(listed.find((p) => p.key === marked)?.hidden).toBe(true);
+      // The packs a clone is given are as they were.
+      expect(listed.filter((p) => !p.hidden).map((p) => p.key)).toEqual(
+        visible,
+      );
+    });
+  });
+
+  it("logs each swap's outcome with the list it leaves", async () => {
+    const started: JobRequest[] = [];
+    const keys = await repository(9269, 2, started);
+    const [, pick] = keys;
+    if (pick === undefined) throw new Error("two packs");
+    await inRepo(9269, (c) => {
+      PacksSql.replaceLive(
+        c.sql,
+        [
+          {
+            key: pick,
+            bytes: 1000,
+            live: 500,
+            unreachable: 500,
+            duplicates: 0,
+          },
+        ],
+        1,
+      );
+    });
+    await step(9269);
+    const req = started.at(-1);
+    if (req === undefined) throw new Error("no job");
+    const job = rewriteOf(req);
+    await inRepo(9269, (c) =>
+      c.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/moved', ?, NULL)",
+        oid(41),
+      ),
+    );
+    const info = vi.spyOn(console, "info");
+    try {
+      await reportAndSwap(9269, req, {
+        ok: true,
+        kind: "rewrite",
+        value: {
+          key: job.key,
+          objects: 4,
+          bytes: 400,
+          deduplicated: 0,
+          kept: null,
+          extras: [],
+        },
+      });
+      expect(info.mock.calls.map((c) => String(c[0]))).toContainEqual(
+        expect.stringMatching(
+          new RegExp(
+            `^packs: r9269 swap rewrite ${req.job_id} refused: a root moved[^,]*, [0-9]+ s after its start; 2 listed \\(0 hidden, 0 marked, 2 held by a rewrite\\)$`,
+          ),
+        ),
+      );
+    } finally {
+      info.mockRestore();
+    }
+  });
+
   it("puts a scan's reachable set in force at its swap, beside the packs listed since that may be read whole", async () => {
     const started: JobRequest[] = [];
     const [p0, p1] = await repository(9250, 2, started);

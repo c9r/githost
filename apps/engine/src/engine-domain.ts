@@ -32,8 +32,11 @@ import {
 } from "./egress-auth.ts";
 import { PARTS_MAX } from "./flight-bounds.ts";
 import {
-  JOB_DEADLINE_MS,
   JOB_LOST,
+  jobDeadlineMs,
+  REPORT_INLINE_MAX,
+  reportKey,
+  type StoredPackJobReport,
   LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
@@ -75,7 +78,13 @@ import {
 import { commandList, nativeHead } from "./framing.ts";
 import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
 import { Ingest } from "./ingest.ts";
-import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
+import {
+  deadlineOf,
+  jobKey,
+  type JobRecord,
+  LAUNCH_MS,
+  pollDelay,
+} from "./job-poll.ts";
 import {
   packKey,
   readWhole,
@@ -362,6 +371,50 @@ function jobOf(raw: unknown, v: Verified): Job {
       const beyond = get("beyond");
       if (index !== undefined && index !== true)
         return bad("A cover's index is true or absent");
+      const flight = get("flight");
+      if (flight !== undefined) {
+        const prefix: unknown =
+          typeof flight === "object" && flight !== null
+            ? Reflect.get(flight, "prefix")
+            : undefined;
+        const size: unknown =
+          typeof flight === "object" && flight !== null
+            ? Reflect.get(flight, "size")
+            : undefined;
+        if (index !== undefined || beyond !== undefined)
+          return bad("Only a whole cover is built as a flight");
+        if (
+          typeof prefix !== "string" ||
+          !coverPrefix(prefix, v.claim.repo) ||
+          typeof size !== "number" ||
+          !Number.isSafeInteger(size) ||
+          size < 1
+        )
+          // A part's size has no most (flight.rs part_size, cover-ops.ts coverPartSize): one past
+          // PART goes up as a multipart object (flight-bounds.ts PIECE_BYTES). Capped at PART here,
+          // every cover past 16 × 64 MiB was refused before it started (r112, 2026-12-17).
+          return bad(
+            "A cover's flight is {prefix: <repo>/cover-<name>, size: a positive whole number}",
+          );
+        const sources = sourcesOf(
+          typeof flight === "object" && flight !== null
+            ? Reflect.get(flight, "sources")
+            : undefined,
+          v.claim.repo,
+          v.scope.keys,
+        );
+        if (typeof sources === "string") return bad(sources);
+        return {
+          kind,
+          rootsKey: rootsKey(),
+          key,
+          flight: {
+            prefix,
+            size,
+            ...(sources === undefined ? {} : { sources }),
+          },
+        };
+      }
       if (beyond === undefined)
         return { kind, rootsKey: rootsKey(), key, ...(index ? { index } : {}) };
       if (index !== undefined) return bad("A base is built beyond nothing");
@@ -607,9 +660,95 @@ function coverResult(value: unknown): CoverResult | undefined {
   const key: unknown = Reflect.get(value, "key");
   const objects: unknown = Reflect.get(value, "objects");
   const bytes: unknown = Reflect.get(value, "bytes");
-  return typeof key === "string" && count(objects) && count(bytes)
-    ? { key, objects, bytes }
+  if (typeof key !== "string" || !count(objects) || !count(bytes))
+    return undefined;
+  const reheaded = Reflect.get(value, "reheaded") === true;
+  // Its timings ride along when they're counts (the repository logs them); else they're left out.
+  const msRaw: unknown = Reflect.get(value, "ms");
+  const t = (k: string): unknown =>
+    typeof msRaw === "object" && msRaw !== null
+      ? Reflect.get(msRaw, k)
+      : undefined;
+  const fill = t("fill");
+  const wait = t("wait");
+  const build = t("build");
+  const ms =
+    count(fill) && count(wait) && count(build)
+      ? { ms: { fill, wait, build } }
+      : {};
+  const parted: unknown = Reflect.get(value, "parted");
+  const rh = reheaded ? { reheaded: true as const } : {};
+  if (parted === undefined) return { key, objects, bytes, ...ms, ...rh };
+  const prefix: unknown =
+    typeof parted === "object" && parted !== null
+      ? Reflect.get(parted, "prefix")
+      : undefined;
+  const parts: unknown =
+    typeof parted === "object" && parted !== null
+      ? Reflect.get(parted, "parts")
+      : undefined;
+  const total: unknown =
+    typeof parted === "object" && parted !== null
+      ? Reflect.get(parted, "total")
+      : undefined;
+  return typeof prefix === "string" &&
+    prefix === key &&
+    count(parts) &&
+    parts > 0 &&
+    count(total) &&
+    total === bytes
+    ? {
+        key,
+        objects,
+        bytes,
+        parted: { prefix, parts, total },
+        ...ms,
+        ...rh,
+      }
     : undefined;
+}
+
+/** A cover's parts' prefix: `<repo>/cover-<name>`, the name URL- and path-safe (cover.rs). */
+function coverPrefix(prefix: string, repo: string): boolean {
+  return /^cover-[A-Za-z0-9-]{1,80}$/.test(
+    prefix.startsWith(`${repo}/`) ? prefix.slice(repo.length + 1) : "",
+  );
+}
+
+/**
+ * A re-headed cover's sources (cover.rs `reheaded`): absent, or each a pack of `repo` the grant
+ * lends (`granted`), named once, with its length. → them, or why not.
+ */
+function sourcesOf(
+  raw: unknown,
+  repo: string,
+  granted: readonly string[],
+): { key: string; bytes: number }[] | undefined | string {
+  if (raw === undefined) return undefined;
+  const why = "A cover's sources are the grant's packs, each {key, bytes} once";
+  if (!Array.isArray(raw) || raw.length === 0) return why;
+  const lent = new Set(granted);
+  const seen = new Set<string>();
+  const out: { key: string; bytes: number }[] = [];
+  for (const s of raw) {
+    const key: unknown =
+      typeof s === "object" && s !== null ? Reflect.get(s, "key") : undefined;
+    const bytes: unknown =
+      typeof s === "object" && s !== null ? Reflect.get(s, "bytes") : undefined;
+    if (
+      typeof key !== "string" ||
+      !key.startsWith(`${repo}/`) ||
+      !lent.has(key) ||
+      seen.has(key) ||
+      typeof bytes !== "number" ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 32
+    )
+      return why;
+    seen.add(key);
+    out.push({ key, bytes });
+  }
+  return out;
 }
 
 /** A check's answer as the engine gives it (reclaim.rs walk_missing), or undefined. */
@@ -677,6 +816,9 @@ function errorOf(value: unknown, status: number): string {
 const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   "receive-pack": ["push"],
   "upload-pack": ["fetch"],
+  tail: ["fetch"],
+  // A flight's follow: under the clone's fetch grant, or its `follow` grant, which outlives it.
+  follow: ["fetch", "follow"],
   code: ["code", "fetch", "push", "job"],
   warm: ["fetch", "push", "code"],
   import: ["push"],
@@ -685,6 +827,14 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   search: ["code"],
   "logs-zip": ["log"],
 };
+
+/** Whether `x` is a list of object ids. */
+const isOids = (x: unknown): x is string[] =>
+  Array.isArray(x) &&
+  x.every((o) => typeof o === "string" && /^[0-9a-f]{40}$/.test(o));
+
+/** Most wants, and most haves, one tail names: a clone's refs, and a cover's heads. */
+const MAX_TAIL_OIDS = 100_000;
 
 export class EngineDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
@@ -840,6 +990,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return this.receivePack(req, keys);
       case "upload-pack":
         return this.uploadPack(req, keys);
+      case "tail":
+        return this.tailPack(req, keys);
       case "flight":
         if (action !== "follow")
           throw new HttpError({
@@ -1140,14 +1292,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         .map(([p, g]) => `${p}:${g}`)
         .join(","),
     });
+    /** The job's packs as RepoDomain counted them: what a cover's flight is admitted by before its fill. */
+    const counts = { objects: 0, bytes: 0 };
     for (const [name, field] of [
       [OBJECTS, "objects"],
       [BYTES, "bytes"],
     ] as const) {
       const n: unknown =
         typeof r === "object" && r !== null ? Reflect.get(r, field) : undefined;
-      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) {
         headers.set(name, String(n));
+        counts[field] = n;
+      }
     }
     // This object holds its call through the job (runJob), so a rewrite answers when it ends
     // (reclaim.rs `wait`), not after its first seconds with a 202.
@@ -1193,6 +1349,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                       ...(job.beyond === undefined
                         ? {}
                         : { haves: [job.beyond.tip], exclude: job.beyond.key }),
+                      // With the packs' counts, so the engine begins the flight (and its
+                      // followers hear it) before it fills them (cover.rs flown).
+                      ...(job.flight === undefined
+                        ? {}
+                        : { flight: { ...job.flight, ...counts } }),
                     },
                     rootsKey: job.rootsKey,
                   }
@@ -1220,11 +1381,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
     if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
       const now = Date.now();
+      const bytes: unknown =
+        typeof r === "object" && r !== null
+          ? Reflect.get(r, "bytes")
+          : undefined;
       const record: JobRecord = {
         jobId,
         repo: v.claim.repo,
         kind: job.kind,
         startedAt: now,
+        // From the Sizing repo worked its own deadline out from (jobDeadlineMs), so this one is no
+        // earlier: it may be later, by the time the start took to arrive.
+        deadline: now + jobDeadlineMs(typeof bytes === "number" ? bytes : 0),
         launched: false,
         polls: 0,
         due: now + LAUNCH_MS,
@@ -1370,7 +1538,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * repo's deadline; else polled again, later. A poll never starts a Container.
    */
   private async pollJob(record: JobRecord, now: number): Promise<void> {
-    if (now > record.startedAt + JOB_DEADLINE_MS) {
+    if (now > deadlineOf(record)) {
       await this.endJob(record, {
         ok: false,
         error: "past the job's deadline",
@@ -1466,7 +1634,23 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       this.ctx.storage.kv.get<JobRecord>(jobKey(record.jobId))?.door ??
       record.door;
     if (door !== undefined) await this.closeDoor(door);
-    await this.env.PackJobQueue.send(report);
+    const whole = JSON.stringify(report);
+    if (new TextEncoder().encode(whole).byteLength <= REPORT_INLINE_MAX)
+      await this.env.PackJobQueue.send(report);
+    else {
+      // Too large for a message: stored, and the message says where (repo's consumer reads it back).
+      const stored = reportKey(record.repo, record.jobId);
+      await this.env.packs.put(stored, whole, {
+        httpMetadata: { contentType: "application/json" },
+      });
+      const pointer: StoredPackJobReport = {
+        repo: record.repo,
+        job_id: record.jobId,
+        kind: record.kind,
+        stored,
+      };
+      await this.env.PackJobQueue.send(pointer);
+    }
     this.ctx.storage.kv.delete(jobKey(record.jobId));
     // The last job ended: a restart held for it goes now.
     if (this.jobRecords().length === 0 && this.restartHeld !== null) {
@@ -1755,6 +1939,63 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return await this.uploadPackVerified(v, head as UploadPackHead, rest, req);
   }
 
+  /**
+   * POST /tail (TailRequest): a clone's tail beyond its cover, built by the engine from the grant's
+   * packs alone, less what the named covers' indexes list (tail.rs). Its answer, the pack or the
+   * engine's refusal, passed back as it is.
+   */
+  protected async tailPack(req: Request, keys: IssuerKeys): Promise<Response> {
+    const body: unknown = await req.json();
+    const v = await this.verified(body, keys, "tail");
+    const field = (name: string): unknown =>
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, name)
+        : undefined;
+    const oids = (name: string, most: number): string[] => {
+      const x = field(name);
+      if (!isOids(x) || x.length > most)
+        throw new HttpError({
+          status: 400,
+          message: `A tail's ${name} are at most ${String(most)} object ids`,
+        });
+      return x;
+    };
+    const wants = oids("wants", MAX_TAIL_OIDS);
+    const haves = oids("haves", MAX_TAIL_OIDS);
+    const exclude = field("exclude");
+    const cover = new RegExp(`^${v.claim.repo}/cover-[A-Za-z0-9-]+\\.pack$`);
+    if (
+      !Array.isArray(exclude) ||
+      exclude.length < 1 ||
+      exclude.length > 2 ||
+      !exclude.every((k) => typeof k === "string" && cover.test(k))
+    )
+      throw new HttpError({
+        status: 400,
+        message:
+          "A tail is built beyond one or two of this repository's covers",
+      });
+    const egress = await this.egressFor(v, false);
+    const headers = new Headers({
+      "content-type": "application/json",
+      "x-githost-egress": egress.token,
+    });
+    for (const [k, val] of Object.entries(this.waitHeaders(v, req)))
+      headers.set(k, val);
+    return this.forward(
+      v,
+      "/tail",
+      headers,
+      JSON.stringify({
+        packs: v.scope.keys,
+        wants,
+        haves,
+        exclude,
+        egress_grants: Object.fromEntries(egress.grants),
+      }),
+    );
+  }
+
   /** What else its Container's environment says: nothing for a repository's own engine. */
   protected containerEnv(): Record<string, string> {
     return {};
@@ -1770,11 +2011,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (req.body === null)
       throw new HttpError({ status: 400, message: "No body" });
     const { head, rest } = await readFramed(req.body);
-    const v = await this.verified(head, keys, "upload-pack");
+    const v = await this.verified(head, keys, "follow");
     const asked = await smallJson(rest, FOLLOW_ASK_BYTES);
     const hash: unknown = Reflect.get(Object(asked), "hash");
     const from: unknown = Reflect.get(Object(asked), "from");
+    const wait: unknown = Reflect.get(Object(asked), "wait");
     if (
+      (wait !== undefined && wait !== true) ||
       typeof hash !== "string" ||
       !/^[0-9a-f]{64}$/.test(hash) ||
       typeof from !== "number" ||
@@ -1784,9 +2027,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     )
       throw new HttpError({
         status: 400,
-        message: "A follow names a flight's hash and the part it's from",
+        message:
+          "A follow names a flight's hash, the part it's from, and whether it waits",
       });
-    return this.followVerified(v, hash, from);
+    return this.followVerified(v, hash, from, wait === true);
   }
 
   /** A verified follow, forwarded to the engine: its NDJSON events, or its 404. */
@@ -1794,10 +2038,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     v: Verified,
     hash: string,
     from: number,
+    wait: boolean,
   ): Promise<Response> {
     return this.forward(
       v,
-      `/flight/${hash}?follow&from=${String(from)}`,
+      `/flight/${hash}?follow&from=${String(from)}${wait ? "&wait" : ""}`,
       new Headers(),
       null,
     );
@@ -2092,7 +2337,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return {
       name: "EngineDomain",
       out: {
-        host: EGRESS_HOST,
+        hosts: [EGRESS_HOST],
         // The Container's only way out: EngineEgress, with this repository in its props.
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
@@ -2166,10 +2411,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * outgrown or a push refused isn't held: the job would fail there anyway, and fails fast.
    */
   private restart(c: Container): void {
-    const at = restartAt(
-      this.jobRecords().map((j) => j.startedAt),
-      Date.now(),
-    );
+    const at = restartAt(this.jobRecords().map(deadlineOf), Date.now());
     if (at === undefined) {
       if (this.restartHeld !== null) clearTimeout(this.restartHeld);
       this.restartHeld = null;

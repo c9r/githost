@@ -7,7 +7,8 @@
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
 //          [--check-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
-//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
+//   node scripts/selfhost-system.ts --resume --host githost.ai --prefix gh [--account ID --zone-id ID]
+//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh] [--account ID]
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
@@ -44,6 +45,8 @@
 // and --zone-id name the account and zone, for a token that can't look them up (a container's deploy
 // token); the zone's settings are then left unchecked, and what else the token can't read is answered
 // from what's live (scripts/selfhost/api-gaps.ts).
+// --resume finishes the guard of a deploy whose machine was cut, from what Cloudflare says each Worker
+// serves (scripts/selfhost/resume.ts), from a checkout of the commit that was being deployed.
 // --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
 // (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
@@ -100,6 +103,19 @@ import { loadConfig, validHost } from "./selfhost/config.ts";
 import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import {
+  CHANGEOVER_MS,
+  GUARD_EVERY_MS,
+  checkUser,
+  guardSignIn,
+  rollBack,
+  type Before,
+} from "./selfhost/token-guard.ts";
+import {
+  resumePlan,
+  standingOf,
+  type PastDeployment,
+} from "./selfhost/resume.ts";
+import {
   builtShape,
   readLive,
   uploadProblems,
@@ -118,7 +134,11 @@ import {
   readLiveVersion,
   type Live,
 } from "./selfhost/keep-live.ts";
-import { consumedQueues, startApiGaps } from "./selfhost/api-gaps.ts";
+import {
+  consumedQueues,
+  startApiGaps,
+  tokenListsQueues,
+} from "./selfhost/api-gaps.ts";
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
@@ -126,6 +146,7 @@ import { takeCheckout } from "./selfhost/one-at-a-time.ts";
 import {
   ageOf,
   BACKUP_BUCKET,
+  countOf,
   indexKey,
   localBackupProblems,
   recentBackup,
@@ -170,6 +191,7 @@ const { values: flags } = parseArgs({
     account: { type: "string" },
     "zone-id": { type: "string" },
     "check-repo": { type: "string" },
+    resume: { type: "boolean", default: false },
   },
 });
 
@@ -212,7 +234,8 @@ if (!/^[a-z][a-z0-9-]{0,20}$/.test(prefix))
   fail("--prefix <name>: lowercase letters, digits and dashes.");
 
 // --remove: the instance down whole (scripts/selfhost/remove.ts). It needs no secrets or settings,
-// only the account, which it finds as a deploy does, through the host's zone.
+// only the account, which it finds as a deploy does: named with --account (a token that may not
+// list zones), or through the host's zone. Everything it removes is the account's, none the zone's.
 if (flags.remove) {
   const remove = flags.confirm === prefix;
   if (flags.confirm !== undefined && !remove)
@@ -220,20 +243,29 @@ if (flags.remove) {
       `--confirm names the prefix being removed: --confirm ${prefix}. It was ${flags.confirm}.`,
     );
   const cf = realCf();
-  const zone = await zoneOf(host, (name) =>
-    cf
-      .run(["zones", "list", "--name", name])
-      .then((r) =>
-        r.code === 0
-          ? jsonOf<Zone[]>(r, "cf zones list")
-          : fail(`cf zones list failed:\n${said(r)}`),
-      ),
-  );
-  if (zone === undefined)
-    fail(
-      `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from.`,
+  const removeAccount = async (): Promise<string> => {
+    if (flags.account !== undefined) {
+      if (!/^[0-9a-f]{32}$/.test(flags.account))
+        fail(`--account ${flags.account}: an account id is 32 hex digits.`);
+      return flags.account;
+    }
+    const zone = await zoneOf(host, (name) =>
+      cf
+        .run(["zones", "list", "--name", name])
+        .then((r) =>
+          r.code === 0
+            ? jsonOf<Zone[]>(r, "cf zones list")
+            : fail(`cf zones list failed:\n${said(r)}`),
+        ),
     );
-  cf.setAccount(zone.account.id);
+    return (
+      zone?.account.id ??
+      fail(
+        `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from. Name it: --account <id>`,
+      )
+    );
+  };
+  cf.setAccount(await removeAccount());
   step(
     remove
       ? `Removing the instance with prefix ${prefix}`
@@ -251,6 +283,10 @@ if (flags.remove) {
   if (removal.others.length > 0)
     say(
       `  left in place, another instance's (its prefix starts with ${prefix}-):\n    ${removal.others.join("\n    ")}`,
+    );
+  if (removal.unread.length > 0)
+    say(
+      `  !! unread, so neither listed nor removed: ${removal.unread.join("; ")}\n  !! delete ${prefix}'s of them with a profile that can read them`,
     );
   if (!remove) {
     say(
@@ -285,6 +321,26 @@ const rn = (name: string): string =>
 const bucketName = (b: { name: string; account?: true | undefined }): string =>
   b.account === true ? b.name : rn(b.name);
 const workerName = (role: Role) => `${prefix}-${role}`;
+/** Leaves first: each Worker after every Worker it binds in production. */
+function deployOrder(): Role[] {
+  const order: Role[] = [];
+  const visit = (role: Role, path: Role[]) => {
+    if (order.includes(role)) return;
+    if (path.includes(role))
+      fail(`binding cycle: ${[...path, role].join(" → ")}`);
+    const spec = WORKERS.find((w) => w.role === role)!;
+    for (const e of edgesIn(spec, "production")) visit(e.to, [...path, role]);
+    order.push(role);
+  };
+  for (const w of WORKERS) visit(w.role, []);
+  return order;
+}
+/** This checkout's commit, as each uploaded version's tag carries it. */
+function headCommit(): string {
+  const at = (args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
+}
 const HOSTS: Partial<Record<Role, string>> = {
   web: host,
   api: `api.${host}`,
@@ -372,6 +428,10 @@ if (cfg.accountId !== undefined && cfg.accountId !== accountId)
     `${relative(root, flags.config)} names another account than the one holding ${zoneName}.`,
   );
 cf.setAccount(accountId);
+if (flags.resume) {
+  await resume();
+  process.exit(0);
+}
 say(
   `  ${zone !== undefined ? `the account holding ${zoneName}` : `account ${accountId} (--account; its zones unread)`}; instance ${host}, prefix ${prefix}${plan ? " (plan: nothing is created or uploaded)" : ""}`,
 );
@@ -451,17 +511,20 @@ const gaps =
           WORKERS.map((w) => workerName(w.role)),
         );
         const name = zoneNames(host).at(-1) ?? host;
+        // A token given the queues since needs no stand-in for them: they're listed and made as
+        // with an account login.
+        const listsQueues = await tokenListsQueues(accountId);
         const api = await startApiGaps({
           accountId,
-          queues: consumed,
+          queues: listsQueues ? undefined : consumed,
           zone: { id: zoneId, name },
         });
         process.env.CLOUDFLARE_API_BASE_URL = api.base;
         process.on("exit", () => void api.close());
         say(
-          `  the token's gaps (queues, the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
+          `  the token's gaps (${listsQueues ? "" : "queues, "}the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
         );
-        return { ...api, consumed };
+        return { ...api, consumed, listsQueues };
       })()
     : undefined;
 
@@ -575,8 +638,15 @@ if (packsName !== undefined) {
     expire("expire-fetch-tmp", "tmp/", 1 * day),
     // A clone's pack in parts (crates/engine flight.rs, program clone-via-r2.md), deleted once its
     // followers are done, at most about 20 minutes on; a flight its engine's restart cut is never
-    // deleted, so this takes it.
-    expire("expire-flights", "flights/", 1 * day),
+    // deleted, so this takes it. A part past one request's body is a multipart upload: one a crash
+    // left incomplete goes after a day too, not R2's seven (EngineDomain's owner aborts it at the
+    // token's deadline first, src/uploads.ts).
+    {
+      ...expire("expire-flights", "flights/", 1 * day),
+      abortMultipartUploadsTransition: {
+        condition: { type: "Age", maxAge: 1 * day },
+      },
+    },
     // CI's logs, logs ZIPs, artifacts and caches (`ci/<repo>/…`) past the longest retention a
     // repository may set (MAX_RETENTION_DAYS, 90) that a missed sweep left behind. A cache entry
     // made longer ago than this goes too, used or not, and the next restore misses.
@@ -599,7 +669,13 @@ if (packsName !== undefined) {
   // Imports, restores, artifacts, caches and the engine upload in parts. Each upload's owner aborts
   // it once it fails or is abandoned (docs/selfhost/deploy.md); this rule is the backstop for an
   // abort R2 refused. Put one back if it's gone.
-  if (!rules.some((r) => r.abortMultipartUploadsTransition !== undefined))
+  if (
+    !rules.some(
+      (r) =>
+        r.abortMultipartUploadsTransition !== undefined &&
+        r.conditions.prefix === "",
+    )
+  )
     want.push(abortMultipart("abort-multipart", 7 * day));
   const same = (x: LifecycleRule, y: LifecycleRule) =>
     JSON.stringify(x) === JSON.stringify(y);
@@ -684,8 +760,8 @@ for (const w of WORKERS) {
 }
 const haveQueues = new Set<string>();
 /** With the token's gaps stood in for, what's known comes from the live Workers, and none is made. */
-const queuesUnseen = gaps !== undefined;
-if (gaps !== undefined) {
+const queuesUnseen = gaps !== undefined && !gaps.listsQueues;
+if (gaps !== undefined && !gaps.listsQueues) {
   for (const live of liveNow.values())
     for (const q of live.queues) haveQueues.add(q);
   for (const q of gaps.consumed.keys()) haveQueues.add(q);
@@ -1009,13 +1085,28 @@ for (const w of WORKERS) {
     if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
     const kept = live?.vars[name];
-    if (kept !== undefined) vars[name] = kept;
+    // The instance's config says what it means for the names it lists, over what's live: that's how
+    // an operator changes one (CLAUDE_LOGIN_ACCOUNT turned on, or blanked to turn it off again).
+    const configured = cfg.vars?.[name];
+    if (configured !== undefined) vars[name] = configured;
+    else if (kept !== undefined) vars[name] = kept;
     else if (k !== undefined) vars[name] = k;
-    else if (live !== undefined && keyFor(keyNames, w.role, name) !== undefined)
-      problems.push(
-        `${workerName(w.role)}: ${name}, a key's public half, isn't live, so --keep-live can't keep it: deploy from the secrets folder`,
-      );
-    else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
+    else if (
+      live !== undefined &&
+      keyFor(keyNames, w.role, name) !== undefined
+    ) {
+      // A key's public half is the same on every Worker that declares it (one ring, config/keys.ts),
+      // so one Worker newly declaring it takes it from another that has it live: the engine's
+      // CLAUDE_PUBLIC_KEYS, say, which auth has held since the ring was made.
+      const elsewhere = [...liveNow.values()]
+        .map((l) => l.vars[name])
+        .find((v) => v !== undefined);
+      if (elsewhere !== undefined) vars[name] = elsewhere;
+      else
+        problems.push(
+          `${workerName(w.role)}: ${name}, a key's public half, isn't live, so --keep-live can't keep it: deploy from the secrets folder`,
+        );
+    } else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
     else if (name === "RUNNER_GATEWAY") vars[name] = `https://${host}`;
     else if (name === "VAPID_SUBJECT") vars[name] = `https://${host}`;
     else if (name === "R2_S3_ENDPOINT")
@@ -1023,7 +1114,6 @@ for (const w of WORKERS) {
     else if (name === "R2_BUCKET" && packsBucket !== undefined)
       vars[name] = packsBucket;
     else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
-    else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.
   for (const p of secretProblems(r, new Set(declared)))
@@ -1113,17 +1203,7 @@ for (const w of WORKERS) {
   );
 }
 
-// Leaves first: each Worker after every Worker it binds in production.
-const order: Role[] = [];
-const visit = (role: Role, path: Role[]) => {
-  if (order.includes(role)) return;
-  if (path.includes(role))
-    fail(`binding cycle: ${[...path, role].join(" → ")}`);
-  const spec = WORKERS.find((w) => w.role === role)!;
-  for (const e of edgesIn(spec, "production")) visit(e.to, [...path, role]);
-  order.push(role);
-};
-for (const w of WORKERS) visit(w.role, []);
+const order = deployOrder();
 say(`  order: ${order.map(workerName).join(" → ")}`);
 
 // ---- 5. Migrations and deploy ----
@@ -1133,11 +1213,7 @@ say(`  order: ${order.map(workerName).join(" → ")}`);
 step("Build every Worker for the instance");
 // Each version carries the commit it's from (its tag, and COMMIT_VAR, which a secret's change keeps),
 // so what serves afterwards can be checked against it. Taken before the build, which bakes in the var.
-const commit = ((): string => {
-  const at = (args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
-})();
+const commit = headCommit();
 // The wasm git and repo load is staged output that `cf build` bundles as it finds it: left from an
 // earlier checkout, its answers don't fit this one's TypeScript, and every push is refused.
 const unlock = await lock();
@@ -1234,8 +1310,13 @@ else {
           broken.push(`${name}: ${p}`);
       problems.push(...broken);
       if (broken.length === 0) {
-        backupNote = `${dir}, taken ${ageOf({ at: sum.at }, now)} ago (${sum.at})${sum.version !== undefined ? ` on ${sum.version}` : ", on a version it doesn't record"}, ${sum.done.length} repositories, verified now`;
+        const failed = (summary as { failed: unknown[] }).failed.length;
+        backupNote = `${dir}, taken ${ageOf({ at: sum.at }, now)} ago (${sum.at})${sum.version !== undefined ? ` on ${sum.version}` : ", on a version it doesn't record"}, ${countOf({ repositories: sum.done.length, failed })}, verified now`;
         say(`  the way back: ${backupNote}`);
+        if (failed > 0)
+          say(
+            `  !! ${failed} failed in it, named in ${join(dir, "backup.json")}: they have no way back from this backup`,
+          );
       }
     }
     if (problems.length > 0)
@@ -1257,8 +1338,12 @@ else {
     }
     const backup = recentBackup(index, now);
     if (backup !== undefined) {
-      backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${backup.repositories} repositories`;
+      backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${countOf(backup)}`;
       say(`  the way back: ${backupNote}`);
+      if (backup.failed > 0)
+        say(
+          `  !! ${backup.failed} failed in it, named in ${BACKUP_BUCKET}/${host}/${backup.dir}/backup.json: they have no way back from this backup`,
+        );
     } else
       missing = `no backup named (--backup <dir>), and no verified one from the last 24 hours in ${BACKUP_BUCKET}/${indexKey(host)}`;
   }
@@ -1305,6 +1390,37 @@ const pushWatch =
     ? watchPushes(host, checkRepo, gitIdentity(root), 10_000)
     : undefined;
 
+// The way back if sign-in stops working (scripts/selfhost/token-guard.ts): each Worker's version
+// now, read before anything is uploaded, and the deploying agent's token to ask with. A Worker on
+// two versions at once has no one version to go back to, and is left as it is.
+const guardToken = cf.dryRun ? undefined : gitToken(host);
+const before = new Map<string, Before>();
+if (guardToken === undefined)
+  say(
+    cf.dryRun
+      ? "  (a dry run: sign-in isn't guarded)"
+      : `  !! git has no credential for https://${host}: sign-in isn't guarded, and nothing rolls back by itself`,
+  );
+else
+  for (const s of await Promise.all(
+    order.map((role) => readServing(run, workerName(role))),
+  ))
+    before.set(s.worker, {
+      worker: s.worker,
+      version:
+        s.versions.length === 1 && s.versions[0]!.percentage === 100
+          ? s.versions[0]!.id
+          : undefined,
+    });
+const rollBackTo = async (workers: readonly string[]): Promise<string[]> =>
+  rollBack(
+    workers.map((w) => before.get(w) ?? { worker: w, version: undefined }),
+    async (args) => {
+      const r = await run(args);
+      return { code: r.code, said: said(r) };
+    },
+  );
+
 step("Deploy");
 const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
@@ -1339,9 +1455,43 @@ const deployed = await deployInOrder(
       writeFileSync(logFile, `${r.stdout}\n---- stderr ----\n${r.stderr}`);
       return relative(root, logFile);
     },
+    ...(guardToken !== undefined
+      ? {
+          guard: () =>
+            guardSignIn(
+              { probe: () => checkUser(host, guardToken), say },
+              { forMs: 0, everyMs: 10_000 },
+            ),
+          rollBack: (uploaded: readonly { worker: string }[]) =>
+            rollBackTo(uploaded.map((d) => d.worker)),
+        }
+      : {}),
   },
 );
 if (deployed !== null) fail(deployed);
+// Through the changeover: objects adopt the new code for up to five minutes after an upload, so a
+// fault only the new objects have shows late (2026-12-17's did). Every Worker goes back if it does.
+if (guardToken !== undefined) {
+  say(
+    `  sign-in through the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${CHANGEOVER_MS / 60_000} minutes`,
+  );
+  const failing = await guardSignIn(
+    { probe: () => checkUser(host, guardToken), say },
+    { forMs: CHANGEOVER_MS, everyMs: GUARD_EVERY_MS },
+  );
+  if (failing !== undefined) {
+    const back = await rollBackTo(order.map((role) => workerName(role)));
+    fail(
+      [
+        `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
+        "Rolled back, the last uploaded first:",
+        ...back.map((l) => `  ${l}`),
+        "Find why this commit refuses tokens before deploying it again.",
+      ].join("\n"),
+    );
+  }
+  say("  sign-in held through the changeover");
+}
 rmSync(uploadDir, { recursive: true, force: true });
 
 step("Every Worker on this version");
@@ -1512,3 +1662,108 @@ say(
       ? `  ${claimPage} isn't claimed yet; its link is in the secrets folder`
       : `\n  Claim the first administrator account (one use; anyone with this link can claim it). A new hostname\n  can take some minutes to answer, while Cloudflare makes its certificate:\n  ${claimPage}?code=${own.ADMIN_CLAIM}`,
 );
+
+/**
+ * --resume (scripts/selfhost/resume.ts): the guard of a deploy whose machine was cut, from what
+ * Cloudflare says each Worker serves. Uploads nothing; rolls back only if sign-in fails.
+ */
+async function resume(): Promise<void> {
+  const target = headCommit();
+  step(`Resuming the deploy of ${target}`);
+  const order = deployOrder();
+  const standings = await Promise.all(
+    order.map(async (role) => {
+      const worker = workerName(role);
+      const list = await mustJson<{
+        deployments?: {
+          created_on: string;
+          versions: { version_id: string; percentage: number }[];
+        }[];
+      }>(["workers", "deployments", "list", "--worker", worker]);
+      // Newest first; the tags of the newest few, until one is on another commit (the way back).
+      const sorted = [...(list.deployments ?? [])].sort(
+        (a, b) => Date.parse(b.created_on) - Date.parse(a.created_on),
+      );
+      const past: PastDeployment[] = [];
+      for (const d of sorted.slice(0, 5)) {
+        const one =
+          d.versions.length === 1 && d.versions[0]!.percentage === 100
+            ? d.versions[0]!.version_id
+            : undefined;
+        const tag =
+          one === undefined
+            ? undefined
+            : ((
+                await mustJson<{ annotations?: Record<string, string> }>([
+                  "workers",
+                  "versions",
+                  "get",
+                  one,
+                  "--worker",
+                  worker,
+                ])
+              ).annotations?.["workers/tag"] ?? undefined);
+        past.push({ createdOn: d.created_on, version: one, tag });
+        if (tag !== undefined && tag !== target) break;
+      }
+      return standingOf(worker, past, target);
+    }),
+  );
+  const plan = resumePlan(standings, Date.now(), CHANGEOVER_MS);
+  for (const s of standings)
+    say(
+      `  ${s.worker}: ${s.uploaded ? `on ${target} since ${new Date(s.at!).toISOString()}` : `not on ${target}`}; before it, ${s.previous ?? "no version on another commit"}`,
+    );
+  const token = gitToken(host);
+  if (token === undefined)
+    fail(
+      `git has no credential for https://${host}, so sign-in can't be asked; check it by hand`,
+    );
+  const rollBackUploaded = () =>
+    rollBack(plan.uploaded, async (args) => {
+      const r = await run(args);
+      return { code: r.code, said: said(r) };
+    });
+  if (plan.missing.length > 0) {
+    // A deploy cut partway: what it uploaded is live beside what it didn't. Sign-in is asked once;
+    // finishing is the deploy's own work, which uploads every Worker and guards from the start.
+    const failing = await guardSignIn(
+      { probe: () => checkUser(host, token), say },
+      { forMs: 0, everyMs: GUARD_EVERY_MS },
+    );
+    if (failing !== undefined) {
+      const back = await rollBackUploaded();
+      fail(
+        [
+          `sign-in fails with the deploy cut partway: ${failing.name}, ${failing.detail}`,
+          "Rolled back, the last uploaded first:",
+          ...back.map((l) => `  ${l}`),
+        ].join("\n"),
+      );
+    }
+    fail(
+      `sign-in works, but ${plan.missing.join(", ")} ${plan.missing.length === 1 ? "isn't" : "aren't"} on ${target}: run the same deploy again, without --resume, to finish it`,
+    );
+  }
+  say(
+    `  sign-in for the rest of the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${Math.ceil(plan.guardForMs / 1000)} s more`,
+  );
+  const failing = await guardSignIn(
+    { probe: () => checkUser(host, token), say },
+    { forMs: plan.guardForMs, everyMs: GUARD_EVERY_MS },
+  );
+  if (failing !== undefined) {
+    const back = await rollBackUploaded();
+    fail(
+      [
+        `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
+        "Rolled back, the last uploaded first:",
+        ...back.map((l) => `  ${l}`),
+        "Find why this commit refuses tokens before deploying it again.",
+      ].join("\n"),
+    );
+  }
+  say(
+    `  sign-in held: every Worker is on ${target}. The end check (--check-repo) isn't run by --resume: push to the check repository by hand.`,
+  );
+}

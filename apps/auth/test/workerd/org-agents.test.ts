@@ -1133,7 +1133,10 @@ describe("replacing an agent's token", () => {
     const { seal } = await makeToken("person");
     const { id } = await makeAgent(seal, "deployer");
     expect((await call(id, seal, "POST", "/revoke")).status).toBe(200);
-    expect((await call(id, seal, "POST", "/tokens/replace")).status).toBe(409);
+    const replaced = await call(id, seal, "POST", "/tokens/replace");
+    expect(replaced.status).toBe(409);
+    // The words docs/api/accounts.md promises for minting a revoked agent's token (githost#11).
+    expect(field(replaced.body, "message")).toBe("agent revoked");
     expect((await call(id, seal, "POST", "/restore")).status).toBe(403);
     const session = await signedIn("person");
     const gone = await makeAgent(session, "gone");
@@ -1144,9 +1147,9 @@ describe("replacing an agent's token", () => {
       (await call(gone.id, session, "POST", "/retire", { reason: null }))
         .status,
     ).toBe(202);
-    expect((await call(gone.id, seal, "POST", "/tokens/replace")).status).toBe(
-      409,
-    );
+    const retired = await call(gone.id, seal, "POST", "/tokens/replace");
+    expect(retired.status).toBe(409);
+    expect(field(retired.body, "message")).toBe("agent revoked");
   });
 });
 

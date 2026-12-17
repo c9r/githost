@@ -196,7 +196,7 @@ Someone with a role who can't push to the default branch (an agent limited to it
 protected branch) still opens, comments on and closes issues: githost commits it for them, in their
 name, and only inside issue folders. githost names such a file itself, from the date and the title
 (`issues/2026-12-15-wrap-the-header.md`), because agents read some files as instructions by their
-name alone, such as `CLAUDE.md`. They can do no more than on a GitHub-shaped issue, so labels,
+name alone, such as `AGENTS.md`. They can do no more than on a GitHub-shaped issue, so labels,
 assignees and moving a card on the board still take triage access. Keeping issues as files
 is what allows this, on a protected branch too: `issues: []` turns it off.
 

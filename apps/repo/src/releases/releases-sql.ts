@@ -5,6 +5,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/releases/0001-releases.sql";
 import migration0002 from "../../migrations/releases/0002-latest.sql";
+import migration0003 from "../../migrations/releases/0003-parts.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Repo from "../repo/repo.ts";
 import type * as Releases from "./releases.ts";
@@ -13,6 +14,7 @@ import { LISTED_ASSETS } from "./releases.ts";
 const releasesMigrations: readonly Migration[] = [
   { aspect: "releases", version: 1, name: "releases", sql: migration0001 },
   { aspect: "releases", version: 2, name: "latest", sql: migration0002 },
+  { aspect: "releases", version: 3, name: "parts", sql: migration0003 },
 ];
 
 type ReleaseRow = {
@@ -520,6 +522,40 @@ function deleteAsset(
   return fromAssetRow(row);
 }
 
+/**
+ * An asset's R2 multipart upload id (0003-parts.sql): null for one uploaded in a single request,
+ * undefined when the asset is gone.
+ */
+function selectUploadId(
+  sql: SqlStorage,
+  assetId: number,
+): string | null | undefined {
+  return sql
+    .exec<{ uploadId: string | null }>(
+      "SELECT upload_id AS uploadId FROM release_assets WHERE asset_id = ?",
+      assetId,
+    )
+    .toArray()[0]?.uploadId;
+}
+
+/** Record an uploading asset's R2 multipart upload id; false when the asset is gone. */
+function updateUploadId(
+  sql: SqlStorage,
+  assetId: number,
+  uploadId: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE release_assets SET upload_id = ? WHERE asset_id = ? AND state = 'uploading' " +
+          "RETURNING asset_id",
+        uploadId,
+        assetId,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** Bump a release's version: its assets changed. */
 function bumpRelease(sql: SqlStorage, releaseId: number): void {
   sql
@@ -577,6 +613,8 @@ export {
   insertAsset,
   updateAsset,
   deleteAsset,
+  selectUploadId,
+  updateUploadId,
   bumpRelease as bump,
   branchAt,
   listAssetsOf,

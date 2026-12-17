@@ -15,6 +15,7 @@ import migration0009 from "../../../migrations/views/0009-agents-made.sql";
 import migration0010 from "../../../migrations/views/0010-words.sql";
 import { POSTED_SQL } from "../../events/excerpt.ts";
 import migration0011 from "../../../migrations/views/0011-actor-repo.sql";
+import migration0012 from "../../../migrations/views/0012-branches-and-tags.sql";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -31,6 +32,12 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 9, name: "agents-made", sql: migration0009 },
   { aspect: "views", version: 10, name: "words", sql: migration0010 },
   { aspect: "views", version: 11, name: "actor-repo", sql: migration0011 },
+  {
+    aspect: "views",
+    version: 12,
+    name: "branches-and-tags",
+    sql: migration0012,
+  },
 ];
 
 // ---- a home's sources ----
@@ -345,12 +352,13 @@ type ReceivedRow = {
  */
 function selectReceived(
   sql: SqlStorage,
-  accountId: number,
+  /** Null: every account's this home holds. */
+  accountId: number | null,
   now: number,
   after: readonly [number, number, number] | null,
   limit: number,
 ): ReceivedRow[] {
-  const args: number[] = [accountId, now];
+  const args: number[] = accountId === null ? [now] : [accountId, now];
   let keyset = "";
   if (after !== null) {
     keyset = " AND (created_at, tenant_id, invite_id) > (?, ?, ?)";
@@ -360,7 +368,9 @@ function selectReceived(
     .exec<ReceivedRow>(
       "SELECT tenant_id AS tenantId, invite_id AS inviteId, kind, repo_id AS repoId, " +
         "account_id AS inviteeId, role, invited_by AS invitedBy, created_at AS createdAt, " +
-        "expires_at AS expiresAt, refs, paths FROM received_invitations WHERE account_id = ? AND expires_at > ?" +
+        "expires_at AS expiresAt, refs, paths FROM received_invitations WHERE " +
+        (accountId === null ? "" : "account_id = ? AND ") +
+        "expires_at > ?" +
         keyset +
         " ORDER BY created_at, tenant_id, invite_id LIMIT ?",
       ...args,
@@ -524,7 +534,8 @@ type ActedRow = {
 
 /**
  * The account's activity at or after `since`, before `before` (at, tenant, seq; null: the newest),
- * newest first, at most `limit`, without the kinds in `except`: one index.
+ * newest first, at most `limit`, without the kinds in `except` and, given `about`, only what's about
+ * those subject kinds: one index.
  */
 function selectActed(
   sql: SqlStorage,
@@ -534,6 +545,7 @@ function selectActed(
   kind: string | null,
   limit: number,
   except: readonly string[] = [],
+  about?: readonly string[],
 ): ActedRow[] {
   return sql
     .exec<ActedRow>(
@@ -544,12 +556,16 @@ function selectActed(
         (except.length === 0
           ? ""
           : " AND kind NOT IN (SELECT value FROM json_each(?))") +
+        (about === undefined
+          ? ""
+          : " AND subject_kind IN (SELECT value FROM json_each(?))") +
         " AND at >= ?" +
         (before === null ? "" : " AND (at, tenant_id, seq) < (?, ?, ?)") +
         " ORDER BY at DESC, tenant_id DESC, seq DESC LIMIT ?",
       accountId,
       ...(kind === null ? [] : [kind]),
       ...(except.length === 0 ? [] : [JSON.stringify(except)]),
+      ...(about === undefined ? [] : [JSON.stringify(about)]),
       since,
       ...(before ?? []),
       limit,

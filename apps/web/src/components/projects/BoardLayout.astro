@@ -1,0 +1,259 @@
+---
+/**
+ * A Project view as a board (VIEWS.md LayoutProps): the Grid's columns side by side, each with its
+ * option's color, its name, its count (and its advisory limit, in attention when over it), its
+ * description as a tooltip; hidden columns are left out and counted after the last. Swimlanes when
+ * the view groups its rows: each group a section, its heading first (an assignee's mark, an
+ * iteration's dates), then its cells under the same columns. Each cell holds its first page of
+ * cards (ItemCard) and, past it, a Load more that reloads the page with that cell's next page.
+ *
+ * For someone who may write (lib/projects/steer.ts): each card's Move menu, each list's Add item,
+ * and what ProjectDrag reads to drag cards by pointer, touch and keys: the board's column and lane
+ * fields and whether a sort applies (`data-pj-board`), each list's column and lane
+ * (`data-pj-list`), each cell a place to drop on (`data-pj-drop`). An empty cell is still a list
+ * then, to drop on and add to. A reader sees none of it.
+ *
+ * On a phone the columns are side by side still, one at a time, snapping as the row scrolls, as
+ * the current board does. Lanes on a phone read down instead: each lane's head, then only its
+ * cells with items, each under its column's name, since a grid of columns times lanes can't be
+ * scanned through a 390px window.
+ *
+ * @example <BoardLayout project={p} view={v} read={grid} href={href} can={can} gap={undefined} />
+ */
+import type { Grid, GridCell, GridColumn, GridGroup, GridRow } from "@githost/repo/projects";
+import type { KeySet } from "../../lib/projects/moves";
+import { movesOf, steerOf, type Steer } from "../../lib/projects/steer";
+import type { LayoutProps } from "../../lib/projects/layout";
+import { fieldsById, spansRepos } from "../../lib/projects/rows";
+import { PER_CELL } from "../../lib/projects/view-href";
+import { plural } from "../../lib/format";
+import Icon from "../Icon.astro";
+import HeadingName from "./HeadingName.astro";
+import ItemCard from "./ItemCard.astro";
+import OptionDot from "./OptionDot.astro";
+import Count from "./ColumnCount.astro";
+import AddItem from "./AddItem.astro";
+
+type Props = LayoutProps<Grid>;
+const { read: grid, href, gap, can, marked } = Astro.props;
+const fields = fieldsById(grid.fields);
+const spans = spansRepos(grid);
+const omit = [...grid.applied.verticalGroupBy, ...grid.applied.groupBy];
+const shown = grid.columns.filter((c) => !c.hidden);
+const hidden = grid.columns.filter((c) => c.hidden);
+const only = grid.groups[0];
+const laned = !(grid.groups.length === 1 && only !== undefined && only.key === "all");
+const cellOf = (cells: readonly GridCell[], c: GridColumn): GridCell | undefined => cells.find((x) => x.column === c.key);
+const described = (c: GridColumn): boolean => c.description !== null && c.description !== "";
+const moves = can.write ? movesOf(grid, href) : undefined;
+const steer = (g: GridGroup, cell: GridCell | undefined, r: GridRow): Steer | undefined =>
+  moves === undefined || cell === undefined ? undefined : steerOf(moves, g, cell, r);
+// What a draft added in a cell starts with: its column's value and its lane's ("No <field>" is none).
+const presets = (c: GridColumn, g: GridGroup): KeySet[] => [
+  ...(moves?.field !== undefined && c.key !== "none" ? [{ fieldId: moves.field.fieldId, key: c.key }] : []),
+  ...(moves?.lane !== undefined && g.key !== "none" ? [{ fieldId: moves.lane.fieldId, key: g.key }] : []),
+];
+const listOf = (c: GridColumn, g: GridGroup) =>
+  moves === undefined ? {} : { "data-pj-list": "", "data-col": c.key, "data-lane": g.key, "data-name": laned ? `${c.name}, ${g.name}` : c.name };
+const boardData =
+  moves === undefined
+    ? {}
+    : {
+        "data-pj-board": "board",
+        "data-action": moves.action,
+        "data-manual": moves.manual ? "1" : "0",
+        "data-field": moves.field === undefined ? "" : String(moves.field.fieldId),
+        "data-lane-field": moves.lane === undefined ? "" : String(moves.lane.fieldId),
+      };
+---
+<div class:list={["pj-board", { laned }]} {...boardData}>
+  {!laned && shown.length > 1 && (
+    <nav class="pj-jump" aria-label="Columns">
+      <ul>
+        {shown.map((c, i) => <li><a href={`#pj-colbox-${i}`}>{c.name} <span class="pj-count">{c.count}</span></a></li>)}
+      </ul>
+    </nav>
+  )}
+  {laned ? (
+    <div class="pj-lanes-room">
+    <div class="pj-lanes" data-cols={String(shown.length)} style={`--pj-cols: ${shown.length}`}>
+      <div class="pj-heads">
+        {shown.map((c, ci) => (
+          <div class="pj-head">
+            <p class="pj-col-h" id={`pj-colh-${ci}`} title={described(c) ? (c.description ?? undefined) : undefined}>
+              {c.color !== null && <OptionDot color={c.color} />}
+              <span class="pj-col-name">{c.name}</span>
+              <Count c={c} />
+            </p>
+            {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
+          </div>
+        ))}
+      </div>
+      {grid.groups.map((g, gi) => {
+        const lane = `pj-lane-${gi}`;
+        return (
+          <section class="pj-lane" aria-labelledby={lane}>
+            <h2 class="pj-lane-h" id={lane}><HeadingName heading={g} count={g.count} /></h2>
+            {shown.map((c, ci) => {
+              const cell = cellOf(g.cells, c);
+              const rows = cell?.rows ?? [];
+              if (rows.length === 0 && moves === undefined) return <div class="pj-cell pj-cell-empty"></div>;
+              const gapAt = gap !== undefined && gap.group === g.key && gap.column === c.key ? Math.min(PER_CELL, rows.length) : -1;
+              return (
+                <div class:list={["pj-cell", { "pj-cell-empty": rows.length === 0 }]} data-pj-drop={moves === undefined ? undefined : ""}>
+                  <p class="pj-cell-h small" aria-hidden="true">{c.color !== null && <OptionDot color={c.color} />}{c.name} <span class="pj-count">{cell?.count ?? 0}</span></p>
+                  <ol class="pj-list" aria-labelledby={`pj-colh-${ci} ${lane}`} {...listOf(c, g)}>
+                    {rows.map((r, ri) => (
+                      <>
+                        {ri === gapAt && <li class="pj-gap small muted">Earlier items here are on the page before. <a href={href.with({})}>Back to the first ones</a></li>}
+                        <ItemCard row={r} fields={fields} spans={spans} omit={omit} steer={steer(g, cell, r)} marked={r.itemId === marked} />
+                      </>
+                    ))}
+                  </ol>
+                  {cell !== undefined && cell.after !== null && (
+                    <p class="pj-more small">
+                      <a href={href.loadMore({ group: g.key, column: c.key, after: cell.after })}>Load more<span class="sr-only"> in {c.name}, {g.name}</span></a>
+                      <span class="muted"> · {rows.length} of {cell.count}</span>
+                    </p>
+                  )}
+                  {moves !== undefined && <AddItem action={moves.action} where={`${c.name}, ${g.name}`} presets={presets(c, g)} field={moves.field?.fieldId} slot={`${c.key} ${g.key}`} />}
+                </div>
+              );
+            })}
+          </section>
+        );
+      })}
+    </div>
+    </div>
+  ) : (
+    <div class="pj-cols">
+      {shown.map((c, ci) => {
+        const g = grid.groups[0];
+        const cell = g === undefined ? undefined : cellOf(g.cells, c);
+        const id = `pj-col-${ci}`;
+        const rows = cell?.rows ?? [];
+        const gapAt = g !== undefined && gap !== undefined && gap.group === g.key && gap.column === c.key ? Math.min(PER_CELL, rows.length) : -1;
+        return (
+          <section class="pj-slot" id={`pj-colbox-${ci}`} aria-labelledby={id}>
+            <div class="pj-col" data-pj-drop={moves === undefined ? undefined : ""}>
+              <h2 id={id} class="pj-col-h" title={described(c) ? (c.description ?? undefined) : undefined}>
+                {c.color !== null && <OptionDot color={c.color} />}
+                <span class="pj-col-name">{c.name}</span>
+                <Count c={c} />
+              </h2>
+              {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
+              {rows.length === 0 && moves === undefined ? (
+                <div class="pj-none" aria-hidden="true"></div>
+              ) : (
+                <ol class="pj-list" aria-labelledby={id} {...(g === undefined ? {} : listOf(c, g))}>
+                  {rows.map((r, ri) => (
+                    <>
+                      {ri === gapAt && <li class="pj-gap small muted">Earlier items in this column are on the page before. <a href={href.with({})}>Back to the first ones</a></li>}
+                      <ItemCard row={r} fields={fields} spans={spans} omit={omit} steer={g === undefined ? undefined : steer(g, cell, r)} marked={r.itemId === marked} />
+                    </>
+                  ))}
+                </ol>
+              )}
+              {g !== undefined && cell !== undefined && cell.after !== null && (
+                <p class="pj-more small">
+                  <a href={href.loadMore({ group: g.key, column: c.key, after: cell.after })}>Load more<span class="sr-only"> in {c.name}</span></a>
+                  <span class="muted"> · {rows.length} of {cell.count}</span>
+                </p>
+              )}
+              {moves !== undefined && g !== undefined && <AddItem action={moves.action} where={c.name} presets={presets(c, g)} field={moves.field?.fieldId} slot={`${c.key} ${g.key}`} />}
+            </div>
+          </section>
+        );
+      })}
+      {hidden.length > 0 && (
+        <div class="pj-slot pj-hidden">
+          <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}</p>
+          <ul class="small muted">
+            {hidden.map((c) => <li>{c.name} <span class="pj-count">{c.count}</span></li>)}
+          </ul>
+        </div>
+      )}
+    </div>
+  )}
+  {laned && hidden.length > 0 && (
+    <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}: {hidden.map((c) => `${c.name} ${c.count}`).join(", ")}</p>
+  )}
+  {grid.groupsMore > 0 && <p class="small muted">{plural(grid.groupsMore, "more group")} not shown.</p>}
+</div>
+<style>
+  .pj-board { display: grid; gap: var(--space-3); }
+  .pj-board > * { min-width: 0; }
+  /* Side by side where there's room, each column its own height, at least 14rem (five fit 1440). */
+  /* A containing block too, so what's absolutely placed inside (a visually hidden name) is clipped with it. */
+  .pj-cols { position: relative; display: flex; align-items: flex-start; gap: var(--space-3); overflow-x: auto; padding-bottom: var(--space-2); }
+  .pj-cols > .pj-slot { flex: 1 1 0; min-width: 14rem; }
+  .pj-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-2); background: var(--bg-subtle); border-radius: var(--radius-container); min-height: 6rem; }
+  .pj-col-h { display: flex; align-items: baseline; gap: var(--space-2); min-height: 32px; margin: 0; padding-inline-start: var(--head-inset); font-size: var(--text-md); font-weight: var(--fw-semibold); min-width: 0; overflow-wrap: break-word; }
+  .pj-col-h { align-items: center; }
+  .pj-col-name { min-width: 0; }
+  .pj-count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pj-col-desc { margin: calc(-1 * var(--space-2)) 0 0; padding-inline: var(--head-inset); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pj-col > p.small { margin: 0; padding-inline: var(--head-inset); }
+  .pj-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; align-content: start; }
+  /* An empty list someone may write to: room to drop a card on. */
+  .pj-list[data-pj-list]:empty { min-height: 2.5rem; }
+  .pj-gap { padding: var(--space-1) var(--head-inset); border-block: 1px dashed var(--border-default); }
+  /* Hidden columns: a quiet rail after the last, counted. */
+  .pj-cols > .pj-hidden { flex: 0 0 auto; min-width: 0; padding: var(--space-2) var(--space-1); }
+  .pj-hidden-h { display: flex; align-items: center; gap: var(--space-1); min-height: 32px; margin: 0; }
+  .pj-hidden ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; white-space: nowrap; }
+  /* Swimlanes: the heads and each lane share the lanes' columns (subgrid). Where the columns fit the
+     room (design-head), the page scrolls: the column heads stick to the viewport's top, and every lane
+     follows in the page, none hiding the next. Where they don't fit, the lanes are one scroll box, so
+     the column heads stick at its top and the lane heads at its left whichever way it scrolls. */
+  .pj-lanes-room { container-type: inline-size; }
+  .pj-lanes { position: relative; display: grid; grid-template-columns: repeat(var(--pj-cols), minmax(14rem, 1fr)); column-gap: var(--space-3); overflow: auto; max-height: max(24rem, calc(100dvh - var(--space-5))); overscroll-behavior-x: contain; border-radius: var(--radius-container); }
+  .pj-heads, .pj-lane { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+  .pj-heads { position: sticky; top: 0; z-index: 2; background: var(--bg-page); }
+  .pj-head { display: grid; align-content: start; gap: var(--space-1); padding: var(--space-2); background: var(--bg-subtle); border-radius: var(--radius-container) var(--radius-container) 0 0; }
+  .pj-head .pj-col-desc { margin: 0; }
+  .pj-lane-h { grid-column: 1 / -1; position: sticky; left: 0; justify-self: start; display: flex; align-items: center; min-height: 40px; margin: 0; padding: var(--space-2) var(--space-1) var(--space-1); font-size: var(--text-body); font-weight: var(--fw-semibold); }
+  .pj-lane { border-top: 1px solid var(--border-muted); }
+  .pj-lane:first-of-type { border-top: 0; }
+  .pj-cell { display: grid; gap: var(--space-2); align-content: start; padding: 0 var(--space-2) var(--space-2); background: var(--bg-subtle); }
+  .pj-cell > p.small { margin: 0; padding-inline: var(--head-inset); }
+  /* The column bands run through the lanes; the last lane's cells close them. */
+  .pj-lane:last-child .pj-cell { border-radius: 0 0 var(--radius-container) var(--radius-container); }
+  .pj-cell-h { display: none; }
+  .pj-cell-empty { min-height: 2.5rem; }
+  .pj-none { min-height: 3rem; }
+  /* The columns fit at 14rem each, gaps included: up to 3 in 44rem, 4 in 59rem, 5 in 74rem. */
+  @container (min-width: 44rem) {
+    .pj-lanes:is([data-cols="1"], [data-cols="2"], [data-cols="3"]) { grid-template-columns: repeat(var(--pj-cols), minmax(0, 1fr)); overflow: visible; max-height: none; }
+    .pj-lanes:is([data-cols="1"], [data-cols="2"], [data-cols="3"]) .pj-lane-h { position: static; }
+  }
+  @container (min-width: 59rem) {
+    .pj-lanes[data-cols="4"] { grid-template-columns: repeat(var(--pj-cols), minmax(0, 1fr)); overflow: visible; max-height: none; }
+    .pj-lanes[data-cols="4"] .pj-lane-h { position: static; }
+  }
+  @container (min-width: 74rem) {
+    .pj-lanes[data-cols="5"] { grid-template-columns: repeat(var(--pj-cols), minmax(0, 1fr)); overflow: visible; max-height: none; }
+    .pj-lanes[data-cols="5"] .pj-lane-h { position: static; }
+  }
+  @media (max-width: 719.98px) {
+    /* A phone reads lanes down: each lane's head, then its cells with items, each under its column's name. */
+    .pj-lanes { display: block; overflow: visible; max-height: none; }
+    .pj-heads { display: none; }
+    .pj-lane { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); }
+    .pj-lane-h { position: static; }
+    .pj-cell { padding: var(--space-2); border-radius: var(--radius-container) !important; }
+    .pj-cell-empty { display: none; }
+    .pj-cell-h { display: flex; align-items: center; gap: var(--space-2); min-height: 24px; font-weight: var(--fw-semibold); }
+  }
+  /* The column strip: a phone's way between columns. */
+  .pj-jump { display: none; }
+  @media (max-width: 719.98px) {
+    .pj-jump { display: block; overflow-x: auto; margin-inline: calc(-1 * var(--page-pad)); padding-inline: var(--page-pad); scrollbar-width: none; }
+    .pj-jump ul { display: flex; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+    .pj-jump a { display: inline-block; line-height: 24px; padding: var(--space-1) var(--space-3); border-radius: var(--radius-full); color: var(--fg-muted); text-decoration: none; white-space: nowrap; font-size: var(--text-sm); }
+    .pj-jump a:hover { background: var(--bg-hover); color: var(--fg-default); }
+    /* One column at a time, the next peeking in at the edge, snapping as it scrolls. */
+    .pj-cols { margin-inline: calc(-1 * var(--page-pad)); padding-inline: var(--page-pad); scroll-snap-type: x mandatory; scroll-padding-inline: var(--page-pad); gap: var(--space-2); }
+    .pj-cols > .pj-slot { flex: 0 0 86%; min-width: 0; scroll-snap-align: start; }
+  }
+</style>

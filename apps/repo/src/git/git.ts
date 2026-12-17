@@ -7,10 +7,14 @@ import type * as Refs from "../refs/refs.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type {
   ConcatRequest,
+  FlightPlan,
+  GrantScope,
   PathsOutside,
   ProtectCheck,
   ReceiveHead as EngineReceiveHead,
+  TailRequest,
   TipInfo,
+  TokensFound,
   UploadPackHead,
 } from "@githost/engine/contract";
 import type {
@@ -45,22 +49,54 @@ type FetchPlan =
       concat: ConcatRequest | null;
       /** The concatenated pack's length (12 + Σ(size − 32) + 20), with `concat`. */
       bytes?: number;
-    })
-  | {
-      engine: UploadPackHead;
       /**
-       * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
-       * one, so a fork and its parent share a reader's cache, else its own storage key.
+       * A clone's tail beyond the cover `concat` streams (cover-ops.ts `tail`): fetched from the
+       * engine first, its entries spliced after the cover's and `bytes` grown by them. `fallback`
+       * when it can't be had (too large, the engine busy or failed): the engine's pack for the clone.
        */
-      affinity: string;
-    };
+      tail?: { request: TailRequest; fallback: EngineCall };
+    })
+  | EngineCall;
+
+/** The engine's build of a fetch's pack. */
+type EngineCall = {
+  engine: UploadPackHead;
+  /**
+   * The flight's follow grant and its scope, where the build may go to R2 for a reader nothing
+   * is judged for: the follow's opens use it, for FOLLOW_CAP_MS, where `engine`'s lasts 10 minutes.
+   */
+  follow?: { grant: string; scope: GrantScope };
+  /**
+   * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
+   * one, so a fork and its parent share a reader's cache, else its own storage key.
+   */
+  affinity: string;
+};
+
+/**
+ * Where a waiting clone follows its cover as the engine writes it (program cover-flight.md): the
+ * parts' prefix, `<repo>/cover-<ms>-<uuid>`, each part `<prefix>/<n>`, and the flight plan the
+ * cover is written to. Followed as a clone's flight is (follow.ts), through EngineDomain.
+ */
+interface CoverFollow {
+  readonly prefix: string;
+  readonly plan: FlightPlan;
+  /** The read grant the follow opens with: EngineDomain's /flight/follow checks it, as a plan's. */
+  readonly head: UploadPackHead;
+}
 
 /**
  * A full clone that waits for its cover (packs/cover-ops.ts): only to a caller that takes lines
  * (git-routes.ts LINES). `stream` is its negotiation, sent before the wait; the job is the cover's.
+ * `follow`: the cover is written as a flight, and the clone follows it rather than waiting for it
+ * to be stored; absent, it waits, and is answered the stored cover's plan.
  */
 type FetchWait = {
-  wait: { jobId: string; stream: StreamLine["stream"] };
+  wait: {
+    jobId: string;
+    stream: StreamLine["stream"];
+    follow?: CoverFollow | undefined;
+  };
 };
 
 /** The request's claims, as requireService takes them. */
@@ -178,6 +214,10 @@ type ReceiveOutcome =
       readonly sessionsIgnored: number;
       /** The default branch, when the push changes its `.githost/` (the engine's hooks.githost); else null. */
       readonly githost: string | null;
+      /** githost's own tokens the refused push held (leaked.rs Found, never a token); [] for none. */
+      readonly tokens: readonly TokensFound[];
+      /** There were more tokens than `tokens` names. */
+      readonly tokensMore: boolean;
     };
 
 /** One pushed branch's changed paths as the commit step reads them; `changed` null: unknown. */
@@ -257,6 +297,8 @@ function refusalOf(error: unknown, anonymous: boolean): Refused | undefined {
 }
 
 export type {
+  CoverFollow,
+  EngineCall,
   FetchPlan,
   FetchWait,
   ReceiveCommit,

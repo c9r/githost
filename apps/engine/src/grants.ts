@@ -9,6 +9,7 @@ import type { IssuerKeys, Packs } from "@githost/lib/claims";
 import { b64url } from "@githost/lib/bytes";
 import { HttpError } from "@githost/lib/http-error";
 import type { GrantScope, Purpose } from "./engine.ts";
+import { FOLLOW_CAP_MS } from "./flight-bounds.ts";
 
 /** How far out a grant for one call (not a job) may expire: the engine's check, past the verifier's 6 h cap. */
 export const CALL_GRANT_MS = 10 * 60_000;
@@ -87,13 +88,16 @@ export async function verifyGranted(
       "grant-purpose",
       `A ${claim.purpose} grant can't make this call`,
     );
+  // A job's lives for the job (the verifier's 6 h cap); a follow's for the follow (FOLLOW_CAP_MS),
+  // since its reopens come long after the call that started it; any other for one call.
   if (claim.purpose !== "job") {
+    const cap = claim.purpose === "follow" ? FOLLOW_CAP_MS : CALL_GRANT_MS;
     const exp = sealExpiry(grant);
-    if (exp === undefined || exp > now + CALL_GRANT_MS)
+    if (exp === undefined || exp > now + cap)
       throw refused(
         401,
         "grant-invalid",
-        "A call's grant lasts at most 10 minutes",
+        `A ${claim.purpose} grant lasts at most ${String(cap / 60_000)} minutes`,
       );
   }
   return { claim, scope: verified };

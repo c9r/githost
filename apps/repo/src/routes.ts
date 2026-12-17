@@ -17,7 +17,6 @@ import {
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { PROJECT_ITEMS_ROUTES } from "./project-items/project-items-routes.ts";
 import { SPEND_ROUTES } from "./spend/spend-routes.ts";
-import { ANSWERS_ROUTES } from "./answers/answers-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { SAID_ROUTES } from "./said/said-routes.ts";
 import { PROVENANCE_ROUTES } from "./provenance/provenance-routes.ts";
@@ -65,7 +64,6 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...MERGE_ROUTES,
     ...MERGE_QUEUE_ROUTES,
     ...DECISIONS_ROUTES,
-    ...ANSWERS_ROUTES,
     ...SAID_ROUTES,
     ...RECORD_ROUTES,
     ...PROVENANCE_ROUTES,
@@ -113,10 +111,13 @@ const SERVICE_ROUTES: readonly Route[] = [
  */
 const ALARM_BUDGETS = {
   /**
+   * Its costliest message is the merge queue's landing, merge-queue/land (30): MergePath's prepare
+   * for each of at most MAX_LAND_TOGETHER (5) entries landing together (merge-queue-ops.ts
+   * LAND_SUBREQUESTS), none of it growing with the queue. Then a hook's comment on an issue file,
    * pushhooks/comment-file (25): whoever landed the hook (1) and a commit's calls
    * (pushhooks-effects.ts). Then record/close and merge/auto; the rest wait for the next alarm.
    */
-  RepoDomain: 35,
+  RepoDomain: 30,
   /** Its views' deliveries (1 each). */
   TenantDomain: 4,
   /** Its outbox's sends (1 each). */

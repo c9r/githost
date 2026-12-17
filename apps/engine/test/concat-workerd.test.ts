@@ -62,8 +62,8 @@ before(async () => {
   const packs = [pack(`${a}\n`), pack(`${b}\n^${a}\n`), pack(`${c}\n^${b}\n`)];
   const built = await build({
     stdin: {
-      contents: `import { concatenated } from "./service.ts";
-        import { concatBytes } from "./engine.ts";
+      contents: `import { concatenated, tailOf } from "./service.ts";
+        import { concatBytes, tailBytes } from "./engine.ts";
         import { packKey } from "./packstore.ts";
         export default {
           async fetch(request, env) {
@@ -72,11 +72,25 @@ before(async () => {
               await env.PACKS.put(packKey(url.searchParams.get("key")), await request.arrayBuffer());
               return new Response("ok");
             }
-            const { keys, objects } = await request.json();
+            const { keys, objects, tail } = await request.json();
             const sizes = [];
-            for (const k of keys) sizes.push((await env.PACKS.head(packKey(k))).size);
-            const body = new Uint8Array(await new Response(concatenated(env.PACKS, keys, objects)).arrayBuffer());
-            return new Response(body, { headers: { "x-expected": String(concatBytes(sizes)) } });
+            for (const k of keys)
+              sizes.push(typeof k === "string" ? (await env.PACKS.head(packKey(k))).size : k.total);
+            let t;
+            if (tail !== undefined) {
+              try {
+                // In 7-byte chunks, as a body may come: header, entries and trailer across them.
+                const whole = Uint8Array.from(atob(tail), (c) => c.charCodeAt(0));
+                const chunks = [];
+                for (let at = 0; at < whole.length; at += 7) chunks.push(whole.subarray(at, at + 7));
+                t = await tailOf(chunks);
+              } catch (e) {
+                return new Response(e.message, { status: 400 });
+              }
+            }
+            const body = new Uint8Array(await new Response(concatenated(env.PACKS, keys, objects, t)).arrayBuffer());
+            const expected = concatBytes(sizes) + (tail === undefined ? 0 : tailBytes(atob(tail).length));
+            return new Response(body, { headers: { "x-expected": String(expected) } });
           },
         };`,
       resolveDir: fileURLToPath(new URL("../src", import.meta.url)),
@@ -118,13 +132,62 @@ before(async () => {
     assert.equal(put.status, 200);
   }
   objects = packs.reduce((n, p) => n + p.objects, 0);
+  third = packs[2] ?? { bytes: new Uint8Array(), objects: 0 };
+  // The second pack again, as a cover written as a flight leaves it: PARTS parts under a prefix,
+  // part 0 with the header, the last with the trailer, the cuts anywhere.
+  const second = packs[1]?.bytes ?? new Uint8Array();
+  const size = Math.ceil(second.length / PARTS);
+  for (let n = 0; n < PARTS; n++) {
+    const put = await mf.dispatchFetch(
+      `http://concat/put?key=${PREFIX}/${String(n)}`,
+      { method: "POST", body: second.slice(n * size, (n + 1) * size) },
+    );
+    assert.equal(put.status, 200);
+  }
+  partedTotal = second.length;
 });
+
+/** More parts than a planned flight's 16, so concat's get count is of parts, not packs. */
+const PARTS = 17;
+const PREFIX = "r1/cover-1-0b4c";
+let partedTotal = 0;
+/** The third pack, as git wrote it whole: a tail spliced after the first two. */
+let third: { bytes: Uint8Array; objects: number } = {
+  bytes: new Uint8Array(),
+  objects: 0,
+};
+const b64 = (b: Uint8Array): string => Buffer.from(b).toString("base64");
 
 after(async () => {
   await mf.dispose();
 });
 
+/** The concat of `keys`, checked as git checks it: its length, then index-pack --strict. */
+async function concatChecked(keys: readonly unknown[]): Promise<void> {
+  const res = await mf.dispatchFetch("http://concat/concat", {
+    method: "POST",
+    body: JSON.stringify({ keys, objects }),
+  });
+  const body = new Uint8Array(await res.arrayBuffer());
+  assert.equal(res.status, 200, new TextDecoder().decode(body));
+  assert.equal(body.length, Number(res.headers.get("x-expected")));
+  const file = join(
+    dir,
+    `concat-${String(keys.length)}-${String(Date.now())}.pack`,
+  );
+  writeFileSync(file, body);
+  execFileSync("git", ["-C", dir, "index-pack", "--strict", file]);
+}
+
 void describe("the concat's length, in the Workers runtime", () => {
+  void it("reads a pack stored in parts as the pack it is, beside whole ones", async () => {
+    await concatChecked([
+      "r1/p0.pack",
+      { prefix: PREFIX, parts: PARTS, total: partedTotal },
+      "r1/p2.pack",
+    ]);
+  });
+
   void it("is concatBytes of the stored sizes, and git takes the pack", async () => {
     const keys = ["r1/p0.pack", "r1/p1.pack", "r1/p2.pack"];
     const res = await mf.dispatchFetch("http://concat/concat", {
@@ -145,5 +208,44 @@ void describe("the concat's length, in the Workers runtime", () => {
       file.replace(/\.pack$/, ".idx"),
     ]).toString();
     assert.match(verified, /^non delta: \d+ objects/m);
+  });
+
+  void it("splices a tail's entries after the packs', counted in the header, and git takes the pack", async () => {
+    const keys = ["r1/p0.pack", "r1/p1.pack"];
+    const res = await mf.dispatchFetch("http://concat/concat", {
+      method: "POST",
+      body: JSON.stringify({
+        keys,
+        objects: objects - third.objects,
+        tail: b64(third.bytes),
+      }),
+    });
+    const body = new Uint8Array(await res.arrayBuffer());
+    assert.equal(res.status, 200, new TextDecoder().decode(body));
+    assert.equal(body.length, Number(res.headers.get("x-expected")));
+    assert.equal(new DataView(body.buffer).getUint32(8), objects);
+    const file = join(dir, "tailed.pack");
+    writeFileSync(file, body);
+    execFileSync("git", ["-C", dir, "index-pack", "--strict", file]);
+  });
+
+  void it("refuses a tail whose trailer isn't its checksum, or that isn't a pack", async () => {
+    const bad = third.bytes.slice();
+    bad[bad.length - 1] = (bad[bad.length - 1] ?? 0) ^ 1;
+    for (const tail of [
+      bad,
+      new TextEncoder().encode("not a pack, but 32 bytes or more"),
+    ]) {
+      const res = await mf.dispatchFetch("http://concat/concat", {
+        method: "POST",
+        body: JSON.stringify({
+          keys: ["r1/p0.pack"],
+          objects: 1,
+          tail: b64(tail),
+        }),
+      });
+      assert.equal(res.status, 400);
+      assert.match(await res.text(), /trailer|version 2 pack/);
+    }
   });
 });

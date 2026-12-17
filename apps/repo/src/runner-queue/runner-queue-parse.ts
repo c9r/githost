@@ -17,6 +17,7 @@ import {
   MAX_KIT,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
+  isRemoteControlUrl,
   type ContainerDef,
   type Def,
   type EnqueueBody,
@@ -63,6 +64,10 @@ const upTo =
   (v: unknown): v is string =>
     isStr(v) && v.length <= max;
 const isCount = (v: unknown): v is number => isInt(v) && v >= 0;
+
+/** A runner's Remote Control link, or undefined for none or for anything that isn't one. */
+const linkOf = (value: unknown): string | undefined =>
+  isRemoteControlUrl(value) ? value : undefined;
 
 function optStr(body: Json, field: string, max = MAX_TEXT): string | undefined {
   const v = body[field];
@@ -156,6 +161,33 @@ function kitOf(v: unknown): JobKit | undefined {
   return { settings: v.settings, mcpServers: v.mcpServers };
 }
 
+/** The most characters of a remove's path. */
+const MAX_REMOVE_PATH = 1024;
+
+/**
+ * A remove's path: relative to the agent's folder and strictly inside it. Refused here so whoever
+ * asked hears it now; githostd checks again with links resolved (disk::remove).
+ */
+function removePathOf(v: unknown): string {
+  if (typeof v !== "string" || v.length === 0 || v.length > MAX_REMOVE_PATH)
+    return contract(
+      "spec.path must be a path inside the agent's folder, at most " +
+        String(MAX_REMOVE_PATH) +
+        " characters",
+    );
+  const parts = v.split("/").filter((p) => p !== "" && p !== ".");
+  if (
+    v.startsWith("/") ||
+    v.includes("\0") ||
+    parts.length === 0 ||
+    parts.includes("..")
+  )
+    return contract(
+      "spec.path must be relative and inside the agent's folder: not absolute, no .., and not the folder itself",
+    );
+  return parts.join("/");
+}
+
 function specOf(v: unknown): JobSpec {
   if (!isObject(v)) return contract("spec must be an object");
   if (!isJobKind(v.kind))
@@ -176,6 +208,8 @@ function specOf(v: unknown): JobSpec {
       // A job kept without it is taken as an agent with one, rather than not read at all: a job
       // that can't be read would hold up those behind it.
       budget: a.budget !== false,
+      // Only true turns it on: anything else is a job that runs as any other.
+      ...(a.remote_control === true ? { remote_control: true as const } : {}),
     },
     session: v.session,
     ends: optStr(v, "ends"),
@@ -188,6 +222,11 @@ function specOf(v: unknown): JobSpec {
     transcripts: v.transcripts === false ? false : undefined,
     cut: optStr(v, "cut"),
     kit: kitOf(v.kit),
+    path: v.kind === "remove" ? removePathOf(v.path) : undefined,
+    by_id:
+      v.kind === "remove" && typeof v.by_id === "number" && isCount(v.by_id)
+        ? v.by_id
+        : undefined,
   };
 }
 
@@ -310,6 +349,7 @@ function parseResult(body: Json): JobResult {
     ok: body.ok,
     native_id: optStr(body, "native_id", MAX_ID),
     workdir: optStr(body, "workdir", MAX_PATH),
+    remote_control_url: linkOf(body.remote_control_url),
     error: cutStr(body, "error", MAX_ERROR),
     resumed: body.resumed === undefined ? undefined : body.resumed === true,
     why: cutStr(body, "why", MAX_WHY),
@@ -329,6 +369,7 @@ function parseResult(body: Json): JobResult {
       upTo(MAX_PATH)(reclaimed.path)
         ? { bytes: reclaimed.bytes, path: reclaimed.path }
         : undefined,
+    saved: typeof body.saved === "boolean" ? body.saved : undefined,
   };
 }
 
@@ -385,6 +426,7 @@ function parseReport(body: Json): Report {
         session: s.session,
         agent: s.agent,
         native_id: optStr(s, "native_id", MAX_ID),
+        remote_control_url: linkOf(s.remote_control_url),
         state: s.state,
         why: cutStr(s, "why", MAX_WHY),
       };

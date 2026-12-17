@@ -30,6 +30,14 @@ type GroupAnswer =
   | {
       readonly ok: true;
       readonly oid: Repo.Oid;
+      /** The enqueuer's login, as the directory named it for the build: the group ref's ref log names them. */
+      readonly login: string | null;
+      /**
+       * The commits the group was made from alone, its `onto` and the pull's head: what its trees
+       * hold beyond them is only what it stored. Absent when it carried objects in (a fork's head):
+       * its ref then marks the hidden packs (writeRefs).
+       */
+      readonly from?: readonly Repo.Oid[] | undefined;
     }
   | { readonly ok: false; readonly conflict: readonly string[] }
   | {
@@ -87,11 +95,22 @@ interface QueuePath {
    * at `groupBase` any more (nothing written).
    */
   applyLand(access: Repo.ContextAccess, ask: LandAsk): "ok" | "moved";
+  /**
+   * Let go of what prepareLand kept for `ask` when it won't apply: a run that stopped before it, or a
+   * step gone stale. A no-op for one that applied (applyLand let go of it).
+   */
+  forgetLand(ask: LandAsk): void;
   /** RefsOps.apply for the queue's refs, inside the caller's transaction, as the enqueuer. */
   writeRefs(
     access: Repo.ContextAccess,
     writes: readonly RefWrite[],
-    by: Repo.Actor,
+    /** The enqueuer's, with the login the build found. */
+    act: Acts.Def,
+    /**
+     * A built group's `from` (GroupAnswer): when a clone may reach every one of them as the refs are
+     * written, the write reaches into no hidden pack (Refs.Write.visibleOnly). Absent: it may.
+     */
+    from?: readonly Repo.Oid[],
   ): void;
 }
 
@@ -105,6 +124,7 @@ const unwiredPath: QueuePath = {
   applyLand: () => {
     throw new Error(NOT_WIRED);
   },
+  forgetLand: () => undefined,
   writeRefs: (_access, writes) => {
     if (writes.length > 0) throw new Error(NOT_WIRED);
   },
@@ -115,8 +135,11 @@ const domainPath: QueuePath = {
   group: (access, ask) => MergePath.queueGroup(access, ask),
   prepareLand: (access, ask) => MergePath.queuePrepareLand(access, ask),
   applyLand: (access, ask) => MergePath.queueApplyLand(access, ask),
-  writeRefs: (access, writes, by) => {
-    MergePath.queueWriteRefs(access, writes, by);
+  forgetLand: (ask) => {
+    MergePath.queueForgetLand(ask);
+  },
+  writeRefs: (access, writes, act, from) => {
+    MergePath.queueWriteRefs(access, writes, act, from);
   },
 };
 

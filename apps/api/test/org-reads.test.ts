@@ -67,6 +67,23 @@ describe("an organization's member and team reads", () => {
     );
   }
 
+  it("shows a signed-in outsider the org's public members (none), as it does anyone", async () => {
+    const w = fakeWorld({ orgReads: true });
+    const auth = "Bearer " + w.accounts.person.token;
+    // The Tenant tells only those inside who's a member: its 404 means this caller isn't one.
+    const members = await call(w, "GET", O + "/members", { auth });
+    expect([members.status, members.body]).toEqual([200, []]);
+  });
+
+  it("answers the org's teams and the caller's own orgs only to someone signed in", async () => {
+    for (const path of [O + "/teams", "/api/v3/user/orgs"]) {
+      const w = fakeWorld({ orgReads: true });
+      const a = await call(w, "GET", path);
+      expect(a.status, path).toBe(401);
+      expect(routeCalls(w)).toBe(0);
+    }
+  });
+
   it("answers GitHub's shapes", async () => {
     const w = fakeWorld({ orgReads: true });
     const auth = "Bearer " + w.accounts.admin.token;

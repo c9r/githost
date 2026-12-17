@@ -1496,6 +1496,19 @@ describe("POST /api/graphql refuses before any call", () => {
     expect(JSON.stringify(r.body)).toContain("Bad credentials");
   });
 
+  it("a credential longer than any token: 401 Bad credentials, and auth isn't asked", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      "{ viewer { login } }",
+      {},
+      { auth: "Bearer ghp_" + "x".repeat(300) },
+    );
+    expect(r.status).toBe(401);
+    expect(JSON.stringify(r.body)).toContain("Bad credentials");
+    expect(w.sent.filter((s) => s.to === "auth")).toEqual([]);
+  });
+
   it("a query too deep, too wide, or paging past 100", async () => {
     const deep =
       '{ repository(owner:"a",name:"b"){' +

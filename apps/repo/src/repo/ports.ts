@@ -177,19 +177,6 @@ function tenantPort(env: Env): Tenant.Port {
         if (!(error instanceof HttpError && error.status === 404)) throw error;
       }
     },
-    async markAnswered(homeId, statusId, from) {
-      const ref = { tenantId: homeId };
-      try {
-        await TenantClient.markStatusAnswered(
-          await tenantAccess(env, ref, "status"),
-          ref,
-          statusId,
-          from,
-        );
-      } catch (error) {
-        if (!(error instanceof HttpError && error.status === 404)) throw error;
-      }
-    },
     async unlist(tenantId, repoId, cause) {
       const ref = { tenantId };
       await TenantClient.unlist(
@@ -318,6 +305,30 @@ function directoryPort(env: Env): Directory.Port {
         ids,
       };
     },
+    async askHearers(ownerId, agentId, max, saverId) {
+      const [accounts, people] = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          DirectoryRead.accountsByIdsQuery(
+            saverId === null ? [ownerId] : [ownerId, saverId],
+          ),
+          DirectoryRead.peopleAboveQuery(agentId, max),
+        ],
+      );
+      const saver = accounts.find(
+        (a) =>
+          a.id === saverId &&
+          a.type === "User" &&
+          a.revoked === 0 &&
+          a.retired_at === null,
+      );
+      return {
+        owner: accounts.find((a) => a.id === ownerId)?.login ?? null,
+        saver:
+          saver === undefined ? null : { id: saver.id, login: saver.login },
+        people: people.map((p) => ({ id: p.id, login: p.login })),
+      };
+    },
     async siteAdmins(ownerId) {
       const [owners, admins] = await DirectoryRead.batch(
         DirectoryRead.reads(env.directory),
@@ -357,6 +368,13 @@ function directoryPort(env: Env): Directory.Port {
       for (const [id, g] of named.agents)
         if (g.revoked || g.retiredAt !== undefined) out.add(id);
       return out;
+    },
+    placeholders(ownerId, names) {
+      return DirectoryRead.placeholdersByNames(
+        DirectoryRead.reads(env.directory),
+        ownerId,
+        names,
+      );
     },
     async ids(logins) {
       const chunks = (xs: readonly string[]): string[][] =>
@@ -785,7 +803,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.Lent>();
     },
-    async headGone(baseRepoId, headRepoId, packs, lent) {
+    async headGone(baseRepoId, headRepoId, packs, lent, by) {
       const res = await env.RepoDomain.getByName(storageKey(baseRepoId)).fetch(
         "https://repo/forks/head-gone",
         {
@@ -794,7 +812,7 @@ function forksPort(env: Env): ForksPort.Port {
             Authorization: "Bearer " + (await seal("fork")),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ head: headRepoId, packs, lent }),
+          body: JSON.stringify({ head: headRepoId, packs, lent, by }),
         },
       );
       if (res.status === 404) {

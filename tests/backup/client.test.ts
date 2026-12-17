@@ -14,11 +14,15 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { createHash } from "node:crypto";
 import {
   answerWithin,
   client,
+  exportFresh,
   exportRepo,
+  firstInvalidUtf8,
+  shapeOf,
   tablePages,
 } from "../../scripts/backup.ts";
 
@@ -288,6 +292,301 @@ void test("a pack that comes short fails its export at once, and the export is d
       seen.join(", "),
     );
   } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("an export dropped mid-run (a deploy's upgrade) is tried once more on a fresh one, and only that", async () => {
+  // export-upgrade drops a snapshot a deploy outlived; its next read answers 404 "no such export".
+  // The fresh export here then fails another way (a short pack), which shows it was really tried,
+  // and that another failure isn't tried again.
+  const seen: string[] = [];
+  let posts = 0;
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    req.on("end", () => {
+      const url = req.url ?? "";
+      seen.push(`${req.method ?? ""} ${url}`);
+      if (req.method === "POST") {
+        posts++;
+        res.writeHead(201, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            id: posts === 1 ? "first" : "second",
+            packs: [{ key: "p.pack", bytes: 10 }],
+            tables: [],
+            prefixes: [],
+          }),
+        );
+      } else if (req.method === "DELETE") res.writeHead(404).end();
+      else if (url.includes("/export/first/"))
+        res.writeHead(404, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            type: "not-found",
+            message: "no such export: it may have expired",
+          }),
+        );
+      else res.writeHead(200).end("PACK");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const dir = mkdtempSync(join(tmpdir(), "backup-fresh-"));
+  const c = client(`http://127.0.0.1:${String(port)}`, "t");
+  try {
+    await assert.rejects(
+      exportFresh(c, "o/n", join(dir, "out")),
+      /4 bytes came, the export lists 10/,
+    );
+    assert.equal(posts, 2);
+    // Both exports are let go; the dropped one's DELETE answers 404, which is fine.
+    for (const id of ["first", "second"])
+      assert.ok(
+        seen.includes(`DELETE /api/repos/o%2Fn/export/${id}`),
+        seen.join(", "),
+      );
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("a body that isn't JSON says which call answered it, and how", async () => {
+  // githost.ai 2026-12-17 03:21: an export's manifest arrived missing its start, and the error
+  // named neither the call nor the answer.
+  const s = await serve((_n, _b, res) => {
+    res
+      .writeHead(201, { "content-type": "application/json" })
+      .end('ory builds its own when a clone asks"}');
+  });
+  try {
+    await assert.rejects(
+      client(s.base, "t").json("POST", "/api/repos/o%2Fn/export"),
+      (e: Error) => {
+        assert.match(
+          e.message,
+          /^POST \/api\/repos\/o%2Fn\/export → 201, 38 bytes/,
+        );
+        assert.match(e.message, /content-length (38|unset)/);
+        assert.match(e.message, /: SyntaxError$/);
+        // Never the page's own text.
+        assert.ok(!e.message.includes("ory builds"));
+        return true;
+      },
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+/** RFC 9530's sha-256 Content-Digest of `body`. */
+const digestOf = (body: string): string =>
+  `sha-256=:${createHash("sha256").update(body).digest("base64")}:`;
+
+void test("a page that doesn't match its digest is fetched once more, and the second answer is the one read", async () => {
+  // r112's commit_pushes page, 2026-12-17: its full length, and not JSON.
+  const good = '{"columns":["oid"],"rows":[["cad0aeb895"]],"next":null}';
+  const bad = good.replace('["cad0', "[ cad0");
+  const s = await serve((n, _b, res) => {
+    res
+      .writeHead(200, {
+        "content-type": "application/json",
+        "content-digest": digestOf(good),
+        // The engine's egress got what api sent: the change came after it.
+        "x-egress-digest": digestOf(good),
+      })
+      .end(n === 1 ? bad : good);
+  });
+  const said: string[] = [];
+  const write = mock.method(process.stderr, "write", (line: string) => {
+    said.push(line);
+    return true;
+  });
+  try {
+    assert.deepEqual(
+      await client(s.base, "t").json(
+        "GET",
+        "/api/repos/o%2Fn/export/x/tables/t",
+      ),
+      JSON.parse(good),
+    );
+  } finally {
+    write.mock.restore();
+    await s.close();
+  }
+  assert.equal(s.seen.length, 2);
+  // Counts only: never the page's own bytes.
+  assert.match(
+    said[0] ?? "",
+    /digest .{12}… sent, .{12}… arrived; doesn't parse.*; the egress got what api sent, so it changed after the egress; fetching it again/,
+  );
+  assert.match(
+    said[1] ?? "",
+    new RegExp(
+      `first differed from it at byte ${String(good.indexOf('["cad0') + 1)} of ${String(good.length)}`,
+    ),
+  );
+  assert.ok(!said.join("").includes("cad0"));
+});
+
+void test("a page that misses its digest twice fails, and a start that misses it isn't asked again", async () => {
+  const s = await serve((n, _b, res) => {
+    res
+      .writeHead(200, {
+        "content-type": "application/json",
+        "content-digest": digestOf("{}"),
+        // The egress got what arrived, not what api sent: the change came before it. The start has none.
+        ...(n <= 2 ? { "x-egress-digest": digestOf('{"a":1}') } : {}),
+      })
+      .end('{"a":1}');
+  });
+  const write = mock.method(process.stderr, "write", () => true);
+  try {
+    await assert.rejects(
+      client(s.base, "t").json("GET", "/api/repos/o%2Fn/export/x"),
+      /digest .{12}… sent, (.{12})… arrived; parses, first NUL none, first invalid UTF-8 none; the egress got \1…, so it changed before the egress$/,
+    );
+    assert.equal(s.seen.length, 2);
+    await assert.rejects(
+      client(s.base, "t").json("POST", "/api/repos/o%2Fn/export"),
+      /digest .* sent, .* arrived; parses, first NUL none, first invalid UTF-8 none; the egress stated none$/,
+    );
+    assert.equal(s.seen.length, 3);
+  } finally {
+    write.mock.restore();
+    await s.close();
+  }
+});
+
+void test("an answer that comes in pieces, a pause between, is read whole from its first byte", async () => {
+  // 2026-12-17 03:21: an answer arrived missing its start. The client's own part in reading a body is
+  // quiet()'s stall watch; this rules it out: a first chunk alone, a pause, then the rest.
+  const manifest = JSON.stringify({
+    id: "x",
+    skipped: "a restored repository builds its own when a clone asks",
+    pad: "y".repeat(200_000),
+  });
+  const s = await serve((_n, _b, res) => {
+    res.writeHead(201, { "content-type": "application/json" });
+    res.write(manifest.slice(0, 1));
+    setTimeout(() => {
+      res.write(manifest.slice(1, 40));
+      setTimeout(() => res.end(manifest.slice(40)), 300);
+    }, 300);
+  });
+  try {
+    const got = await client(s.base, "t").json<{ id: string; pad: string }>(
+      "POST",
+      "/api/repos/o%2Fn/export",
+    );
+    assert.equal(got.id, "x");
+    assert.equal(got.pad.length, 200_000);
+  } finally {
+    await s.close();
+  }
+});
+
+void test("a body that missed its digest is described by counts: where it stops parsing, its first NUL, its first byte that isn't UTF-8", () => {
+  assert.equal(
+    shapeOf(Buffer.from('{"a":"é"}')),
+    "parses, first NUL none, first invalid UTF-8 none",
+  );
+  assert.match(
+    shapeOf(
+      Buffer.concat([
+        Buffer.from("\u0000\u0000{"),
+        Buffer.from([0xff]),
+        Buffer.from('"a":1}'),
+      ]),
+    ),
+    /^doesn't parse( \(stops at char \d+\))?, first NUL at byte 0, first invalid UTF-8 at byte 3$/,
+  );
+  assert.equal(firstInvalidUtf8(Buffer.from("aé€😀")), -1);
+  assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xc3])), 1); // cut short
+  assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xe2, 0x41, 0x41])), 1); // no continuation
+  assert.equal(firstInvalidUtf8(Buffer.from([0x80])), 0); // a continuation alone
+  assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xe0, 0x80, 0x80])), 1); // overlong
+  assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xed, 0xa0, 0x80])), 1); // a surrogate
+  assert.equal(firstInvalidUtf8(Buffer.from([0xf4, 0x90, 0x80, 0x80])), 0); // past U+10FFFF
+});
+
+void test("an export whose start arrived changed drops what it started and starts once more; a second change fails it", async () => {
+  // program-history, 2026-12-17: the export's POST answered its full length with other bytes.
+  const manifest = (id: string): string =>
+    JSON.stringify({
+      id,
+      packs: [{ key: "p.pack", bytes: 10 }],
+      tables: [],
+      prefixes: [],
+    });
+  const seen: string[] = [];
+  let posts = 0;
+  let changes = 1;
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    req.on("end", () => {
+      seen.push(`${req.method ?? ""} ${req.url ?? ""}`);
+      if (req.method === "POST") {
+        posts++;
+        const good = manifest(`e${String(posts)}`);
+        // Changed and still parsing, so its id is read and the export dropped; changed twice, it no
+        // longer parses, and its id isn't trusted.
+        const sent =
+          posts > changes
+            ? good
+            : posts === 1
+              ? good.replace('"prefixes"', '"prefixez"')
+              : "X" + good.slice(1);
+        res
+          .writeHead(201, {
+            "content-type": "application/json",
+            "content-digest": digestOf(good),
+          })
+          .end(sent);
+      } else if (req.method === "DELETE") res.writeHead(204).end();
+      // A short pack ends the fresh export's run where this test sees it was really started.
+      else res.writeHead(200).end("PACK");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const dir = mkdtempSync(join(tmpdir(), "backup-start-"));
+  const c = client(`http://127.0.0.1:${String(port)}`, "t");
+  const said: string[] = [];
+  const write = mock.method(process.stderr, "write", (line: string) => {
+    said.push(line);
+    return true;
+  });
+  try {
+    await assert.rejects(
+      exportRepo(c, "o/n", join(dir, "out")),
+      /4 bytes came, the export lists 10/,
+    );
+    assert.equal(posts, 2);
+    assert.ok(
+      seen.includes("DELETE /api/repos/o%2Fn/export/e1"),
+      seen.join(", "),
+    );
+    assert.ok(
+      said.some((l) =>
+        /its export's start arrived changed \(dropped\); once more on a fresh one/.test(
+          l,
+        ),
+      ),
+      said.join(""),
+    );
+    // Twice changed: the repository fails, and no third start.
+    posts = 0;
+    changes = 2;
+    await assert.rejects(
+      exportRepo(c, "o/n", join(dir, "out2")),
+      /digest .* sent, .* arrived; doesn't parse/,
+    );
+    assert.equal(posts, 2);
+  } finally {
+    write.mock.restore();
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
     rmSync(dir, { recursive: true, force: true });

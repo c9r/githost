@@ -2,10 +2,10 @@
 // line says. The page is acted on without checking, so each case here is one it must not get wrong.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Answered } from "../src/lib/standing/answered.ts";
 import { assumedFor, elsewhereNamed } from "../src/lib/standing/assumed.ts";
 import { inRankOrder } from "../src/lib/board-order.ts";
 import {
+  awayGroups,
   countWords,
   orderWords,
   HERE_FOR,
@@ -15,6 +15,9 @@ import {
   type BoardCard,
   type Count,
   type NamedIssue,
+  byAgent,
+  isOld,
+  OLD_MS,
 } from "../src/lib/standing/standing.ts";
 import type { Sessions } from "../src/lib/standing/run.ts";
 
@@ -52,7 +55,6 @@ const agent = (
     issue?: NamedIssue;
     ago?: number;
     assuming?: string[];
-    answered?: Answered[];
     sessions?: Sessions;
   } | null,
   actedAt: number | null = NOW - MIN,
@@ -71,7 +73,6 @@ const agent = (
           text: `agent ${agentId}`,
           issue: said.issue ?? null,
           assuming: said.assuming ?? [],
-          answered: said.answered ?? [],
           ...(said.sessions ?? NO_SESSIONS),
         },
 });
@@ -80,10 +81,8 @@ const stand = (
   agents: AgentNow[],
   firstAt: number | null = null,
   revoked: readonly number[] = [],
-  told?: Parameters<typeof standingOf>[0]["told"],
 ) =>
   standingOf({
-    ...(told === undefined ? {} : { told }),
     repoId: HERE,
     open,
     agents,
@@ -129,6 +128,7 @@ void test("the groups add up, and only an agent that names other work is counted
     otherOnBoard: true,
     unnamed: 1,
     silent: 1,
+    notNow: [],
   });
 });
 
@@ -191,7 +191,22 @@ void test("words from a session that's over, or one the agent has left for anoth
     other: 1,
     otherOnBoard: true,
     unnamed: 0,
-    silent: 2,
+    // They said something: what happened to them is said, not "no word yet".
+    silent: 0,
+    notNow: [
+      {
+        agentId: 2,
+        run: {
+          kind: "over",
+          words: "lost contact with its machine",
+          cause: "machine-lost",
+          next: "restart",
+          at: NOW,
+          detail: undefined,
+        },
+      },
+      { agentId: 3, run: { kind: "back", at: NOW } },
+    ],
   });
   // The page still shows what each said, beside why it stopped.
   assert.deepEqual(
@@ -336,7 +351,6 @@ void test("a guess the newest status leaves out is still shown, from the status 
     text: "before",
     issue: at("move"),
     assuming: ["nobody calls v1"],
-    answered: [],
     ...NO_SESSIONS,
   };
   const s = stand(
@@ -355,45 +369,6 @@ void test("a guess the newest status leaves out is still shown, from the status 
   );
 });
 
-void test("a guess someone answered comes after the open ones, with the newest answer to it", () => {
-  const mark = (n: number, when: number): Answered => ({
-    n,
-    belief: { status: 1, n },
-    at: when,
-    repoId: HERE,
-    byId: 9,
-  });
-  const agents = [
-    agent(1, {
-      issue: at("move"),
-      assuming: ["settled", "open"],
-      answered: [mark(1, 10), mark(1, 20)],
-    }),
-    agent(2, { issue: at("docs"), assuming: ["d"] }),
-  ];
-  const s = stand([move, docs], agents);
-  assert.deepEqual(
-    s.assuming.map((a) => [a.text, a.answered?.at ?? null]),
-    [
-      ["open", null],
-      ["d", null],
-      ["settled", 20],
-    ],
-  );
-  // Just after the viewer answers it, it keeps the place it had.
-  const back = stand(
-    [move, docs],
-    agents,
-    null,
-    [],
-    (agentId, status, index) => agentId === 1 && status === 1 && index === 0,
-  );
-  assert.deepEqual(
-    back.assuming.map((a) => a.text),
-    ["settled", "open", "d"],
-  );
-});
-
 void test("with no ranked card nothing was put first, so nothing is counted against it", () => {
   const s = stand([loose], [agent(1, { issue: at("loose") })]);
   assert.equal(s.first, null);
@@ -409,10 +384,21 @@ void test("the first line's words", () => {
     otherOnBoard: true,
     unnamed: 0,
     silent: 0,
+    notNow: [],
     ...x,
   });
-  const say = (x: Partial<Count>, more = false, yours = false) =>
-    countWords(c(x), { more, yours });
+  const say = (
+    x: Partial<Count>,
+    more = false,
+    yours = false,
+    assigned: readonly string[] = [],
+  ) =>
+    countWords(c(x), {
+      more,
+      yours,
+      name: (id) => ["", "tiler", "indexer", "pricer", "docs-bot"][id] ?? "",
+      assigned,
+    });
   assert.equal(
     say({ total: 8, onFirst: 3, other: 2, unnamed: 1, silent: 2 }),
     "Three of eight agents are on it. Two are on other cards, one hasn't said which card it's on, and there's no word yet from two.",
@@ -427,9 +413,67 @@ void test("the first line's words", () => {
     say({ total: 12, other: 1, otherOnBoard: false, silent: 11 }, true),
     "Nobody has said they're on it yet. Of at least 12 agents, 1 is on other work and there's no word yet from 11.",
   );
+  // Assigned, with no status naming it: whom it's assigned to, never "nobody" over a card in Doing
+  // (design-head, on githost/program live).
+  assert.equal(
+    say({ total: 3, other: 2, silent: 1 }, false, false, [
+      "lead",
+      "selfhost-lead",
+    ]),
+    "It's assigned to lead and selfhost-lead; neither has said they're on it. Of three agents, two are on other cards and there's no word yet from one.",
+  );
+  assert.equal(
+    say({ total: 2, other: 1, silent: 1 }, false, false, ["lead"]),
+    "It's assigned to lead, who hasn't said they're on it. Of two agents, one is on another card and there's no word yet from one.",
+  );
   assert.equal(
     say({ total: 3, onFirst: 2, silent: 1 }, false, true),
     "Two of your three agents are on it. There's no word yet from one.",
+  );
+  // Those whose sessions are over, or that have moved on, are named with what happened to them.
+  const failed = {
+    kind: "over",
+    words: "its last turn failed",
+    cause: "turn-failed",
+    next: "restart",
+    at: NOW,
+    detail: "529",
+  } as const;
+  assert.equal(
+    say(
+      {
+        total: 5,
+        onFirst: 1,
+        other: 1,
+        notNow: [
+          { agentId: 1, run: failed },
+          {
+            agentId: 2,
+            run: {
+              kind: "over",
+              words: "stopped",
+              cause: "stopped",
+              next: "none",
+              at: NOW,
+              detail: undefined,
+            },
+          },
+          { agentId: 3, run: { kind: "back", at: NOW } },
+        ],
+      },
+      false,
+      true,
+    ),
+    "One of your five agents is on it. One is on another card, tiler's last turn failed, indexer was stopped, and pricer is at work again without saying on what.",
+  );
+  // Past three, counted.
+  assert.equal(
+    say({
+      total: 4,
+      onFirst: 0,
+      notNow: [1, 2, 3, 4].map((agentId) => ({ agentId, run: failed })),
+    }),
+    "Nobody has said they're on it yet. Of four agents, four aren't on what they said, their sessions over or moved on.",
   );
   // Nobody has said anything: nothing to count.
   assert.equal(say({ total: 4, silent: 4 }), null);
@@ -496,7 +540,6 @@ void test("a pull request shows what its author assumed opening it, and said abo
     text: "",
     issue,
     assuming,
-    answered: [],
     ...NO_SESSIONS,
   });
   const pull = {
@@ -517,13 +560,13 @@ void test("a pull request shows what its author assumed opening it, and said abo
     said(70, at("before"), "the last piece of work"),
   ];
   const brief = (a: ReturnType<typeof assumedFor>) =>
-    a.map((x) => [x.text, x.at, x.status, x.n, x.answered]);
-  // Each with the status it's in and its place there, which is what answering it names.
+    a.map((x) => [x.text, x.at, x.status, x.n]);
+  // Each with the status it's in and its place there, which is what addresses it.
   assert.deepEqual(brief(assumedFor(statuses, pull)), [
-    ["about the pull", 130, 2, 1, null],
-    ["found since", 110, 4, 1, null],
-    ["nobody outside calls it", 110, 4, 2, null],
-    ["first thought", 80, 6, 1, null],
+    ["about the pull", 130, 2, 1],
+    ["found since", 110, 4, 1],
+    ["nobody outside calls it", 110, 4, 2],
+    ["first thought", 80, 6, 1],
   ]);
   // Merged since: only what it was merged on.
   assert.deepEqual(
@@ -533,7 +576,7 @@ void test("a pull request shows what its author assumed opening it, and said abo
   // Named no issue as it opened: only that one status, whatever came before.
   assert.deepEqual(
     brief(assumedFor([said(90, null, "a"), said(80, job, "b")], pull)),
-    [["a", 90, 8, 1, null]],
+    [["a", 90, 8, 1]],
   );
   // Everything it said came later, about nothing tied to this: nothing is claimed.
   assert.deepEqual(assumedFor([said(120, null, "late")], pull), []);
@@ -549,7 +592,6 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: board,
       assuming: ["since"],
-      answered: [],
       ...NO_SESSIONS,
     },
     {
@@ -558,7 +600,6 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: at("other"),
       assuming: ["other work"],
-      answered: [],
       ...NO_SESSIONS,
     },
     {
@@ -567,7 +608,6 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: board,
       assuming: ["before"],
-      answered: [],
       ...NO_SESSIONS,
     },
     {
@@ -576,7 +616,6 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: { repoId: HERE, repo: "ada/maps", number: 3 },
       assuming: ["three"],
-      answered: [],
       ...NO_SESSIONS,
     },
   ];
@@ -606,8 +645,9 @@ void test("an issue the pull request closes or links decides which statuses are 
           text: "",
           issue: null,
           assuming: ["a"],
-          answered: [],
-          ...NO_SESSIONS,
+          session: null,
+          sessionNow: null,
+          agentNow: null,
         },
       ],
       {
@@ -634,4 +674,70 @@ void test("how much of the board is in order is said whenever an open card isn't
   );
   assert.equal(orderWords(3, 3), null);
   assert.equal(orderWords(0, 3), null);
+});
+
+void test("every agent read and counted nowhere is away, by the repository it names; the revoked aren't", () => {
+  const { away } = stand(
+    [move],
+    [
+      agent(1, { issue: at("move") }),
+      // Named no issue, and did nothing here: not counted, but not lost either.
+      agent(2, {}, null),
+      agent(3, { issue: at("x", ELSEWHERE) }, null),
+      agent(4, null, null),
+      agent(5, { issue: at("y", ELSEWHERE) }, null),
+    ],
+    null,
+    [5],
+  );
+  assert.deepEqual(away, [
+    { agentId: 2, repo: null },
+    { agentId: 3, repo: "ada/site" },
+    { agentId: 4, repo: null },
+  ]);
+  assert.deepEqual(
+    awayGroups([
+      { name: "tiler", repo: "geo/atlas" },
+      { name: "mapper", repo: null },
+      { name: "scout", repo: "geo/atlas" },
+      { name: "planner", repo: "geo/orbit" },
+    ]),
+    [
+      { repo: null, names: ["mapper"] },
+      { repo: "geo/atlas", names: ["scout", "tiler"] },
+      { repo: "geo/orbit", names: ["planner"] },
+    ],
+  );
+});
+
+void test("one agent's beliefs come together, and old words read as old", () => {
+  const a = (agentId: number, index: number) => ({
+    agentId,
+    said: {
+      id: agentId,
+      at: NOW,
+      text: "",
+      issue: null,
+      assuming: [],
+      ...NO_SESSIONS,
+    },
+    index,
+    text: `b${String(agentId)}.${String(index)}`,
+    card: null,
+  });
+  const groups = byAgent([a(1, 0), a(2, 0), a(1, 1), a(3, 0), a(1, 2)]);
+  assert.deepEqual(
+    groups.map((g) => [g.agentId, g.beliefs.map((b) => b.text)]),
+    [
+      [1, ["b1.0", "b1.1", "b1.2"]],
+      [2, ["b2.0"]],
+      [3, ["b3.0"]],
+    ],
+  );
+  const now = 10 * OLD_MS;
+  assert.equal(isOld(now - 60_000, null, now), false);
+  assert.equal(isOld(now - OLD_MS - 1, null, now), true);
+  // Said before the card last changed: maybe no longer so, however recent.
+  assert.equal(isOld(now - 60_000, now - 30_000, now), true);
+  assert.equal(isOld(now - 30_000, now - 60_000, now), false);
 });

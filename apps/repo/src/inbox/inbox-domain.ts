@@ -31,6 +31,7 @@ import {
   checkGrantVersion,
   getAuthClaims,
   importIssuerKeys,
+  stoppedRefusal,
   type Principal as ClaimsPrincipal,
   type OpenedClaims,
 } from "@githost/lib/claims";
@@ -79,6 +80,7 @@ import * as ThreadsSql from "./threads/threads-sql.ts";
 import * as WakeOps from "./wake/wake-ops.ts";
 import * as InboxTimelineSql from "./timeline/timeline-sql.ts";
 import * as InboxMentionsSql from "./mentions/mentions-sql.ts";
+import * as HeldOps from "./held/held-ops.ts";
 import * as WakeSql from "./wake/wake-sql.ts";
 import * as WatchesSql from "./watches/watches-sql.ts";
 
@@ -100,6 +102,10 @@ const MIGRATIONS: readonly Migration[] = [
   ...InboxTimelineSql.migrations,
   ...InboxMentionsSql.migrations,
 ];
+
+/** The one request a stopped agent may make here beside a read, and only as held-ops.ts allows. */
+const heldRoute = (method: string, path: string): boolean =>
+  method === "POST" && path === "/messages";
 
 /** A page of a list. */
 const PAGE = 100;
@@ -436,7 +442,11 @@ class InboxDomain extends DurableObject<Env> {
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
     );
-    const opened = await getAuthClaims(request, { keys, self: "repo" });
+    const opened = await getAuthClaims(request, {
+      keys,
+      self: "repo",
+      whileStopped: heldRoute,
+    });
     const { route, params } = matchRoute(
       INBOX_ROUTES,
       request.method,
@@ -446,12 +456,38 @@ class InboxDomain extends DurableObject<Env> {
     const key = route.method + " " + route.path;
     if (key === "POST /") return this.construct(request);
     if (key === "DELETE /") return this.remove();
-    if (this.initContext() === undefined) return notFound();
-    const grant = await this.freshGrant(opened);
+    const here = this.initContext();
+    if (here === undefined) return notFound();
+    // A delivery sealed for one recipient (repo's key asks) is theirs alone: another Inbox refuses it.
+    if (
+      key === "POST /deliver" &&
+      opened?.claims.kind === "service" &&
+      opened.claims.acting.kind === "for" &&
+      opened.claims.acting.id !== here.entity.accountId
+    )
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: "This delivery is for another account",
+      });
+    // A message is the one call an agent's authority refusals are held for (held-ops.ts): what
+    // refuses it here is kept, and goes through only to whoever answers for it.
+    const isMessage = key === "POST /messages";
+    const principal = principalOf(opened);
+    let held: HttpError | undefined =
+      isMessage && principal?.stopped !== undefined
+        ? stoppedRefusal(principal.login, principal.stopped)
+        : undefined;
+    let grant: AgentGrant | null = null;
+    try {
+      grant = await this.freshGrant(opened);
+    } catch (error) {
+      if (!isMessage || !HeldOps.holds(error)) throw error;
+      held ??= error;
+    }
     // Re-read the entity after the await: another request may have changed it meanwhile.
     const context = this.initContext();
     if (context === undefined) return notFound();
-    const principal = principalOf(opened);
     // A front's claim stands for its caller: one with no seal to act on names no one, but for
     // api's seal for a site administrator's read of the counters (its route accepts it alone).
     if (
@@ -479,13 +515,20 @@ class InboxDomain extends DurableObject<Env> {
       principal !== undefined &&
       principal.token !== null &&
       FULL_CREDENTIAL.has(key)
-    )
-      throw new HttpError({
+    ) {
+      const refusal = new HttpError({
         status: 403,
         type: "forbidden",
         message:
           "This takes your own full credential, not a fine-grained token",
       });
+      if (!isMessage) throw refusal;
+      held ??= refusal;
+    }
+    if (held !== undefined) {
+      if (principal === undefined) throw held;
+      return this.heldMessage(context, principal, held, request);
+    }
     // The agent itself: who's above it, for its lines' "who's asking" and who may message it.
     if (
       principal !== undefined &&
@@ -529,6 +572,9 @@ class InboxDomain extends DurableObject<Env> {
         return this.stream(context, await readObject(request));
       case "heir":
         return this.forwarded(context, key, await readObject(request));
+      case "held":
+        HeldOps.take(context, context.ports.now());
+        return noContent();
       case "decisions":
         return this.decisions(context, key, url, request, scope);
       case "channel":
@@ -595,6 +641,48 @@ class InboxDomain extends DurableObject<Env> {
     const latest = await context.ports.tenant.grant(c.owner, c.id);
     checkGrantVersion(opened.claims, latest.version);
     return latest.grant;
+  }
+
+  /**
+   * `POST /messages` from an agent whose other acts are refused (`refusal`, held-ops.ts): taken only
+   * when this account answers for it, as the directory says now (1), and its own Inbox counts it
+   * under the rate (1). Anyone else is refused as the agent would have been. The message says why
+   * it's held ahead of its text, and the answer says so too.
+   */
+  async heldMessage(
+    context: Ctx.Context,
+    principal: ClaimsPrincipal,
+    refusal: HttpError,
+    request: Request,
+  ): Promise<Response> {
+    if (principal.kind !== "agent" || principal.owner === null) throw refusal;
+    const body = ThreadsOps.messageOf(await readObject(request));
+    const held = HeldOps.heldOf(refusal, principal.stopped);
+    const text = HeldOps.labelOf(held) + body.text;
+    if (new TextEncoder().encode(text).length > ThreadsOps.MAX_TEXT)
+      throw new HttpError({
+        status: 422,
+        type: "text",
+        message:
+          "text, with the line saying why it's held, is over " +
+          String(ThreadsOps.MAX_TEXT) +
+          " bytes; send less, or put it in a file or an issue and send its link",
+      });
+    const { held: port } = context.ports;
+    if (!(await port.answersFor(principal.id, context.entity.accountId)))
+      throw refusal;
+    const how = await ThreadsOps.requireMessageable(context, principal);
+    // Counted before it's taken, so a send past the rate wakes no one.
+    await port.take(principal.id);
+    const answer = await this.message(
+      context,
+      principal,
+      { ...body, text },
+      how,
+      null,
+    );
+    const out: Inbox.MessageAnswer = { ...answer, held };
+    return json(out, 201);
   }
 
   /** `POST /replication/deliver`: a retired agent's deliveries go on before the batch is acked. */

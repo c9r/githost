@@ -45,6 +45,9 @@ import {
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { acting, withCollab } from "./fixtures/collab-world.ts";
 import { addAccount } from "./directory.ts";
+import { answersFor, reads } from "@githost/directory/read";
+import { noGrant } from "../src/tenant/reach/reach-grant.ts";
+import * as HeldOps from "../src/inbox/held/held-ops.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -154,6 +157,8 @@ interface Fake {
   mentionsHeard: { repoId: number; heard: readonly unknown[] }[];
   /** recordMessages fails: as a home that's down (500) or refuses (404); null answers. */
   recordFails: number | null;
+  /** The agent's home holds no grant for it (403 `no-grant`). */
+  noGrant: boolean;
 }
 
 const freshFake = (): Fake => ({
@@ -179,6 +184,7 @@ const freshFake = (): Fake => ({
   recorded: [],
   mentionsHeard: [],
   recordFails: null,
+  noGrant: false,
 });
 
 let fake: Fake = freshFake();
@@ -234,6 +240,18 @@ const ports: Ctx.Ports = {
       );
     },
   },
+  held: {
+    async answersFor(agent, recipient) {
+      fake.calls.push("answersFor");
+      return answersFor(reads(env.directory), agent, recipient);
+    },
+    async take(agent) {
+      fake.calls.push("held");
+      await InboxClient.held(await forwardAccess("i" + String(agent)), {
+        accountId: agent,
+      });
+    },
+  },
   repo: {
     async mentionsHeard(repoId, heard) {
       fake.mentionsHeard.push({ repoId, heard });
@@ -242,6 +260,7 @@ const ports: Ctx.Ports = {
   tenant: {
     async grant(_homeId, accountId) {
       fake.calls.push("grant");
+      if (fake.noGrant) noGrant();
       return {
         accountId,
         version: fake.grantVersion,
@@ -1711,6 +1730,83 @@ describe("threads: settling, counts and reads", () => {
     expect(t2?.change?.items).toEqual([{ kind: "comments", count: 1 }]);
   });
 
+  it("quotes each comment by its author, takes back one deleted unheard, and forgets words once heard", async () => {
+    const name = await fresh("stranger");
+    const said = (id: number, by: number, words: string): string =>
+      JSON.stringify({ by, at: id * 1000, words, more: false, passages: [] });
+    const post = (v: number, id: number, by: number, words: string) =>
+      delivery(6, {
+        event: "w" + String(v),
+        reason: "comment",
+        state: {
+          v,
+          now: {
+            comments: String(v),
+            ["wrote:comment:" + String(id)]: said(id, by, words),
+          },
+          was: { comments: String(v - 1), ["wrote:comment:" + String(id)]: "" },
+        },
+      });
+    await deliver(name, post(1, 11, ACCOUNTS.person, "First."));
+    await deliver(name, post(2, 12, ACCOUNTS.agent, "Second."));
+    // The first is deleted before anyone heard it.
+    await deliver(
+      name,
+      delivery(6, {
+        event: "d3",
+        reason: "comment",
+        state: {
+          v: 3,
+          now: { comments: "1", "wrote:comment:11": "" },
+          was: { comments: "2", "wrote:comment:11": "" },
+        },
+      }),
+    );
+    await settle(name);
+    const [t1] = (await threadsOf(name, "stranger")).threads;
+    expect(t1?.change?.items).toEqual([
+      { kind: "comments", count: 1 },
+      {
+        kind: "wrote",
+        what: "comment",
+        id: 12,
+        by: ACCOUNTS.agent,
+        at: 12_000,
+        words: "Second.",
+        more: false,
+        passages: [],
+      },
+    ]);
+    // Its plain line leaves the words to the front, which names their authors.
+    expect(t1?.change?.text).toBe("1 comment");
+    await ok(name, "POST", "/subjects/read", as("stranger"), {
+      subjects: [
+        { repoId: REPOS.personRepo, type: "Issue", number: 6, path: null },
+      ],
+    });
+    await deliver(name, post(4, 13, ACCOUNTS.person, "Third."));
+    await settle(name);
+    const [t2] = (await threadsOf(name, "stranger")).threads;
+    expect(
+      t2?.change?.items.flatMap((c) => (c.kind === "wrote" ? [c.words] : [])),
+    ).toEqual(["Third."]);
+    // Heard words aren't kept: the slot holds only the one still unheard.
+    const held = await runInDurableObject(
+      stubOf(name),
+      (_: InboxDomain, state) =>
+        state.storage.sql
+          .exec<{ now: string }>("SELECT now_facets AS now FROM slots")
+          .toArray()
+          .map((r) => {
+            const v: unknown = JSON.parse(r.now);
+            return typeof v === "object" && v !== null ? Object.keys(v) : [];
+          }),
+    );
+    expect(held.flat().filter((k) => k.startsWith("wrote:"))).toEqual([
+      "wrote:comment:13",
+    ]);
+  });
+
   it("folds into an unread thread silently, and rings again only when the reason rises", async () => {
     const name = await fresh("stranger");
     await deliver(
@@ -1929,6 +2025,32 @@ describe("threads: settling, counts and reads", () => {
     expect(await unread(name, "stranger")).toBe(0);
   });
 
+  it("tells an invitation to a private repository its invitee can't read yet: it's what lets them in", async () => {
+    const name = await fresh("stranger");
+    const secret: Inbox.RepoRef = {
+      ...personRepo,
+      repoId: 780,
+      visibility: "private",
+    };
+    fake.readable.set(780, false);
+    await deliver(
+      name,
+      delivery(1, {
+        event: "invitation-1",
+        repo: secret,
+        reason: "invitation",
+        subject: {
+          type: "RepositoryInvitation",
+          title: "Invitation to join mona/secret",
+          url: "/api/v3/user/repository_invitations/1",
+        },
+      }),
+    );
+    // An ask: it rings in two seconds.
+    await settle(name, 2_000);
+    expect(await unread(name, "stranger")).toBe(1);
+  });
+
   it("keeps a line addressed to someone who can't read it yet, and tells them once they can", async () => {
     const name = await fresh("agent");
     const secret: Inbox.RepoRef = {
@@ -2048,6 +2170,25 @@ describe("threads: settling, counts and reads", () => {
       repo: null,
       reason: "account",
     });
+  });
+
+  it("refuses a delivery sealed for another account, and takes one sealed for its own (repo's key asks)", async () => {
+    const name = await fresh("stranger");
+    const forPerson = await call(
+      name,
+      "POST",
+      "/deliver",
+      { kind: "service", iss: "repo", purpose: "deliver", for: "person" },
+      delivery(0, { event: "key-ask:1:1" }),
+    );
+    expect(forPerson.status).toBe(403);
+    await ok(
+      name,
+      "POST",
+      "/deliver",
+      { kind: "service", iss: "repo", purpose: "deliver", for: "stranger" },
+      delivery(0, { event: "key-ask:1:2" }),
+    );
   });
 });
 
@@ -2840,80 +2981,6 @@ describe("taking without the channel, and a narrowed token", () => {
     expect(threads).toMatchObject([
       { reason: "watch_done", change: { items: [{ kind: "done", ...done }] } },
     ]);
-  });
-
-  it("gathers replies to an answer in one thread, the one that asks something first", async () => {
-    const name = await fresh("person");
-    const subject = {
-      type: "File" as const,
-      path: "decisions/pause.md",
-      title: "Pausing ends an outage",
-      url: "/mona/kiosk/decisions/decisions/pause.md",
-    };
-    const reply = (id: number, text: string, question: string | null) =>
-      delivery(1, {
-        event: "r" + String(id),
-        reason: "reply",
-        subject,
-        state: {
-          v: id,
-          now: {
-            ["replied:" + String(id)]: JSON.stringify({
-              byId: A.agent,
-              text,
-              question,
-            }),
-          },
-          was: { ["replied:" + String(id)]: "" },
-        },
-      });
-    await deliver(name, reply(1, "I told joss about #5.", null));
-    await deliver(
-      name,
-      reply(2, "I fixed #4.", "Should the monthly totals change too?"),
-    );
-    await settle(name);
-    const { threads } = await threadsOf(name, "person");
-    expect(threads).toHaveLength(1);
-    expect(threads[0]?.reason).toBe("reply");
-    expect(threads[0]?.change?.items.map((c) => c.kind)).toEqual([
-      "replied",
-      "replied",
-    ]);
-    expect(threads[0]?.change?.text).toBe(
-      'asks you: "Should the monthly totals change too?", replied: "I told joss about #5."',
-    );
-  });
-
-  it("tells whoever answered nothing of a reply in a private repository they can no longer read", async () => {
-    const name = await fresh("stranger");
-    const secret: Inbox.RepoRef = {
-      ...personRepo,
-      repoId: 779,
-      visibility: "private",
-    };
-    fake.readable.set(779, false);
-    await deliver(
-      name,
-      delivery(1, {
-        event: "gone-1",
-        repo: secret,
-        reason: "reply",
-        state: {
-          v: 1,
-          now: {
-            "replied:1": JSON.stringify({
-              byId: A.agent,
-              text: "I looked.",
-              question: "Change the totals too?",
-            }),
-          },
-          was: { "replied:1": "" },
-        },
-      }),
-    );
-    await settle(name);
-    expect(await unread(name, "stranger")).toBe(0);
   });
 
   it("keeps a waiting answer when its repository is muted, and lets nothing else named like one through", async () => {
@@ -3751,10 +3818,26 @@ describe("who's asking", () => {
     fake.roles.set(on + String(A.agent), "write");
     const first = await openChannel(name);
     await until(() => first.frames.length >= 1);
+    const opened = await listenedAt(name);
+    // A later clock, so the close's mark is told from the open's.
+    fake.skew += 1;
     first.ws.close(1000, "bye");
-    await until(async () => (await openSockets(name)) === 0);
+    // Gone from the list before the Inbox has handled the close: wait for its mark too, or the
+    // next settle can run first and the close's quiet minute starts after it.
+    await until(async () => (await listenedAt(name)) !== opened);
     return name;
   }
+  /** When the Inbox last marked its agent listening (wake.took_at): at a channel's open, or its close. */
+  const listenedAt = (name: string): Promise<number | null> =>
+    runInDurableObject(
+      stubOf(name),
+      (_d: InboxDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ at: number | null }>(
+            "SELECT took_at AS at FROM wake WHERE id = 1",
+          )
+          .toArray()[0]?.at ?? null,
+    );
   const member: Inbox.ActorRef = {
     accountId: A.member,
     kind: "User",

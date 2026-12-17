@@ -46,13 +46,24 @@ class FakeRepoDomainBase extends DurableObject<Env> {
     }
     // A delivery (repo's ingest), answered as the Tenant does: a batch that follows on the stream's
     // last ack is applied whole; one that doesn't is answered with where to resend from. A test may
-    // make the next delivery fail (deliverFails), or move the stream's ack (ackOf).
+    // make the next delivery fail (deliverFails: true, or how many), with a Retry-After
+    // (deliverRetryAfter, seconds), or move the stream's ack (ackOf).
     if (request.method === "POST" && url.pathname === "/replication/deliver") {
-      if ((await this.ctx.storage.get<boolean>("deliverFails")) === true) {
-        await this.ctx.storage.delete("deliverFails");
+      const fails = await this.ctx.storage.get<boolean | number>(
+        "deliverFails",
+      );
+      if (fails === true || (typeof fails === "number" && fails > 0)) {
+        if (typeof fails === "number" && fails > 1)
+          await this.ctx.storage.put("deliverFails", fails - 1);
+        else await this.ctx.storage.delete("deliverFails");
+        const after = await this.ctx.storage.get<number>("deliverRetryAfter");
         return Response.json(
           { type: "unavailable", message: "The Tenant is down" },
-          { status: 503 },
+          {
+            status: 503,
+            headers:
+              after === undefined ? {} : { "Retry-After": String(after) },
+          },
         );
       }
       const body =
@@ -90,6 +101,8 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       return Response.json({
         members: asked.filter((id) => members.includes(Number(id))),
         owners: asked.filter((id) => owners.includes(Number(id))),
+        // auth asks as a service: no caller of its own.
+        caller: null,
       });
     }
     // Where an agent was given a saved key, as its home answers it, from what a test stored (`keyed`: the
@@ -202,6 +215,16 @@ class FakeRepoDomainBase extends DurableObject<Env> {
     // A role's guide, as the program has it: the roles a test stored (`roles`, name to text); 422
     // without one, 404 to anyone it hides from (`hidden`), or down (`down`), once; its kit (`kit`). `askedOn` keeps
     // the acting claims it was asked with.
+    // Whether a start may read a role's guide, without reading it: 404 to anyone it hides from
+    // (`hidden`).
+    if (request.method === "GET" && url.pathname === "/record/guide/check") {
+      if ((await this.ctx.storage.get<boolean>("hidden")) === true)
+        return Response.json(
+          { type: "not-found", message: "Not found" },
+          { status: 404 },
+        );
+      return new Response(null, { status: 204 });
+    }
     if (request.method === "GET" && url.pathname === "/record/guide") {
       if ((await this.ctx.storage.get<boolean>("down")) === true) {
         await this.ctx.storage.delete("down");
@@ -215,6 +238,10 @@ class FakeRepoDomainBase extends DurableObject<Env> {
           { type: "not-found", message: "Not found" },
           { status: 404 },
         );
+      // Who it was read for, from auth's queue: the starter's owner.
+      await this.ctx.storage.put("guideFor", {
+        owner: url.searchParams.get("owner"),
+      });
       const role = url.searchParams.get("role") ?? "";
       const roles =
         (await this.ctx.storage.get<Record<string, string>>("roles")) ?? {};

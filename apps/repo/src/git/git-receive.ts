@@ -28,6 +28,7 @@ import * as Acts from "../acts/acts.ts";
 import type {
   GrantScope,
   Command as EngineCommand,
+  TokensFound,
 } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
 import { HttpError, type RefusalCode } from "@githost/lib/http-error";
@@ -41,6 +42,7 @@ import * as JobsOps from "../packs/jobs-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { holdsUnreadable } from "../packs/plan.ts";
 import * as Protection from "../protection/protection.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceOps from "../provenance/provenance-ops.ts";
@@ -62,6 +64,7 @@ import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as Leaked from "../repo/leaked.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
@@ -246,6 +249,41 @@ async function startReceive(
         ),
       }
     : started;
+}
+
+/**
+ * The githost tokens a receive held, put on auth's queue to be ended (Leaked.send) before its commit; true
+ * when there were none.
+ */
+async function leakedSent(
+  access: Repo.ContextAccess,
+  o: ReceiveCommit["outcome"],
+): Promise<boolean> {
+  return o.kind !== "received" || o.tokens.length === 0
+    ? true
+    : await Leaked.send(access, o.tokens, "a push");
+}
+
+/** A ref's status when its push holds a githost credential. */
+const TOKENS_FOUND = "secret scanning: holds a githost credential";
+
+/**
+ * What to tell someone whose push holds githost credentials: each commit and file it's in, never whose it
+ * is or whether it's live (rev-auth: the refusal is by form alone, so a push is no oracle for a live token).
+ */
+function tokensWords(
+  found: readonly TokensFound[],
+  more: boolean,
+  sent: boolean,
+): string[] {
+  return [
+    `githost: secret scanning refused this push: it holds ${found.length === 1 && !more ? "a githost credential" : "githost credentials"}, and none of it was kept.`,
+    ...Leaked.places(found).map((w) => "githost:   " + w),
+    ...(more ? ["githost:   and more beyond these"] : []),
+    sent
+      ? "githost: if it's live, it's being revoked. Remove it from those commits (rewrite them), then push again."
+      : "githost: it couldn't be sent to be revoked just now. Push again so it is, then remove it from those commits (rewrite them) and push again.",
+  ];
 }
 
 /** What opening a receive answers: as git's push is told, but a plan's refusal as the Tenant gave it. */
@@ -500,6 +538,7 @@ async function commitReceive(
   requireService(opened(access), GIT_PUSH);
   const { context } = access;
   const o = req.outcome;
+  const sent = await leakedSent(access, o);
   const reserved = PacksSql.receiveReserved(context.sql, req.id);
   if (
     reserved === null ||
@@ -508,16 +547,15 @@ async function commitReceive(
     !o.stored ||
     o.bytes <= reserved
   )
-    return applyReceive(access, req);
+    return applyReceive(access, req, sent);
   const repo = context.entity;
   const more = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok)
-    return applyReceive(access, req, overLimitWords(more));
-  const report = applyReceive(access, req);
+  if (!more.ok) return applyReceive(access, req, sent, overLimitWords(more));
+  const report = applyReceive(access, req, sent);
   PacksActor.enqueueSettleOf(
     context.sql,
     "receive-more:" + req.id,
@@ -535,6 +573,8 @@ async function commitReceive(
 function applyReceive(
   access: Repo.ContextAccess,
   req: ReceiveCommit,
+  /** Whether the githost tokens it held went to be ended (leakedSent). */
+  sent: boolean,
   overLimit?: string,
 ): Report {
   const { context } = access;
@@ -598,6 +638,15 @@ function applyReceive(
     if (o.kind === "stalled") return end("push stalled", "stalled", o.error);
     if (o.kind === "too-large")
       return end("engine class too small", PUSH_AGAIN, o.error);
+    // Secret scanning: a githost credential refused the whole push, nothing kept; its holders' Accounts end it.
+    if (o.tokens.length > 0)
+      return end(
+        "githost credentials found",
+        TOKENS_FOUND,
+        "ok",
+        [],
+        tokensWords(o.tokens, o.tokensMore, sent),
+      );
     if (o.error !== null)
       return end("unpack failed", "unpacker error", o.error);
     // Bigger than the storage left (commitReceive): refused whole, its pack collected.
@@ -618,6 +667,13 @@ function applyReceive(
     // gone otherwise asks the client to push again.
     const packs = PacksSql.select(sql);
     const live = new Set(packs.map((p) => p.key));
+    // Packs whose every object names only what packs a clone is given hold: unmarked or a move's,
+    // and what a repack merged into one.
+    const closed = new Set(
+      packs
+        .filter((p) => !p.hidden && !holdsUnreadable(p))
+        .flatMap((p) => [p.key, ...(p.merged ?? [])]),
+    );
     const merged = new Set(packs.flatMap((p) => p.merged ?? []));
     const repacked = PacksSql.selectRepacked(
       sql,
@@ -743,11 +799,10 @@ function applyReceive(
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
-      login: writer.login,
-      // Every ref going was checked whole against its pusher's paths (updateRefusal).
-      accepted: true,
-      // Its check saw no hidden pack.
-      visibleOnly: true,
+      // Its check saw no hidden pack. A listed pack with a mark other than a move's (a made object's, a
+      // refused push's) may itself name what only a hidden one holds, so what it relied on there
+      // (a thin pack's base, a tip pointed at with no pack) leaves the hidden packs to be marked.
+      ...(o.used.every((k) => closed.has(k)) ? { visibleOnly: true } : {}),
     };
     const results =
       going.length === 0
@@ -995,13 +1050,14 @@ function applyReceive(
 
 /**
  * What a push that took commits back (a forced update or a deletion) tells the pusher, who may have
- * done it to remove a secret: clones and fetches by SHA still carry them, until when, and where an administrator
- * ends that now. One line however many refs. Pure.
+ * done it to remove a secret: until when githost keeps them, that anyone who reads the repository can
+ * still get them meanwhile, where they're listed, and, if they held a secret, to change it first
+ * and then remove them for good (rev-auth's line). Two lines however many refs. Pure.
  */
 function keptLinks(
   applied: readonly Refs.Command[],
   now: number,
-): { text: string; path: string }[] {
+): { text: string; path: string; root?: true }[] {
   const [first, ...more] = applied.filter(RefsSql.keeps);
   if (first === undefined) return [];
   const until = new Date(now + RESTORE_WINDOW_MS).toLocaleDateString("en-US", {
@@ -1013,12 +1069,17 @@ function keptLinks(
   return [
     {
       text:
-        "New clones, and anyone with a SHA, can still get the old commits until " +
+        "githost keeps the replaced commits until " +
         until +
-        ". An administrator can remove them now",
+        ", and anyone who can read this repository can still get them",
       path:
         "/log" +
         (more.length === 0 ? "?ref=" + encodeURIComponent(first.name) : ""),
+    },
+    {
+      text: "If they held a secret, change it first, then have an administrator remove them for good",
+      path: "/docs/api/archived-refs#removing-one-for-good",
+      root: true,
     },
   ];
 }
@@ -1178,6 +1239,7 @@ export {
   pushFanout,
   applyReceive,
   commitReceive,
+  leakedSent,
   MAX_PUSH_BYTES,
   MAX_REF_UPDATES,
   pushReservation,

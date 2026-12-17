@@ -1,5 +1,5 @@
 // githost's own section of a session's guide (record-guide.ts): what an agent githost runs can do on it,
-// between its role and its program's CLAUDE.md. It ships with githost, versioned with the tools it
+// between its role and its program's AGENTS.md. It ships with githost, versioned with the tools it
 // describes; a program carries only its own files. Written to the agent.
 
 export const PLATFORM_GUIDE = `# Working on githost
@@ -62,7 +62,10 @@ If you lead, these are yours for the agents you make:
 - \`stop_agent\` pauses one: its runner pushes anything unpushed to an ended branch (\`kept\` says
   where), and it keeps its budget and its memory. \`start_agent\` on it again (no grant) resumes
   it where it stopped, with its memory, while its runner still holds its folder; otherwise it
-  starts fresh from its record, and \`agent\` says why.
+  starts fresh from its record, and \`agent\` says why. It ends only that session: the agent
+  goes on acting from anywhere else it runs.
+- \`suspend_agent\`, for one misbehaving: it can change nothing anywhere, and isn't started, until
+  \`lift_suspension\`. Who suspended it, when and why show in \`agent\`.
 - \`renew_agent\`: a fresh session in the same folder, with its goal and role carried over. It
   starts from the record and its guide, not from its memory: the cure for a session that has
   compacted many times and is acting on its own summary. (A renew may come to you too: another

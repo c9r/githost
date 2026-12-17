@@ -19,7 +19,9 @@
 // the old packs; a push checked against them stays valid after the swap, since a repack drops only
 // duplicates.
 import type {
+  CoverTimes,
   PackJobReport,
+  PartedPack,
   RepackResult,
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
@@ -38,13 +40,13 @@ import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import * as CoverOps from "./cover-ops.ts";
-import * as CoverSql from "./cover-sql.ts";
 import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
+  isStray,
   mergedCut,
   objectsOf,
   repackPlan,
@@ -78,13 +80,8 @@ const mergeable = (
 ): PacksSql.Val[] => ownPacks(sql, packs).filter((p) => !p.hidden);
 
 /**
- * The packs no repack may merge now, oldest first among them as listed, none without either:
- * - a rewrite under way (reclaim's collect): its pick and every pack before it in `packs`, which
- *   is all its stored output depends on (ReclaimOps staleOf);
- * - a clone's cover, ready or being built (cover-ops.ts): the exact packs it was built from. A
- *   merge of any of them drops the cover, so a busy repository would build it again on every
- *   repack; held, the packs listed since merge only among themselves, and cover + since stays
- *   within what a clone streams.
+ * The packs no repack may merge now: a rewrite under way (reclaim's collect) holds its pick and
+ * every pack before it in `packs`, which is all its stored output depends on (ReclaimOps staleOf).
  * Held packs count as frozen in the plan (repackPlan), so they also shrink the others' share.
  */
 function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
@@ -95,27 +92,45 @@ function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
     for (const k of collect.older ?? []) out.add(k);
     for (const p of packs.slice(0, at + 1)) out.add(p.key);
   }
-  // A ready base needs none of its packs: what it holds is its own, and its ref keeps it.
-  for (const cover of [
-    CoverSql.selectCoverReady(sql, "rest"),
-    CoverSql.selectCoverBuilding(sql, "rest"),
-    CoverSql.selectCoverBuilding(sql, "base"),
-  ])
-    for (const k of cover?.packs ?? []) out.add(k);
   return out;
 }
 
-/** The merge due now among `own` (mergeable's), the held packs left out: indexes into `own`. */
+/**
+ * The merge due now among `own` (mergeable's), the held packs left out: indexes into `own`.
+ *
+ * A clone's cover, ready or being built, was built from the packs live when it was asked (its
+ * `packs`), and a merge keeps it only if it takes none of them or only them (CoverOps.replaced); one
+ * spanning the two drops the cover. So each set of packs alike to every cover (built from by the
+ * same covers) is planned on its own, the largest first, the rest frozen; only when none is due is
+ * the plan made over all of them, a merge that drops a cover. Holding a cover's packs outright, as
+ * this once did, left a busy repository with nothing to merge at all: a rest was asked every minute
+ * or two, each of all the packs then live (githost/githost, 2026-12-17: 1,926 packs, one repack in
+ * three hours).
+ */
 function planned(
   sql: SqlStorage,
   own: readonly PacksSql.Val[],
 ): number[] | null {
   const keep = held(sql, own);
-  return repackPlan(
-    own.map((p) => (keep.has(p.key) ? { ...p, bytes: Infinity } : p)),
-    MAX_STREAM_PACKS,
-    REPACK_MAX_BYTES,
-  );
+  const plan = (frozen: (p: PacksSql.Val) => boolean): number[] | null =>
+    repackPlan(
+      own.map((p) =>
+        keep.has(p.key) || frozen(p) ? { ...p, bytes: Infinity } : p,
+      ),
+      MAX_STREAM_PACKS,
+      REPACK_MAX_BYTES,
+    );
+  const builts = CoverOps.bound(sql).map((c) => new Set(c.packs));
+  if (builts.length === 0) return plan(() => false);
+  const classOf = (p: PacksSql.Val): string =>
+    builts.map((b) => (b.has(p.key) ? "1" : "0")).join("");
+  const sizes = new Map<string, number>();
+  for (const p of own) sizes.set(classOf(p), (sizes.get(classOf(p)) ?? 0) + 1);
+  for (const [alike] of [...sizes].sort((a, b) => b[1] - a[1])) {
+    const within = plan((p) => classOf(p) !== alike);
+    if (within !== null) return within;
+  }
+  return plan(() => false);
 }
 
 /**
@@ -136,12 +151,65 @@ function noteInsert(sql: SqlStorage, now: number): void {
 }
 
 /**
+ * The hidden packs a repack may merge among themselves: its own, hidden, and unmarked. Only rewrites
+ * list hidden packs (what only kept roots reach: a deleted or moved ref's history, kept for undoing,
+ * a removed commit's), one or two a rewrite, and nothing else ever took them out of the list: a busy
+ * repository that deletes refs all day held hundreds, every one listed in every plan, grant and swap
+ * (githost/githost, 2026-12-17: 513 hidden of 520 listed). Merged only with each other, so nothing
+ * hidden goes into a pack a clone is given, and the output is hidden as they were. A marked one (a
+ * ref may reach into it: a fetch's grant lists it, packsFor) waits for the scan that clears it, so
+ * a merge never widens what a grant lists.
+ */
+/** The most hidden packs one merge takes. */
+const MAX_HIDDEN_MERGE = 64;
+
+const hiddenMergeable = (
+  sql: SqlStorage,
+  packs?: readonly PacksSql.Val[],
+): PacksSql.Val[] =>
+  ownPacks(sql, packs).filter((p) => p.hidden && !isStray(p));
+
+/**
+ * The merge due now, or undefined: of the packs a clone is given (planned), and when none is due,
+ * of the unmarked hidden ones among themselves, the held packs frozen as ever.
+ */
+function nextMerge(
+  sql: SqlStorage,
+  packs: readonly PacksSql.Val[],
+): { readonly merge: string[]; readonly hidden: boolean } | undefined {
+  const keys = (own: readonly PacksSql.Val[], plan: readonly number[]) =>
+    plan.flatMap((i) => {
+      const p = own[i];
+      return p === undefined ? [] : [p.key];
+    });
+  const own = mergeable(sql, packs);
+  const plan = planned(sql, own);
+  if (plan !== null) return { merge: keys(own, plan), hidden: false };
+  const hidden = hiddenMergeable(sql, packs);
+  const keep = held(sql, packs);
+  const hiddenPlan = repackPlan(
+    hidden.map((p) => (keep.has(p.key) ? { ...p, bytes: Infinity } : p)),
+    MAX_STREAM_PACKS,
+    REPACK_MAX_BYTES,
+  );
+  // The oldest first, at most MAX_HIDDEN_MERGE a job: hundreds wait on a busy repository, and each
+  // merged is an index the engine opens. The output lists after them, so the next round takes the
+  // next oldest rather than merging it again.
+  return hiddenPlan === null
+    ? undefined
+    : {
+        merge: keys(hidden, hiddenPlan.slice(0, MAX_HIDDEN_MERGE)),
+        hidden: true,
+      };
+}
+
+/**
  * Mark a repack due when one is, and enqueue packs/repack only when the mark goes from unset to
  * set: after an insert, and after a reclaim or index job ends, since packs/repack clears the mark
  * and returns while such a job runs.
  */
 function noteRepack(sql: SqlStorage, now: number): void {
-  if (planned(sql, mergeable(sql)) === null) return;
+  if (nextMerge(sql, PacksSql.select(sql)) === undefined) return;
   if (PacksSql.markWork(sql, "repack", now))
     QueueSql.enqueue<RepackMessage>(
       sql,
@@ -168,16 +236,16 @@ async function repack(context: Repo.Context): Promise<void> {
     if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
       return undefined;
     const packs = PacksSql.select(sql);
-    const own = mergeable(sql, packs);
     // Held packs count as frozen (held). Holding every repack for the rewrite instead let a busy
     // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
     // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
-    const plan = planned(sql, own);
-    if (plan === null) return undefined;
-    const merge = plan.flatMap((i) => {
-      const p = own[i];
-      return p === undefined ? [] : [p.key];
-    });
+    const next = nextMerge(sql, packs);
+    // Nothing to merge: a reclaim step that let this go first (ReclaimOps.reclaim) goes now.
+    if (next === undefined) {
+      ReclaimOps.afterJob(sql, now);
+      return undefined;
+    }
+    const { merge, hidden } = next;
     const key = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;
     const job: PacksSql.JobDef = {
       jobId: crypto.randomUUID(),
@@ -194,19 +262,20 @@ async function repack(context: Repo.Context): Promise<void> {
       { type: "packs/swap", jobId: job.jobId },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: job.deadline },
     );
-    return { job, packs, merge, key };
+    return { job, packs, merge, key, hidden };
   });
   if (started === undefined) return;
-  const { job, packs, merge, key } = started;
+  const { job, packs, merge, key, hidden } = started;
   try {
     const accepted = await context.ports.engine.startJob({
-      // Without the hidden packs: a merge leaves out what a pack it's given holds, and a clone is
-      // never given a hidden one.
+      // A merge leaves out what a pack it's given holds. A merge of the packs a clone is given is
+      // given no hidden one, so it leaves out nothing only a hidden pack holds. A merge of hidden
+      // packs is given every pack: what it leaves out stays in a pack listed still, visible or not.
       ...(await grantFor(
         context,
         "job",
         null,
-        packs.filter((p) => !p.hidden),
+        hidden ? packs : packs.filter((p) => !p.hidden),
       )),
       // The repository's objects and bytes, which size its engine (engine-size.ts).
       objects: objectsOf(packs),
@@ -278,6 +347,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     if (job.state === "running") {
       if (now >= job.deadline) {
         refuse(context, job.jobId, "no report by its deadline", now);
+        logSwap(context, job, now);
         RemovalOps.swapped(context, job.jobId, now);
         ReclaimOps.afterJob(sql, now);
         SearchOps.afterJob(sql, now);
@@ -324,9 +394,24 @@ function swap(context: Repo.Context, message: SwapMessage): void {
           result.value,
           now,
         )
-      )
+      ) {
+        // The rewrite's packs hold part of what its pick did: a cover built from it stands.
+        CoverOps.replaced(
+          sql,
+          job.inputs,
+          [
+            ...(result.value.objects > 0 ? [result.value.key] : []),
+            ...result.value.extras.map((x) => x.key),
+            ...(result.value.kept === undefined || result.value.kept === null
+              ? []
+              : [result.value.kept.key]),
+          ],
+          now,
+        );
         noteInsert(sql, now);
+      }
     } else swapRepack(context, job, result.value, now);
+    logSwap(context, job, now);
     // A reclaim step or an index build that found this job running goes now, and a repack that
     // did (a repack's own swap marks the next, and its refusal waits for an insert). A removal's
     // look leaves `looking` first, so another can be asked.
@@ -386,7 +471,22 @@ function swapRepack(
     return;
   }
   const inputs = new Set(job.inputs);
-  const cut = mergedCut(live, inputs);
+  // Hidden packs merge only among themselves (hiddenMergeable), and a pack's hidden flag changes
+  // only with its key (a rewrite's replaceInPlace), so its inputs are all hidden or none is.
+  const hiddenIn = live.filter((p) => inputs.has(p.key) && p.hidden).length;
+  if (hiddenIn !== 0 && hiddenIn !== inputs.size) {
+    refuse(context, job.jobId, "its packs are hidden and visible both", now);
+    return;
+  }
+  const hidden = hiddenIn > 0;
+  // A hidden pack is never streamed, so the output of hidden ones has no cut to keep.
+  const cut = hidden
+    ? null
+    : mergedCut(
+        live,
+        inputs,
+        new Set(PacksSql.selectLive(sql).map((p) => p.key)),
+      );
   // A merge drops no object, so it holds every stray tip its inputs did.
   const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
   // Nor anything the reachable set in force judged unreachable: listed now, the output would vouch
@@ -416,6 +516,7 @@ function swapRepack(
         merged: job.inputs,
         stray,
         judged: judged.judged,
+        ...(hidden ? { hidden: true } : {}),
       },
       {
         kind: "counted",
@@ -425,6 +526,8 @@ function swapRepack(
       now,
     );
   else PacksSql.insertGarbage(sql, value.key, "repack stored nothing", now);
+  // A cover built from every merged pack is built from the output now: it holds what they did.
+  CoverOps.replaced(sql, job.inputs, value.objects > 0 ? [value.key] : [], now);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
   noteInsert(sql, now);
 }
@@ -715,16 +818,56 @@ function parseResult(v: unknown): JobResult {
         !count(value.bytes)
       )
         return bad("a cover names its key, and counts its objects and bytes");
-      return {
-        ok: true,
-        kind: "cover",
-        value: { key: value.key, objects: value.objects, bytes: value.bytes },
-      };
+      {
+        // Built as a flight, its parts: kept, or the cover would be served as one pack at its
+        // prefix, which holds none (cover-ops.ts partedOf checks them against key and length).
+        const parted = partedReport(value.parted);
+        const ms = msReport(value.ms);
+        if (parted === "bad" || ms === "bad")
+          return bad(
+            "a cover's parts are {prefix, parts, total}, its ms counts",
+          );
+        return {
+          ok: true,
+          kind: "cover",
+          value: {
+            key: value.key,
+            objects: value.objects,
+            bytes: value.bytes,
+            ...(parted === undefined ? {} : { parted }),
+            ...(ms === undefined ? {} : { ms }),
+          },
+        };
+      }
     default:
       return bad(
         "result.kind must be mirror, repack, scan, rewrite, index, check, reaches or cover",
       );
   }
+}
+
+/** A cover report's `parted`: absent, its shape, or "bad". */
+function partedReport(v: unknown): PartedPack | undefined | "bad" {
+  if (v === undefined) return undefined;
+  if (typeof v !== "object" || v === null) return "bad";
+  const prefix: unknown = Reflect.get(v, "prefix");
+  const parts: unknown = Reflect.get(v, "parts");
+  const total: unknown = Reflect.get(v, "total");
+  return typeof prefix === "string" && count(parts) && count(total)
+    ? { prefix, parts, total }
+    : "bad";
+}
+
+/** A cover report's `ms`, the engine's account of its time: absent, its counts, or "bad". */
+function msReport(v: unknown): CoverTimes | undefined | "bad" {
+  if (v === undefined) return undefined;
+  if (typeof v !== "object" || v === null) return "bad";
+  const fill: unknown = Reflect.get(v, "fill");
+  const wait: unknown = Reflect.get(v, "wait");
+  const build: unknown = Reflect.get(v, "build");
+  return count(fill) && count(wait) && count(build)
+    ? { fill, wait, build }
+    : "bad";
 }
 
 function messageOf(error: unknown): string {

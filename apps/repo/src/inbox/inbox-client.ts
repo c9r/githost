@@ -577,6 +577,17 @@ async function retireInbox(
   await callInbox(access, ref, "PUT", "/retired", body);
 }
 
+/**
+ * `POST /held` (repo `forward`), at a sender's own Inbox: one more send while its other acts are
+ * refused, or HttpError 429 `held-rate` with when the next may go.
+ */
+async function heldInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/held", {});
+}
+
 /** `POST /forwarded/deliveries` (repo `forward`): from a retired agent's Inbox. Idempotent by event. */
 async function forwardInboxDeliveries(
   access: Inbox.DomainAccess,
@@ -601,6 +612,7 @@ export {
   retireInbox as retired,
   forwardInboxDeliveries as forwardDeliveries,
   forwardInboxMessage as forwardMessage,
+  heldInbox as held,
   takeInboxDeliveries as take,
   waitForInboxDelivery as waitForDelivery,
   markInbox as mark,

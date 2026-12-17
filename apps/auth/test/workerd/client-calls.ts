@@ -265,6 +265,14 @@ const CALLS = {
       f.body.repository,
     );
   },
+  "POST /credential/leaked": (
+    f: Fixture<Credential.LeakedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.postLeaked(access, ref, f.body);
+  },
   "POST /tokens/made-by": (
     f: Fixture<{ readonly memberId: number }, unknown>,
     sent: Sent[],
@@ -388,6 +396,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return AgentsClient.createAgent(access, ref, f.body);
+  },
+  "POST /agents/placeholders": (
+    f: Fixture<Agents.PlaceholderBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.makePlaceholder(access, ref, f.body);
   },
   "POST /agents/restore": (
     f: Fixture<Agents.RebuildBody, unknown>,
@@ -560,6 +576,18 @@ const CALLS = {
     ClaudeClient.getKey(account(f, sent), refOf(f)),
   "DELETE /claude-key": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.removeKey(account(f, sent), refOf(f)),
+  "POST /claude-login": (f: Fixture<Claude.LoginAsk, unknown>, sent: Sent[]) =>
+    ClaudeClient.askLogin(account(f, sent), refOf(f), f.body),
+  "PUT /claude-login": (f: Fixture<Claude.LoginPut, unknown>, sent: Sent[]) =>
+    ClaudeClient.putLogin(account(f, sent), refOf(f), f.body),
+  "POST /claude-login/lease": (
+    f: Fixture<Claude.LoginRenew, unknown>,
+    sent: Sent[],
+  ) => ClaudeClient.renewLogin(account(f, sent), refOf(f), f.body),
+  "DELETE /claude-login/lease": (
+    f: Fixture<{ readonly boot: string }, unknown>,
+    sent: Sent[],
+  ) => ClaudeClient.releaseLogin(account(f, sent), refOf(f), f.body),
   "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (
@@ -668,6 +696,14 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.sessionMoved(access, ref, f.body);
   },
+  "POST /session/removed": (
+    f: Fixture<Inbound.RunnerRemovedMessage, unknown>,
+    sent: Sent[],
+  ) => SessionClient.runnerRemoved(account(f, sent), refOf(f), f.body),
+  "POST /remove": (
+    f: Fixture<{ readonly path: string }, unknown>,
+    sent: Sent[],
+  ) => SessionClient.removeFolder(account(f, sent), refOf(f), f.body),
   "POST /session/disk": (
     f: Fixture<Inbound.RunnerDiskMessage, unknown>,
     sent: Sent[],
@@ -739,6 +775,19 @@ const CALLS = {
       from: num1(params, "from"),
     });
   },
+  "GET /transcripts/:session/whole": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const key = paramsOf(f).get("key");
+    return SessionClient.getWholeTranscript(
+      access,
+      ref,
+      arg(f, 0),
+      key === null ? undefined : key,
+    );
+  },
+  "POST /transcripts/:session/whole/link": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.linkWholeTranscript(account(f, sent), refOf(f), arg(f, 0)),
   "PUT /transcripts/:session": (
     f: Fixture<Session.TranscriptCheckBody, unknown>,
     sent: Sent[],
@@ -768,6 +817,14 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "GET /budget/reader": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getReader(account(f, sent), refOf(f)),
+  "GET /budget/readers": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getReaders(
+      account(f, sent),
+      refOf(f),
+      (paramsOf(f).get("ids") ?? "").split(",").map(Number),
+    ),
   "GET /budget/spare": (f: AnyFixture, sent: Sent[]) =>
     BudgetClient.getSpare(account(f, sent), refOf(f)),
   "PUT /budget/children/:id": (
@@ -889,6 +946,13 @@ const CALLS = {
   ) => {
     const access = service(f, sent);
     return ServiceClient.chargeSeal(access, f.body);
+  },
+  "POST /service/credential/leaked": (
+    f: Fixture<Credential.LeakedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.endLeaked(access, f.body);
   },
   "POST /service/credentials/verify": (
     f: Fixture<Credential.ServiceVerifyBody, unknown>,

@@ -1,0 +1,18 @@
+---
+// A view of an organization's Project (target URL `/orgs/<org>/projects/<n>/views/<v>`), GitHub's:
+// its board or table, with the address's unsaved changes (lib/projects/project-page.ts). Its writes
+// post here, and redirect back to it (lib/projects/project-write.ts).
+import ProjectView from "../../../../../../components/projects/ProjectView.astro";
+import { projectPage } from "../../../../../../lib/projects/project-page";
+import { projectWrite } from "../../../../../../lib/projects/project-write";
+
+const route = { kind: "orgs" as const, owner: Astro.params.org ?? "", number: Astro.params.n ?? "" };
+if (Astro.request.method === "POST") {
+  const to = await projectWrite(Astro.locals.services, route, Astro.url, Astro.request);
+  if (to === undefined) return Astro.rewrite("/404");
+  return Astro.redirect(to, 303);
+}
+const page = await projectPage(Astro.locals.services, route, Astro.params.v ?? "", Astro.url);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<ProjectView page={page} base={`/orgs/${encodeURIComponent(page.project.ownerLogin)}/projects/${page.project.number}`} />

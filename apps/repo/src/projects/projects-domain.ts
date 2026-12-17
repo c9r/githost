@@ -92,13 +92,12 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
   const writer = { reads: directory, expected: DIRECTORY_MIGRATIONS.length };
   const repo = { RepoDomain: env.RepoDomain, token: seal };
   return {
-    standing: async (ownerId) =>
-      (
-        await TenantClient.standing(
-          { TenantDomain: env.TenantDomain, token: seal },
-          { tenantId: ownerId },
-        )
-      ).standing,
+    standing: (ownerId, repos) =>
+      TenantClient.standingWith(
+        { TenantDomain: env.TenantDomain, token: seal },
+        { tenantId: ownerId },
+        repos,
+      ),
     issue: (repoId, number) => IssuesClient.get(repo, repoId, number),
     join: async (repoId, number, m) =>
       ProjectItemsClient.join(
@@ -367,6 +366,21 @@ class ProjectDomain extends DurableObject<Env> {
             ctx,
             viewNumber,
             ProjectsParse.parseGridQuery(url),
+          ),
+        );
+      case "PUT /collaborators":
+        return json(
+          await ProjectsOps.updateCollaborators(
+            ctx,
+            ProjectsParse.parseCollaborators(await readObject(request)),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/page":
+        return json(
+          await ProjectsOps.page(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewPageQuery(url),
           ),
         );
       case "GET /views/:viewNumber(\\d+)/roadmap":

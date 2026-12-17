@@ -11,7 +11,11 @@ import {
 } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
-import { AccountDomain } from "../../src/account/account-domain.ts";
+import {
+  AccountDomain,
+  alarmSubrequests,
+} from "../../src/account/account-domain.ts";
+import * as Transcript from "../../src/transcript/transcript.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as BudgetOps from "../../src/budget/budget-ops.ts";
@@ -39,10 +43,12 @@ import {
   construct,
   makeWorld,
   principalSeal,
+  rawToken,
   sentTo,
   serviceSeal,
   setChain,
   setMembers,
+  stubOf,
 } from "./replay.ts";
 
 /**
@@ -837,6 +843,38 @@ describe("the engine's count, for an agent in githost's container", () => {
     expect((await stateOf(ACCOUNTS.agent)).exhaustedAt).toEqual(anyNumber);
     await tells(ACCOUNTS.agent);
     expect(await deliveries(ACCOUNTS.person)).toHaveLength(1);
+    // A spent budget stops the model, not githost: the agent's credential still seals, unstopped,
+    // so it can still message its person and its chain to be funded (githost#77).
+    const verified = await stubOf("agent").fetch("https://auth/verify", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " + (await rawToken("agent", "personal", "agent")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ aud: ["repo"], rid: "spent", meter: null }),
+    });
+    const answer: unknown = await verified.json<unknown>();
+    expect(verified.status).toBe(200);
+    const sealed: unknown =
+      typeof answer === "object" && answer !== null
+        ? Reflect.get(answer, "seal")
+        : undefined;
+    if (typeof sealed !== "string") throw new Error("no seal");
+    const keys = await importIssuerKeys(
+      env.PRINCIPAL_PUBLIC_KEYS,
+      env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(
+      new Request("https://x/", {
+        headers: { Authorization: "Bearer " + sealed },
+      }),
+      { keys, self: "repo" },
+    );
+    expect(opened?.claims).toMatchObject({ kind: "agent", id: ACCOUNTS.agent });
+    expect(
+      opened === undefined ? 1 : Reflect.get(opened.claims, "stopped"),
+    ).toBeUndefined();
   });
 
   it("is taken on the engine's claim for this agent's own container alone", async () => {
@@ -1059,7 +1097,11 @@ describe("a budget running low", () => {
 describe("an Account's alarm", () => {
   it("has enough calls for its costliest message, which would otherwise never run", () => {
     expect(maxCost(AccountActor.policies)).toBeLessThanOrEqual(
-      maxSubrequests(),
+      alarmSubrequests(),
+    );
+    // Fixed, and well within Cloudflare's limit: the routes' most, or a whole transcript's step.
+    expect(alarmSubrequests()).toBe(
+      Math.max(maxSubrequests(), Transcript.WHOLE_COST),
     );
   });
 });
@@ -2172,6 +2214,7 @@ describe("the owner's list", () => {
         displayName: "scout",
         creatorId: ACCOUNTS.person,
         createdAt: Date.now(),
+        placeholder: false,
       });
       AgentsSql.markMade(context.sql, ACCOUNTS.agent);
     });
@@ -2270,9 +2313,10 @@ describe("each route's calls, within its row", () => {
         .reverse()
         .map((id) => "a" + String(id)),
     );
-    // Beside what each route asks with a budget of its own (session.test.ts).
-    expect(calls.length).toBe(ceiling("POST /session") - 9);
-    expect(calls.length).toBe(ceiling("POST /session/wake") - 3);
+    expect(await asks()).toEqual(["a" + String(ACCOUNTS.agent)]);
+    expect(await asks()).toEqual(["a" + String(ACCOUNTS.agent)]);
+    for (const path of ["POST /session", "POST /session/wake"])
+      expect(ceiling(path)).toBeGreaterThanOrEqual(6);
   });
 
   it("POST /session/usage: never on a fine-grained token, though it's the agent's own", async () => {

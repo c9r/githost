@@ -271,17 +271,18 @@ void test("a download says so when there's nothing to restore", async () => {
               at: "x",
               sha: SHA,
               dir: "backups/a",
-              verified: true,
+              verified: false,
               repositories: 1,
-              failed: 1,
+              failed: 0,
             },
           ],
         }),
       ),
     );
+    // One with failures is still chosen (download's doc): only an unverified one is passed over.
     await assert.rejects(
       download("git.example.com", join(root, "x"), target, whole),
-      /no verified backup without failures/,
+      /git\.example\.com has no verified backup$/,
     );
   } finally {
     await b.close();

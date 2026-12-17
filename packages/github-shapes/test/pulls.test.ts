@@ -121,6 +121,7 @@ const review: ReviewFacts = {
   submittedAt: T0 + 3500,
 };
 const reviewComment: ReviewCommentFacts = {
+  authorRelation: "collaborator",
   commentId: 5,
   pull: 4,
   reviewId: 1,

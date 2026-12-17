@@ -62,6 +62,7 @@ function githostWith(answer: (asked: Asked) => Response | Promise<Response>): {
       claudeKeys: "",
       claudeApi: "",
       claudeToken: { account: "", token: undefined },
+      login: { text: undefined, account: "", publicKeys: "" },
       send: async (request) => {
         const url = new URL(request.url);
         const one: Asked = {
@@ -508,12 +509,14 @@ void describe("a CI job's keys", () => {
       image: "i",
       secret: "s".repeat(40),
       door: "12-34",
+      instance: undefined,
     });
     assert.equal(plain["GITHOST_INTERCEPT"], undefined);
     const { env: withKeys = {} } = await jobStart({
       image: "i",
       secret: "s".repeat(40),
       door: "12-34",
+      instance: undefined,
       env: AgentKeys.TRUST_ENV,
     });
     assert.equal(withKeys["GITHOST_INTERCEPT"], "1");

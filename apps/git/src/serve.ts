@@ -27,7 +27,7 @@ import {
   type Service,
   type Slicer,
 } from "./protocol.ts";
-import { reportStatus, WireError } from "./wire/wire.ts";
+import { pkt, reportStatus, WireError } from "./wire/wire.ts";
 import {
   VERIFY_PERIOD_S,
   CREDENTIAL_PERIOD_S,
@@ -382,11 +382,26 @@ export async function serveGit(
     await req.body?.cancel();
     return challenge();
   }
-  const caller = await identify(req, deps, rid, route.rest === "info/refs");
+  let caller;
+  try {
+    caller = await identify(req, deps, rid, route.rest === "info/refs");
+  } catch (e) {
+    // A push refused at the charge (an agent stopped, say): told in its report, as below.
+    const failed = failedResponse(e);
+    if (route.rest !== "git-receive-pack" || failed.status === 401) throw e;
+    if (failed.status >= 500) console.error(`git: a push failed (${rid}):`, e);
+    return await refusedPushBefore(req, deps.slices, route.repo, failed);
+  }
   if (caller instanceof Response) {
+    if (route.rest === "git-receive-pack" && caller.status !== 401)
+      return await refusedPushBefore(req, deps.slices, route.repo, caller);
     await req.body?.cancel();
     return caller;
   }
+  if ("limited" in caller)
+    return route.rest === "info/refs"
+      ? (await req.body?.cancel(), tooMany(caller.retryAfter, caller.message))
+      : await limitedPost(req, deps, route.repo, service, caller);
   noteCaller(req, caller);
   // A push is always someone's: git asks for credentials before anything else.
   if (service === "receive-pack" && caller.kind === "anonymous") {
@@ -537,7 +552,10 @@ export async function serveGit(
     );
   } catch (e) {
     if (counted.over()) return await pushTooLarge(counted, push);
-    throw e;
+    const failed = failedResponse(e);
+    if (failed.status === 401) throw e;
+    console.error(`git: a push failed (${rid}):`, e);
+    return await toldInReport(failed, counted, push);
   }
   // An answer that came before the pack was read (over the plan's storage, a refused session) waits
   // for the rest of it: git reads nothing until it has sent the whole request, so a reply sent
@@ -549,7 +567,12 @@ export async function serveGit(
   )
     await replay.drain();
   if (counted.over()) return await pushTooLarge(counted, push);
-  if (isRefusedLine(answer)) return refusedResponse(answer, caller);
+  if (isRefusedLine(answer)) {
+    const refused = refusedResponse(answer, caller);
+    return refused.status === 401
+      ? refused
+      : await toldInReport(refused, counted, push);
+  }
   return result(
     service,
     renderReceive(answer.rest, {
@@ -582,7 +605,7 @@ async function identify(
   deps: GitDeps,
   rid: string,
   start: boolean,
-): Promise<Caller | Response> {
+): Promise<Caller | Limited | Response> {
   const credential = basicCredential(req);
   if (credential === MALFORMED) return challenge();
   const ip = req.headers.get("cf-connecting-ip");
@@ -599,7 +622,7 @@ async function identify(
   if (credential === null)
     return (await deps.admitAnonymous(ip, start))
       ? { kind: "anonymous" }
-      : tooMany(
+      : limited(
           GIT_PERIOD_S,
           start
             ? "This host begins at most " +
@@ -625,29 +648,98 @@ async function identify(
       ? challenge()
       : (await deps.admitCredential(credential))
         ? { kind: "credential", credential, seal: credential }
-        : tooMany(CREDENTIAL_PERIOD_S);
+        : limited(CREDENTIAL_PERIOD_S, CREDENTIAL_SPENT);
   const cached = await deps.cachedSeal(credential);
   if (cached !== undefined) {
     if (!(await deps.admitCredential(credential)))
-      return tooMany(CREDENTIAL_PERIOD_S);
+      return limited(CREDENTIAL_PERIOD_S, CREDENTIAL_SPENT);
     const charged = await deps.chargeSeal(credential, cached, rid);
     if ("charged" in charged)
       return { kind: "credential", credential, seal: cached };
-    if (charged.refused === "rate") return tooMany(charged.retryAfter);
+    if (charged.refused === "rate")
+      return limited(charged.retryAfter, ACCOUNT_SPENT);
     await deps.dropSeal(credential);
     // The credential no longer stands: it's refused as a wrong one is. A challenge has git forget
     // the password it holds, so one that may still stand never gets it: an agent whose grant changed
     // since its seal was cached goes on with a fresh seal, if auth gives one. It verified within the
     // minute, so its address isn't charged again.
     if (charged.refused === "credential") return challenge();
-  } else if (!(await deps.admitVerify(ip))) return tooMany(VERIFY_PERIOD_S);
+  } else if (!(await deps.admitVerify(ip)))
+    return limited(
+      VERIFY_PERIOD_S,
+      "Too many new credentials were checked from this address in the last minute.",
+    );
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);
     return { kind: "credential", credential, seal: v.seal };
   }
-  if (v.refused === "rate") return tooMany(v.retryAfter);
+  if (v.refused === "rate") return limited(v.retryAfter, ACCOUNT_SPENT);
   return v.refused === "ended" ? challenge(v.message) : challenge();
+}
+
+/**
+ * A caller a rate limit refused: how long until it may try again, and which limit, in words git
+ * prints. Where it's said depends on where in git's conversation the request falls (serveGit).
+ */
+interface Limited {
+  readonly limited: true;
+  readonly retryAfter: number;
+  readonly message: string;
+}
+
+function limited(retryAfter: number, message: string): Limited {
+  return { limited: true, retryAfter, message };
+}
+
+const CREDENTIAL_SPENT =
+  "This credential has made too many git requests in the last " +
+  String(CREDENTIAL_PERIOD_S) +
+  " s.";
+const ACCOUNT_SPENT = "This account's rate limit (or its owner's) is spent.";
+
+/**
+ * A POST a rate limit refused, in git's own words. Its conversation's GET was let through, and git
+ * prints nothing of a refused POST but its status: a fetch would die on "expected flush after ref
+ * listing", a push on "the remote end hung up". So a fetch gets an ERR line, which git prints as
+ * "remote error:" and stops, and a push gets its report-status, once git has sent the whole request,
+ * since it reads nothing before. Without report-status there's no way to say it: a 429. Either way
+ * git doesn't retry on its own, so the words say when to.
+ */
+async function limitedPost(
+  req: Request,
+  deps: GitDeps,
+  repo: RepoName,
+  service: Service,
+  l: Limited,
+): Promise<Response> {
+  const line = `${l.message} Try again in ${String(l.retryAfter)} s.`;
+  const headers = { "retry-after": String(l.retryAfter) };
+  if (service === "upload-pack") {
+    await req.body?.cancel();
+    return result(service, pkt(`ERR ${line}\n`), headers);
+  }
+  const counted = countedBody(req, deps.slices);
+  let push: ReceiveCall | null = null;
+  try {
+    push = await readReceive(repo, new Framed(counted.body), null);
+  } catch {
+    // An unreadable command list can't carry the refusal: the 429 below.
+  }
+  await counted.drain();
+  if (push === null || !push.reports) return tooMany(l.retryAfter, line);
+  return result(
+    "receive-pack",
+    reportStatus({
+      unpack_error: line,
+      results: push.head.commands.map((c) => ({
+        ref: c.ref,
+        error: "rate limited",
+      })),
+      sideband: push.max,
+    }),
+    headers,
+  );
 }
 
 function tooMany(
@@ -660,11 +752,16 @@ function tooMany(
   });
 }
 
-function result(service: Service, body: BodyInit): Response {
+function result(
+  service: Service,
+  body: BodyInit,
+  extra: Record<string, string> = {},
+): Response {
   return new Response(body, {
     headers: {
       "content-type": `application/x-git-${service}-result`,
       ...NO_CACHE,
+      ...extra,
     },
   });
 }
@@ -809,13 +906,84 @@ async function pushTooLarge(
   );
 }
 
+/**
+ * The most of a push read to tell its pusher, in the report, why it was refused for something other
+ * than its size (a limit, a refusal, a failure): past it, git gets the bare status. Bounded well
+ * below MAX_DRAIN, so a refused caller can't keep the Worker reading.
+ */
+const MAX_REFUSAL_DRAIN = 16 * 1024 * 1024;
+
+/**
+ * A push refused before its request was read (`res`: the limit's 429, say): its command list read,
+ * so the refusal can be told in its report (toldInReport). A request that doesn't read as a push
+ * gets `res` as it was.
+ */
+async function refusedPushBefore(
+  req: Request,
+  slices: Slicer,
+  repo: RepoName,
+  res: Response,
+): Promise<Response> {
+  const counted = countedBody(req, slices);
+  let push: ReceiveCall;
+  try {
+    push = await readReceive(repo, new Framed(counted.body));
+  } catch {
+    await counted.drain(0);
+    return res;
+  }
+  return await toldInReport(res, counted, push);
+}
+
+/**
+ * A push refused or failed once git has sent it: git reads nothing of a POST's answer but its
+ * status, so it prints "RPC failed; HTTP 429" and "the remote end hung up", never why. When git
+ * asked for report-status, the reason goes there instead: once the request is read whole (at most
+ * MAX_REFUSAL_DRAIN; past that, `res` as it was), unpack fails with it and each ref is refused with
+ * it, so git prints it. After a failure (a 5xx other than 503), whether the push landed isn't known
+ * here: git is told to fetch and see.
+ */
+async function toldInReport(
+  res: Response,
+  counted: Counted,
+  push: ReceiveCall | null,
+): Promise<Response> {
+  const said = (await res.text()).trim().replace(/\s+/g, " ");
+  const whole =
+    push !== null && push.reports && (await counted.drain(MAX_REFUSAL_DRAIN));
+  if (push === null || !whole)
+    return new Response(said === "" ? null : said + "\n", {
+      status: res.status,
+      headers: res.headers,
+    });
+  const why = said === "" ? "HTTP " + String(res.status) : said;
+  const after = res.headers.get("retry-after");
+  const message =
+    res.status >= 500 && res.status !== 503
+      ? `githost couldn't finish the push (${why}); fetch to see whether it landed, then push again`
+      : after === null
+        ? `githost: ${why}`
+        : `githost: ${why}; push again in ${after} s`;
+  return result(
+    "receive-pack",
+    reportStatus({
+      unpack_error: message,
+      results: push.head.commands.map((c) => ({ ref: c.ref, error: message })),
+      sideband: push.max,
+    }),
+  );
+}
+
 /** A request's body, counted as it's read. */
 interface Counted {
   body: ReadableStream<Uint8Array>;
   /** The count passed MAX_PUSH_BODY. */
   over: () => boolean;
-  /** Read what's left of the request and drop it, up to MAX_DRAIN in all, then cancel it. */
-  drain: () => Promise<void>;
+  /**
+   * Read what's left of the request and drop it, up to `limit` (MAX_DRAIN) in all, then cancel it.
+   * → whether the request was read to its end.
+   */
+  drain: (limit?: number) => Promise<boolean>;
 }
 
 /**
@@ -855,17 +1023,18 @@ function countedBody(req: Request, slices: Slicer): Counted {
   return {
     body: decoded(req, body),
     over: () => over,
-    drain: async () => {
+    drain: async (limit = MAX_DRAIN) => {
       try {
-        while (n <= MAX_DRAIN) {
+        while (n <= limit) {
           const r = await reader.read();
-          if (r.done) return;
+          if (r.done) return true;
           n += r.value.byteLength;
         }
         await reader.cancel("push over the cap");
+        return false;
       } catch {
         // A client that goes away mid-body has nothing left to hear.
-        return;
+        return false;
       }
     },
   };

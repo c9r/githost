@@ -30,7 +30,9 @@ export type Thread = Notifications.NotificationThread;
 
 /** The subject's number, from its URL (…/pulls/7, …/issues/7); null when it has none. */
 export const numberOf = (t: Thread): string | null =>
-  /\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url)?.[1] ?? null;
+  t.subject.url === null
+    ? null
+    : (/\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url)?.[1] ?? null);
 
 /** The UI names acceptance repositories by their bare name (lib/format.ts); goes when web drops them (plat-fetch's acceptance-urls). */
 const handleOf = (full: string): string =>
@@ -60,6 +62,12 @@ function hookPage(repo: string, url: string): string | null {
   }
 }
 
+/** A page on this host from a full URL: its path and fragment, so it opens here whatever the origin. */
+export const localOf = (url: string): string =>
+  url.startsWith("http")
+    ? new URL(url).pathname + new URL(url).search + new URL(url).hash
+    : url;
+
 /** The page a thread with a repository opens: its pull, its issue, or else its repository's. */
 export function pageOf(
   t: Thread & { repository: NonNullable<Thread["repository"]> },
@@ -70,8 +78,12 @@ export function pageOf(
   // An issue file with its number opens as the issue it is (its subject URL is the issue's).
   if (n !== null && (t.subject.type === "Issue" || t.subject.type === "File"))
     return issuePath(r, n);
-  if (t.subject.type === "Hook")
+  if (t.subject.type === "Hook" && t.subject.url !== null)
     return hookPage(r, t.subject.url) ?? repoPath(r);
+  // A build's thread has no API url, as GitHub sends a CheckSuite's: its run's page, ours.
+  if (t.subject.type === "CheckSuite") return localOf(t.subject.html_url);
+  // An agent's ask for a key opens on its own page, where it's given or declined.
+  if (t.subject.type === "KeyAsk") return localOf(t.subject.html_url);
   // GitHub's URL for accepting or declining (design-pages builds the page).
   if (t.subject.type === "RepositoryInvitation")
     return `${repoPath(r)}/invitations`;
@@ -327,18 +339,15 @@ export async function decisionsAsked(
 }
 
 /**
- * A decision's card: one the Decisions aspect holds for the viewer (a review, a merge, an ask or a
- * run approval), which names its subject and its asker by id (collab-watches-port's
+ * A decision's card: one the Decisions aspect holds for the viewer (a review, a merge or a run
+ * approval), which names its subject and its asker by id (collab-watches-port's
  * decisions-feed). The Inbox may still hold a decision file's (kind "file"): it isn't shown.
  */
 export interface DecisionCard {
-  readonly kind: "review" | "merge" | "ask" | "run";
+  readonly kind: "review" | "merge" | "run";
   readonly title: string;
   /** What's asked, beside the title (a held decision's question); null when it says none. */
   readonly question: string | null;
-  readonly project: string;
-  readonly options: readonly string[];
-  readonly recommend: string | null;
   /** Who asked: an account (by id; its login from the directory) or a name. */
   readonly askedBy: {
     readonly accountId: number | null;
@@ -354,7 +363,7 @@ export interface DecisionCard {
 }
 
 const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const KINDS: ReadonlySet<unknown> = new Set(["review", "merge", "ask", "run"]);
+const KINDS: ReadonlySet<unknown> = new Set(["review", "merge", "run"]);
 const isKind = (v: unknown): v is DecisionCard["kind"] => KINDS.has(v);
 
 function subjectOf(v: unknown): DecisionCard["subject"] | null {
@@ -392,17 +401,11 @@ export function cardOf(entry: DecisionEntry): DecisionCard | null {
   // A held decision is decided where its subject is: without one, there's nowhere to send you. A
   // decision file's card (kind "file") isn't one Home shows.
   if (subject === null) return null;
-  const options = Array.isArray(c.options)
-    ? c.options.flatMap((o) => (typeof o === "string" && o !== "" ? [o] : []))
-    : [];
   const question = text(c.question);
   return {
     kind,
     title,
     question: question === "" ? null : question,
-    project: text(c.project) ?? "",
-    options,
-    recommend: text(c.recommend),
     askedBy: askedByOf(c.askedBy),
     subject,
     updatedAt: typeof c.updatedAt === "number" ? c.updatedAt : null,

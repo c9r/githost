@@ -22,12 +22,14 @@ import {
 import * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
+import * as Ending from "@githost/auth/ending";
 import * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
 import {
   accountsByLogins,
   agentsByLogins,
   namedByIds,
+  reposByIds,
   type Named,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -72,6 +74,12 @@ const WRITE_ONCE = {
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: false,
+  openWorldHint: false,
+} as const;
+const IDEMPOTENT_WRITE = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
   openWorldHint: false,
 } as const;
 const DESTRUCTIVE = {
@@ -152,7 +160,7 @@ const MESSAGE = {
 const ROLE = {
   type: "string",
   description:
-    "Its role: the file roles/<role>.md in its program's repository, which it reads as its guide with the program's CLAUDE.md, at the commit it starts on.",
+    "Its role: the file roles/<role>.md in its program's repository, which it reads as its guide with the program's AGENTS.md, at the commit it starts on.",
 };
 const PROGRAM = {
   type: "string",
@@ -391,6 +399,32 @@ const sessionIds = (s: Session.View): number[] => [
 ];
 
 /** A session as a supervisor reads it: what it's doing and how it ended, not the runner's paths. */
+/** `ending` (@githost/auth/ending) while it isn't working; nothing while it is. */
+function endingOut(
+  s: Session.View,
+  named: Named,
+): { ending?: Record<string, unknown> } {
+  const e = Ending.endingOf({
+    state: s.state,
+    endedWhy: s.endedWhy,
+    wakeRefused: s.wakeRefused,
+    waitsUntil: s.waitsUntil ?? null,
+    exhausted: false,
+    by: loginOf(named, s.endedBy),
+  });
+  return e === null
+    ? {}
+    : {
+        ending: {
+          cause: e.cause,
+          why: e.why,
+          ...(e.until !== null ? { until: iso(e.until) } : {}),
+          ...(e.detail !== null ? { detail: e.detail } : {}),
+          next: e.next,
+        },
+      };
+}
+
 function sessionView(s: Session.View, named: Named): Record<string, unknown> {
   return {
     id: s.id,
@@ -410,6 +444,8 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
       : {}),
     // What it can't get past by itself, while that lasts, in the runner's own words.
     ...(failedOut(s.failed) !== null ? { failed: failedOut(s.failed) } : {}),
+    // Why it isn't working, in a person's words, with the one act beside it.
+    ...endingOut(s, named),
     ...(s.state === "ended"
       ? {
           ended_at: iso(s.endedAt),
@@ -717,23 +753,30 @@ const agent: Tool = {
   name: "agent",
   title: "One report",
   description:
-    "How one of your reports stands: its state and live session, and its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work).",
+    "How one of your reports stands: its state and live session, whether it's `suspended` (by whom, when and why: `lift_suspension` lifts it; null when it isn't), its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "One report", ...READ },
   purpose: "session",
-  // The directory read, its sessions, their people's names.
-  bound: 3,
+  // Its grant is auth's `agents` route, as set_grant reads it.
+  otherPurposes: ["agents", "tree"],
+  // The directory read, its sessions, their people's names, its grant, its suspension (its tree),
+  // its repositories' names.
+  bound: 6,
   write: false,
   async handler(a, ctx) {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
-    const list = await ctx.call("auth", (token) =>
-      SessionClient.listSessions(
-        at(ctx, token),
-        { accountId: report.id },
-        { before: null, limit: SESSIONS_SHOWN },
+    const [list, held, suspended] = await Promise.all([
+      ctx.call("auth", (token) =>
+        SessionClient.listSessions(
+          at(ctx, token),
+          { accountId: report.id },
+          { before: null, limit: SESSIONS_SHOWN },
+        ),
       ),
-    );
+      grantOf(ctx, report.id),
+      suspensionOf(ctx, report.id),
+    ]);
     const named = await namedByIds(
       ctx.directory,
       list.sessions.flatMap(sessionIds),
@@ -746,10 +789,100 @@ const agent: Tool = {
       state: live?.state ?? "none",
       since: live === undefined ? null : iso(live.since),
       session: live?.id ?? null,
+      suspended,
       sessions: list.sessions.map((s) => sessionView(s, named)),
+      ...(held === undefined
+        ? {}
+        : {
+            grant_version: held.version,
+            grant:
+              held.grant === null
+                ? null
+                : await grantView(ctx.directory, held.grant),
+          }),
     });
   },
 };
+
+/** Who suspended a report, when and why; null when it isn't (or the caller may not read its tree). */
+async function suspensionOf(
+  ctx: ToolContext,
+  id: number,
+): Promise<{ by: string; at: string; why: string } | null> {
+  try {
+    const tree = await ctx.call(
+      "auth",
+      (token) => AgentsClient.getTree(at(ctx, token), { accountId: id }),
+      "tree",
+    );
+    const stopped = tree.stopped;
+    return stopped === null || stopped.reason !== "stopped"
+      ? null
+      : {
+          by: stopped.by,
+          at: new Date(stopped.at).toISOString(),
+          why: stopped.why,
+        };
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return null;
+    throw error;
+  }
+}
+
+/** A report's grant and its version, or undefined where the caller may not read it (403, 404). */
+async function grantOf(
+  ctx: ToolContext,
+  id: number,
+): Promise<Agents.GrantView | undefined> {
+  try {
+    return await ctx.call(
+      "auth",
+      (token) => AgentsClient.getGrant(at(ctx, token), { accountId: id }),
+      "agents",
+    );
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return undefined;
+    throw error;
+  }
+}
+
+/**
+ * A grant as set_grant's `grant` takes it, so a caller can change one part and give the rest back:
+ * repositories by name (one directory read). One gone since, or not ready, is left out of
+ * `repositories` and counted in `repositories_not_found`.
+ */
+async function grantView(
+  directory: ToolContext["directory"],
+  grant: Agents.Grant,
+): Promise<Record<string, unknown>> {
+  let repositories: readonly string[] | "all" = "all";
+  let missing = 0;
+  if (grant.repos !== "all") {
+    const found = await reposByIds(directory, grant.repos);
+    repositories = grant.repos.flatMap((id) => {
+      const r = found.get(id);
+      return r === undefined ? [] : [r.owner + "/" + r.name];
+    });
+    missing = grant.repos.length - repositories.length;
+  }
+  return {
+    permissions: grant.scopes,
+    repositories,
+    ...(missing === 0 ? {} : { repositories_not_found: missing }),
+    refs: grant.refs,
+    paths: grant.paths,
+    expires_at: grant.expiresAt === null ? null : iso(grant.expiresAt),
+    make_repositories: grant.makesRepos,
+  };
+}
 
 // ---- start, set_goal, stop, renew ----
 
@@ -798,6 +931,11 @@ const startAgent: Tool = {
           agentImagesSaid() +
           ". Left out, it keeps the image it has; a new agent gets the standard one. Ask for web only for an agent that judges pages in WebKit.",
       },
+      remote_control: {
+        type: "boolean",
+        description:
+          "true runs its sessions under Remote Control from this start on, so a person can talk to it live from the Claude app; false stops that. Only the person whose Claude login it runs on turns it on; any person who may start the agent turns it off. Left out, it keeps what it has (off for a new agent). Such a session runs on that Claude login rather than through githost, so its spend is counted from its usage reports, after the fact: a turn can go past its budget before it's stopped.",
+      },
     },
     ["agent"],
   ),
@@ -825,13 +963,16 @@ const startAgent: Tool = {
     const image = a.image;
     if (image !== undefined && !isAgentImage(image))
       return badArguments("image is one of " + agentImagesSaid());
+    const remoteControl = a.remote_control;
+    if (remoteControl !== undefined && typeof remoteControl !== "boolean")
+      return badArguments("remote_control is true or false");
     const making = makingOf(a, ctx);
     if (typeof making === "string") return badArguments(making);
     const report =
       making === null ? await reportOf(ctx, a) : await makeAgent(ctx, making);
     if (!isReport(report)) return report;
     const made = making !== null;
-    let started: Session.View;
+    let started: Session.Started;
     try {
       started = await ctx.call("auth", (token) =>
         SessionClient.startSession(
@@ -847,6 +988,7 @@ const startAgent: Tool = {
             resume: a.fresh !== true,
             ...(size === undefined ? {} : { size }),
             ...(image === undefined ? {} : { image }),
+            ...(remoteControl === undefined ? {} : { remoteControl }),
           },
         ),
       );
@@ -877,17 +1019,37 @@ const startAgent: Tool = {
         state: started.state,
         runner: started.runner,
         resumes: started.resumes,
+        pending: started.pending,
       },
-      (made ? "Made and started " : "Started ") +
-        report.login +
-        " on runner " +
-        started.runner +
+      (made ? "Made " + report.login + ". " : "") +
         (started.state === "starting"
-          ? ": it starts when its runner takes it."
-          : "."),
+          ? startingWords(report.login, started.runner, started.pending)
+          : "Started " + report.login + " on runner " + started.runner + "."),
     );
   },
 };
+
+/**
+ * A start accepted and not yet running, said so it can't be read as running: what's still to do,
+ * how to watch it, and that one that can't finish says so (agents read this answer literally).
+ */
+function startingWords(
+  login: string,
+  runner: string,
+  pending: readonly Session.Pending[],
+): string {
+  const left = pending.map((p) =>
+    p === "guide" ? "its role's guide to read" : "its job to queue",
+  );
+  return (
+    "Accepted, not yet running: " +
+    login +
+    " is starting on runner " +
+    runner +
+    (left.length > 0 ? ", with " + left.join(" and ") + "," : "") +
+    " and runs when its runner takes it. Watch it with `agent`. A start that can't finish within ten minutes ends failed, `agent` says why, and its maker is told."
+  );
+}
 
 const setGoal: Tool = {
   name: "set_goal",
@@ -936,9 +1098,34 @@ const setGoal: Tool = {
 
 const stopAgent: Tool = {
   name: "stop_agent",
-  title: "Stop an agent",
+  title: "Stop an agent's session",
   description:
-    "Stop an agent, saying why: from its next request it can only read, and save its work to an ended branch in a repository it can write to, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again. With `agents: write` on an organization you may stop any of its agents not above you; one outside your tree, whoever is above it may start again.",
+    "End an agent's session on its runner, and only that: its runner pushes what's unpushed and ends the session (`agent` then says where it kept it). The agent isn't suspended: it goes on acting from anywhere else it runs (another machine, a session you start again), and the agents it made stay its own. Whoever may suspend it may stop it. To keep it from acting anywhere, `suspend_agent`.",
+  inputSchema: object({ agent: AGENT }, ["agent"]),
+  annotations: { title: "Stop an agent's session", ...DESTRUCTIVE },
+  purpose: "session",
+  // The directory read, the stop.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    await ctx.call("auth", (token) =>
+      SessionClient.stopSession(at(ctx, token), { accountId: report.id }),
+    );
+    return toolResult(
+      false,
+      { agent: report.login, state: "stopping" },
+      "Stopping: its session ends when its runner answers. It isn't suspended, and may go on elsewhere.",
+    );
+  },
+};
+
+const suspendAgent: Tool = {
+  name: "suspend_agent",
+  title: "Suspend an agent",
+  description:
+    "Suspend an agent, saying why, for one misbehaving: from its next request, wherever it runs, it can only read, and save its work to an ended branch in a repository it can write to, and it isn't started, until `lift_suspension`. Its session, if it has one, is stopped too, its work pushed first. The agents it made stay its own. Who suspended it, when and why show on its page and in `agent`. A suspension a person made, only a person can lift. With `agents: write` on an organization you may suspend any of its agents not above you.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -946,14 +1133,14 @@ const stopAgent: Tool = {
         type: "string",
         maxLength: 500,
         description:
-          "Why, in a sentence: kept with the stop, for whoever finds it stopped.",
+          "Why, in a sentence: kept with the suspension, for whoever finds it suspended.",
       },
     },
     ["agent"],
   ),
-  annotations: { title: "Stop an agent", ...DESTRUCTIVE },
+  annotations: { title: "Suspend an agent", ...DESTRUCTIVE },
   purpose: "session",
-  // The directory read, the stop.
+  // The directory read, the suspension.
   bound: 2,
   write: true,
   async handler(a, ctx) {
@@ -970,7 +1157,7 @@ const stopAgent: Tool = {
       false,
       {
         agent: report.login,
-        stopped: {
+        suspended: {
           by: stopped.by,
           at: new Date(stopped.at).toISOString(),
           why: stopped.why,
@@ -978,11 +1165,80 @@ const stopAgent: Tool = {
         session: session?.id ?? null,
         state: session?.state ?? null,
       },
-      session === null
-        ? "Stopped: it can change nothing on githost. It has no session on a runner; one you started elsewhere may still be running there."
-        : session.state === "ended"
-          ? "Stopped."
-          : "Stopped: it can change nothing on githost. Its session ends when its runner answers.",
+      session === null || session.state === "ended"
+        ? "Suspended: it can change nothing on githost until it's lifted."
+        : "Suspended: it can change nothing on githost until it's lifted. Its session ends when its runner answers.",
+    );
+  },
+};
+
+const liftSuspension: Tool = {
+  name: "lift_suspension",
+  title: "Lift an agent's suspension",
+  description:
+    "Lift an agent's suspension: from its next request it acts as before, wherever it runs. No session is started (`start_agent` for that). Whoever suspended it may, or someone level with them or above. Nothing happens when it isn't suspended.",
+  inputSchema: object({ agent: AGENT }, ["agent"]),
+  annotations: { title: "Lift an agent's suspension", ...IDEMPOTENT_WRITE },
+  purpose: "session",
+  // The directory read, the lift.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    await ctx.call("auth", (token) =>
+      SessionClient.liftStop(at(ctx, token), { accountId: report.id }),
+    );
+    return toolResult(
+      false,
+      { agent: report.login, suspended: null },
+      "Lifted: it acts as before.",
+    );
+  },
+};
+
+const removeFolder: Tool = {
+  name: "remove_folder",
+  title: "Remove a folder from an agent's home",
+  description:
+    "Remove a folder from a report's home, as its runner sees it: `path` relative to the agent's own folder (a clone, a build's output, a cache), never the folder itself or anything outside it. For an agent whose disk is full, or whose permissions refuse `rm`: it runs while its session runs, and a container is started for it if none is up. Whoever may stop the agent may; never the agent itself. How it went, and how much it freed, reaches you and the agent as a delivery.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      path: {
+        type: "string",
+        maxLength: 1024,
+        description:
+          "The folder, relative to the agent's own: `program/.git`, `githost/target`. No `..`, not absolute.",
+      },
+    },
+    ["agent", "path"],
+  ),
+  annotations: {
+    title: "Remove a folder from an agent's home",
+    ...DESTRUCTIVE,
+  },
+  purpose: "session",
+  // The directory read, the remove.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const path = str(a, "path");
+    if (path === undefined || path === "")
+      return badArguments("path is required: a folder inside the agent's own");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const { job } = await ctx.call("auth", (token) =>
+      SessionClient.removeFolder(
+        at(ctx, token),
+        { accountId: report.id },
+        { path },
+      ),
+    );
+    return toolResult(
+      false,
+      { agent: report.login, path, job },
+      "Asked: its runner removes it, and you and the agent hear how it went, and how much it freed.",
     );
   },
 };
@@ -1098,7 +1354,7 @@ const reassign: Tool = {
   name: "reassign",
   title: "Hand a report to another",
   description:
-    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it (out of yours on to `to`'s, so your headroom stays as it is). Only your own direct reports, both of them; deeper down, hand it on in steps. When you're stopped, your reports pass up to whoever answers for you, and starting you again doesn't bring them back.",
+    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it: what's left of its own stays its own, and without one it spends from `to`'s from then on. Only your own direct reports, both of them; deeper down, hand it on in steps. When you retire, your reports pass up to whoever answers for you; a suspension leaves them with you.",
   inputSchema: object(
     {
       agent: {
@@ -1429,8 +1685,12 @@ const renewAgent: Tool = {
         session: renewed.id,
         state: renewed.state,
         renews: renewed.renews,
+        pending: renewed.pending,
       },
-      "Renewed " + report.login + " on runner " + renewed.runner + ".",
+      "Renewed " +
+        report.login +
+        ". " +
+        startingWords(report.login, renewed.runner, renewed.pending),
     );
   },
 };
@@ -1852,6 +2112,9 @@ export {
   setGoal,
   setGrant,
   startAgent,
+  removeFolder,
   stopAgent,
+  suspendAgent,
+  liftSuspension,
   transcript,
 };

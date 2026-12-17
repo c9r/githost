@@ -25,8 +25,7 @@ interface ApiErrors {
   errors?: { code: string }[];
 }
 interface ForkEntry {
-  name: string;
-  forked_by: string;
+  full_name: string;
 }
 interface ActivityRow {
   ref: string;
@@ -168,8 +167,9 @@ export async function run(t: Helpers) {
         auth: bearer(rita),
       });
       eq(
-        list.map((f) => [f.name, f.forked_by]),
-        [[forkName, rita.name]],
+        // GitHub's repository fields; the old gateway's `forked_by` is no promise of the system's.
+        list.map((f) => f.full_name),
+        [`acceptance-agents/${forkName}`],
         "forks list",
       );
     },

@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Checked } from "./live-check.ts";
+import { guardSignIn, rollBack, rollbackArgs } from "./token-guard.ts";
+
+const pass: Checked = {
+  name: "GET /api/v3/user",
+  ok: true,
+  detail: "200, a login",
+};
+const fail: Checked = {
+  name: "GET /api/v3/user",
+  ok: false,
+  detail: "HTTP 401",
+};
+
+/** Runs the guard over `answers` on a clock that moves only when it waits. */
+async function guard(forMs: number, ...answers: Checked[]) {
+  let clock = 0;
+  let asked = 0;
+  const failing = await guardSignIn(
+    {
+      probe: () => {
+        asked += 1;
+        return Promise.resolve(answers.shift() ?? pass);
+      },
+      say: () => undefined,
+      now: () => clock,
+      wait: (ms) => {
+        clock += ms;
+        return Promise.resolve();
+      },
+    },
+    { forMs, everyMs: 10 },
+  );
+  return { failing: failing?.detail, asked };
+}
+
+void test("a pass right after an upload is enough", async () => {
+  assert.deepEqual(await guard(0, pass), { failing: undefined, asked: 1 });
+});
+
+void test("one failure is asked again, and a pass then holds", async () => {
+  assert.deepEqual(await guard(0, fail, pass), {
+    failing: undefined,
+    asked: 2,
+  });
+});
+
+void test("two failures in a row fail it", async () => {
+  assert.deepEqual(await guard(0, fail, fail), {
+    failing: "HTTP 401",
+    asked: 2,
+  });
+});
+
+void test("through the changeover it keeps asking, and a late pair of failures fails it", async () => {
+  assert.deepEqual(await guard(100, pass, pass, pass, fail, fail), {
+    failing: "HTTP 401",
+    asked: 5,
+  });
+});
+
+void test("failures that never come two in a row hold through the window", async () => {
+  assert.deepEqual(await guard(40, fail, pass, fail, pass, pass), {
+    failing: undefined,
+    asked: 5,
+  });
+});
+
+void test("rolling back goes the last first, and says what it couldn't", async () => {
+  const ran: string[][] = [];
+  const lines = await rollBack(
+    [
+      { worker: "w1", version: "v1" },
+      { worker: "w2", version: undefined },
+      { worker: "w3", version: "v3" },
+    ],
+    (args) => {
+      ran.push(args);
+      return Promise.resolve(
+        args.includes("w1")
+          ? { code: 1, said: "[10000] refused" }
+          : { code: 0, said: "" },
+      );
+    },
+  );
+  assert.deepEqual(ran, [rollbackArgs("w3", "v3"), rollbackArgs("w1", "v1")]);
+  assert.equal(lines[0], "w3: back on v3");
+  assert.match(lines[1]!, /w2: wasn't live/);
+  assert.match(
+    lines[2]!,
+    /w1: NOT rolled back \(\[10000\] refused\); do it by hand/,
+  );
+});
+
+void test("the way back is the whole earlier version, its objects at once", () => {
+  const args = rollbackArgs("gh-auth", "ffd34183");
+  assert.deepEqual(JSON.parse(args[args.indexOf("--versions") + 1]!), [
+    { version_id: "ffd34183", percentage: 100 },
+  ]);
+  assert.equal(
+    args[args.indexOf("--durable-objects-code-update-mode") + 1],
+    "immediate",
+  );
+});

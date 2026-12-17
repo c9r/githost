@@ -3,12 +3,26 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/runner-queue/sessions/0001-sessions.sql";
 import migration0002 from "../../../migrations/runner-queue/sessions/0002-cuts.sql";
+import migration0003 from "../../../migrations/runner-queue/sessions/0003-limit-waits.sql";
+import migration0004 from "../../../migrations/runner-queue/sessions/0004-remote-control.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "../runner-queue.ts";
 
 const sessionsMigrations: readonly Migration[] = [
   { aspect: "sessions", version: 1, name: "sessions", sql: migration0001 },
   { aspect: "sessions", version: 2, name: "cuts", sql: migration0002 },
+  {
+    aspect: "sessions",
+    version: 3,
+    name: "limit-waits",
+    sql: migration0003,
+  },
+  {
+    aspect: "sessions",
+    version: 4,
+    name: "remote-control",
+    sql: migration0004,
+  },
 ];
 
 /** Most sessions not ended on one runner (live ones, and those starting or stopping). */
@@ -27,11 +41,16 @@ type SessionRow = {
   readonly why: string | null;
   /** Times in a row its container stopped while it worked (boot/cut-ops.ts). */
   readonly cuts: number;
+  /** Times in a row it went to sleep on its owner's Claude usage limit (sessions-ops.ts). */
+  readonly limitWaits: number;
+  /** Its Remote Control link as its runner last said it; null without one. */
+  readonly remoteControlUrl: string | null;
 };
 
 const COLUMNS =
   "session_id AS id, agent_id AS agentId, agent_login AS agentLogin, state, " +
-  "native_id AS nativeId, since, why, cuts";
+  "native_id AS nativeId, since, why, cuts, limit_waits AS limitWaits, " +
+  "remote_control_url AS remoteControlUrl";
 
 const view = (r: SessionRow): RunnerQueue.QueueSession => ({
   id: r.id,
@@ -103,6 +122,33 @@ function setNativeId(
       id,
     )
     .toArray()[0];
+}
+
+/** Note its Remote Control link: the session, only when the link is new to it. */
+function setRemoteControlUrl(
+  sql: SqlStorage,
+  id: string,
+  url: string,
+): SessionRow | undefined {
+  return sql
+    .exec<SessionRow>(
+      "UPDATE sessions SET remote_control_url = ? " +
+        "WHERE session_id = ? AND remote_control_url IS NOT ? RETURNING " +
+        COLUMNS,
+      url,
+      id,
+      url,
+    )
+    .toArray()[0];
+}
+
+/** Set how many times in a row it slept on the usage limit. */
+function setLimitWaits(sql: SqlStorage, id: string, waits: number): void {
+  sql.exec(
+    "UPDATE sessions SET limit_waits = ? WHERE session_id = ?",
+    waits,
+    id,
+  );
 }
 
 /** Set how many times in a row it was cut off; the number set. */
@@ -217,7 +263,9 @@ export {
   selectLive,
   selectSession,
   setCuts,
+  setLimitWaits,
   setNativeId,
+  setRemoteControlUrl,
   updateState,
   view,
 };

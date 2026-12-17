@@ -34,6 +34,7 @@ import {
   type PullCommit,
   type CheckSource,
   type GroupCheck,
+  type ImportedFrom,
   type Issue,
   type IssueEvent,
   type Label,
@@ -166,6 +167,7 @@ export async function peopleAndNames(
         login: `${x.owner}/${x.name}`,
         owner: x.owner,
         ownerType: x.owner_type,
+        placeholder: x.placeholder === 1,
       });
       if (x.revoked === 1) revoked.add(x.id);
     } else accounts.set(x.id, { login: x.login, type: x.type });
@@ -195,6 +197,8 @@ interface NamedAgent {
   readonly login: string;
   readonly owner: string;
   readonly ownerType: "User" | "Organization";
+  /** An imported identity (the directory's placeholder): its bylines read "imported". */
+  readonly placeholder: boolean;
 }
 /** Who a page's ids name, as userOf reads them. */
 export interface Names {
@@ -215,6 +219,7 @@ export function userOf(named: Names, id: number): User {
       login: g.login,
       type: "Bot",
       agent_owner: { login: g.owner, type: g.ownerType },
+      ...(g.placeholder ? { imported: true as const } : {}),
     };
   return { login: String(id), type: "User" };
 }
@@ -520,7 +525,13 @@ export async function bodies(
 /** Each timeline item's people, for the page's one directory batch. */
 export function timelineIds(w: Issues.TimelineWindow): number[] {
   return windowItems(w).flatMap((t): number[] => {
-    if (t.kind === "comment") return [t.comment.author.accountId];
+    // A comment's author, and the agents it asked to look now or mentioned (named on the page).
+    if (t.kind === "comment")
+      return [
+        t.comment.author.accountId,
+        ...(t.comment.reach ?? []).map((m) => m.accountId),
+        ...(t.comment.mentioned ?? []).map((m) => m.accountId),
+      ];
     const e = t.event;
     const d = e.data;
     return [
@@ -635,7 +646,41 @@ export function commentOf(
     updated_at: writtenAt(c.updatedAt ?? c.createdAt),
     reactions: reactionsOf(c.reactions),
     event: "commented",
+    ...importedOf(c.importedFrom),
+    ...(c.reach === undefined || c.reach.length === 0
+      ? {}
+      : {
+          reach: c.reach.map((m) => ({
+            agent: who(m.accountId).login,
+            act: m.act,
+          })),
+        }),
+    ...(c.mentioned === undefined || c.mentioned.length === 0
+      ? {}
+      : {
+          mentioned: c.mentioned.map((m) => ({
+            agent: who(m.accountId).login,
+            at: m.heard === null ? null : iso(m.heard.at),
+            session: m.heard?.session ?? null,
+          })),
+        }),
   };
+}
+
+/** An imported issue's or comment's `imported_from`, present only when it was imported. */
+function importedOf(f: Issues.ImportedFrom | undefined): {
+  imported_from?: ImportedFrom;
+} {
+  return f === undefined
+    ? {}
+    : {
+        imported_from: {
+          sha: f.sha,
+          identity: f.identity,
+          credit: f.credit,
+          mapped_in: f.mappedIn,
+        },
+      };
 }
 
 /** Where the page names the repositories, for cross-references: this one. */
@@ -883,6 +928,7 @@ export function issueOf(
     closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
     reactions: reactionsOf(i.reactions),
     viewer: viewerOf(viewer),
+    ...importedOf(i.importedFrom),
   };
 }
 
@@ -912,6 +958,7 @@ export function queueEntryOf(
             head_ref: e.group.ref,
             base_sha: e.group.base,
           },
+    waiting_ahead: e.waitingAhead,
     // The pull's title and who opened it; null when its row is gone.
     title: e.title,
     user: e.author === null ? null : who(e.author.accountId),
@@ -1303,7 +1350,7 @@ export function decisionOf(d: Decisions.Read, who: People): Decision {
   const v = d.viewer;
   return {
     id: d.id,
-    kind: d.kind === "ask" ? "merge" : d.kind,
+    kind: d.kind,
     state: d.state,
     subject: { type: "pull_request", number: d.subject },
     ...(v === null

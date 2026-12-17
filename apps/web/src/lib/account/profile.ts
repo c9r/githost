@@ -400,6 +400,11 @@ export interface AgentProfile {
   readonly halt: AgentHalt | null;
   /** It was retired: its page reads as it was left, and nothing on it acts. Null while it works. */
   readonly retired: AgentRetired | null;
+  /**
+   * A placeholder for an identity from before githost (an import's author): retired from the start,
+   * it never acted here, and its page says so rather than reading as an agent that worked.
+   */
+  readonly imported: boolean;
   readonly cascade: Agents.Cascade | null;
   readonly narrowed: readonly Narrowed[];
   /** Its repositories on the first page its home lists; `more`: there are more. */
@@ -461,21 +466,7 @@ export type StreamEntry =
       readonly to: string;
       readonly text: string;
     }
-  | {
-      readonly kind: "status";
-      readonly id: string;
-      readonly at: number;
-      readonly text: string;
-      /** One belief each, as it put them. */
-      readonly assuming: readonly string[];
-      /** Which of them someone has answered since, by place in `assuming` from 1. */
-      readonly answered: readonly number[];
-      /** The issue it's on, by its repository's name now; null for none, or one the viewer doesn't read. */
-      readonly issue:
-        | { readonly repo: string; readonly number: number }
-        | { readonly repo: string; readonly path: string }
-        | null;
-    }
+  | StreamStatus
   | {
       readonly kind: "session";
       readonly id: string;
@@ -489,7 +480,26 @@ export type StreamEntry =
       readonly by: string | null;
     };
 
+/** A status as the stream shows it: its words as written, when, and the issue it named. */
+export interface StreamStatus {
+  readonly kind: "status";
+  readonly id: string;
+  readonly at: number;
+  readonly text: string;
+  /** The issue it's on, by its repository's name now; null for none, or one the viewer doesn't read. */
+  readonly issue:
+    | { readonly repo: string; readonly number: number }
+    | { readonly repo: string; readonly path: string }
+    | null;
+}
+
 export interface AgentStream {
+  /**
+   * Where it stands now: its newest status, however far back (the overview's "On" card), or null
+   * where it has said nothing the viewer may read. `entries` leave it out.
+   */
+  readonly latest: StreamStatus | null;
+  /** Newest first, after `latest`. */
   readonly entries: readonly StreamEntry[];
   /** How many notes steering it it hasn't heard yet. */
   readonly unheard: number;
@@ -502,6 +512,7 @@ export interface AgentStream {
  */
 function streamShown(
   events: readonly Tenant.Timeline.Event[],
+  latest: number | undefined,
 ): Tenant.Timeline.Event[] {
   return events
     .filter((e) =>
@@ -510,7 +521,7 @@ function streamShown(
           ? e.steering
           : e.toKind === "user"
         : e.kind === "status"
-          ? e.status.removed === null
+          ? e.status.removed === null && e.status.id !== latest
           : e.kind === "session",
     )
     .slice(0, STREAM_SHOWN);
@@ -524,6 +535,8 @@ function streamShown(
 export interface AgentHalt {
   readonly at: number;
   readonly by: string;
+  /** In the suspender's words: '' when they gave none. */
+  readonly why: string;
   /** From its home; null off the overview, or where its home doesn't answer the viewer. */
   readonly left: {
     /** Every repository it worked in lately answered; otherwise the counts are so far. */
@@ -858,8 +871,14 @@ export async function agentProfile(
   const narrowed = tree.narrowed ?? [];
   const sessions = list?.sessions ?? [];
   const ledger = tab === "sessions" ? (budget?.ledger ?? []) : [];
+  // Its newest status leads the overview, so the stream after it starts with what came before.
+  const latestRead = streamRead?.latest ?? null;
   const streamEvents =
-    streamRead === null ? [] : streamShown(streamRead.events);
+    streamRead === null ? [] : streamShown(streamRead.events, latestRead?.id);
+  const saidOn = [
+    ...(latestRead === null ? [] : [latestRead]),
+    ...streamEvents.flatMap((e) => (e.kind === "status" ? [e.status] : [])),
+  ];
   const ids = [
     ...eventIds(kept),
     ...streamEvents.flatMap((e) =>
@@ -890,11 +909,7 @@ export async function agentProfile(
       ...(repos?.repos ?? []).map((r) => r.repoId),
       ...(left?.pulls ?? []).map((p) => p.repoId),
       ...(left?.runs ?? []).map((r) => r.repoId),
-      ...streamEvents.flatMap((e) =>
-        e.kind === "status" && e.status.issue !== null
-          ? [e.status.issue.repoId]
-          : [],
-      ),
+      ...saidOn.flatMap((st) => (st.issue === null ? [] : [st.issue.repoId])),
     ]),
     // A stopped agent's page says which of the agents it started still work.
     halted !== null && tab === "overview" && made === null
@@ -950,14 +965,32 @@ export async function agentProfile(
     ...leftPulls.map((p) => p.repo),
     ...leftRuns.map((r) => r.repo),
     ...keptRefs.map((k) => k.repo),
-    ...streamEvents.flatMap((e) => {
-      if (e.kind !== "status" || e.status.issue === null) return [];
-      const name = repo(e.status.issue.repoId);
+    ...saidOn.flatMap((st) => {
+      if (st.issue === null) return [];
+      const name = repo(st.issue.repoId);
       return name === undefined ? [] : [name];
     }),
   ]);
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
+  const statusOf = (
+    st: NonNullable<Tenant.Timeline.Page["latest"]>,
+  ): StreamStatus => {
+    const on = st.issue;
+    const repoName = on === null ? undefined : repo(on.repoId);
+    return {
+      kind: "status",
+      id: "s" + String(st.id),
+      at: st.at,
+      text: st.text,
+      issue:
+        on === null || repoName === undefined || !reads(repoName)
+          ? null
+          : "number" in on
+            ? { repo: repoName, number: on.number }
+            : { repo: repoName, path: on.path },
+    };
+  };
   const current = sessions.find(isCurrent);
   const shownSessions = sessions.map((d) =>
     sessionFrom(d, agent.login, loginOf),
@@ -971,6 +1004,7 @@ export async function agentProfile(
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
     stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    imported: account.placeholder,
     retired:
       tree.retired === null
         ? null
@@ -992,6 +1026,7 @@ export async function agentProfile(
         : {
             at: halted.at,
             by: halted.by,
+            why: halted.why,
             left:
               left === null
                 ? null
@@ -1118,24 +1153,8 @@ export async function agentProfile(
                         to: loginOf(e.toId),
                         text: e.text,
                       };
-                case "status": {
-                  const on = e.status.issue;
-                  const repoName = on === null ? undefined : repo(on.repoId);
-                  return {
-                    kind: "status",
-                    id: e.id,
-                    at: e.at,
-                    text: e.status.text,
-                    assuming: e.status.assuming,
-                    answered: e.status.answered.map((m) => m.n),
-                    issue:
-                      on === null || repoName === undefined || !reads(repoName)
-                        ? null
-                        : "number" in on
-                          ? { repo: repoName, number: on.number }
-                          : { repo: repoName, path: on.path },
-                  };
-                }
+                case "status":
+                  return statusOf(e.status);
                 case "session":
                   return {
                     kind: "session",
@@ -1154,6 +1173,7 @@ export async function agentProfile(
                   );
               }
             }),
+            latest: latestRead === null ? null : statusOf(latestRead),
             unheard: streamRead.unheard ?? 0,
           },
   };
@@ -1209,9 +1229,11 @@ export type AgentAct =
       readonly goal: Goal | null;
       readonly message: string | null;
     }
-  /** Stop the agent, with a session or without: from its next request it can't change anything. */
-  | { readonly kind: "stop" }
-  /** Let a stopped agent work again without starting a session, as one working outside githost. */
+  /** End its live session, and only that: it isn't suspended. */
+  | { readonly kind: "end" }
+  /** Suspend the agent, with a session or without: from its next request it can't change anything. */
+  | { readonly kind: "suspend"; readonly why: string | null }
+  /** Lift its suspension, starting no session. */
   | { readonly kind: "lift" }
   /** Its tokens that ended, or end last, go on until then: its owner, signed in. */
   | { readonly kind: "carry"; readonly until: number }
@@ -1276,14 +1298,19 @@ export async function agentAct(
         }),
       );
       return none;
-    case "stop": {
-      const r = await onAccount(s, "auth stop agent", (a) =>
-        SessionClient.stopAgent(a, ref, { why: null }),
+    case "end":
+      await onAccount(s, "auth stop session", (a) =>
+        SessionClient.stopSession(a, ref),
+      );
+      return none;
+    case "suspend": {
+      const r = await onAccount(s, "auth suspend agent", (a) =>
+        SessionClient.stopAgent(a, ref, { why: act.why }),
       );
       return { resumed: false, session: r.session?.id ?? null };
     }
     case "lift":
-      await onAccount(s, "auth lift stop", (a) =>
+      await onAccount(s, "auth lift suspension", (a) =>
         SessionClient.liftStop(a, ref),
       );
       return none;

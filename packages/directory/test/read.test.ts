@@ -22,6 +22,7 @@ import {
   namedByIdsWithRepos,
   ownerRepos,
   ownersOfAgents,
+  peopleAbove,
   repoAndLogins,
   repoByName,
   reposByIds,
@@ -366,5 +367,36 @@ void describe("writes", () => {
       write({ reads: r, expected: 1 }, []),
       (e) => e instanceof Refused && e.reason === "upgrading",
     );
+  });
+
+  void it("finds the people above an agent, nearest first, then its owner, none revoked or retired", async () => {
+    const { d1, r } = fresh();
+    seed(d1);
+    const A = AGENT_IDS;
+    // acme (3) owns a lead made by Octo (2), and a worker made by the lead. bob (4) owns one he made.
+    d1.db.exec(
+      "INSERT INTO agents (id, owner_id, name, name_lc, maker_id) VALUES " +
+        `(${A + 1}, 3, 'lead', 'lead', 2), (${A + 2}, 3, 'worker', 'worker', ${A + 1}), ` +
+        `(${A + 3}, 4, 'mine', 'mine', 4);`,
+    );
+    assert.deepEqual(await peopleAbove(r, A + 2, 2), [
+      { id: 2, login: "Octo" },
+    ]);
+    // A person owner comes after the makers, once.
+    assert.deepEqual(await peopleAbove(r, A + 3, 2), [{ id: 4, login: "bob" }]);
+    d1.db.exec(`UPDATE agents SET owner_id = 4 WHERE id = ${A + 2}`);
+    assert.deepEqual(await peopleAbove(r, A + 2, 2), [
+      { id: 2, login: "Octo" },
+      { id: 4, login: "bob" },
+    ]);
+    assert.deepEqual(await peopleAbove(r, A + 2, 1), [
+      { id: 2, login: "Octo" },
+    ]);
+    // A revoked person isn't one; a retired agent has nobody.
+    d1.db.exec("UPDATE accounts SET revoked = 1 WHERE id = 2");
+    assert.deepEqual(await peopleAbove(r, A + 2, 2), [{ id: 4, login: "bob" }]);
+    d1.db.exec(`UPDATE agents SET retired_at = 1 WHERE id = ${A + 2}`);
+    assert.deepEqual(await peopleAbove(r, A + 2, 2), []);
+    assert.deepEqual(await peopleAbove(r, 2, 2), []);
   });
 });

@@ -106,6 +106,8 @@ async function adoptStep(
         );
         step = { ...m, unadopted: true };
       }
+      // Nothing new to adopt: the head is this repository's already, and its ref advertised again.
+      else PullsSql.markHeadKept(sql, number, now);
     } else {
       PacksSql.insert(
         sql,
@@ -122,6 +124,7 @@ async function adoptStep(
       );
       JobsOps.noteInsert(sql, now);
       PacksActor.enqueueSettle(context, held, adopted.bytes);
+      PullsSql.markHeadKept(sql, number, now);
     }
     enqueueNext(sql, step, number);
   });
