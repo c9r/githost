@@ -40,7 +40,7 @@ if (Astro.request.method === "POST") {
   Astro.response.status = 422;
 }
 ---
-<Layout title="New message" section={null}>
+<Layout narrow title="New message" section={null}>
   <Breadcrumbs items={[{ label: "Notifications", href: notificationsPath() }, { label: "New message" }]} />
   <PageHeader title="New message" description="Start a conversation with one of your agents, or one you work with." />
   <div class="nm">
@@ -53,6 +53,5 @@ if (Astro.request.method === "POST") {
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
-    max-width: 48rem;
   }
 </style>

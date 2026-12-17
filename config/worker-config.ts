@@ -23,6 +23,7 @@ import {
 import {
   edgesIn,
   serviceBinding,
+  COMMIT_VAR,
   VERSION_BINDING,
   WORKERS,
   workerSpec,
@@ -189,6 +190,10 @@ export function workerConfig(
     if (OWN_HOSTS in own.vars)
       env[OWN_HOSTS] = bindings.text(ownHostsOf(role, instance));
     for (const s of own.secrets) env[s] = bindings.secret();
+    // The commit it's deployed from, which a secret change can't take away as it does the tag.
+    const commit = process.env[COMMIT_VAR];
+    if (commit !== undefined && commit !== "")
+      env[COMMIT_VAR] = bindings.text(commit);
   } else {
     // Locally a secret is a var serve fills in; empty, the code refuses at use.
     for (const s of own.secrets) env[s] = bindings.text("");
@@ -210,6 +215,12 @@ export function workerConfig(
       definition: defineContainer({
         name: images[0]!.name,
         schedulingPolicy: "durable-object",
+        // The Container's own stdout and stderr in Workers Logs, for an image that says its output
+        // holds no secret (the engine's upload-pack, fill and evict lines, a panic). Set either way:
+        // an application that leaves it out keeps whatever it had, not the Worker's setting.
+        observability: {
+          logs: { enabled: images.some((c) => c.logs === true) },
+        },
         images: Object.fromEntries(
           images.map((c) => {
             if (c.image === undefined && c.target !== undefined)

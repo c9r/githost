@@ -184,9 +184,6 @@ void describe("the message", () => {
       paths: ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md"],
     },
     message: undefined,
-    answers: [],
-    request: "",
-    replies: [],
     reach: undefined,
     meantFor: undefined,
   };
@@ -215,52 +212,6 @@ void describe("the message", () => {
       ...(other ? { other_owner: true } : {}),
     },
     text,
-  });
-
-  void test("replies to an answer: each in its writer's words, what it asks said first", () => {
-    const d = parseDelivery({
-      delivery: {
-        id: "r1",
-        lease_s: 120,
-        more: 0,
-        lines: [
-          {
-            thread: "9",
-            reason: "reply",
-            subject: {
-              type: "decision",
-              repo: "acme/web",
-              path: "decisions/pause.md",
-              title: "Pausing ends an outage",
-              url: "https://git.example.com/acme/web/decisions/decisions/pause.md",
-            },
-            change: "replies",
-            replies: [
-              {
-                by: "rue",
-                text: "I fixed #4 and told elm.",
-                question: "Should the monthly totals change too?",
-              },
-              { by: "wyn", text: "I told joss about #5." },
-            ],
-          },
-        ],
-      },
-    });
-    assert.ok(d !== null && d !== undefined);
-    const out = render(d);
-    assert.ok(
-      out.includes(
-        [
-          "  rue asks you: Should the monthly totals change too?",
-          "  rue replied:",
-          "  > I fixed #4 and told elm.",
-          "  wyn replied:",
-          "  > I told joss about #5.",
-        ].join("\n"),
-      ),
-      out,
-    );
   });
 
   void test("a message from an agent of another owner says so", () => {
@@ -337,7 +288,7 @@ void describe("the message", () => {
     const [head, from, text] = render(d).split("\n");
     assert.equal(
       head,
-      "githost delivery m2: a message for you, and 2 subjects settled since you last looked. Opening a subject (MCP issue, pull_request or decision) marks it read.",
+      "githost delivery m2: a message for you, and 2 subjects settled since you last looked. Opening a subject (MCP issue or pull_request) marks it read.",
     );
     assert.equal(from, "- Message from maya (your person):");
     assert.equal(text, "  > Look at #4.");
@@ -383,7 +334,7 @@ void describe("the message", () => {
     assert.equal(
       text,
       [
-        "githost delivery abc: 3 subjects settled for you since you last looked. Opening one (MCP issue, pull_request or decision) marks it read.",
+        "githost delivery abc: 3 subjects settled for you since you last looked. Opening one (MCP issue or pull_request) marks it read.",
         `- acme/web watch "docs/**": your watch; 5 pushes by bo. Read: git diff 111111111111..222222222222 -- docs/a.md docs/b.md docs/c.md (+1 more)`,
         "- and 2 more, in the next delivery.",
       ].join("\n"),
@@ -399,6 +350,28 @@ void describe("the message", () => {
       render(d).split("\n")[1],
       `- acme/web#12 "Issue 12": assigned to you; 12 comments by ana since you looked. Read: https://git.example.com/acme/web/issues/12`,
     );
+  });
+
+  void test("a subject with no link (a CI run's, as GitHub sends it) says no Read:", () => {
+    const run = issue(41, "CI failed on main");
+    const d = parseDelivery({
+      delivery: {
+        id: "x",
+        lines: [
+          {
+            ...run,
+            reason: "ci_activity",
+            subject: { ...run.subject, type: "check_suite", url: null },
+            change: "",
+          } as unknown as StubLine,
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const shown = render(d).split("\n")[1] ?? "";
+    assert.ok(!shown.includes("Read:"), shown);
+    assert.ok(shown.endsWith("."), shown);
   });
 
   void test("an issue file is named by its path; a goal closed says so", () => {
@@ -498,38 +471,6 @@ void describe("the message", () => {
     } finally {
       await s.close();
     }
-  });
-
-  void test("an answer a connected app recorded says through which", () => {
-    const d = parseDelivery({
-      delivery: {
-        id: "a",
-        lines: [
-          {
-            thread: "9",
-            reason: "answer",
-            subject: {
-              type: "decision",
-              repo: "acme/web",
-              path: "decisions/ship.md",
-              title: "Ship it?",
-              url: "https://g.example/acme/web/decisions/ship.md",
-            },
-            change: "answered hold by ana",
-            answers: [
-              { answer: "hold", by: "ana", through: "Claude (claude.ai)" },
-            ],
-            request: "",
-          },
-        ],
-        more: 0,
-      },
-    });
-    assert.ok(d !== null && d !== undefined);
-    assert.equal(
-      render(d).split("\n")[2],
-      "  ana, through Claude (claude.ai), answered: hold",
-    );
   });
 
   void test("nothing a title says starts a line of its own", () => {
@@ -933,6 +874,52 @@ void describe("the goal", () => {
     assert.equal(goalSection(null), undefined);
     assert.equal(parseSession({ session: null }), null);
     assert.equal(parseSession({}), undefined);
+  });
+
+  void test("a goal in words is the goal itself, quoted; an issue's words come after it", () => {
+    const words = parseSession({
+      session: {
+        ...sessionAt("2026-12-14T10:00:00Z"),
+        goal: {
+          text: "Make the login page load in under a second.\nMobile first.",
+        },
+      },
+    });
+    assert.ok(words !== null && words !== undefined);
+    assert.equal(
+      goalSection(words),
+      [
+        "githost: your goal, in maya's words:",
+        "> Make the login page load in under a second.",
+        "> Mobile first.",
+        "What's settled for you arrives as messages from githost's plugin.",
+      ].join("\n"),
+    );
+    assert.equal(
+      renderGoal(words),
+      [
+        "githost goal s1@2026-12-14T10:00:00Z: your goal is now this, in maya's words:",
+        "> Make the login page load in under a second.",
+        "> Mobile first.",
+      ].join("\n"),
+    );
+    const both = parseSession({
+      session: {
+        ...sessionAt(started),
+        goal: {
+          ...sessionAt(started).goal,
+          text: "Only the field notes from 2025.",
+        },
+      },
+    });
+    assert.equal(
+      goalSection(both),
+      [
+        "githost: your goal is maya/notes#12 \"Index the field notes\", set by maya. Read it at https://g.example/maya/notes/issues/12; what's settled for you arrives as messages from githost's plugin.",
+        "In maya's words:",
+        "> Only the field notes from 2025.",
+      ].join("\n"),
+    );
   });
 
   void test("where githost counts goals, a change in the start's own second is said, and each change once", async () => {
@@ -1567,7 +1554,9 @@ void describe("the budget", () => {
     assert.equal(await ask(false), SPENT);
     assert.equal(said.length, 1);
     assert.match(said[0] ?? "", /about \$2\.00 of your \$10\.00 is left/);
-    assert.match(said[0] ?? "", /commit and push what you have/);
+    assert.match(said[0] ?? "", /Commit and push as you go/);
+    // Never "stop": agents do as it says (sh-sysdog's run 3 stopped with a third left).
+    assert.doesNotMatch(said[0] ?? "", /end your turn/i);
   });
 
   void test("githost away for the rest of it: the session's own count still stops it", async () => {

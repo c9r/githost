@@ -54,6 +54,8 @@ void describe("backupEgress", () => {
     assert.equal(r.headers.get("authorization"), "Bearer sealed");
     assert.equal(r.headers.get("cookie"), null);
     assert.equal(r.headers.get("accept"), "application/json");
+    // Unencoded: no hop transcodes it, and it keeps its length (backup-egress.ts).
+    assert.equal(r.headers.get("accept-encoding"), "identity");
     assert.equal(r.redirect, "manual");
     assert.equal(h.heard(), 1);
   });
@@ -152,6 +154,30 @@ void describe("backupStart", () => {
       assert.doesNotMatch(String(v), /^(?:ghp_|gho_|ghs_|eyJ)/);
   });
 
+  void it("takes the deploy's GITHOST_COMMIT when a secret's change left the version untagged, the tag first", () => {
+    const untagged = { id: "v-2", tag: "", timestamp: "" };
+    const at = { RUNNER_GATEWAY: "https://githost.ai", ...BUCKET };
+    const s = backupStart(
+      { VERSION: untagged, GITHOST_COMMIT: "fedcba987654", ...at },
+      undefined,
+    );
+    assert.ok("sha" in s);
+    assert.equal(s.sha, "fedcba987654");
+    assert.equal(s.options.env?.["BACKUP_SHA"], "fedcba987654");
+    const both = backupStart(
+      { VERSION, GITHOST_COMMIT: "fedcba987654", ...at },
+      undefined,
+    );
+    assert.ok("sha" in both);
+    assert.equal(both.sha, "0123456789ab");
+    // A dirty tree's commit names no githost to restore on.
+    const dirty = backupStart(
+      { VERSION: untagged, GITHOST_COMMIT: "fedcba987654-dirty", ...at },
+      undefined,
+    );
+    assert.ok("why" in dirty);
+  });
+
   void it("refuses without a commit to name the backup by", () => {
     for (const VERSION_ of [
       undefined,
@@ -185,25 +211,64 @@ void describe("backupStart", () => {
 void describe("notDue", () => {
   const H = 3_600_000;
   const now = 1_000 * H;
-  void it("is due at once with none, a day after a success, and 3 h after a failure or an unseen end", () => {
-    assert.equal(notDue(null, now), null);
+  const S = "0123456789ab";
+  void it("is due at once after a failure on another commit, a deploy being how it's fixed; a success holds a day whatever the commit", () => {
     assert.equal(
-      notDue({ startedAt: now - 23 * H, ended: { ok: true } }, now),
+      notDue(
+        { startedAt: now - 1 * H, sha: "aaaaaaaaaaaa", ended: { ok: false } },
+        now,
+        "bbbbbbbbbbbb",
+      ),
+      null,
+    );
+    assert.equal(
+      notDue(
+        { startedAt: now - 1 * H, sha: "aaaaaaaaaaaa" },
+        now,
+        "bbbbbbbbbbbb",
+      ),
       null,
     );
     assert.match(
-      notDue({ startedAt: now - 22 * H, ended: { ok: true } }, now) ?? "",
+      notDue(
+        { startedAt: now - 1 * H, sha: "aaaaaaaaaaaa", ended: { ok: true } },
+        now,
+        "bbbbbbbbbbbb",
+      ) ?? "",
+      /succeeded/,
+    );
+  });
+
+  void it("is due at once with none, a day after a success, and 3 h after a failure or an unseen end", () => {
+    assert.equal(notDue(null, now, S), null);
+    assert.equal(
+      notDue({ startedAt: now - 23 * H, sha: S, ended: { ok: true } }, now, S),
+      null,
+    );
+    assert.match(
+      notDue(
+        { startedAt: now - 22 * H, sha: S, ended: { ok: true } },
+        now,
+        S,
+      ) ?? "",
       /succeeded/,
     );
     assert.equal(
-      notDue({ startedAt: now - 3 * H, ended: { ok: false } }, now),
+      notDue({ startedAt: now - 3 * H, sha: S, ended: { ok: false } }, now, S),
       null,
     );
     assert.match(
-      notDue({ startedAt: now - 2 * H, ended: { ok: false } }, now) ?? "",
+      notDue(
+        { startedAt: now - 2 * H, sha: S, ended: { ok: false } },
+        now,
+        S,
+      ) ?? "",
       /failed/,
     );
-    assert.match(notDue({ startedAt: now - 2 * H }, now) ?? "", /unseen/);
-    assert.equal(notDue({ startedAt: now - 3 * H }, now), null);
+    assert.match(
+      notDue({ startedAt: now - 2 * H, sha: S }, now, S) ?? "",
+      /unseen/,
+    );
+    assert.equal(notDue({ startedAt: now - 3 * H, sha: S }, now, S), null);
   });
 });

@@ -477,7 +477,7 @@ void describe("server rendering", () => {
     const page = await res.text();
     // Its stream under the note box, newest first (program#384): ada's note it hasn't
     // heard, its answer to her, her earlier note heard in its session; its status on atlas#3 with
-    // what it assumed, the first answered; back at work after its limit; an older status.
+    // what it assumed; back at work after its limit; an older status.
     const stream = page.slice(page.indexOf('id="stream-h"'));
     assert.match(stream, /1 note not heard yet/);
     // It agrees with its card: s2 runs, after s1 was renewed into it.
@@ -497,7 +497,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       stream,
-      /Status<\/strong> on <a[^>]*>[\w-]+\/atlas#3<\/a>[\s\S]*?Latest[\s\S]*?Assuming[\s\S]*?A note links to one file, never a folder <span[^>]*>answered<\/span>/,
+      /Status<\/strong> on <a[^>]*>[\w-]+\/atlas#3<\/a>[\s\S]*?Latest[\s\S]*?Assuming[\s\S]*?A note links to one file, never a folder/,
     );
     assert.match(stream, /Waiting for its Claude usage limit to reset/);
     assert.match(stream, /Making the index load faster/);
@@ -2490,7 +2490,7 @@ void describe("server rendering", () => {
     // "as before builder-1 replaced it": the agent by its own name, as in the table.
     assert.match(
       confirm,
-      /as before <span class="who"[\s\S]*?>builder-1<\/a>[\s\S]*? replaced it/,
+      /as before <span class="who who-agent"[\s\S]*?>builder-1<\/a>[\s\S]*? replaced it/,
     );
     const post = (form: Record<string, string>) =>
       fetch(`${base}/acceptance/atlas/log`, {
@@ -2764,6 +2764,10 @@ void describe("server rendering", () => {
     assert.match(typed, /No type/);
     assert.match(typed, /name="type" value="Bug"/);
     assert.match(typed, /Apply type/);
+    // Relationships: no parent yet, and a form to give it one by number.
+    const family = /id="side-parent"[\s\S]*?<\/details>/.exec(page)?.[0] ?? "";
+    assert.match(family, /No parent/);
+    assert.match(family, /name="action" value="parent"/);
     // The timeline draws the assignment, and the header counts the open pull requests.
     // In the sentence the agent reads by its own name; its link keeps the full one.
     assert.match(
@@ -4784,6 +4788,76 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("an org's issue types are listed to its owners, and each form is one Tenant write", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const page = await get("/orgs/acceptance/settings/issue-types");
+    assert.match(page, /<h2 class="it-h"[^>]*>Issue types<\/h2>/);
+    assert.match(page, /Task[\s\S]*A specific piece of work/);
+    assert.match(page, /Bug<\/span>\s*<span[^>]*>Disabled<\/span>/);
+    assert.match(page, /aria-label="Enable Bug"/);
+    assert.match(page, /Create type/);
+    assert.match(
+      await get("/orgs/acceptance/settings"),
+      /href="\/orgs\/acceptance\/settings\/issue-types"/,
+    );
+    const made = where(
+      await post("/orgs/acceptance/settings/issue-types", {
+        action: "create",
+        name: "Feature",
+        description: "",
+        color: "blue",
+      }),
+    );
+    assert.match(made, /done=Feature added\./);
+    const refused = where(
+      await post("/orgs/acceptance/settings/issue-types", {
+        action: "create",
+        name: "Task",
+        color: "",
+      }),
+    );
+    assert.match(refused, /failed=an issue type named Task exists/);
+    assert.match(
+      where(
+        await post("/orgs/acceptance/settings/issue-types", {
+          action: "enable",
+          id: "2",
+          name: "Bug",
+          description: "",
+          color: "red",
+        }),
+      ),
+      /done=Bug enabled\./,
+    );
+    assert.match(
+      where(
+        await post("/orgs/acceptance/settings/issue-types", {
+          action: "delete",
+          id: "1",
+          name: "Task",
+        }),
+      ),
+      /done=Task deleted\./,
+    );
+  });
+
   void test("a branch rule reads and writes the Repo object's protection, keeping the rest of the rule", async () => {
     const cookie = `githost_session=${SESSION}`;
     const get = async (path: string) =>
@@ -4884,7 +4958,11 @@ void describe("server rendering", () => {
       /Through <a href="[^"]*scout"[^>]*>acceptance\/scout<\/a>, which made it/,
     );
     assert.match(page, /aria-label="Shut out acceptance\/lookout"/);
-    assert.match(page, /aria-label="Let acceptance\/courier back in"/);
+    // The visible words lead the name (WCAG 2.5.3); whose is said to screen readers after them.
+    assert.match(
+      page,
+      /Let back in…<span class="sr-only"[^>]*> acceptance\/courier<\/span>/,
+    );
     const shutting = await get(
       "/acceptance/atlas/settings/access?confirm=remove&login=acceptance%2Flookout",
     );

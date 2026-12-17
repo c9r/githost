@@ -290,6 +290,11 @@ export interface UploadPackHead extends Granted {
   /** The wants repo couldn't vouch for, checked before any is served (main.rs upload_pack). */
   readable?: Readable;
   /**
+   * The pack goes to R2 as a flight, which the caller follows (`x-githost-follow: 1`,
+   * clone-via-r2.md); absent or false, it streams in the answer.
+   */
+  follow?: boolean | undefined;
+  /**
    * The objects the listed packs hold: a reader's admission weighs the build by it
    * (engine-reader.ts). Absent, the build weighs its base alone.
    */
@@ -311,7 +316,75 @@ export type UploadPackResult =
       pack: ReadableStream<Uint8Array>;
       /** 0: no side-band; 1: side-band; 2: side-band-64k. */
       sideband: 0 | 1 | 2;
+    }
+  | {
+      /**
+       * The pack goes to R2 as the engine builds it, in parts, and the caller follows it there
+       * (program clone-via-r2.md): the answer ends after the protocol lines, so a reset of the
+       * Durable Object between cuts nothing a client is reading.
+       */
+      kind: "flight";
+      /** The git-encoded protocol lines before the pack. */
+      lines: Uint8Array;
+      sideband: 0 | 1 | 2;
+      flight: FlightPlan;
     };
+
+/** A flight's parts as the engine plans them (`x-githost-flight`, `x-githost-flight-plan`). */
+export interface FlightPlan {
+  /** 64 lowercase hex characters: its parts are `flights/<repo>/<hash>/<n>` in the packs bucket. */
+  hash: string;
+  /** Part 0's size, small so the first pack bytes leave early. */
+  part0: number;
+  /** The planned size of each part after it. */
+  size: number;
+  /** The planned number of parts; a pack past its estimate may take more, up to PARTS_MAX (flight-bounds.ts). */
+  count: number;
+}
+
+/**
+ * One line of a flight's follow (`POST /flight/follow`, NDJSON), from the engine's own registry:
+ * part `stored` is in R2; bytes written so far; the pack ended at `total` bytes over `parts`, with
+ * its trailer (the pack's SHA-1, hex); all of a small pack, base64, when it ended within part 0
+ * (then nothing is in R2); it failed, saying why; or `{}`, a keepalive every 5 s, so a cut
+ * shows as silence.
+ */
+export type FlightEvent =
+  | { stored: number }
+  | {
+      progress: {
+        /** Objects the build has counted so far (eng-flight /3); most of a large clone's wait. */
+        counted?: number | undefined;
+        written: number;
+      };
+    }
+  | { done: true; total: number; trailer: string; parts: number }
+  | { inline: string; total: number; trailer: string }
+  | { failed: true; reason: string }
+  | Record<string, never>;
+
+/**
+ * Part n's size in a flight's plan: part 0 small; then `size` up to the planned count; past the
+ * estimate, each part twice the one before, with no cap (a large part is a multipart upload,
+ * flight-bounds.ts PIECE_BYTES): flight.rs part_len. The last part holds the rest.
+ */
+export function flightPartSize(plan: FlightPlan, n: number): number {
+  if (n === 0) return plan.part0;
+  if (n < plan.count) return plan.size;
+  return plan.size * 2 ** Math.min(n - plan.count + 1, 16);
+}
+
+/** What a follow asks: the flight, and the first part not yet seen stored. */
+export interface FollowRequest {
+  hash: string;
+  from: number;
+  /**
+   * A cover's follow (program cover-flight.md), opened as its clone is told to wait, perhaps before
+   * its job reaches the engine: the engine holds it open, saying `{}`, until the flight is known, and
+   * ends it with nothing said after a minute, to be opened again. Absent: unknown is a 404 at once.
+   */
+  wait?: true;
+}
 
 /**
  * POST /code/:action: a read the Container answers from the repository's packs. The actions and
@@ -648,18 +721,12 @@ export interface CodeRecordProject {
 /** Front matter as the index reads it: top-level strings and lists. */
 export type CodeRecordFront = Record<string, string | string[]>;
 
-/** One index file (record/issues.rs `file`): gone, or an issue, comment, readme, schema or decision. */
+/** One index file (record/issues.rs `file`): gone, or an issue, comment, readme or schema. */
 export type CodeRecordFile =
   | {
       path: string;
       project: string;
-      kind:
-        | "issue"
-        | "decision"
-        | "comment"
-        | "issue_readme"
-        | "decision_readme"
-        | "issue_schema";
+      kind: "issue" | "comment" | "issue_readme" | "issue_schema";
       deleted: true;
     }
   | {
@@ -684,7 +751,7 @@ export type CodeRecordFile =
       /** A folder's README or schema file: the engine sends no blob id for these. */
       path: string;
       project: string;
-      kind: "issue_readme" | "decision_readme" | "issue_schema";
+      kind: "issue_readme" | "issue_schema";
       title: string;
       front: CodeRecordFront;
       changed_keys?: string[];
@@ -694,23 +761,6 @@ export type CodeRecordFile =
       added_by?: CodeRecordCommit | null;
       changed_by?: CodeRecordCommit | null;
       diverged?: boolean;
-    }
-  | {
-      path: string;
-      project: string;
-      kind: "decision";
-      title: string;
-      front: CodeRecordFront;
-      changed_keys?: string[];
-      oid: string;
-      body: string;
-      body_truncated: boolean;
-      decided_by: CodeRecordCommit | null;
-      known: boolean;
-      feedback_added?: boolean;
-      asked_by?: CodeRecordCommit | null;
-      feedback_by?: CodeRecordCommit | null;
-      changed_by?: CodeRecordCommit | null;
     };
 
 /** One commit in an issue file's history (record/issues.rs `history`). */
@@ -1195,7 +1245,15 @@ export interface CodeActions {
       squash?: CodeMergeMethodState;
       rebase?: CodeMergeMethodState;
       owners?: CodeOwners;
-      paths?: { paths: string[]; truncated: boolean };
+      /**
+       * `unrelated`: `theirs` shares no commit with `ours`, so `paths` are every file of it, which
+       * says nothing of what it changes.
+       */
+      paths?: {
+        paths: string[];
+        truncated: boolean;
+        unrelated?: true | undefined;
+      };
       /** `partial` only when the sums don't cover the whole change (past the list or the read budget). */
       size?: {
         /** The commits of `theirs` that `ours` lacks; absent when the count stopped at a cap. */
@@ -1519,6 +1577,12 @@ export type Job =
       key: string;
       index?: true;
       beyond?: { key: string; tip: string };
+      /**
+       * A whole cover built as a flight (program cover-flight.md): its parts at `<prefix>/<n>`,
+       * each after part 0 (PART0) `size` bytes, so the clones waiting for it follow it as it's
+       * written. Its flight's hash is sha256 of `<prefix>\nr2`. Never with `index` or `beyond`.
+       */
+      flight?: { prefix: string; size: number };
     }
   /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`
@@ -1649,6 +1713,8 @@ export interface CoverResult {
   key: string;
   objects: number;
   bytes: number;
+  /** A cover built as a flight: its parts, `<prefix>/<n>` for n below `parts`, `total` bytes. */
+  parted?: PartedPack;
 }
 
 /** A mirror's push (push.rs): each ref's outcome, and what it cost. */
@@ -1855,10 +1921,24 @@ export interface ImportResult extends ReceiveResult {
 
 // --- EngineService (WorkerEntrypoint, stateless: R2's single writer besides the Container) ---
 
-/** POST /packs/concat: the scope's `keys` back to back as one pack, no inflation. ≤ 8 keys. */
+/**
+ * A pack stored in parts, `<prefix>/<n>` for n below `parts`, `total` bytes together: a cover
+ * written as a flight (program cover-flight.md). Its prefix is the scope's key for it.
+ */
+export interface PartedPack {
+  prefix: string;
+  parts: number;
+  total: number;
+}
+
+/** POST /packs/concat: the scope's packs back to back as one pack, no inflation. */
 export interface ConcatRequest extends Granted {
-  /** The packs to stream, a subset of the scope's keys, oldest first; their summed object count. */
-  packs: string[];
+  /**
+   * The packs to stream, a subset of the scope's keys, oldest first; their summed object count. A
+   * key is a whole pack; a parted pack is read part by part. One R2 get per key and per part, at
+   * most MAX_CONCAT_GETS in all.
+   */
+  packs: (string | PartedPack)[];
   objects: number;
 }
 
@@ -1871,13 +1951,16 @@ export interface DeleteRequest extends Granted {
 }
 
 /**
- * POST /packs/put (framed: this head, then the pack's `bytes` bytes): a pack Repo built itself (a
- * server-side commit's, commit.wasm), stored at `key` under the push grant's write prefix. Never
- * over an existing object: a second put of the key is 409.
+ * POST /packs/put (framed: this head, then the index's `index` bytes if it has one, then the pack's
+ * `bytes` bytes): a pack Repo built itself (a server-side commit's, commit.wasm), stored at `key`
+ * under the push grant's write prefix, with its index beside it. Never over an existing object: a
+ * second put of the key is 409.
  */
 export interface PutRequest extends Granted {
   key: string;
   bytes: number;
+  /** The pack's version 2 index's length (service.ts MIN_INDEX..MAX_INDEX): a job's roots have none. */
+  index?: number | undefined;
 }
 
 /**
@@ -2056,6 +2139,13 @@ export interface EngineReaderClient {
     request: ReadableStream<Uint8Array> | Uint8Array,
     lastChoice: boolean,
   ): Promise<UploadPackResult & Forgotten>;
+  /** POST /flight/follow on the reader that built it; "unknown" when its engine has no such flight. */
+  follow(
+    access: ReaderAccess,
+    reader: string,
+    head: UploadPackHead,
+    req: FollowRequest,
+  ): Promise<ReadableStream<Uint8Array> | "unknown">;
 }
 
 /** repo's access to EngineService. */
@@ -2079,6 +2169,15 @@ export interface EngineDomainClient {
     head: UploadPackHead,
     request: ReadableStream<Uint8Array>,
   ): Promise<UploadPackResult & Forgotten>;
+  /**
+   * POST /flight/follow: the flight's events as NDJSON (FlightEvent), under the same grant as the
+   * upload-pack that answered it; "unknown" when the engine has no such flight (404).
+   */
+  follow(
+    access: DomainAccess,
+    head: UploadPackHead,
+    req: FollowRequest,
+  ): Promise<ReadableStream<Uint8Array> | "unknown">;
   /** POST /code/:action. */
   code(access: DomainAccess, req: CodeRequest): Promise<CodeResult>;
   /** A code search; an HttpError 422 when the engine can't read the query. */
@@ -2110,11 +2209,12 @@ export interface EngineServiceClient {
     req: DeleteRequest,
   ): Promise<{ deleted: number }>;
   list(access: ServiceAccess, req: ListRequest): Promise<ListPage>;
-  /** POST /packs/put: `pack` stored at `req.key`. */
+  /** POST /packs/put: `pack` stored at `req.key`, and its `index` beside it when it has one. */
   put(
     access: ServiceAccess,
-    req: Omit<PutRequest, "bytes">,
+    req: Omit<PutRequest, "bytes" | "index">,
     pack: Uint8Array,
+    index?: Uint8Array,
   ): Promise<{ key: string; bytes: number }>;
   /**
    * POST /packs/put, streamed: `body`, `req.bytes` long, stored at `req.key` (a reclaim job's
@@ -2142,6 +2242,20 @@ export interface EngineServiceClient {
     access: ServiceAccess,
     req: LogsDeleteRequest,
   ): Promise<{ deleted: number }>;
+}
+
+/**
+ * How a job its engine lost ends: the container stopped under it, or restarted and forgot it. Not the
+ * job's own failure, so a caller may ask for it again (RepoDomain's covers do, once: cover-ops.ts).
+ */
+export const JOB_LOST = {
+  stopped: "the engine stopped: the job was lost",
+  restarted: "the engine doesn't know the job: it restarted",
+} as const;
+
+/** Whether a job's `error` (or a message quoting it) says its engine lost it: JOB_LOST's words. */
+export function jobLost(error: string): boolean {
+  return Object.values(JOB_LOST).some((words) => error.includes(words));
 }
 
 /**

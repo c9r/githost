@@ -33,7 +33,6 @@ const KIND: { readonly [K in PackJobReport["kind"]]: K } = {
   index: "index",
   check: "check",
   reaches: "reaches",
-  removed: "removed",
   cover: "cover",
   mirror: "mirror",
 };

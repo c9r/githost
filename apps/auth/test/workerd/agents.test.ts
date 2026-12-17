@@ -113,6 +113,20 @@ describe("making an agent", () => {
     expect(field(again.body, "type")).toBe("already_exists");
   });
 
+  it("refuses a reserved name by saying it's reserved (githost#11)", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const name of ["Settings", "repos"]) {
+      const refused = await create(name);
+      expect(refused.status).toBe(422);
+      expect(field(refused.body, "message")).toBe(
+        `invalid login: "${name}" is reserved`,
+      );
+    }
+    const shape = await create("-x");
+    expect(shape.status).toBe(422);
+    expect(field(shape.body, "message")).toMatch(/^name: letters/);
+  });
+
   it("is made through a front as the person it acts on, and by no one else", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     const through = async (bearer: string): Promise<number> => {
@@ -161,6 +175,7 @@ describe("making an agent", () => {
         displayName: "builder",
         creatorId: ACCOUNTS.person,
         createdAt: 0,
+        placeholder: false,
       });
     });
     const made = await create("builder");
@@ -572,6 +587,24 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
       await serviceSeal("web", "admin", { for: ACCOUNTS.admin }),
     );
     expect(web.status).toBe(403);
+  });
+
+  it("refuses a retired agent, though it holds the restore's empty grant (409)", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    const id = await restored("builder", "mona");
+    const retired = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: id }),
+    ).fetch("https://auth/retire", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ reason: null }),
+    });
+    expect(retired.status).toBe(202);
+    const set = await at(id, "PUT", "/grant", grant([7]));
+    expect([set.status, field(set.body, "type")]).toEqual([409, "retired"]);
   });
 
   it("keeps it within its creator's when its creator is an agent", async () => {

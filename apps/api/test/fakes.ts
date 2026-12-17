@@ -987,6 +987,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         createdAt: 5,
         revokedAt: null,
         retiredAt: null,
+        placeholder: false,
       }
     : {
         accountId: 101,
@@ -999,6 +1000,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         createdAt: 1,
         revokedAt: null,
         retiredAt: null,
+        placeholder: false,
       };
   // GET /whoami: the account as GET / gives it, and an agent's current session (s-1).
   if (s.method === "GET" && s.path === "/whoami")
@@ -1233,6 +1235,7 @@ function fakeAccount(s: Sent): Answer {
         createdAt: 0,
         revokedAt: null,
         retiredAt: null,
+        placeholder: false,
       } satisfies Account.Val,
     };
   if (s.method === "POST" && s.path === "/tokens/full")
@@ -1927,6 +1930,9 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       };
     return { status: 200, body: null, text: "PK zip of run " + String(zip[1]) };
   }
+  // Job 9 is still running: no whole log yet.
+  if (s.method === "GET" && read !== null && read[2] === "9")
+    return { status: 404, body: { type: "not-found", message: "Not Found" } };
   if (s.method === "GET" && read !== null)
     return { status: 200, body: null, text: "job " + String(read[2]) + "\n" };
   // Imports, on S(api, imports) on the caller's seal: a start, no direct parts, a part, a complete.
@@ -2362,7 +2368,6 @@ async function fakeTenant(
       text: "Moving the carriers",
       issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       assuming: ["One server runs it; I haven't checked."],
-      answered: [{ n: 1, at: Date.UTC(2026, 11, 3) }],
       removed: null,
       sessionNow: {
         moment: "waiting",
@@ -2756,7 +2761,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
     exclude: [],
     branch: "project/{name}",
     issues: "issues",
-    decisions: "decisions",
   },
   ref: "refs/heads/main",
   builtFrom: "a".repeat(40),
@@ -2787,7 +2791,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
   projectActivity: [],
   activityMore: false,
   workers: [],
-  decisions: null,
   issues: null,
 };
 
@@ -2903,7 +2906,6 @@ async function fakeRepo(
             text: "",
             issue: { number: 7 },
             assuming: [],
-            answered: [],
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],
@@ -3018,7 +3020,9 @@ async function fakeRepo(
         parentId: 501,
       } satisfies Forks.MergedUpstream,
     };
-  // A parent's forks: one public fork of the caller's (its owner the pin's org), and no more.
+  // A parent's forks, as its rows were written when each was made (under the pin's org): one public
+  // fork of the caller's, and four since
+  // transferred, made private or renamed (where a test's directory and readable have them now).
   if (s.method === "GET" && path === "/forks")
     return {
       status: 200,
@@ -3030,6 +3034,34 @@ async function fakeRepo(
             name: "pin",
             visibility: "public",
             createdAt: 1_797_235_200_000,
+          },
+          {
+            repoId: 502,
+            ownerId: 1,
+            name: "pin-private",
+            visibility: "private",
+            createdAt: 1_797_235_100_000,
+          },
+          {
+            repoId: 503,
+            ownerId: 1,
+            name: "pin-public",
+            visibility: "public",
+            createdAt: 1_797_235_000_000,
+          },
+          {
+            repoId: 504,
+            ownerId: 1,
+            name: "pin-hidden",
+            visibility: "public",
+            createdAt: 1_796_235_000_000,
+          },
+          {
+            repoId: 505,
+            ownerId: 1,
+            name: "pin-made",
+            visibility: "private",
+            createdAt: 1_796_135_000_000,
           },
         ],
         next: null,
@@ -3123,7 +3155,8 @@ async function fakeRepo(
         oid: "c".repeat(40),
       } satisfies Refs.KeptRestored,
     };
-  // A commit (commits-http.ts): a path named gone.md isn't there; changed.md changed since its base.
+  // A commit (commits-http.ts): a path named gone.md isn't there; changed.md changed since its base;
+  // already.md is there as asked.
   if (s.method === "POST" && s.path === "/commits") {
     const edits = field(s.body, "edits");
     const paths = Array.isArray(edits)
@@ -3142,13 +3175,16 @@ async function fakeRepo(
           message: "changed since you read it: changed.md",
         },
       };
+    // already.md is already as asked (a retry whose first try landed): the tip, nothing written.
+    const already = paths.includes("already.md");
     return {
       status: 201,
       body: {
-        commit: "c".repeat(40),
+        commit: already ? "a".repeat(40) : "c".repeat(40),
         tree: "d".repeat(40),
         old: "a".repeat(40),
         blobs: Object.fromEntries(paths.map((p) => [p, "b".repeat(40)])),
+        ...(already ? { already: true } : {}),
       } satisfies Commits.Committed,
     };
   }
@@ -3457,14 +3493,15 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 1000,
       } satisfies Ci.CheckVal,
     };
-  if (s.method === "GET" && s.path.startsWith("/ci/jobs/7/log/live")) {
+  const live = /^\/ci\/jobs\/(7|9)\/log\/live/.exec(s.path);
+  if (s.method === "GET" && live !== null) {
     const after = Number(
       new URL("https://repo" + s.path).searchParams.get("after") ?? "0",
     );
     return {
       status: 200,
       body: {
-        jobId: 7,
+        jobId: Number(live[1]),
         status: "in_progress",
         complete: false,
         parts: 3,
@@ -3871,6 +3908,7 @@ function fakePulls(s: Sent): Answer | undefined {
     repoId: 501,
     commentId: 7,
     pull: 5,
+    threadResolved: false,
     reviewId: null,
     author: person,
     authorRelation: "owner",
@@ -4274,6 +4312,7 @@ function fakeIssues(s: Sent): Answer | undefined {
                 state: i === 0 ? "closed" : null,
                 draft: null,
                 mergedAt: i === 0 ? 1_700_000_000_000 : null,
+                closedAt: null,
                 sentence: null,
               },
             },
@@ -4480,6 +4519,7 @@ function agentRow(
     retired_at: "retired_at" in g ? g.retired_at : null,
     revoked: 0,
     created_at: 1,
+    placeholder: 0,
   };
 }
 
@@ -4589,6 +4629,12 @@ function directoryRows(
     )
   )
     return params[0] === 101 ? [{ ...FAKE_PROJECT_ROW, total: 1 }] : [];
+  if (
+    sql.includes(
+      "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (",
+    )
+  )
+    return params.includes(7) ? [FAKE_PROJECT_ROW] : [];
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);

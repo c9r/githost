@@ -42,6 +42,20 @@ async function readGuide(
   ).json<Record_.Guide>();
 }
 
+/** `GET /record/guide/check`: whether the starter may read a role's guide, without reading it (auth's). */
+async function checkGuide(
+  access: CollabAccess,
+  repoId: number,
+  role: string,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "GET",
+    "/record/guide/check" + query({ role }),
+  );
+}
+
 /** `GET /record/projects`: the projects at and below `under`, a page after `after`. */
 async function listProjects(
   access: CollabAccess,
@@ -75,7 +89,7 @@ async function listRecordFiles(
   access: CollabAccess,
   repoId: number,
   filter: {
-    readonly kind?: "issue" | "decision" | undefined;
+    readonly kind?: "issue" | undefined;
     readonly project?: string | undefined;
     readonly state?: string | undefined;
     readonly is?: "open" | "closed" | undefined;
@@ -242,22 +256,6 @@ async function openIssueFiles(
       issues,
     })
   ).json<Record_.IssuesWritten>();
-}
-
-/** `POST /record/decisions`: a question filed as a new decision, its file written by the Repo. */
-async function askDecision(
-  access: CollabAccess,
-  repoId: number,
-  input: Pick<Record_.Question, "path" | "title" | "question" | "options"> & {
-    readonly recommend?: string | undefined;
-    readonly for?: readonly string[] | undefined;
-    readonly means?: Readonly<Record<string, string>> | undefined;
-    readonly message?: string | undefined;
-  },
-): Promise<Record_.Asked> {
-  return (
-    await callRepo(access, repoId, "POST", "/record/decisions", input)
-  ).json<Record_.Asked>();
 }
 
 /** `POST /record/comments`: `mentions` the accounts its text names, `reach` how they hear it. */
@@ -437,6 +435,7 @@ async function deleteCommentFile(
 
 export type { WireReach };
 export {
+  checkGuide,
   readRecord,
   readTranscripts,
   readGuide,
@@ -446,7 +445,6 @@ export {
   readRecordFile,
   openIssueFile,
   openIssueFiles,
-  askDecision,
   commentOnFile,
   editIssueFile,
   moveCards,

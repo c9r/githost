@@ -287,6 +287,80 @@ void describe("ContainerEgress", () => {
     assert.equal(asked.length, 2);
   });
 
+  void it("names a message call as it asks, sends its body as it came, and tells what it used to the budget that let it go", async () => {
+    spend = {
+      status: 200,
+      body: JSON.stringify({
+        may: true,
+        ownerId: MINE.ownerId,
+        box: await sealBox(CLAUDE_PUBLIC_KEYS, boxContext(MINE.ownerId), KEY),
+        budgetId: OTHER.agentId,
+      }),
+    };
+    says = {
+      status: 200,
+      body: JSON.stringify({
+        model: "claude-opus-5-5",
+        usage: { input_tokens: 3, output_tokens: 4 },
+      }),
+      type: "application/json",
+    };
+    const body = JSON.stringify({
+      model: "claude-opus-5-5",
+      max_tokens: 8000,
+      thinking: { type: "enabled", budget_tokens: 4000 },
+      messages: [],
+    });
+    await call("POST", "/claude/v1/messages", { ...SENT, body });
+    for (let i = 0; i < 100 && asked.length < 2; i++)
+      await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal(claude.at(-1)?.body, body);
+    const ask: unknown = JSON.parse(asked[0]?.body ?? "null");
+    assert.deepEqual(Object.keys(ask ?? {}), ["call"]);
+    const told: unknown = JSON.parse(asked[1]?.body ?? "null");
+    assert.equal(asked[1]?.path, "/api/runner/claude/used");
+    assert.equal(
+      Reflect.get(Object(told), "call"),
+      Reflect.get(Object(ask), "call"),
+    );
+    assert.equal(Reflect.get(Object(told), "budgetId"), OTHER.agentId);
+  });
+
+  void it("counts a message it couldn't read at the most it asked for, and refuses one too big to read", async () => {
+    spend = {
+      status: 200,
+      body: JSON.stringify({
+        may: true,
+        ownerId: MINE.ownerId,
+        box: await sealBox(CLAUDE_PUBLIC_KEYS, boxContext(MINE.ownerId), KEY),
+      }),
+    };
+    says = { status: 200, body: "{cut off", type: "application/json" };
+    const body = JSON.stringify({ model: "claude-opus-5-5", max_tokens: 500 });
+    await call("POST", "/claude/v1/messages", { ...SENT, body });
+    for (let i = 0; i < 100 && asked.length < 2; i++)
+      await new Promise((ok) => setTimeout(ok, 20));
+    const tell = asked.at(1);
+    assert.ok(tell !== undefined);
+    assert.equal(tell.path, "/api/runner/claude/used");
+    const told: unknown = JSON.parse(tell.body);
+    assert.deepEqual(Reflect.get(Object(told), "usage"), {
+      model: "claude-opus-5-5",
+      input: 0,
+      output: 500,
+      cacheCreation: 0,
+      cacheRead: 0,
+      cacheCreation1h: 0,
+    });
+    const big = await call("POST", "/claude/v1/messages", {
+      ...SENT,
+      headers: { ...SENT.headers, "content-length": String(40 * 1024 * 1024) },
+      body,
+    });
+    assert.equal(big.status, 413);
+    assert.equal(asked.length, 2);
+  });
+
   void it("calls Claude with an administrator's subscription token as a bearer, and the container never sees it", async () => {
     const token = "sk-ant-oat01-stand-in-mine";
     spend = {

@@ -128,6 +128,11 @@ describe("the orphan sweep", () => {
         at("r9311/6-young.pack", now),
         at("r9311/7-roots.roots", old),
         at("r9311/8-orphan.pack", old),
+        at("r9311/cover-9-serving.pack", old),
+        // A whole cover built as a flight: its parts are named by its row's prefix.
+        at("r9311/cover-10-flight/0", old),
+        at("r9311/cover-10-flight/1", old),
+        at("r9311/cover-11-lost/0", old),
       ],
       segments: [
         at("search/r9311/1-manifest.seg", old),
@@ -157,6 +162,18 @@ describe("the orphan sweep", () => {
           now,
         );
         PacksSql.insertGarbage(c.sql, "r9311/2-garbage.pack", "repacked", now);
+        // A base serving clones for longer than the sweep's age: a cover row names it.
+        c.sql.exec(
+          "INSERT INTO pack_covers (job_id, kind, ref, tip, base_id, state, key, packs, log_seq, started_at, deadline) VALUES ('j9', 'base', 'refs/heads/main', ?, NULL, 'ready', 'r9311/cover-9-serving.pack', '[]', 0, ?, ?)",
+          "a".repeat(40),
+          old,
+          old,
+        );
+        c.sql.exec(
+          "INSERT INTO pack_covers (job_id, kind, ref, tip, base_id, state, key, flight_size, parts, packs, log_seq, started_at, deadline) VALUES ('j10', 'rest', NULL, NULL, NULL, 'ready', 'r9311/cover-10-flight', 8388608, 2, '[]', 0, ?, ?)",
+          old,
+          old,
+        );
         // A rewrite to collect again: its key and extras are stored, named by nothing else.
         PacksSql.setCollect(c.sql, {
           pick: "r9311/1-listed.pack",
@@ -200,13 +217,14 @@ describe("the orphan sweep", () => {
       await OrphansOps.sweep(c);
       expect(stored.cursors).toEqual([]);
 
-      // Due: three pages of packs, then two of segments, each step one list, paging on at once.
+      // Due: four pages of packs, then two of segments, each step one list, paging on at once.
       due(c.sql);
-      for (let i = 0; i < 5; i++) await OrphansOps.sweep(c);
+      for (let i = 0; i < 6; i++) await OrphansOps.sweep(c);
       expect(stored.cursors).toEqual([
         null,
         "3",
         "6",
+        "9",
         "search:null",
         "search:3",
       ]);
@@ -214,6 +232,7 @@ describe("the orphan sweep", () => {
         "r9311/2-garbage.pack",
         "r9311/5-orphan.pack",
         "r9311/8-orphan.pack",
+        "r9311/cover-11-lost/0",
         "search/r9311/2-superseded.seg",
         "search/r9311/3-orphan.seg",
       ]);
@@ -234,7 +253,7 @@ describe("the orphan sweep", () => {
 
       // That pass, with no job since, ends with no mark.
       due(c.sql);
-      for (let i = 0; i < 5; i++) await OrphansOps.sweep(c);
+      for (let i = 0; i < 6; i++) await OrphansOps.sweep(c);
       expect(PacksSql.selectWork(c.sql, "orphans")).toBeUndefined();
     });
   });

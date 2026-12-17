@@ -595,8 +595,10 @@ impl Memory {
                     // Its pack of what githost lacks is made before its folder is read. If it
                     // can't be, the one there is kept: the clone is waiting for a wake, or git
                     // couldn't read it now.
-                    if let Err(e) = crate::clones::pack_unpushed(&p) {
-                        eprintln!("githostd: {}: kept as last saved: {e}", p.display());
+                    if crate::clones::pack_unpushed(&p).is_err() {
+                        // Not its path or why: both are the agent's (githostd's stderr counts as
+                        // published). The clone is kept, and its wake says what's wrong.
+                        eprintln!("githostd: a clone waiting for its objects kept as last saved");
                     }
                     for n in ["objects", "objects.waking", "githost-waking"] {
                         lean.push(p.join(n));
@@ -1463,6 +1465,55 @@ mod tests {
         git(&work, &["cat-file", "-e", &mine]);
         // Every ref's history is whole (fsck also says HEAD's branch is unborn, which it is).
         git(&work, &["rev-list", "--objects", "--all", "--quiet"]);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_readable_clone_made_whole_since_wakes_without_fetching_again() {
+        let base = dir("lean-whole-since");
+        let store = Fake::default();
+        clone_with_work(&base, &base.join("home"));
+        lean(&base.join("home"), &base, &store).save().unwrap();
+        let home = base.join("home2");
+        let mut back = lean(&home, &base, &store);
+        back.restore().unwrap();
+        let g = home.join("work/.git");
+        let url = format!("file://{}/origin.git", base.display());
+        let set_url = |to: &str| {
+            let c = fs::read_to_string(g.join("config")).unwrap();
+            let from = if to == url {
+                "ext::sleep 60"
+            } else {
+                url.as_str()
+            };
+            fs::write(g.join("config"), c.replace(from, to)).unwrap();
+        };
+        let env = [
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "protocol.ext.allow"),
+            ("GIT_CONFIG_VALUE_0", "always"),
+        ]
+        .map(|(k, v)| (k.to_string(), v.to_string()));
+        set_url("ext::sleep 60");
+        crate::clones::wake(&g, &env, Duration::from_secs(1)).unwrap_err();
+        assert_eq!(back.waiting_clones(), vec![g.clone()]);
+        // The agent fetches, as the wake told it it may: the clone is whole again.
+        set_url(&url);
+        let work = home.join("work");
+        git(&work, &["fetch", "-q", "origin"]);
+        git(&work, &["rev-list", "--objects", "--all", "--quiet"]);
+        // The next wake fetches nothing (an origin that never answers would make it fail), and the
+        // clone stops waiting: before, every wake fetched its whole history again.
+        set_url("ext::sleep 60");
+        let began = std::time::Instant::now();
+        assert!(
+            crate::clones::wake(&g, &env, Duration::from_secs(1))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(back.waiting_clones().is_empty());
+        assert_eq!(git(&work, &["log", "--format=%s"]), "mine\ntwo\none\n");
         let _ = fs::remove_dir_all(base);
     }
 

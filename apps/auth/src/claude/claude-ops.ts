@@ -14,6 +14,7 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as BudgetClient from "../budget/budget-client.ts";
 import * as RunnerOps from "../runner/runner-ops.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import * as SessionClient from "../session/session-client.ts";
@@ -220,7 +221,51 @@ async function budgetSpent(
     ends.retiredAt !== null
   )
     return undefined;
-  return "This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+  return SPENT;
+}
+
+const SPENT =
+  "This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+
+/**
+ * May this message call go, as the agent answers it (1): refused when it was stopped or retired, or
+ * nothing is left of the budget it spends from, which takes what the call costs.
+ */
+async function asked(
+  access: Account.ContextAccess,
+  ownerId: number,
+  agentId: number,
+): Promise<number | Claude.Spend> {
+  const { context, rid } = access;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "budget",
+    aud: ["auth"],
+    acting: { for: ownerId },
+    rid,
+  });
+  const answer = await BudgetClient.ask(
+    { AccountDomain: context.env.AccountDomain, token },
+    { accountId: agentId },
+  );
+  if (answer.kind === "spent") return refused("budget", SPENT);
+  if (answer.kind === "ended")
+    return refused(
+      "ended",
+      answer.by === "stop"
+        ? "This agent was stopped, so the call wasn't made. Its work is being saved, and whoever is above it can start it again"
+        : "This agent has retired, so the call wasn't made. Its work is being saved",
+    );
+  return answer.budgetId;
+}
+
+/** POST /claude/spend's body: a message call, or null (a container's start, a token count). */
+function parseCall(body: unknown): Claude.Call | null {
+  if (body === null) return null;
+  const call: unknown = Reflect.get(Object(body), "call");
+  if (typeof call !== "string" || call === "" || call.length > MAX_CALL)
+    throw invalid("call: the engine's id for it");
+  return { call };
 }
 
 /** The longest id the engine gives a call. */
@@ -239,7 +284,10 @@ const refused = (why: string, message: string): Claude.Spend => ({
  * spends from, refuses the call, outside the container where the agent can't change the count. So does
  * a stop, whatever the agent's budget, at its next call.
  */
-async function spend(access: Account.ContextAccess): Promise<Claude.Spend> {
+async function spend(
+  access: Account.ContextAccess,
+  call: Claude.Call | null,
+): Promise<Claude.Spend> {
   const { context } = access;
   const agentId = RunnerOps.containerAgentOf(access);
   if (!Claude.containersOn(context.env.AGENT_CONTAINERS))
@@ -264,14 +312,21 @@ async function spend(access: Account.ContextAccess): Promise<Claude.Spend> {
     runner.revokedAt !== null
   )
     return refused("agent", "This agent is revoked, or has no container here");
-  const spent = await budgetSpent(access, owner.accountId, agentId);
-  if (spent !== undefined) return refused("budget", spent);
+  let budgetId: number | null = null;
+  if (call === null) {
+    const spent = await budgetSpent(access, owner.accountId, agentId);
+    if (spent !== undefined) return refused("budget", spent);
+  } else {
+    const answer = await asked(access, owner.accountId, agentId);
+    if (typeof answer !== "number") return answer;
+    budgetId = answer;
+  }
   const key = ClaudeSql.selectKey(context.sql, owner.accountId);
   if (
     key === undefined &&
     Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, owner.accountId)
   )
-    return { may: true, ownerId: owner.accountId, box: null };
+    return { may: true, ownerId: owner.accountId, box: null, budgetId };
   if (key === undefined)
     return refused(
       "no-key",
@@ -280,7 +335,7 @@ async function spend(access: Account.ContextAccess): Promise<Claude.Spend> {
           ? "an owner of " + owner.login + " can add one in its settings"
           : owner.login + " can add one in their settings"),
     );
-  return { may: true, ownerId: owner.accountId, box: key.box };
+  return { may: true, ownerId: owner.accountId, box: key.box, budgetId };
 }
 
-export { getKey, parseKeyBody, putKey, removeKey, spend };
+export { getKey, parseCall, parseKeyBody, putKey, removeKey, spend };

@@ -165,6 +165,19 @@ async function promoteItem(
   ).json<Issues.Promoted>();
 }
 
+/** `POST /issues/import {path}`: the issue file made an issue (a repository admin); whether it was new. */
+async function importIssue(
+  access: CollabAccess,
+  repoId: number,
+  path: string,
+): Promise<{ readonly issue: Issues.Val; readonly status: 200 | 201 | 202 }> {
+  const r = await callRepo(access, repoId, "POST", "/issues/import", {
+    path,
+  });
+  const status = r.status === 201 ? 201 : r.status === 202 ? 202 : 200;
+  return { issue: await r.json<Issues.Val>(), status };
+}
+
 /** `PUT /issues/:n/lock`, or `DELETE` to unlock. */
 async function lockIssue(
   access: CollabAccess,
@@ -437,14 +450,23 @@ async function listTimeline(
   ).json<Repo.Page<Issues.TimelineItem>>();
 }
 
-/** `GET /issues/comments`: a page of the repository's comments, oldest first. */
+/**
+ * `GET /issues/comments`: a page of the repository's comments, numbered issues' then issue files',
+ * each oldest first; with `since` (epoch ms), only those changed at or after it.
+ */
 async function listRepoComments(
   access: CollabAccess,
   repoId: number,
-  page: Repo.PageParams = {},
+  page: Repo.PageParams & { readonly since?: number | undefined } = {},
 ): Promise<Repo.Page<Issues.CommentVal>> {
+  const asked = query({
+    cursor: page.cursor ?? null,
+    limit: page.limit ?? null,
+    skip: skipOf(page),
+    since: page.since ?? null,
+  });
   return (
-    await callRepo(access, repoId, "GET", "/issues/comments" + pageQuery(page))
+    await callRepo(access, repoId, "GET", "/issues/comments" + asked)
   ).json<Repo.Page<Issues.CommentVal>>();
 }
 
@@ -783,6 +805,7 @@ export {
   readIssuePage as page,
   editIssue as edit,
   promoteItem as promote,
+  importIssue,
   lockIssue as lock,
   labelIssue as label,
   unlabelIssue as unlabel,

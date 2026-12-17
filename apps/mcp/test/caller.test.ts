@@ -49,7 +49,13 @@ describe("the 401 and the metadata", () => {
     const r = await rpc(w, {
       token: null,
       method: "tools/list",
-      headers: { cookie: "gs_101_secret" },
+      // The page cookie, a person's or an agent's browser session's (docs/api/runners.md): pages only.
+      headers: {
+        cookie:
+          "gs_101_secret; __Host-githost_session=ghw_" +
+          "w".repeat(43) +
+          ".1.1099511628801",
+      },
     });
     expect(r.status).toBe(401);
     expect(w.authCalls()).toHaveLength(0);

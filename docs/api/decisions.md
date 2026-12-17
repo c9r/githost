@@ -11,7 +11,7 @@ decision you hold to someone else.
 
 ## Delegation (`/api/v3/repos/{owner}/{repo}/decisions`, a githost extension)
 
-Wherever githost puts a decision to someone (a merge, a review, a fork run's approval, a question asked with `kind: "ask"`), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.
+Wherever githost puts a decision to someone (a merge, a review, a fork run's approval), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.
 
 **Delegation never bypasses protection:**
 
@@ -40,13 +40,13 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
               "delegate": {"allowed": true, "asker": {user}, "suggested": [{user}, …≤5]}, "take_back": {"allowed": false} } }
 ```
 
-`kind`: `review`, `merge`, `run_approval`, `ask`. `state`: `open`, `approved`, `feedback`, `taken_back`. `viewer` is what the caller may do, so a UI can say before delegating whether the delegate's approval will count.
+`kind`: `review`, `merge`, `run_approval`. `state`: `open`, `approved`, `feedback`, `taken_back`. `viewer` is what the caller may do, so a UI can say before delegating whether the delegate's approval will count.
 
 | Method and path                                                                                | What                                                                                                              | Calls             |
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------- |
 | `GET …/decisions?state=open\|closed\|all&for=@me\|<login>&kind=&subject=&per_page=&page=`      | list (≤100 a page, newest first, `x-total-count`)                                                                 | 4                 |
 | `GET …/decisions/{id}`                                                                         | one decision                                                                                                      | 4                 |
-| `POST …/decisions` `{kind: "merge"\|"ask", subject, asked_of, question?}`                      | ask (needs issues write). Approving a merge turns on auto-merge **as the decider**; the merge gate still applies. | 4 (+1 in the DO)  |
+| `POST …/decisions` `{kind: "merge", subject, asked_of, question?}`                               | ask (needs issues write). Approving a merge turns on auto-merge **as the decider**; the merge gate still applies. | 4 (+1 in the DO)  |
 | `POST …/decisions/{id}` `{action: "approve"\|"feedback"\|"delegate"\|"take_back", to?, note?}` | act; `to` is a login or `"@asker"`; a `note` past 2,000 characters is refused with 422                            | 4 (+≤1 in the DO) |
 
 Errors: 403 (not yours to make, the author rule, a missing role), 409 (already decided), 422 (a cycle, a 4th hop, an unknown or revoked delegate). "+1 in the DO": naming someone new (a delegate, an addressee) makes one Account DO call inside the Repo DO, reported in `x-githost-do-subrequests`.

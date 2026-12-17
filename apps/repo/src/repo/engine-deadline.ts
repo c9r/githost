@@ -4,7 +4,7 @@
 // repository's packs in the container, and a container that is filling them or stuck answers late
 // or never. Nothing else on that path has a deadline: not the Durable Object stub's fetch, not
 // EngineDomain, not the container's own waits. githost.ai, 2026-12-16, from 19:45: comments,
-// commit_files and ask_decision on githost/program hung until their callers gave up, then applied a
+// commit_files and other record writes on githost/program hung until their callers gave up, then applied a
 // minute later. Past the deadline the caller gets a 503 it can retry; the engine's work goes on and
 // warms its cache, so the retry usually finds it done. A queue message that times out is retried
 // as any other failure, so one slow call no longer holds the repository's queue behind it.

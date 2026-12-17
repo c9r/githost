@@ -1,10 +1,15 @@
 ---
 /**
  * An identity inline: its mark (square agent, round person) and its name, linked to its profile.
- * Long names end in an ellipsis inside tables and feeds (the full name is the link's title).
+ * A person's long name ends in an ellipsis inside tables and feeds (the full name is the link's
+ * title); an agent's wraps, since its full name is who did it.
  * Only agents are labeled, as GitHub marks bots: with `showKind` an agent gets a visible "agent"
  * Label; without it, screen readers still hear "(agent)" (the square mark is aria-hidden). People
  * and organizations get no label: the round or org mark is the cue.
+ *
+ * An imported identity (a placeholder for someone who wrote before githost, `kind="imported"`) is
+ * always labeled "imported", with the plain outlined letter of a name that's nobody's: never a
+ * creature, so it doesn't read as an agent that worked here (design-head).
  *
  * @example <Who name="builder-7" kind="agent" showKind />
  * @example <Who name="rhea" kind="user" link={false} />
@@ -15,7 +20,7 @@ import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 interface Props {
   name: string;
-  kind?: Kind | "User" | "Bot" | "Organization" | "unknown" | undefined;
+  kind?: Kind | "User" | "Bot" | "Organization" | "unknown" | "imported" | undefined;
   /** Link the name to the identity's page. Default true. */
   link?: boolean;
   /** Show an "agent" Label after an agent's name (people and organizations get none). */
@@ -31,15 +36,17 @@ interface Props {
 const { name, kind, link: linkProp = true, showKind = false, size = 20, forWhom, saidFor, mark = true } = Astro.props;
 // Profiles need an account: signed out, a name is text.
 const link = linkProp && Astro.locals.me !== null;
+const imported = kind === "imported";
 const agent = kind === "agent" || kind === "Bot";
 // With whom it acts for said after it, an agent reads by its own name: "builder-1 for ada", not
 // "ada/builder-1 for ada". The link and its title keep the full name.
 const owner = forWhom ?? saidFor;
 const shown = agent ? agentShown(name, owner) : name;
 ---
-<span class="who">
+<span class:list={["who", agent && "who-agent"]}>
   {mark && <IdentityMark name={name} kind={kind} size={size} />}
-  {link ? <a href={accountPath(name, kind)} title={name}>{shown}</a> : <span title={shown === name ? undefined : name}>{shown}</span>}
+  {link ? <a href={accountPath(name, imported ? "agent" : kind)} title={name}>{shown}</a> : <span title={shown === name ? undefined : name}>{shown}</span>}
+  {imported && <Label size="sm" class="kind-label" title="Wrote this before githost, brought in with the record.">imported</Label>}
   {agent && (showKind ? <Label size="sm" class="kind-label">agent</Label> : <span class="sr-only"> (agent)</span>)}
   {agent && forWhom !== undefined && <span class="who-for">for {link ? <a href={profilePath(forWhom)}>{forWhom}</a> : forWhom}</span>}
 </span>

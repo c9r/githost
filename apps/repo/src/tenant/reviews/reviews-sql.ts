@@ -414,6 +414,20 @@ function reviewsWhere(q: ReviewFilters): {
     );
     args.push(n.type);
   }
+  if (n.hasParent !== undefined)
+    where.push(n.hasParent ? "v.parent IS NOT NULL" : "v.parent IS NULL");
+  // A type its organization deleted is none, as the issue's own read has it.
+  if (n.typed !== undefined)
+    where.push(
+      (n.typed ? "" : "NOT ") +
+        "COALESCE(v.type_id IN (SELECT type_id FROM issue_types), 0)",
+    );
+  // A sub-issue is in its parent's repository (reviews_parent answers it).
+  if (n.subIssues !== undefined)
+    where.push(
+      (n.subIssues ? "" : "NOT ") +
+        "EXISTS (SELECT 1 FROM reviews c WHERE c.repo_id = v.repo_id AND c.parent = v.number)",
+    );
   if (n.merged === true) where.push("v.state = 'merged'");
   if (n.merged === false) where.push("v.kind = 'pull' AND v.state = 'closed'");
   if (n.draft !== undefined)

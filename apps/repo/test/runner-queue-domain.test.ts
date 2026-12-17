@@ -13,6 +13,7 @@ import { env } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
+import * as JobsOps from "../src/runner-queue/jobs/jobs-ops.ts";
 import * as JobsSql from "../src/runner-queue/jobs/jobs-sql.ts";
 import * as UntakenActor from "../src/runner-queue/jobs/untaken-actor.ts";
 import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
@@ -30,6 +31,8 @@ const A = ACCOUNTS;
 
 interface Fakes {
   readonly sent: Inbound.SessionMovedMessage[];
+  readonly disks: Inbound.RunnerDiskMessage[];
+  readonly removed: Inbound.RunnerRemovedMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -53,6 +56,8 @@ interface Fakes {
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
   const f: Fakes = {
     sent: [],
+    disks: [],
+    removed: [],
     reads: [],
     boots: [],
     forgets: [],
@@ -117,6 +122,14 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendMoves(messages) {
         if (f.failSends) throw new Error("queue unavailable");
         f.sent.push(...messages);
+      },
+      async sendDisk(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.disks.push(message);
+      },
+      async sendRemoved(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.removed.push(message);
       },
       async orgOwners(orgId, ids) {
         f.reads.push("owners " + String(orgId));
@@ -462,6 +475,44 @@ describe("jobs", () => {
     );
   });
 
+  it("carries an agent's Remote Control on its job, only when it's true", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const ann = start("a-1", 901, "ann");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...ann,
+      spec: { ...ann.spec, agent: { ...ann.spec.agent, remote_control: true } },
+    });
+    const bob = start("b-1", 902, "bob");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...bob,
+      spec: {
+        ...bob.spec,
+        agent: { ...bob.spec.agent, remote_control: "yes" },
+      },
+    });
+    const agentOf = async (): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          Reflect.get(
+            Object(await ok(RN1, "POST", "/jobs/take", runnerSeal)),
+            "job",
+          ),
+        ),
+        "agent",
+      );
+    expect(await agentOf()).toMatchObject({
+      login: "ann",
+      remote_control: true,
+    });
+    expect(await agentOf()).toEqual({
+      login: "bob",
+      name: "bob",
+      email: "bob@x.test",
+      budget: false,
+    });
+  });
+
   it("queues a wake asked for many times once", async () => {
     await buildWorld();
     const wake = {
@@ -499,6 +550,81 @@ describe("jobs", () => {
       ownerId: A.stranger,
     });
     expect(await other.json()).toMatchObject({ type: "wrong-owner" });
+  });
+
+  it("answers the same session's start asked again with its job, taken or with the queue full; another agent's is refused", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const first = await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    // Its sender's retry, after an answer lost on the way: the same job, nothing queued again.
+    expect(
+      await ok(
+        RN1,
+        "POST",
+        "/jobs",
+        session("session"),
+        start("a-1", 901, "ann"),
+      ),
+    ).toEqual(first);
+    expect(await take()).toMatchObject({ kind: "start", session: "a-1" });
+    expect(
+      await ok(
+        RN1,
+        "POST",
+        "/jobs",
+        session("session"),
+        start("a-1", 901, "ann"),
+      ),
+    ).toEqual(first);
+    // The first try counts toward the limits; its retry is never refused by them.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+        for (let i = 0; i < JobsSql.MAX_OPEN_JOBS; i++)
+          JobsSql.insertJob(
+            state.storage.sql,
+            {
+              id: "seed-job-" + String(i),
+              agentId: 10_000 + i,
+              spec: { kind: "wake", agent, session: "seed-" + String(i) },
+            },
+            i,
+          );
+      },
+    );
+    expect(
+      await ok(
+        RN1,
+        "POST",
+        "/jobs",
+        session("session"),
+        start("a-1", 901, "ann"),
+      ),
+    ).toEqual(first);
+    expect(
+      await runInDurableObject(
+        env.RunnerQueueDomain.getByName(RN1),
+        (_instance: RunnerQueueDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec("SELECT job_id FROM jobs WHERE session = 'a-1'")
+            .toArray().length,
+      ),
+    ).toBe(1);
+    // The same session id for another agent isn't a retry.
+    const other = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 902, "bo"),
+    );
+    expect(other.status).toBe(409);
   });
 
   it("refuses by name, naming the cap, a start past MAX_LIVE_SESSIONS and a job past MAX_OPEN_JOBS", async () => {
@@ -1121,6 +1247,134 @@ describe("the channel", () => {
   });
 });
 
+describe("a stop nobody answers", () => {
+  /** As if `ms` had passed since everything was queued: the queue's messages, and its jobs. */
+  async function later(ms: number): Promise<void> {
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      async (instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE actor_queue SET scheduled = scheduled - ?",
+          ms,
+        );
+        state.storage.sql.exec(
+          "UPDATE jobs SET created_at = created_at - ?",
+          ms,
+        );
+        instance.context = undefined;
+        await instance.alarm();
+      },
+    );
+  }
+  const agent = start("", 901, "ann").spec.agent;
+  const stopOf = (sessionId: string): RunnerQueue.EnqueueBody => ({
+    ...start("", 901, "ann"),
+    spec: { kind: "stop", agent, session: sessionId },
+  });
+  const running = async (): Promise<void> => {
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const first = await take();
+    await ok(RN1, "POST", "/jobs/" + (first?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-1",
+    });
+  };
+
+  it("ends it, not confirmed, past its bound, and the agent may start again", async () => {
+    const f = await fresh(RN1);
+    await running();
+    // The computer takes the stop and goes away with the session running: nothing answers it.
+    await ok(RN1, "POST", "/jobs", session("session"), stopOf("a-1"));
+    const stop = await take();
+    expect(stop).toMatchObject({ kind: "stop", session: "a-1" });
+    await later(JobsOps.STOP_BOUND_MS - 60_000);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      sessions: [{ id: "a-1", state: "stopping" }],
+    });
+    await later(60_000);
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "a-1",
+      state: "ended",
+      why: "stopped, not confirmed: its runner didn't answer within 25 minutes",
+    });
+    // The computer comes back and answers late: settled already, nothing moves again.
+    const told = f.sent.length;
+    await ok(RN1, "POST", "/jobs/" + (stop?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+    });
+    await drain();
+    expect(f.sent.length).toBe(told);
+    const again = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-2", 901, "ann"),
+    );
+    expect(again.status).toBe(201);
+  });
+
+  it("settles one asked again past its bound at once, as auth's own hour does", async () => {
+    const f = await fresh(RN1);
+    await running();
+    await ok(RN1, "POST", "/jobs", session("session"), stopOf("a-1"));
+    // A stop queued before its bound was: no message ends it.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "DELETE FROM actor_queue WHERE type = 'jobs/unanswered'",
+        );
+        state.storage.sql.exec(
+          "UPDATE jobs SET created_at = created_at - ?",
+          JobsOps.STOP_BOUND_MS,
+        );
+      },
+    );
+    await ok(RN1, "POST", "/jobs", session("session"), stopOf("a-1"));
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "a-1",
+      state: "ended",
+      why: "stopped, not confirmed: its runner didn't answer within 25 minutes",
+    });
+  });
+});
+
+describe("a remove", () => {
+  it("is refused on a person's own computer: it's for a container's home", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const base = start("a-1", 901, "ann");
+    const res = await call(RN1, "POST", "/jobs", session("session"), {
+      ...base,
+      spec: {
+        kind: "remove",
+        agent: base.spec.agent,
+        session: "a-1",
+        path: "program/.git",
+      },
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ type: "not-a-container" });
+  });
+});
+
 describe("a start no runner takes", () => {
   /** Run the queue's alarm as if `ms` had passed since everything was queued, `quiet` since the last report. */
   async function later(ms: number, quiet = ms): Promise<void> {
@@ -1200,12 +1454,22 @@ describe("a start no runner takes", () => {
     );
   });
 
-  it("remembers when its runner last asked for work, for the engine's silence check", async () => {
+  it("keeps when its runner last asked for work, for the engine's silence check, across a restart", async () => {
     await fresh(RN1);
     await register(RN1, 1);
-    expect(await ok(RN1, "GET", "/", runnerSeal)).not.toHaveProperty("askedAt");
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      askedAt: null,
+    });
     const before = Date.now();
     await take();
+    // The object restarts (a deploy): what it held in memory is gone, and what it stored isn't.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (instance: RunnerQueueDomain) => {
+        instance.context = undefined;
+        instance.askedAt = undefined;
+      },
+    );
     const view: unknown = await ok(RN1, "GET", "/", runnerSeal);
     expect(Reflect.get(Object(view), "askedAt")).toBeGreaterThanOrEqual(before);
   });
@@ -1669,8 +1933,23 @@ describe("a container runner", () => {
       state: "asleep",
       until: "soon",
     });
+    // The limit said only in words, as a githostd that took it for a failure says it: a wait of an
+    // hour, never a failure for good (which nothing would wake). With an until, that until.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    const before = Date.now();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "its last turn failed: You've hit your weekly limit",
+    });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "its last turn failed: Claude usage limit reached",
+      until,
+    });
     await later(0);
-    expect(f.sent.map((m) => [m.state, m.why, m.until])).toEqual([
+    const sent = f.sent.map((m) => [m.state, m.why, m.until]);
+    expect(sent.slice(0, 6)).toEqual([
       ["running", null, null],
       ["asleep", null, until],
       ["running", null, null],
@@ -1678,6 +1957,85 @@ describe("a container runner", () => {
       ["running", null, null],
       ["asleep", null, null],
     ]);
+    expect(sent[7]?.[0]).toBe("asleep");
+    expect(sent[7]?.[1]).toBeNull();
+    const hour = Number(sent[7]?.[2]);
+    expect(hour).toBeGreaterThanOrEqual(before + 3_600_000);
+    expect(hour).toBeLessThan(before + 3_700_000);
+    expect(sent.slice(8)).toEqual([
+      ["running", null, null],
+      ["asleep", null, until],
+    ]);
+    // The reset in words, exactly as it came on githost.ai at 00:20Z: until the next 02:00 UTC.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    const at = Date.now();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "its last turn failed: You've hit your weekly limit · resets 2am (UTC)",
+    });
+    await later(0);
+    const reset = f.sent.at(-1);
+    expect([reset?.state, reset?.why]).toEqual(["asleep", null]);
+    const resetAt = Number(reset?.until);
+    expect(new Date(resetAt).toISOString()).toMatch(/T02:00:00\.000Z$/);
+    expect(resetAt).toBeGreaterThan(at);
+    expect(resetAt).toBeLessThanOrEqual(at + 86_400_000);
+  });
+
+  it("keeps a failure that only mentions a limit, and stops waiting on the usage limit after a day of tries", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, { ok: true });
+    for (const why of [
+      "its last turn failed: API Error: 400 prompt is too long: 210000 tokens > 200000 limit",
+      "its last turn failed: context limit reached",
+      "its last turn failed: API Error: 429 rate limit for this organization",
+    ]) {
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+        state: "asleep",
+        why,
+      });
+    }
+    await later(0);
+    expect(
+      f.sent.filter((m) => m.state === "asleep").map((m) => m.why),
+    ).toEqual([
+      "failed: its last turn failed: API Error: 400 prompt is too long: 210000 tokens > 200000 limit",
+      "failed: its last turn failed: context limit reached",
+      "failed: its last turn failed: API Error: 429 rate limit for this organization",
+    ]);
+    // An hourly wake that meets the limit again, 24 times in a row: then its maker hears, once.
+    f.sent.length = 0;
+    for (let i = 0; i < 24; i++) {
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+        state: "asleep",
+        why: "its last turn failed: You've hit your limit",
+      });
+    }
+    await later(0);
+    const asleep = f.sent.filter((m) => m.state === "asleep");
+    expect(asleep).toHaveLength(24);
+    expect(
+      asleep.slice(0, 23).every((m) => m.why === null && m.until !== null),
+    ).toBe(true);
+    expect(asleep[23]?.why).toMatch(
+      /^failed: still on its owner's Claude usage limit after 24 waits in a row/,
+    );
+    // Asleep for anything else starts the count again.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "its last turn failed: You've hit your weekly limit",
+    });
+    await later(0);
+    const last = f.sent.at(-1);
+    expect([last?.why, last?.until !== null]).toEqual([null, true]);
   });
 
   it("takes a stop as done when the engine won't run a container for it", async () => {
@@ -1874,8 +2232,14 @@ describe("a container runner", () => {
     expect(f.forgets.length).toBe(1);
   });
 
-  const endReport = async (cut?: string): Promise<void> => {
-    await ok(CN, "POST", "/ended", seal, { cut });
+  /** The engine's word that a container ended; `start`, the start of the container that ran. */
+  const endReport = async (cut?: string, start?: number): Promise<void> => {
+    await ok(CN, "POST", "/ended", seal, {
+      cut,
+      ...(start === undefined
+        ? {}
+        : { ran: { start, from: start, to: start + 120_000 } }),
+    });
   };
 
   it("wakes nothing for a report that says it was cut off, which code in the container can send", async () => {
@@ -1907,6 +2271,163 @@ describe("a container runner", () => {
     return job;
   }
 
+  it("tells its agent once as its disk drops past each mark, and again only once there's room", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const disk = 8e9; // standard-1's, the default
+    const free = async (fraction: number): Promise<void> => {
+      await ok(CN, "POST", "/report", seal, {
+        sessions: [],
+        folders: [],
+        disk_free: Math.round(disk * fraction),
+      });
+    };
+    const told = (): number[] => f.disks.map((d) => d.free / d.total);
+    await free(0.5);
+    expect(f.disks).toEqual([]);
+    // The send fails: told on the next report, a minute on.
+    f.failSends = true;
+    await free(0.14);
+    f.failSends = false;
+    expect(f.disks).toEqual([]);
+    await free(0.14);
+    expect(f.disks).toMatchObject([
+      { kind: "runner/disk", agentId: 901, runner: "c0ffee", total: disk },
+    ]);
+    await free(0.13);
+    await free(0.16); // not clearly clear of 15%: still told
+    await free(0.14);
+    expect(told()).toEqual([0.14]);
+    await free(0.04);
+    await free(0.06);
+    await free(0.04);
+    expect(told()).toEqual([0.14, 0.04]);
+    await free(0.1); // clear of 5% (past 8%), and under 15% still
+    await free(0.04);
+    expect(told()).toEqual([0.14, 0.04, 0.04]);
+    await free(0.3);
+    await free(0.12);
+    expect(told()).toEqual([0.14, 0.04, 0.04, 0.12]);
+  });
+
+  it("measures its disk against the total githostd reads, and the size's nominal disk without one", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const report = (body: Record<string, number>) =>
+      ok(CN, "POST", "/report", seal, { sessions: [], folders: [], ...body });
+    // 2 GB free is 25% of standard-1's nominal 8 GB, but 10% of the 20 GB disk it really has.
+    await report({ disk_free: 2e9, disk_total: 20e9 });
+    expect(f.disks).toMatchObject([{ free: 2e9, total: 20e9 }]);
+    // A total of 0 (unread) or under what's free isn't the disk's: the nominal one stands in.
+    const g = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await report({ disk_free: 1e9, disk_total: 0 });
+    await report({ disk_free: 1e9, disk_total: 5e8 });
+    expect(g.disks).toMatchObject([{ free: 1e9, total: 8e9 }]);
+  });
+
+  it("stops a session asleep at once, with no container booted for it", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep" });
+    await later(0);
+    const boots = f.boots.length;
+    const job = firstJob("c-1");
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { kind: "stop", agent: job.spec.agent, session: "c-1" },
+    });
+    await later(0);
+    expect(f.boots.length).toBe(boots);
+    expect(await takeAs()).toBeNull();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "c-1",
+      state: "ended",
+      why: "stopped",
+    });
+  });
+
+  it("has a stop its ended container took done, with no container booted to do it again", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const start = Date.now();
+    await answered();
+    const job = firstJob("c-1");
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { kind: "stop", agent: job.spec.agent, session: "c-1" },
+    });
+    await later(0);
+    expect(await takeAs()).toMatchObject({ kind: "stop", session: "c-1" });
+    const boots = f.boots.length;
+    await endReport("its container stopped", start);
+    await later(0);
+    expect(f.boots.length).toBe(boots);
+    expect(await takeAs()).toBeNull();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "c-1",
+      state: "ended",
+      why: "stopped",
+    });
+  });
+
+  it("removes a folder from the agent's home, and tells its answer to whoever asked", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const job = firstJob("c-1");
+    const remove = (path: string): Promise<Response> =>
+      call(CN, "POST", "/jobs", session("session"), {
+        ...job,
+        spec: {
+          kind: "remove",
+          agent: job.spec.agent,
+          session: "c-1",
+          path,
+          by: "ann",
+          by_id: 101,
+        },
+      });
+    for (const path of ["", "/etc", ".", "./", "../x", "a/../../b", "a\0b"])
+      expect((await remove(path)).status, path).toBe(400);
+    expect((await remove("program/./.git/")).status).toBe(201);
+    await later(0);
+    const taken = await takeAs();
+    expect(taken).toMatchObject({
+      kind: "remove",
+      session: "c-1",
+      path: "program/.git",
+    });
+    await ok(CN, "POST", "/jobs/" + idOf(taken) + "/ack", seal, {
+      ok: true,
+      reclaimed: { bytes: 5_000_000_000, path: "/home/ann/program/.git" },
+      saved: false,
+      why: "disk full",
+    });
+    await later(0);
+    expect(f.removed).toEqual([
+      expect.objectContaining({
+        kind: "runner/removed",
+        agentId: 901,
+        job: idOf(taken),
+        by: 101,
+        path: "program/.git",
+        ok: true,
+        bytes: 5_000_000_000,
+        saved: false,
+        why: "disk full",
+      }),
+    ]);
+    // The session is as it was: a remove moves none.
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      sessions: [{ id: "c-1", state: "running" }],
+    });
+  });
+
   it("wakes a session cut off in the middle, saying how, and gives up after three in a row", async () => {
     const f = await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
@@ -1931,6 +2452,82 @@ describe("a container runner", () => {
       state: "asleep",
       why: "failed: stopped 3 times in a row while it worked, the last time because its container stopped (exit code 137)",
     });
+  });
+
+  /** c-1 asleep, and a wake for it taken by its container, started at the time this returns. */
+  const wakeTaken = async (): Promise<{
+    readonly f: ReturnType<typeof fakes>;
+    readonly wake: unknown;
+    readonly start: number;
+  }> => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep" });
+    const job = firstJob("c-1");
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { kind: "wake", agent: job.spec.agent, session: "c-1" },
+    });
+    await later(0);
+    const start = Date.now();
+    const wake = await takeAs();
+    expect(wake).toMatchObject({ kind: "wake", session: "c-1" });
+    return { f, wake, start };
+  };
+
+  it("offers a job its ended container had taken again at once, with a container booted for it", async () => {
+    const { f, wake, start } = await wakeTaken();
+    // Everything in the container killed as it woke the session: nothing answers the wake, and the
+    // engine hears the end only when githostd hasn't asked for work for SILENT_BUSY_MS (10 minutes)
+    // and a check (1): past the wake's lease, and short of its boot ask's give-up.
+    await later(11 * 60_000);
+    const boots = f.boots.length;
+    await endReport(
+      "githostd stopped reporting, and its container was ended",
+      start,
+    );
+    await later(0);
+    expect(f.boots.length).toBe(boots + 1);
+    // The next container gets its own while to boot: it asks for work 9 minutes on.
+    await later(9 * 60_000);
+    // Its first take is that wake, not its failure.
+    expect(await takeAs()).toMatchObject({
+      id: idOf(wake),
+      kind: "wake",
+      session: "c-1",
+    });
+    expect(
+      f.sent.filter((m) => m.why?.includes("never answered") === true),
+    ).toEqual([]);
+    expect(f.sent.filter((m) => m.why?.startsWith("failed") === true)).toEqual(
+      [],
+    );
+  });
+
+  it("frees what an ended container took once, however often its end is told", async () => {
+    const { f, wake, start } = await wakeTaken();
+    await later(3 * 60_000);
+    await endReport(
+      "githostd stopped reporting, and its container was ended",
+      start,
+    );
+    await later(0);
+    // The next container takes the wake; the engine, not having heard an answer, tells the end again.
+    expect(idOf(await takeAs())).toBe(idOf(wake));
+    const boots = f.boots.length;
+    await endReport(
+      "githostd stopped reporting, and its container was ended",
+      start,
+    );
+    await later(0);
+    expect(f.boots.length).toBe(boots);
+    // The wake stays with the container that took it: nobody takes it twice.
+    expect(await takeAs()).toBeNull();
+    // That container's own end frees it.
+    await endReport("its container stopped", start + 60_000);
+    await later(0);
+    expect(idOf(await takeAs())).toBe(idOf(wake));
   });
 
   it("counts afresh once the session has gone to sleep by itself", async () => {

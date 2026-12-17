@@ -199,6 +199,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
   return {
     domain: {
       receivePack: unused,
+      follow: async () => "unknown" as const,
       uploadPack: unused,
       importPack: unused,
       code: (_, req): Promise<CodeResult> => {
@@ -222,6 +223,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
     },
     service: { concat: unused },
     reader: {
+      follow: async () => "unknown" as const,
       uploadPack: () => Promise.reject(new Error("not a reader call")),
     },
   };
@@ -344,7 +346,7 @@ describe("RepoService /code", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: false, moved: true },
+          { kept: [], moved: true },
           Date.now(),
         );
       },
@@ -603,6 +605,44 @@ describe("RepoService /code", () => {
               { url: "https://example.com/s/0", via: "push" },
               { url: "https://example.com/s/1", via: "trailer" },
             ],
+          },
+        },
+      ],
+    });
+  });
+
+  it("shows a squash's trailers as carried by the squash, and nobody else's", async () => {
+    await repository(3177, "squashed", "public", REFS, () => ({
+      ok: true,
+      value: [engineCommit(TAGGED, ["https://example.com/s/1"])],
+    }));
+    // A merge squashed a pull into TAGGED: its trailers are the pull's sessions.
+    await runInDurableObject(stub(3177), (_o, state) => {
+      ProvenanceSql.recordCommits(
+        state.storage.sql,
+        [TAGGED],
+        {
+          act: actOf(11, null, { login: "acme" }),
+          reason: "merge",
+          session: null,
+        },
+        7,
+        5_000,
+      );
+      ProvenanceSql.markSquashed(state.storage.sql, TAGGED);
+    });
+    const out = await codeClient.read(access(stranger, serviceEngine([])), {
+      repo: { owner: "acme", name: "squashed" },
+      action: "log",
+      params: { ref: "v1", limit: 1 },
+    });
+    expect(out).toMatchObject({
+      ok: true,
+      value: [
+        {
+          oid: TAGGED,
+          provenance: {
+            sessions: [{ url: "https://example.com/s/1", via: "squash" }],
           },
         },
       ],

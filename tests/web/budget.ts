@@ -27,7 +27,13 @@ const PAGES_FORWARD = 3;
 /** Server islands: rendered by the Worker at /_server-islands/<name>, audited by their component
  *  (relative to apps/web/src/pages, as the pages are). */
 const ISLAND_FILE = "../components/docs/DocsHeader.astro";
-const ISLANDS = new Map([["/_server-islands/DocsHeader", ISLAND_FILE]]);
+const SPENT_FILE = "../components/standing/Spent.astro";
+const ISSUE_SPENT_FILE = "../components/standing/IssueSpent.astro";
+const ISLANDS = new Map([
+  ["/_server-islands/DocsHeader", ISLAND_FILE],
+  ["/_server-islands/Spent", SPENT_FILE],
+  ["/_server-islands/IssueSpent", ISSUE_SPENT_FILE],
+]);
 
 /**
  * What a page may cost more on the same URL once there is more to show: a read it makes only when
@@ -89,9 +95,14 @@ export const CEILINGS: Record<string, number> = {
   // card's blob read and the commit, and redirects before the README; Start a project adds POST
   // /projects. Filters, swimlanes and the list are drawn from the same board read.
   "[owner]/[repo]/projects/index.astro": 9,
-  "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), what someone said to a guess (only when someone has) and the one just sent, plus the shell's fixed calls
+  "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), the last few days' comments, for what the viewer asked their agents (only when signed in and some agent has said something here), plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
-  "[owner]/[repo]/issues/[...path].astro": 9, // an issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare assignee is), the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
+  // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
+  // assignee is), the file rendered, plus the shell's fixed calls: 9. A post that's made redirects (the
+  // entry and the state). A refused comment, edit, close or reopen draws the page again from the post's
+  // own read, with what was typed kept: the page's 9, plus the people its comment names (1) and the
+  // refused write (1). A refused delete or Convert redirects.
+  "[owner]/[repo]/issues/[...path].astro": 11,
   // The older board address: a 301, or the board (9, above) of a folder named board or overview.
   "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
@@ -144,6 +155,14 @@ export const CEILINGS: Record<string, number> = {
   "notifications/[id].astro": 6, // the shell's, the thread, marking it read; a reply sends instead of reading (POST /api/v3/users/:login/messages)
   "orgs/[org]/agents.astro": 9, // the org (who you are in it) and its agents, plus the shell's fixed calls
   "orgs/[org]/people.astro": 7,
+  // A Project (GitHub's Projects v2, lib/projects/project-page.ts): the shell's 2, the directory's
+  // number (1), then the Project's. /projects/:n asks its views (1) for the first, and redirects. A
+  // view asks its Grid (1), which answers the tabs and the caller's role too, and a cell's Load more
+  // its page beside the Grid (+1).
+  "orgs/[org]/projects/[n]/index.astro": 4,
+  "orgs/[org]/projects/[n]/views/[v].astro": 5,
+  "users/[user]/projects/[n]/index.astro": 4,
+  "users/[user]/projects/[n]/views/[v].astro": 5,
   "orgs/[org]/invitation.astro": 5, // the caller's pending memberships (one call); answering is one more, then a redirect
   "orgs/[org]/settings.astro": 14, // with a team open, its id, members and their names; 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans, +1 pending invitations
   "orgs/[org]/teams/index.astro": 6, // the org (directory, account, who you are in it), its teams, plus the shell's fixed calls
@@ -207,10 +226,18 @@ export const CEILINGS: Record<string, number> = {
   // The docs' header, a server island the prerendered pages ask for: signed in, the shell's two
   // calls (who, the unread dot); signed out, none.
   [ISLAND_FILE]: 2,
+  // What agents spent on a repository's issues, Standing's island (program #389): the shell's two,
+  // the Repo's rows (1), one readers ask per owner, at most 2, and the agents' names (2).
+  [SPENT_FILE]: 7,
+  // "Spent on this" in an issue's sidebar, the same reads for one issue: the shell's two, its rows
+  // (1), one readers ask per owner, at most 2, and the agents' names (2).
+  [ISSUE_SPENT_FILE]: 7,
   // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
   "join/claim.astro": 3,
   "join/refused.astro": 2,
   "orgs/[org]/settings/audit-log.astro": 8,
+  // The shell's 2, readOrg's 4 and the Tenant's list of types; a form, readOrg and one write.
+  "orgs/[org]/settings/issue-types.astro": 7,
   "orgs/[org]/settings/repositories.astro": 8,
   "settings/repositories.astro": 6,
   // Downloads, and deleted repositories to restore: the shell's 2, then what each file's header says.

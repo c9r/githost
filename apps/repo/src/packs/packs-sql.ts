@@ -21,6 +21,9 @@ import migration0010 from "../../migrations/packs/0010-covers.sql";
 import migration0011 from "../../migrations/packs/0011-reach.sql";
 import migration0012 from "../../migrations/packs/0012-receive-upload.sql";
 import migration0013 from "../../migrations/packs/0013-cover-base.sql";
+import migration0014 from "../../migrations/packs/0014-cover-floor.sql";
+import migration0015 from "../../migrations/packs/0015-cover-reach.sql";
+import migration0016 from "../../migrations/packs/0016-cover-flight.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -48,6 +51,9 @@ const packsMigrations: readonly Migration[] = [
     sql: migration0012,
   },
   { aspect: "packs", version: 13, name: "cover-base", sql: migration0013 },
+  { aspect: "packs", version: 14, name: "cover-floor", sql: migration0014 },
+  { aspect: "packs", version: 15, name: "cover-reach", sql: migration0015 },
+  { aspect: "packs", version: 16, name: "cover-flight", sql: migration0016 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -86,8 +92,28 @@ const UNKNOWN_TIP = "unknown";
  * pushed since the last scan unreadable by id until the next: a CI checkout of a main that had moved on.
  */
 const MOVED_TIP = "moved";
+/**
+ * The same mark naming the tip that moved away (markMoved): `moved:<old tip>`. Read by id as MOVED_TIP
+ * is, and cleared by MovedOps.reach once the refs as they are reach that tip again, which MOVED_TIP
+ * itself never is: a scan or a rewrite clears it.
+ */
+const MOVED_PREFIX = "moved:";
+const movedMark = (oid: string): string => MOVED_PREFIX + oid;
 /** More stray tips than this aren't named: every fetch reads the row. */
 const MAX_STRAY = 64;
+
+/**
+ * A pack's stray tips as kept, at most MAX_STRAY: past it, the named moves fold into MOVED_TIP (still
+ * readable by id), and past it still, the whole list is UNKNOWN_TIP.
+ */
+function capStray(tips: readonly string[]): string[] {
+  const all = [...new Set(tips)];
+  if (all.length <= MAX_STRAY) return all;
+  const folded = [
+    ...new Set(all.map((t) => (t.startsWith(MOVED_PREFIX) ? MOVED_TIP : t))),
+  ];
+  return folded.length <= MAX_STRAY ? folded : [UNKNOWN_TIP];
+}
 
 /**
  * What's known of the objects a new pack shares with the listed ones. `counted`: `duplicates` of them
@@ -226,7 +252,7 @@ function insertPack(
   const counted = overlap.kind === "counted" ? overlap.duplicates : 0;
   const duplicates = unseen ? Math.max(counted, 1) : counted;
   const cut = duplicates === 0 ? pack.cut : null;
-  const stray = [...new Set(pack.stray)];
+  const stray = capStray(pack.stray ?? []);
   sql.exec(
     "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray, hidden, judged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     pack.key,
@@ -238,11 +264,7 @@ function insertPack(
     cut === null ? null : cut.bottom.join(","),
     cut === null ? null : cut.heads.join(","),
     pack.merged === null ? null : pack.merged.join(","),
-    stray.length === 0
-      ? null
-      : stray.length > MAX_STRAY
-        ? UNKNOWN_TIP
-        : stray.join(","),
+    stray.length === 0 ? null : stray.join(","),
     pack.hidden === true ? 1 : 0,
     pack.judged === true ? 1 : 0,
   );
@@ -270,6 +292,80 @@ function markUnknown(
     `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0${only}`,
     mark,
   );
+}
+
+/**
+ * A deletion or forced update of each of `tips` (ReclaimOps.noteHidden): every pack that isn't hidden is
+ * marked `moved:<tip>` for each, a mark MovedOps.reach clears once the refs reach that tip again. A
+ * pack that already holds MAX_STRAY tips, or MOVED_TIP or UNKNOWN_TIP (which cover any further move),
+ * takes MOVED_TIP instead: cleared only by a scan, as every move's mark was before marks were named.
+ */
+function markMoved(sql: SqlStorage, tips: readonly string[]): void {
+  for (const tip of new Set(tips))
+    sql.exec(
+      "UPDATE packs SET stray = CASE " +
+        "WHEN stray IS NULL THEN ?1 " +
+        "WHEN instr(',' || stray || ',', ',' || ?2 || ',') > 0 OR instr(',' || stray || ',', ',' || ?3 || ',') > 0 THEN stray " +
+        "WHEN length(stray) - length(replace(stray, ',', '')) + 1 >= ?4 THEN stray || ',' || ?2 " +
+        "ELSE stray || ',' || ?1 END " +
+        "WHERE hidden = 0 AND instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0",
+      movedMark(tip),
+      MOVED_TIP,
+      UNKNOWN_TIP,
+      MAX_STRAY,
+    );
+}
+
+/** The tips named by packs' `moved:` marks, at most `limit`, in the order the packs were listed. */
+function selectMovedTips(sql: SqlStorage, limit: number): string[] {
+  const tips = new Set<string>();
+  for (const { stray } of sql
+    .exec<{ stray: string }>(
+      "SELECT stray FROM packs WHERE instr(stray, ?) > 0 ORDER BY seq",
+      MOVED_PREFIX,
+    )
+    .toArray())
+    for (const t of split(stray))
+      if (t.startsWith(MOVED_PREFIX)) {
+        tips.add(t.slice(MOVED_PREFIX.length));
+        if (tips.size >= limit) return [...tips];
+      }
+  return [...tips];
+}
+
+/**
+ * Take the `moved:` marks of `tips` off every pack: `reached`, the refs reach each again, so the mark
+ * goes; `folded`, it couldn't be shown, so it becomes MOVED_TIP, left to the scan. A pack left with no
+ * stray tip is streamed again.
+ */
+function clearMoved(
+  sql: SqlStorage,
+  tips: readonly string[],
+  how: "reached" | "folded",
+): void {
+  if (tips.length === 0) return;
+  const marks = new Set(tips.map(movedMark));
+  for (const { key, stray } of sql
+    .exec<{ key: string; stray: string }>(
+      "SELECT key, stray FROM packs WHERE instr(stray, ?) > 0",
+      MOVED_PREFIX,
+    )
+    .toArray()) {
+    const was = split(stray);
+    if (!was.some((t) => marks.has(t))) continue;
+    const left = [
+      ...new Set(
+        was.flatMap((t) =>
+          !marks.has(t) ? [t] : how === "folded" ? [MOVED_TIP] : [],
+        ),
+      ),
+    ];
+    sql.exec(
+      "UPDATE packs SET stray = ? WHERE key = ?",
+      left.length === 0 ? null : left.join(","),
+      key,
+    );
+  }
 }
 
 /** Whether the list has a hidden pack. */
@@ -797,9 +893,10 @@ function selectReadable(sql: SqlStorage): {
   const reach = selectReach(sql);
   const fresh = sql
     .exec<{ key: string }>(
-      "SELECT key FROM packs WHERE (stray IS NULL OR stray = ?2) AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
+      // Every mark a move's: MOVED_TIP or `moved:<tip>`. The others are object ids (hex) or UNKNOWN_TIP,
+      // so a mark starting with anything but "m" is one a read by id mayn't be given.
+      "SELECT key FROM packs WHERE (stray IS NULL OR (',' || stray) NOT GLOB '*,[^m]*') AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
       reach?.seq ?? null,
-      MOVED_TIP,
     )
     .toArray()
     .map((r) => r.key);
@@ -1364,8 +1461,9 @@ function setWorkCursor(
 }
 
 /**
- * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, or the output of a job
- * not yet ended. One query, whatever the number of keys.
+ * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, the output of a job
+ * not yet ended, or a cover being built or serving (a base lives as long as its ref, often past
+ * the sweep's day). One query, whatever the number of keys.
  */
 function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
   if (keys.length === 0) return new Set();
@@ -1375,7 +1473,8 @@ function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
         `SELECT value AS key FROM json_each(?) WHERE value IN (SELECT key FROM packs)
            OR value IN (SELECT key FROM pack_garbage)
            OR value IN (SELECT pack_key FROM receives)
-           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)`,
+           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)
+           OR value IN (SELECT key FROM pack_covers WHERE state IN ('running', 'reported', 'ready'))`,
         JSON.stringify(keys),
       )
       .toArray()
@@ -1706,8 +1805,11 @@ export {
   REMOVAL_ROOTS,
   selectRootsPage,
   nameStray,
+  clearMoved,
+  markMoved,
   markUnknown,
   MOVED_TIP,
+  selectMovedTips,
   hasHidden,
   reachStray,
   replaceInPlace,

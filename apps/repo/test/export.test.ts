@@ -8,13 +8,15 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
+import type { Migration } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
+import * as ExportOps from "../src/export/export-ops.ts";
 import * as ExportSql from "../src/export/export-sql.ts";
 import { EXPORTED, NOT_EXPORTED } from "../src/export/export-tables.ts";
-import type { Manifest } from "../src/export/export.ts";
+import { HOLD_MS, type Manifest } from "../src/export/export.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RestoreOps from "../src/export/restore-ops.ts";
-import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import { MIGRATIONS, type RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
 import * as Said from "../src/said/said.ts";
@@ -220,6 +222,20 @@ describe("export: the tables", () => {
 });
 
 describe("RepoService /export", () => {
+  it("never copies what each agent spent on each issue here (rev-auth, program #389)", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO costs (subject, agent_id, budget_id, owner_id, micro_usd, at) VALUES ('#1', ?, 1, 1, 4200000, 1)",
+        OTHER_ID,
+      );
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    expect(m.tables.map((t) => t.name)).not.toContain("costs");
+    const res = await call(r.name, "GET", `/${m.id}/tables/costs`);
+    expect(res.status).toBe(404);
+  });
+
   it("snapshots a moment: rows changed, removed or added after it are paged as they were", async () => {
     const r = await repository("private");
     const pack = "r" + String(r.repoId) + "/1-x.pack";
@@ -317,7 +333,18 @@ describe("RepoService /export", () => {
       });
     expect(await collectable()).toEqual([]);
     expect((await call(r.name, "DELETE", "/" + m.id)).status).toBe(204);
-    expect(await collectable()).toEqual([pack]);
+    // Unpinned, it's collectable once a grace from the unpin has passed, however long it was
+    // garbage before: a download begun under the snapshot has the grace to finish (rev-wire).
+    const after = (dt: number): Promise<string[]> =>
+      sql(r.repoId, (s) =>
+        PacksSql.selectCollectable(
+          s,
+          Date.now() + dt - PacksSql.COLLECT_GRACE_MS,
+          10,
+        ),
+      );
+    expect(await after(0)).toEqual([]);
+    expect(await after(PacksSql.COLLECT_GRACE_MS + 1000)).toEqual([pack]);
     // B-2: an export that's gone is 404, and its triggers and saved rows went with it.
     expect(
       await body(await call(r.name, "GET", "/" + m.id), 404),
@@ -331,6 +358,295 @@ describe("RepoService /export", () => {
           .toArray(),
       ),
     ).toEqual([]);
+  });
+
+  it("a migration that adds a column and fills it runs under an open snapshot, which a backup goes on reading as it was", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+        A,
+      );
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    // A deploy mid-backup (githost.ai, 2026-12-17: issues/21 dropped githost/githost's snapshot
+    // mid-download). The fill fires the snapshot's trigger inside the migration (rev-wire).
+    const backfill: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "backfill",
+      sql: "ALTER TABLE refs ADD COLUMN later INTEGER; UPDATE refs SET later = 1;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, backfill]);
+      },
+    );
+    // Writes go on after it, and the page still reads the moment, with the moment's columns.
+    await sql(r.repoId, (s) => {
+      s.exec("UPDATE refs SET oid = ?, later = 2", B);
+      s.exec("UPDATE repo SET pushed_at = 2");
+    });
+    type Page = { columns: string[]; rows: unknown[][] };
+    const refs = await body<Page>(
+      await call(r.name, "GET", `/${m.id}/tables/refs`),
+    );
+    expect(refs).toMatchObject({
+      columns: ["name", "oid", "peeled"],
+      rows: [["refs/heads/main", A, null]],
+    });
+  });
+
+  it("a migration that drops a column the snapshot copies drops the snapshot, and migrates", async () => {
+    const r = await repository("private");
+    const extra: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "extra",
+      sql: "ALTER TABLE refs ADD COLUMN later INTEGER;",
+    };
+    const gone: Migration = {
+      aspect: "later",
+      version: 2,
+      name: "gone",
+      sql: "ALTER TABLE refs DROP COLUMN later;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, extra]);
+      },
+    );
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, extra, gone]);
+      },
+    );
+    expect(
+      await sql(r.repoId, (s) => ({
+        columns: s
+          .exec<{ name: string }>("SELECT name FROM pragma_table_info('refs')")
+          .toArray()
+          .map((c) => c.name),
+        left: s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
+          )
+          .toArray(),
+      })),
+    ).toEqual({ columns: ["name", "oid", "peeled"], left: [] });
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+  });
+
+  it("a migration that renames a column the snapshot holds leaves it short: it's dropped after", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const renamed: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "renamed",
+      sql: "ALTER TABLE refs RENAME COLUMN peeled TO peeled_oid;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, renamed]);
+      },
+    );
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO refs (name, oid, peeled_oid) VALUES ('refs/heads/x', ?, NULL)",
+        A,
+      );
+      s.exec("UPDATE refs SET oid = ?", B);
+    });
+  });
+
+  it("a migration that rebuilds a table the snapshot holds drops it: its rowids may be others now (rev-wire)", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      for (const n of ["a", "b", "c"])
+        s.exec(
+          "INSERT INTO refs (name, oid, peeled) VALUES (?, ?, NULL)",
+          "refs/heads/" + n,
+          A,
+        );
+      s.exec("DELETE FROM refs WHERE name = 'refs/heads/a'");
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    // The copy renumbers: b and c take rowids 1 and 2, where the moment had 2 and 3.
+    const rebuilt: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "rebuilt",
+      sql:
+        "CREATE TABLE refs_new (name TEXT PRIMARY KEY, oid TEXT NOT NULL, peeled TEXT);" +
+        "INSERT INTO refs_new (name, oid, peeled) SELECT name, oid, peeled FROM refs ORDER BY rowid;" +
+        "DROP TABLE refs; ALTER TABLE refs_new RENAME TO refs;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, rebuilt]);
+      },
+    );
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
+          )
+          .toArray(),
+      ),
+    ).toEqual([]);
+  });
+
+  it("a rebuild that renames the table away first drops the snapshot, even with the old one left: its triggers went with it", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const away: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "away",
+      sql:
+        "ALTER TABLE refs RENAME TO refs_old;" +
+        "CREATE TABLE refs (name TEXT PRIMARY KEY, oid TEXT NOT NULL, peeled TEXT);" +
+        "INSERT INTO refs (name, oid, peeled) SELECT name, oid, peeled FROM refs_old;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, away]);
+      },
+    );
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+  });
+
+  it("a snapshot whose triggers copy `*` (older code) is dropped before migrating", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    await sql(r.repoId, (s) => {
+      s.exec('DROP TRIGGER "_x_u_refs"');
+      s.exec(
+        'CREATE TRIGGER "_x_u_refs" BEFORE UPDATE ON refs BEGIN INSERT INTO "_x_o_refs" SELECT rowid, * FROM refs WHERE rowid = OLD.rowid; END',
+      );
+    });
+    const later: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "later",
+      sql: "ALTER TABLE refs ADD COLUMN later INTEGER; UPDATE refs SET later = 1;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, later]);
+      },
+    );
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+    // A snapshot under the current migrations is kept by a wake.
+    const kept = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    await runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
+      instance.context = undefined;
+      instance.initContext();
+    });
+    expect((await call(r.name, "GET", "/" + kept.id)).status).toBe(200);
+  });
+
+  it("counts in people only ids an account can have: every one counted is served (plain-actions, 2026-12-17)", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO watches (account_id, watch_id, ref, paths, created_at, updated_at) VALUES (-5, 'w1', 'main', '[]', 1, 1)",
+      );
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const people = m.tables.find((t) => t.name === "people");
+    const served = await body<{ rows: unknown[][] }>(
+      await call(r.name, "GET", `/${m.id}/tables/people`),
+    );
+    expect(served.rows.length).toBe(people?.rows);
+    expect(served.rows.map((row) => row[0])).not.toContain(-5);
+  });
+
+  it("holds a snapshot while its client reads, and drops it HOLD_MS after the last read: a dead client frees the repository", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const until = (): Promise<number | undefined> =>
+      sql(
+        r.repoId,
+        (s) =>
+          s
+            .exec<{ u: number }>(
+              "SELECT until AS u FROM exports WHERE export_id = ?",
+              m.id,
+            )
+            .toArray()
+            .at(0)?.u,
+      );
+    const expireNow = (): Promise<void> =>
+      runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no repository");
+        ExportOps.expire(context, m.id);
+      });
+    const waiting = (): Promise<number[]> =>
+      sql(r.repoId, (s) =>
+        s
+          .exec<{ at: number }>(
+            "SELECT scheduled AS at FROM actor_queue WHERE type = 'export/expire' ORDER BY scheduled",
+          )
+          .toArray()
+          .map((q) => q.at),
+      );
+    // A start holds it HOLD_MS, not a day, with one expire waiting at its end.
+    const started = (await until()) ?? 0;
+    expect(started - Date.now()).toBeLessThanOrEqual(HOLD_MS);
+    expect(started - Date.now()).toBeGreaterThan(HOLD_MS - 60_000);
+    expect(await waiting()).toEqual([started]);
+    // A read holds it again: the manifest (which every object read starts with), a page.
+    await sql(r.repoId, (s) =>
+      s.exec("UPDATE exports SET until = ? WHERE export_id = ?", 1, m.id),
+    );
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(200);
+    const read = (await until()) ?? 0;
+    expect(read).toBeGreaterThan(Date.now() + HOLD_MS - 60_000);
+    await sql(r.repoId, (s) =>
+      s.exec("UPDATE exports SET until = ? WHERE export_id = ?", 1, m.id),
+    );
+    expect(
+      (await call(r.name, "GET", `/${m.id}/tables/refs?after=0`)).status,
+    ).toBe(200);
+    expect((await until()) ?? 0).toBeGreaterThan(Date.now() + HOLD_MS - 60_000);
+    // The expire at a hold that a read moved on keeps it, and looks again at the new end.
+    await sql(r.repoId, (s) => s.exec("DELETE FROM actor_queue"));
+    await expireNow();
+    const held = (await until()) ?? 0;
+    expect(await waiting()).toEqual([held]);
+    // Its client stops reading: past its hold, the expire drops it, and the repository's writes
+    // go on whatever a deploy did to its tables meanwhile.
+    await sql(r.repoId, (s) =>
+      s.exec("UPDATE exports SET until = ? WHERE export_id = ?", 1, m.id),
+    );
+    await expireNow();
+    expect(await until()).toBeUndefined();
+    expect(
+      await sql(r.repoId, (s) => {
+        s.exec("ALTER TABLE repo ADD COLUMN later INTEGER");
+        s.exec("UPDATE repo SET pushed_at = 3");
+        return s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
+          )
+          .toArray();
+      }),
+    ).toEqual([]);
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
   });
 
   it("lists and serves its objects by path, and no path outside them (B-4, B-5)", async () => {

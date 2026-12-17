@@ -7,6 +7,7 @@ import type * as CrossRefsPort from "../repo/cross-refs-port.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
 import * as Issues from "./issues.ts";
+import type * as IssuesSql from "./issues-sql.ts";
 
 type Body = Readonly<Record<string, unknown>>;
 
@@ -320,8 +321,8 @@ function parsePromotion(body: unknown): {
 }
 
 /** POST /issues/:n/cross-references: the source as another Repo sends it (issues-xref.ts). */
-/** The longest sentence a cross-reference carries (issues-xref.ts MAX_SENTENCE). */
-const MAX_SENTENCE = 300;
+/** The most a cross-reference's words may be (issues-xref.ts MAX_SENTENCE). */
+const MAX_SENTENCE = 400;
 
 function parseCrossReference(body: unknown): CrossRefsPort.Source {
   const b = record(body);
@@ -348,6 +349,20 @@ function parseSaid(v: unknown): CrossRefsPort.Said {
     title,
     sentence: str(s["sentence"], "said.sentence").slice(0, MAX_SENTENCE),
   };
+}
+
+/** POST /issues/import: `{path}`, an issue file's path in the repository. */
+function parseImport(body: unknown): { readonly path: string } {
+  const b = record(body);
+  const path = str(b["path"], "path");
+  if (
+    path === "" ||
+    path.length > MAX_PATH ||
+    path.startsWith("/") ||
+    path.split("/").includes("..")
+  )
+    contract("path must be an issue file's path in the repository");
+  return { path };
 }
 
 /** PUT /issues/:n/lock (an empty body locks without a reason). */
@@ -526,6 +541,7 @@ function parseSubscribed(body: unknown): boolean {
 }
 
 export {
+  parseImport,
   parseSubscribed,
   MAX_TEXT,
   MAX_PATH,
@@ -577,3 +593,37 @@ export {
   parseIssueQuery,
   parseLinkNumbers,
 };
+
+/** The most mentions heard one Inbox tells a repository at once. */
+export const MAX_MENTIONS_HEARD = 100;
+
+/** POST /mentions/heard: {heard: [{seq, accountId, at, session}]}, from an agent's Inbox. */
+export function parseMentionsHeard(v: unknown): IssuesSql.MentionHeard[] {
+  const fail = (): never => {
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message:
+        "heard is a list of at most " +
+        String(MAX_MENTIONS_HEARD) +
+        " {seq, accountId, at, session}",
+    });
+  };
+  if (!isRecord(v) || !Array.isArray(v.heard)) return fail();
+  if (v.heard.length > MAX_MENTIONS_HEARD) return fail();
+  return v.heard.map((h: unknown) => {
+    if (!isRecord(h)) return fail();
+    const { seq, accountId, at, session } = h;
+    if (
+      !Number.isSafeInteger(seq) ||
+      !Number.isSafeInteger(accountId) ||
+      !Number.isSafeInteger(at) ||
+      (session !== null && typeof session !== "string") ||
+      typeof seq !== "number" ||
+      typeof accountId !== "number" ||
+      typeof at !== "number"
+    )
+      return fail();
+    return { seq, accountId, at, session };
+  });
+}

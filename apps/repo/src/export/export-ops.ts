@@ -2,12 +2,16 @@
 // Every route is the repository's admins' (members:admin, B-1) on api's S(api, export). Each call
 // is one SQL transaction and at most one directory read: the owner's login at the start, or a
 // page of `people`'s logins.
-import type { SqlStorage } from "@cloudflare/workers-types";
+import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import { appliedMigrations } from "@githost/lib/migrate";
+import {
+  appliedMigrations,
+  applyAspectMigrations,
+  type Migration,
+} from "@githost/lib/migrate";
 import { opened } from "../git/git.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
@@ -20,7 +24,7 @@ import {
   API_ADMIN,
   API_EXPORT,
   EXPORT_FORMAT,
-  KEEP_MS,
+  HOLD_MS,
   PEOPLE,
   PEOPLE_PAGE,
   type Manifest,
@@ -96,7 +100,7 @@ async function start(access: Repo.ContextAccess): Promise<Manifest> {
       prefixes: PREFIXES,
       not_exported: NOT_EXPORTED,
     };
-    const until = now + KEEP_MS;
+    const until = now + HOLD_MS;
     ExportSql.insert(context.sql, m, tops, until);
     QueueSql.enqueue<ExportActor.Message>(
       context.sql,
@@ -113,7 +117,14 @@ async function manifest(
   id: string,
 ): Promise<Manifest> {
   await admin(access);
-  return (ExportSql.select(access.context.sql, id) ?? noSuchExport()).manifest;
+  const open = ExportSql.select(access.context.sql, id) ?? noSuchExport();
+  hold(access.context, id);
+  return open.manifest;
+}
+
+/** A read of the open export `id`: its client is there, so it's held HOLD_MS again. */
+function hold(context: Repo.Context, id: string): void {
+  ExportSql.hold(context.sql, id, Date.now() + HOLD_MS);
 }
 
 /** A page of `table` as it was at the snapshot's moment, after row `after` (B-3). */
@@ -126,6 +137,7 @@ async function page(
   await admin(access);
   const { context } = access;
   const open = ExportSql.select(context.sql, id) ?? noSuchExport();
+  hold(context, id);
   const t = open.manifest.tables.find((x) => x.name === table);
   if (t === undefined)
     throw new HttpError({
@@ -133,13 +145,7 @@ async function page(
       type: "not-found",
       message: "no such table in this export",
     });
-  // An upgrade in the middle may have changed tables under the triggers: the moment is lost.
-  if (!ExportSql.sameMigrations(context.sql, open.manifest))
-    throw new HttpError({
-      status: 409,
-      type: "export-gone",
-      message: "githost was upgraded during this export",
-    });
+  // An upgrade in the middle kept the snapshot only if it left it whole (ExportOps.migrate).
   if (table === PEOPLE) {
     const ids = ExportSql.selectPeople(context.sql, after, PEOPLE_PAGE);
     const logins =
@@ -173,12 +179,66 @@ function end(context: Repo.Context): void {
   CollectOps.rearm(context.sql, Date.now());
 }
 
-/** export/expire: the snapshot `id` is dropped if it's still open and its time is up. */
+/**
+ * export/expire: the snapshot `id` is dropped if it's still open and unread for HOLD_MS; one read
+ * since is looked at again when its hold ends. One message is waiting for each open export.
+ */
 function expire(context: Repo.Context, id: string): void {
   context.storage.transactionSync(() => {
     const open = ExportSql.select(context.sql, id);
-    if (open !== undefined && open.until <= Date.now()) end(context);
+    if (open === undefined) return;
+    if (open.until <= Date.now()) end(context);
+    else
+      QueueSql.enqueue<ExportActor.Message>(
+        context.sql,
+        { type: "export/expire", id },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: open.until },
+      );
   });
 }
 
-export { admin, drop, expire, manifest, page, start };
+/**
+ * The Domain's migrations, run under an open export snapshot where they can be: its triggers name
+ * the columns they copy, so a migration that adds a column (nearly all of them) leaves it whole,
+ * and a backup reading it through a deploy goes on. It's dropped only where it has to be: before
+ * the migrations if its triggers are an older code's `*` copies (ExportSql.dropBeforeMigrating);
+ * if a migration fails under it (a column its trigger names dropped), and then the migrations run
+ * again without it; or after them if they left it short (ExportSql.keepAfterMigrating). An
+ * upgrade never leaves a snapshot's triggers failing the repository's writes or its migrations.
+ */
+function migrate(
+  storage: DurableObjectStorage,
+  list: readonly Migration[],
+): void {
+  let dropped = storage.transactionSync(() =>
+    ExportSql.dropBeforeMigrating(storage.sql),
+  );
+  try {
+    applyAspectMigrations(storage, list);
+  } catch (error) {
+    // Each migration is its own transaction, so the one that failed left nothing behind.
+    if (!storage.transactionSync(() => ExportSql.hasSnapshot(storage.sql)))
+      throw error;
+    console.warn(
+      "export: a migration failed under a snapshot; dropping it and migrating again",
+      error,
+    );
+    storage.transactionSync(() => {
+      ExportSql.drop(storage.sql);
+    });
+    dropped = true;
+    applyAspectMigrations(storage, list);
+  }
+  const after = storage.transactionSync(() =>
+    ExportSql.keepAfterMigrating(storage.sql),
+  );
+  if (after === "kept")
+    console.log("export: a snapshot was kept through an upgrade");
+  if (!dropped && after !== "dropped") return;
+  storage.transactionSync(() => {
+    CollectOps.rearm(storage.sql, Date.now());
+  });
+  console.warn("export: a snapshot an upgrade outlived was dropped");
+}
+
+export { admin, drop, expire, hold, manifest, migrate, page, start };

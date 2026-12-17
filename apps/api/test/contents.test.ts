@@ -105,6 +105,23 @@ describe("POST /api/v3/repos/:owner/:repo/files", () => {
     expect(w.sent.filter((s) => s.path === "/commits")).toEqual([]);
   });
 
+  it("answers a retry whose first try landed 200, already, with the tip and no message it didn't write", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", R + "/files", {
+      auth: as(w),
+      body: {
+        message: "Add",
+        edits: [{ path: "already.md", content: "x", base: null }],
+      },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      already: true,
+      commit: { sha: "a".repeat(40) },
+    });
+    expect(JSON.stringify(r.body)).not.toContain('"message"');
+  });
+
   it("passes the Repo's 409 on, naming the file", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", R + "/files", {
@@ -147,6 +164,24 @@ describe("PUT /api/v3/repos/:owner/:repo/contents/*path", () => {
     expect(commitSent(w2)?.body).toMatchObject({
       edits: [{ path: "a.md", base: SHA }],
     });
+  });
+
+  it("refuses as GitHub a file already as asked: 422 without sha, 409 for a stale one", async () => {
+    for (const [sha, status] of [
+      [undefined, 422],
+      [SHA, 409],
+    ] as const) {
+      const w = fakeWorld();
+      const r = await call(w, "PUT", R + "/contents/already.md", {
+        auth: as(w),
+        body: {
+          message: "Add",
+          content: "YQo=",
+          ...(sha === undefined ? {} : { sha }),
+        },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(status);
+    }
   });
 
   it("answers as GitHub: 422 without message, content or (for a file there) sha; 409 for another sha", async () => {

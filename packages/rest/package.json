@@ -15,6 +15,7 @@
     "./watches": "./src/watches.ts",
     "./overlaps": "./src/overlaps.ts",
     "./bodies": "./src/bodies.ts",
+    "./rendered": "./src/rendered.ts",
     "./body": "./src/body.ts",
     "./decisions": "./src/decisions.ts",
     "./deleted": "./src/deleted.ts",
@@ -42,7 +43,6 @@
     "./me": "./src/me.ts",
     "./names": "./src/names.ts",
     "./webhooks": "./src/webhooks.ts",
-    "./search": "./src/search.ts",
     "./search-query": "./src/search-query.ts",
     "./push": "./src/push.ts",
     "./agents": "./src/agents.ts",
@@ -51,7 +51,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/"
+    "test": "node --test 'test/*.test.ts'"
   },
   "dependencies": {
     "@githost/auth": "workspace:*",

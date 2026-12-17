@@ -999,6 +999,9 @@ function requestReviewers(
             )
           : PullsSql.deleteReviewer(sql, change.number, kind, id);
       if (!did) return false;
+      // A person or agent asked for a review is subscribed, as on GitHub; a team's members aren't.
+      if (change.mode === "add" && kind === "account")
+        IssuesSql.subscribe(sql, change.number, [id], "review", now);
       happened(
         access,
         acting,
@@ -1072,6 +1075,8 @@ function swapReviewer(
     to !== null &&
     acting !== null &&
     PullsSql.insertReviewer(sql, number, "account", to, acting.act, now);
+  // Asked for a review, it's subscribed, as on GitHub.
+  if (added) IssuesSql.subscribe(sql, number, [to], "review", now);
   if (removed)
     happened(
       access,
@@ -1234,7 +1239,7 @@ function writeComments(
 ): void {
   const { sql } = access.context;
   comments.forEach((c, i) => {
-    const inReplyTo = c.inReplyTo ?? null;
+    let inReplyTo = c.inReplyTo ?? null;
     let at = c;
     if (inReplyTo !== null) {
       const parent = PullsSql.selectReviewCommentRow(sql, inReplyTo);
@@ -1244,6 +1249,8 @@ function writeComments(
         parent.deletedAt !== null
       )
         invalid("in_reply_to names no comment on this pull request");
+      // Threads don't nest, as GitHub's don't: a reply to a reply answers the thread's first comment.
+      inReplyTo = parent.inReplyTo ?? parent.commentId;
       // A reply sits where the comment it answers does, as GitHub's does: a path or line given
       // with it is ignored.
       at = {
@@ -1356,8 +1363,9 @@ function settleReview(
     at: now,
     reach: IssuesReach.storedReach(reach),
   });
-  // Reviewing answers the request, as on GitHub.
+  // Reviewing answers the request, and subscribes the reviewer to what's said next, as on GitHub.
   PullsSql.deleteReviewer(sql, row.number, "account", acting.actor.accountId);
+  IssuesSql.subscribe(sql, row.number, [acting.actor.accountId], "review", now);
   decide(access, row.number);
   const told = IssuesReach.payloadReach(reach);
   // The review's place in the timeline: the page reads the review itself by this id.

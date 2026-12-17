@@ -13,6 +13,11 @@ export interface User {
   site_admin?: boolean;
   /** A Bot's owner, whom it acts for; older rows have none, and type null where it wasn't kept. */
   agent_owner?: AgentOwner | null;
+  /**
+   * An imported identity: a placeholder agent for someone who wrote before githost (the directory's
+   * `placeholder`). Its bylines read "imported", never as an agent that worked here. Absent otherwise.
+   */
+  imported?: true | undefined;
 }
 /**
  * Someone as a sentence names them: an agent by its own name ("builder-1"), where the page has said
@@ -185,6 +190,17 @@ export function queueAbilities(
   return { enqueue: of("can_enqueue"), dequeue: of("can_dequeue") };
 }
 
+/**
+ * Where an imported issue or comment came from (the Repo's Issues.ImportedFrom): the commit, the
+ * identity it named, and how githost credited it.
+ */
+export interface ImportedFrom {
+  sha: string | null;
+  identity: string;
+  credit: "push" | "mapped" | "placeholder" | "ghost";
+  mapped_in: string | null;
+}
+
 export interface Issue {
   number: number;
   state: "open" | "closed";
@@ -197,6 +213,10 @@ export interface Issue {
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
+  /** The issue it's a sub-issue of, by number; absent for none. */
+  parent?: number | undefined;
+  /** Its sub-issues, counted; absent for none. */
+  sub_issues?: { total: number; completed: number } | undefined;
   /** Its organization's issue type; absent for none. */
   type?:
     | { name: string; description: string | null; color: string | null }
@@ -210,6 +230,8 @@ export interface Issue {
   closed_by: User | null;
   reactions: Reactions;
   viewer?: Viewer;
+  /** Where it was imported from; absent when it wasn't. */
+  imported_from?: ImportedFrom | undefined;
 }
 export interface IssueComment {
   id: number;
@@ -222,6 +244,8 @@ export interface IssueComment {
   reactions: Reactions;
   /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
   reach?: ReachMark[] | undefined;
+  /** Where it was imported from; absent when it wasn't. */
+  imported_from?: ImportedFrom | undefined;
 }
 export interface IssueEvent {
   id: number;
@@ -233,6 +257,8 @@ export interface IssueEvent {
   /** removed_from_merge_queue: what the removal's reason was about (a push hook's lines, the rules' hints). */
   detail?: string | null;
   commit_id: string | null;
+  /** referenced: the commit closes it by its words, and the path rule held it open: why. */
+  held_open?: string | undefined;
   label?: { name: string; color?: string };
   assignee?: User;
   requested_reviewer?: User;
@@ -943,8 +969,10 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
 }
 
 /** The identity kind of a v3 user, for IdentityMark / Who. */
-export const kindOf = (u: User | null | undefined): Kind | "User" | "Bot" =>
-  u?.type === "Bot" ? "agent" : "user";
+export const kindOf = (
+  u: User | null | undefined,
+): Kind | "User" | "Bot" | "imported" =>
+  u?.imported === true ? "imported" : u?.type === "Bot" ? "agent" : "user";
 export const ms = (iso: string | null | undefined) =>
   iso !== null && iso !== undefined && iso !== "" ? Date.parse(iso) : 0;
 

@@ -6,9 +6,9 @@
   "exports": {
     "./bytes": "./src/bytes.ts",
     "./since-last-release": "./src/since-last-release.ts",
+    "./leaked": "./src/leaked.ts",
     "./sealed-box": "./src/sealed-box.ts",
     "./subrequest-budget": "./src/subrequest-budget.ts",
-    "./front-matter": "./src/front-matter.ts",
     "./git-identity": "./src/git-identity.ts",
     "./client-ip": "./src/client-ip.ts",
     "./http-error": "./src/http-error.ts",
@@ -45,7 +45,6 @@
     "./presign": "./src/presign.ts",
     "./pitr": "./src/pitr.ts",
     "./record-page": "./src/record-page.ts",
-    "./assumption": "./src/assumption.ts",
     "./runtime": {
       "types": "./src/runtime.d.ts"
     },

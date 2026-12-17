@@ -310,7 +310,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                 </div>
                 {miConfirm === undefined && (key.mirror === null
                   ? (found.detail.visibility === "public" && key.savedByKind === "person" && <div class="set-row-side"><Button size="sm" href={`${here}?confirm=mirror#mi`} aria-label="Let the mirror push with it">Let it push with it…</Button></div>)
-                  : <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take-mirror#mi`} aria-label={`Take ${key.name} back from the mirror`}>Take it back…</Button></div>)}
+                  : <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take-mirror#mi`} ><span>Take it back…<span class="sr-only"> {key.name}, from the mirror</span></span></Button></div>)}
               </div>
               {miConfirm === "give" && (
                 <Confirm id="mi" title={`Let ${repo}’s mirror push with ${key.name}?`} action={here} value="mirror" confirm="Let it push with it" cancel={`${here}#who`} neutral>

@@ -41,7 +41,7 @@ function recordAll(
     const puts: Put[] = [];
     NotifyRecord.record(access.context, event, {
       put: (dest, item) => {
-        // Deliveries only: a decision card (record-feed) isn't a notification.
+        // Deliveries only: what reaches the Inbox as a notification.
         if (item.type === "inbox/delivery") puts.push({ dest, item });
       },
     });
@@ -335,7 +335,8 @@ describe("notify at ingest: the recorder", () => {
       from: "here",
       number: 2,
       title: "Billing",
-      words: "It runs on two servers, so #1 is wrong.",
+      words:
+        "Checked the cron. It runs on two servers, so #1 is wrong. More later.",
     });
     const quiet = out.hidden
       .find((e) => e.type === "issues.cross_referenced")

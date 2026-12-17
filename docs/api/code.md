@@ -39,6 +39,9 @@ written. Without `base`, the branch must still be at `expect`. Refused with 422:
 aren't normalized or have a `.git` segment, a file where a directory is (or the reverse), a
 delete of a missing file, other modes; 413 past 1 MiB. Permission and branch protection are a
 push's (a new branch's, with `from`). Larger changes and merges are git's.
+Asked again after its answer was lost, when every file is already as asked, it writes nothing and
+answers `200 {"commit", "old", "files", "already": true}`: `commit` is the tip that holds them
+(maybe another's commit, so its `message` isn't given), and `old` the same.
 
 **A new branch: `from`.** With `from` (a branch name, plain or `refs/heads/…`, or a commit id) and
 `branch` naming a branch that doesn't exist, the commit starts `branch` at `from`: its parent is
@@ -273,6 +276,7 @@ titles. Qualifiers:
 `label:` (repeat for all of several), `no:label|assignee`,
 `type:` an organization's issue type by name (issues only; `type:issue` and `type:pr` are `is:`'s),
 `parent-issue:owner/name#n` (its sub-issues; it reads that repository alone),
+`has:` and `no:` with `parent-issue`, `type` or `sub-issues` (issues only; a type its organization deleted is none),
 `comments:` (`>3`, `1..5`), `created:`, `updated:`, `closed:`, `merged:` (date syntax as
 above), and `repo:` (at most one; without it, every repository you can read). Any other qualifier is ignored.
 Only the first 100 results are available (422 past that). `sort=created` or `comments`, or

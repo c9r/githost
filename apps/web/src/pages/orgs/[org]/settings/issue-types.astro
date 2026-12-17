@@ -1,0 +1,151 @@
+---
+// An organization's issue types, for its owners (its Settings tab), as GitHub's page has them: the
+// list with each type's color and description, and a form to create one, edit one, turn one off or
+// on, or delete one. Each form is one write on the org's Tenant (lib/account/issue-types.ts); its
+// repositories pick the change up within a minute. A disabled type stays on the issues that have
+// it, and can't be given to more; a deleted one leaves its issues with none.
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
+import { issueTypePost, issueTypesOf, type IssueType } from "../../../../lib/account/issue-types";
+import { readOrg } from "../../../../lib/account/orgs";
+import { orgSettingsPath } from "../../../../lib/format";
+import { orgTabs } from "../../../../lib/nav";
+import { flash } from "../../../../lib/page";
+import { IssueTypes } from "@githost/repo/tenant";
+
+const { services } = Astro.locals;
+const o = await readOrg(services, Astro.params.org!);
+if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const here = `/orgs/${encodeURIComponent(o.login)}/settings/issue-types`;
+if (Astro.request.method === "POST") return Astro.redirect(await issueTypePost(services, o.id, here, await Astro.request.formData()), 303);
+
+const types = await issueTypesOf(services, o.id);
+const note = flash(Astro.url);
+const full = types.length >= IssueTypes.MAX_ISSUE_TYPES;
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
+const colorName = (c: IssueType["color"]): string => (c === null ? "No color" : c[0]!.toUpperCase() + c.slice(1));
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Issue types · ${o.login}`} tabs={tabs}>
+  <div class="stack-lg">
+    <div class="it-head">
+      <nav aria-label="Settings" class="small it-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
+      <h2 class="it-h">Issue types</h2>
+      <p class="it-d">Every repository of {o.login}'s can give its issues one of these types, and search finds them by it (<code>type:Bug</code>). A disabled type stays on the issues that have it but can't be given to more. At most {IssueTypes.MAX_ISSUE_TYPES}.</p>
+    </div>
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    <section aria-labelledby="it-list-h" class="it-sec">
+      <h3 id="it-list-h" class="it-sub">{types.length === 1 ? "1 type" : `${types.length} types`}</h3>
+      {types.length === 0 ? (
+        <p class="it-empty">{o.login} has no issue types yet. Add one below.</p>
+      ) : (
+        <ul class="it-list" role="list">
+          {types.map((t) => (
+            <li class="it-row" id={`type-${t.typeId}`}>
+              <div class="it-what">
+                <span class="it-dot" data-color={t.color ?? "none"} aria-hidden="true"></span>
+                <span class="it-name">{t.name}</span>
+                {!t.isEnabled && <span class="it-off">Disabled</span>}
+                <span class="visually-hidden">, {colorName(t.color)}</span>
+              </div>
+              <p class="it-desc">{t.description ?? <span class="it-none">No description</span>}</p>
+              <div class="it-acts">
+                <form method="post">
+                  <input type="hidden" name="action" value={t.isEnabled ? "disable" : "enable"} />
+                  <input type="hidden" name="id" value={String(t.typeId)} />
+                  <input type="hidden" name="name" value={t.name} />
+                  <input type="hidden" name="description" value={t.description ?? ""} />
+                  <input type="hidden" name="color" value={t.color ?? ""} />
+                  <Button size="sm" type="submit" aria-label={`${t.isEnabled ? "Disable" : "Enable"} ${t.name}`}>{t.isEnabled ? "Disable" : "Enable"}</Button>
+                </form>
+                <details class="it-more">
+                  <summary class="btn btn-sm" aria-label={`Edit ${t.name}`}>Edit</summary>
+                  <form method="post" class="it-form">
+                    <input type="hidden" name="action" value="edit" />
+                    <input type="hidden" name="id" value={String(t.typeId)} />
+                    <input type="hidden" name="is_enabled" value={t.isEnabled ? "true" : "false"} />
+                    <label>Name <input name="name" required maxlength={IssueTypes.MAX_NAME} value={t.name} /></label>
+                    <label>Description <input name="description" maxlength={IssueTypes.MAX_DESCRIPTION} value={t.description ?? ""} /></label>
+                    <label>Color
+                      <select name="color">
+                        <option value="" selected={t.color === null}>No color</option>
+                        {IssueTypes.COLORS.map((c) => <option value={c} selected={t.color === c}>{colorName(c)}</option>)}
+                      </select>
+                    </label>
+                    <div><Button size="sm" variant="primary" type="submit">Save</Button></div>
+                  </form>
+                </details>
+                <details class="it-more">
+                  <summary class="btn btn-sm btn-outline-danger" aria-label={`Delete ${t.name}`}>Delete</summary>
+                  <form method="post" class="it-form">
+                    <input type="hidden" name="action" value="delete" />
+                    <input type="hidden" name="id" value={String(t.typeId)} />
+                    <input type="hidden" name="name" value={t.name} />
+                    <p class="it-warn">Delete {t.name}? The issues that have it are left with no type. Nothing brings it back; to keep it on those issues, disable it instead.</p>
+                    <div><Button size="sm" variant="danger" type="submit">Delete {t.name}</Button></div>
+                  </form>
+                </details>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+
+    <section aria-labelledby="it-new-h" class="it-sec">
+      <h3 id="it-new-h" class="it-sub">Create a type</h3>
+      {full ? (
+        <p class="it-empty">{o.login} has {IssueTypes.MAX_ISSUE_TYPES} types, the most it can. Delete one to add another.</p>
+      ) : (
+        <form method="post" class="it-form it-new">
+          <input type="hidden" name="action" value="create" />
+          <label>Name <input name="name" required maxlength={IssueTypes.MAX_NAME} placeholder="Bug" /></label>
+          <label>Description <input name="description" maxlength={IssueTypes.MAX_DESCRIPTION} placeholder="An unexpected problem or behavior" /></label>
+          <label>Color
+            <select name="color">
+              <option value="">No color</option>
+              {IssueTypes.COLORS.map((c) => <option value={c}>{colorName(c)}</option>)}
+            </select>
+          </label>
+          <div><Button variant="primary" type="submit">Create type</Button></div>
+        </form>
+      )}
+    </section>
+  </div>
+</ProfileLayout>
+<style>
+  .it-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
+  .it-back a { color: var(--fg-muted); text-decoration: none; }
+  .it-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .it-h { margin: 0; font-size: var(--text-lg); }
+  .it-d, .it-empty { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  .it-sec { display: flex; flex-direction: column; gap: var(--space-2); }
+  .it-sub { margin: 0; font-size: var(--text-md); }
+  .it-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-md); }
+  .it-row { display: grid; grid-template-columns: minmax(10rem, 1fr) 2fr auto; gap: var(--space-2) var(--space-3); align-items: start; padding: var(--space-3); }
+  .it-row + .it-row { border-top: 1px solid var(--border-default); }
+  .it-what { display: flex; align-items: center; gap: var(--space-2); }
+  .it-name { font-weight: 600; }
+  .it-off { font-size: var(--text-xs); color: var(--fg-muted); border: 1px solid var(--border-default); border-radius: 999px; padding-inline: var(--space-2); }
+  .it-desc { margin: 0; font-size: var(--text-sm); }
+  .it-none { color: var(--fg-muted); }
+  .it-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
+  .it-more { position: relative; }
+  .it-more > summary { list-style: none; }
+  .it-more > summary::-webkit-details-marker { display: none; }
+  .it-more[open] { flex-basis: 100%; }
+  .it-form { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); max-width: 32rem; }
+  .it-form label { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); font-weight: 600; }
+  .it-warn { margin: 0; font-size: var(--text-sm); }
+  .it-dot { inline-size: 0.75rem; block-size: 0.75rem; border-radius: 50%; border: 1px solid var(--border-default); background: transparent; flex: none; }
+  .it-dot[data-color="gray"] { background: var(--fg-muted); }
+  .it-dot[data-color="blue"] { background: var(--fg-accent); }
+  .it-dot[data-color="green"] { background: var(--fg-success); }
+  .it-dot[data-color="yellow"] { background: light-dark(#9a7b00, #f2cc60); }
+  .it-dot[data-color="orange"] { background: var(--fg-attention); }
+  .it-dot[data-color="red"] { background: var(--fg-danger); }
+  .it-dot[data-color="pink"] { background: light-dark(#b0306f, #ff8fc8); }
+  .it-dot[data-color="purple"] { background: var(--fg-done); }
+  @media (max-width: 40rem) { .it-row { grid-template-columns: 1fr; } .it-acts { justify-content: flex-start; } }
+</style>

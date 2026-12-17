@@ -6,7 +6,7 @@
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
-//          [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
+//          [--check-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
 //   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
 //
 // In order:
@@ -25,6 +25,9 @@
 //      (config/workers.ts), each with its secrets
 //   6. check that every Worker serves this commit, then wait (10 minutes at most) until web and the
 //      organizations' Tenants answer on it too (scripts/selfhost/serving.ts)
+//   7. with --check-repo OWNER/NAME (a scratch repository on the instance), work as an agent until it
+//      works: a push to it, MCP's whoami naming this commit, and an MCP write to it, with the
+//      deploying checkout's git credential for the host (scripts/selfhost/live-check.ts)
 //
 // --rotate-key RING takes the next step of a signing key's rotation (scripts/selfhost/rotate-key.ts:
 // publish, switch, retire; RING `principal` for auth's seals, or an issuer's name for its service
@@ -72,8 +75,17 @@ import {
   type WorkerInstance,
   type WorkerResources,
 } from "../config/resources.ts";
-import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
+import { COMMIT_VAR, edgesIn, WORKERS, type Role } from "../config/workers.ts";
 import { buildWasm, lock } from "./build.ts";
+import {
+  checkPush,
+  checkWhoami,
+  checkWrite,
+  gitIdentity,
+  gitToken,
+  untilAllPass,
+  watchPushes,
+} from "./selfhost/live-check.ts";
 import { buildAndPush, buildProblem } from "./selfhost/build-image.ts";
 import {
   authProfile,
@@ -157,6 +169,7 @@ const { values: flags } = parseArgs({
     "new-images": { type: "string" },
     account: { type: "string" },
     "zone-id": { type: "string" },
+    "check-repo": { type: "string" },
   },
 });
 
@@ -557,6 +570,17 @@ if (packsName !== undefined) {
     // Archives the engine builds (apps/engine/src/packstore.ts), a cache it rebuilds, and an import's
     // object whose delete failed. A fetch's pack is streamed and never stored here.
     expire("expire-fetch-tmp", "tmp/", 1 * day),
+    // A clone's pack in parts (crates/engine flight.rs, program clone-via-r2.md), deleted once its
+    // followers are done, at most about 20 minutes on; a flight its engine's restart cut is never
+    // deleted, so this takes it. A part past one request's body is a multipart upload: one a crash
+    // left incomplete goes after a day too, not R2's seven (EngineDomain's owner aborts it at the
+    // token's deadline first, src/uploads.ts).
+    {
+      ...expire("expire-flights", "flights/", 1 * day),
+      abortMultipartUploadsTransition: {
+        condition: { type: "Age", maxAge: 1 * day },
+      },
+    },
     // CI's logs, logs ZIPs, artifacts and caches (`ci/<repo>/…`) past the longest retention a
     // repository may set (MAX_RETENTION_DAYS, 90) that a missed sweep left behind. A cache entry
     // made longer ago than this goes too, used or not, and the next restore misses.
@@ -579,7 +603,13 @@ if (packsName !== undefined) {
   // Imports, restores, artifacts, caches and the engine upload in parts. Each upload's owner aborts
   // it once it fails or is abandoned (docs/selfhost/deploy.md); this rule is the backstop for an
   // abort R2 refused. Put one back if it's gone.
-  if (!rules.some((r) => r.abortMultipartUploadsTransition !== undefined))
+  if (
+    !rules.some(
+      (r) =>
+        r.abortMultipartUploadsTransition !== undefined &&
+        r.conditions.prefix === "",
+    )
+  )
     want.push(abortMultipart("abort-multipart", 7 * day));
   const same = (x: LifecycleRule, y: LifecycleRule) =>
     JSON.stringify(x) === JSON.stringify(y);
@@ -1111,6 +1141,13 @@ say(`  order: ${order.map(workerName).join(" → ")}`);
 // Every Worker is built before anything is uploaded, so one that doesn't build leaves the instance
 // as it was.
 step("Build every Worker for the instance");
+// Each version carries the commit it's from (its tag, and COMMIT_VAR, which a secret's change keeps),
+// so what serves afterwards can be checked against it. Taken before the build, which bakes in the var.
+const commit = ((): string => {
+  const at = (args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
+})();
 // The wasm git and repo load is staged output that `cf build` bundles as it finds it: left from an
 // earlier checkout, its answers don't fit this one's TypeScript, and every push is refused.
 const unlock = await lock();
@@ -1126,7 +1163,7 @@ try {
 for (const role of order) {
   const r = await run(["build", "--mode", "production"], {
     cwd: roleDir(role),
-    env: { [INSTANCE_ENV]: instanceFile },
+    env: { [INSTANCE_ENV]: instanceFile, [COMMIT_VAR]: commit },
   });
   if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
   say(`  ${workerName(role)}: built`);
@@ -1270,13 +1307,15 @@ for (const d of d1s) {
   say(`  ${d.name}: ${said(r).trim().split("\n").at(-1) ?? "applied"}`);
 }
 
+// With --check-repo, pushes run through the changeover from here (scripts/selfhost/live-check.ts):
+// the end check below says whether any failed while the Workers and objects stood on two versions.
+const checkRepo = flags["check-repo"];
+const pushWatch =
+  checkRepo !== undefined && gitToken(host) !== undefined
+    ? watchPushes(host, checkRepo, gitIdentity(root), 10_000)
+    : undefined;
+
 step("Deploy");
-// Each version carries the commit it's from, so what serves afterwards can be checked against it.
-const commit = ((): string => {
-  const at = (args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
-})();
 const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
 process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));
@@ -1398,6 +1437,60 @@ step("Scripted clients");
     const refused = scriptedRefusal(r.status, await r.text());
     if (refused !== null) fail(`${url} as ${SCRIPTED_AGENT}: ${refused}`);
     say(`  ${url} as ${SCRIPTED_AGENT}: ${r.status}`);
+  }
+}
+
+step("As an agent: a push, MCP's whoami and a write");
+{
+  // scripts/selfhost/live-check.ts: until all three pass, since Durable Objects keep their old code
+  // for minutes after a deploy, and a push across the two can fail while everything else answers.
+  const repo = checkRepo;
+  const token = repo !== undefined ? gitToken(host) : undefined;
+  if (repo === undefined)
+    say(
+      "  not checked: no --check-repo (a scratch repository on the instance that the deploying agent can push to)",
+    );
+  else if (token === undefined)
+    fail(
+      `--check-repo ${repo}: git has no credential for https://${host}, so the end check can't push or call MCP as an agent`,
+    );
+  else {
+    const identity = gitIdentity(root);
+    const startedAt = Date.now();
+    const { passed, last } = await untilAllPass(
+      async () => {
+        const stamp = `${commit} ${new Date().toISOString()}`;
+        return [
+          await checkPush(host, repo, stamp, identity),
+          await checkWhoami(host, token, commit),
+          await checkWrite(host, token, repo, stamp),
+        ];
+      },
+      { deadline: startedAt + 10 * 60_000, everyMs: 20_000, say },
+    );
+    for (const c of last)
+      say(`  ${c.ok ? "ok" : "FAILED"}: ${c.name}, ${c.detail}`);
+    if (!passed)
+      fail(
+        `the end check didn't pass within 10 minutes of the deploy: agents can't work on ${host}. Look at the repo and git Workers' logs; roll back if it's this commit.`,
+      );
+    say(
+      `  all three passed, ${Math.round((Date.now() - startedAt) / 1000)} s after the check began`,
+    );
+  }
+  if (pushWatch !== undefined) {
+    // Through the changeover: every push from before the upload until now, small and large.
+    const samples = await pushWatch.stop();
+    const failed = samples.filter((p) => !p.checked.ok);
+    say(
+      `  through the changeover: ${samples.length - failed.length} of ${samples.length} pushes landed`,
+    );
+    for (const p of failed)
+      say(`    FAILED at ${p.at}: ${p.checked.name}, ${p.checked.detail}`);
+    if (failed.length > 0)
+      say(
+        "  !! pushes failed during the changeover: send the times to whoever owns receive (the git and repo Workers' logs have the rays)",
+      );
   }
 }
 

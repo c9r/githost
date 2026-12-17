@@ -33,6 +33,8 @@ const COLLAB = service(FRONTS, "collab");
 
 /** Another Repo telling this one of a cross-reference (issues-xref.ts): S(repo, cross-reference). */
 const CROSS_REFERENCE = service(["repo"], "cross-reference");
+/** An agent's Inbox telling this one it heard the comments that mentioned it: S(repo, mention-heard). */
+const MENTION_HEARD = service(["repo"], "mention-heard");
 
 const read = [anonymous, principal, job, COLLAB];
 const write = [principal, job, COLLAB];
@@ -104,6 +106,15 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "POST",
+    path: "/mentions/heard",
+    accepts: [MENTION_HEARD],
+    subrequests: 0,
+    summary:
+      "From an agent's Inbox, {heard: [{seq, accountId, at, session}]}: the agent heard the comments whose events (seq) mentioned it, its session having acknowledged the delivery (program#379). Kept the first time only; an event that isn't a comment mentioning it keeps nothing. 200 {kept}.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
     path: "/issues/:number(\\d+)/cross-references",
     accepts: [CROSS_REFERENCE],
     subrequests: 0,
@@ -136,6 +147,19 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The issues and pull requests here the caller is subscribed to, by number after ?after=, at most ?limit= (100): {subscriptions: [{number, subscribed, reason, at}], next}, `next` the ?after= for more, or null.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/import",
+    accepts: [principal, COLLAB],
+    // can() 1, the file's history 1, its comments' 1, its text when added 1, the people it names 2,
+    // the identity mapping 4 (its history, its text, its committer's ownership, the agents it names).
+    // The owner's imported identities 1. A walk's step: can() 1, the history 1, the mapping 4, the
+    // next text 1, the imported identity 1.
+    subrequests: 11,
+    summary:
+      "{path}: the issue file at `path` made a numbered issue (a repository admin), keeping its number, then walked one commit of its file per call (issues-import.ts): its text when added, its comments and its front matter's history as events, then each later commit's body change as the opener's version, another's comment or another's version. Each part is credited by its commit's verified pusher, else by the owner's identity mapping (.githost/imported-identities.yml, its last commit a person's own who owns the repository: 409 otherwise, and only commits pushed before it), else to the owner's imported identity (placeholder agent) of a legacy `<name>@agents.invalid` for commits pushed before the import began, else to ghost, and each write is in the audit log. 201 with Issues.Val when made, 202 when walked one more commit, 200 when the walk is done. 413 past 100 commits, comments or mapped identities.",
   },
   {
     aspect: "issues",
@@ -279,9 +303,10 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues/comments",
     accepts: read,
-    subrequests: 1,
+    // issues:read 1, and contents:read 1 for issue files' comments.
+    subrequests: 2,
     summary:
-      "A page of the repository's live comments on every issue and pull request, oldest first (cursor, limit): GitHub's repository comment list (issues:read).",
+      "A page of the repository's live comments on every issue and pull request, then on issue files for a caller who may read the contents, each in its id's order (cursor, limit, since: changed at or after, epoch ms): GitHub's repository comment list (issues:read).",
   },
   {
     aspect: "issues",

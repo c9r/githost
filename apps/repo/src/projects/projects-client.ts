@@ -261,8 +261,202 @@ async function deleteItem(
   ).text();
 }
 
+/**
+ * githost's own: `PUT /folder` (the Project becomes the board of folder `path` in `repoId`) or
+ * `DELETE /folder` (null). The web and the cutover's import call it; GitHub has no such field.
+ */
+async function setFolder(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  to: { readonly repoId: number; readonly path: string } | null,
+): Promise<Projects.ProjectVal> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      to === null ? "DELETE" : "PUT",
+      "/folder",
+      to ?? undefined,
+    )
+  ).json<Projects.ProjectVal>();
+}
+
+async function listViews(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.FramedViews> {
+  return (
+    await callProject(access, projectId, "GET", "/views")
+  ).json<Projects.FramedViews>();
+}
+
+async function getView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "GET", "/views/" + seg(number))
+  ).json<Projects.FramedView>();
+}
+
+async function createView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  c: Projects.ViewCreate,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "POST", "/views", c)
+  ).json<Projects.FramedView>();
+}
+
+async function patchView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  p: Projects.ViewPatch,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "PATCH", "/views/" + seg(number), p)
+  ).json<Projects.FramedView>();
+}
+
+async function deleteView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "DELETE", "/views/" + seg(number))
+  ).json<Projects.FramedView>();
+}
+
+/** A grid's query as projects-parse.ts parseGridQuery reads it. */
+function gridParams(q: Projects.GridQuery): URLSearchParams {
+  const p = new URLSearchParams();
+  if (q.filter !== null) p.set("filter", q.filter);
+  if (q.sortBy !== null)
+    p.set(
+      "sortBy",
+      q.sortBy.map((s) => String(s.fieldId) + ":" + s.direction).join(","),
+    );
+  if (q.groupBy !== null) p.set("groupBy", q.groupBy.join(","));
+  if (q.verticalGroupBy !== null)
+    p.set("verticalGroupBy", q.verticalGroupBy.join(","));
+  p.set("perCell", String(q.perCell));
+  if (q.layout !== null) p.set("layout", q.layout);
+  if (q.slice !== null) p.set("slice", q.slice);
+  if ("cell" in q.page) {
+    p.set("group", q.page.cell.group);
+    p.set("column", q.page.cell.column);
+    p.set("after", q.page.cell.after);
+  } else if (q.page.groups.after !== null) p.set("after", q.page.groups.after);
+  return p;
+}
+
+/** A view's grid (GET /views/:n/grid). */
+async function gridOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.GridQuery,
+): Promise<Projects.Grid> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/grid?" + gridParams(q).toString(),
+    )
+  ).json<Projects.Grid>();
+}
+
+/** A roadmap's query as parseViewPageQuery reads it. */
+function roadmapParams(q: Projects.RoadmapQuery): URLSearchParams {
+  const p = gridParams(q);
+  if (q.startField !== null) p.set("startField", String(q.startField));
+  if (q.targetField !== null) p.set("targetField", String(q.targetField));
+  if (q.markers !== null)
+    p.set(
+      "markers",
+      q.markers
+        .map((m) =>
+          m.kind === "milestone" ? m.kind : m.kind + ":" + String(m.fieldId),
+        )
+        .join(","),
+    );
+  if (q.window !== null) {
+    p.set("from", q.window.from);
+    p.set("to", q.window.to);
+  }
+  return p;
+}
+
+/** A view page (GET /views/:n/page): the roadmap or the grid, by the applied layout. */
+async function pageOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.RoadmapQuery,
+): Promise<Projects.ViewPage> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/page?" + roadmapParams(q).toString(),
+    )
+  ).json<Projects.ViewPage>();
+}
+
+/** A view's roadmap (GET /views/:n/roadmap), its query as parseRoadmapQuery reads it. */
+async function roadmapOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.RoadmapQuery,
+): Promise<Projects.Roadmap> {
+  const p = roadmapParams(q);
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/roadmap?" + p.toString(),
+    )
+  ).json<Projects.Roadmap>();
+}
+
+/** GitHub's view items (GET /views/:n/items): a page. */
+async function viewItems(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.ViewItemsQuery,
+): Promise<Projects.FramedItems> {
+  const p = new URLSearchParams({ first: String(q.first) });
+  if (q.after !== null) p.set("after", q.after);
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/items?" + p.toString(),
+    )
+  ).json<Projects.FramedItems>();
+}
+
 export type { ItemWrite };
 export {
+  gridOf as grid,
+  pageOf as page,
+  roadmapOf as roadmap,
+  viewItems,
+  createView,
+  deleteView,
+  getView as view,
+  listViews as views,
+  patchView,
   addDraft,
   addItem,
   changed,
@@ -281,4 +475,5 @@ export {
   patchField,
   patchItem,
   patchProject as patch,
+  setFolder,
 };

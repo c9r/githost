@@ -128,6 +128,19 @@ export function repoIssueWrites(
         IssuesClient.edit(a, repo.repoId, number, patch),
       );
     },
+    async setParent(to: number | null, from: number | null) {
+      if (to !== null)
+        await onRepo(s, "repo sub-issue add", (a) =>
+          IssuesClient.addSubIssue(a, repo.repoId, to, {
+            subIssue: number,
+            replaceParent: true,
+          }),
+        );
+      else if (from !== null)
+        await onRepo(s, "repo sub-issue remove", (a) =>
+          IssuesClient.removeSubIssue(a, repo.repoId, from, number),
+        );
+    },
     async changeComment(entry, markdown) {
       const id = idOf(entry, "comment");
       if (markdown === null) {

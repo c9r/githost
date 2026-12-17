@@ -56,6 +56,8 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
   issue_subscriptions: { account_id: "account" },
+  // ? heard_in is a session of this instance's: kept as words, as a status's session is.
+  mention_heard: { account_id: "account" },
   issue_comments: {
     author_id: "account",
     author_owner_id: "account",
@@ -64,6 +66,10 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   reactions: { account_id: "account" },
   issue_events: { actor_id: "account", actor_owner_id: "account" },
   issues_versions: { actor: "account" },
+  // Issues imported from issue files: who imported each, and how each part was credited (by the
+  // commit it came from; `part` names a comment or event by its id here, which the restore keeps).
+  issue_imports: { by_id: "account" },
+  issue_import_credits: {},
 
   // Pulls: the pull part, revisions, requested reviewers, reviews, line comments and threads, drafts,
   // sessions and the review id sequences.
@@ -118,11 +124,6 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   decision_hops: { from_id: "account", to_id: "account" },
   decisions_versions: { actor: "account" },
 
-  // Answers: what followed a decision file's answer. The answer itself is in the file; who was told of
-  // it and what each said back is only here.
-  answers: { by_id: "account" },
-  answer_told: { account_id: "account", by_id: "account" },
-  answer_replies: { account_id: "account" },
   // What agents said they were on about the issues here: read as comments on them are, so carried as
   // they are, and renumbered by the restore (restore-remap.ts). One that was removed has no words left
   // to carry.
@@ -206,6 +207,16 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "recorded in the manifest (each aspect's version), checked against the target's",
   actor_queue:
     "the actor queue: work in flight; a restore must not run the source's messages",
+  // Project items: which of this instance's Projects hold each issue. Projects are the owner's, not
+  // the repository's, and aren't in the export; the target's Projects add their items again.
+  project_items:
+    "memberships in this instance's Projects (project-items): the Projects aren't exported",
+  folder_projects:
+    "which of this instance's Projects are a folder's board here: the Projects aren't exported, and a target's Project links its folder again",
+  // Spend: what each agent spent on each issue here, told by auth (program #389). Read only through
+  // the budget-read filter (rev-auth): a copy would hand it to whoever reads the export.
+  costs:
+    "what each agent spent here, on each issue and for each rule that started it (githost#114): shown only to whoever may read that agent's budget, so never copied out",
   // The export's own: a snapshot in progress.
   exports: "an export in progress: the snapshot itself",
   export_pins: "an export in progress: the packs it keeps from collection",
@@ -405,18 +416,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "derived: a rebuild in progress, started over after the restore",
   record_noted:
     "read-your-writes notes in flight: the rebuild reads the commits themselves",
-  record_feed_told:
-    "what the source's Inboxes were told: the next record pass tells every account its open decisions again",
-  record_feed_pending:
-    "feed changes in flight: the next record pass sends decisions again",
 };
 
 /** Columns holding JSON that names ids (account/repo/network) inside it: restore must rewrite them. */
 const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  said: {
-    answered:
-      "array of {n, belief: {status, n}, at, path, byId}: byId an account, or null",
-  },
   acts: {
     chain: "array of account ids (an agent's chain, its maker first)",
   },

@@ -5,7 +5,6 @@
 // about the same issue. What's said about the pull request itself always counts. Anything else may be
 // about other work, and is left out.
 
-import { answerTo, type Answered } from "./answered.ts";
 import type { NamedIssue, Status } from "./standing.ts";
 
 /** One belief, and when it was said. */
@@ -16,8 +15,6 @@ export interface Assumed {
   readonly status: number;
   readonly n: number;
   readonly issue: NamedIssue | null;
-  /** What someone said to it; null while nobody has. */
-  readonly answered: Answered | null;
 }
 
 const sameIssue = (a: NamedIssue, b: NamedIssue): boolean =>
@@ -129,7 +126,6 @@ export function assumedFor(
         status: s.id,
         n: i + 1,
         issue: s.issue,
-        answered: answerTo(s.answered, i) ?? null,
       })),
     )
     .filter((a) => {

@@ -201,6 +201,10 @@ function seedDirectory(d1: SqliteD1): void {
       `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1), ` +
       `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1), ` +
       `(${String(BLANK)}, ${String(HUBBER)}, 'blank', 'blank', 1, 'ready', 1), ` +
+      // hubber/web's public fork in Mona's account (the forks list's 4001; 4002's owner is gone).
+      "(4001, " +
+      String(MONA) +
+      ", 'web', 'web', 1, 'ready', 1), " +
       // Deleted within the window: listed only to their owner (deleted.ts).
       `(${String(DELETED.monaSite)}, ${String(MONA)}, 'site', 'site', 1, 'deleted', 1000), ` +
       `(${String(DELETED.orgOld)}, ${String(ORG)}, 'old', 'old', 1, 'deleted', 1500), ` +
@@ -450,6 +454,26 @@ function tenantHandler(
       ],
       cursor: "next",
     } satisfies Views.ReceivedAnswer;
+  // What Mona's home holds for her: an invitation to kiosk for her agent, which she answers for.
+  if (path === "GET /views/invitations" && id === MONA)
+    return {
+      invitations: [
+        {
+          tenantId: MONA,
+          inviteId: 15,
+          kind: "repo",
+          repoId: KIOSK,
+          inviteeId: AGENT,
+          role: "read",
+          refs: null,
+          paths: null,
+          invitedBy: MONA,
+          createdAt: 1_700_000_000_000,
+          expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+        },
+      ],
+      cursor: null,
+    } satisfies Views.ReceivedAnswer;
   // Accepting or declining at the inviting Tenant: only Mona's invitation 12 is the caller's; her 14
   // refuses the caller's credential (an agent's own, or a fine-grained token), as the Tenant does.
   const invitation = /^\/reach\/invitations\/(\d+)(\/accept)?$/.exec(
@@ -624,6 +648,7 @@ const READABLE: ReadonlyMap<number, Directory.RepoEntry> = new Map([
   [WEB, entry(WEB, "web", HUBBER, "hubber", "public")],
   [DOCS, entry(DOCS, "docs", ORG, "octo-org", "private")],
   [BLANK, entry(BLANK, "blank", HUBBER, "hubber", "private")],
+  [4001, entry(4001, "web", MONA, "mona", "public")],
 ]);
 
 /** Each merged search read's URL, in order: what a test's search asked. */
@@ -1272,6 +1297,28 @@ function collabHandler(calls: CollabCall[]): Handler {
         url.pathname === "/releases/tags/" + v1.tag)
     )
       return v1;
+    // An upload in parts: asset 7 of release 1, begun and completed.
+    const parted = {
+      repoId: v1.repoId,
+      releaseId: 1,
+      assetId: 7,
+      name: "big.bin",
+      label: null,
+      contentType: "application/octet-stream",
+      bytes: 9,
+      state: "uploading",
+      uploader: { accountId: MONA, ownerId: null },
+      downloads: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    if (method === "POST" && url.pathname === "/releases/1/assets/uploads")
+      return { asset: parted, partSize: 64 * 1024 ** 2 };
+    if (
+      method === "POST" &&
+      url.pathname === "/releases/assets/7/parts/complete"
+    )
+      return { ...parted, state: "uploaded" };
     if (url.pathname.startsWith("/releases/")) throw notFound();
     // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
     if (method === "GET" && url.pathname === "/log")
@@ -1521,6 +1568,28 @@ function collabHandler(calls: CollabCall[]): Handler {
         assignees: patch["assignees"] ?? issue.assignees,
       };
     }
+    // A comment by the repository's owner mentioning two of Mona's agents: one heard it in a
+    // session, one hasn't yet (program#379).
+    if (method === "GET" && url.pathname === "/issues/comments/5")
+      return {
+        repoId: KIOSK,
+        commentId: 5,
+        issue: 1,
+        author: { accountId: HUBBER, ownerId: null },
+        authorRelation: "owner",
+        body: "@mona/helper and @mona/scout, look",
+        reactions: { total: 0, counts: {} },
+        createdAt: 1_700_000_000_000,
+        updatedAt: null,
+        version: "1",
+        mentioned: [
+          {
+            accountId: AGENT,
+            heard: { at: 1_700_000_060_000, session: "s-1" },
+          },
+          { accountId: SCOUT, heard: null },
+        ],
+      };
     if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url.pathname))
       return COLLAB_FIXTURES.anAgentComments.answer;
     if (method === "POST" && url.pathname.endsWith("/reactions"))

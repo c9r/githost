@@ -23,9 +23,15 @@ import {
   packsDigest,
   type Principal,
 } from "@githost/lib/claims";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import { readPrefixes } from "../src/git/git-fetch.ts";
+import * as GitSql from "../src/git/git-sql.ts";
+import { unusedForks } from "./fixtures/forks-port.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import { readerChoices, SPILL_BYTES } from "../src/git/readers.ts";
 import { HttpError } from "@githost/lib/http-error";
+import { HEAD_CALLS } from "@githost/engine/flights";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import { frame } from "../src/packs/packs-client.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
@@ -222,6 +228,7 @@ function fakeEngine(
       receivePack: () => Promise.reject(new Error("not a fetch")),
       importPack: () => Promise.reject(new Error("not a fetch")),
       code: () => Promise.reject(new Error("not a fetch")),
+      follow: async () => "unknown" as const,
       uploadPack: async (_, head, request) => {
         calls.uploadPack.push({
           head,
@@ -246,6 +253,7 @@ function fakeEngine(
       },
     },
     reader: {
+      follow: async () => "unknown" as const,
       uploadPack: async (_, reader, head, request, last) => {
         calls.reader.push({
           reader,
@@ -384,7 +392,7 @@ beforeAll(async () => {
       );
     },
   );
-  // Packs past what one clone streams (flight-bounds.ts): 2 GiB and 1 GiB, of no cut.
+  // Packs that sum past what one clone streams (flight-bounds.ts): 2 GiB and 1 GiB, of no cut.
   await repository(
     925,
     "huge",
@@ -481,6 +489,8 @@ describe("RepoService POST /git/fetch", () => {
       engine,
     );
     expect(got.lines).toEqual([
+      // Before the build: git's Worker answers git at once on it.
+      { progress: "" },
       { engine: { bytes: 13, sideband: 2 } },
       "000dpackfile\n",
       { pack: true },
@@ -560,7 +570,7 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: true, moved: false },
+          { kept: ["a".repeat(40)], moved: false },
           Date.now(),
         );
       },
@@ -572,12 +582,123 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: false, moved: true },
+          { kept: [], moved: true },
           Date.now(),
         );
       },
     );
     expect(await granted([MAIN])).toEqual([visible, hidden]);
+  });
+
+  it("follows a flight's parts from R2 when the engine builds one, never its bytes through a Durable Object", async () => {
+    const PACK = "PACK the flight's bytes, whole";
+    const trailer = [...encoder.encode(PACK).slice(PACK.length - 20)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const hash = "a".repeat(64);
+    const parts = ["PACK the", " flight's bytes,", " whole"];
+    const keys = parts.map((_, n) => `flights/r921/${hash}/${String(n)}`);
+    for (const [n, part] of parts.entries())
+      await env.packs.put(keys[n] ?? "", part);
+    const follows: number[] = [];
+    const { engine, calls } = fakeEngine();
+    const flying: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        uploadPack: async (_, head, request) => {
+          calls.uploadPack.push({
+            head,
+            request: await new Response(request).text(),
+          });
+          return {
+            kind: "flight",
+            lines: encoder.encode("000dpackfile\n"),
+            sideband: 2,
+            flight: { hash, part0: 8, size: 16, count: 2 },
+            forgotten: [],
+          };
+        },
+        follow: async (_, head, req) => {
+          expect(head.follow).toBe(true);
+          expect(req.hash).toBe(hash);
+          follows.push(req.from);
+          const lines = [
+            { stored: 0 },
+            { stored: 1 },
+            { stored: 2 },
+            { done: true, total: PACK.length, trailer, parts: 3 },
+          ];
+          return streamOf(lines.map((l) => JSON.stringify(l) + "\n").join(""));
+        },
+      },
+    };
+    const got = await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { deepen: 1 }),
+      flying,
+    );
+    await env.packs.delete(keys);
+    expect(got.lines).toEqual([
+      { progress: "" },
+      { engine: { bytes: 13, sideband: 2 } },
+      "000dpackfile\n",
+      { pack: true },
+      PACK,
+    ]);
+    expect(calls.uploadPack[0]?.head.follow).toBe(true);
+    expect(follows).toEqual([0]);
+  });
+
+  it("tries a head cut on the way again with the same request, and says one that keeps failing as an error line", async () => {
+    const { engine, calls } = fakeEngine();
+    let cuts = 1;
+    const cut: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        uploadPack: async (access, head, request) => {
+          if (cuts > 0) {
+            cuts--;
+            calls.uploadPack.push({
+              head,
+              request: await new Response(request).text(),
+            });
+            throw new Error("Network connection lost.");
+          }
+          return await engine.domain.uploadPack(access, head, request);
+        },
+      },
+    };
+    const got = await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { deepen: 1 }),
+      cut,
+    );
+    expect(got.lines).toEqual([
+      { progress: "" },
+      { engine: { bytes: 13, sideband: 2 } },
+      "000dpackfile\n",
+      { pack: true },
+      "PACK the engine's",
+    ]);
+    expect(calls.uploadPack.map((c) => c.request)).toEqual([
+      "the client's upload-pack request",
+      "the client's upload-pack request",
+    ]);
+
+    cuts = Infinity;
+    calls.uploadPack.length = 0;
+    const failed = await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { deepen: 1 }),
+      cut,
+    );
+    expect(failed.lines).toEqual([
+      { progress: "" },
+      { error: "githost: the pack couldn't be built just now; fetch again" },
+    ]);
+    expect(calls.uploadPack).toHaveLength(HEAD_CALLS);
   });
 
   it("passes the engine's whole answer through, bytes unframed", async () => {
@@ -588,6 +709,7 @@ describe("RepoService POST /git/fetch", () => {
       engine,
     );
     expect(got.lines).toEqual([
+      { progress: "" },
       { engine: { bytes: 0, sideband: 0 } },
       "",
       { pack: true },
@@ -651,6 +773,7 @@ describe("RepoService POST /git/fetch", () => {
 describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", () => {
   const shallow = (): FetchHead => fetchHead("widgets", { deepen: 1 });
   const pack = [
+    { progress: "" },
     { engine: { bytes: 13, sideband: 2 } },
     "000dpackfile\n",
     { pack: true },
@@ -722,6 +845,7 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
       "4",
     );
     expect(got.lines).toEqual([
+      { progress: "" },
       { error: "githost: githost's readers are full; try again in a minute" },
     ]);
     expect(calls.reader).toHaveLength(2);
@@ -737,27 +861,14 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
     ]);
   });
 
-  it("refuses a whole clone the engine would build past FLIGHT_MAX_BYTES at once, and builds nothing", async () => {
+  it("sends a whole clone whose packs sum to many GiB to the engine: no plan-time refusal by size", async () => {
     const { engine, calls } = fakeEngine();
     const got = await postFetch(
       await gitClaim(true),
       fetchHead("huge", { done: false }),
       engine,
     );
-    expect(got.lines).toEqual([
-      {
-        error:
-          "githost: a whole clone of this repository would be about 3.0 GiB, past the 2.5 GiB githost streams in one clone; clone with --depth or --filter, then fetch the rest",
-      },
-    ]);
-    expect(calls.uploadPack).toEqual([]);
-    // A shallow clone sends less than the packs hold: the engine's to judge.
-    const shallowGot = await postFetch(
-      await gitClaim(true),
-      fetchHead("huge", { done: false, deepen: 1 }),
-      engine,
-    );
-    expect(shallowGot.lines).not.toContainEqual(
+    expect(got.lines).not.toContainEqual(
       expect.objectContaining({ error: expect.any(String) as unknown }),
     );
     expect(calls.uploadPack).toHaveLength(1);
@@ -789,6 +900,138 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
     );
     expect(calls.reader).toEqual([]);
     expect(calls.concat).toHaveLength(1);
+  });
+});
+
+describe("a fork pull's head on its base", () => {
+  const FORK = 5555;
+  const FORK_PACK = "r5555/f1.pack";
+  const forked = (n: number): string => (0xa0 + n).toString(16).repeat(20);
+
+  /** Pulls 1..count from the fork, each at its own head; the last one's head repository deleted. */
+  async function based(
+    repoId: number,
+    count: number,
+  ): Promise<{ loans: number[] }> {
+    await repository(
+      repoId,
+      "based" + String(repoId),
+      "private",
+      [["refs/heads/main", MAIN, null]],
+      [pack(repoId, 1, { bottom: [], heads: [MAIN] })],
+    );
+    const loans: number[] = [];
+    await runInDurableObject(
+      stub(repoId),
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        ForksSql.setNetwork(sql, repoId);
+        instance.ports = {
+          ...instance.portsOf(),
+          forks: {
+            ...unusedForks,
+            lend: (head) => {
+              loans.push(head);
+              return Promise.resolve({ keys: [FORK_PACK] });
+            },
+          },
+        };
+        instance.context = undefined;
+        instance.initContext();
+        state.storage.transactionSync(() => {
+          for (let i = 1; i <= count; i++) {
+            const n = IssuesSql.allocateNumber(sql, "pull", null, 1);
+            IssuesSql.insert(sql, {
+              repoId,
+              number: n,
+              title: "From a fork",
+              body: "",
+              author: { accountId: 11, ownerId: null },
+              isPull: true,
+              authorRelation: "owner",
+              milestone: null,
+              createdAt: 1,
+            });
+            PullsSql.insert(sql, {
+              number: n,
+              head: { ref: "refs/heads/fix", oid: forked(n), repoId: FORK },
+              base: { ref: "refs/heads/main", oid: MAIN, repoId },
+              draft: false,
+              maintainerCanModify: true,
+              waitingOn: { kind: "reviewers", accounts: [] },
+              topic: null,
+              act: Acts.nobody,
+            });
+          }
+          sql.exec("UPDATE pulls SET head_gone_at = 1 WHERE number = ?", count);
+        });
+      },
+    );
+    return { loans };
+  }
+
+  it("is advertised to a fetch while its head repository lends it, and never to a push", async () => {
+    await based(931, 2);
+    const names = await runInDurableObject(
+      stub(931),
+      (_: RepoDomain, state: DurableObjectState) =>
+        [true, false].map((forks) =>
+          GitSql.selectAdvertised(
+            state.storage.sql,
+            931,
+            undefined,
+            false,
+            forks,
+          ).map((r) => r.name + " " + r.oid),
+        ),
+    );
+    expect(names).toEqual([
+      ["refs/heads/main " + MAIN, "refs/pull/1/head " + forked(1)],
+      ["refs/heads/main " + MAIN],
+    ]);
+  });
+
+  it("is fetched with its head's packs lent for the call, other wants still checked", async () => {
+    const { loans } = await based(932, 2);
+    const OTHER = "9".repeat(40);
+    const { engine, calls } = fakeEngine();
+    await postFetch(
+      await gitClaim(true),
+      fetchHead("based932", { wants: [forked(1), OTHER] }),
+      engine,
+    );
+    expect(loans).toEqual([FORK]);
+    expect(
+      calls.concat,
+      "this repository's packs lack the fork's commit",
+    ).toEqual([]);
+    const [call] = calls.uploadPack;
+    expect(call?.head.scope.keys).toEqual([pack(932, 1, null).key, FORK_PACK]);
+    expect(call?.head.readable).toEqual({
+      reach: null,
+      fresh: ANY_KEYS,
+      ids: [OTHER],
+    });
+  });
+
+  it("refuses, in git's ERR line, a fetch of more fork heads than it borrows at once", async () => {
+    const { loans } = await based(933, 10);
+    const { engine, calls } = fakeEngine();
+    const got = await postFetch(
+      await gitClaim(true),
+      fetchHead("based933", {
+        wants: Array.from({ length: 9 }, (_, i) => forked(i + 1)),
+      }),
+      engine,
+    );
+    expect(got.lines).toEqual([
+      {
+        error:
+          "githost: a fetch borrows the heads of at most 8 pull requests from forks; fetch fewer refs/pull/*/head at a time",
+      },
+    ]);
+    expect(loans).toEqual([]);
+    expect(calls.uploadPack).toEqual([]);
   });
 });
 

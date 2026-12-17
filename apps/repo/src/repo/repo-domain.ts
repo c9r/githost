@@ -25,6 +25,8 @@ import { routeMirror } from "../mirror/mirror-http.ts";
 import * as MirrorSql from "../mirror/mirror-sql.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routePushHooks } from "../pushhooks/pushhooks-http.ts";
+import { routeSpend } from "../spend/spend-http.ts";
+import * as SpendSql from "../spend/spend-sql.ts";
 import { routeReleases } from "../releases/releases-http.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import * as SearchSql from "../search/search-sql.ts";
@@ -34,13 +36,12 @@ import * as ForksSql from "../forks/forks-sql.ts";
 import { routeExport } from "../export/export-http.ts";
 import { routeRestore } from "../export/restore-http.ts";
 import * as ExportSql from "../export/export-sql.ts";
+import * as ExportOps from "../export/export-ops.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlap } from "../overlap/overlap-http.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
-import { routeAnswers } from "../answers/answers-http.ts";
-import * as AnswersSql from "../answers/answers-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { routeSaid } from "../said/said-http.ts";
@@ -54,6 +55,8 @@ import { ownsCommitsPath, routeCommits } from "../commits/commits-http.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { routeIssues } from "../issues/issues-http.ts";
+import { routeProjectItems } from "../project-items/project-items-http.ts";
+import * as ProjectItemsSql from "../project-items/project-items-sql.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { routePulls } from "../pulls/pulls-http.ts";
 import { ownsMergePath, routeMerge } from "../merge/merge-http.ts";
@@ -79,7 +82,7 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import { codeVersionOf } from "@githost/lib/code-version";
-import { HttpError } from "@githost/lib/http-error";
+import { errorText, HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import {
   applyAspectMigrations,
@@ -122,13 +125,13 @@ const MIGRATIONS: readonly Migration[] = [
   ...RefsSql.migrations,
   ...ProtectionSql.migrations,
   ...IssuesSql.migrations,
+  ...ProjectItemsSql.migrations,
   ...PullsSql.migrations,
   ...MergeSql.migrations,
   ...MergeQueueSql.migrations,
   ...DecisionsSql.migrations,
   ...SaidSql.migrations,
   ...RecordSql.migrations,
-  ...AnswersSql.migrations,
   ...CiSql.migrations,
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
@@ -142,6 +145,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...SearchSql.migrations,
   ...WebhooksSql.migrations,
   ...PushHooksSql.migrations,
+  ...SpendSql.migrations,
   ...ObjectsSql.migrations,
   ...RetentionSql.migrations,
   ...MirrorSql.migrations,
@@ -161,9 +165,12 @@ type AspectRouter = (
  */
 const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   issues: routeIssues,
+  // An agent's Inbox telling it heard the comments that mentioned it (issues-routes.ts).
+  mentions: routeIssues,
   subscriptions: routeIssues,
   labels: routeIssues,
   milestones: routeIssues,
+  "project-items": routeProjectItems,
   // The merge aspect's routes live under /pulls/:n (merge-routes.ts); the rest are pulls'.
   pulls: (access, routing) =>
     ownsMergePath(routing.url.pathname)
@@ -173,11 +180,11 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
         : routePulls(access, routing),
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
-  answers: routeAnswers,
   statuses: routeSaid,
   record: routeRecord,
   provenance: routeProvenance,
   "push-hooks": routePushHooks,
+  spend: routeSpend,
   // POST /commits is the commits aspect's; GET /commits/:oid/pulls is the pulls aspect's.
   commits: (access, routing) =>
     ownsCommitsPath(routing.request.method, routing.url.pathname)
@@ -263,7 +270,7 @@ class RepoDomain extends DurableObject<Env> {
         response = await this.route(routing);
       } catch (error) {
         if (!(error instanceof HttpError) || error.status === 500)
-          console.error(error);
+          console.error(`${routing.path}: ${errorText(error)}`, error);
         response = toHttpErrorResponse(error);
       } finally {
         if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
@@ -304,7 +311,10 @@ class RepoDomain extends DurableObject<Env> {
   initContext(): Repo.Context | undefined {
     // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
     if (!hasTable(this.ctx.storage.sql, "repo")) return undefined;
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    // Once a wake, a deploy's migrations with no export snapshot in their way (ExportOps.migrate).
+    if (this.context === undefined)
+      ExportOps.migrate(this.ctx.storage, MIGRATIONS);
+    else applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const entity = RepoSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -358,7 +368,7 @@ class RepoDomain extends DurableObject<Env> {
           .route,
         opened,
       );
-      return json(codeVersionOf(this.env.VERSION));
+      return json(codeVersionOf(this.env.VERSION, this.env.GITHOST_COMMIT));
     }
     if ((segment === "restore" || segment === "purge") && isPathEnd(rest))
       return this.routeDeleted(routing, opened, segment);
@@ -474,7 +484,7 @@ class RepoDomain extends DurableObject<Env> {
     const now = Date.now();
     if (routing.request.method === "POST") {
       requireService(opened, CONSTRUCT);
-      applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+      ExportOps.migrate(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
       const { def, reservationId, fork, act, makers, cause, restorer } =
         Messages.parseConstruct(body);

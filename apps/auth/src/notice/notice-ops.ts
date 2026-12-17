@@ -140,10 +140,13 @@ async function deliverPage(
 ): Promise<void> {
   const { sql, entity, env } = context;
   const notice = NoticeSql.selectNotice(sql, key);
-  if (notice === undefined || entity.type === "Bot") return;
+  if (notice === undefined) return;
   let recipients: readonly number[];
   let next: number | null = null;
   if (entity.type === "User") recipients = [entity.accountId];
+  // An agent's notice (a credential of its found leaked) reaches it and its person.
+  else if (entity.type === "Bot")
+    recipients = [entity.accountId, entity.ownerId];
   else {
     const token = await signService({
       keys: env.SERVICE_KEYS,

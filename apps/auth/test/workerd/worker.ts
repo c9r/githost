@@ -202,6 +202,16 @@ class FakeRepoDomainBase extends DurableObject<Env> {
     // A role's guide, as the program has it: the roles a test stored (`roles`, name to text); 422
     // without one, 404 to anyone it hides from (`hidden`), or down (`down`), once; its kit (`kit`). `askedOn` keeps
     // the acting claims it was asked with.
+    // Whether a start may read a role's guide, without reading it: 404 to anyone it hides from
+    // (`hidden`).
+    if (request.method === "GET" && url.pathname === "/record/guide/check") {
+      if ((await this.ctx.storage.get<boolean>("hidden")) === true)
+        return Response.json(
+          { type: "not-found", message: "Not found" },
+          { status: 404 },
+        );
+      return new Response(null, { status: 204 });
+    }
     if (request.method === "GET" && url.pathname === "/record/guide") {
       if ((await this.ctx.storage.get<boolean>("down")) === true) {
         await this.ctx.storage.delete("down");
@@ -271,6 +281,11 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         more: left > 1,
       });
     }
+    // An agent's spend on an issue there (POST /spend/goal): kept, unless a test set `refuseSpend`.
+    if (request.method === "POST" && url.pathname === "/spend/goal")
+      return Response.json({
+        accepted: (await this.ctx.storage.get<boolean>("refuseSpend")) !== true,
+      });
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);
