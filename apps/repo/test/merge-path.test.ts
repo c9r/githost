@@ -978,6 +978,8 @@ describe("MergePath", () => {
     });
     expect(out.r).toMatchObject({ ok: false, status: 405 });
     if (out.r.ok) return;
+    // The message says why too, for a client that shows only it: each blocker's reason once.
+    expect(out.r.message).toMatch(/^protected branch: .*checks/);
     expect(out.r.blockers?.map((b) => b.rule)).toContain(
       "required_status_checks",
     );
