@@ -535,7 +535,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:810",
     check:
       "Push hooks judge each update: the registration's verdicts, a broken registration fails closed, matcher caps of 64 hooks, 32 globs and 4 KiB, and a daily registration cap.",
-    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:356",
+    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:378",
     anchor: "async function judge(",
     status: "same",
     how: "Judged in RepoService between the engine's answer and commit (git-service.ts judgePush), by main's judge() over the hooks leaf; commit applies the verdict in its transaction and asks for the push again if the registration changed since start. Caps, broken-registration refusal and the admin's way out as main.",
@@ -628,7 +628,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1646",
     check:
       "Pack object count against the engine class (objects in the repo plus the pack header's count over max_objects)",
-    system: "crates/engine/src/main.rs:2733",
+    system: "crates/engine/src/main.rs:2771",
     anchor: "if needs > max {",
     status: "same",
     how: "[G-git-53] ",
@@ -640,7 +640,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1756",
     check:
       "Every referenced object and tip must be in the pushed pack or a listed one (connectivity)",
-    system: "crates/engine/src/main.rs:2892",
+    system: "crates/engine/src/main.rs:2930",
     anchor: 'return Err(format!("missing object {id}").into());',
     status: "same",
     how: "[G-git-54] ",
@@ -1000,7 +1000,7 @@ const IMPORTS: readonly Row[] = [
     main: "crates/engine/src/main.rs:2555",
     check:
       "A bundle may name at most 5,000 refs: the engine checks and so does the gateway.",
-    system: "crates/engine/src/main.rs:4239",
+    system: "crates/engine/src/main.rs:4277",
     anchor: "if refs.len() == MAX_REF_UPDATES {",
     status: "same",
     how: "[G-import-19] I1 fixed.",
@@ -1012,7 +1012,7 @@ const IMPORTS: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:2496",
     check: "Each bundle header line is at most 8 KiB.",
-    system: "crates/engine/src/main.rs:4135",
+    system: "crates/engine/src/main.rs:4173",
     anchor: "const MAX_BUNDLE_LINE: u64 = 8 << 10;",
     status: "same",
     how: "[G-import-20] I7 fixed.",
@@ -1024,7 +1024,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "crates/engine/src/main.rs:2523",
     check: "The engine reads only an object under its own repo's prefix.",
-    system: "crates/engine/src/main.rs:4198",
+    system: "crates/engine/src/main.rs:4236",
     anchor:
       "if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {",
     status: "same",
@@ -4428,7 +4428,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo/access.ts:500",
     check:
       "Invitations: at most 50 new invitations per repository per 24h, and an invitee (and an agent's owner) holds at most 100 pending.",
-    system: "apps/repo/src/tenant/views/views-sql.ts:279",
+    system: "apps/repo/src/tenant/views/views-sql.ts:286",
     anchor: "if (held >= MAX_HELD_INVITATIONS) return;",
     status: "different",
     how: "[G-rest-93] As strong for the invitee: a repository (or the org) makes at most 50 invitations a day (reach-ops.ts INVITATIONS_PER_DAY, 422 invitation-limit), and the invitee's home keeps at most 100 waiting for one account (views-sql.ts MAX_HELD_INVITATIONS), so no number of inviters piles more onto one person's list. Different: the 100 is held where the invitee's list lives, so an inviter past it gets 201 and the invitation simply isn't listed until some are answered or lapse, where main refused the inviter 422; asking the invitee's home at each invitation would cost a call per invitation for an answer only an abuser sees.",
@@ -5546,7 +5546,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/code/routes.ts:410",
     check: "Legacy raw over 100 MB -> 413.",
-    system: "crates/engine/src/api.rs:286",
+    system: "crates/engine/src/api.rs:298",
     anchor: "if size > crate::code::MAX_BLOB {",
     status: "different",
     how: "Main's legacy /api/repos/:repo/ code routes aren't GitHub's and aren't served here: web and mcp read repo's /code (RepoService POST /code/:action) directly, and REST v3 serves the GitHub routes. The check holds where the read moved, in repo's /code: a file's bytes past MAX_BLOB (100 MB) are refused by the engine from the blob's header, 413, which RepoService passes on (REST v3 answers 403 too_large).",
