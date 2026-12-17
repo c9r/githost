@@ -4416,7 +4416,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         let mut head = head;
         if max > 0 {
             let mut band = vec![2u8];
-            band.extend_from_slice(format!("{}; pack followed from storage\n", engine_line(&start, &view, waited, "")).as_bytes());
+            band.extend_from_slice(format!("{}; pack followed from storage\n", engine_line(&start, view, waited, "")).as_bytes());
             githost_wire::push_pkt(&mut head, &band);
         }
         return fly(cfg, start, &head, max, size, req, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built), |built_line| {
@@ -4432,7 +4432,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // here, chunk by chunk, and memory holds one 64 KiB chunk. Its head waits for the pack's first
     // byte (the count, a second or two, or a flight's leader's), so that a side-band client is told,
     // before the pack, where this request's time went (`Opening`).
-    let line = (max > 0).then(|| engine_line(&start, &view, waited, unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())));
+    let line = (max > 0).then(|| engine_line(&start, view, waited, unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())));
     let opening = Opening::new(writer(req), head, max, line, waiting + waited);
     let (ran, bytes) = std::thread::scope(|s| {
         // Past OPEN_AFTER with no pack byte (a long count, a leader still in the gate), the answer
