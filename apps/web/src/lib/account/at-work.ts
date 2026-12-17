@@ -1,12 +1,13 @@
 // What each agent is doing, and what it has open for the viewer, for /agents: every agent's newest
-// words, and the names ./people-index.ts lists. Whoever has something open for the viewer is in
-// a group of its own, read from the decisions asked of them and the pull requests waiting, so it holds
-// however many agents there are; the rest are in the order they last spoke.
+// words, and the names ./people-index.ts lists. What each has open for the viewer is read from the
+// decisions asked of them and the pull requests waiting, so it holds however many agents there are;
+// the page orders the rows (./agent-order.ts).
 //
 // Bounds, in subrequests, beside people-index.ts's: the newest words, the decisions asked and the
-// pull requests open (3), the viewer's own agents' words in an organization (1), the people and the
-// repositories those and the latest events name (2), and the titles of the issues named newest (3).
-// At most 9, however many agents. The caller reads the events (1).
+// pull requests open (3); on an organization's page the viewer's own agents' words (1), or on their
+// own the words and agents of one organization they own (2); the people and the repositories those
+// and the latest events name (2), and the titles of the issues named newest (3). At most 10, however
+// many agents. The caller reads the events (1).
 import * as Tenant from "@githost/repo/tenant";
 import type { GitEvent, Principal } from "../api";
 import { eventIds, eventRows, type MergedEvent } from "../events/read";
@@ -23,7 +24,7 @@ import { readTitles, type IssueNow } from "../standing/issue-titles";
 import { assumedIn } from "../standing/standing";
 import type { AgentsOwner } from "./agents";
 import { openByAgent, type OpenItem } from "./open-items";
-import { INDEX_PAGE, type PeopleIndex } from "./people-index";
+import { INDEX_PAGE, ownerAgents, type PeopleIndex, type ShownCompact } from "./people-index";
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
@@ -78,6 +79,8 @@ export interface AtWork {
   readonly moreReady: boolean;
   /** The latest events these agents and people are in, for what each did last. */
   readonly events: readonly GitEvent[];
+  /** The sessions of `also`'s agents, by login. */
+  readonly alsoSessions: ReadonlyMap<string, ShownCompact>;
 }
 
 /** The newest words of `owner`'s agents after `after`, whoever spoke last first; null where they aren't the viewer's to read. */
@@ -99,7 +102,8 @@ export const wordKey = (k: string): boolean => /^\d{1,15}\.\d{1,15}$/.test(k);
 
 /**
  * The page of agents after `after`. `index` is the first page by name; `ofOwnerOnly` keeps the ready
- * group to that owner's agents (an organization's page).
+ * group to that owner's agents (an organization's page). `also` is an organization the viewer owns,
+ * whose agents join the first page: the agents a person answers for are theirs and their orgs'.
  */
 export async function agentsAtWork(
   s: Services,
@@ -107,9 +111,10 @@ export async function agentsAtWork(
   after: string | null,
   index: Promise<PeopleIndex>,
   recent: Promise<readonly MergedEvent[]>,
-  opts: { readonly ofOwnerOnly: boolean },
+  opts: { readonly ofOwnerOnly: boolean; readonly also: AgentsOwner | null },
 ): Promise<AtWork> {
-  const [people, words, mineSaid, asked, reviews, acts] = await Promise.all([
+  const also = after === null ? opts.also : null;
+  const [people, words, mineSaid, asked, reviews, acts, alsoWords, alsoAgents] = await Promise.all([
     index,
     newestWords(s, owner, after),
     // In an organization, what the viewer's own agents said is at their home, not its.
@@ -128,19 +133,23 @@ export async function agentsAtWork(
       sort: "waiting",
     }),
     recent,
+    also === null ? null : newestWords(s, also, null),
+    also === null ? null : ownerAgents(s, also),
   ]);
+  const alsoRows = alsoAgents?.agents?.rows ?? [];
   const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
   const cards = asked.decisions.flatMap((entry) => {
     const card = cardOf(entry);
     return card === null ? [] : [{ entry, card }];
   });
   const listed = new Map(
-    [...(people.agents?.rows ?? []), ...people.others].map((p) => [p.name, p]),
+    [...(people.agents?.rows ?? []), ...alsoRows, ...people.others].map((p) => [p.name, p]),
   );
   const listedHere = new Set(people.others.flatMap((p) => p.accountId ?? []));
   const ofOwner = words?.agents ?? [];
   const spoken = [
     ...ofOwner,
+    ...(alsoWords?.agents ?? []),
     ...(mineSaid?.agents ?? []).filter((a) => listedHere.has(a.agentId)),
   ];
   const [{ who, revoked }, repos] = await Promise.all([
@@ -271,13 +280,20 @@ export async function agentsAtWork(
       : ofOwner.map((a) => found(a.agentId));
   return {
     ready,
-    rest: [...page, ...(after === null ? others : [])]
-      .filter((p) => !apart.has(p.name))
+    // The org's agents that spoke, whoever spoke last first, then the rest of its first page by name.
+    rest: [
+      ...page,
+      ...(alsoWords?.agents ?? []).map((a) => found(a.agentId)),
+      ...alsoRows,
+      ...(after === null ? others : []),
+    ]
+      .filter((p, i, all) => !apart.has(p.name) && all.findIndex((q) => q.name === p.name) === i)
       // Revoked last, the rest in the order they came (a stable sort).
       .sort((a, b) => Number(a.revoked === true) - Number(b.revoked === true))
       .map(rowOf),
     byWord: words !== null,
     events: eventRows(acts, who, (id) => repos.get(id)),
+    alsoSessions: alsoAgents?.sessions ?? new Map<string, ShownCompact>(),
     next: words === null ? (people.agents?.next ?? null) : words.next,
     moreReady:
       reviews.cursor !== null ||

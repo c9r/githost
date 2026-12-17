@@ -1,20 +1,19 @@
 ---
 /**
- * An agent on /agents: its newest words and when it said them, what it has open for you, then one
- * quiet line of what it's on and what it did since. Another owner's agent has what it may touch
- * beside it. Only what githost knows: nothing here says "idle".
+ * An agent on /agents: its session's state, its newest words as it wrote them and when, what it has
+ * open for you as a line, then one quiet line of the issue it's on and what it did since. What it
+ * may touch is on its own page. Only what githost knows.
  *
  * @example <AgentRow row={row} owner="ines" act={{ text: "pushed to main", repo: "geo/orbit", at }} />
  */
-import { accountPath, agentShown, profilePath, relative, repoPath, sessionPath, sessionsPath } from "../lib/format";
-import { OPEN_WORDS, reachWords } from "../lib/account/open-items";
+import { accountPath, agentShown, profilePath, repoPath, sessionPath, sessionsPath } from "../lib/format";
+import { OPEN_WORDS } from "../lib/account/open-items";
 import type { ShownCompact } from "../lib/account/people-index";
 import type { WorkRow } from "../lib/account/at-work";
 import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 import StateLabel from "./StateLabel.astro";
 import Time from "./Time.astro";
-import Belief from "./standing/Belief.astro";
 interface Props {
   row: WorkRow;
   /** Whose agents the page lists: an agent of theirs goes by its own name alone. */
@@ -23,8 +22,6 @@ interface Props {
   act?: { text: string; repo: string; at: number } | undefined;
   /** Its session here, where it has one. */
   session?: ShownCompact | undefined;
-  /** Every row in its list has the same reach, said once above it: the row leaves it out. */
-  sameReach?: boolean;
 }
 const { row, owner, act, session } = Astro.props;
 const { agent, said, open } = row;
@@ -32,11 +29,7 @@ const [first, ...others] = open;
 const since = act !== undefined && (said === null || act.at > said.at) ? act : undefined;
 const whose = agent.name.slice(0, agent.name.indexOf("/"));
 const own = whose.toLowerCase() === owner.toLowerCase();
-// The list says it once above when every row's is the same (pages/agents/index.astro).
-const reach = Astro.props.sameReach === true ? null : reachWords(agent);
 const called = agentShown(agent.name, whose);
-// Said only when it reads as older than the words above it.
-const guessedAt = said === null || said.assumedAt === null || relative(said.assumedAt) === relative(said.at) ? null : said.assumedAt;
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 ---
 <li class:list={["agent", { revoked: agent.revoked }]}>
@@ -51,9 +44,6 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
     </p>
     {said !== null && <p class="agent-words">{said.text}</p>}
     {said === null && row.silent && agent.revoked !== true && <p class="agent-none">Hasn't said anything yet.</p>}
-    {said !== null && said.guesses.map((g, i) => (
-      <p class="agent-belief">Assuming{guessedAt !== null && <>, <Time at={guessedAt} /></>}: <Belief text={g.text} />{said.moreGuesses > 0 && i === said.guesses.length - 1 && <> <span>{said.standing === null ? `and ${said.moreGuesses} more` : <a href={said.standing}>and {said.moreGuesses} more</a>}</span></>}</p>
-    ))}
     {first !== undefined && (
       <div class="agent-open">
         <span>{OPEN_WORDS[first.kind]}</span>
@@ -74,10 +64,9 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
       </p>
     )}
   </div>
-  {(agent.revoked === true || reach !== null) && <p class="agent-reach">{agent.revoked ? "No token works until it's restored" : reach}</p>}
 </li>
 <style>
-  .agent { display: grid; grid-template-columns: 2rem minmax(0, 1fr) 9rem; gap: var(--space-1) var(--space-3); align-items: start; padding: var(--space-4) var(--card-pad); }
+  .agent { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-1) var(--space-3); align-items: start; padding: var(--space-4) var(--card-pad); }
   .agent + :global(.agent) { border-top: 1px solid var(--border-muted); }
   .agent p { margin: 0; }
   .agent-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -89,21 +78,17 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
   .agent-state { text-decoration: none; }
   .agent-words { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
   .agent-none { font-size: var(--text-sm); color: var(--fg-muted); }
-  .agent-belief { font-size: var(--text-sm); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
-  .agent-belief > span:last-child:not(.belief), .agent-belief a { color: var(--fg-muted); }
   .agent-open { display: flex; flex-direction: column; margin-block: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-subtle); font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; }
   .agent-open a { font-weight: var(--fw-medium); }
   .agent-open span, .agent-open summary { font-size: var(--text-meta); color: var(--fg-muted); }
   .agent-open summary { min-height: 24px; width: fit-content; cursor: pointer; }
   .agent-open ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
   .agent-meta { font-size: var(--text-meta); color: var(--fg-muted); overflow-wrap: anywhere; }
-  .agent-reach { font-size: var(--text-meta); line-height: 1.4; text-align: right; color: var(--fg-muted); padding-top: 3px; }
   .revoked :global(.mark) { opacity: 0.55; }
   .revoked .agent-name { color: var(--fg-muted); }
   @media (max-width: 40rem) {
     .agent { grid-template-columns: 2rem minmax(0, 1fr); }
     /* Beside both lines, so a short row's second line sits right under its name. */
     .agent > :global(.mark) { grid-row: span 2; }
-    .agent-reach { grid-column: 2; text-align: left; padding-top: 0; }
   }
 </style>

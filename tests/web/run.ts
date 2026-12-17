@@ -890,6 +890,13 @@ jobs:
         repos.status === 303 && repos.location === "/signin?next=%2Frepos",
         `/repos: got ${repos.status} ${repos.location}`,
       );
+      // An agent's page asks a stranger to sign in, as /agents does, rather than saying it isn't there.
+      const agent = await b.get("/agents/ada/somebody");
+      expect(
+        agent.status === 303 &&
+          agent.location === "/signin?next=%2Fagents%2Fada%2Fsomebody",
+        `an agent's page signed out: got ${agent.status} ${agent.location}`,
+      );
     },
   );
 
@@ -5844,23 +5851,23 @@ jobs:
       const v = await audit(standing, r.html);
       expect(v.length === 0, v.join("\n    "));
 
-      // Agents: guide is ready for her with its words; builder, an agent of someone else's with
-      // nothing open for her, isn't in that group.
+      // Agents: one list by what's happening. guide's row has its words as written, the issue it's
+      // on, and its pull request waiting on her as a line; nothing open lifts it into a group of its
+      // own, and the rows show no assumptions apart from the words.
       const agents = await b.get("/agents");
-      const readyAt = agents.html.indexOf(">With something open<");
-      const readyGroup = agents.html.slice(
-        readyAt,
-        agents.html.indexOf(">Everyone else<"),
-      );
+      // A row runs to the next row or its list's end (an open item's own list nests inside it).
+      const rowOfGuide =
+        [...agents.html.matchAll(/<li class="agent[^"]*"[^]*?(?=<li class="agent|<\/ul>\s*(?:<\/details>|<\/section>|<p class="ag-foot))/g)]
+          .map((m) => m[0])
+          .find((li) => li.includes("Reading the ferry")) ?? "";
       expect(
-        readyAt >= 0 &&
-          readyGroup.includes("Reading the ferry") &&
-          readyGroup.includes("asked the harbor.") &&
-          readyGroup.includes("Review requested") &&
-          readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
-          readyGroup.includes(">Ferry times</a>") &&
-          !readyGroup.includes("Drawing the"),
-        `guide, ready for her: ${readyGroup.slice(0, 600)}`,
+        !agents.html.includes(">With something open<") &&
+          rowOfGuide.includes("Review requested") &&
+          rowOfGuide.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
+          rowOfGuide.includes(">Ferry times</a>") &&
+          !rowOfGuide.includes("Drawing the") &&
+          !rowOfGuide.includes("asked the harbor."),
+        `guide's row: ${rowOfGuide.slice(0, 600)}`,
       );
       const agv = await audit("/agents", agents.html);
       expect(agv.length === 0, agv.join("\n    "));

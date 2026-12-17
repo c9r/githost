@@ -182,6 +182,31 @@ export async function peopleIndex(
   };
 }
 
+/**
+ * An owner's first page of agents by name, each with its session: for an organization the viewer
+ * owns, whose agents join theirs on /agents. One call; null where auth refuses.
+ */
+export async function ownerAgents(
+  s: Services,
+  owner: AgentsOwner,
+): Promise<{
+  readonly agents: IndexList | null;
+  readonly sessions: ReadonlyMap<string, ShownCompact>;
+}> {
+  const page = await s.withSeal(async (on) => {
+    s.budget.spend("auth agents of an organization you own");
+    return unlessRefused(
+      AgentsClient.listAgents(
+        await accountAccess(s, on),
+        { accountId: owner.id },
+        { after: null, limit: INDEX_PAGE, creator: null },
+      ),
+    );
+  });
+  const sessions = new Map<string, ShownCompact>();
+  return { agents: ownAgentRows(page, sessions), sessions };
+}
+
 /** Other owners' agents, each with the role it has on every repository and where a grant gives more. One call. */
 async function otherRows(
   s: Services,
