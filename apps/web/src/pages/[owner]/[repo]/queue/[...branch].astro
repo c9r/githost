@@ -15,7 +15,7 @@ import ListSheet from "../../../../components/collab/ListSheet.astro";
 import type { IconName } from "../../../../components/icons";
 import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms, ownersOf, type QueueEntry } from "../../../../lib/collab";
-import { commitPath, pullPath, repoParam, short } from "../../../../lib/format";
+import { commitPath, pullPath, queuePath, repoParam, short } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { onRepo, people as named, queueEntryOf, queueIds } from "../../../../lib/repo/collab";
 import { repoPage } from "../../../../lib/repo/page";
@@ -25,6 +25,8 @@ const branch = (Astro.params.branch ?? "").replace(/^refs\/heads\//, "");
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
+// /queue with no branch is the default branch's queue, as on GitHub; never a 500 for a missing name.
+if (branch === "") return repo.defaultBranch === null ? Astro.rewrite("/404") : Astro.redirect(queuePath(name, repo.defaultBranch), 302);
 const s = Astro.locals.services;
 const data = await load(Astro, async () => {
   const queue = await onRepo(s, "repo merge queue", (a) => MergeQueueClient.readQueue(a, found.repoId, branch));
@@ -46,6 +48,11 @@ const checks = q.configuration.required_checks;
 const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | null; icon: IconName } => {
   if (e.state === "LOCKED") return { text: `Merging into ${q.branch}`, tone: "ok", icon: "git-merge" };
   if (e.state === "MERGEABLE") return { text: "Ready to merge", tone: "ok", icon: "check" };
+  // Its queued merge failed: it leaves, unless the one ahead is still undecided and may be the cause.
+  if (e.state === "UNMERGEABLE")
+    return e.waiting_ahead === true
+      ? { text: "Failed on its queued merge; waiting for the pull request ahead, which it holds", tone: "author", icon: "clock" }
+      : { text: "Failed on its queued merge; leaving the queue", tone: "bad", icon: "x" };
   if (e.state === "AWAITING_CHECKS")
     return e.checks?.state === "failure"
       ? { text: `Failing on its queued merge: ${e.checks.contexts.filter((c) => c.state === "failure").map((c) => c.name).join(", ")}`, tone: "bad", icon: "x" }
@@ -79,7 +86,7 @@ const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | nul
         );
       })}
     </ListSheet>}
-    <p class="muted mq-how">Each pull request is tested on top of those ahead of it, on a <code>gh-readonly-queue/{q.branch}/…</code> branch, then {q.branch} moves to it, in order. One that fails leaves, and those behind it are rebuilt without it.</p>
+    <p class="muted mq-how">Each pull request is tested on top of those ahead of it, on a <code>gh-readonly-queue/{q.branch}/…</code> branch, then {q.branch} moves to it, in order, several at once when their checks have passed. One that fails leaves once those ahead of it have passed, and those behind it are rebuilt without it.</p>
   </div>
 </Layout>
 <style>

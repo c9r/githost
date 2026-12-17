@@ -201,6 +201,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
       receivePack: unused,
       follow: async () => "unknown" as const,
       uploadPack: unused,
+      tail: unused,
       importPack: unused,
       code: (_, req): Promise<CodeResult> => {
         calls.push(req);

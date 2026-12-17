@@ -58,7 +58,7 @@ export async function run(t: Helpers): Promise<void> {
           body: { title: "Index the field notes" },
         },
       );
-      // The program is the goal's repository: a role's file and its CLAUDE.md, in one commit.
+      // The program is the goal's repository: a role's file and its AGENTS.md, in one commit.
       await ok("POST", `/api/v3/repos/${repo}/files`, {
         auth: bearer(maya),
         body: {
@@ -75,7 +75,7 @@ export async function run(t: Helpers): Promise<void> {
               content: "# Editor\n\nCut what repeats.\n",
             },
             {
-              path: "CLAUDE.md",
+              path: "AGENTS.md",
               content: "# Field notes\n\nAmerican English.\n",
             },
           ],
@@ -156,7 +156,7 @@ export async function run(t: Helpers): Promise<void> {
         );
         assert.equal(got.goal_set_at, got.started_at, "set when it started");
         assert.equal(got.message, "Start with the index.");
-        // The guide: the role's file, githost's section, the program's CLAUDE.md; its text in
+        // The guide: the role's file, githost's section, the program's AGENTS.md; its text in
         // the structured content only.
         assert.equal(got.role, "scribe");
         assert.ok(got.guide !== null);

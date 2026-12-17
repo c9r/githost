@@ -525,7 +525,13 @@ export async function bodies(
 /** Each timeline item's people, for the page's one directory batch. */
 export function timelineIds(w: Issues.TimelineWindow): number[] {
   return windowItems(w).flatMap((t): number[] => {
-    if (t.kind === "comment") return [t.comment.author.accountId];
+    // A comment's author, and the agents it asked to look now or mentioned (named on the page).
+    if (t.kind === "comment")
+      return [
+        t.comment.author.accountId,
+        ...(t.comment.reach ?? []).map((m) => m.accountId),
+        ...(t.comment.mentioned ?? []).map((m) => m.accountId),
+      ];
     const e = t.event;
     const d = e.data;
     return [
@@ -641,6 +647,23 @@ export function commentOf(
     reactions: reactionsOf(c.reactions),
     event: "commented",
     ...importedOf(c.importedFrom),
+    ...(c.reach === undefined || c.reach.length === 0
+      ? {}
+      : {
+          reach: c.reach.map((m) => ({
+            agent: who(m.accountId).login,
+            act: m.act,
+          })),
+        }),
+    ...(c.mentioned === undefined || c.mentioned.length === 0
+      ? {}
+      : {
+          mentioned: c.mentioned.map((m) => ({
+            agent: who(m.accountId).login,
+            at: m.heard === null ? null : iso(m.heard.at),
+            session: m.heard?.session ?? null,
+          })),
+        }),
   };
 }
 
@@ -935,6 +958,7 @@ export function queueEntryOf(
             head_ref: e.group.ref,
             base_sha: e.group.base,
           },
+    waiting_ahead: e.waitingAhead,
     // The pull's title and who opened it; null when its row is gone.
     title: e.title,
     user: e.author === null ? null : who(e.author.accountId),
