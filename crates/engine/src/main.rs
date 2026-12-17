@@ -3441,6 +3441,18 @@ pub(crate) fn write_pack_with(
     }
     built.count = counting.elapsed();
     built.objects = counts.len();
+    // A fetch with haves was admitted at a fixed weight before its count; one that turns out to bring
+    // deep history (a shallow client below its line, a client back after months) waits for the rest
+    // of its weight in the builds' lane before the write, which is where that memory goes.
+    let _more = match built.admitted {
+        Some((held, cap)) => {
+            let waiting = std::time::Instant::now();
+            let more = flight::top_up(held, counts.len() as u64, cap)?;
+            built.topped = more.as_ref().map(|_| waiting.elapsed());
+            more
+        }
+        None => None,
+    };
     let writing = std::time::Instant::now();
     let done = write_counts(db, counts, out, &mut built.written, index);
     built.write = writing.elapsed();
@@ -3458,6 +3470,10 @@ pub(crate) struct Built {
     objects: usize,
     write: std::time::Duration,
     written: Written,
+    /// What a fetch's permit was admitted at before its count, and how long a top-up may wait.
+    pub(crate) admitted: Option<(u64, std::time::Duration)>,
+    /// How long a top-up waited, if the count needed one.
+    topped: Option<std::time::Duration>,
 }
 
 impl std::fmt::Display for Built {
@@ -3467,7 +3483,11 @@ impl std::fmt::Display for Built {
             f,
             "walk {:?} ({} commits), count {:?} ({} objects), write {:?} ({} copied, {} deltas, {} whole)",
             self.walk, self.commits, self.count, self.objects, self.write, w.copied, w.deltas, w.whole
-        )
+        )?;
+        match self.topped {
+            Some(t) => write!(f, ", topped up after {t:?}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -3858,7 +3878,7 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     for k in &r.merge {
         merging += u64::from(idx(k)?.num_objects());
     }
-    let permit = flight::builds().admit(flight::build_weight(merging), flight::JOB_WAIT_CAP)?;
+    let permit = flight::builds().admit_job(flight::build_weight(merging))?;
     let mut ids = HashSet::new();
     for k in &r.merge {
         for e in idx(k)?.iter() {
@@ -4216,9 +4236,13 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
         bytes: flight::pack_bytes(&pack_dir),
         cap: cfg.wait,
+        fetch: !spec.common.is_empty(),
     };
     // Followed from R2 (program clone-via-r2.md): the parts are planned from the estimate, and a
     // pack past what they hold is refused now, in git's words, rather than cut at the 40th part.
+    if plan.fetch {
+        built.admitted = Some((plan.weight, cfg.wait));
+    }
     let size = flight::part_size(plan.bytes);
     if follow && plan.bytes > flight::capacity(size) {
         return refuse(req, &format!("githost: this repository's pack (about {} bytes) is larger than githost can serve in one fetch ({} bytes)", plan.bytes, flight::capacity(size)));
@@ -4226,7 +4250,8 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // A flight's file needs its pack's bytes on the disk beside the cache: other repositories'
     // folders go first (least recently used), so it needn't be built alone, its permit held at
     // its client's pace.
-    if plan.r2 || plan.key.is_some() {
+    // One that will join a flight already held needs none (eng-load).
+    if (plan.r2 || plan.key.is_some()) && !plan.key.as_deref().is_some_and(|k| flight::held(k, plan.r2)) {
         evict::make_room_to(cfg, repo, Some(flight::room_for(plan.bytes)));
     }
     let waiting = std::time::Instant::now();
