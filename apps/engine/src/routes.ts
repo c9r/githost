@@ -41,6 +41,42 @@ const FORWARD = 2 * SEND;
 
 const SERVICE_ROUTES: readonly Route[] = [
   {
+    aspect: "backup",
+    method: "GET",
+    path: "/backup",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      "The scheduled backup for a site administrator (api checked with auth): BackupDomain.status (1). {running, last, report} (lib's backup-run.ts); the report names repositories.",
+  },
+  {
+    aspect: "backup",
+    method: "POST",
+    path: "/backup/run",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      "Start the scheduled backup now (?force=1 passes over the schedule, never over a run that's going): BackupDomain.run (1). {started: true, sha} or {started: false, why}, in the cron's words.",
+  },
+  {
+    aspect: "backup",
+    method: "GET",
+    path: "/instance",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      "The instance's line for a site administrator (api checked with auth; program#393): this engine's version and when it was uploaded, and BackupDomain.instance (1): the newest verified run in counts, whether one runs, the last deploy recorded. {version, deployed_at, backup, backup_running, deploy} (lib's backup-run.ts InstanceStatus), times in epoch ms.",
+  },
+  {
+    aspect: "backup",
+    method: "POST",
+    path: "/instance/deploy",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      'A deploy, as the deploying tool records it at its end: {version, outcome: "held" | "rolled_back", why} (lib\'s parseDeploy; why a sentence when it rolled back, else null), kept by BackupDomain.deployed (1). 201 the record with its at; 400 another shape; 413 past 4 KB.',
+  },
+  {
     aspect: "plan",
     method: "POST",
     path: "/plan/start",

@@ -280,7 +280,18 @@ export function client(
       )?.[1];
       const got = createHash("sha256").update(bytes).digest("base64");
       if (sent !== undefined && got !== sent) {
-        const said = `${how}: digest ${sent.slice(0, 12)}… sent, ${got.slice(0, 12)}… arrived; ${shapeOf(bytes)}`;
+        // The engine's egress states what reached it from api (backup-egress.ts EGRESS_DIGEST): equal to
+        // what api sent, the change came after it, on the way to this Container; unequal, before it.
+        const relayed = /sha-256=:([A-Za-z0-9+/=]+):/.exec(
+          r.headers.get("x-egress-digest") ?? "",
+        )?.[1];
+        const hop =
+          relayed === undefined
+            ? "the egress stated none"
+            : relayed === sent
+              ? "the egress got what api sent, so it changed after the egress"
+              : `the egress got ${relayed.slice(0, 12)}…, so it changed before the egress`;
+        const said = `${how}: digest ${sent.slice(0, 12)}… sent, ${got.slice(0, 12)}… arrived; ${shapeOf(bytes)}; ${hop}`;
         // A read only: a start or a delete isn't asked twice (exportRepo starts an export once more).
         if (wrong !== undefined || method !== "GET")
           throw new DigestMismatch(said, bytes);

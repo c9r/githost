@@ -501,6 +501,7 @@ function parseCreateBody(body: unknown): Account.CreateBody {
         name,
         ownerId,
         grant: grant === null ? null : parseAgentGrant(grant),
+        chosen: parseChosen(body["chosen"]),
         ...parseLineage(creatorId, chain),
         budget: parseStartingBudget(body["budget"]),
         budgetId: parseBudgetId(body["budgetId"]),
@@ -509,6 +510,15 @@ function parseCreateBody(body: unknown): Account.CreateBody {
     default:
       throw invalid("type: User, Organization or Bot");
   }
+}
+
+/** A person's choice an agent is constructed with (Agents.Chosen), or null. */
+function parseChosen(value: unknown): Agents.Chosen | null {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value)) throw invalid("chosen: {by, at, grant}");
+  const { by, at } = value;
+  if (!isId(by) || !isId(at)) throw invalid("chosen: {by, at, grant}");
+  return { by, at, grant: parseAgentGrant(value["grant"]) };
 }
 
 /**

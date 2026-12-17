@@ -68,6 +68,9 @@ import { NEEDS_OBJECTS } from "./engine-size.ts";
 import { jsonWithin } from "./json-within.ts";
 
 /** A code action's JSON answer, at most: past it, the caller's Worker would hold it whole (twice, parsed). */
+/** How long a concat with a tail has to answer (its headers) before the caller builds instead. */
+export const CONCAT_TAIL_ANSWER_MS = 30_000;
+
 export const MAX_CODE_JSON_BYTES = 16 * 1024 * 1024;
 
 type Json = Record<string, unknown>;
@@ -133,9 +136,11 @@ function framed(
 async function post(
   target: { fetch: DurableObjectStub["fetch"] },
   path: string,
-  body: string | ReadableStream<Uint8Array>,
+  body: string | ReadableStream<Uint8Array> | Blob,
+  signal?: AbortSignal,
 ): Promise<Response> {
   return target.fetch(`https://engine${path}`, {
+    ...(signal === undefined ? {} : { signal }),
     method: "POST",
     headers: {
       "content-type":
@@ -644,9 +649,33 @@ export const engineService: Pick<
 > = {
   async concat(access, req: ConcatRequest, tail) {
     // With a tail, framed: the request, then the tail's bytes (service.ts concat).
-    const body =
-      tail === undefined ? JSON.stringify(req) : framed(req, chunked(tail));
-    return streamOf(await post(access.EngineService, "/packs/concat", body));
+    if (tail === undefined)
+      return streamOf(
+        await post(access.EngineService, "/packs/concat", JSON.stringify(req)),
+      );
+    // EngineService answers once it has read the whole tail and checked it: seconds at most. Past
+    // CONCAT_TAIL_ANSWER_MS without its headers the call is given up (the caller builds the clone
+    // instead); once they come, the pack streams with no deadline.
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      abort.abort(
+        new Error(
+          `no answer to a concat with a tail in ${String(CONCAT_TAIL_ANSWER_MS)} ms`,
+        ),
+      );
+    }, CONCAT_TAIL_ANSWER_MS);
+    try {
+      return streamOf(
+        await post(
+          access.EngineService,
+          "/packs/concat",
+          framedWhole(req, tail.splice(0)),
+          abort.signal,
+        ),
+      );
+    } finally {
+      clearTimeout(timer);
+    }
   },
   async deleteKeys(access: ServiceAccess, req: DeleteRequest) {
     const res = await post(
@@ -817,15 +846,16 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array[]> {
   }
 }
 
-/** `chunks` as a stream, each passed on as it is. */
-function chunked(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
-  const { readable, writable } = new IdentityTransformStream();
-  void (async () => {
-    const w = writable.getWriter();
-    for (const c of chunks) await w.write(c);
-    await w.close();
-  })().catch(() => undefined);
-  return readable;
+/**
+ * A framed body (engine.ts Framed) whose rest is already in hand: one Blob of known length, so the
+ * callee reads it to its end. A tail went as a stream piped through two IdentityTransformStreams,
+ * and a concat reading it to its end never saw one (the hung clone on githost.ai, 2026-12-17).
+ */
+function framedWhole(head: unknown, rest: readonly Uint8Array[]): Blob {
+  const json = new TextEncoder().encode(JSON.stringify(head));
+  const len = new Uint8Array(4);
+  new DataView(len.buffer).setUint32(0, json.byteLength);
+  return new Blob([len, json, ...rest]);
 }
 
 async function streamOf(res: Response): Promise<ReadableStream<Uint8Array>> {

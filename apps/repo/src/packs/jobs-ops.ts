@@ -151,12 +151,65 @@ function noteInsert(sql: SqlStorage, now: number): void {
 }
 
 /**
+ * The hidden packs a repack may merge among themselves: its own, hidden, and unmarked. Only rewrites
+ * list hidden packs (what only kept roots reach: a deleted or moved ref's history, kept for undoing,
+ * a removed commit's), one or two a rewrite, and nothing else ever took them out of the list: a busy
+ * repository that deletes refs all day held hundreds, every one listed in every plan, grant and swap
+ * (githost/githost, 2026-12-17: 513 hidden of 520 listed). Merged only with each other, so nothing
+ * hidden goes into a pack a clone is given, and the output is hidden as they were. A marked one (a
+ * ref may reach into it: a fetch's grant lists it, packsFor) waits for the scan that clears it, so
+ * a merge never widens what a grant lists.
+ */
+/** The most hidden packs one merge takes. */
+const MAX_HIDDEN_MERGE = 64;
+
+const hiddenMergeable = (
+  sql: SqlStorage,
+  packs?: readonly PacksSql.Val[],
+): PacksSql.Val[] =>
+  ownPacks(sql, packs).filter((p) => p.hidden && !isStray(p));
+
+/**
+ * The merge due now, or undefined: of the packs a clone is given (planned), and when none is due,
+ * of the unmarked hidden ones among themselves, the held packs frozen as ever.
+ */
+function nextMerge(
+  sql: SqlStorage,
+  packs: readonly PacksSql.Val[],
+): { readonly merge: string[]; readonly hidden: boolean } | undefined {
+  const keys = (own: readonly PacksSql.Val[], plan: readonly number[]) =>
+    plan.flatMap((i) => {
+      const p = own[i];
+      return p === undefined ? [] : [p.key];
+    });
+  const own = mergeable(sql, packs);
+  const plan = planned(sql, own);
+  if (plan !== null) return { merge: keys(own, plan), hidden: false };
+  const hidden = hiddenMergeable(sql, packs);
+  const keep = held(sql, packs);
+  const hiddenPlan = repackPlan(
+    hidden.map((p) => (keep.has(p.key) ? { ...p, bytes: Infinity } : p)),
+    MAX_STREAM_PACKS,
+    REPACK_MAX_BYTES,
+  );
+  // The oldest first, at most MAX_HIDDEN_MERGE a job: hundreds wait on a busy repository, and each
+  // merged is an index the engine opens. The output lists after them, so the next round takes the
+  // next oldest rather than merging it again.
+  return hiddenPlan === null
+    ? undefined
+    : {
+        merge: keys(hidden, hiddenPlan.slice(0, MAX_HIDDEN_MERGE)),
+        hidden: true,
+      };
+}
+
+/**
  * Mark a repack due when one is, and enqueue packs/repack only when the mark goes from unset to
  * set: after an insert, and after a reclaim or index job ends, since packs/repack clears the mark
  * and returns while such a job runs.
  */
 function noteRepack(sql: SqlStorage, now: number): void {
-  if (planned(sql, mergeable(sql)) === null) return;
+  if (nextMerge(sql, PacksSql.select(sql)) === undefined) return;
   if (PacksSql.markWork(sql, "repack", now))
     QueueSql.enqueue<RepackMessage>(
       sql,
@@ -183,20 +236,16 @@ async function repack(context: Repo.Context): Promise<void> {
     if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
       return undefined;
     const packs = PacksSql.select(sql);
-    const own = mergeable(sql, packs);
     // Held packs count as frozen (held). Holding every repack for the rewrite instead let a busy
     // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
     // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
-    const plan = planned(sql, own);
+    const next = nextMerge(sql, packs);
     // Nothing to merge: a reclaim step that let this go first (ReclaimOps.reclaim) goes now.
-    if (plan === null) {
+    if (next === undefined) {
       ReclaimOps.afterJob(sql, now);
       return undefined;
     }
-    const merge = plan.flatMap((i) => {
-      const p = own[i];
-      return p === undefined ? [] : [p.key];
-    });
+    const { merge, hidden } = next;
     const key = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;
     const job: PacksSql.JobDef = {
       jobId: crypto.randomUUID(),
@@ -213,19 +262,20 @@ async function repack(context: Repo.Context): Promise<void> {
       { type: "packs/swap", jobId: job.jobId },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: job.deadline },
     );
-    return { job, packs, merge, key };
+    return { job, packs, merge, key, hidden };
   });
   if (started === undefined) return;
-  const { job, packs, merge, key } = started;
+  const { job, packs, merge, key, hidden } = started;
   try {
     const accepted = await context.ports.engine.startJob({
-      // Without the hidden packs: a merge leaves out what a pack it's given holds, and a clone is
-      // never given a hidden one.
+      // A merge leaves out what a pack it's given holds. A merge of the packs a clone is given is
+      // given no hidden one, so it leaves out nothing only a hidden pack holds. A merge of hidden
+      // packs is given every pack: what it leaves out stays in a pack listed still, visible or not.
       ...(await grantFor(
         context,
         "job",
         null,
-        packs.filter((p) => !p.hidden),
+        hidden ? packs : packs.filter((p) => !p.hidden),
       )),
       // The repository's objects and bytes, which size its engine (engine-size.ts).
       objects: objectsOf(packs),
@@ -421,11 +471,22 @@ function swapRepack(
     return;
   }
   const inputs = new Set(job.inputs);
-  const cut = mergedCut(
-    live,
-    inputs,
-    new Set(PacksSql.selectLive(sql).map((p) => p.key)),
-  );
+  // Hidden packs merge only among themselves (hiddenMergeable), and a pack's hidden flag changes
+  // only with its key (a rewrite's replaceInPlace), so its inputs are all hidden or none is.
+  const hiddenIn = live.filter((p) => inputs.has(p.key) && p.hidden).length;
+  if (hiddenIn !== 0 && hiddenIn !== inputs.size) {
+    refuse(context, job.jobId, "its packs are hidden and visible both", now);
+    return;
+  }
+  const hidden = hiddenIn > 0;
+  // A hidden pack is never streamed, so the output of hidden ones has no cut to keep.
+  const cut = hidden
+    ? null
+    : mergedCut(
+        live,
+        inputs,
+        new Set(PacksSql.selectLive(sql).map((p) => p.key)),
+      );
   // A merge drops no object, so it holds every stray tip its inputs did.
   const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
   // Nor anything the reachable set in force judged unreachable: listed now, the output would vouch
@@ -455,6 +516,7 @@ function swapRepack(
         merged: job.inputs,
         stray,
         judged: judged.judged,
+        ...(hidden ? { hidden: true } : {}),
       },
       {
         kind: "counted",

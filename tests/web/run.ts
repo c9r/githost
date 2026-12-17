@@ -3061,7 +3061,7 @@ jobs:
           /\/una\/(?:&lt;|<)repository(?:&gt;|>)\.git/.test(first.html),
         ],
         ["no token in it", !/(?:&lt;|<)token(?:&gt;|>)/.test(first.html)],
-        ["no Agent activity", !first.html.includes('id="since-h"')],
+        ["no agents yet", !first.html.includes('id="agents-h"')],
       ];
       expect(
         wants.every(([, ok]) => ok),
@@ -3829,13 +3829,13 @@ jobs:
         "/pulls lists the draft as its author's",
       );
       expect(listed.status === 200, "/pulls");
-      await until(
-        () => b.get("/"),
-        (x) => {
-          const at = x.html.indexOf('id="drafts-h"');
-          return at >= 0 && x.html.indexOf(esc, at) > at;
-        },
-        "the Overview lists it among drafts",
+      // Home offers only what's ready for its reader: a draft is its author's still.
+      const drafted = await b.get("/");
+      expect(
+        !(
+          drafted.html.split('id="ready-h"')[1]?.split("</section>")[0] ?? ""
+        ).includes(esc),
+        "Home offers a draft as ready",
       );
       const v = await audit(p2, shown.html);
       expect(v.length === 0, v.join("\n    "));
@@ -3887,39 +3887,18 @@ jobs:
   );
 
   await check(
-    "the front page shows the conflicting review as blocked, and asks for a rebase in one click",
+    "Home leaves a conflicting review to its author: it isn't offered to merge or review",
     async () => {
       const home = await until(
         () => b.get("/"),
-        (h) => {
-          const blocked =
-            h.html.split('id="blocked-h"')[1]?.split("</section>")[0] ?? "";
-          return blocked.includes(r2.title) && blocked.includes("README.md");
-        },
-        "the review under Blocked",
+        (h) =>
+          !(
+            h.html.split('id="ready-h"')[1]?.split("</section>")[0] ?? ""
+          ).includes(r2.title),
+        "the conflicting review off Ready for you",
       );
       const v = await audit("/", home.html);
       expect(v.length === 0, v.join("\n    "));
-      const r = await b.post(`/acceptance/atlas/pull/${r2.number}`, {
-        action: "comment",
-        return: "/",
-        title: r2.title,
-        body: "This conflicts with main in README.md. Please rebase onto main and push a new revision.",
-      });
-      expect(
-        r.location!.startsWith("/?") && said(r, "done") !== "",
-        `got ${r.location}`,
-      );
-      const cs = await api<Comment[]>(
-        "GET",
-        `/api/v3/repos/acceptance/atlas/issues/${r2.number}/comments`,
-      );
-      expect(
-        cs.some(
-          (c) => c.user.login === "ada" && c.body.startsWith("This conflicts"),
-        ),
-        "rebase request not posted",
-      );
     },
   );
 
@@ -3932,16 +3911,14 @@ jobs:
       const r = await b.post("/seen", { at });
       expect(r.status === 303, `mark as seen: ${r.status}`);
       expect(
-        (await b.get("/")).html.includes("Nothing new since your last visit"),
+        (await b.get("/")).html.includes("Nothing new since then."),
         "still shows old activity",
       );
       // A second session for the same person (another device) has caught up too.
       const other = browser();
       await other.post("/signin", { name: "ada", token: ada.token });
       expect(
-        (await other.get("/")).html.includes(
-          "Nothing new since your last visit",
-        ),
+        (await other.get("/")).html.includes("Nothing new since then."),
         "another session still shows old activity",
       );
     },
@@ -3985,7 +3962,7 @@ jobs:
         return last!;
       };
       const awaiting = (h: Page) =>
-        section(h.html, "await-h").includes("Add dialect notes");
+        section(h.html, "ready-h").includes("Add dialect notes");
       let home = await homeWhen(awaiting);
       expect(awaiting(home), "a fresh review isn't awaiting a verdict");
       const asked = await b.post(`/acceptance/atlas/pull/${r3.number}`, {
@@ -3993,40 +3970,18 @@ jobs:
         body: "Which other dialects?",
       });
       expect(said(asked, "done") !== "", `comment failed: ${asked.location}`);
-      home = await homeWhen(
-        (h: Page) =>
-          !awaiting(h) &&
-          section(h.html, "author-h").includes("Add dialect notes"),
-      );
-      expect(
-        !section(home.html, "await-h").includes("Add dialect notes"),
-        "still listed as awaiting a verdict after ada asked a question",
-      );
-      const waiting = section(home.html, "author-h");
-      expect(
-        waiting.includes("Add dialect notes") &&
-          waiting.includes("new review comments"),
-        "not listed as waiting on the author, with why",
-      );
-      const act =
-        waiting.split("Add dialect notes")[1]?.split("</tr>")[0] ?? "";
-      expect(
-        /#comments"[^>]*>View comments</.test(act) &&
-          !act.includes("View check"),
-        "a row waiting on review comments doesn't offer View comments",
-      );
+      // Waiting on its author, it's off Home: nothing there is for ada to do.
+      home = await homeWhen((h: Page) => !awaiting(h));
+      expect(!awaiting(home), "still ready for ada after she asked a question");
       const v = await audit("/", home.html);
       expect(v.length === 0, v.join("\n    "));
       // The author answers with a new revision: the review is the reviewers' move again.
       writeFileSync(join(w, "NOTES.md"), "Dialects: RFC 4180 and TSV.\n");
       await git(w, "commit", "-qam", "Notes: TSV too");
       await git(w, "push", "-q", remote, "HEAD:refs/for/main%topic=notes");
-      home = await homeWhen(
-        (h: Page) => awaiting(h) && !h.html.includes('id="author-h"'),
-      );
+      home = await homeWhen(awaiting);
       expect(
-        section(home.html, "await-h").includes("Add dialect notes") &&
-          !home.html.includes('id="author-h"'),
+        awaiting(home),
         "the author's new revision didn't hand it back to the reviewer",
       );
     },
@@ -4082,7 +4037,7 @@ jobs:
         };
         await status("failure");
         const blocked = (h: Page) =>
-          section(h.html, "author-h").includes("Turn lint on");
+          !section(h.html, "ready-h").includes("Turn lint on");
         let home = await homeWhen(blocked);
         // The merge box, for a reviewer the rule binds (admins enforced): failing checks lead it, and
         // it never asks for an approval under them, with a review rule or without one (the approval
@@ -4123,21 +4078,8 @@ jobs:
             !reviewed.includes("Your approval would count"),
           `"Your approval would count" never under failing checks: without a review rule "${bare}", with one "${reviewed}"`,
         );
-        const why = section(home.html, "author-h");
         expect(
-          blocked(home) &&
-            why.includes("required check failing") &&
-            />lint<\/a>/.test(why),
-          "a failing required check isn't listed as waiting on the author, with the check named and linked",
-        );
-        const act = why.split("Turn lint on")[1]?.split("</tr>")[0] ?? "";
-        expect(
-          /href="https:\/\/ci\.example\/lint\/1"[^>]*>View check</.test(act) &&
-            !act.includes("View comments"),
-          "a row blocked by a failing required check doesn't offer View check, linked to the check",
-        );
-        expect(
-          !section(home.html, "await-h").includes("Turn lint on"),
+          blocked(home),
           "a review whose required check fails is offered for a verdict",
         );
         const v = await audit("/", home.html);
@@ -4145,8 +4087,8 @@ jobs:
         // The check passes: the review is the reviewers' move again, and Signals says so.
         await status("success");
         const back = (h: Page) =>
-          section(h.html, "await-h").includes("Turn lint on") &&
-          section(h.html, "await-h").includes("checks pass");
+          section(h.html, "ready-h").includes("Turn lint on") &&
+          section(h.html, "ready-h").includes("checks pass");
         home = await homeWhen(back);
         expect(
           back(home),
@@ -8772,7 +8714,7 @@ jobs:
       );
       expect(
         text(one.html).includes("Workflows in this repository") &&
-          text(one.html).includes("but not a fork’s pull request") &&
+          text(one.html).includes("A fork’s pull request can’t use it") &&
           one.html.includes("confirm=workflows"),
         "the key's page doesn't offer its workflows",
       );

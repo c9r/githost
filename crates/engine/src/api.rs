@@ -691,6 +691,7 @@ pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_ob
         now: new_commit_time(o)?,
         write: !dry,
         sessions: o.get("sessions").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).take(20).map(str::to_owned).collect()).unwrap_or_default(),
+        deadline: None,
     };
     let g = if dry { g.with_object_memory() } else { g };
     // The new tip as a commit (`commit_json`), for callers that describe it (the merge queue's
@@ -866,8 +867,14 @@ fn too_far(e: Box<dyn std::error::Error + Send + Sync>) -> Res<Out> {
     }
 }
 
+/// Most a mergeability check spends replaying a rebase: well inside Repo's 40 s for the engine
+/// (engine-deadline.ts), with merge, squash and the sums beside it. Past it, rebase alone answers
+/// unavailable, as past REBASE_LIMIT.
+const REBASE_CHECK: std::time::Duration = std::time::Duration::from_secs(15);
+
 pub(crate) fn mergeability(g: gix::Repository, o: &Value, max_objects: Option<u64>) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
+    let started = std::time::Instant::now();
     let ours = oid(o, "ours")?;
     let theirs = oid(o, "theirs")?;
     // `carry: true` (a fork's pull): the merge would carry the head's objects, so past the
@@ -940,6 +947,8 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value, max_objects: Option<u6
         now: 0,
         write: false,
         sessions: Vec::new(),
+        // A rebase replays every commit; its check stops at the budget (rebase alone unavailable).
+        deadline: (method == Method::Rebase).then(|| started + REBASE_CHECK),
     };
     let state = |out: Outcome| match out {
         Outcome::UpToDate => json!({"state": "up-to-date", "conflicts": [], "conflictsTotal": 0}),
@@ -1295,7 +1304,6 @@ mod carry_tests {
         assert_eq!(able(false, 1).0, 200, "only a carrying pull is capped");
     }
 
-        assert!(super::super::make::make(&cfg, repo, &g(), &o).is_err());
     /// githost's own tokens in what the engine makes: a suggestion's line or a blob made
     /// over the API holding one, or a merge whose message does, is refused with its account and hash (never
     /// its text) and stores nothing. What a merge stores is only what it makes: a head's own objects were

@@ -337,6 +337,67 @@ describe("reclaim and repack", () => {
 });
 
 describe("reclaim", () => {
+  it("merges unmarked hidden packs among themselves into a hidden pack, given every pack", async () => {
+    const started: JobRequest[] = [];
+    const visible = await repository(9270, 2, started);
+    const hidden = Array.from(
+      { length: 70 },
+      (_, i) => `r9270/${String(1700000000100 + i)}-h${String(i)}.pack`,
+    );
+    const marked = "r9270/1700000000200-marked.pack";
+    await inRepo(9270, (c) => {
+      c.storage.transactionSync(() => {
+        for (const key of [...hidden, marked])
+          listPack(
+            c.sql,
+            {
+              key,
+              objects: 2,
+              bytes: 200,
+              duplicates: 0,
+              agent: "githost",
+              cut: null,
+              merged: null,
+              hidden: true,
+              ...(key === marked ? { stray: [PacksSql.UNKNOWN_TIP] } : {}),
+            },
+            1,
+          );
+      });
+    });
+    await inRepo(9270, (c) => JobsOps.repack(c));
+    const req = started.at(-1);
+    const job = req?.job;
+    if (req === undefined || job?.kind !== "repack")
+      throw new Error("no repack started");
+    const merge = job.merge;
+    // The visible two aren't due; the hidden ones are, the oldest 64 at most, the marked one left out.
+    expect(merge).toEqual(hidden.slice(0, 64));
+    expect(merge.every((k) => hidden.includes(k))).toBe(true);
+    expect(merge).not.toContain(marked);
+    // Given every pack, so what it leaves out stays listed.
+    expect(req.scope.keys).toEqual(
+      expect.arrayContaining([...visible, ...hidden, marked]),
+    );
+    await reportAndSwap(9270, req, {
+      ok: true,
+      kind: "repack",
+      value: { key: job.key, objects: 2 * merge.length, bytes: 300 },
+    });
+    await inRepo(9270, (c) => {
+      const listed = PacksSql.select(c.sql);
+      const out = listed.find((p) => p.key === job.key);
+      expect(out).toMatchObject({ hidden: true, cut: null });
+      expect(out?.stray ?? []).toEqual([]);
+      expect(listed.some((p) => merge.includes(p.key))).toBe(false);
+      expect(listed.find((p) => p.key === marked)?.hidden).toBe(true);
+      // The packs a clone is given are as they were.
+      expect(listed.filter((p) => !p.hidden).map((p) => p.key)).toEqual(
+        visible,
+      );
+    });
+  });
+
   it("logs each swap's outcome with the list it leaves", async () => {
     const started: JobRequest[] = [];
     const keys = await repository(9269, 2, started);
