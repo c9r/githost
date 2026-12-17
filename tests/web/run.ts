@@ -5683,7 +5683,7 @@ jobs:
       expect(
         tab.status === 200 &&
           shows(tab.html, "No projects linked to this repository") &&
-          /href="\/acceptance\/rec\/projects\/board"[^>]*>Folders</.test(
+          /href="\/acceptance\/rec\/projects\/board"[^>]*>their own board</.test(
             tab.html,
           ) &&
           /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
