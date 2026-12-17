@@ -2922,10 +2922,31 @@ describe("lists", () => {
     const refused = await call(o, "GET", "/reach/users", as("stranger"));
     expect(refused.status).toBe(404);
     await refused.text();
-    // Nor is a member's own agent: it isn't the org's (main's principals()).
+    // A member's own agent, whose grant reaches every repository, is inside as its person is
+    // (#64), though the grant names no metadata scope.
     const membersAgent = await call(o, "GET", "/reach/users", as("agent"));
-    expect(membersAgent.status).toBe(404);
+    expect(membersAgent.status).toBe(200);
     await membersAgent.text();
+    // Narrowed to one repository, it reads only that one, and isn't inside.
+    await deliver(tenantName("person"), { kind: "account", id: A.agent }, [
+      grantEvent(3, A.agent, 4, { ...AGENT_GRANT, repos: [REPOS.orgRepo] }),
+    ]);
+    const narrowed = await env.TenantDomain.getByName(o).fetch(
+      "https://tenant.local/reach/users",
+      {
+        headers: {
+          Authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "auth",
+              key: TEST_KEYS.authPrivate,
+              sub: principal("agent", 4),
+            })),
+        },
+      },
+    );
+    expect(narrowed.status).toBe(404);
+    await narrowed.text();
   });
 
   it("shows a person's repository's people to who reads it, and not to someone reading it only because it's public", async () => {
