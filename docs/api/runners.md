@@ -399,7 +399,7 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
 `{cause, why, until, detail, next}`. Otherwise it's null.
 
 - `why` is a short sentence: "stopped by maya", "lost contact with its machine", "couldn't fetch its
-  repository", "out of Claude usage" (until `until`), "no machine was free to run it". It never
+  repository", "out of Claude usage" (until `until`, the same instant as the session's `waiting_until`), "no machine was free to run it". It never
   carries runner ids, session ids or the runner's own text.
 - `detail` is the runner's own text, for whoever asks.
 - `cause` is a fixed key, the same for every agent that one thing stopped: `stopped`,

@@ -81,7 +81,10 @@ interface Ending {
   readonly cause: Cause;
   /** A short sentence a person reads, lower case: "lost contact with its machine". */
   readonly why: string;
-  /** Until when it waits (ms), for `claude-limit`; the page says the time in the reader's zone. */
+  /**
+   * Until when it waits (ms), for `claude-limit`: the session's `waitsUntil`, the same instant. The
+   * page says the time in the reader's zone.
+   */
   readonly until: number | null;
   /** The runner's own words, at most MAX_DETAIL characters; null when none. */
   readonly detail: string | null;
@@ -113,9 +116,13 @@ const folds = (cause: Cause): boolean => !ASKED.has(cause);
 const PATTERNS: readonly (readonly [RegExp, Cause])[] = [
   [/budget (is )?spent|out of budget/i, "budget"],
   [/usage limit|weekly limit|hit your .*limit|rate limit/i, "claude-limit"],
-  [/not logged in|claude login|\/login/i, "claude-login"],
-  [/\bclon(e|ing)\b|\bfetch(ing)?\b|no answer in \d+ ?s/i, "fetch-failed"],
+  [/not logged in|claude login/i, "claude-login"],
+  // Before fetch-failed: a role's guide that couldn't be fetched is its role, not its repository.
   [/role'?s guide|^role: /i, "role-unread"],
+  [
+    /\bgit (clone|fetch)\b|\bclon(e|ing) https?:|\bfetch(ing)? (https?:|origin\b)/i,
+    "fetch-failed",
+  ],
   [/every container is in use|no containers run here/i, "no-machine"],
   [/has used [\d,]+ minutes|minutes are used/i, "machine-minutes"],
   [/never started: no runner took it/i, "never-taken"],
@@ -324,10 +331,17 @@ function momentEnding(m: MomentFacts): Ending | null {
   if (m.moment !== "ended") return null;
   switch (m.why) {
     case "stopped":
-      return text === ""
-        ? ending("stopped", m.by, "", null, false)
-        : ending("stop-unconfirmed", m.by, text, null, false);
     case "retired":
+      // The moment keeps the session's whole `endedWhy` as its detail (session-ops' endedMoment):
+      // read it as the session is read, so both say the same thing.
+      return endingOf({
+        state: "ended",
+        endedWhy: m.detail ?? m.why,
+        wakeRefused: null,
+        waitsUntil: null,
+        exhausted: false,
+        by: m.by,
+      });
     case "revoked":
     case "renewed":
     case "budget":

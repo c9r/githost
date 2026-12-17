@@ -46,6 +46,18 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
     "stopped by lead; its machine didn't confirm it",
     "none",
   ],
+  [
+    "stopped; the runner had nothing to stop (ended)",
+    "stopped",
+    "stopped by lead",
+    "none",
+  ],
+  [
+    "stopped, not confirmed: session 1 of 2 is still running: claude stop failed",
+    "stop-unconfirmed",
+    "stopped by lead; its machine didn't confirm it",
+    "none",
+  ],
   ["renewed", "renewed", "ended for a fresh session by lead", "none"],
   ["retired", "retired", "retired by lead", "none"],
   [
@@ -109,6 +121,30 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
     "restart",
   ],
   ["failed: The queue is down", "start-failed", "couldn't start", "restart"],
+  [
+    "failed: role: couldn't fetch roles/ghost.md (in mona/program)",
+    "role-unread",
+    "couldn't read its role",
+    "restart",
+  ],
+  [
+    "failed: cloning https://githost.ai/githost/program: no answer in 900s",
+    "fetch-failed",
+    "couldn't fetch its repository",
+    "restart",
+  ],
+  [
+    "failed: the engine didn't answer: no answer in 30 s",
+    "start-failed",
+    "couldn't start",
+    "restart",
+  ],
+  [
+    "failed: see https://example.com/login for help",
+    "start-failed",
+    "couldn't start",
+    "restart",
+  ],
   ["something new", "ended", "its session ended on its machine", "restart"],
 ];
 
@@ -198,6 +234,22 @@ void describe("ending: a session that isn't running", () => {
 });
 
 void describe("ending: from a session moment", () => {
+  void it("says of a stop what the session says, for every stop githost writes", () => {
+    for (const [why, cause, sentence] of ENDS.filter(([w]) =>
+      /^(stopped|retired)/.test(w),
+    )) {
+      const e = momentEnding({
+        moment: "ended",
+        why: why.startsWith("stopped") ? "stopped" : "retired",
+        until: null,
+        detail: why === "stopped" || why === "retired" ? null : why,
+        by: "lead",
+      });
+      assert.ok(e !== null);
+      assert.deepEqual([e.cause, e.why], [cause, sentence], why);
+    }
+  });
+
   void it("reads the fixed word, and the runner's text for what it can't say", () => {
     const m = (moment: string, why: string | null, detail: string | null) =>
       momentEnding({ moment, why, until: null, detail, by: "lead" });
