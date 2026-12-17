@@ -33,7 +33,7 @@ const unlessRefused = <T>(p: Promise<T>): Promise<T | null> =>
 export async function spentHere(
   s: Services,
   repoId: number,
-  issue?: Spend.Issue | undefined,
+  issue?: Spend.Issue,
 ): Promise<SpentHere> {
   if (s.viewerId === null) return NOTHING;
   const env = await s.env();
