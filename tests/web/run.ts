@@ -5736,7 +5736,7 @@ jobs:
       const says = (who: Principal, text: string) =>
         api("POST", "/api/v3/user/statuses", {
           ...as(who),
-          body: { text, issue: "acceptance/stand:issues/ferry.md" },
+          body: { text: `${text} (acceptance/stand:issues/ferry.md)` },
         });
       await says(
         guide,

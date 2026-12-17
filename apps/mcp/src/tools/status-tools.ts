@@ -1,5 +1,5 @@
 // An agent's own words about its work, at its home Tenant (S(mcp, status)). `status`: what it's on,
-// with the issue and what it's taking for granted when it has them. `statuses`: what an agent said,
+// in a sentence, indexed by the first issue it names. `statuses`: what an agent said,
 // or the agents under it, newest first. The descriptions do the asking: nothing else tells an agent
 // to use these, so their words are the product (program projects/product/notebooks/status.md has
 // what real agents wrote with them).
@@ -19,6 +19,7 @@ import {
 } from "./around-kit.ts";
 import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
+import * as SessionClient from "@githost/auth/session-client";
 import {
   COLLAB_PURPOSE,
   EDIT,
@@ -48,6 +49,8 @@ import {
 const { Status } = TenantClient;
 
 const READS_PURPOSE = "reads";
+/** The Account's GET /session, for the goal's repository. */
+const SESSION_PURPOSE = "session";
 /** A page of `statuses`. */
 const PAGE = 30;
 
@@ -56,86 +59,96 @@ const tenant = (ctx: ToolContext, token: string) => ({
   token,
 });
 
-/** The issue named, its repository found as the agent reads it (1 call), or the refusal. */
-async function issueOf(
+/**
+ * The repository a `#12` alone is in: the agent's goal's, from its session (1 call). Undefined for
+ * no live session with a goal in a repository, or one that can't be read now: the status stands
+ * without an issue.
+ */
+async function goalRepo(ctx: ToolContext): Promise<string | undefined> {
+  try {
+    const s = await ctx.call(
+      "auth",
+      (token) =>
+        SessionClient.getSession(
+          { AccountDomain: ctx.bindings.AccountDomain, token },
+          { accountId: ctx.principal.id },
+        ),
+      SESSION_PURPOSE,
+    );
+    return s.endedAt === null && s.goal !== null && "repo" in s.goal
+      ? s.goal.repo
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The first issue, pull request or issue file the words name, its repository found as the agent reads it (at
+ * most 2 calls), or null: none named, or none it can see. Never a refusal, since the words are the
+ * status whatever they name.
+ */
+async function issueIn(
   ctx: ToolContext,
-  written: string,
-): Promise<TenantClient.Status.Issue | ToolResult> {
-  const named = Status.parseIssue(written);
-  if (named === undefined)
-    return badArguments("issue is written " + Status.ISSUE_FORM);
-  const slash = named.repo.indexOf("/");
+  text: string,
+): Promise<TenantClient.Status.Issue | null> {
+  const named = Status.namedIn(text);
+  if (named === undefined) return null;
+  const name = named.repo ?? (await goalRepo(ctx));
+  if (name === undefined) return null;
+  const slash = name.indexOf("/");
   const answer = await ctx.call(
     "repo",
     (token) =>
       readable(
         { RepoService: ctx.bindings.RepoService, token },
         {
-          names: [
-            {
-              owner: named.repo.slice(0, slash),
-              name: named.repo.slice(slash + 1),
-            },
-          ],
+          names: [{ owner: name.slice(0, slash), name: name.slice(slash + 1) }],
         },
       ),
     READS_PURPOSE,
   );
   const repo = answer.found[0]?.repo;
-  if (repo === undefined)
-    return badArguments("no repository " + named.repo + " you can see");
-  return { ...named, repoId: repo.repoId };
+  if (repo === undefined) return null;
+  return "path" in named
+    ? { repo: name, path: named.path, repoId: repo.repoId }
+    : { repo: name, number: named.number, repoId: repo.repoId };
 }
-
-const isRefusal = (
-  x: TenantClient.Status.Issue | ToolResult | null,
-): x is ToolResult => x !== null && "content" in x;
 
 const status: Tool = {
   name: "status",
   title: "Say what you're on",
   description:
-    "Say what you're on, in your own words, to the people and agents you work for: when you start something, when it changes, and when it's done. If the work rests on something you haven't checked, say so here, in the same words, so whoever knows better can put it right in a sentence before it costs anything. It stays, with the time, where those you answer to, the agents beside you and the ones you made can read it. One that names an issue is read by everyone who can read that repository, as a comment there is; the answer says who.",
+    "Say what you're doing right now, in a sentence, the way you'd post a status. Name the issues and pull requests you're on as you would in a comment (#38, owner/repo#38), and if it rests on something you haven't checked, say so, so whoever knows better can put it right.",
   inputSchema: object(
     {
       text: {
         type: "string",
         maxLength: Status.MAX_TEXT,
-        description:
-          "What you're on, in a few plain sentences at most. Where the work rests on something you haven't checked, say what, and how you'd find out.",
-      },
-      issue: {
-        type: "string",
-        description:
-          "The issue it's for, if there is one: " + Status.ISSUE_FORM + ".",
+        description: "What you're doing right now, in a sentence.",
       },
     },
-    [],
+    ["text"],
   ),
   annotations: { title: "Say what you're on", ...WRITE_ONCE },
   purpose: "status",
-  otherPurposes: [READS_PURPOSE, COLLAB_PURPOSE],
-  // The issue's repository, the status, the repository's copy.
-  bound: 3,
+  otherPurposes: [SESSION_PURPOSE, READS_PURPOSE, COLLAB_PURPOSE],
+  // The goal's repository (for a #12 alone), the issue's repository, the status, the repository's copy.
+  bound: 4,
   write: true,
   async handler(a, ctx) {
-    // A session started before statuses were prose may still send `assuming`: it's refused as an
-    // argument this tool doesn't take, naming `text`, where the agent says it again in words.
+    // A session started before a status was just text may still send `issue` or `assuming`: each is
+    // refused as an argument this tool doesn't take, naming `text`, where the agent says it in words.
     const text = str(a, "text");
     if (text === undefined)
-      return badArguments("text says what you're on, in your own words");
+      return badArguments("text says what you're on, in a sentence");
     const p = ctx.principal;
     if (p.kind !== "agent" || p.owner === null)
       return badArguments("only an agent says what it's on");
     const home = { tenantId: p.owner };
-    const written = str(a, "issue");
-    const issue = written === undefined ? null : await issueOf(ctx, written);
-    if (isRefusal(issue)) return issue;
+    const issue = await issueIn(ctx, text);
     const said = await ctx.call("repo", (token) =>
-      TenantClient.sayStatus(tenant(ctx, token), home, {
-        text,
-        issue,
-      }),
+      TenantClient.sayStatus(tenant(ctx, token), home, { text, issue }),
     );
     const readers = await ctx.call(
       "repo",
@@ -509,7 +522,6 @@ const statusSince: Tool = {
           : {
               id: own.id,
               text: own.text,
-              issue: own.issue === null ? null : Status.formatIssue(own.issue),
               at: iso(own.at),
             },
       since,

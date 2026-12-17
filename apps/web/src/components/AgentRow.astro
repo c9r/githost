@@ -6,6 +6,7 @@
  *
  * @example <AgentRow row={row} owner="ines" act={{ text: "pushed to main", repo: "geo/orbit", at }} />
  */
+import StatusText from "./StatusText.astro";
 import { accountPath, agentShown, profilePath, repoPath, sessionPath, sessionsPath } from "../lib/format";
 import { OPEN_WORDS, reachWords } from "../lib/account/open-items";
 import type { ShownCompact } from "../lib/account/people-index";
@@ -47,7 +48,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
       {session !== undefined && session.state !== "none" && <a class="agent-state" href={session.session ? sessionPath(agent.name, session.session) : sessionsPath(agent.name)}><StateLabel kind="session" state={session.state} size="sm" /></a>}
       {said !== null && <Time at={said.at} />}
     </p>
-    {said !== null && <p class="agent-words">{said.text}</p>}
+    {said !== null && <p class="agent-words"><StatusText text={said.text} /></p>}
     {said === null && row.silent && agent.revoked !== true && <p class="agent-none">Hasn't said anything yet.</p>}
     {first !== undefined && (
       <div class="agent-open">

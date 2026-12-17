@@ -3542,8 +3542,8 @@ const CASES: readonly Case[] = [
       const r = await call(w, "POST", "/api/v3/user/statuses", {
         auth: "Bearer " + w.accounts.agent.token,
         body: {
-          text: "Moving the carriers",
-          issue: "acceptance/pin#7",
+          // A status is just text: the issue it names first indexes it.
+          text: "Moving the carriers for acceptance/pin#7",
           // A client written before statuses were prose may still send its list.
           assuming: ["One server runs it; I haven't checked"],
         },
@@ -3557,7 +3557,7 @@ const CASES: readonly Case[] = [
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
-        text: "Moving the carriers. Assuming: One server runs it; I haven't checked.",
+        text: "Moving the carriers for acceptance/pin#7. Assuming: One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       });
       return w;

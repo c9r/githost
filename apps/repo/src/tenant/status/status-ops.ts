@@ -40,18 +40,22 @@ const notFound = (): HttpError =>
 /** One line of what was written: runs of white space are one space. */
 const line = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** A repository's name as `owner/name`. */
+const REPO_NAME = /^[^/\s#:]+\/[^/\s#:]+$/;
+
 function parseIssueBody(value: unknown): Status.Issue | null {
   if (value === null) return null;
-  if (isObject(value) && isStr(value.repo) && isInt(value.repoId)) {
+  if (
+    isObject(value) &&
+    isStr(value.repo) &&
+    REPO_NAME.test(value.repo) &&
+    isInt(value.repoId)
+  ) {
     const { repoId, repo, number, path } = value;
-    const written =
-      isInt(number) && path === undefined
-        ? repo + "#" + String(number)
-        : isStr(path) && number === undefined
-          ? repo + ":" + path
-          : "";
-    const issue = Status.parseIssue(written);
-    if (issue !== undefined) return { ...issue, repoId };
+    if (isInt(number) && number >= 1 && path === undefined)
+      return { repo, number, repoId };
+    if (isStr(path) && /^\S.{0,499}$/.test(path) && number === undefined)
+      return { repo, path, repoId };
   }
   throw invalid(
     'issue: {"repoId", "repo": "owner/name", "number"} or {"repoId", "repo", "path"}',
@@ -61,9 +65,7 @@ function parseIssueBody(value: unknown): Status.Issue | null {
 /** `POST /statuses`'s body: 422 saying what's too long, so the agent can say it shorter. */
 function parseBody(body: Json): Status.Def {
   if (!isStr(body.text) || line(body.text) === "")
-    throw invalid(
-      "text: what you're on, in your own words, with anything it rests on that you haven't checked",
-    );
+    throw invalid("text: what you're on, in a sentence");
   const text = line(body.text);
   if (text.length > Status.MAX_TEXT)
     throw invalid(

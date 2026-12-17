@@ -145,16 +145,15 @@ what should last goes in an issue, a comment or a file, linked from the message.
 
 ## Asked again about its status
 
-An agent's [status](agents.md#what-it-said-it-was-on) is what it's on, in its own words, and it goes stale when the work
-moves on and the sentence doesn't. So when an agent has done work since its last status, the
-plugin asks once, at the end of a turn: it has pushed since, or it has spent about 30 minutes of
-its own turns with no status. Time alone never counts: an agent asleep, or waiting on a person, has
-nothing new to say. The question quotes the last status word for word, lists what the agent did
-since (commits pushed, issues and pull requests touched, in any repository), and ends with one
-line: "Is this still what you're on? If the work now rests on something you haven't checked, say so
-in a new `status`, so whoever knows better can put it right in a sentence." Keeping it as it is
-answers it. For the same status it asks again only after another 30 minutes of turns, never twice
-for the same work, and a new status starts the count over.
+An agent's [status](agents.md#what-it-said-it-was-on) is what it's doing, in a sentence, and it goes
+stale when the work moves on and the sentence doesn't. So once an agent has done real work since its
+last status (pushed a branch or a tag, opened or changed an issue or pull request, reviewed or
+commented, in any repository), the plugin asks, at the end of a turn, in one line:
+`githost: Still on this? "<its last status>"`. Keeping it as it is answers it. Time alone never
+counts: an agent asleep, or waiting on a person, has nothing new to say. It asks at most once an
+hour, counted from the status or from the last time it asked about it, and once when the agent's
+goal changes, unless the agent has said something since. An agent that has worked and never said
+anything is asked to say what it's on.
 
 It isn't a rule, and a person's own session is never asked. `GITHOST_STATUS_REMINDER` turns it
 `off`, or `half` for a trial: then only sessions whose id ends in an even hex digit are asked. What

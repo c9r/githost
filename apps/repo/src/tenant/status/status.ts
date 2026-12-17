@@ -1,6 +1,7 @@
-// The status aspect's contract: an agent says, in its own words, what it's on, with the issue it's
-// for when there is one, and, where the work rests on something it hasn't checked, says so in the
-// same words. Every one is kept, at the agent's home.
+// The status aspect's contract: an agent says, in a sentence of its own, what it's on, and where the
+// work rests on something it hasn't checked, says so in the same words. A status is just text: the
+// issue it's indexed by is the first one its words name, as a comment names one (namedIn), found by
+// the front as the agent reads it. Every one is kept, at the agent's home.
 
 import type * as Ingest from "../ingest/ingest.ts";
 
@@ -24,7 +25,7 @@ type StatusNamed =
  */
 type StatusIssue = StatusNamed & { readonly repoId: number };
 
-/** What an agent says: its words, and the issue they're for (null for none). */
+/** What an agent says: its words, and the issue they name first (null for none it can read). */
 interface StatusDef {
   readonly text: string;
   readonly issue: StatusIssue | null;
@@ -207,20 +208,29 @@ interface StatusSince {
   readonly retainedSince: number;
 }
 
-const ISSUE = /^([^/\s#:]+\/[^/\s#:]+)(?:#([1-9]\d{0,9})|:(\S.{0,499}))$/;
-
-/** How an issue is written: what parseIssue reads, for a refusal to quote. */
-const ISSUE_FORM = "owner/name#12, or owner/name:issues/x.md for an issue file";
-
-/** An issue as an agent writes it (ISSUE_FORM), or undefined when it isn't one. */
-function parseIssue(text: string): StatusNamed | undefined {
-  const m = ISSUE.exec(text.trim());
-  const repo = m?.[1];
-  if (repo === undefined) return undefined;
-  const number = m?.[2];
-  if (number !== undefined) return { repo, number: Number(number) };
-  const path = m?.[3];
-  return path === undefined ? undefined : { repo, path };
+/**
+ * The first issue or pull request a status's words name, as a comment names one: `owner/name#12`,
+ * or `#12` alone (`repo` null), which is the agent's goal's repository's; or an issue file, as
+ * `owner/name:issues/x.md`, the way githost names one elsewhere (a goal, an issue's page), since a
+ * board's cards are issue files. Not inside a word, a path, a URL or an HTML entity, as
+ * issues/issues-xref.ts reads a comment. Undefined for none.
+ */
+function namedIn(
+  text: string,
+):
+  | { readonly repo: string | null; readonly number: number }
+  | { readonly repo: string; readonly path: string }
+  | undefined {
+  const m =
+    /(?<![\w./#&@:-])(?:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100}?)(?::((?:[\w.-]+\/){0,20}[\w.-]{1,200}\.md)(?![\w/-])|#([1-9]\d{0,9})(?![\w#]))|#([1-9]\d{0,9})(?![\w#]))/.exec(
+      text,
+    );
+  if (m === null) return undefined;
+  const [, repo, path, number, alone] = m;
+  if (repo !== undefined && path !== undefined) return { repo, path };
+  if (repo !== undefined && number !== undefined)
+    return { repo, number: Number(number) };
+  return { repo: null, number: Number(alone) };
 }
 
 /**
@@ -242,7 +252,7 @@ function withAssuming(text: string, assuming: unknown): string {
   );
 }
 
-/** An issue as it's written. */
+/** An issue as it's written: `owner/name#12`, or an issue file's `owner/name:issues/x.md`. */
 function formatIssue(issue: StatusNamed): string {
   return "number" in issue
     ? issue.repo + "#" + String(issue.number)
@@ -271,13 +281,12 @@ export type {
   StatusSince as Since,
 };
 export {
-  ISSUE_FORM,
   MAX_AROUND,
   MAX_COUNTED,
   MAX_PAGE,
   MAX_SINCE,
   MAX_TEXT,
   formatIssue,
-  parseIssue,
+  namedIn,
   withAssuming,
 };

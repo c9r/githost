@@ -1482,8 +1482,12 @@ async function says(
     "POST",
     "/api/v3/user/statuses",
     {
-      text: [text, ...unchecked].join(" "),
-      ...(path === undefined ? {} : { issue: `${ORG}/orbit:${path}` }),
+      // A status is just text: the issue file it names is what it's indexed by.
+      text: [
+        text,
+        ...(path === undefined ? [] : [`(${ORG}/orbit:${path})`]),
+        ...unchecked,
+      ].join(" "),
     },
     who.token,
   );

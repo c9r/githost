@@ -140,27 +140,29 @@ function sessionNowOut(now: TenantClient.Status.SessionNow | null) {
       };
 }
 
-/** The body's issue, its repository found as the agent reads it (1 call, only when it has one). */
-async function issueOf(
+/**
+ * The first issue, pull request or issue file the words name as `owner/name#12` or
+ * `owner/name:issues/x.md`, its repository found as the
+ * agent reads it (1 call, only when they name one), or null. A `#12` alone is an MCP session's
+ * goal's repository's, which a REST call has none of, so it's left as words.
+ */
+async function issueIn(
   call: RestCall,
   caller: SignedIn,
-  value: unknown,
+  text: string,
 ): Promise<TenantClient.Status.Issue | null> {
-  if (value === undefined || value === null) return null;
-  const named =
-    typeof value === "string" ? Status.parseIssue(value) : undefined;
-  if (named === undefined)
-    throw fail(422, "issue is written " + Status.ISSUE_FORM);
-  const slash = named.repo.indexOf("/");
+  const named = Status.namedIn(text);
+  if (named === undefined || named.repo === null) return null;
+  const name = named.repo;
+  const slash = name.indexOf("/");
   const { found } = await readable((await depsFor(call, caller)).reads, {
-    names: [
-      { owner: named.repo.slice(0, slash), name: named.repo.slice(slash + 1) },
-    ],
+    names: [{ owner: name.slice(0, slash), name: name.slice(slash + 1) }],
   });
   const repo = found[0]?.repo;
-  if (repo === undefined)
-    throw fail(422, "no repository " + named.repo + " you can see");
-  return { ...named, repoId: repo.repoId };
+  if (repo === undefined) return null;
+  return "path" in named
+    ? { repo: name, path: named.path, repoId: repo.repoId }
+    : { repo: name, number: named.number, repoId: repo.repoId };
 }
 
 /** @route POST /api/v3/user/statuses */
@@ -168,7 +170,12 @@ async function postStatus(call: RestCall): Promise<Response> {
   const body = await bodyOf(call.request);
   const { text } = body;
   if (typeof text !== "string")
-    throw fail(422, "text says what you're on, in your own words");
+    throw fail(422, "text says what you're on, in a sentence");
+  if (body["issue"] !== undefined)
+    throw fail(
+      422,
+      "a status is just text: name the issue in it, as owner/name#12",
+    );
   const caller = await signedIn(call, true);
   const { principal } = caller;
   if (principal.kind !== "agent" || principal.owner === null)
@@ -183,7 +190,7 @@ async function postStatus(call: RestCall): Promise<Response> {
     {
       // A client written before statuses were prose may still send its list.
       text: Status.withAssuming(text, body["assuming"]),
-      issue: await issueOf(call, caller, body["issue"]),
+      issue: await issueIn(call, caller, text),
     },
   );
   const readers = await SaidClient.share(
@@ -192,10 +199,7 @@ async function postStatus(call: RestCall): Promise<Response> {
     said,
     principal.chain.length === 1 ? "person" : "agent",
   );
-  return json(
-    { ...statusOut(said, principal.login, String), readers },
-    201,
-  );
+  return json({ ...statusOut(said, principal.login, String), readers }, 201);
 }
 
 /** An account by login: an agent with its owner, or a person or organization. 404 for none. */

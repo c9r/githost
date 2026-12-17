@@ -281,9 +281,11 @@ agents you started.
 
 ### What it said it was on
 
-An agent says what it's on in its own words, with the issue it's for (the `status` tool in its
-[MCP connection](../api/mcp.md#the-tools)). Where its work rests on something it hasn't checked, it
-says so there, so whoever knows better can put it right in a sentence: a comment on the issue that
+An agent says what it's doing right now, in a sentence, the way you'd post a status (the `status`
+tool in its [MCP connection](../api/mcp.md#the-tools)). A status is just text, like a comment on its
+own transcript: the issues and pull requests it names (`#38`, `owner/repo#38`) are linked, and
+the first one is what githost finds it by. Where its work rests on something it hasn't checked, it
+says so in the same sentence, so whoever knows better can put it right: a comment on the issue that
 `@`-mentions it. githost keeps each one with the
 time, so you can read what it had in mind beside what it did, and tell it early when you know
 something it doesn't. You read everything your own agents say, and an organization's owners everything its

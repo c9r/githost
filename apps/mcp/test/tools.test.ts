@@ -103,10 +103,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
     create_repository: { name: "atlas", owner: "hubot" },
-    status: {
-      text: "Moving the carriers",
-      issue: "mona/kiosk#7",
-    },
+    // A #7 alone: the goal's repository's, so every call it may make.
+    status: { text: "Moving the carriers (#7)" },
     statuses: { agent: "mona/scout" },
     timeline: {},
     remove_status: { id: 4, agent: "mona/scout", repo: "mona/kiosk" },
@@ -2020,7 +2018,7 @@ describe("each tool", () => {
     expect(w.repoCalls()).toHaveLength(1);
   });
 
-  it("status says it at the agent's home, its issue's repository as the agent reads it", async () => {
+  it("status says it at the agent's home, indexed by the first issue its words name, as the agent reads it", async () => {
     const w = fakeWorld({
       reads: answerFor,
       tenant: tenantAnswer,
@@ -2028,8 +2026,7 @@ describe("each tool", () => {
     });
     const agent = w.accounts.agent.token;
     const r = await callTool(w, agent, "status", {
-      text: "Moving the carriers",
-      issue: "mona/kiosk#7",
+      text: "Moving the carriers for mona/kiosk#7, then #9",
     });
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
@@ -2050,7 +2047,7 @@ describe("each tool", () => {
         "POST",
         "/statuses",
         {
-          text: "Moving the carriers",
+          text: "Moving the carriers for mona/kiosk#7, then #9",
           issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
         },
       ],
@@ -2088,7 +2085,7 @@ describe("each tool", () => {
     });
     expect(at(r.body, "result", "isError")).toBe(true);
     expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
-      "no argument assuming: this tool takes text, issue",
+      "no argument assuming: this tool takes text",
     );
     expect(w.repoCalls()).toEqual([]);
   });
@@ -2101,8 +2098,7 @@ describe("each tool", () => {
         repo: () => answer,
       });
       const r = await callTool(w, w.accounts.agent.token, "status", {
-        text: "On it",
-        issue: "mona/kiosk#7",
+        text: "On mona/kiosk#7",
       });
       expect(at(r.body, "result", "isError")).toBeUndefined();
       return at(r.body, "result", "structuredContent", "readers");
@@ -2149,32 +2145,53 @@ describe("each tool", () => {
     expect(at(nobody.body, "result", "isError")).toBe(true);
   });
 
-  it("status refuses, with how to say it, an issue off its form, one in a repository unseen, and a person", async () => {
+  it("status takes text alone: an `issue` is refused naming text, a #12 alone is the goal's repository's, one unseen indexes nothing, and a person is refused", async () => {
     const w = fakeWorld({
-      reads: () => ({
-        status: 200,
-        body: { found: [] } satisfies Reads.ReadableAnswer,
-      }),
+      account: accountAnswer,
+      // Only mona/kiosk is seen.
+      reads: (c) =>
+        c.path === "/reads/readable" &&
+        JSON.stringify(c.body).includes('"kiosk"')
+          ? answerFor(c)
+          : { status: 200, body: { found: [] } satisfies Reads.ReadableAnswer },
       tenant: tenantAnswer,
+      repo: repoAnswer,
     });
-    const refusal = async (who: "agent" | "person", issue: string) => {
-      const r = await callTool(w, w.accounts[who].token, "status", {
-        text: "On it",
-        issue,
-      });
-      expect(at(r.body, "result", "isError")).toBe(true);
-      return at(r.body, "result", "structuredContent", "error");
-    };
-    expect(await refusal("agent", "#7")).toBe(
-      "issue is written owner/name#12, or owner/name:issues/x.md for an issue file",
+    const said = async (
+      args: Record<string, unknown>,
+      who: "agent" | "person" = "agent",
+    ) => (await callTool(w, w.accounts[who].token, "status", args)).body;
+    const old = await said({ text: "On it", issue: "mona/kiosk#7" });
+    expect(at(old, "result", "isError")).toBe(true);
+    expect(JSON.stringify(at(old, "result", "content"))).toContain(
+      "no argument issue: this tool takes text",
     );
-    expect(await refusal("agent", "mona/secret:issues/x.md")).toBe(
-      "no repository mona/secret you can see",
-    );
-    expect(await refusal("person", "mona/kiosk#7")).toBe(
-      "only an agent says what it's on",
-    );
-    expect(w.repoCalls().filter((s) => s.to === "tenant")).toEqual([]);
+    expect(
+      at(await said({ text: "On it" }, "person"), "result", "isError"),
+    ).toBe(true);
+    expect(w.repoCalls()).toEqual([]);
+    // #7 alone: the session's goal is mona/kiosk#7, so it's mona/kiosk's.
+    await said({ text: "Retrying the carriers (#7)" });
+    const saidTo = () =>
+      w
+        .repoCalls()
+        .filter((c) => c.name === "t101")
+        .at(-1)?.body;
+    expect(
+      w.repoCalls().some((c) => c.path === "/session" && c.method === "GET"),
+    ).toBe(true);
+    expect(saidTo()).toEqual({
+      text: "Retrying the carriers (#7)",
+      issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+    });
+    // A repository it can't see: the words stand, indexed by nothing.
+    await said({ text: "Reading mona/secret#2" });
+    expect(saidTo()).toEqual({ text: "Reading mona/secret#2", issue: null });
+    // Not a reference: inside a word, a path or a URL.
+    await said({
+      text: "Fixed the C# build at https://x.dev/a#3 and in a/b/c#4",
+    });
+    expect(saidTo()).toMatchObject({ issue: null });
   });
 
   it("statuses reads the caller's own agents', one agent's, or those under an account", async () => {
@@ -5351,7 +5368,6 @@ describe("status_since", () => {
       status: {
         id: 4,
         text: "Moving the carriers",
-        issue: "mona/kiosk#7",
         at: "2026-12-03T00:00:00.000Z",
       },
       since: [

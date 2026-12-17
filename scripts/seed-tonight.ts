@@ -276,8 +276,12 @@ const says = (
     "POST",
     "/api/v3/user/statuses",
     {
-      text: [text, ...unchecked].join(" "),
-      ...(card === null ? {} : { issue: `${ORG}/${REPO}:${card.path}` }),
+      // A status is just text: the issue file it names is what it's indexed by.
+      text: [
+        text,
+        ...(card === null ? [] : [`(${ORG}/${REPO}:${card.path})`]),
+        ...unchecked,
+      ].join(" "),
     },
     token,
   );
