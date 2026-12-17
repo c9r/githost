@@ -48,6 +48,26 @@ describe("REST v3 agent sessions", () => {
     expect(toAccount(w)).toEqual([["GET", "/session/list?limit=1"]]);
   });
 
+  it("reads one session by id, as the list shows it; 404 for one it hasn't", async () => {
+    const w = world();
+    const r = await call(w, "GET", AGENT + "/" + SESSION, {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      id: SESSION,
+      agent: "mona/scout",
+      started_by: "mona",
+      reported_usage: { activity: "idle" },
+    });
+    expect(toAccount(w)).toEqual([["GET", "/session/" + SESSION]]);
+    const other = SESSION.slice(0, -1) + (SESSION.endsWith("0") ? "1" : "0");
+    const none = await call(w, "GET", AGENT + "/" + other, {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(none.status).toBe(404);
+  });
+
   it("the agent's login in one segment reaches the same", async () => {
     const w = world();
     const r = await call(w, "GET", "/api/v3/users/mona%2Fscout/sessions", {
