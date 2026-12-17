@@ -3155,7 +3155,9 @@ async function tellAbout(
   const { context } = access;
   const toAgent = isAgentId(to);
   const { title, url } =
-    typeof said === "string" ? { title: said, url: agentPage(agent.login) } : said;
+    typeof said === "string"
+      ? { title: said, url: agentPage(agent.login) }
+      : said;
   try {
     const token = await signService({
       keys: context.env.SERVICE_KEYS,

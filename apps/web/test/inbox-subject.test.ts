@@ -45,5 +45,8 @@ void test("a notice about an agent offers the act its link opens", () => {
   assert.equal(at("/agents/mona/scout?tab=sessions&fund=1#fund"), "Fund");
   assert.equal(at("/agents/mona/scout?tab=sessions&start=1"), "Start it again");
   assert.equal(at("/agents/mona/scout"), undefined);
-  assert.equal(askOf({ type: "Issue", html_url: "/agents/a?start=1" }), undefined);
+  assert.equal(
+    askOf({ type: "Issue", html_url: "/agents/a?start=1" }),
+    undefined,
+  );
 });

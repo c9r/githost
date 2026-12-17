@@ -224,26 +224,32 @@ interface Told {
  * it, contact lost) is githost's, said once in the line's own words.
  */
 const TOLD: Readonly<Record<Cause, Told>> = {
-  "stopped": { words: null, act: "start" },
+  stopped: { words: null, act: "start" },
   "stop-unconfirmed": { words: null, act: "start" },
-  "retired": { words: null, act: "start" },
-  "revoked": { words: "its access was revoked", act: "start" },
-  "renewed": { words: null, act: "start" },
-  "budget": { words: "ran out of budget", act: "fund" },
+  retired: { words: null, act: "start" },
+  revoked: { words: "its access was revoked", act: "start" },
+  renewed: { words: null, act: "start" },
+  budget: { words: "ran out of budget", act: "fund" },
   "claude-limit": { words: "is out of Claude usage", act: "start" },
   "machine-lost": { words: null, act: "start" },
   "fetch-failed": { words: "couldn't fetch its repository", act: "start" },
   "role-unread": { words: "couldn't read its role", act: "start" },
   "no-machine": { words: null, act: "start" },
-  "machine-minutes": { words: "has used up its owner's runner minutes", act: "billing" },
+  "machine-minutes": {
+    words: "has used up its owner's runner minutes",
+    act: "billing",
+  },
   "never-taken": { words: null, act: "start" },
   "claude-login": { words: "can't use your Claude login", act: "login" },
   "disk-full": { words: "ran out of disk space", act: "start" },
-  "memory-failed": { words: "couldn't restore or save its memory", act: "start" },
+  "memory-failed": {
+    words: "couldn't restore or save its memory",
+    act: "start",
+  },
   "turn-failed": { words: "had its last turn refused by Claude", act: "start" },
   "wake-refused": { words: null, act: "start" },
   "start-failed": { words: null, act: "start" },
-  "ended": { words: null, act: "start" },
+  ended: { words: null, act: "start" },
 };
 
 /**

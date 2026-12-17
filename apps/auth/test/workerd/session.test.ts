@@ -3280,9 +3280,7 @@ describe("a session's moments, for its supervisors", () => {
       { moment: "resumed", ...plain },
     ]);
     // Its maker heard the failure; being back is in the home's timeline, at no call.
-    expect(await toMaker()).toEqual([
-      "mona/scout is out of Claude usage",
-    ]);
+    expect(await toMaker()).toEqual(["mona/scout is out of Claude usage"]);
   });
 
   it("say nothing at a turn while the newest moment is already started or resumed", async () => {

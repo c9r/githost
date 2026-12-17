@@ -303,12 +303,21 @@ void describe("ending: a runner's text in a notice, in plain words", () => {
       words: "can't use your Claude login",
       act: "login",
     });
-    assert.deepEqual(toldOf("its last turn failed: You've hit your weekly limit"), {
-      words: "is out of Claude usage",
+    assert.deepEqual(
+      toldOf("its last turn failed: You've hit your weekly limit"),
+      {
+        words: "is out of Claude usage",
+        act: "start",
+      },
+    );
+    assert.deepEqual(toldOf("never started: no runner took it"), {
+      words: null,
       act: "start",
     });
-    assert.deepEqual(toldOf("never started: no runner took it"), { words: null, act: "start" });
-    assert.deepEqual(toldOf("The queue is down"), { words: null, act: "start" });
+    assert.deepEqual(toldOf("The queue is down"), {
+      words: null,
+      act: "start",
+    });
   });
   void it("never says lease, container or machine", () => {
     for (const text of [
