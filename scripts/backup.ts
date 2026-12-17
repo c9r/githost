@@ -305,8 +305,12 @@ export function client(
       } catch (e) {
         // A body that isn't JSON says which call answered it, and how: on 2026-12-17 one arrived
         // missing its start, and the error alone named none of this.
+        // V8's message quotes the page around where it failed, and a page's text isn't the log's: only
+        // the error's name and where it was, if V8 says.
+        const error = e instanceof Error ? e : new Error(String(e));
+        const at = /\bposition (\d+)/.exec(error.message)?.[1];
         throw new Error(
-          `${how}, digest ${sent === undefined ? "not sent" : "matched"}: ${(e as Error).message}`,
+          `${how}, digest ${sent === undefined ? "not sent" : "matched"}: ${error.name}${at === undefined ? "" : ` at position ${at}`}`,
         );
       }
     }

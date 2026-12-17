@@ -368,7 +368,9 @@ void test("a body that isn't JSON says which call answered it, and how", async (
           /^POST \/api\/repos\/o%2Fn\/export → 201, 38 bytes/,
         );
         assert.match(e.message, /content-length (38|unset)/);
-        assert.match(e.message, /Unexpected token 'o', "ory builds"/);
+        assert.match(e.message, /: SyntaxError$/);
+        // Never the page's own text.
+        assert.ok(!e.message.includes("ory builds"));
         return true;
       },
     );
