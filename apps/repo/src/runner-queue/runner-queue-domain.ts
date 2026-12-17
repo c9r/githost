@@ -57,6 +57,7 @@ import * as RunnerSql from "./runner-queue-sql.ts";
 import * as RunnerQueue from "./runner-queue.ts";
 import * as SessionsOps from "./sessions/sessions-ops.ts";
 import * as SessionsSql from "./sessions/sessions-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. */
 const MIGRATIONS: readonly Migration[] = [
@@ -595,5 +596,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
   /** The runner says nothing on the channel that matters; a ping is answered by the runtime. */
   override webSocketMessage(): void {}
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(RunnerQueueDomain);
 
 export { MIGRATIONS, RunnerQueueDomain };

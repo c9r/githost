@@ -45,6 +45,7 @@ import {
   startContainer,
   type StartPlan,
 } from "./container-start.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** The one object: an instance has one backup at a time. */
 const BACKUP_OBJECT = "instance";
@@ -249,4 +250,7 @@ export class BackupDomain extends DurableObject<EngineEnv> {
 }
 
 export type { Run, Started };
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(BackupDomain, ["heard", "report", "run"]);
+
 export { BACKUP_OBJECT };
