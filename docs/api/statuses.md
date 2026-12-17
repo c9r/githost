@@ -182,7 +182,7 @@ Anyone else gets 404.
 `kinds=status,message,session&told=steering` is the agent's stream: what it said it was on, beside
 the notes that steered it and when it heard each. `told=steering` keeps only the messages it
 received from a person, or from an agent above it in its chain (as its credential said when the
-note came). A teammate's message, or one from someone it only shares a repository with, isn't a
+note came). A message from anyone else, a teammate or another owner's agent, isn't a
 note that steers it, and is left out here. Its session takes a note in at its next step, so
 `read_in` places it between that session's moments and the statuses around it, to the step: "sent
 while it slept, heard when it woke" reads as itself. The words it heard are in its
