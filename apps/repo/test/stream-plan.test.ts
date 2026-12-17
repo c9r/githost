@@ -6,6 +6,7 @@ import {
   MAX_CLONE_PACKS,
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
+  mergedCut,
   cloneDeclined,
   planClone,
   planStream,
@@ -119,6 +120,56 @@ describe("stream plans", () => {
   it("an incremental fetch past MAX_STREAM_BYTES goes to the engine", () => {
     const packs = [pack("r/1", half, A, B), pack("r/2", half + 1, B, C)];
     expect(planStream(packs, [C], [A])).toBeUndefined();
+  });
+});
+
+describe("a repack's output cut", () => {
+  const D = "d".repeat(40);
+  const old = { ...pack("r/old.pack", 100, A, A), cut: null, duplicates: 7 };
+  const one = pack("r/one.pack", 100, A, B);
+  const two = pack("r/two.pack", 100, B, C);
+  const merge = new Set([one.key, two.key]);
+
+  it("is whole when an old pack full of duplicates, settled by a scan, is older than every merged one", () => {
+    const cut = mergedCut([old, one, two], merge, new Set([old.key]));
+    expect(cut).toEqual({ bottom: [A], heads: [B, C] });
+    // And the output streams beside a cover that holds its bottom.
+    const out: PacksSql.Val = {
+      ...pack("r/out.pack", 200, A, C),
+      cut,
+      merged: [...merge],
+    };
+    expect(planStream([out], [C], [A])?.packs).toEqual([out]);
+  });
+
+  it("is none while that pack's duplicates aren't a scan's: its overlap may be with a merged one", () => {
+    expect(mergedCut([old, one, two], merge, new Set())).toBeNull();
+  });
+
+  it("is none beside a newer kept pack with duplicates, but not a hidden one, which a merge isn't given", () => {
+    const later = {
+      ...pack("r/later.pack", 100, C, D),
+      duplicates: 1,
+      cut: null,
+    };
+    expect(
+      mergedCut([one, later, two], merge, new Set([later.key])),
+    ).toBeNull();
+    expect(
+      mergedCut([one, two, later], merge, new Set([later.key])),
+    ).toBeNull();
+    expect(
+      mergedCut([one, { ...later, hidden: true }, two], merge, new Set()),
+    ).toEqual({ bottom: [A], heads: [B, C] });
+  });
+
+  it("is none when a merged pack has duplicates or no cut", () => {
+    expect(
+      mergedCut([one, { ...two, duplicates: 1 }], merge, new Set()),
+    ).toBeNull();
+    expect(
+      mergedCut([one, { ...two, cut: null }], merge, new Set()),
+    ).toBeNull();
   });
 });
 

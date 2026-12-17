@@ -1184,10 +1184,8 @@ export async function run(t: Helpers): Promise<void> {
         typeof p3.seen_at === "string" && p3.changed.length === 0,
         `seen: nothing new since: ${JSON.stringify([p3.seen_at, p3.changed])}`,
       );
-      // Last, a gap (unfiled): "every row links to its page" (show_open's description,
-      // apps/mcp/src/tools/view-tools.ts), as the pull request rows do with ctx.links. An issue file's
-      // mention row passes the notification's own subject url through: a relative
-      // /repos/<id>/record/file?path=… that is no web page.
+      // "Every row links to its page" (show_open's description, apps/mcp/src/tools/view-tools.ts):
+      // an issue file's mention row too, from the notification's subject.html_url.
       expect(
         /^https?:\/\//.test(row.page),
         `the row links to its page: ${row.page}`,

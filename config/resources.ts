@@ -18,6 +18,12 @@ export interface D1Resource {
 export interface R2Resource {
   readonly binding: string;
   readonly name: string;
+  /**
+   * One bucket for the whole Cloudflare account, which outlives any instance in it: the backups'.
+   * A deploy names it as it is (no instance prefix) and makes it if it's missing, and removing an
+   * instance never empties or deletes it, since a backup is the way back from exactly that.
+   */
+  readonly account?: true | undefined;
 }
 
 export interface KvResource {
