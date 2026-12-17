@@ -1,7 +1,8 @@
 // "Closes #n" (the gateway's issues/refs.ts and pulls consumer's commitRefs, ported): when the
 // default branch moves, the commits it gained close the issues their messages name with a closing
 // keyword ("Fixes #3, closes #4"), and a merged pull whose merge commit is among them closes what
-// its body names. Only this repository's issues (`#n`, or `owner/name#n` naming this one), never a
+// its body names, and, squashed, what its own commits name (issues/pull-closes: they never reach
+// the branch). Only this repository's issues (`#n`, or `owner/name#n` naming this one), never a
 // pull request; the closer is credited: the pull's merger, else whoever moved the branch. Any other
 // issue or pull request here that a message names gets a `referenced` event with the commit.
 //
@@ -56,6 +57,12 @@ const CLOSING_RETRY_MS = 60_000;
 const CLOSING_RETRY_MAX_MS = 60 * 60_000;
 /** Reads failing this long drop the range. */
 const CLOSING_GIVE_UP_MS = 2 * 24 * 60 * 60_000;
+/**
+ * A squashed pull's own commits read for closing keywords, at most: the engine's REBASE_LIMIT
+ * (merge.rs), the most commits a merge of a pull ever replays. Past it the rest aren't read, logged
+ * (docs/api/pulls.md says so).
+ */
+const PULL_COMMITS_MAX = 5_000;
 
 /** A closing reference: `#n` (repo null) or `owner/name#n`. */
 interface ClosingRef {
@@ -95,6 +102,30 @@ interface ClosesMessage {
   readonly type: "issues/closes";
   /** The issue_closing range. */
   readonly id: number;
+}
+
+/**
+ * A squash-merged pull's own commits, read for closing keywords a page a step (pullClosesStep): its
+ * squash commit carries only its title and description, so "Fixes #n" in a commit of the pull would
+ * otherwise never be read. Queued by the closing pass as it meets the squash commit.
+ */
+interface PullClosesMessage {
+  readonly type: "issues/pull-closes";
+  readonly number: number;
+  /** The squash commit: each closed event's commit_id. */
+  readonly oid: Repo.Oid;
+  /** What it was squashed onto (its first parent): hidden from the walk, so only the pull's own are read. */
+  readonly onto: Repo.Oid;
+  /** The pull's head as it merged: the walk's first start. */
+  readonly head: Repo.Oid;
+  /** The merge (acts), credited with what it closes, as for the pull's description. */
+  readonly act: Acts.Id;
+  /** Where the next page walks from; null, the head. */
+  readonly start: readonly Repo.Oid[] | null;
+  /** The pull's commits read so far, in pages before this one. */
+  readonly read: number;
+  /** Of this page, oldest first, the commits a step before this one handled. */
+  readonly done: number;
 }
 
 /**
@@ -539,6 +570,24 @@ async function closesStep(
         n.commit.oid,
         n.pull?.number ?? null,
       );
+      // A squash merge: the pull's own commits never reach the branch, so their words are read apart.
+      const onto = n.commit.parents[0];
+      if (n.pull?.mergeMethod === "squash" && by !== null && onto !== undefined)
+        QueueSql.enqueue(
+          sql,
+          {
+            type: "issues/pull-closes",
+            number: n.pull.number,
+            oid: n.commit.oid,
+            onto,
+            head: n.pull.headOid,
+            act: ActsSql.put(sql, act),
+            start: null,
+            read: 0,
+            done: 0,
+          } satisfies PullClosesMessage,
+          { priority: Queue.PRIORITY_BACKGROUND },
+        );
     }
     if (fit < named.length) {
       IssuesSql.partClosing(sql, range.id, range.done + fit);
@@ -569,7 +618,128 @@ async function closesStep(
   });
 }
 
-export type { ClosesMessage, ClosingRef };
+/**
+ * issues/pull-closes: one page of a squash-merged pull's own commits (`head ^onto`, CLOSING_PAGE, the
+ * pull's packs and a fork head's lent ones), PULL_COMMITS_MAX in all. What their messages close is
+ * closed as the pull's description's is: by the merger, with the squash commit and the pull, and the
+ * path rule judging them as that merge. No other mention is said: the
+ * commits never reached the branch. Subrequests: a fork head's loan 1, the engine 1, the directory 1
+ * for an `owner/name#n`, canStill 2 for a folder's Project. A failed read throws: the queue retries it.
+ */
+async function pullClosesStep(
+  access: Repo.ContextAccess,
+  message: PullClosesMessage,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  const { sql } = context;
+  const all = message.start ?? [message.head];
+  const start = all.slice(0, CLOSING_STARTS);
+  const answer = await context.ports.engine.code<CodeEngineCommit[]>(
+    await codeGrant(context, null, "code", message.number),
+    "log",
+    {
+      start,
+      hide: [message.onto],
+      limit: Math.min(CLOSING_PAGE, PULL_COMMITS_MAX - message.read),
+    },
+  );
+  if (!answer.ok) {
+    if (answer.status === 400 || answer.status === 404) {
+      console.error(
+        "issues/pull-closes: the engine can't read pull " +
+          String(message.number) +
+          "'s commits: " +
+          answer.message,
+      );
+      return;
+    }
+    throw new Error(answer.message);
+  }
+  const commits = answer.value;
+  const named = [...commits]
+    .reverse()
+    .slice(message.done)
+    .map((c) => ({ commit: c, refs: closingReferences(c.message) }));
+  let fit = 0;
+  let refs = 0;
+  for (const n of named) {
+    if (fit > 0 && refs + n.refs.length > CLOSES_PER_STEP) break;
+    refs += n.refs.length;
+    fit += 1;
+  }
+  const handled = named.slice(0, fit);
+  const wanted = handled.flatMap((n) => n.refs);
+  const ownerLogin = wanted.some((r) => r.repo !== null)
+    ? ((await context.ports.directory.codeOwners(context.entity.ownerId, []))
+        .owner?.login ?? null)
+    : null;
+  const numbers = [
+    ...new Set(
+      wanted
+        .filter((ref) => isLocal(ref, context, ownerLogin))
+        .map((ref) => ref.number),
+    ),
+  ];
+  const files = IssuesSql.selectFileNumbers(sql, numbers);
+  const act = ActsSql.select(sql, message.act);
+  const held = await heldOpen(access, [
+    {
+      oid: message.oid,
+      act,
+      numbers: numbers.filter((x) => !files.has(x)),
+    },
+  ]);
+  context.storage.transactionSync(() => {
+    for (const number of numbers) {
+      if (files.has(number)) continue;
+      const why = held.get(message.oid + "#" + String(number));
+      if (why !== undefined)
+        reference(sql, Acts.actorOf(act), number, message.oid, now, why);
+      else closeOne(access, act, number, message.oid, message.number, now);
+    }
+    closeFiles(
+      access,
+      act,
+      numbers.filter((x) => files.has(x)),
+      message.oid,
+      message.number,
+    );
+    if (fit < named.length) {
+      QueueSql.enqueue(
+        sql,
+        { ...message, done: message.done + fit } satisfies PullClosesMessage,
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+      return;
+    }
+    const read = message.read + commits.length;
+    const next = frontier(all, start.length, commits);
+    if (next.length === 0) return;
+    if (read >= PULL_COMMITS_MAX) {
+      console.error(
+        "issues/pull-closes: pull " +
+          String(message.number) +
+          " has more than " +
+          String(PULL_COMMITS_MAX) +
+          " commits of its own; the rest aren't read for closing keywords",
+      );
+      return;
+    }
+    QueueSql.enqueue(
+      sql,
+      {
+        ...message,
+        start: next.slice(0, CLOSING_FRONTIER),
+        read,
+        done: 0,
+      } satisfies PullClosesMessage,
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
+  });
+}
+
+export type { ClosesMessage, ClosingRef, PullClosesMessage };
 export {
   CLOSING_PAGE,
   CLOSES_PER_STEP,
@@ -577,6 +747,8 @@ export {
   CLOSING_RETRY_MAX_MS,
   CLOSING_GIVE_UP_MS,
   armClosing,
+  pullClosesStep,
+  PULL_COMMITS_MAX,
   closesStep,
   closingReferences,
 };
