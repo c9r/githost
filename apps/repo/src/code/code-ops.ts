@@ -173,12 +173,16 @@ async function resolveAll<const T extends readonly (string | undefined)[]>(
   const found = wants.map((want) =>
     resolveRef(context.sql, context.entity.repoId, want),
   );
-  const short = wants.filter(
-    (want, i) => found[i] === undefined && ABBREVIATED.test(want),
-  );
+  // Any case, as git takes it; the engine is asked, and answers, in lower case.
+  const short = wants
+    .filter(
+      (want, i) =>
+        found[i] === undefined && ABBREVIATED.test(want.toLowerCase()),
+    )
+    .map((want) => want.toLowerCase());
   const commits = short.length === 0 ? {} : await lookUp(call, short);
   const resolved = wants.map((want, i): Resolved => {
-    const r = found[i] ?? byPrefix(want, commits[want]);
+    const r = found[i] ?? byPrefix(want, commits[want.toLowerCase()]);
     if (r.byId === true) byId(call, r.oid);
     return { ref: r.ref, oid: r.oid };
   });

@@ -313,6 +313,8 @@ const PREFIX: &str = "prefix";
 const PREFIX_MAX: usize = 10;
 /// Most prefixes one `prefix` call looks up (a compare names two).
 const PREFIXES_MAX: usize = 10;
+/// Most objects sharing a prefix whose kind is read, to tell its commits: the rest go unread.
+const PREFIX_HEADERS: usize = 64;
 
 /// For each of `prefixes` (7 to 39 hex digits, at most PREFIXES_MAX), the commits stored here that
 /// start with it and that a read by id may be given (readable.rs: one nothing here reaches is as if
@@ -346,6 +348,10 @@ fn commits_by_prefix(cfg: &Cfg, repo: &str, view: &View, o: &Value) -> Res<Out> 
 fn commits_with_prefix(g: &gix::Repository, prefix: gix::hash::Prefix, readable: impl Fn(&ObjectId) -> bool) -> Res<Vec<String>> {
     let mut found = HashSet::new();
     g.objects.lookup_prefix(prefix, Some(&mut found)).map_err(|e| format!("prefix: {e}"))?;
+    // Objects ground onto one prefix are cheap to push, so at most PREFIX_HEADERS are read.
+    let mut found: Vec<ObjectId> = found.into_iter().collect();
+    found.sort();
+    found.truncate(PREFIX_HEADERS);
     let mut commits: Vec<String> = found
         .into_iter()
         .filter(|id| g.find_header(*id).is_ok_and(|h| h.kind() == gix::object::Kind::Commit))

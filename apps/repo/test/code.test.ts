@@ -781,6 +781,11 @@ describe("RepoService /code", () => {
         message: `short SHA 8888888 is ambiguous: it could be any of ${TWINS.join(", ")}`,
       },
     });
+    // Upper case too, as git takes it.
+    expect(await tree("7777777".toUpperCase())).toMatchObject({
+      ok: true,
+      value: { commit: OLD },
+    });
     expect(await tree("9999999")).toEqual({
       ok: false,
       status: 404,
