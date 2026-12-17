@@ -2503,7 +2503,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1862",
+      system: "apps/auth/src/session/session-ops.ts:2044",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2526,7 +2526,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:1148",
+      system: "apps/auth/src/session/session-ops.ts:1152",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2754,7 +2754,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2736",
+      system: "apps/auth/src/session/session-ops.ts:2918",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -4743,7 +4743,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:105",
       check:
         "PATCH /issues/:n: title, body or state may be changed only by the issue's author or a caller with issues:triage (pulls:triage for a pull).",
-      system: "apps/repo/src/issues/issues-ops.ts:904",
+      system: "apps/repo/src/issues/issues-ops.ts:911",
       anchor: "const own = isAuthor(acting, row.authorId);",
       status: "same",
       how: "",
@@ -4755,7 +4755,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:135",
       check:
         "POST /issues and PATCH /issues/:n set labels, assignees and milestone only for a caller with triage; others' values are dropped.",
-      system: "apps/repo/src/issues/issues-ops.ts:912",
+      system: "apps/repo/src/issues/issues-ops.ts:919",
       anchor:
         'forbidden("only the author or someone with triage access can edit this");',
       status: "different",
@@ -4768,7 +4768,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:268",
       check:
         "PATCH and DELETE /issues/comments/:id (database comments): only the comment's author or a caller with issues:triage.",
-      system: "apps/repo/src/issues/issues-ops.ts:1255",
+      system: "apps/repo/src/issues/issues-ops.ts:1262",
       anchor:
         'if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))',
       status: "same",
@@ -4793,7 +4793,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1540",
       check:
         "DELETE …/reactions/:reaction: only the reaction's own author (or a site admin) may remove it.",
-      system: "apps/repo/src/issues/issues-ops.ts:1335",
+      system: "apps/repo/src/issues/issues-ops.ts:1342",
       anchor: "acting.actor.accountId,",
       status: "different",
       how: "The system deletes by (subject, caller's account id, content), so a caller can only ever remove their own reaction; no site-admin override. As strong.",
@@ -4816,7 +4816,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1137",
       check:
         'PATCH /issues/:n {state:"open"} on a merged pull request is refused (422 "a merged pull request cannot be reopened"); setState is shared by every route.',
-      system: "apps/repo/src/issues/issues-ops.ts:868",
+      system: "apps/repo/src/issues/issues-ops.ts:875",
       anchor: 'invalid("a merged pull request cannot be reopened");',
       status: "same",
       how: "",
@@ -4828,7 +4828,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1099",
       check:
         "Reopening a pull request (any route, including PATCH /issues/:n) is refused when MAX_TRACKING (100) open pulls already track its head branch.",
-      system: "apps/repo/src/issues/issues-ops.ts:923",
+      system: "apps/repo/src/issues/issues-ops.ts:930",
       anchor: 'if (patch.state === "open" && row.state === "closed")',
       status: "same",
       how: "",
@@ -4876,7 +4876,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:908",
       check:
         "An issue or pull request carries at most 100 labels; a list past it is refused before any label is created (labels routes, POST/PATCH issues).",
-      system: "apps/repo/src/issues/issues-ops.ts:274",
+      system: "apps/repo/src/issues/issues-ops.ts:276",
       anchor: "if (want.length > Issues.MAX_LABELS)",
       status: "different",
       how: "System checks the resulting set after labelsNamed creates unknown labels, but the whole op runs in transactionSync (issues-ops.ts:519, :741), so the refusal rolls the created labels back. As strong.",
@@ -4887,7 +4887,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/issues/store.ts:1000",
       check: "An issue has at most 10 assignees after the change.",
-      system: "apps/repo/src/issues/issues-ops.ts:328",
+      system: "apps/repo/src/issues/issues-ops.ts:330",
       anchor: "if (unique.length > Issues.MAX_ASSIGNEES)",
       status: "same",
       how: "",
@@ -4924,7 +4924,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1644",
       check:
         'Label color must be 6 hex digits; label names are unique (422 "label already exists").',
-      system: "apps/repo/src/issues/issues-ops.ts:1463",
+      system: "apps/repo/src/issues/issues-ops.ts:1470",
       anchor: 'conflict("a label named " + name + " exists");',
       status: "same",
       how: "",
@@ -4948,7 +4948,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1762",
       check:
         "Milestone titles are unique; a milestone set on an issue must exist (422).",
-      system: "apps/repo/src/issues/issues-ops.ts:1588",
+      system: "apps/repo/src/issues/issues-ops.ts:1595",
       anchor: "if (taken !== undefined && taken.number !== current?.number)",
       status: "same",
       how: "",
