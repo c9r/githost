@@ -135,7 +135,7 @@ async function sessionMoments(
 
 /**
  * Why an agent isn't running, as a person reads it (@githost/auth/ending, the one table): "Lost
- * contact with its machine", "Couldn't fetch its repository", "Ran out of budget".
+ * contact with its computer", "Couldn't fetch its repository", "Ran out of budget".
  */
 export function whyWords(now: SessionNow | null, row: StoppedRow): string {
   if (row.creatorLeft) return "Stopped: the person it worked for left";

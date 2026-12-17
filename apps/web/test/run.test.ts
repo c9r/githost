@@ -65,7 +65,7 @@ void test("an ended or failed session is over, in a fixed word, with the runner'
   };
   assert.equal(
     words(at("ended", 1, { why: "runner-lost" })),
-    "lost contact with its machine",
+    "lost contact with its computer",
   );
   assert.equal(words(at("ended", 1, { why: "stopped" })), "stopped");
   assert.equal(words(at("ended", 1, { why: "budget" })), "ran out of budget");

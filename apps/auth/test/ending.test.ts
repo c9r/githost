@@ -38,13 +38,13 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
   [
     "stopped, not confirmed: its runner didn't answer within 25 minutes",
     "stop-unconfirmed",
-    "stopped by lead; its machine didn't confirm it",
+    "stopped by lead; its computer didn't confirm it",
     "none",
   ],
   [
     "stopped; its runner didn't finish stopping within the hour",
     "stop-unconfirmed",
-    "stopped by lead; its machine didn't confirm it",
+    "stopped by lead; its computer didn't confirm it",
     "none",
   ],
   [
@@ -56,7 +56,7 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
   [
     "stopped, not confirmed: session 1 of 2 is still running: claude stop failed",
     "stop-unconfirmed",
-    "stopped by lead; its machine didn't confirm it",
+    "stopped by lead; its computer didn't confirm it",
     "none",
   ],
   ["renewed", "renewed", "ended for a fresh session by lead", "none"],
@@ -70,13 +70,13 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
   [
     "lost: its folder isn't on this runner",
     "machine-lost",
-    "lost contact with its machine",
+    "lost contact with its computer",
     "restart",
   ],
   [
     "ended on the runner",
     "machine-lost",
-    "lost contact with its machine",
+    "lost contact with its computer",
     "restart",
   ],
   [
@@ -112,13 +112,13 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
   [
     "failed: claude: not logged in on this machine",
     "claude-login",
-    "its machine isn't signed in to Claude",
+    "its computer isn't signed in to Claude",
     "restart",
   ],
   [
     "failed: the disk is nearly full",
     "disk-full",
-    "its machine's disk is full",
+    "its computer's disk is full",
     "restart",
   ],
   ["failed: The queue is down", "start-failed", "couldn't start", "restart"],
@@ -146,7 +146,7 @@ const ENDS: readonly (readonly [string, string, string, string])[] = [
     "couldn't start",
     "restart",
   ],
-  ["something new", "ended", "its session ended on its machine", "restart"],
+  ["something new", "ended", "its session ended on its computer", "restart"],
 ];
 
 void describe("ending: a session that ended", () => {
@@ -262,7 +262,7 @@ void describe("ending: from a session moment", () => {
         "runner-lost",
         "githostd stopped reporting, and its container was ended",
       )?.why,
-      "lost contact with its machine",
+      "lost contact with its computer",
     );
     assert.equal(
       m("failed", "start", "githost couldn't run it: every container is in use")
@@ -292,6 +292,49 @@ void describe("ending: who ended it", () => {
     assert.equal(
       endedOf("renewed", "ada", null)?.why,
       "ended for a fresh session by ada",
+    );
+  });
+});
+
+describe("where it runs", () => {
+  it("names its codespace on githost's runners, and its computer otherwise", () => {
+    const lost = { ...ended("failed: runner lost"), cause: "machine-lost" };
+    assert.equal(
+      endingOf({ ...lost, where: "codespace" })?.why,
+      "lost contact with its codespace",
+    );
+    assert.equal(endingOf(lost)?.why, "lost contact with its computer");
+    assert.equal(
+      endingOf(
+        asleep({ wakeRefused: "claude: not logged in", where: "codespace" }),
+      )?.why,
+      "its codespace isn't signed in to Claude",
+    );
+    assert.equal(
+      momentEnding({
+        moment: "ended",
+        why: "runner-lost",
+        until: null,
+        detail: null,
+        by: null,
+        where: "codespace",
+      })?.why,
+      "lost contact with its codespace",
+    );
+    assert.equal(
+      momentEnding({
+        moment: "ended",
+        why: "stopped",
+        until: null,
+        detail: "stopped, not confirmed: no answer",
+        by: "lead",
+        where: "codespace",
+      })?.why,
+      "stopped by lead; its codespace didn't confirm it",
+    );
+    assert.equal(
+      endedOf("something new", null, null, "codespace")?.why,
+      "its session ended on its codespace",
     );
   });
 });

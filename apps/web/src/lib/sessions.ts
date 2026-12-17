@@ -724,7 +724,7 @@ export function shownState(s: AgentSession, budget?: Budget | null): string {
 
 /**
  * How it ended, in a person's words (@githost/auth/ending): "Stopped by ines", "Lost contact with
- * its machine", "Couldn't fetch its repository". Never the runner's text: that's `endedDetail`.
+ * its computer", "Couldn't fetch its repository". Never the runner's text: that's `endedDetail`.
  * `renewedBy`: who started the session that renewed it (its newer session's started_by).
  */
 export function endedWords(s: AgentSession, renewedBy: string | null): string {

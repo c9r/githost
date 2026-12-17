@@ -77,6 +77,12 @@ const isCause = (v: unknown): v is Cause =>
 /** The one act beside the reason. */
 type Next = "restart" | "fund" | "wait" | "none";
 
+/**
+ * Where the agent runs, as its sentences name it: "codespace" on githost's own runners (GitHub's
+ * word, and the page's "Open its codespace"), "computer" on a person's own machine.
+ */
+type Where = "codespace" | "computer";
+
 interface Ending {
   readonly cause: Cause;
   /** A short sentence a person reads, lower case: "lost contact with its machine". */
@@ -153,12 +159,14 @@ function sentence(
   who: string | null,
   text: string,
   waking: boolean,
+  where: Where,
 ): string {
+  const its = "its " + where;
   switch (cause) {
     case "stopped":
       return "stopped" + by(who);
     case "stop-unconfirmed":
-      return "stopped" + by(who) + "; its machine didn't confirm it";
+      return "stopped" + by(who) + "; " + its + " didn't confirm it";
     case "retired":
       return "retired" + by(who);
     case "revoked":
@@ -173,8 +181,8 @@ function sentence(
         : "out of Claude usage, and no longer woken by itself";
     case "machine-lost":
       return waking
-        ? "lost contact with its machine; starting it again"
-        : "lost contact with its machine";
+        ? "lost contact with " + its + "; starting it again"
+        : "lost contact with " + its;
     case "fetch-failed":
       return "couldn't fetch its repository";
     case "role-unread":
@@ -188,19 +196,19 @@ function sentence(
     case "never-taken":
       return "no machine picked it up";
     case "claude-login":
-      return "its machine isn't signed in to Claude";
+      return its + " isn't signed in to Claude";
     case "disk-full":
-      return "its machine's disk is full";
+      return its + "'s disk is full";
     case "memory-failed":
       return "couldn't restore or save its memory";
     case "turn-failed":
       return "Claude refused its last turn";
     case "wake-refused":
-      return "its machine wouldn't wake it";
+      return its + " wouldn't wake it";
     case "start-failed":
       return "couldn't start";
     case "ended":
-      return "its session ended on its machine";
+      return "its session ended on " + its;
   }
 }
 
@@ -210,16 +218,17 @@ function nextOf(cause: Cause, waking: boolean): Next {
   return waking ? "wait" : "restart";
 }
 
-function ending(
+function endingAt(
   cause: Cause,
   who: string | null,
   text: string,
   until: number | null,
   waking: boolean,
+  where: Where,
 ): Ending {
   return {
     cause,
-    why: sentence(cause, who, text, waking),
+    why: sentence(cause, who, text, waking, where),
     until: cause === "claude-limit" && waking ? until : null,
     detail: ASKED.has(cause) && text === "" ? null : detailOf(text),
     next: nextOf(cause, waking),
@@ -238,6 +247,8 @@ interface EndingFacts {
   readonly by: string | null;
   /** The cause its runner reported, when it did; null to read its text. */
   readonly cause?: string | null;
+  /** Where it runs; "computer" when not said. */
+  readonly where?: Where | undefined;
 }
 
 /**
@@ -247,6 +258,14 @@ interface EndingFacts {
  */
 function endingOf(f: EndingFacts): Ending | null {
   const reported = isCause(f.cause) ? f.cause : null;
+  const where = f.where ?? "computer";
+  const ending = (
+    cause: Cause,
+    who: string | null,
+    text: string,
+    until: number | null,
+    waking: boolean,
+  ): Ending => endingAt(cause, who, text, until, waking, where);
   if (f.state === "ended") {
     const why = f.endedWhy ?? "";
     if (reported !== null)
@@ -305,8 +324,10 @@ function endedOf(
   endedWhy: string | null,
   endedBy: string | null,
   renewedBy: string | null,
+  where?: Where | undefined,
 ): Ending | null {
   return endingOf({
+    where,
     state: "ended",
     endedWhy,
     wakeRefused: null,
@@ -333,6 +354,8 @@ interface MomentFacts {
   readonly detail: string | null;
   /** Who stopped, retired or renewed it, by login; null when unknown. */
   readonly by: string | null;
+  /** Where it runs; "computer" when not said. */
+  readonly where?: Where | undefined;
 }
 
 /**
@@ -341,6 +364,14 @@ interface MomentFacts {
  */
 function momentEnding(m: MomentFacts): Ending | null {
   const text = m.detail ?? "";
+  const where = m.where ?? "computer";
+  const ending = (
+    cause: Cause,
+    who: string | null,
+    text: string,
+    until: number | null,
+    waking: boolean,
+  ): Ending => endingAt(cause, who, text, until, waking, where);
   const fromText = (fallback: Cause, waking = false): Ending =>
     ending(causeOfText(text) ?? fallback, m.by, text, m.until, waking);
   if (m.moment === "waiting")
@@ -364,6 +395,7 @@ function momentEnding(m: MomentFacts): Ending | null {
         waitsUntil: null,
         exhausted: false,
         by: m.by,
+        where,
       });
     case "revoked":
     case "renewed":
@@ -378,7 +410,7 @@ function momentEnding(m: MomentFacts): Ending | null {
   }
 }
 
-export type { Cause, Ending, EndingFacts, MomentFacts, Next };
+export type { Cause, Ending, EndingFacts, MomentFacts, Next, Where };
 export {
   CAUSES,
   FOLD_AT,

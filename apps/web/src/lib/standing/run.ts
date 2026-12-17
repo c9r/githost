@@ -43,7 +43,7 @@ export type Run =
   | { readonly kind: "back"; readonly at: number }
   | {
       readonly kind: "over";
-      /** Why, as a person reads it (Ending.why): "lost contact with its machine". */
+      /** Why, as a person reads it (Ending.why): "lost contact with its computer". */
       readonly words: string;
       /** The same thing as a fixed key, for grouping one cause over many agents. */
       readonly cause: Ending.Cause;
@@ -135,7 +135,7 @@ export function notNowWords(name: string, r: Run): string | undefined {
 
 /**
  * Ending's sentence after an agent's name: "tiler's last turn failed", "tiler was stopped",
- * "tiler is out of Claude usage", "tiler lost contact with its machine", or, for a sentence with a
+ * "tiler is out of Claude usage", "tiler lost contact with its computer", or, for a sentence with a
  * subject of its own, "tiler: no machine was free to run it". `name` "It" reads as the pronoun.
  */
 function afterName(name: string, words: string): string {
