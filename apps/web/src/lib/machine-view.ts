@@ -117,3 +117,44 @@ export function live(mtime: number, now: number): boolean {
 export const TAIL_BYTES = 64 * 1024;
 /** What the page reads of a file to show it: up to 1 MiB, the door's largest answer. */
 export const SHOW_BYTES = 1024 * 1024;
+
+/** Bytes' `Content-Digest` (RFC 9530), as the codespace's door sends and checks it: `sha-256=:<base64>:`. */
+export async function contentDigest(bytes: ArrayBuffer): Promise<string> {
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  let raw = "";
+  for (const b of sum) raw += String.fromCharCode(b);
+  return `sha-256=:${btoa(raw)}:`;
+}
+
+/** Whether `bytes` are what a response's `Content-Digest` says; true where it gave no sha-256. */
+export async function digestHolds(
+  header: string | null,
+  bytes: ArrayBuffer,
+): Promise<boolean> {
+  const said = (header ?? "")
+    .split(",")
+    .map((p) => p.trim())
+    .find((p) => p.toLowerCase().startsWith("sha-256="));
+  if (said === undefined) return true;
+  return said === (await contentDigest(bytes));
+}
+
+/**
+ * A read from the codespace, checked against its `Content-Digest`: read again once where the bytes
+ * that arrived aren't the ones the door sent. A second mismatch is said as damage.
+ */
+export async function readChecked(
+  url: string,
+): Promise<
+  | { readonly ok: true; readonly res: Response; readonly bytes: ArrayBuffer }
+  | { readonly ok: false; readonly res: Response | undefined }
+> {
+  for (let tries = 0; tries < 2; tries++) {
+    const res = await fetch(url, { credentials: "same-origin" });
+    if (!res.ok) return { ok: false, res };
+    const bytes = await res.arrayBuffer();
+    if (await digestHolds(res.headers.get("content-digest"), bytes))
+      return { ok: true, res, bytes };
+  }
+  return { ok: false, res: undefined };
+}

@@ -32,6 +32,8 @@ import {
   type MachineEntry,
   type MachineListing,
   type MachineRefusal,
+  contentDigest,
+  readChecked,
   refusalOf,
 } from "../lib/machine-view";
 
@@ -550,13 +552,30 @@ function Open({
   const put = useCallback(
     async (file: File, dir: string) => {
       const path = joinPath(dir, file.name);
-      const send = (replace: boolean) =>
-        fetch(machineUrl(agent, "file", { path }), {
-          method: "PUT",
-          credentials: "same-origin",
-          headers: replace ? {} : { "if-none-match": "*" },
-          body: file,
-        });
+      const bytes = await file.arrayBuffer();
+      const digest = await contentDigest(bytes);
+      // The door checks the bytes against their digest and answers 422 `damaged` where they don't
+      // match: sent again, twice at most.
+      const send = async (replace: boolean): Promise<Response> => {
+        let res: Response | undefined;
+        for (let tries = 0; tries < 3; tries++) {
+          res = await fetch(machineUrl(agent, "file", { path }), {
+            method: "PUT",
+            credentials: "same-origin",
+            headers: {
+              "content-digest": digest,
+              ...(replace ? {} : { "if-none-match": "*" }),
+            },
+            body: bytes,
+          });
+          if (
+            res.status !== 422 ||
+            (await refusalBody(res.clone())).type !== "damaged"
+          )
+            return res;
+        }
+        return res ?? Response.error();
+      };
       let res = await send(false);
       if (res.status === 412) {
         if (
@@ -568,7 +587,17 @@ function Open({
         res = await send(true);
       }
       if (!res.ok) {
-        setNote({ tone: "failed", text: <>Not put in: {await reason(res)}</> });
+        setNote({
+          tone: "failed",
+          text:
+            res.status === 422 ? (
+              <>
+                <code>{file.name}</code> arrived damaged; try again.
+              </>
+            ) : (
+              <>Not put in: {await reason(res)}</>
+            ),
+        });
         return;
       }
       setFresh((f) => new Set(f).add(path));
@@ -1095,7 +1124,7 @@ function FileView({
     const given = (): boolean => run.gone;
     void (async () => {
       const tail = look === "log";
-      const res = await fetch(
+      const read = await readChecked(
         machineUrl(
           agent,
           "file",
@@ -1103,23 +1132,29 @@ function FileView({
             ? { path, offset: String(-TAIL_BYTES), length: String(TAIL_BYTES) }
             : { path, offset: "0", length: String(SHOW_BYTES) },
         ),
-        { credentials: "same-origin" },
       );
       if (given()) return;
-      if (!res.ok) return setState({ kind: "failed", why: await reason(res) });
+      if (!read.ok)
+        return setState({
+          kind: "failed",
+          why:
+            read.res === undefined
+              ? "It arrived damaged twice. Try opening it again."
+              : await reason(read.res),
+        });
+      const { res, bytes } = read;
       const size = Number(res.headers.get("x-size") ?? 0);
       const mtime = Number(res.headers.get("x-mtime") ?? 0);
       if (look === "image") {
-        const blob = await res.blob();
         run.url = URL.createObjectURL(
-          new Blob([blob], {
+          new Blob([bytes], {
             type: path.toLowerCase().endsWith(".svg") ? "image/svg+xml" : "",
           }),
         );
         if (!given()) setState({ kind: "image", url: run.url, size, mtime });
         return;
       }
-      const text = await res.text();
+      const text = new TextDecoder().decode(bytes);
       if (!given())
         setState({
           kind: "text",
@@ -1140,17 +1175,18 @@ function FileView({
     if (look !== "log" || state.kind !== "text" || !following) return;
     const t = window.setTimeout(() => {
       void (async () => {
-        const res = await fetch(
+        const read = await readChecked(
           machineUrl(agent, "file", {
             path,
             offset: String(state.size),
             length: String(SHOW_BYTES),
           }),
-          { credentials: "same-origin" },
         );
-        if (!res.ok) return;
+        // Not there, or damaged twice: the next turn asks again from the same place.
+        if (!read.ok) return setState({ ...state });
+        const { res, bytes } = read;
         const size = Number(res.headers.get("x-size") ?? state.size);
-        const more = await res.text();
+        const more = new TextDecoder().decode(bytes);
         if (more === "" && size === state.size) return setState({ ...state });
         setFresh(more.split("\n").filter((l) => l !== "").length);
         setState({
