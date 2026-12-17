@@ -121,6 +121,8 @@ async function machine(
     "content-type",
     "content-length",
     "if-none-match",
+    // RFC 9530: a write's digest, which the door checks before it keeps the bytes.
+    "content-digest",
     // Who auth let in, for the container's own check (a machine holding a person's secrets).
     "x-githost-by",
   ]) {

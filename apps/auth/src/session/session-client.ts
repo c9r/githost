@@ -509,6 +509,8 @@ async function machine(
     "content-type",
     "content-length",
     "if-none-match",
+    // RFC 9530: a write's digest, which the door checks before it keeps the bytes.
+    "content-digest",
   ]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);

@@ -135,7 +135,12 @@ async function relay(
       ended: () => visits.closed(now()),
     });
   }
-  for (const name of ["content-type", "content-length", "if-none-match"]) {
+  for (const name of [
+    "content-type",
+    "content-length",
+    "if-none-match",
+    "content-digest",
+  ]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
@@ -152,6 +157,8 @@ async function relay(
     "x-size",
     "x-mtime",
     "x-truncated",
+    // RFC 9530: the digest of the bytes the door sent, for the reader to check.
+    "content-digest",
   ]) {
     const value = res.headers.get(name);
     if (value !== null) out.set(name, value);
