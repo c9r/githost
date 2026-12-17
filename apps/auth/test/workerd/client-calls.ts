@@ -776,6 +776,14 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "GET /budget/reader": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getReader(account(f, sent), refOf(f)),
+  "GET /budget/readers": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getReaders(
+      account(f, sent),
+      refOf(f),
+      (paramsOf(f).get("ids") ?? "").split(",").map(Number),
+    ),
   "GET /budget/spare": (f: AnyFixture, sent: Sent[]) =>
     BudgetClient.getSpare(account(f, sent), refOf(f)),
   "PUT /budget/children/:id": (

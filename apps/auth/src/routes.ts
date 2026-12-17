@@ -731,7 +731,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 16,
+    subrequests: 15,
     summary:
       "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A suspended agent isn't started (409 suspended): its suspension is lifted first (DELETE /stop). The owner's /runners/pick (1), which keeps a computer to whoever registered it and its list. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and whether the starter may have a role's guide is asked on their seal (the directory 1, the Repo's GET /record/guide/check 1, which reads no file; 422 no-role). Recorded as starting and answered 202, `pending` the guide and the runner: the agent's own queue reads the guide and queues RunnerQueue's job (session/prepare), and a start it can't finish within ten minutes, or that's refused for good, ends `failed: …`. The same start asked again by the same caller while its session is live answers it, 200; another is 409 busy. An agent with no budget of its own isn't started while the one it spends from is spent (POST /budget/below/ask there, 1, and 1 for each it's passed on to).",
   },
@@ -775,9 +775,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/session/role",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 5,
+    subrequests: 4,
     summary:
-      "Set or clear its role (mayRun, an administrator's check 1), its guide read from its program (2): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
+      "Set or clear its role (mayRun, an administrator's check 1). Set, whether the caller may have its guide is asked of its program (2), and it answers 202 `pending: [\"guide\"]`: the agent's queue reads the guide as they may (session/prepare), then says it to the agent (session/line) and wakes an asleep session. Cleared, it's done here, 200, and an asleep session gets RunnerQueue's wake (1).",
   },
   {
     aspect: "session",
@@ -1002,6 +1002,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "Whether the caller may read this agent's budget, as GET /budget decides it (requireBudgetReader: the agent, its person owner, its chain or an organization owner, 1; or a deputy, 2), answered {reader} rather than refused: a page that shows what agents spent on its issues (program #389) asks it of each agent it would show, at most 8, and shows only those.",
+  },
+  {
+    aspect: "budget",
+    method: "GET",
+    path: "/budget/readers",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 2,
+    summary:
+      "At an owner, person or organization: which of its agents (ids, at most 100) the caller may read the budget of, each answered as GET /budget/reader would at that agent (requireBudgetReader), from the owner's own record of whose agents they are and their chains; an id it doesn't hold answers false. Its Tenant once for the caller's standing and a deputy's person's (1), and a deputy's grant at its Account (1). One call per owner a page shows spend for (program #389).",
   },
   {
     aspect: "budget",

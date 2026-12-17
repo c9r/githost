@@ -120,6 +120,16 @@ function selectWaiting(
     .toArray()[0]?.id;
 }
 
+/** The job that opened the session (its start, resume or renewal), in whatever state, if kept. */
+function selectOpening(sql: SqlStorage, session: string): string | undefined {
+  return sql
+    .exec<{ readonly id: string }>(
+      "SELECT job_id AS id FROM jobs WHERE session = ? AND kind IN ('start', 'resume', 'fresh') ORDER BY seq LIMIT 1",
+      session,
+    )
+    .toArray()[0]?.id;
+}
+
 /** The session's start, resume, renewal or wake, when no runner has ever taken it. */
 function selectUntaken(sql: SqlStorage, session: string): JobRow | undefined {
   return sql
@@ -375,6 +385,7 @@ export {
   selectNextLapse,
   selectTakeable,
   selectWaiting,
+  selectOpening,
   selectUntaken,
   selectPrunedBefore,
   selectRecent,

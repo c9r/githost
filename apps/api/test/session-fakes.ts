@@ -71,19 +71,38 @@ function sessionAccount(s: Sent): Answer | undefined {
         prunedBefore: null,
       } satisfies Session.List,
     };
-  if (path === "/session" && s.method === "POST")
+  // A start recorded, its guide and job still to do (202); asked again with message "again", the
+  // session it started (200).
+  if (path === "/session" && s.method === "POST") {
+    const again =
+      typeof s.body === "object" &&
+      s.body !== null &&
+      "message" in s.body &&
+      s.body.message === "same";
     return {
-      status: 200,
+      status: again ? 200 : 202,
       body: {
         ...VIEW,
         id: "f".repeat(20),
         state: "starting",
-      } satisfies Session.View,
+        pending: again ? [] : ["runner"],
+        again,
+      } satisfies Session.Started,
     };
-  if (path === "/session/goal" || path === "/session/role")
+  }
+  if (path === "/session/goal")
     return {
       status: 200,
       body: { ...VIEW, goalVersion: 1 } satisfies Session.View,
+    };
+  if (path === "/session/role")
+    return {
+      status: 202,
+      body: {
+        ...VIEW,
+        pending: ["guide"],
+        again: false,
+      } satisfies Session.Started,
     };
   if (path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };

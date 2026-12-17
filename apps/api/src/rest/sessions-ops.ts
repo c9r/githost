@@ -487,8 +487,24 @@ async function start(call: RestCall, login: string): Promise<Response> {
     ...(size === undefined ? {} : { size }),
     ...(image === undefined ? {} : { image }),
   });
+  return await startedOut(call, r, s);
+}
+
+/**
+ * A start's or renew's answer: the session, recorded as starting, and what's still `pending` (its
+ * role's guide to read, its runner's job to queue), which githost does next, 202. The same start
+ * asked again while its session is live answers that session, 200.
+ */
+async function startedOut(
+  call: RestCall,
+  r: Awaited<ReturnType<typeof resolve>>,
+  s: Session.Started,
+): Promise<Response> {
   const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name), 201);
+  return json(
+    { ...sessionOut(r.agent, s, name), pending: s.pending },
+    s.again ? 200 : 202,
+  );
 }
 
 async function renew(
@@ -519,8 +535,7 @@ async function renew(
     fresh: true,
     resume: false,
   });
-  const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name), 201);
+  return await startedOut(call, r, s);
 }
 
 async function patch(
@@ -552,7 +567,11 @@ async function patch(
     role,
   });
   const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name));
+  // A role set: its guide is read after this answers (`pending`), 202.
+  return json(
+    { ...sessionOut(r.agent, s, name), pending: s.pending },
+    s.pending.length > 0 ? 202 : 200,
+  );
 }
 
 async function stop(
