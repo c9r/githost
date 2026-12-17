@@ -331,8 +331,62 @@ async function deleteView(
   ).json<Projects.FramedView>();
 }
 
+/** A view's grid (GET /views/:n/grid), its query as projects-parse.ts parseGridQuery reads it. */
+async function gridOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.GridQuery,
+): Promise<Projects.Grid> {
+  const p = new URLSearchParams();
+  if (q.filter !== null) p.set("filter", q.filter);
+  if (q.sortBy !== null)
+    p.set(
+      "sortBy",
+      q.sortBy.map((s) => String(s.fieldId) + ":" + s.direction).join(","),
+    );
+  if (q.groupBy !== null) p.set("groupBy", q.groupBy.join(","));
+  if (q.verticalGroupBy !== null)
+    p.set("verticalGroupBy", q.verticalGroupBy.join(","));
+  p.set("perCell", String(q.perCell));
+  if ("cell" in q.page) {
+    p.set("group", q.page.cell.group);
+    p.set("column", q.page.cell.column);
+    p.set("after", q.page.cell.after);
+  } else if (q.page.groups.after !== null) p.set("after", q.page.groups.after);
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/grid?" + p.toString(),
+    )
+  ).json<Projects.Grid>();
+}
+
+/** GitHub's view items (GET /views/:n/items): a page. */
+async function viewItems(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.ViewItemsQuery,
+): Promise<Projects.FramedItems> {
+  const p = new URLSearchParams({ first: String(q.first) });
+  if (q.after !== null) p.set("after", q.after);
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/items?" + p.toString(),
+    )
+  ).json<Projects.FramedItems>();
+}
+
 export type { ItemWrite };
 export {
+  gridOf as grid,
+  viewItems,
   createView,
   deleteView,
   getView as view,

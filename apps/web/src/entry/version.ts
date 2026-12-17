@@ -15,6 +15,8 @@ export interface VersionEnv {
   readonly RepoDomain: { getByName(name: string): DomainStub };
   /** Absent where nothing binds it (a test's env); web's tag is null then. */
   readonly VERSION?: VersionMetadata | undefined;
+  /** The commit as a plain variable, for a version a secret's change left untagged (code-version.ts). */
+  readonly GITHOST_COMMIT?: string | undefined;
 }
 
 /** The probe's answer: each tag, or null where there's none, or the object's code predates the route. */
@@ -60,7 +62,7 @@ export async function probeVersion(
         ),
   ]);
   return {
-    web: codeVersionOf(env.VERSION).tag,
+    web: codeVersionOf(env.VERSION, env.GITHOST_COMMIT).tag,
     tenant: tenant?.tag ?? null,
     repo: repo?.tag ?? null,
   };

@@ -117,6 +117,8 @@ export function followAnswer(
             return c.close();
           }
           if (!(r.value instanceof Uint8Array)) {
+            // git's Worker gives an empty progress line as a keepalive.
+            if ("alive" in r.value) return c.enqueue(framing.progress(""));
             said = r.value.counted;
             return c.enqueue(
               framing.progress(`Counting objects: ${String(said)}\r`),
@@ -154,6 +156,19 @@ interface Counted {
   counted: number;
 }
 
+/** Nothing new, said so a hop between doesn't take the answer for idle: before the pack only. */
+interface Alive {
+  alive: true;
+}
+
+/**
+ * How often a follow with nothing to say says so, before the pack's first byte. The engine writes a
+ * line about every second, so this is ~5 s while it lives; one gone quiet is cut at FOLLOW_SILENCE_MS
+ * and reopened. What git hears is git's Worker's own: a keepalive after its own KEEPALIVE_MS of
+ * nothing from repo, before the pack and between its parts alike. This keeps repo's hop to it busy.
+ */
+export const KEEPALIVE_MS = 5_000;
+
 interface End {
   total: number;
   trailer: string;
@@ -167,7 +182,9 @@ type Event =
   | { kind: "counted"; n: number }
   | { kind: "quiet" };
 
-async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
+async function* follow(
+  f: Follow,
+): AsyncGenerator<Uint8Array | Counted | Alive, void> {
   const now = f.now ?? Date.now;
   const sleep =
     f.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -187,6 +204,8 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
   let gets = 0;
   /** The last count yielded, so a count the engine says again isn't said again. */
   let counted0 = 0;
+  /** When the follow last said anything before the pack: a keepalive after KEEPALIVE_MS of nothing. */
+  let said = now();
 
   /**
    * Part n's GET, counted: past PARTS_MAX + PART_LOOKS, whatever the flight did, the follow ends
@@ -303,13 +322,17 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
       if (next > stored) {
         const e = await take();
         // Said only before the pack's first byte: once bytes go, git's line is the pack's.
-        if (e.kind === "counted") {
-          if (relayed === 0 && e.n > counted0) {
-            counted0 = e.n;
-            yield { counted: e.n };
-          }
+        if (e.kind === "counted" && relayed === 0 && e.n > counted0) {
+          counted0 = e.n;
+          said = now();
+          yield { counted: e.n };
           continue;
         }
+        if (relayed === 0 && now() - said >= KEEPALIVE_MS) {
+          said = now();
+          yield { alive: true };
+        }
+        if (e.kind === "counted") continue;
         const inline = apply(e);
         if (inline !== undefined) {
           if (end === undefined)

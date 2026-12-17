@@ -157,8 +157,21 @@ interface AgentsAnswer {
   readonly agents: readonly AgentStats[];
 }
 
+/**
+ * Where each agent asked of stands now (GET /feed/agents/now): for those the caller reads statuses
+ * of. `refused` names the rest, so a refusal is never read as "no session known" (null).
+ */
+interface AgentsNowAnswer {
+  readonly agents: readonly {
+    readonly agentId: number;
+    readonly now: Status.AgentNow | null;
+  }[];
+  readonly refused: readonly number[];
+}
+
 export type {
   AgentsAnswer,
+  AgentsNowAnswer,
   FeedItem as Item,
   PullKind,
   PullQuery,

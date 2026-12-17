@@ -56,6 +56,8 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
   issue_subscriptions: { account_id: "account" },
+  // ? heard_in is a session of this instance's: kept as words, as a status's session is.
+  mention_heard: { account_id: "account" },
   issue_comments: {
     author_id: "account",
     author_owner_id: "account",
@@ -64,6 +66,10 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   reactions: { account_id: "account" },
   issue_events: { actor_id: "account", actor_owner_id: "account" },
   issues_versions: { actor: "account" },
+  // Issues imported from issue files: who imported each, and how each part was credited (by the
+  // commit it came from; `part` names a comment or event by its id here, which the restore keeps).
+  issue_imports: { by_id: "account" },
+  issue_import_credits: {},
 
   // Pulls: the pull part, revisions, requested reviewers, reviews, line comments and threads, drafts,
   // sessions and the review id sequences.
