@@ -1,12 +1,13 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
-//   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
-//   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
-//   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
+//   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping: that session alone
+//   POST  /api/v3/users/:agent/stop                     202, the agent suspended, session or not
+//   DELETE /api/v3/users/:agent/stop                    204, its suspension lifted
+//   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
 //   GET   /api/v3/users/:agent/sessions/:id/transcript.jsonl: all of it, a download (202 until assembled)
@@ -24,7 +25,7 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): the agent by login (1); then list 2 (the page, the
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
-// stop 2, wake 2, transcript 1, usage 1.
+// stop 2, remove 2, wake 2, transcript 1, usage 1.
 import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
 import * as BudgetClient from "@githost/auth/budget-client";
@@ -242,6 +243,9 @@ function sessionOut(
     unheard_since: iso(s.unheardAt),
     // Absent from an auth older than them: none.
     waiting_until: iso(s.waitsUntil ?? null),
+    // Whether it runs under Remote Control; its link only for the person whose login it runs on.
+    remote_control: s.remoteControl,
+    remote_control_url: s.remoteControlUrl,
     failed: failedOut(s.failed),
     role: s.guide?.role ?? null,
     guide:
@@ -378,6 +382,17 @@ function freshOf(b: Record<string, unknown>): boolean {
   throw fail(422, "fresh is true or false");
 }
 
+/**
+ * Whether its sessions run under Remote Control from this start on: only its owner, a person, may say
+ * (auth refuses anyone else); left out, it keeps what it has.
+ */
+function remoteControlOf(b: Record<string, unknown>): boolean | undefined {
+  const v = b["remote_control"];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === "boolean") return v;
+  throw fail(422, "remote_control is true or false");
+}
+
 /** Its container's image from this start on (lib's agent-image.ts); left out, it keeps the one it has. */
 function imageOf(b: Record<string, unknown>): AgentImage | undefined {
   const v = b["image"];
@@ -475,6 +490,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const repos = reposOf(b);
   const size = sizeOf(b);
   const image = imageOf(b);
+  const remoteControl = remoteControlOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
@@ -486,9 +502,26 @@ async function start(call: RestCall, login: string): Promise<Response> {
     resume: !fresh,
     ...(size === undefined ? {} : { size }),
     ...(image === undefined ? {} : { image }),
+    ...(remoteControl === undefined ? {} : { remoteControl }),
   });
+  return await startedOut(call, r, s);
+}
+
+/**
+ * A start's or renew's answer: the session, recorded as starting, and what's still `pending` (its
+ * role's guide to read, its runner's job to queue), which githost does next, 202. The same start
+ * asked again while its session is live answers that session, 200.
+ */
+async function startedOut(
+  call: RestCall,
+  r: Awaited<ReturnType<typeof resolve>>,
+  s: Session.Started,
+): Promise<Response> {
   const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name), 201);
+  return json(
+    { ...sessionOut(r.agent, s, name), pending: s.pending },
+    s.again ? 200 : 202,
+  );
 }
 
 async function renew(
@@ -519,8 +552,7 @@ async function renew(
     fresh: true,
     resume: false,
   });
-  const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name), 201);
+  return await startedOut(call, r, s);
 }
 
 async function patch(
@@ -552,7 +584,11 @@ async function patch(
     role,
   });
   const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name));
+  // A role set: its guide is read after this answers (`pending`), 202.
+  return json(
+    { ...sessionOut(r.agent, s, name), pending: s.pending },
+    s.pending.length > 0 ? 202 : 200,
+  );
 }
 
 async function stop(
@@ -597,6 +633,31 @@ async function stopRoute(call: RestCall, login: string): Promise<Response> {
     },
     202,
   );
+}
+
+/** The longest `path` a remove takes, as auth's POST /remove does. */
+const MAX_REMOVE_PATH = 1024;
+
+/**
+ * Remove a folder from the agent's home: `{path}`, relative to its own folder. auth decides who may
+ * (whoever may stop it, never the agent itself) and queues the job on its runner; how it went reaches
+ * the asker and the agent as a delivery. Shape only here: the runner refuses `..` and absolute paths.
+ *
+ * @route POST /api/v3/users/:agent/remove
+ */
+async function removeRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method !== "POST") throw notAllowed();
+  const path = (await bodyOf(call.request))["path"];
+  if (typeof path !== "string" || path === "" || path.length > MAX_REMOVE_PATH)
+    throw fail(
+      422,
+      "path is a folder inside the agent's own, relative to it, at most 1,024 characters",
+    );
+  const r = await resolve(call, login, true);
+  const { job } = await SessionClient.removeFolder(access(call, r), ref(r), {
+    path,
+  });
+  return json({ agent: r.agent, path, job }, 202);
 }
 
 async function wake(
@@ -1215,6 +1276,7 @@ export {
   ownWebSession,
   sessionsRoute,
   stopRoute,
+  removeRoute,
   usageRoute,
   usageGoalsRoute,
 };

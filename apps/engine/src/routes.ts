@@ -21,6 +21,14 @@ import {
 const MAX_CONCAT = 8;
 
 /**
+ * Most R2 gets one concat makes: a key's one, a parted pack's one a part. A clone streams a base
+ * and a rest, each a cover that may be parted (at most COVER_PARTS_MAX parts: RepoDomain sizes a
+ * cover's parts so, cover-flight.md), and the packs since: 2 × 20 + MAX_CONCAT. RepoDomain plans
+ * no stream past it; that clone's pack is built by the engine.
+ */
+const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
+
+/**
  * What a Container's start waits after each /health that didn't answer, doubling from 100 ms to
  * 6.4 s: about 32 s in all, as long as the 300 tries 100 ms apart that it replaces, in 10 fetches.
  */
@@ -65,9 +73,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/packs/concat",
     accepts: [packs],
-    subrequests: MAX_CONCAT,
+    subrequests: MAX_CONCAT_GETS,
     summary:
-      "The grant's packs back to back: one ranged R2 get each, at most MAX_CONCAT.",
+      "The grant's packs back to back: one ranged R2 get a key, one a part of a parted pack, at most MAX_CONCAT_GETS.",
   },
   {
     aspect: "packs",
@@ -153,6 +161,15 @@ const DOMAIN_ROUTES: readonly Route[] = [
       summary: "Forwarded to the repository's Container (FORWARD).",
     }),
   ),
+  {
+    aspect: "engine",
+    method: "POST",
+    path: "/flight/follow",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "A flight's events from a part on, under a follow grant (or the fetch's own): forwarded to the repository's Container (FORWARD). Only part numbers pass, never a pack's bytes.",
+  },
   {
     aspect: "code",
     method: "POST",
@@ -262,6 +279,21 @@ const CONTAINER_EGRESS_PATHS: readonly (readonly [
   ["GET", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
   ["PUT", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
   ["DELETE", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
+  // login.internal, the owner's sign-in under Remote Control (agent-login.ts): one call to githost each.
+  [
+    "GET",
+    "/claude-login",
+    1,
+    "The owner's sign-in, once per container start, and its lease (1).",
+  ],
+  [
+    "PUT",
+    "/claude-login",
+    1,
+    "A refreshed sign-in from the lease's holder (1).",
+  ],
+  ["POST", "/claude-login/lease", 1, "The holder, still there (1)."],
+  ["DELETE", "/claude-login/lease", 1, "The holder lets the lease go (1)."],
 ];
 const CONTAINER_EGRESS_ROUTES: readonly Route[] = CONTAINER_EGRESS_PATHS.map(
   ([method, path, subrequests, summary]): Route => ({
@@ -326,7 +358,7 @@ const RUNNER_EGRESS_ROUTES: readonly Route[] = RUNNER_EGRESS_PATHS.map(
   }),
 );
 
-/** EngineReader (engine-reader.ts): a reader's one route. */
+/** EngineReader (engine-reader.ts): a reader's two routes. */
 const READER_ROUTES: readonly Route[] = [
   {
     aspect: "reader",
@@ -336,6 +368,15 @@ const READER_ROUTES: readonly Route[] = [
     subrequests: FORWARD,
     summary:
       "Admitted by its estimated memory, then forwarded to the reader's Container (FORWARD); a 503 reader-busy before the client's request is read when there's no room.",
+  },
+  {
+    aspect: "reader",
+    method: "POST",
+    path: "/flight/follow",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "A flight's events from a part on, under a follow grant (or the fetch's own): forwarded to the reader's Container (FORWARD). Only part numbers pass, never a pack's bytes.",
   },
 ];
 
@@ -365,6 +406,7 @@ export {
   HEALTH_WAITS_MS,
   JOB_ROUTES,
   MAX_CONCAT,
+  MAX_CONCAT_GETS,
   SERVICE_ROUTES,
   engineMaxSubrequests,
 };

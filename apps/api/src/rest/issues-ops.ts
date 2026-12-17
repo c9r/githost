@@ -26,6 +26,7 @@ import {
   pageQueryOf,
   pageResponse,
   tellingLeftOut,
+  wantsBodyHtml,
 } from "./rest-http.ts";
 
 const notFound = (): HttpError =>
@@ -71,14 +72,19 @@ async function getIssue(
   number: string,
 ): Promise<Response> {
   const n = numberOf(number);
+  const html = wantsBodyHtml(call.request);
   const issue = await Issues.getIssue(
     await depsOf(call, READ_METER),
     owner,
     name,
     n,
+    html,
   );
-  // A comment counts as a change even where Repo keeps updated_at as the issue's own.
-  const etag = etagOf(issue.updated_at + "." + String(issue.comments));
+  // A comment counts as a change even where Repo keeps updated_at as the issue's own; the
+  // rendered answer is another representation.
+  const etag = etagOf(
+    issue.updated_at + "." + String(issue.comments) + (html ? ".html" : ""),
+  );
   if (notModified(call.request, etag)) return notModifiedResponse(etag);
   return json(issue, 200, { ETag: etag });
 }
@@ -111,6 +117,7 @@ async function listComments(
     name,
     n,
     pageQueryOf(call.url),
+    wantsBodyHtml(call.request),
   );
   return pageResponse(deps.origin, call.url, page);
 }
@@ -459,8 +466,8 @@ async function importRoute(
   name: string,
 ): Promise<Response> {
   const { deps, body } = await writing(call);
-  const { issue, made } = await Issues.importIssue(deps, owner, name, body);
-  return json(issue, made ? 201 : 200);
+  const { issue, status } = await Issues.importIssue(deps, owner, name, body);
+  return json(issue, status);
 }
 
 /**

@@ -22,8 +22,22 @@ const ROLE_RANK: Readonly<Record<ProjectRole | "none", number>> = {
   admin: 3,
 };
 
-/** Who someone is to a Project's owner, as the owner's Tenant judges it (GET /reach/standing). */
-type ProjectStanding = "owner" | "member" | "outside";
+/** Who the caller is to a Project's owner; "reader": an org's agent whose grant reads its Projects only. */
+type ProjectStanding = "owner" | "member" | "reader" | "outside";
+
+/** The owner's Tenant's answer (POST /projects/standing): the standing, and which of the repositories asked the caller reads. */
+interface StandingAnswer {
+  readonly standing: ProjectStanding;
+  readonly readable: readonly number[];
+  /**
+   * The highest Project role an agent's grant and token let a collaborator's role give it, by their
+   * organization_projects ("none" without it); null for anyone else, and for an agent neither bounds.
+   */
+  readonly cap: "read" | "write" | "none" | null;
+}
+
+/** The most repositories one standing call asks about. */
+const MAX_STANDING_REPOS = 1000;
 
 /** An account as a Project shows it: a creator, an assignee. */
 interface ProjectPerson {
@@ -31,6 +45,21 @@ interface ProjectPerson {
   readonly login: string;
   readonly type: "User" | "Organization" | "Bot";
 }
+
+/** A collaborator: a person or an agent given a role on the Project itself (updateProjectV2Collaborators). */
+interface Collaborator {
+  readonly person: ProjectPerson;
+  readonly role: ProjectRole;
+}
+
+/** One collaborator's change: a role given, or "none" taking it away (GitHub's NONE). */
+interface CollaboratorSet {
+  readonly person: ProjectPerson;
+  readonly role: ProjectRole | "none";
+}
+
+/** A Project's collaborators, at most. */
+const MAX_COLLABORATORS = 100;
 
 /** GitHub's ProjectV2FieldType: the kinds of field a Project has. */
 type FieldType =
@@ -198,6 +227,11 @@ interface ContentFacts {
   readonly closedAt: number | null;
 }
 
+/** An issue's or pull request's facts, or undefined for a draft or a redacted item. */
+function contentFacts(c: ItemContent): ContentFacts | undefined {
+  return c.type === "Issue" || c.type === "PullRequest" ? c.facts : undefined;
+}
+
 /** A draft's own content: it lives in the Project alone. */
 interface DraftFacts {
   readonly title: string;
@@ -205,9 +239,15 @@ interface DraftFacts {
   readonly assignees: readonly ProjectPerson[];
 }
 
-type ItemContent =
+/** What a Project stores of an item. */
+type StoredContent =
   | { readonly type: "Issue" | "PullRequest"; readonly facts: ContentFacts }
   | { readonly type: "DraftIssue"; readonly draft: DraftFacts };
+
+type ItemContent =
+  | StoredContent
+  /** An issue or pull request in a repository the caller doesn't read: GitHub's REDACTED item, as it's answered (never stored). */
+  | { readonly type: "Redacted" };
 
 /** An item's value for one custom field. */
 type ItemValue =
@@ -509,6 +549,10 @@ type FramedView = Framed & { readonly view: ViewVal };
 /** GET /views: every view, in order (≤ MAX_VIEWS). */
 type FramedViews = Framed & { readonly views: readonly ViewVal[] };
 
+type FramedCollaborators = Framed & {
+  readonly collaborators: readonly Collaborator[];
+};
+
 /** The most views a Project has (GitHub's 50). */
 const MAX_VIEWS = 50;
 /** The longest view name and filter. */
@@ -530,6 +574,8 @@ type GridPage =
 
 /** The read's query: overrides of the saved view (unsaved changes ride the URL), and paging. */
 interface GridQuery {
+  /** An unsaved layout (GitHub lets one draw before it's saved); null: the view's. */
+  readonly layout: ViewLayout | null;
   /** null: the view's own. */
   readonly filter: string | null;
   readonly sortBy: readonly ViewSort[] | null;
@@ -608,7 +654,8 @@ interface GridGroup extends Heading {
 interface GridRow {
   readonly itemId: number;
   readonly position: number;
-  readonly type: "Issue" | "PullRequest" | "DraftIssue";
+  /** "Redacted": an item in a repository the caller doesn't read, titled to say so, with nothing of its content. */
+  readonly type: "Issue" | "PullRequest" | "DraftIssue" | "Redacted";
   readonly title: string;
   readonly number: number | null;
   readonly repo: { readonly owner: string; readonly name: string } | null;
@@ -658,6 +705,8 @@ interface Grid {
   readonly view: ViewVal;
   /** What this answer used, overrides included. */
   readonly applied: {
+    /** An unsaved layout draws as it would saved: a board's columns are its own, else Status. */
+    readonly layout: ViewLayout;
     readonly filter: string | null;
     readonly sortBy: readonly ViewSort[];
     readonly groupBy: readonly number[];
@@ -723,6 +772,8 @@ interface RoadmapGroup extends Heading {
 interface RoadmapQuery extends GridQuery {
   readonly startField: number | null;
   readonly targetField: number | null;
+  /** Unsaved markers (the Markers menu); null: the view's. */
+  readonly markers: readonly RoadmapMarker[] | null;
   /** YYYY-MM-DD, inclusive. */
   readonly window: { readonly from: string; readonly to: string } | null;
 }
@@ -736,6 +787,7 @@ interface Roadmap extends Omit<Grid, "columns" | "groups" | "applied"> {
   readonly applied: Grid["applied"] & {
     readonly startField: number | null;
     readonly targetField: number | null;
+    readonly markers: readonly RoadmapMarker[];
   };
   readonly groups: readonly RoadmapGroup[];
   readonly iterations: readonly {
@@ -749,6 +801,11 @@ interface Roadmap extends Omit<Grid, "columns" | "groups" | "applied"> {
     readonly repo: string;
   }[];
 }
+
+/** A view page's one read (GET /views/:n/page): a roadmap's when the applied layout is one, else a grid. */
+type ViewPage =
+  | { readonly kind: "grid"; readonly grid: Grid }
+  | { readonly kind: "roadmap"; readonly roadmap: Roadmap };
 
 /** GET /views/:n/items (GitHub's view items): the filter applied, in the view's order, a page. */
 interface ViewItemsQuery {
@@ -827,6 +884,7 @@ export type {
   RoadmapRow,
   Slice,
   Sums,
+  ViewPage,
   ViewTab,
   GridRow,
   Heading,
@@ -837,6 +895,7 @@ export type {
   FieldSums,
   FramedView,
   FramedViews,
+  FramedCollaborators,
   RoadmapMarker,
   RoadmapSettings,
   RoadmapZoom,
@@ -867,6 +926,8 @@ export type {
   FramedItems,
   ItemAdd,
   ItemContent,
+  StandingAnswer,
+  StoredContent,
   ItemBefore,
   ItemMove,
   ItemPatch,
@@ -883,6 +944,8 @@ export type {
   ProjectPerson,
   ProjectRole,
   ProjectStanding,
+  Collaborator,
+  CollaboratorSet,
   ProjectVal,
   ProjectView,
   ValueSet,
@@ -908,5 +971,8 @@ export {
   MAX_PAGE,
   MAX_TITLE,
   ROLE_RANK,
+  MAX_COLLABORATORS,
+  MAX_STANDING_REPOS,
+  contentFacts,
   projectName,
 };

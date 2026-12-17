@@ -113,6 +113,20 @@ describe("making an agent", () => {
     expect(field(again.body, "type")).toBe("already_exists");
   });
 
+  it("refuses a reserved name by saying it's reserved (githost#11)", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const name of ["Settings", "repos"]) {
+      const refused = await create(name);
+      expect(refused.status).toBe(422);
+      expect(field(refused.body, "message")).toBe(
+        `invalid login: "${name}" is reserved`,
+      );
+    }
+    const shape = await create("-x");
+    expect(shape.status).toBe(422);
+    expect(field(shape.body, "message")).toMatch(/^name: letters/);
+  });
+
   it("is made through a front as the person it acts on, and by no one else", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     const through = async (bearer: string): Promise<number> => {
@@ -161,6 +175,7 @@ describe("making an agent", () => {
         displayName: "builder",
         creatorId: ACCOUNTS.person,
         createdAt: 0,
+        placeholder: false,
       });
     });
     const made = await create("builder");

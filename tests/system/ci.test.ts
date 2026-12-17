@@ -354,11 +354,26 @@ void describe("CI on serve:system, the real runner", () => {
     for (const kind of ["shallow", "whole", "token"])
       match(log, new RegExp(`^.*${kind}=${sha}$`, "m"));
 
-    // The base gives the fork's commit to no one else who asks for it by its id.
+    // The base serves the pull's head to its readers, as `refs/pull/<n>/head` (fork-heads-1, as
+    // GitHub does), but no other fork commit: one the fork has that no pull heads is refused by id.
+    await git(work, "switch", "-q", "-c", "fork-only");
+    writeFileSync(join(work, "fork-only.txt"), "only in the fork\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "a commit no pull heads");
+    await git(work, "push", "-q", withToken(fork), "fork-only");
+    const forkOnly = (await git(work, "rev-parse", "HEAD")).trim();
     const other = join(tmp, "ci-other");
     await git(tmp, "init", "-q", other);
+    await git(other, "fetch", "-q", "--depth", "1", withToken(base), sha);
     await rejects(
-      git(other, "fetch", "-q", "--depth", "1", withToken(base), sha),
+      git(other, "fetch", "-q", "--depth", "1", withToken(base), forkOnly),
+      /not our ref/,
+    );
+    // Whole as well as shallow: a fetch with no depth goes another way to the engine.
+    const whole = join(tmp, "ci-other-whole");
+    await git(tmp, "init", "-q", whole);
+    await rejects(
+      git(whole, "fetch", "-q", withToken(base), forkOnly),
       /not our ref/,
     );
   });

@@ -18,6 +18,7 @@ import { test } from "node:test";
 import {
   answerWithin,
   client,
+  exportFresh,
   exportRepo,
   tablePages,
 } from "../../scripts/backup.ts";
@@ -291,5 +292,114 @@ void test("a pack that comes short fails its export at once, and the export is d
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("an export dropped mid-run (a deploy's upgrade) is tried once more on a fresh one, and only that", async () => {
+  // export-upgrade drops a snapshot a deploy outlived; its next read answers 404 "no such export".
+  // The fresh export here then fails another way (a short pack), which shows it was really tried,
+  // and that another failure isn't tried again.
+  const seen: string[] = [];
+  let posts = 0;
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    req.on("end", () => {
+      const url = req.url ?? "";
+      seen.push(`${req.method ?? ""} ${url}`);
+      if (req.method === "POST") {
+        posts++;
+        res.writeHead(201, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            id: posts === 1 ? "first" : "second",
+            packs: [{ key: "p.pack", bytes: 10 }],
+            tables: [],
+            prefixes: [],
+          }),
+        );
+      } else if (req.method === "DELETE") res.writeHead(404).end();
+      else if (url.includes("/export/first/"))
+        res.writeHead(404, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            type: "not-found",
+            message: "no such export: it may have expired",
+          }),
+        );
+      else res.writeHead(200).end("PACK");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const dir = mkdtempSync(join(tmpdir(), "backup-fresh-"));
+  const c = client(`http://127.0.0.1:${String(port)}`, "t");
+  try {
+    await assert.rejects(
+      exportFresh(c, "o/n", join(dir, "out")),
+      /4 bytes came, the export lists 10/,
+    );
+    assert.equal(posts, 2);
+    // Both exports are let go; the dropped one's DELETE answers 404, which is fine.
+    for (const id of ["first", "second"])
+      assert.ok(
+        seen.includes(`DELETE /api/repos/o%2Fn/export/${id}`),
+        seen.join(", "),
+      );
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("a body that isn't JSON says which call answered it, and how", async () => {
+  // githost.ai 2026-12-17 03:21: an export's manifest arrived missing its start, and the error
+  // named neither the call nor the answer.
+  const s = await serve((_n, _b, res) => {
+    res
+      .writeHead(201, { "content-type": "application/json" })
+      .end('ory builds its own when a clone asks"}');
+  });
+  try {
+    await assert.rejects(
+      client(s.base, "t").json("POST", "/api/repos/o%2Fn/export"),
+      (e: Error) => {
+        assert.match(
+          e.message,
+          /^POST \/api\/repos\/o%2Fn\/export → 201, 38 characters/,
+        );
+        assert.match(e.message, /content-length (38|unset)/);
+        assert.match(e.message, /Unexpected token 'o', "ory builds"/);
+        return true;
+      },
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+void test("an answer that comes in pieces, a pause between, is read whole from its first byte", async () => {
+  // 2026-12-17 03:21: an answer arrived missing its start. The client's own part in reading a body is
+  // quiet()'s stall watch; this rules it out: a first chunk alone, a pause, then the rest.
+  const manifest = JSON.stringify({
+    id: "x",
+    skipped: "a restored repository builds its own when a clone asks",
+    pad: "y".repeat(200_000),
+  });
+  const s = await serve((_n, _b, res) => {
+    res.writeHead(201, { "content-type": "application/json" });
+    res.write(manifest.slice(0, 1));
+    setTimeout(() => {
+      res.write(manifest.slice(1, 40));
+      setTimeout(() => res.end(manifest.slice(40)), 300);
+    }, 300);
+  });
+  try {
+    const got = await client(s.base, "t").json<{ id: string; pad: string }>(
+      "POST",
+      "/api/repos/o%2Fn/export",
+    );
+    assert.equal(got.id, "x");
+    assert.equal(got.pad.length, 200_000);
+  } finally {
+    await s.close();
   }
 });

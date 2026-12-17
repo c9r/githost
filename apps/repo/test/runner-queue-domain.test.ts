@@ -20,6 +20,10 @@ import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
 import type * as RunnerQueue from "../src/runner-queue/runner-queue.ts";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type * as OutboxActor from "../src/runner-queue/outbox/outbox-actor.ts";
+import * as OutboxSql from "../src/runner-queue/outbox/outbox-sql.ts";
 import * as SessionsSql from "../src/runner-queue/sessions/sessions-sql.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { ACCOUNTS, type Caller } from "./fixtures/fixture.ts";
@@ -31,7 +35,10 @@ const A = ACCOUNTS;
 
 interface Fakes {
   readonly sent: Inbound.SessionMovedMessage[];
+  /** Each send's message count, in turn. */
+  readonly batches: number[];
   readonly disks: Inbound.RunnerDiskMessage[];
+  readonly removed: Inbound.RunnerRemovedMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -55,7 +62,9 @@ interface Fakes {
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
   const f: Fakes = {
     sent: [],
+    batches: [],
     disks: [],
+    removed: [],
     reads: [],
     boots: [],
     forgets: [],
@@ -119,11 +128,16 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       },
       async sendMoves(messages) {
         if (f.failSends) throw new Error("queue unavailable");
+        f.batches.push(messages.length);
         f.sent.push(...messages);
       },
       async sendDisk(message) {
         if (f.failSends) throw new Error("queue unavailable");
         f.disks.push(message);
+      },
+      async sendRemoved(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.removed.push(message);
       },
       async orgOwners(orgId, ids) {
         f.reads.push("owners " + String(orgId));
@@ -469,6 +483,44 @@ describe("jobs", () => {
     );
   });
 
+  it("carries an agent's Remote Control on its job, only when it's true", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const ann = start("a-1", 901, "ann");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...ann,
+      spec: { ...ann.spec, agent: { ...ann.spec.agent, remote_control: true } },
+    });
+    const bob = start("b-1", 902, "bob");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...bob,
+      spec: {
+        ...bob.spec,
+        agent: { ...bob.spec.agent, remote_control: "yes" },
+      },
+    });
+    const agentOf = async (): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          Reflect.get(
+            Object(await ok(RN1, "POST", "/jobs/take", runnerSeal)),
+            "job",
+          ),
+        ),
+        "agent",
+      );
+    expect(await agentOf()).toMatchObject({
+      login: "ann",
+      remote_control: true,
+    });
+    expect(await agentOf()).toEqual({
+      login: "bob",
+      name: "bob",
+      email: "bob@x.test",
+      budget: false,
+    });
+  });
+
   it("queues a wake asked for many times once", async () => {
     await buildWorld();
     const wake = {
@@ -506,6 +558,81 @@ describe("jobs", () => {
       ownerId: A.stranger,
     });
     expect(await other.json()).toMatchObject({ type: "wrong-owner" });
+  });
+
+  it("answers the same session's start asked again with its job, taken or with the queue full; another agent's is refused", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const first = await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    // Its sender's retry, after an answer lost on the way: the same job, nothing queued again.
+    expect(
+      await ok(
+        RN1,
+        "POST",
+        "/jobs",
+        session("session"),
+        start("a-1", 901, "ann"),
+      ),
+    ).toEqual(first);
+    expect(await take()).toMatchObject({ kind: "start", session: "a-1" });
+    expect(
+      await ok(
+        RN1,
+        "POST",
+        "/jobs",
+        session("session"),
+        start("a-1", 901, "ann"),
+      ),
+    ).toEqual(first);
+    // The first try counts toward the limits; its retry is never refused by them.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+        for (let i = 0; i < JobsSql.MAX_OPEN_JOBS; i++)
+          JobsSql.insertJob(
+            state.storage.sql,
+            {
+              id: "seed-job-" + String(i),
+              agentId: 10_000 + i,
+              spec: { kind: "wake", agent, session: "seed-" + String(i) },
+            },
+            i,
+          );
+      },
+    );
+    expect(
+      await ok(
+        RN1,
+        "POST",
+        "/jobs",
+        session("session"),
+        start("a-1", 901, "ann"),
+      ),
+    ).toEqual(first);
+    expect(
+      await runInDurableObject(
+        env.RunnerQueueDomain.getByName(RN1),
+        (_instance: RunnerQueueDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec("SELECT job_id FROM jobs WHERE session = 'a-1'")
+            .toArray().length,
+      ),
+    ).toBe(1);
+    // The same session id for another agent isn't a retry.
+    const other = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 902, "bo"),
+    );
+    expect(other.status).toBe(409);
   });
 
   it("refuses by name, naming the cap, a start past MAX_LIVE_SESSIONS and a job past MAX_OPEN_JOBS", async () => {
@@ -821,6 +948,168 @@ describe("the outbox", () => {
     ]);
     await drain();
     expect(f.sent).toHaveLength(2);
+  });
+});
+
+describe("the outbox", () => {
+  it("sends what fits a batch's bytes, the rest next, and cuts a move too large for one message", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    // Kept work at the parse caps, in a script of three bytes a character in JSON.
+    const note = "字".repeat(300);
+    const kept = (n: number): RunnerQueue.KeptWork[] =>
+      Array.from({ length: n }, (_, i) => ({
+        repo: "r" + String(i),
+        repository: "ann/r" + String(i),
+        ref: "refs/heads/main",
+        sha: "a".repeat(40),
+        notes: [note, note, note],
+      }));
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        for (const [session, n] of [
+          ["s-1", 30],
+          ["s-2", 30],
+          ["s-3", 30],
+          ["s-4", 50],
+        ] as const)
+          OutboxSql.insertMove(sql, {
+            session,
+            agentId: 901,
+            state: "ended",
+            why: null,
+            nativeId: null,
+            workdir: null,
+            remoteControlUrl: null,
+            kept: kept(n),
+            until: null,
+          });
+        // As queueSend does: the mark, and the send.
+        if (OutboxSql.markSend(sql))
+          QueueSql.enqueue<OutboxActor.Message>(
+            sql,
+            { type: "outbox/send" },
+            { priority: Queue.PRIORITY_FOREGROUND, scheduled: Date.now() },
+          );
+      },
+    );
+    for (let i = 0; i < 6; i++) await drain();
+    const bytes = (m: unknown): number =>
+      new TextEncoder().encode(JSON.stringify(m)).byteLength;
+    // About 82 KB each for the first three: two fit 200 KB, so the third waits for the next send.
+    expect(f.sent.map((m) => m.session)).toEqual(["s-1", "s-2", "s-3", "s-4"]);
+    expect(f.batches.length).toBeGreaterThan(1);
+    for (const m of f.sent) expect(bytes(m)).toBeLessThanOrEqual(100 * 1024);
+    // The last was over a message: its kept work goes without notes, whole if that fits.
+    const last = f.sent.at(-1);
+    expect(last?.kept?.every((k) => k.notes.length === 0)).toBe(true);
+    expect(last?.state).toBe("ended");
+  });
+});
+
+describe("a session's Remote Control link", () => {
+  it("tells a new link, from the ack or a later report, once, and drops anything that isn't one", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const job = await take();
+    // The start's ack, before the link printed: nothing to tell of it yet.
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+      remote_control_url: "https://evil.test/code/x",
+    });
+    const report = (link: string | undefined): Promise<unknown> =>
+      ok(RN1, "POST", "/report", runnerSeal, {
+        sessions: [
+          {
+            session: "a-1",
+            agent: "ann",
+            state: "running",
+            ...(link === undefined ? {} : { remote_control_url: link }),
+          },
+        ],
+        folders: [],
+      });
+    const first = "https://claude.ai/code/session_01AbC-d_9";
+    await report(first);
+    // Said again on every report, and by a respawn: nobody hears it twice.
+    await report(first);
+    await report(undefined);
+    await report("javascript:alert(1)");
+    // A resume that couldn't reattach makes a new one.
+    const second = "https://claude.ai/code/session_02XyZ";
+    await report(second);
+    await drain();
+    expect(
+      f.sent.map((m) => [m.session, m.state, m.remoteControlUrl ?? null]),
+    ).toEqual([
+      ["a-1", "running", null],
+      ["a-1", "running", first],
+      ["a-1", "running", second],
+    ]);
+  });
+});
+
+describe("a RunnerQueue made before the Remote Control link", () => {
+  it("migrates before it reads, so its first ack and report after the upgrade carry the link", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const job = await take();
+    // Back to the schema before sessions v4 and outbox v3, as a queue last run by older code holds it,
+    // and a new isolate (no context yet).
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (instance: RunnerQueueDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        sql.exec("ALTER TABLE sessions DROP COLUMN remote_control_url");
+        sql.exec("ALTER TABLE outbox DROP COLUMN remote_control_url");
+        sql.exec(
+          "DELETE FROM _migrations WHERE (aspect = 'sessions' AND version = 4) " +
+            "OR (aspect = 'outbox' AND version = 3)",
+        );
+        instance.context = undefined;
+      },
+    );
+    const link = "https://claude.ai/code/session_upgraded";
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+      remote_control_url: link,
+    });
+    await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [
+        {
+          session: "a-1",
+          agent: "ann",
+          state: "asleep",
+          remote_control_url: link,
+        },
+      ],
+      folders: [],
+    });
+    await drain();
+    expect(
+      f.sent.map((m) => [m.session, m.state, m.remoteControlUrl ?? null]),
+    ).toEqual([
+      ["a-1", "running", link],
+      ["a-1", "asleep", link],
+    ]);
   });
 });
 
@@ -1227,6 +1516,32 @@ describe("a stop nobody answers", () => {
       state: "ended",
       why: "stopped, not confirmed: its runner didn't answer within 25 minutes",
     });
+  });
+});
+
+describe("a remove", () => {
+  it("is refused on a person's own computer: it's for a container's home", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const base = start("a-1", 901, "ann");
+    const res = await call(RN1, "POST", "/jobs", session("session"), {
+      ...base,
+      spec: {
+        kind: "remove",
+        agent: base.spec.agent,
+        session: "a-1",
+        path: "program/.git",
+      },
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ type: "not-a-container" });
   });
 });
 
@@ -1788,8 +2103,23 @@ describe("a container runner", () => {
       state: "asleep",
       until: "soon",
     });
+    // The limit said only in words, as a githostd that took it for a failure says it: a wait of an
+    // hour, never a failure for good (which nothing would wake). With an until, that until.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    const before = Date.now();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "its last turn failed: You've hit your weekly limit",
+    });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "its last turn failed: Claude usage limit reached",
+      until,
+    });
     await later(0);
-    expect(f.sent.map((m) => [m.state, m.why, m.until])).toEqual([
+    const sent = f.sent.map((m) => [m.state, m.why, m.until]);
+    expect(sent.slice(0, 6)).toEqual([
       ["running", null, null],
       ["asleep", null, until],
       ["running", null, null],
@@ -1797,6 +2127,85 @@ describe("a container runner", () => {
       ["running", null, null],
       ["asleep", null, null],
     ]);
+    expect(sent[7]?.[0]).toBe("asleep");
+    expect(sent[7]?.[1]).toBeNull();
+    const hour = Number(sent[7]?.[2]);
+    expect(hour).toBeGreaterThanOrEqual(before + 3_600_000);
+    expect(hour).toBeLessThan(before + 3_700_000);
+    expect(sent.slice(8)).toEqual([
+      ["running", null, null],
+      ["asleep", null, until],
+    ]);
+    // The reset in words, exactly as it came on githost.ai at 00:20Z: until the next 02:00 UTC.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    const at = Date.now();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "its last turn failed: You've hit your weekly limit · resets 2am (UTC)",
+    });
+    await later(0);
+    const reset = f.sent.at(-1);
+    expect([reset?.state, reset?.why]).toEqual(["asleep", null]);
+    const resetAt = Number(reset?.until);
+    expect(new Date(resetAt).toISOString()).toMatch(/T02:00:00\.000Z$/);
+    expect(resetAt).toBeGreaterThan(at);
+    expect(resetAt).toBeLessThanOrEqual(at + 86_400_000);
+  });
+
+  it("keeps a failure that only mentions a limit, and stops waiting on the usage limit after a day of tries", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await later(0);
+    const job = await takeAs();
+    await ok(CN, "POST", "/jobs/" + idOf(job) + "/ack", seal, { ok: true });
+    for (const why of [
+      "its last turn failed: API Error: 400 prompt is too long: 210000 tokens > 200000 limit",
+      "its last turn failed: context limit reached",
+      "its last turn failed: API Error: 429 rate limit for this organization",
+    ]) {
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+        state: "asleep",
+        why,
+      });
+    }
+    await later(0);
+    expect(
+      f.sent.filter((m) => m.state === "asleep").map((m) => m.why),
+    ).toEqual([
+      "failed: its last turn failed: API Error: 400 prompt is too long: 210000 tokens > 200000 limit",
+      "failed: its last turn failed: context limit reached",
+      "failed: its last turn failed: API Error: 429 rate limit for this organization",
+    ]);
+    // An hourly wake that meets the limit again, 24 times in a row: then its maker hears, once.
+    f.sent.length = 0;
+    for (let i = 0; i < 24; i++) {
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+      await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+        state: "asleep",
+        why: "its last turn failed: You've hit your limit",
+      });
+    }
+    await later(0);
+    const asleep = f.sent.filter((m) => m.state === "asleep");
+    expect(asleep).toHaveLength(24);
+    expect(
+      asleep.slice(0, 23).every((m) => m.why === null && m.until !== null),
+    ).toBe(true);
+    expect(asleep[23]?.why).toMatch(
+      /^failed: still on its owner's Claude usage limit after 24 waits in a row/,
+    );
+    // Asleep for anything else starts the count again.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "its last turn failed: You've hit your weekly limit",
+    });
+    await later(0);
+    const last = f.sent.at(-1);
+    expect([last?.why, last?.until !== null]).toEqual([null, true]);
   });
 
   it("takes a stop as done when the engine won't run a container for it", async () => {
@@ -2133,6 +2542,59 @@ describe("a container runner", () => {
       session: "c-1",
       state: "ended",
       why: "stopped",
+    });
+  });
+
+  it("removes a folder from the agent's home, and tells its answer to whoever asked", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const job = firstJob("c-1");
+    const remove = (path: string): Promise<Response> =>
+      call(CN, "POST", "/jobs", session("session"), {
+        ...job,
+        spec: {
+          kind: "remove",
+          agent: job.spec.agent,
+          session: "c-1",
+          path,
+          by: "ann",
+          by_id: 101,
+        },
+      });
+    for (const path of ["", "/etc", ".", "./", "../x", "a/../../b", "a\0b"])
+      expect((await remove(path)).status, path).toBe(400);
+    expect((await remove("program/./.git/")).status).toBe(201);
+    await later(0);
+    const taken = await takeAs();
+    expect(taken).toMatchObject({
+      kind: "remove",
+      session: "c-1",
+      path: "program/.git",
+    });
+    await ok(CN, "POST", "/jobs/" + idOf(taken) + "/ack", seal, {
+      ok: true,
+      reclaimed: { bytes: 5_000_000_000, path: "/home/<user>/program/.git" },
+      saved: false,
+      why: "disk full",
+    });
+    await later(0);
+    expect(f.removed).toEqual([
+      expect.objectContaining({
+        kind: "runner/removed",
+        agentId: 901,
+        job: idOf(taken),
+        by: 101,
+        path: "program/.git",
+        ok: true,
+        bytes: 5_000_000_000,
+        saved: false,
+        why: "disk full",
+      }),
+    ]);
+    // The session is as it was: a remove moves none.
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      sessions: [{ id: "c-1", state: "running" }],
     });
   });
 

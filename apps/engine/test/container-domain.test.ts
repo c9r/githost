@@ -159,6 +159,7 @@ void describe("ContainerDomain", () => {
       {
         GITHOST_URL: "https://githost.example",
         GITHOST_GATEWAY: "http://gateway.internal",
+        GITHOST_LOGIN_DOOR: "http://login.internal",
         GITHOST_CLAUDE: "key",
         GITHOSTD_TOKEN: "added-outside",
       },

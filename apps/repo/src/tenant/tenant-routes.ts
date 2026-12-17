@@ -568,27 +568,27 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/invitations",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Invite (an org owner, or a repository admin for a repository). `refs` or `paths` left out stays as the pending invitation, or the grant they hold, has it. An outbox item tells the invitee's home; another owner's agent the Tenant doesn't know has its home read from the directory first (1).",
+      "Invite (an org owner, or a repository admin for a repository). `refs` or `paths` left out stays as the pending invitation, or the grant they hold, has it. An outbox item tells the invitee's home, delivered before the answer (1), so their list has it at once; another owner's agent the Tenant doesn't know has its home read from the directory first (1). A repository's invitation is told in the Inbox of whoever answers it, from the queue.",
   },
   {
     aspect: "reach",
     method: "DELETE",
     path: "/reach/invitations/:inviteId",
     accepts: [principal],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "Revoke an invitation, or decline it as the invitee or whoever answers for the invited agent: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1).",
+      "Revoke an invitation, or decline it as the invitee or whoever answers for the invited agent: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1). The invitee's home is told before the answer (1), so it's gone from their list at once.",
   },
   {
     aspect: "reach",
     method: "POST",
     path: "/reach/invitations/:inviteId/accept",
     accepts: [principal],
-    subrequests: 3 + TOLD_AT_ONCE,
+    subrequests: 4 + TOLD_AT_ONCE,
     summary:
-      "Accept as the invitee, or for an agent as whoever answers for it: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1). The invitation goes and the membership or grant is the invitee's, written in one transaction.",
+      "Accept as the invitee, or for an agent as whoever answers for it: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1). The invitation goes and the membership or grant is the invitee's, written in one transaction; the invitee's home is told before the answer (1), so their list and reach show it at once.",
   },
   // usage
   {
@@ -662,6 +662,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "{standing: owner | member | outside}: who the caller is to this owner, as its Tenant judges its own people (a person and their agents own theirs; an org's owners own it, its members by isInside). A Project's roles start from it.",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/projects/standing",
+    accepts: [anonymous, principal],
+    subrequests: 0,
+    summary:
+      "{repos: number[] (≤ 1000)} → Projects.StandingAnswer: the caller's standing, as GET /projects/standing's; an agent's cap on what a collaborator's role gives it, by its grant's and token's organization_projects; and which of those repositories (a Project's items') the caller reads here, as GET /reach/role judges it, an agent's chain, grant and token narrowing it; signed out, the public ones. A repository not this Tenant's isn't read here. A Project redacts an item whose repository isn't in it.",
   },
   {
     aspect: "projects",
@@ -929,15 +938,6 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Remove one: its words go, here and at the repository whose issue it named (1), and who removed it and when stay. The agent that said it, or the Tenant's owners. From that repository (?repoId=&by=&at=), which has judged it: only here. 204, also when it's already removed.",
-  },
-  {
-    aspect: "status",
-    method: "PUT",
-    path: "/statuses/:id/answered",
-    accepts: [service(["repo"], "status")],
-    subrequests: 1,
-    summary:
-      "A repository says which answer it holds to one of a status's guesses, or that it holds none any more: {repoId, agentId, n, answer: {at, byId} | null}. From the repository whose issue the status named, one this Tenant owns, or any when someone the agent answers to answered: 404 otherwise. The first is told too (1), without where the answer is, when it isn't the one saying so. 204; a repeat changes nothing.",
   },
   {
     aspect: "status",

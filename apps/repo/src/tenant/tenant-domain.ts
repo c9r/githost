@@ -439,6 +439,19 @@ function placesAskOf(body: Json): Places.Ask {
   return { kind, holder, holds, wants };
 }
 
+/** POST /projects/standing's body: {repos}, repository ids. */
+function standingReposOf(body: Json): readonly number[] {
+  const { repos } = body;
+  if (
+    !Array.isArray(repos) ||
+    !repos.every(
+      (r): r is number => typeof r === "number" && Number.isSafeInteger(r),
+    )
+  )
+    return contract("repos must be repository ids");
+  return repos;
+}
+
 /** POST /projects's body: {title, ownerLogin}. */
 function projectMakeOf(body: Json): TenantProjectsOps.ProjectMake {
   const { title, ownerLogin } = body;
@@ -692,6 +705,13 @@ class TenantDomain extends DurableObject<Env> {
       case "issue-types":
         return this.issueTypes(access, key, params, request);
       case "projects":
+        if (key === "POST /projects/standing")
+          return json(
+            TenantProjectsOps.standingWith(
+              access,
+              standingReposOf(await readObject(request)),
+            ),
+          );
         return key === "GET /projects/standing"
           ? json({ standing: TenantProjectsOps.standing(access) })
           : json(
@@ -993,8 +1013,12 @@ class TenantDomain extends DurableObject<Env> {
           ReachKeysOps.agentKeys(context, param(params, "accountId")),
         );
       case "POST /reach/members/which": {
-        if (!isService(access.opened)) TenantAuth.requireInside(access);
-        return json(ReachOps.which(context, idsOf(await readObject(request))));
+        const caller = isService(access.opened)
+          ? null
+          : TenantAuth.standingOf(access, TenantAuth.requireInside(access));
+        return json(
+          ReachOps.which(context, idsOf(await readObject(request)), caller),
+        );
       }
       case "GET /reach/members": {
         // auth's `members` pages an org's owners to deliver its account notices.
@@ -1005,22 +1029,24 @@ class TenantDomain extends DurableObject<Env> {
           return contract("role must be owner or member");
         const asked = role === null || role === "" ? null : role;
         const byLogin = oneOf(url, "sort", ["id", "login"]) === "login";
-        const rows = byLogin
+        // One past the page, so the last page names no next.
+        const read = byLogin
           ? ReachSql.listMembersByLogin(
               context.sql,
               loginCursorOf(url.searchParams.get("cursor")),
-              limit,
+              limit + 1,
               asked,
             )
           : ReachSql.listMembers(
               context.sql,
               intParam(url, "after", 0),
-              limit,
+              limit + 1,
               asked,
               skipParam(url),
             );
+        const rows = read.slice(0, limit);
         const last = rows.at(-1);
-        const more = rows.length === limit && last !== undefined;
+        const more = read.length > limit && last !== undefined;
         const counts = ReachSql.selectCounts(context.sql);
         const answer: MembersAnswer = {
           members: rows.map((r) => ({
@@ -1482,6 +1508,8 @@ class TenantDomain extends DurableObject<Env> {
       case "GET /views/invitations": {
         // The principal's own, or with ?accountId= an agent's homed here, to whoever answers for
         // it (its person, an owner of its organization); anyone else gets the 404 of no such list.
+        // A person's own, at their home, holds their agents' too: they answer for them, as
+        // GitHub's list holds what its reader may accept.
         const url = new URL(request.url);
         const p = TenantAuth.principalOf(access);
         const asked = url.searchParams.has("accountId")
@@ -1489,10 +1517,15 @@ class TenantDomain extends DurableObject<Env> {
           : p.id;
         if (asked !== p.id && !(await ReachOps.answersFor(access, p, asked)))
           return notFound();
+        const theirHome =
+          asked === p.id &&
+          p.kind === "user" &&
+          context.entity.kind === "User" &&
+          context.entity.tenantId === p.id;
         return json(
           ViewsOps.received(
             context,
-            asked,
+            theirHome ? null : asked,
             url.searchParams.get("cursor"),
             Date.now(),
           ),
@@ -1672,15 +1705,6 @@ class TenantDomain extends DurableObject<Env> {
             limitParam(url, Status.MAX_PAGE),
           ),
         );
-      case "PUT /statuses/:id/answered": {
-        const body = await readObject(request);
-        await StatusOps.answeredFrom(
-          access.context,
-          param(params, "id"),
-          StatusOps.parseAnswered(body),
-        );
-        return noContent();
-      }
       case "GET /statuses/latest":
         return json(
           StatusOps.latest(

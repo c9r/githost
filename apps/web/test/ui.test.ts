@@ -242,9 +242,11 @@ const PAGES: readonly (readonly [
   // A root issue file's address is one segment, which the numbered issue's page hands on.
   ["/acceptance/atlas/issues/roadmap.md", "Plan the 0.3 roadmap"],
   ["/acceptance/atlas/issues/nope.md", "Page not found"],
-  ["/acceptance/atlas/projects", "Every project: board"],
-  ["/acceptance/atlas/projects?layout=table", "Every project: table"],
-  ["/acceptance/atlas/projects?layout=roadmap", "Every project: roadmap"],
+  // The Projects tab lists the repository's linked Projects; every folder's board is /projects/board.
+  ["/acceptance/atlas/projects", "Projects"],
+  ["/acceptance/atlas/projects/board", "Every project: board"],
+  ["/acceptance/atlas/projects/board?layout=table", "Every project: table"],
+  ["/acceptance/atlas/projects/board?layout=roadmap", "Every project: roadmap"],
   ["/acceptance/atlas/projects/csv", "csv: board"],
   ["/acceptance/atlas/projects/csv/overview", "csv"],
   ["/acceptance/atlas/projects/nope/overview", "Page not found"],
@@ -477,7 +479,7 @@ void describe("server rendering", () => {
     const page = await res.text();
     // Its stream under the note box, newest first (program#384): ada's note it hasn't
     // heard, its answer to her, her earlier note heard in its session; its status on atlas#3 with
-    // what it assumed, the first answered; back at work after its limit; an older status.
+    // what it assumed; back at work after its limit; an older status.
     const stream = page.slice(page.indexOf('id="stream-h"'));
     assert.match(stream, /1 note not heard yet/);
     // It agrees with its card: s2 runs, after s1 was renewed into it.
@@ -497,7 +499,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       stream,
-      /Status<\/strong> on <a[^>]*>[\w-]+\/atlas#3<\/a>[\s\S]*?Latest[\s\S]*?Assuming[\s\S]*?A note links to one file, never a folder <span[^>]*>answered<\/span>/,
+      /Status<\/strong> on <a[^>]*>[\w-]+\/atlas#3<\/a>[\s\S]*?Latest[\s\S]*?Assuming[\s\S]*?A note links to one file, never a folder/,
     );
     assert.match(stream, /Waiting for its Claude usage limit to reset/);
     assert.match(stream, /Making the index load faster/);
@@ -641,7 +643,7 @@ void describe("server rendering", () => {
     );
   });
 
-  void test("Stop stops an agent at once, its page says what that did, and Start it again lifts it", async (t) => {
+  void test("Suspend stops an agent everywhere, its page says what that did and why, and Lift lifts it", async (t) => {
     if (await skipPending(t, "/agents/ada/builder-1")) return;
     const headers = { cookie: `githost_session=${SESSION}` };
     const post = (form: Record<string, string>) =>
@@ -662,14 +664,18 @@ void describe("server rendering", () => {
         html: await r.text(),
       };
     };
-    // Stop is one press, with nothing to confirm, beside its session.
+    // Stop (its session alone) is one press beside its session; Suspend… asks why first.
     const before = await page();
     assert.match(before.html, /name="action" value="stop"[^>]*>Stop</);
+    assert.match(
+      before.html,
+      /href="\/agents\/ada\/builder-1\?confirm=suspend#suspend"[^>]*>Suspend…</,
+    );
     assert.doesNotMatch(before.html, /id="halt-h"/);
     t.after(async () => {
       await post({ action: "again", how: "lift" });
     });
-    const stopped = await post({ action: "stop" });
+    const stopped = await post({ action: "suspend", why: "looping" });
     assert.equal(stopped.status, 303);
     assert.equal(stopped.headers.get("location"), "/agents/ada/builder-1");
     const after = await page();
@@ -683,7 +689,7 @@ void describe("server rendering", () => {
     assert.match(panel, /Asking [^<]+ to stop\./);
     assert.match(
       panel,
-      /You stopped it <time[^>]*>[^<]*<\/time>\. It can(?:'|&#39;)t change anything on githost now\./,
+      /You suspended it <time[^>]*>[^<]*<\/time>: “looping”\. It can(?:'|&#39;)t change anything on githost now, and isn(?:'|&#39;)t started\./,
     );
     // What it had set to merge by itself, so far: atlas's pull request by name, the other counted.
     assert.match(
@@ -701,10 +707,11 @@ void describe("server rendering", () => {
       panel,
       /href="\/acceptance\/atlas\/actions\/runs\/23"[^>]*>ship</,
     );
-    // Stopped, it offers no Stop and no Renew; Start it again waits until its session has ended.
+    // Suspended, it offers no Stop, Suspend or Renew; Lift waits until its session has ended.
     assert.doesNotMatch(after.html, /name="action" value="stop"/);
+    assert.doesNotMatch(after.html, /Suspend…/);
     assert.doesNotMatch(after.html, /Renew…/);
-    assert.doesNotMatch(panel, /Start it again/);
+    assert.doesNotMatch(panel, /Lift…/);
     // Lifting it: the page is as it was.
     const lifted = await post({ action: "again", how: "lift" });
     assert.equal(lifted.status, 303);
@@ -3142,10 +3149,11 @@ void describe("server rendering", () => {
       }),
       /done=Made an issue: Doubled quotes/,
     );
-    // A promote from a page with no blob is refused: the issue may have changed since.
-    assert.equal(
-      (await send({ action: "promote", item: "Doubled quotes" })).status,
-      409,
+    // A promote from a page with no blob is refused: the issue may have changed since. Nothing typed
+    // to keep, so it goes back to the page as it is now, saying why.
+    assert.match(
+      await post({ action: "promote", item: "Doubled quotes" }),
+      /failed=This issue changed since you opened it\. Here it is as it is now: convert the line again if you still mean to\./,
     );
   });
 
@@ -3250,7 +3258,7 @@ void describe("server rendering", () => {
       moved(await send({ op: "delete", from: "review" })).get("deleted"),
       "review",
     );
-    const started = await fetch(`${base}/acceptance/atlas/projects`, {
+    const started = await fetch(`${base}/acceptance/atlas/projects/board`, {
       method: "POST",
       body: new URLSearchParams({ op: "start", name: "parsers", parent: "" }),
       headers: {

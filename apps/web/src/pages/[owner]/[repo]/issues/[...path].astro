@@ -15,13 +15,17 @@
  * A post: which file it is (1), the people a comment names (1), the conversation (1, a close or reopen, for its schema),
  * and at most two writes (a comment, then the close or reopen), made only once both are checked.
  * Each write carries the blob the page showed, so a change made since is refused (409), never
- * overwritten: the page is drawn again as it is now, with what was typed kept in the reply box.
+ * overwritten. A refused comment, edit, close or reopen draws the page again as it is now, with what
+ * was typed kept in the reply box: the page's reads above, from the post's own first read (never a
+ * second), plus the post's (the people named, the refused write). A refused delete or Convert has
+ * nothing typed to keep, so it redirects with why, and the page is the next request's.
  */
 import * as RecordClient from "@githost/repo/record-client";
 import { HttpError } from "@githost/lib/http-error";
 import { candidates } from "@githost/rest/bodies";
 import Layout from "../../../../layouts/Layout.astro";
 import IssueFile from "../../../../components/record/IssueFile.astro";
+import IssueSpent from "../../../../components/standing/IssueSpent.astro";
 import { ApiError } from "../../../../lib/api";
 import { after, failure } from "../../../../lib/collab-forms";
 import { issuePath, repoParam } from "../../../../lib/format";
@@ -59,12 +63,9 @@ const first = readAt(likely).catch((e: unknown) => {
 });
 // Reported where it's used (the page's load, or the write it leaves at `likely`), not here.
 first.catch(() => undefined);
-let firstUnused = Astro.request.method !== "POST";
-const readConversation = () => {
-  if (!firstUnused) return readAt(path);
-  firstUnused = false;
-  return first;
-};
+// The conversation, read once: a page is drawn after a post only when its write was refused (every write
+// that's made redirects), so the request's first read is the page as it is now.
+const readConversation = () => first;
 
 // A refused write: the page drawn again, as it is now, with why, and with what was typed kept in the
 // reply box, so nothing is lost and posting again isn't a guess.
@@ -102,19 +103,34 @@ if (Astro.request.method === "POST") {
       const anchor = `c-${entry.split("/").pop()?.replace(/\.md$/, "") ?? ""}`;
       if (!entry.startsWith(folder) || entry.slice(folder.length).includes("..")) return back({ failed: "That comment isn't on this issue." });
       if (act === "edit-comment" && text === "") return back({ failed: "A comment needs some text.", anchor });
-      if (base === undefined) return refuse(changed);
       if (act === "edit-comment") {
+        if (base === undefined) return refuse(changed);
         await onRepo(s, "repo record edit", (a) => RecordClient.editIssueFile(a, found.repoId, { path: entry, base, body: text }));
         return back({ done: "Comment updated.", anchor });
       }
-      await onRepo(s, "repo record delete", (a) => RecordClient.deleteCommentFile(a, found.repoId, entry, base));
+      // A refused delete has nothing typed to keep: back to the page as it is now, saying why.
+      const stale = "This comment changed since you opened it. Here it is as it is now: delete it again if you still mean to.";
+      if (base === undefined) return back({ failed: stale, anchor });
+      try {
+        await onRepo(s, "repo record delete", (a) => RecordClient.deleteCommentFile(a, found.repoId, entry, base));
+      } catch (e) {
+        if (isConflict(e)) return back({ failed: stale, anchor });
+        throw e;
+      }
       return back({ done: "Comment deleted." });
     }
     // Convert to issue: a checklist line made a child issue, the line a link to it.
     if (form !== null && act === "promote") {
       const item = field("item").trim();
-      if (base === undefined) return refuse(changed);
-      await onRepo(s, "repo record promote", (a) => RecordClient.promoteItem(a, found.repoId, { path, base, item }));
+      // Nothing typed to keep here either: a refusal goes back to the page as it is now.
+      const stale = "This issue changed since you opened it. Here it is as it is now: convert the line again if you still mean to.";
+      if (base === undefined) return back({ failed: stale });
+      try {
+        await onRepo(s, "repo record promote", (a) => RecordClient.promoteItem(a, found.repoId, { path, base, item }));
+      } catch (e) {
+        if (isConflict(e)) return back({ failed: stale });
+        throw e;
+      }
       return back({ done: `Made an issue: ${item}` });
     }
     const state = act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
@@ -184,5 +200,7 @@ const numbered = data.conv.subject.number;
 if (numbered !== null && Astro.request.method !== "POST" && !byNumber) return Astro.redirect(issuePath(name, numbered) + Astro.url.search, 301);
 ---
 <Layout title={`${data.conv.subject.title} · ${repo.name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
-  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} postTo={issueFilePath(name, path)} oids={data.oids} named={data.named} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text} />
+  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} postTo={issueFilePath(name, path)} oids={data.oids} named={data.named} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text}>
+    {s.viewerId !== null && <IssueSpent slot="side-end" server:defer repoId={found.repoId} issue={{ path }} />}
+  </IssueFile>
 </Layout>

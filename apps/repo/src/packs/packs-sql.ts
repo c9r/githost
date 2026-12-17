@@ -22,6 +22,10 @@ import migration0011 from "../../migrations/packs/0011-reach.sql";
 import migration0012 from "../../migrations/packs/0012-receive-upload.sql";
 import migration0013 from "../../migrations/packs/0013-cover-base.sql";
 import migration0014 from "../../migrations/packs/0014-cover-floor.sql";
+import migration0015 from "../../migrations/packs/0015-cover-reach.sql";
+import migration0016 from "../../migrations/packs/0016-cover-flight.sql";
+import migration0017 from "../../migrations/packs/0017-cover-rehead.sql";
+import migration0018 from "../../migrations/packs/0018-jobs-started.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -50,6 +54,10 @@ const packsMigrations: readonly Migration[] = [
   },
   { aspect: "packs", version: 13, name: "cover-base", sql: migration0013 },
   { aspect: "packs", version: 14, name: "cover-floor", sql: migration0014 },
+  { aspect: "packs", version: 15, name: "cover-reach", sql: migration0015 },
+  { aspect: "packs", version: 16, name: "cover-flight", sql: migration0016 },
+  { aspect: "packs", version: 17, name: "cover-rehead", sql: migration0017 },
+  { aspect: "packs", version: 18, name: "jobs-started", sql: migration0018 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -88,8 +96,29 @@ const UNKNOWN_TIP = "unknown";
  * pushed since the last scan unreadable by id until the next: a CI checkout of a main that had moved on.
  */
 const MOVED_TIP = "moved";
+/**
+ * The same mark naming its tip, `moved:<old tip>`, which a reach check once cleared. None is written
+ * now, but packs marked so keep it until a scan or a rewrite clears it, read as MOVED_TIP is.
+ */
+const MOVED_PREFIX = "moved:";
+/** Whether a stray mark is a move's (MOVED_TIP or `moved:<tip>`): what it covers may be read by id. */
+const isMoveMark = (mark: string): boolean =>
+  mark === MOVED_TIP || mark.startsWith(MOVED_PREFIX);
 /** More stray tips than this aren't named: every fetch reads the row. */
 const MAX_STRAY = 64;
+
+/**
+ * A pack's stray tips as kept, at most MAX_STRAY: past it, the named moves fold into MOVED_TIP (still
+ * readable by id), and past it still, the whole list is UNKNOWN_TIP.
+ */
+function capStray(tips: readonly string[]): string[] {
+  const all = [...new Set(tips)];
+  if (all.length <= MAX_STRAY) return all;
+  const folded = [
+    ...new Set(all.map((t) => (t.startsWith(MOVED_PREFIX) ? MOVED_TIP : t))),
+  ];
+  return folded.length <= MAX_STRAY ? folded : [UNKNOWN_TIP];
+}
 
 /**
  * What's known of the objects a new pack shares with the listed ones. `counted`: `duplicates` of them
@@ -228,7 +257,7 @@ function insertPack(
   const counted = overlap.kind === "counted" ? overlap.duplicates : 0;
   const duplicates = unseen ? Math.max(counted, 1) : counted;
   const cut = duplicates === 0 ? pack.cut : null;
-  const stray = [...new Set(pack.stray)];
+  const stray = capStray(pack.stray ?? []);
   sql.exec(
     "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray, hidden, judged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     pack.key,
@@ -240,11 +269,7 @@ function insertPack(
     cut === null ? null : cut.bottom.join(","),
     cut === null ? null : cut.heads.join(","),
     pack.merged === null ? null : pack.merged.join(","),
-    stray.length === 0
-      ? null
-      : stray.length > MAX_STRAY
-        ? UNKNOWN_TIP
-        : stray.join(","),
+    stray.length === 0 ? null : stray.join(","),
     pack.hidden === true ? 1 : 0,
     pack.judged === true ? 1 : 0,
   );
@@ -799,9 +824,10 @@ function selectReadable(sql: SqlStorage): {
   const reach = selectReach(sql);
   const fresh = sql
     .exec<{ key: string }>(
-      "SELECT key FROM packs WHERE (stray IS NULL OR stray = ?2) AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
+      // Every mark a move's: MOVED_TIP or `moved:<tip>`. The others are object ids (hex) or UNKNOWN_TIP,
+      // so a mark starting with anything but "m" is one a read by id mayn't be given.
+      "SELECT key FROM packs WHERE (stray IS NULL OR (',' || stray) NOT GLOB '*,[^m]*') AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
       reach?.seq ?? null,
-      MOVED_TIP,
     )
     .toArray()
     .map((r) => r.key);
@@ -1005,6 +1031,16 @@ function selectLastReclaimJob(
   return row === undefined
     ? undefined
     : { state: row.state, lastError: row.last_error };
+}
+
+/** The kind of the newest pack job that ended (swapped or refused), if any did. */
+function selectLastEndedKind(sql: SqlStorage): Job["kind"] | undefined {
+  const [row] = sql
+    .exec<{ kind: Job["kind"] }>(
+      "SELECT kind FROM pack_jobs WHERE state IN ('swapped', 'refused') ORDER BY started_at DESC LIMIT 1",
+    )
+    .toArray();
+  return row?.kind;
 }
 
 /** The pack job running now, if one is (at most one runs). */
@@ -1692,6 +1728,7 @@ export {
   endJob,
   markWork,
   clearWork,
+  selectLastEndedKind,
   selectLastReclaimJob,
   selectNamed,
   selectReclaimPacks,
@@ -1710,6 +1747,7 @@ export {
   REMOVAL_ROOTS,
   selectRootsPage,
   nameStray,
+  isMoveMark,
   markUnknown,
   MOVED_TIP,
   hasHidden,

@@ -1,7 +1,7 @@
 // The git aspect's route table entries (lib's route-table shape): RepoService's, which git calls,
 // and RepoDomain's, which RepoService forwards to. Only git's service claims are accepted, for
 // fetch or push.
-import { FOLLOW_SUBREQUESTS } from "@githost/engine/flights";
+import { COVER_UNFOLLOWED, FOLLOW_SUBREQUESTS } from "@githost/engine/flights";
 import { service, type Route } from "@githost/lib/route-table";
 
 const GIT_ANY = [service(["git"], "fetch"), service(["git"], "push")];
@@ -24,9 +24,9 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     path: "/git/fetch",
     whileStopped: true,
     accepts: [service(["git"], "fetch")],
-    subrequests: 2 + FOLLOW_SUBREQUESTS,
+    subrequests: 3 + COVER_UNFOLLOWED + FOLLOW_SUBREQUESTS,
     summary:
-      "A fetch (framed FetchHead → NDJSON FetchLines, then the pack): the directory D1, RepoDomain /git/fetch's plan, then the engine: EngineService concat of the stored packs (1); or the build's head on a reader or EngineDomain, its spill to the second reader and its tries after a cut together (HEAD_CALLS), then the flight followed (program clone-via-r2.md): the follow's opens (FOLLOW_OPENS), one R2 GET a part (PARTS_MAX) and R2 HEADs once the engine forgets it (PART_LOOKS). Fixed in @githost/engine/flights, whatever the pack.",
+      "A fetch (framed FetchHead → NDJSON FetchLines, then the pack): the directory D1, RepoDomain /git/fetch's plan; for a clone that waits for its cover, the cover's flight followed until its first byte (COVER_UNFOLLOWED: its opens, its R2 looks, part 0 and the part fetched ahead) and, when it ends before that byte, RepoDomain's plan again (1); then the engine: EngineService concat of the stored packs (1); or the build's head on a reader or EngineDomain, its spill to the second reader and its tries after a cut together (HEAD_CALLS), then the flight followed (program clone-via-r2.md): the follow's opens (FOLLOW_OPENS), one R2 GET a part (PARTS_MAX) and R2 HEADs once the engine forgets it (PART_LOOKS). Fixed in @githost/engine/flights, whatever the pack.",
   },
   {
     aspect: "git",
@@ -58,9 +58,9 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     path: "/git/fetch",
     whileStopped: true,
     accepts: [service(["git"], "fetch")],
-    subrequests: 3,
+    subrequests: 9,
     summary:
-      "A fetch's plan and its pack grant (FetchHead → FetchPlan): stored packs to stream, the engine's call, or a refusal. Read is required. 1 call (can()'s reach), except a fork pull's own run's: the engine asked whether this repository holds the wants no ref is at (1), the head's loan (1), and when that's refused, whether this repository holds the run's commit (1).",
+      "A fetch's plan and its pack grant (FetchHead → FetchPlan): stored packs to stream, the engine's call, or a refusal. Read is required. 1 call (can()'s reach), and a loan from each fork pull's head repository whose head it wants (≤ 8, git-fetch.ts MAX_LENT); except a fork pull's own run's: the engine asked whether this repository holds the wants no ref is at (1), the head's loan (1), and when that's refused, whether this repository holds the run's commit (1).",
   },
   {
     aspect: "git",

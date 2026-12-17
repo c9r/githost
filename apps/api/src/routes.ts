@@ -1687,9 +1687,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/forks",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "?sort=newest&per_page=: the parent's direct forks the caller may see, newest first, minimal repositories with fork and created_at, Link-paged on repo's keyset: rest listForks (≤3).",
+      "?sort=newest&per_page=: the parent's direct forks the caller may see, newest first, minimal repositories with fork and created_at, Link-paged on repo's keyset: rest listForks (≤4).",
   },
   {
     aspect: "rest",
@@ -1771,6 +1771,33 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 4,
     summary:
       "GitHub's upload_url: ?name=&label=, the body the bytes (Content-Length required, 411 without; 1 byte to 2 GiB), streamed to RepoService, which reserves, writes R2 and completes: the repository (1), RepoService (1), the release's tag (1), the uploader's name (1). 201 with the asset.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/releases/:release_id/assets/uploads",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "An asset uploaded in parts begun: ?name=&label=, {size, content_type?}, 1 byte to 2 GiB, reserved as an upload is (contents:write): the repository (1), the Repo, which reserves and starts R2's multipart upload (1), the release's tag (1), the uploader's name (1). 201 with the asset, `starter`, and its asset_id and part_size; 422 as for an upload.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/releases/assets/:asset_id/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A part of an upload in parts, 1 to 10000, at most 64 MiB with a Content-Length (411 without), streamed to R2: the repository (1), RepoService (1), the Repo and one R2 call there. {part_number, etag}; 403 another's upload; 409 one complete; 413 too large.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/releases/assets/:asset_id/complete",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{parts: [{part_number, etag}]}: an upload in parts completed (its uploader): the repository (1), the Repo, which completes R2's multipart upload (1), the release's tag (1), the uploader's name (1). 201 with the asset; 400 parts R2 refuses; 422 a size other than the one begun, the asset removed.",
   },
   {
     aspect: "rest",
@@ -2028,9 +2055,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "A job's whole log as text/plain, piped with its Content-Length and never buffered (GitHub redirects to a download; the bytes come at once): directory repoByName (1), RepoService GET /ci/:repoId/jobs/:jobId/log (1), whose Repo decides who reads it (actions:read). 404 no repository, job or log; 410 expired.",
+      "A job's whole log as text/plain, piped with its Content-Length and never buffered (GitHub redirects to a download; the bytes come at once): directory repoByName (1), RepoService GET /ci/:repoId/jobs/:jobId/log (1), whose Repo decides who reads it (actions:read), with x-githost-log-complete: true. A running job: its first live page instead (the Repo's GET /ci/jobs/:id/log/live, 1, whose engine call reads the parts, 1), x-githost-log-complete: false and Link on to logs/live. 404 no repository or job; 410 expired.",
   },
   {
     aspect: "rest",
@@ -2120,7 +2147,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "GitHub's {repo_cache_size_limit_in_gb}, the cap past which the oldest entries are evicted (actions:read): directory repoByName (1), the Repo's GET /ci/caches/policy (1).",
+      "GitHub's {repo_cache_size_limit_in_gb} and our {repo_cache_size_limit_in_bytes}, the cap past which the oldest entries are evicted (actions:read): directory repoByName (1), the Repo's GET /ci/caches/policy (1).",
   },
   {
     aspect: "rest",
@@ -2129,7 +2156,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Set {repo_cache_size_limit_in_gb} (settings:write; 1 to 10): directory repoByName (1), the Repo's PUT /ci/caches/policy (1). 204.",
+      "Set {repo_cache_size_limit_in_gb} (1 to 10) or our {repo_cache_size_limit_in_bytes} (1 to 10 GiB), one of them (settings:write): directory repoByName (1), the Repo's PUT /ci/caches/policy (1). 204.",
   },
   {
     aspect: "rest",
@@ -2584,9 +2611,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 6,
+    subrequests: CALLER_CALLS + 9,
     summary:
-      "A pull request with its auto-merge and place in the queue, GitHub's mergeable_state, and what blocks its merge for the caller (merge_blockers): rest getPull (≤6).",
+      "A pull request with its auto-merge and place in the queue, GitHub's mergeable_state, what blocks its merge for the caller (merge_blockers), and with Accept: …html+json its body as body_html (≤3): rest getPull (≤9).",
   },
   {
     aspect: "rest",
@@ -3961,8 +3988,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
-    summary: "An issue as the caller sees it: rest getIssue (≤3).",
+    subrequests: CALLER_CALLS + 6,
+    summary:
+      "An issue as the caller sees it, and with Accept: …html+json its body as body_html (≤3): rest getIssue (≤6).",
   },
   {
     aspect: "rest",
@@ -3978,9 +4006,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number/comments",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "A page of an issue's or pull request's comments, oldest first: rest listComments (≤3). Link rel=next.",
+      "A page of an issue's or pull request's comments, oldest first, and with Accept: …html+json their bodies as body_html (≤3): rest listComments (≤6). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -4627,7 +4655,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and queues the runner's job, the names (1). 201.",
+      "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and records it, its guide read and its runner's job queued from the agent's queue, the names (1). 202 with `pending`; 200 for the same start asked again while its session is live.",
   },
   {
     aspect: "principals",
@@ -4654,7 +4682,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "Stop the live session, keeping its work: the agent (1), its live session (1), auth's DELETE /session (1). 202.",
+      "Stop the live session, keeping its work, and only that: the agent isn't suspended (the agent 1, its live session 1, auth's DELETE /session 1). 202.",
   },
   {
     aspect: "principals",
@@ -4807,7 +4835,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Stop the agent, with a session or without one: the agent by login (1), auth's PUT /stop (1), which decides who may. Until it's started again it reads and saves its work, and nothing else. 202, with the stop and the session it's ending.",
+      "Suspend the agent, with a session or without one, saying why: the agent by login (1), auth's PUT /stop (1), which decides who may. Until it's lifted it reads and saves its work, and nothing else, and isn't started. 202, with the suspension and the session it's ending.",
   },
   {
     aspect: "principals",
@@ -4816,7 +4844,16 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Lift the agent's stop without starting a session, for one working outside githost: the agent by login (1), auth's DELETE /stop (1), which decides who may. 204.",
+      "Lift the agent's suspension, starting no session: the agent by login (1), auth's DELETE /stop (1), which decides who may. 204.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/remove",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Remove a folder from the agent's home {path}: the agent by login (1), auth's POST /remove (1), which decides who may (whoever may stop it, never the agent) and queues the job on its runner. 202, with the job.",
   },
   {
     aspect: "principals",
@@ -4934,6 +4971,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 4,
     summary:
       "{name, display_name?, grant?}: an agent of the organization's, by an owner's full credential or their token with agents: write for it (then grant is required, inside the token): the org by login (1), the grant's repositories as the caller reads them (1), its Account POST /agents on the caller's seal (1), the chain's names (1). 403 for an agent, which makes its own on /user/agents. Any other field is 422. 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/orgs/:org/agents/placeholders",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, created_at?}: a placeholder agent of the organization for an identity from before githost (an import's author), made already retired, with no token, session, grant or budget: the org by login (1), its Account's POST /agents/placeholders on the caller's seal (1), which decides who may (an owner, or an org agent with agents: write). 201 made, 200 there already; 409 names a real agent of that name, live or retired; a reserved name 422. Any other field is 422.",
   },
   {
     aspect: "rest",
@@ -5191,6 +5237,42 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The engine's word of a running container's minutes so far, on its claim for that container alone: verify (1), then its RunnerQueue's POST /ran (1), which charges its owner's minutes.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude-login",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The owner's Claude sign-in, sealed to the engine, for a container start that hasn't had it, and the lease. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/claude-login",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A refreshed sign-in, sealed, from the lease's holder: kept if it's later. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's PUT /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude-login/lease",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The sign-in's holder, still there: its lease renewed. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "DELETE",
+    path: "/api/runner/claude-login/lease",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The sign-in's holder lets its lease go. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's DELETE /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
   },
   {
     aspect: "runner",

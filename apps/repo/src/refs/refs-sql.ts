@@ -18,6 +18,8 @@ import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
 import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
+import migration0014 from "../../migrations/refs/0014-squashed.sql";
+import migration0015 from "../../migrations/refs/0015-ref-log-new.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -60,6 +62,8 @@ const refsMigrations: readonly Migration[] = [
     name: "commit-stands-for",
     sql: migration0013,
   },
+  { aspect: "refs", version: 14, name: "squashed", sql: migration0014 },
+  { aspect: "refs", version: 15, name: "ref-log-new", sql: migration0015 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -120,6 +124,16 @@ const TOP = "\u{10FFFF}";
 
 /** Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. */
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
+  if (q.descending === true)
+    return sql
+      .exec<RefRow>(
+        "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name DESC LIMIT ? OFFSET ?",
+        q.prefix,
+        q.after === "" ? q.prefix + TOP : q.after,
+        q.limit,
+        q.skip ?? 0,
+      )
+      .toArray();
   return sql
     .exec<RefRow>(
       "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",
@@ -441,6 +455,39 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
     page.map((r) => r.act),
   );
   return page.map((r) => fromRefLogRow(r, acts));
+}
+
+/**
+ * Which of `oids` a cover asked for at log seq `seq`, whose heads were `heads`, holds: an oid some
+ * ref was set to at or before `seq` and moved only forward from, through `seq`, to one of `heads`
+ * (rev-eng: exact, not hopeful). Forward means no update of that ref in between replaced its tip
+ * (`replaced`: a deletion, or an update the engine didn't check was a fast-forward), so the oid is
+ * an ancestor of the ref's tip at `seq`, which the cover holds. A merge queue ref never counts: its
+ * rewrites aren't marked replaced. A missing log only finds fewer. A cover's packs since bottom on
+ * the tips their pushes built on, older tips of its branches, not its heads (planStream's haves).
+ * One statement: ref_log_new, then ref_log_ref and ref_log_replaced for each match.
+ */
+function selectHeldTips(
+  sql: SqlStorage,
+  oids: readonly string[],
+  seq: number,
+  heads: readonly string[],
+): string[] {
+  if (oids.length === 0 || heads.length === 0) return [];
+  return sql
+    .exec<{ oid: string }>(
+      "SELECT DISTINCT l.new AS oid FROM ref_log l " +
+        "WHERE l.new IN (SELECT value FROM json_each(?1)) AND l.seq <= ?2 AND l.ref NOT LIKE ?3 " +
+        "AND NOT EXISTS (SELECT 1 FROM ref_log r WHERE r.ref = l.ref AND r.replaced = 1 AND r.seq > l.seq AND r.seq <= ?2) " +
+        "AND (SELECT t.new FROM ref_log t WHERE t.ref = l.ref AND t.seq <= ?2 ORDER BY t.seq DESC LIMIT 1) " +
+        "IN (SELECT value FROM json_each(?4))",
+      JSON.stringify(oids),
+      seq,
+      QUEUE_REFS + "%",
+      JSON.stringify(heads),
+    )
+    .toArray()
+    .map((r) => r.oid);
 }
 
 /** The seq of `ref`'s latest update that replaced its old tip, or 0 (ref_log_replaced). */
@@ -776,6 +823,59 @@ function selectLogSeq(sql: SqlStorage): number {
  * update (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
  * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
  */
+/** A ref_log row a ref moved away by: its seq, the ref, the tip it left, and how. */
+interface MovedAway {
+  readonly seq: number;
+  readonly ref: string;
+  readonly old: string;
+  readonly how: string;
+}
+
+/**
+ * The first `limit` ref_log rows after `seq` that moved a ref under `prefixes` away from its tip
+ * (movedAwaySince's), oldest first.
+ */
+function movedAwayRows(
+  sql: SqlStorage,
+  seq: number,
+  prefixes: readonly string[],
+  limit: number,
+): MovedAway[] {
+  const within = prefixes
+    .map(
+      (_, i) =>
+        `(ref >= ?${String(5 + 2 * i)} AND ref < ?${String(6 + 2 * i)})`,
+    )
+    .join(" OR ");
+  return sql
+    .exec<{
+      seq: number;
+      ref: string;
+      old: string;
+      new: string;
+      replaced: number;
+    }>(
+      `SELECT seq, ref, old, new, replaced FROM ref_log WHERE seq > ?1 AND (replaced = 1 OR (ref LIKE ?2 AND old != ?3)) AND (${within}) ORDER BY seq LIMIT ?4`,
+      seq,
+      QUEUE_REFS + "%",
+      ZERO_OID,
+      limit,
+      ...prefixes.flatMap((p) => [p, p + TOP]),
+    )
+    .toArray()
+    .map((row) => ({
+      seq: row.seq,
+      ref: row.ref,
+      old: row.old,
+      how:
+        row.new === ZERO_OID
+          ? "deleted"
+          : row.replaced === 1
+            ? "forced"
+            : "moved (a queue ref)",
+    }));
+}
+
 function movedAwaySince(
   sql: SqlStorage,
   seq: number,
@@ -943,6 +1043,7 @@ export type {
   KeptRow,
   AcceptanceLogRow,
   LastMove,
+  MovedAway,
 };
 /**
  * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
@@ -1022,10 +1123,12 @@ function selectLastMove(
 }
 
 export {
+  selectHeldTips,
   selectLastMove,
   selectPusherLogin,
   iterateBranches,
   selectLogSeq,
+  movedAwayRows,
   movedAwaySince,
   ROOTS,
   REF_ROOTS,

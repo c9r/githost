@@ -87,6 +87,8 @@ export class JobEgress extends WorkerEntrypoint<EngineEnv, JobEgressProps> {
 /** What ContainerDomain gives each Container start: whose it is. */
 interface ContainerEgressProps {
   readonly of?: AgentGithost.Of | undefined;
+  /** This start of the container (ContainerDomain's), which the sign-in is given to once (agent-login.ts). */
+  readonly boot?: string | undefined;
 }
 
 /** An agent's Container's calls to gateway.internal (agent-egress.ts). */
@@ -96,14 +98,15 @@ export class ContainerEgress extends WorkerEntrypoint<
 > {
   override async fetch(req: Request): Promise<Response> {
     try {
-      const { of } = this.ctx.props;
-      if (of === undefined)
+      const { of, boot } = this.ctx.props;
+      if (of === undefined || boot === undefined)
         throw new HttpError({
           status: 403,
           message: "No container calls this",
         });
       return await agentEgress(req, {
         of,
+        boot,
         githost: githostOf(this.env),
         folders: this.env.folders,
         afterwards: (work) => {

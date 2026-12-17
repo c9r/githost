@@ -267,6 +267,12 @@ async function backupEgress(
     if (value !== null) headers.set(name, value);
   }
   headers.set("authorization", "Bearer " + (await to.mint()));
+  // Unencoded, every hop: githost.ai's edge would brotli an answer, this Worker's fetch decode it, and
+  // the runtime encode it again for the Container, and no step of that can be checked from either end.
+  // As it is, the answer keeps the length the origin gave it, which the Container's client holds the
+  // body to. The 03:17 run's export start reached the Container without its first ~20 KB (program
+  // notebook port-backup-auth.md, "The lost start"); whatever lost it, a short body now fails as one.
+  headers.set("accept-encoding", "identity");
   const answer = await to.send(
     new Request(new URL(url.pathname + url.search, to.gateway), {
       method: req.method,

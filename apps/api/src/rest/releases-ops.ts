@@ -4,6 +4,9 @@
 // downloadAsset), never through api's memory: the request's body goes on as it came, and a
 // download's body comes back as RepoService answers it.
 //
+// An asset too large for one request goes in parts: begun and completed at the Repo object (rest's
+// beginAssetUpload, completeAssetUpload), each part streamed through RepoService as an upload is.
+//
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), or for a
 // download, RepoService's one call; each route's sum in routes.ts.
 import { credentialed } from "@githost/rest/names";
@@ -11,12 +14,13 @@ import { HttpError } from "@githost/lib/http-error";
 import {
   downloadAsset,
   uploadAsset,
+  uploadAssetPart,
 } from "@githost/repo/releases-service-client";
 import type { Deps } from "@githost/rest/deps";
 import { serviceClaim } from "../claims/service-claims.ts";
 import * as Releases from "@githost/rest/releases";
 import { repoByName } from "@githost/directory/read";
-import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
+import { json, pageQueryOf, pageResponse, wantsBodyHtml } from "./rest-http.ts";
 import {
   READ_METER,
   WRITE_METER,
@@ -43,12 +47,6 @@ async function writing(call: RestCall): Promise<Deps> {
   return deps;
 }
 
-/** GitHub's media types that add each release's notes as HTML, `body_html`. */
-const wantsNotesHtml = (request: Request): boolean =>
-  /application\/vnd\.github(\.v3)?\.(html|full)\+json/.test(
-    request.headers.get("accept") ?? "",
-  );
-
 /** @route GET /api/v3/repos/:owner/:repo/releases */
 async function getReleases(
   call: RestCall,
@@ -61,7 +59,7 @@ async function getReleases(
     owner,
     name,
     pageQueryOf(call.url),
-    wantsNotesHtml(call.request),
+    wantsBodyHtml(call.request),
   );
   return pageResponse(deps.origin, call.url, page);
 }
@@ -83,7 +81,7 @@ async function getRelease(
       owner,
       name,
       which,
-      wantsNotesHtml(call.request),
+      wantsBodyHtml(call.request),
     ),
   );
 }
@@ -232,6 +230,107 @@ async function postAsset(
 }
 
 /**
+ * @route POST /api/v3/repos/:owner/:repo/releases/:release_id/assets/uploads
+ *
+ * An asset uploaded in parts begun: `?name=&label=`, `{size, content_type?}` → 201 with the asset,
+ * its `asset_id` and `part_size`.
+ */
+async function postAssetUpload(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const releaseId = idOf(id);
+  const deps = await writing(call);
+  const p = call.url.searchParams;
+  return json(
+    await Releases.beginAssetUpload(
+      deps,
+      owner,
+      name,
+      releaseId,
+      { name: p.get("name") ?? undefined, label: p.get("label") ?? undefined },
+      await bodyOf(call.request),
+    ),
+    201,
+  );
+}
+
+/**
+ * @route PUT /api/v3/repos/:owner/:repo/releases/assets/:asset_id/parts/:n
+ *
+ * A part of an upload in parts, the body its bytes (Content-Length required, 411 without), streamed
+ * to RepoService → `{part_number, etag}`.
+ */
+async function putAssetPart(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+  n: string,
+): Promise<Response> {
+  const assetId = idOf(id);
+  const partNumber = /^\d{1,6}$/.test(n) ? Number(n) : NaN;
+  const deps = await writing(call);
+  const length = call.request.headers.get("content-length");
+  const body = call.request.body;
+  if (length === null || !/^\d{1,13}$/.test(length) || body === null)
+    throw new HttpError({
+      status: 411,
+      type: "length-required",
+      message: "Content-Length is required",
+    });
+  return json(
+    await Releases.uploadAssetPart(
+      deps,
+      async (repoId, asset, part, bytes, stream) =>
+        await uploadAssetPart(
+          {
+            RepoService: call.env.RepoService,
+            token: await streamToken(call, deps),
+          },
+          repoId,
+          asset,
+          part,
+          bytes,
+          stream,
+        ),
+      owner,
+      name,
+      assetId,
+      partNumber,
+      Number(length),
+      body,
+    ),
+  );
+}
+
+/**
+ * @route POST /api/v3/repos/:owner/:repo/releases/assets/:asset_id/complete
+ *
+ * `{parts: [{part_number, etag}]}`: the upload in parts completed → 201 with the asset.
+ */
+async function postAssetComplete(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const deps = await writing(call);
+  return json(
+    await Releases.completeAssetUpload(
+      deps,
+      owner,
+      name,
+      idOf(id),
+      await bodyOf(call.request),
+    ),
+    201,
+  );
+}
+
+/**
  * @route GET /api/v3/repos/:owner/:repo/releases/assets/:asset_id
  *
  * The asset's JSON, or with `Accept: application/octet-stream` its bytes, streamed through from
@@ -298,5 +397,8 @@ export {
   patchAsset,
   patchRelease,
   postAsset,
+  postAssetComplete,
+  postAssetUpload,
   postRelease,
+  putAssetPart,
 };

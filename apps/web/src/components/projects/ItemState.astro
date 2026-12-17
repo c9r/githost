@@ -1,0 +1,25 @@
+---
+/**
+ * An item's state as its icon, named for assistive tech: open, closed or not planned, merged, a
+ * draft pull request, a draft issue. The icon's color follows the state colors (docs/contributing/ui.md,
+ * "Status"); the name says it without color.
+ *
+ * @example <ItemState row={row} />
+ */
+import type { GridRow } from "@githost/repo/projects";
+import Icon from "../Icon.astro";
+import { rowState } from "../../lib/projects/rows";
+
+interface Props {
+  row: GridRow;
+}
+const s = rowState(Astro.props.row);
+---
+<span class:list={["pj-state", `pj-state-${s.tone}`]}><Icon name={s.icon} label={s.label} /></span>
+<style>
+  .pj-state { display: inline-flex; flex: none; align-items: center; }
+  .pj-state-open { color: var(--fg-open); }
+  .pj-state-closed { color: var(--fg-danger); }
+  .pj-state-merged { color: var(--fg-done); }
+  .pj-state-draft, .pj-state-muted { color: var(--fg-muted); }
+</style>

@@ -9,7 +9,9 @@ import type {
   CodeActions,
   CodeGranted,
 } from "@githost/engine/contract";
-import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { credentialHash } from "@githost/lib/claims-cache";
 import { parseCommit } from "../src/commits/commits-http.ts";
 import * as CommitsOps from "../src/commits/commits-ops.ts";
 import type * as Commits from "../src/commits/commits.ts";
@@ -251,6 +253,62 @@ async function first(w: World): Promise<Commits.Committed> {
 }
 
 describe("POST /commits", () => {
+  it("secret scanning: a commit from files holding a githost credential, in a file or its message, is refused whole before anything is stored, and the holder's Account is sent its hash", async () => {
+    // Made up: the shape of a token, no real one.
+    const token = `ghp_${"A".repeat(43)}.1.${String(OTHER)}`;
+    const sent: unknown[] = [];
+    const spy = vi
+      .spyOn(env.CredentialLeakedQueue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+      });
+    onTestFinished(() => spy.mockRestore());
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const inFile = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          expect: one.commit,
+          message: "Config\n",
+          edits: [edit("config/env.txt", `KEY=${token}\n`)],
+        }),
+      );
+      const inMessage = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          expect: one.commit,
+          message: `Config\n\nwith ${token}\n`,
+          edits: [edit("config/env.txt", "KEY=\n")],
+        }),
+      );
+      return { one, inFile, inMessage, tip: tipOf(w.access), calls: w.calls };
+    });
+    expect(out.inFile).toMatchObject({ status: 422, type: "credential-found" });
+    expect(out.inFile.message).toContain("in config/env.txt");
+    expect(out.inMessage.message).toContain("in its message");
+    for (const r of [out.inFile, out.inMessage])
+      expect(r.message).not.toContain(token);
+    // Nothing stored after the first commit, and the branch where it was.
+    expect(out.calls.filter((c) => c.startsWith("put "))).toHaveLength(1);
+    expect(out.tip).toBe(out.one.commit);
+    const hash = await credentialHash(token);
+    expect(sent).toEqual([
+      expect.objectContaining({
+        kind: "credential-leaked",
+        accountId: OTHER,
+        hashes: [hash],
+      }),
+      expect.objectContaining({
+        kind: "credential-leaked",
+        accountId: OTHER,
+        hashes: [hash],
+      }),
+    ]);
+    expect(JSON.stringify(sent)).not.toContain(token);
+  });
+
   it("makes an empty repository's first branch its default for an administrator, and for nobody else", async () => {
     const after = (by: ReturnType<typeof owner>) =>
       withCollab(async (base) => {
@@ -1099,6 +1157,41 @@ describe("POST /commits", () => {
       expect(out.settles.at(-1)).toBe(0);
     },
   );
+
+  it("lands every one of many commits to different files that arrive at once, each on the last", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const readme = one.blobs["README.md"];
+      if (readme === undefined) throw new Error("no README.md");
+      // Each commit's root, noted for the engine once it lands: the README and the files before it.
+      const rows: Rows = [["README.md", 0o100644, readme]];
+      const landed = await Promise.all(
+        Array.from({ length: 8 }, async (_, i) => {
+          const path = `n${String(i)}.md`;
+          const c = await CommitsOps.commitFiles(w.access, owner(), {
+            branch: "main",
+            message: "Add " + path + "\n",
+            edits: [edit(path, String(i) + "\n", null)],
+          });
+          const blob = c.blobs[path];
+          if (blob === undefined) throw new Error("no blob for " + path);
+          rows.push([path, 0o100644, blob]);
+          w.roots.set(
+            c.commit,
+            rows.toSorted((a, b) => a[0].localeCompare(b[0])),
+          );
+          return c;
+        }),
+      );
+      return { one, landed, tip: tipOf(w.access) };
+    });
+    // A chain: each on the one before it, from the first commit to the tip.
+    const byOld = new Map(out.landed.map((c) => [c.old, c]));
+    let at: string | null = out.one.commit;
+    for (let i = 0; i < 8; i++) at = byOld.get(at)?.commit ?? null;
+    expect(at).toBe(out.tip);
+  });
 
   it("refuses a path-limited caller's file outside its grant, and a bad request, before anything is called", async () => {
     const out = await withCollab(async (base) => {

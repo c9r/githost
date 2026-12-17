@@ -2,30 +2,29 @@
 
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/account/0001-initial.sql";
-import type { Migration } from "@githost/lib/migrate";
+import migration0002 from "../../migrations/account/0002-placeholder.sql";
+import { hasTable, type Migration } from "@githost/lib/migrate";
 import * as Account from "./account.ts";
 
 /** The account aspect's migrations, spread into the Domain's list. Append only. */
 const accountMigrations: readonly Migration[] = [
   { aspect: "account", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "account", version: 2, name: "placeholder", sql: migration0002 },
 ];
 
 const ACCOUNT_COLUMNS =
-  "accountId, login, type, name, bio, siteAdmin, ownerId, createdAt, revokedAt, retiredAt";
+  "accountId, login, type, name, bio, siteAdmin, ownerId, createdAt, revokedAt, retiredAt, placeholder";
 
 /**
- * The account, or undefined when this object was never constructed. A fresh object has no
- * tables yet, so the failing statement means the same as no row: the gate answers 404.
+ * The account, or undefined when this object was never constructed: a fresh object has no Account
+ * table, which the gate answers 404. Any other failure throws: a schema this code can't read (an
+ * object not yet migrated, say) is a fault to see, never an account that doesn't exist.
  */
 function selectAccount(sql: SqlStorage): Account.Val | undefined {
-  let row: Account.Row | undefined;
-  try {
-    row = sql
-      .exec<Account.Row>("SELECT " + ACCOUNT_COLUMNS + " FROM Account")
-      .toArray()[0];
-  } catch {
-    return undefined;
-  }
+  if (!hasTable(sql, "Account")) return undefined;
+  const row = sql
+    .exec<Account.Row>("SELECT " + ACCOUNT_COLUMNS + " FROM Account")
+    .toArray()[0];
   return row === undefined ? undefined : Account.fromRow(row);
 }
 
@@ -37,7 +36,7 @@ function insertAccount(
     .exec<Account.Row>(
       "INSERT INTO Account (" +
         ACCOUNT_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         ACCOUNT_COLUMNS,
       params.accountId,
       params.login,
@@ -49,6 +48,7 @@ function insertAccount(
       params.createdAt ?? Date.now(),
       params.revokedAt ?? null,
       params.retiredAt ?? null,
+      params.placeholder === true ? 1 : 0,
     )
     .one();
   return Account.fromRow(row);

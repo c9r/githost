@@ -732,6 +732,15 @@ void describe("engine clients", () => {
       }
       throw new Error(`no report for ${id}`);
     };
+    // tip2 is the push test's commit, earlier in this describe. Run alone (--test-name-pattern),
+    // it's empty: the roots below are then a bare newline, withRoots refuses it mid-stream, and the
+    // engine reports only the body cut short ("EOF while parsing a list"), which read for a day as
+    // Miniflare streaming R2 into the engine one chunk at a time.
+    assert.notEqual(
+      tip2,
+      "",
+      "run the whole describe: tip2 comes from the push test",
+    );
     const bucket = await mf.getR2Bucket("packs", "githost-engine");
     // The Repo puts a job's roots beside its packs, one oid a line; EngineDomain streams them in.
     const rootsKey = `${REPO}/1700000000003-scan.roots`;
@@ -918,6 +927,100 @@ void describe("engine clients", () => {
     );
     for (const k of [base, rest, baseRoots, indexOf(base), indexOf(rest)])
       await bucket.delete(`packs/${k}`);
+
+    // A whole cover re-headed from the stored packs (rehead.rs), as a flight: their entries under
+    // one header, nothing counted, which concat streams part by part and git takes strictly,
+    // holding what the counted whole cover did.
+    const prefix = `${REPO}/cover-1700000000007-rehead`;
+    const sources = [];
+    for (const key of [packKey, second]) {
+      const head = await bucket.head(`packs/${key}`);
+      assert.ok(head !== null);
+      sources.push({ key, bytes: head.size });
+    }
+    const re = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "cover-rehead",
+      job: {
+        kind: "cover",
+        rootsKey,
+        key: prefix + ".pack",
+        flight: { prefix, size: 8 << 20, sources },
+      },
+    });
+    assert.equal(re.status, 200, await re.clone().text());
+    const reReport = record((await report("cover-rehead")).result);
+    assert.equal(reReport.ok, true, JSON.stringify(reReport));
+    const rv = record(reReport.value);
+    assert.equal(rv.reheaded, true, JSON.stringify(rv));
+    assert.equal(rv.objects, cv.objects, "the counted whole cover's objects");
+    const parted = record(rv.parted);
+    const reScope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second, prefix],
+      forget: [],
+    };
+    const reStreamed = await client("concat", {
+      grant: await grant("fetch", reScope),
+      scope: reScope,
+      packs: [{ prefix, parts: parted.parts, total: parted.total }],
+      objects: rv.objects,
+    });
+    assert.equal(reStreamed.status, 200, await reStreamed.clone().text());
+    assert.match(
+      indexPack(new Uint8Array(await reStreamed.arrayBuffer()), true),
+      /^[0-9a-f]{40}$/,
+    );
+    // Only the grant's packs, each once.
+    for (const [i, bad] of [
+      [{ key: `${REPO}/1700000000003-other.pack`, bytes: 100 }],
+      [sources[0], sources[0]],
+    ].entries())
+      assert.equal(
+        (
+          await client("startJob", {
+            grant: job,
+            scope,
+            objects: 0,
+            bytes: 0,
+            job_id: `cover-bad-rehead-${String(i)}`,
+            job: {
+              kind: "cover",
+              rootsKey,
+              key: prefix + ".pack",
+              flight: { prefix, size: 8 << 20, sources: bad },
+            },
+          })
+        ).status,
+        400,
+      );
+    // A part past PART is a multipart object (flight.rs part_size): a cover of 2.3 GiB asks for
+    // parts of about 150 MiB, and is refused for nothing but its sources here; a size of 0 is.
+    const refusal = async (size: number, srcs: unknown): Promise<string> => {
+      const r = await client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: `cover-size-${String(size)}`,
+        job: {
+          kind: "cover",
+          rootsKey,
+          key: prefix + ".pack",
+          flight: { prefix, size, sources: srcs },
+        },
+      });
+      assert.equal(r.status, 400);
+      return r.text();
+    };
+    const large = await refusal(150 << 20, [sources[0], sources[0]]);
+    assert.doesNotMatch(large, /size:/, large);
+    assert.match(await refusal(0, sources), /size: a positive whole number/);
+    for (const o of (await bucket.list({ prefix: `packs/${prefix}/` })).objects)
+      await bucket.delete(o.key);
 
     const merged = `${REPO}/1700000000002-merged.pack`;
     const repack = await client("startJob", {

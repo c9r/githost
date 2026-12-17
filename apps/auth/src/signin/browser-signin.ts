@@ -8,21 +8,31 @@
 // elsewhere. A used, expired or stopped code goes to /signin, which says so.
 import { HttpError } from "@githost/lib/http-error";
 import * as Credential from "../credential/credential.ts";
+import type * as Service from "../service/service.ts";
 import * as CredentialClient from "../credential/credential-client.ts";
 import { signService } from "../sign.ts";
 import * as SignInFlow from "./signin-flow.ts";
 import { randomToken } from "./seal.ts";
 
 /** Where a refused code is said to be. */
-const REFUSED = "/signin?error=agent_code";
+const REFUSED = "/signin?error=" + ("agent_code" satisfies Service.SignInError);
 
 /** A code's text is shorter than this; anything longer is junk. */
 const MAX_CODE = 200;
 
-/** The headers both answers carry: never cached, never in a Referer, never framed. */
-function guarded(headers: Headers): Headers {
+/**
+ * The headers both answers carry: never cached, never framed, and the code never in a Referer that
+ * leaves this site. The form page is `same-origin`, not `no-referrer`: under `no-referrer` a browser
+ * posts the page's own form with `Origin: null` (Chrome and WebKit, measured), which the Origin check
+ * refuses, so no agent could sign in. Under `same-origin` the post carries this site's Origin, and
+ * the page's address (with the code) goes only to this site, which is spending the code anyway.
+ */
+function guarded(
+  headers: Headers,
+  referrer: "same-origin" | "no-referrer",
+): Headers {
   headers.set("Cache-Control", "no-store");
-  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Referrer-Policy", referrer);
   headers.set("X-Frame-Options", "DENY");
   headers.set("X-Content-Type-Options", "nosniff");
   return headers;
@@ -74,6 +84,7 @@ function page(request: Request): Response {
           nonce +
           "'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
       }),
+      "same-origin",
     ),
   });
 }
@@ -90,7 +101,9 @@ async function signIn(
 ): Promise<Response> {
   const origin = SignInFlow.originOf(access.env);
   if (!SignInFlow.sameOrigin(request, origin))
-    return SignInFlow.redirect("/signin?error=cross_site");
+    return SignInFlow.redirect(
+      "/signin?error=" + ("cross_site" satisfies Service.SignInError),
+    );
   const code = codeOf((await SignInFlow.form(request)).get("code"));
   const parsed = code === undefined ? undefined : Credential.parse(code);
   if (code === undefined || parsed === undefined)
@@ -124,7 +137,7 @@ async function signIn(
   const answer = SignInFlow.redirect(SignInFlow.safeNext(opened.next), [
     cookie,
   ]);
-  guarded(answer.headers);
+  guarded(answer.headers, "no-referrer");
   return answer;
 }
 

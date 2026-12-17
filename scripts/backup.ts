@@ -266,7 +266,17 @@ export function client(
     opts?: ReqOptions,
   ): Promise<T> => {
     const r = await req(method, path, opts);
-    return (r.status === 204 ? null : await r.json()) as T;
+    if (r.status === 204) return null as T;
+    // A body that isn't JSON says which call answered it, and how: on 2026-12-17 one arrived
+    // missing its start, and the error alone named none of this.
+    const text = await r.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch (e) {
+      throw new Error(
+        `${method} ${path} → ${String(r.status)}, ${String(text.length)} characters (content-length ${r.headers.get("content-length") ?? "unset"}, content-encoding ${r.headers.get("content-encoding") ?? "none"}): ${(e as Error).message}`,
+      );
+    }
   };
   return { base, req, json };
 }
@@ -1330,6 +1340,27 @@ export async function regrant(
   return failed;
 }
 
+/**
+ * exportRepo, and once more on a fresh export if the first was dropped under it (`no such export`).
+ * A deploy that changes the repo Worker drops every snapshot an upgrade outlives (export-upgrade), so
+ * without this a run that spans a deploy loses every repository still downloading, and the largest
+ * always is one. Only once: a second drop means a second deploy or something else, and the
+ * repository is recorded as failed, as before.
+ */
+export async function exportFresh(
+  c: Client,
+  full: string,
+  dir: string,
+): Promise<Contents> {
+  try {
+    return await exportRepo(c, full, dir);
+  } catch (e) {
+    if (!(e as Error).message.includes("no such export")) throw e;
+    log(`${full}: its export was dropped mid-run; once more on a fresh one`);
+    return await exportRepo(c, full, dir);
+  }
+}
+
 /** Back up every repository the token can see, one at a time. Returns {done, failed}. */
 export async function backupAll(
   c: Client,
@@ -1374,7 +1405,7 @@ export async function backupAll(
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {
-        const t = await exportRepo(c, name, tmp);
+        const t = await exportFresh(c, name, tmp);
         rmSync(target, { recursive: true, force: true });
         renameSync(tmp, target);
         done.push(name);

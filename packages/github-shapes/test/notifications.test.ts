@@ -11,6 +11,7 @@ import {
   threadSubscriptionShape,
   watchShape,
   type ThreadFacts,
+  subjectLinks,
 } from "../src/notifications.ts";
 import { repoMinimalShape, repoNamedShape } from "../src/repos.ts";
 import type { Account } from "../src/users.ts";
@@ -33,7 +34,7 @@ const thread: ThreadFacts = {
   subject: {
     type: "Issue",
     title: "Purrs too loud",
-    url: "/octo/cat/issues/1",
+    url: "/repos/42/issues/1",
   },
   reason: "mention",
   unread: true,
@@ -98,17 +99,19 @@ void describe("a watch's answer", () => {
 });
 
 void describe("threads", () => {
-  void it("answers the gateway's thread fields, with the subject's path made absolute", () => {
+  void it("answers the gateway's thread fields, with the subject's API url and its page", () => {
     const t = threadShape(thread, {
       origin: ORIGIN,
       repository,
+      fullName: "octo/cat",
       people: lookup,
     });
     assert.equal(t.id, "3");
     assert.equal(t.repository?.full_name, "octo/cat");
     assert.deepEqual(t.subject, {
       title: "Purrs too loud",
-      url: ORIGIN + "/octo/cat/issues/1",
+      url: ORIGIN + "/api/v3/repos/octo/cat/issues/1",
+      html_url: ORIGIN + "/octo/cat/issues/1",
       latest_comment_url: null,
       type: "Issue",
     });
@@ -121,6 +124,71 @@ void describe("threads", () => {
     assert.equal("message" in t, false);
     assert.equal("watch" in t, false);
     assert.equal("retired_mention" in t, false);
+  });
+  void it("answers a build's thread with no API url, as GitHub answers a CheckSuite's", () => {
+    const t = threadShape(
+      {
+        ...thread,
+        subject: {
+          type: "CheckSuite",
+          title: "CI workflow run failed for main branch",
+          url: "/repos/42/actions/runs/5",
+        },
+        reason: "ci_activity",
+      },
+      { origin: ORIGIN, repository, fullName: "octo/cat", people: lookup },
+    );
+    assert.deepEqual(t.subject, {
+      title: "CI workflow run failed for main branch",
+      url: null,
+      html_url: ORIGIN + "/octo/cat/actions/runs/5",
+      latest_comment_url: null,
+      type: "CheckSuite",
+    });
+  });
+  void it("links each subject's API resource by the repository's name now, or none where GitHub has none", () => {
+    const links = (
+      type: string,
+      stored: string,
+      full: string | null = "octo/cat",
+    ) => subjectLinks(ORIGIN, full, type, stored);
+    assert.deepEqual(links("PullRequest", "/repos/42/pulls/7"), {
+      url: ORIGIN + "/api/v3/repos/octo/cat/pulls/7",
+      html_url: ORIGIN + "/octo/cat/pull/7",
+    });
+    assert.deepEqual(links("PullRequest", "/repos/42/pull/7"), {
+      url: ORIGIN + "/api/v3/repos/octo/cat/pulls/7",
+      html_url: ORIGIN + "/octo/cat/pull/7",
+    });
+    assert.deepEqual(links("Commit", "/repos/42/commits/abc123"), {
+      url: ORIGIN + "/api/v3/repos/octo/cat/commits/abc123",
+      html_url: ORIGIN + "/octo/cat/commits/abc123",
+    });
+    assert.deepEqual(links("Commit", "/repos/42/compare/a1...b2"), {
+      url: ORIGIN + "/api/v3/repos/octo/cat/compare/a1...b2",
+      html_url: ORIGIN + "/octo/cat/compare/a1...b2",
+    });
+    // An overlap and an issue file have a page and no API resource.
+    assert.deepEqual(links("Commit", "/repos/42/overlaps?ref=feature"), {
+      url: null,
+      html_url: ORIGIN + "/octo/cat/overlaps?ref=feature",
+    });
+    assert.deepEqual(
+      links("File", "/repos/42/record/file?path=issues%2Fa.md"),
+      {
+        url: null,
+        html_url: ORIGIN + "/octo/cat/record/issues/a.md",
+      },
+    );
+    // An account notice: its page, on this host or elsewhere.
+    assert.deepEqual(links("Message", "/agents/octo/helper", null), {
+      url: null,
+      html_url: ORIGIN + "/agents/octo/helper",
+    });
+    assert.deepEqual(links("Session", "https://elsewhere.example/x", null), {
+      url: null,
+      html_url: "https://elsewhere.example/x",
+    });
   });
   void it("leaves out names it wasn't given, and carries a message, a watch and a retired mention", () => {
     const t = threadShape(
@@ -140,7 +208,7 @@ void describe("threads", () => {
         change: null,
         text: "hello",
       },
-      { origin: ORIGIN, repository: null, people: lookup },
+      { origin: ORIGIN, repository: null, fullName: null, people: lookup },
     );
     assert.equal(t.repository, null);
     assert.equal(t.actor, null);
@@ -170,7 +238,12 @@ void describe("threads", () => {
         actor: { accountId: 2 ** 40 + 1, kind: "Bot", ownerId: 7 },
         change: { by: [], items: [{ kind: "state", to: "closed" }] },
       },
-      { origin: ORIGIN, repository, people: (id) => agents.get(id) },
+      {
+        origin: ORIGIN,
+        repository,
+        fullName: "octo/cat",
+        people: (id) => agents.get(id),
+      },
     );
     assert.deepEqual(t.actor, {
       login: "octo/helper",
@@ -183,12 +256,13 @@ void describe("threads", () => {
     const t = threadShape(
       {
         ...thread,
-        reason: "decision",
+        reason: "comment",
         actor: { accountId: 2 ** 40 + 1, kind: "Bot", ownerId: null },
       },
       {
         origin: ORIGIN,
         repository,
+        fullName: "octo/cat",
         people: (id) =>
           id === 2 ** 40 + 1
             ? {
@@ -227,78 +301,6 @@ void describe("the summary", () => {
     assert.equal(
       s("comment", [{ kind: "comments", count: 1 }], ["ana"], "ana"),
       "You commented · 1 new comment",
-    );
-    // A decision a connected app answered: to the person it answered as, then to whoever asked,
-    // who hears the same way when it's taken back.
-    assert.equal(
-      s("decision", [
-        { kind: "recorded", to: "hold" },
-        { kind: "state", to: "decided" },
-        { kind: "through", app: "Claude (claude.ai)" },
-      ]),
-      "Recorded as your answer: hold · through Claude (claude.ai)",
-    );
-    assert.equal(
-      s("state_change", [
-        { kind: "state", to: "decided" },
-        { kind: "through", app: "Claude (claude.ai)" },
-      ]),
-      "You asked · decided, through Claude (claude.ai)",
-    );
-    assert.equal(
-      s("answer", [
-        {
-          kind: "answered",
-          choice: "hold",
-          was: null,
-          words: null,
-          byId: 1,
-          belief: false,
-        },
-        { kind: "state", to: "decided" },
-        { kind: "through", app: "Claude (claude.ai)" },
-      ]),
-      "An answer for you · answered: hold, through Claude (claude.ai)",
-    );
-    assert.equal(
-      s("state_change", [{ kind: "state", to: "open" }, { kind: "feedback" }]),
-      "You asked · reopened, new feedback",
-    );
-    assert.equal(
-      s("comment", [{ kind: "feedback" }]),
-      "You asked · new feedback",
-    );
-    assert.equal(
-      s("comment", [{ kind: "feedback" }]),
-      "You asked · new feedback",
-    );
-    // Replies to an answer, together: what they ask first, so it isn't lost among the reports.
-    const reply = (byId: number, question: string | null) => ({
-      kind: "replied" as const,
-      byId,
-      text: "I looked through this repository.",
-      question,
-    });
-    assert.equal(
-      s("reply", [reply(7, null), reply(8, null)], ["octo", "ana"]),
-      "Replies to your answer · 2 replies from octo, ana",
-    );
-    assert.equal(
-      s("reply", [reply(7, null), reply(8, "Should the totals change too?")]),
-      "Replies to your answer · 1 asks you: Should the totals change too?",
-    );
-    // Named where names are at hand, and the repliers' list left off, so the question isn't
-    // taken for another's.
-    assert.equal(
-      notificationSummary({
-        reason: "reply",
-        change: {
-          by: ["octo", "ana"],
-          items: [reply(7, null), reply(8, "Should the totals change too?")],
-        },
-        nameOf: (id) => (id === 8 ? "ana" : "octo"),
-      }),
-      "Replies to your answer · ana asks you: Should the totals change too?",
     );
     assert.equal(
       s("state_change", [{ kind: "state", to: "closed" }]),

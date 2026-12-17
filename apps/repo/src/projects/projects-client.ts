@@ -344,6 +344,7 @@ function gridParams(q: Projects.GridQuery): URLSearchParams {
   if (q.verticalGroupBy !== null)
     p.set("verticalGroupBy", q.verticalGroupBy.join(","));
   p.set("perCell", String(q.perCell));
+  if (q.layout !== null) p.set("layout", q.layout);
   if (q.slice !== null) p.set("slice", q.slice);
   if ("cell" in q.page) {
     p.set("group", q.page.cell.group);
@@ -370,6 +371,57 @@ async function gridOf(
   ).json<Projects.Grid>();
 }
 
+/** A roadmap's query as parseViewPageQuery reads it. */
+function roadmapParams(q: Projects.RoadmapQuery): URLSearchParams {
+  const p = gridParams(q);
+  if (q.startField !== null) p.set("startField", String(q.startField));
+  if (q.targetField !== null) p.set("targetField", String(q.targetField));
+  if (q.markers !== null)
+    p.set(
+      "markers",
+      q.markers
+        .map((m) =>
+          m.kind === "milestone" ? m.kind : m.kind + ":" + String(m.fieldId),
+        )
+        .join(","),
+    );
+  if (q.window !== null) {
+    p.set("from", q.window.from);
+    p.set("to", q.window.to);
+  }
+  return p;
+}
+
+/** updateProjectV2Collaborators (PUT /collaborators): every collaborator after it. */
+async function updateCollaborators(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  sets: readonly Projects.CollaboratorSet[],
+): Promise<Projects.FramedCollaborators> {
+  return (
+    await callProject(access, projectId, "PUT", "/collaborators", {
+      collaborators: sets.map((s) => ({ ...s.person, role: s.role })),
+    })
+  ).json<Projects.FramedCollaborators>();
+}
+
+/** A view page (GET /views/:n/page): the roadmap or the grid, by the applied layout. */
+async function pageOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.RoadmapQuery,
+): Promise<Projects.ViewPage> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/page?" + roadmapParams(q).toString(),
+    )
+  ).json<Projects.ViewPage>();
+}
+
 /** A view's roadmap (GET /views/:n/roadmap), its query as parseRoadmapQuery reads it. */
 async function roadmapOf(
   access: Projects.ProjectAccess,
@@ -377,13 +429,7 @@ async function roadmapOf(
   number: number,
   q: Projects.RoadmapQuery,
 ): Promise<Projects.Roadmap> {
-  const p = gridParams(q);
-  if (q.startField !== null) p.set("startField", String(q.startField));
-  if (q.targetField !== null) p.set("targetField", String(q.targetField));
-  if (q.window !== null) {
-    p.set("from", q.window.from);
-    p.set("to", q.window.to);
-  }
+  const p = roadmapParams(q);
   return (
     await callProject(
       access,
@@ -416,6 +462,8 @@ async function viewItems(
 export type { ItemWrite };
 export {
   gridOf as grid,
+  pageOf as page,
+  updateCollaborators,
   roadmapOf as roadmap,
   viewItems,
   createView,

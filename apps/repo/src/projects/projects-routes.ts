@@ -261,6 +261,24 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "PUT",
+    path: "/collaborators",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "updateProjectV2Collaborators (an admin's): {collaborators: [{id, login, type, role}]}, each a person's or an agent's role on this Project, or none to take it away → Projects.FramedCollaborators, every collaborator after it. A collaborator's role applies when it's higher than their standing gives. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/page",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.ViewPage: a view page's one read (roadmap-ux). The roadmap's (as /roadmap) when the applied layout, the query's else the view's, is a roadmap; else the grid's (as /grid). Takes both queries; a board or table ignores startField, targetField, from and to. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
     method: "GET",
     path: "/views/:viewNumber(\\d+)/roadmap",
     accepts: READ,

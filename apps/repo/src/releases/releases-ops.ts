@@ -5,9 +5,11 @@
 // its publishing, as GitHub's does. Deleting a release leaves its tag.
 //
 // Bounds: every op makes at most 1 subrequest, can()'s Tenant call, and a create or an update that
-// names a commit no branch or tag is at one more, the engine's read of it. A read that must know whether
-// the caller may also write (drafts) asks can() twice over one Tenant answer (readerMayWrite). An
-// asset's R2 bytes are deleted after the transaction, by the actor queue (releases-actor.ts).
+// names a commit no branch or tag is at one more, the engine's read of it. An asset's reserve adds
+// the storage plan's; an upload in parts begun adds that and R2's create, and completed, R2's
+// complete. A read that must know whether the caller may also write (drafts) asks can() twice over
+// one Tenant answer (readerMayWrite). An asset's R2 bytes are deleted after the transaction, by the
+// actor queue (releases-actor.ts).
 //
 // Interleaving: each write's can() awaits (the Tenant); its transaction re-reads every row it
 // depends on.
@@ -29,8 +31,10 @@ import * as ReleasesActor from "./releases-actor.ts";
 import * as ReleasesSql from "./releases-sql.ts";
 import type * as Releases from "./releases.ts";
 import {
+  ASSET_PART_BYTES,
   assetKey,
   MAX_ASSET_BYTES,
+  MAX_ASSET_PARTS,
   MAX_ASSETS,
   MAX_TAGS_ASKED,
   STALE_UPLOAD_MS,
@@ -243,6 +247,11 @@ function releaseEvent(
   );
 }
 
+/**
+ * Inside the caller's transaction: when the release's tag doesn't exist, check its target (422
+ * otherwise) and, unless it's a draft, create the tag at the target's tip (reason "release"),
+ * recorded as a push of it is.
+ */
 function settleTag(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -278,8 +287,7 @@ function settleTag(
     });
   const actor = authorOf(answer);
   const write: Refs.Write = {
-    by: actor,
-    kind: subject.kind === "agent" ? "agent" : "user",
+    act: answer.act,
     reason: "release",
     session: null,
   };
@@ -436,16 +444,7 @@ async function createRelease(
     if (ReleasesSql.selectRowByTag(context.sql, create.tag) !== undefined)
       invalid(ALREADY_EXISTS);
     const target = create.target ?? context.entity.defaultBranch;
-    settleTag(
-      access,
-      answer,
-      create.tag,
-      target,
-      commit,
-      draft,
-      checked,
-      now,
-    );
+    settleTag(access, answer, create.tag, target, commit, draft, checked, now);
     const prerelease = create.prerelease ?? false;
     const made = ReleasesSql.insert(context.sql, {
       repoId: context.entity.repoId,
@@ -509,16 +508,7 @@ async function updateRelease(
         invalid(ALREADY_EXISTS);
     }
     if (tag !== current.tag || target !== current.target || !draft)
-      settleTag(
-        access,
-        answer,
-        tag,
-        target,
-        commit,
-        draft,
-        checked,
-        now,
-      );
+      settleTag(access, answer, tag, target, commit, draft, checked, now);
     const wasDraft = current.draft !== 0;
     const updated =
       ReleasesSql.update(context.sql, releaseId, {
@@ -845,20 +835,193 @@ function abortAsset(
     const asset = ReleasesSql.selectAsset(context.sql, assetId);
     if (asset === undefined || asset.state !== "uploading") return;
     if (asset.uploader.accountId !== uploader) notFound("Asset");
-    ReleasesSql.deleteAsset(context.sql, assetId);
-    ReleasesActor.enqueueSettle(
-      context,
-      "asset-gone:" + String(assetId),
-      -asset.bytes,
-      undefined,
-      now,
-    );
-    ReleasesActor.enqueueDelete(
-      context,
-      [assetKey(asset.repoId, assetId)],
+    removeUpload(context, asset, now);
+  });
+}
+
+/**
+ * An `uploading` asset removed, in the caller's transaction: its row, its bytes uncounted and its R2
+ * key deleted by the queue. An upload in parts leaves its parts to the bucket's lifecycle rule.
+ */
+function removeUpload(
+  context: Repo.Context,
+  asset: Releases.AssetVal,
+  now: number,
+): void {
+  ReleasesSql.deleteAsset(context.sql, asset.assetId);
+  ReleasesActor.enqueueSettle(
+    context,
+    "asset-gone:" + String(asset.assetId),
+    -asset.bytes,
+    undefined,
+    now,
+  );
+  ReleasesActor.enqueueDelete(
+    context,
+    [assetKey(asset.repoId, asset.assetId)],
+    now,
+  );
+}
+
+const forbidden = (message: string): never => {
+  throw new HttpError({ status: 403, type: "forbidden", message });
+};
+
+const conflict = (message: string): never => {
+  throw new HttpError({ status: 409, type: "conflict", message });
+};
+
+/**
+ * `POST /releases/:id/assets/uploads` (contents:write): an asset uploaded in parts begun. Reserved
+ * as the single-request upload's is (the same checks and the owner's storage plan), then R2's
+ * multipart upload created at its key, whose id the row keeps: the caller never names it. When R2
+ * refuses, the reserve is undone. Subrequests: can()'s Tenant call, the plan's reserve, R2's create.
+ */
+async function beginAsset(
+  access: Repo.ContextAccess,
+  releaseId: number,
+  begin: Releases.AssetReserve,
+  now: number,
+): Promise<Releases.AssetBegun> {
+  const { context } = access;
+  const { asset, key } = await reserveAsset(access, releaseId, begin, now);
+  let uploadId: string;
+  try {
+    uploadId = (
+      await context.env.packs.createMultipartUpload(key, {
+        httpMetadata: { contentType: begin.contentType },
+      })
+    ).uploadId;
+  } catch (error) {
+    context.storage.transactionSync(() => {
+      const left = ReleasesSql.selectAsset(context.sql, asset.assetId);
+      if (left?.state === "uploading") removeUpload(context, left, now);
+    });
+    throw error;
+  }
+  // Gone already (deleted, or replaced as stale): its parts are the lifecycle rule's.
+  if (
+    !context.storage.transactionSync(() =>
+      ReleasesSql.updateUploadId(context.sql, asset.assetId, uploadId),
+    )
+  )
+    notFound("Asset");
+  return { asset, partSize: ASSET_PART_BYTES };
+}
+
+/**
+ * The caller's upload in parts, checked as one of its parts goes to R2 or as it completes: the asset
+ * exists, the caller is its uploader (403 for another writer), it's still `uploading` (409 once
+ * complete) and was begun in parts (409 for a single-request upload). Its key and upload id.
+ */
+function partsTarget(
+  context: Repo.Context,
+  assetId: number,
+  uploader: Repo.AccountId,
+): Releases.AssetPartTarget & { readonly asset: Releases.AssetVal } {
+  const asset =
+    ReleasesSql.selectAsset(context.sql, assetId) ?? notFound("Asset");
+  if (asset.uploader.accountId !== uploader)
+    forbidden("only the asset's uploader sends its parts or completes it");
+  if (asset.state !== "uploading") conflict("the asset's upload is complete");
+  const uploadId =
+    ReleasesSql.selectUploadId(context.sql, assetId) ??
+    conflict("the asset isn't uploaded in parts");
+  return { asset, key: assetKey(asset.repoId, assetId), uploadId };
+}
+
+/**
+ * `POST /releases/assets/:id/parts` (RepoService, on the caller's seal): where the next part of the
+ * caller's upload goes. Its `updated_at` is bumped, so an upload still sending parts doesn't expire
+ * (releases/expire-upload re-checks it). Subrequests: can()'s Tenant call.
+ */
+async function assetPart(
+  access: Repo.ContextAccess,
+  assetId: number,
+  now: number,
+): Promise<Releases.AssetPartTarget> {
+  const { context } = access;
+  const { draft } = assetOf(access, assetId);
+  const actor = authorOf(await writer(access, draft, "Asset", undefined));
+  return context.storage.transactionSync(() => {
+    const { key, uploadId } = partsTarget(context, assetId, actor.accountId);
+    ReleasesSql.updateAsset(context.sql, assetId, {}, now);
+    return { key, uploadId };
+  });
+}
+
+/**
+ * `POST /releases/assets/:id/parts/complete` (contents:write, the uploader): R2's multipart upload
+ * completed from `parts`, then the asset `uploaded`. 400 when R2 refuses the parts (the upload stays,
+ * for a retry); 422 when R2 holds another size than was reserved, the asset removed as an abort
+ * removes it. Completing an uploaded asset answers it again. Subrequests: can()'s Tenant call, R2's
+ * complete.
+ */
+async function completeAssetParts(
+  access: Repo.ContextAccess,
+  assetId: number,
+  complete: Releases.AssetParts,
+  now: number,
+): Promise<Releases.AssetVal> {
+  const { context } = access;
+  if (complete.parts.length === 0 || complete.parts.length > MAX_ASSET_PARTS)
+    invalid("parts lists 1 to " + String(MAX_ASSET_PARTS) + " parts");
+  const { draft } = assetOf(access, assetId);
+  const actor = authorOf(await writer(access, draft, "Asset", undefined));
+  const target = context.storage.transactionSync(() => {
+    const asset =
+      ReleasesSql.selectAsset(context.sql, assetId) ?? notFound("Asset");
+    return asset.state === "uploaded" &&
+      asset.uploader.accountId === actor.accountId
+      ? asset
+      : partsTarget(context, assetId, actor.accountId);
+  });
+  if (!("uploadId" in target)) return target;
+  let size: number;
+  try {
+    size = (
+      await context.env.packs
+        .resumeMultipartUpload(target.key, target.uploadId)
+        .complete(complete.parts.map((p) => ({ ...p })))
+    ).size;
+  } catch (error) {
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message:
+        "the parts don't complete the upload: " +
+        (error instanceof Error ? error.message : String(error)),
+    });
+  }
+  const reserved = target.asset.bytes;
+  const done = context.storage.transactionSync(() => {
+    const asset = ReleasesSql.selectAsset(context.sql, assetId);
+    // Deleted (or expired) while R2 completed it: the bytes it made go too.
+    if (asset === undefined) {
+      ReleasesActor.enqueueDelete(context, [target.key], now);
+      return undefined;
+    }
+    if (asset.state === "uploaded") return asset;
+    if (size !== reserved) {
+      removeUpload(context, asset, now);
+      return undefined;
+    }
+    return ReleasesSql.updateAsset(
+      context.sql,
+      assetId,
+      { state: "uploaded" },
       now,
     );
   });
+  if (size !== reserved)
+    invalid(
+      "the upload has " +
+        String(size) +
+        " bytes, not the " +
+        String(reserved) +
+        " reserved",
+    );
+  return done ?? notFound("Asset");
 }
 
 /**
@@ -899,6 +1062,9 @@ export {
   updateAsset,
   deleteAsset,
   reserveAsset,
+  beginAsset,
+  assetPart,
+  completeAssetParts,
   abortAsset,
   completeAsset,
   downloadAsset,

@@ -34,7 +34,10 @@
       // A global declaration file can't import, so it names a module's types with import().
       "files": ["**/*.d.ts"],
       "rules": {
-        "typescript/consistent-type-imports": ["error", { "disallowTypeAnnotations": false }]
+        "typescript/consistent-type-imports": [
+          "error",
+          { "disallowTypeAnnotations": false }
+        ]
       }
     },
     {
@@ -46,7 +49,12 @@
           {
             "patterns": [
               {
-                "group": ["**/apps/**", "@githost/*", "!@githost/lib", "!@githost/lib/*"],
+                "group": [
+                  "**/apps/**",
+                  "@githost/*",
+                  "!@githost/lib",
+                  "!@githost/lib/*"
+                ],
                 "message": "@githost/lib imports nothing from a Worker: a Worker passes what lib needs as a parameter."
               }
             ]
@@ -101,5 +109,11 @@
       "rules": { "no-restricted-imports": "off" }
     }
   ],
-  "ignorePatterns": ["**/dist/**", "**/.astro/**", "target/**", "**/.wrangler/**"]
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/.astro/**",
+    "target/**",
+    "**/.wrangler/**",
+    ".githost/**"
+  ]
 }

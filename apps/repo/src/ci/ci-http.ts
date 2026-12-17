@@ -917,6 +917,16 @@ async function routeCi(
       const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
       const limit = Parse.queryLimit(url, MAX_PAGE);
       const cursor = url.searchParams.get("cursor");
+      // GitHub's `check_name`: the newest run of that one name, or none.
+      const named = url.searchParams.get("name");
+      if (named !== null) {
+        const one = CiSql.selectCheckNamed(sql, repoId, oid, named);
+        return json({
+          items: one === undefined ? [] : [one],
+          next: null,
+          total: one === undefined ? 0 : 1,
+        });
+      }
       if (Parse.queryOneOf(url, "order", ORDERS) === "state") {
         const items = CiSql.selectChecksByState(
           sql,

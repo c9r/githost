@@ -7,6 +7,7 @@ import {
   REPACK_MAX_BYTES,
   planClone,
   planStream,
+  reheadDeclined,
 } from "../src/packs/plan.ts";
 import type * as PacksSql from "../src/packs/packs-sql.ts";
 
@@ -60,6 +61,36 @@ describe("stream plans", () => {
     expect(planStream(packs, [C], [B])).toBeUndefined();
     expect(planStream(packs, [B], [A])?.packs).toEqual([packs[0]]);
     expect(planClone([{ ...held, stray: [] }])).toBeDefined();
+  });
+
+  it("streams a pack marked only by moves (readable by id), and never one that also holds what a reader can't read", () => {
+    const first = pack("r/1", 10, A, B);
+    // A deletion's or forced update's marks, generic or named: every object they cover may be read
+    // by id by any reader of the repository, so the packs stream whole, to a clone, a fetch or a
+    // re-headed cover.
+    for (const stray of [["moved"], ["moved:" + C], ["moved", "moved:" + C]]) {
+      const moved = { ...pack("r/2", 10, B, C), stray };
+      const packs = [first, moved];
+      expect(planClone(packs)?.packs).toEqual(packs);
+      expect(planStream(packs, [C], [A])?.packs).toEqual(packs);
+      expect(reheadDeclined(packs)).toBeUndefined();
+    }
+    // Beside a refused ref's tip, or a mark nobody can name (an administrator's removal of a kept
+    // tip): never handed out whole.
+    for (const stray of [
+      ["moved:" + C, A],
+      ["moved", "unknown"],
+    ]) {
+      const held = { ...pack("r/2", 10, B, C), stray };
+      const packs = [first, held];
+      expect(planClone(packs)).toBeUndefined();
+      expect(planStream(packs, [C], [A])).toBeUndefined();
+      expect(reheadDeclined(packs)).toMatch(/^1 packs are marked \(r\/2: /);
+    }
+    // A hidden pack with any mark still means a ref may reach into it.
+    const hidden = { ...pack("r/3", 10, A, C), hidden: true, stray: ["moved"] };
+    expect(planClone([first, hidden])).toBeUndefined();
+    expect(reheadDeclined([first, hidden])).toMatch(/^a hidden pack is marked/);
   });
 
   it("never gives a clone or fetch a hidden pack, and builds a clone while a ref may reach into one", () => {

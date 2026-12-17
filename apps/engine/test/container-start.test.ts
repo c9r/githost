@@ -8,6 +8,7 @@ import {
   readyOrRefused,
   resumeContainer,
   StartOnce,
+  startContainer,
   type StartPlan,
   type Startable,
 } from "../src/container-start.ts";
@@ -59,7 +60,7 @@ const tick = () => new Promise((r) => setTimeout(r, 1));
 function plan(c: FakeContainer, healthy = true): StartPlan<string> {
   return {
     name: "Engine",
-    out: { host: "egress.internal", egress: () => "egress" },
+    out: { hosts: ["egress.internal"], egress: () => "egress" },
     internet: false,
     // Deriving the keys yields, as engineInbound's crypto does.
     options: async () => {
@@ -89,6 +90,33 @@ function outlived(image: string | null, fails = false) {
     },
   };
 }
+
+void describe("a Container's egress (startContainer)", () => {
+  void it("is made once a start, for every host, and never for a Container already running", async () => {
+    const c = new FakeContainer();
+    let made = 0;
+    const twoHosts: StartPlan<string> = {
+      ...plan(c),
+      // As ContainerDomain's: each one made is a fresh boot id, so making it again for a running Container would
+      // give the same start a second id.
+      out: {
+        hosts: ["gateway.internal", "login.internal"],
+        egress: () => "boot-" + String(++made),
+      },
+    };
+    await startContainer(c, twoHosts);
+    assert.equal(made, 1);
+    assert.equal(c.intercepts, 2);
+    // The object rebuilt (a deploy, an eviction) while its Container runs: nothing is made again.
+    await startContainer(c, twoHosts);
+    assert.equal(made, 1);
+    assert.equal(c.intercepts, 2);
+    // Its next start, after it slept: a new one.
+    c.exit();
+    await startContainer(c, twoHosts);
+    assert.equal(made, 2);
+  });
+});
 
 void describe("a Container taken up again (resumeContainer)", () => {
   void it("has its timeout set again, which a restarted object doesn't have", async () => {

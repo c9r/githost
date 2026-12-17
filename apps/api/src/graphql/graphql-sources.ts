@@ -177,6 +177,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     "the directory's owner by id, the owner's Tenant POST /projects, the Project's PUT /links when a repository is named",
   ),
   S(
+    "projectCollaborators",
+    2,
+    "the directory's accounts the collaborators name (1), the Project's PUT /collaborators (1)",
+  ),
+  S(
     "projectWrite",
     1,
     "the Project's one write (a field, an item, its values, a draft, a link)",
@@ -386,6 +391,7 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Issue.projectItems", "issueProjectItems"],
   ["PullRequest.projectItems", "issueProjectItems"],
   ["Mutation.createProjectV2", "createProjectV2"],
+  ["Mutation.updateProjectV2Collaborators", "projectCollaborators"],
   ...[
     "updateProjectV2",
     "deleteProjectV2",

@@ -49,6 +49,7 @@ import * as Credential from "@githost/auth/credential";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
   API_ROUTES,
+  CALLER_CALLS,
   GRAPHQL_SUBREQUESTS,
   REST_ROUTES,
   apiMaxSubrequests,
@@ -80,7 +81,6 @@ const SAID = {
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [{ n: 1, at: "2026-12-03T00:00:00.000Z" }],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -146,6 +146,13 @@ function runnerWorld(): FakeWorld {
                   : undefined,
   });
 }
+
+/** A container start's login calls, with stand-ins: a digest that is no real one, a box that is no seal. */
+const LOGIN_BOOT = "11111111-1111-4111-8111-111111111111";
+const LOGIN_SEED = { seed: "a".repeat(64), box: "stand-in-box", expiresAt: 1 };
+const LOGIN_ASK = { seed: LOGIN_SEED, boot: LOGIN_BOOT };
+const LOGIN_RENEW = { seed: LOGIN_SEED, boot: LOGIN_BOOT, generation: 1 };
+const LOGIN_PUT = { ...LOGIN_RENEW, box: "stand-in-box-2", expiresAt: 2 };
 
 /** Each runner protocol route, a path that reaches it, its body, and whether the case is its worst. */
 const RUNNER_CALLS: readonly (readonly [
@@ -673,6 +680,24 @@ const RELEASE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/releases/:release_id/assets",
     PIN_ + "/releases/1/assets?name=a.txt",
     { bytes: "x" },
+  ],
+  [
+    "POST",
+    R_ + "/releases/:release_id/assets/uploads",
+    PIN_ + "/releases/1/assets/uploads?name=big.bin",
+    { size: 9 },
+  ],
+  [
+    "PUT",
+    R_ + "/releases/assets/:asset_id/parts/:n",
+    PIN_ + "/releases/assets/1/parts/1",
+    { bytes: "x" },
+  ],
+  [
+    "POST",
+    R_ + "/releases/assets/:asset_id/complete",
+    PIN_ + "/releases/assets/1/complete",
+    { parts: [{ part_number: 1, etag: "e1" }] },
   ],
   [
     "GET",
@@ -3228,13 +3253,19 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
-  ...[
-    "/api/runner/claude",
-    "/api/runner/claude/used",
-    "/api/runner/ended",
-    "/api/runner/ran",
-  ].map((path): Case => ({
-    method: "POST",
+  ...(
+    [
+      ["POST", "/api/runner/claude"],
+      ["POST", "/api/runner/claude/used"],
+      ["POST", "/api/runner/ended"],
+      ["POST", "/api/runner/ran"],
+      ["POST", "/api/runner/claude-login", LOGIN_ASK],
+      ["PUT", "/api/runner/claude-login", LOGIN_PUT],
+      ["POST", "/api/runner/claude-login/lease", LOGIN_RENEW],
+      ["DELETE", "/api/runner/claude-login/lease", { boot: LOGIN_BOOT }],
+    ] as const
+  ).map(([method, path, body]: readonly [string, string, object?]): Case => ({
+    method,
     route: path,
     name: "a container's claim that doesn't verify",
     exact: true,
@@ -3242,10 +3273,10 @@ const CASES: readonly Case[] = [
       const w = fakeWorld({
         account: () => ({ status: 401, body: { message: "no" } }),
       });
-      await call(w, "POST", path, {
+      await call(w, method, path, {
         auth: "Bearer v2.forged.signature",
         headers: { "x-githost-owner": "9" },
-        body: { agent: 9 },
+        body: body ?? { agent: 9 },
       });
       return w;
     },
@@ -3618,7 +3649,6 @@ const CASES: readonly Case[] = [
           text: "",
           issue: { number: 7 },
           assuming: [],
-          answered: [],
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -3677,6 +3707,43 @@ const CASES: readonly Case[] = [
         },
       );
       expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/v3/orgs/:org/agents/placeholders",
+    name: "a placeholder for an identity from before githost",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/agents/placeholders"
+            ? {
+                status: 201,
+                body: {
+                  agent: {
+                    accountId: 2 ** 40 + 7,
+                    ownerId: 3,
+                    name: "sweep-account",
+                    login: "octo-org/sweep-account",
+                    revoked: false,
+                  },
+                  created: true,
+                },
+              }
+            : undefined,
+      });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/orgs/octo-org/agents/placeholders",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { name: "sweep-account" },
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
       return w;
     },
   },
@@ -3742,6 +3809,12 @@ const CASES: readonly Case[] = [
         "/api/v3/users/:agent/stop",
         "/api/v3/users/mona/scout/stop",
         undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/remove",
+        "/api/v3/users/mona/scout/remove",
+        { path: "program/.git" },
       ],
       [
         "POST",
@@ -4061,7 +4134,8 @@ describe("each route's subrequest bound", () => {
       "GET /pulls/comments": 3 + Pulls.BOUNDS.listRepoReviewComments,
       "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
       "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,
-      "GET /pulls/:number/requested_reviewers": 3 + Pulls.BOUNDS.getPull,
+      "GET /pulls/:number/requested_reviewers":
+        3 + Pulls.BOUNDS.requestedReviewers,
       "POST /pulls/:number/requested_reviewers":
         3 + Pulls.BOUNDS.requestReviewers,
       "DELETE /pulls/:number/requested_reviewers":
@@ -4108,7 +4182,7 @@ describe("each route's subrequest bound", () => {
         ]),
       ),
     ).toEqual({
-      "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id/logs": 3 + 4,
       "GET /actions/jobs/:job_id/summary": 3 + 2,
       "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
       "GET /actions/workflows": 3 + Actions.BOUNDS.listWorkflows,
@@ -4223,6 +4297,12 @@ describe("each route's subrequest bound", () => {
       "DELETE /releases/:release_id": 3 + Releases.BOUNDS.deleteRelease,
       "GET /releases/:release_id/assets": 3 + Releases.BOUNDS.listAssets,
       "POST /releases/:release_id/assets": 3 + Releases.BOUNDS.uploadAsset,
+      "POST /releases/:release_id/assets/uploads":
+        3 + Releases.BOUNDS.beginAssetUpload,
+      "PUT /releases/assets/:asset_id/parts/:n":
+        3 + Releases.BOUNDS.uploadAssetPart,
+      "POST /releases/assets/:asset_id/complete":
+        3 + Releases.BOUNDS.completeAssetUpload,
       "GET /releases/assets/:asset_id": 3 + Releases.BOUNDS.getAsset,
       "PATCH /releases/assets/:asset_id": 3 + Releases.BOUNDS.updateAsset,
       "DELETE /releases/assets/:asset_id": 3 + Releases.BOUNDS.deleteAsset,
@@ -4430,7 +4510,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 10; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 10; a pull request with its body rendered is api's most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -4516,6 +4596,10 @@ describe("each route's subrequest bound", () => {
       "GET /api/runner": 4,
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
+      "POST /api/runner/claude-login": 2,
+      "PUT /api/runner/claude-login": 2,
+      "POST /api/runner/claude-login/lease": 2,
+      "DELETE /api/runner/claude-login/lease": 2,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
@@ -4598,6 +4682,8 @@ describe("each route's subrequest bound", () => {
         ),
       ),
     });
-    expect(apiMaxSubrequests()).toBe(GRAPHQL_SUBREQUESTS);
+    // GET /pulls/:number with Accept: …html+json: the merge gate's reads and one body's render.
+    expect(apiMaxSubrequests()).toBe(CALLER_CALLS + Pulls.BOUNDS.getPull);
+    expect(apiMaxSubrequests()).toBeGreaterThanOrEqual(GRAPHQL_SUBREQUESTS);
   });
 });

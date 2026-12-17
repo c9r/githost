@@ -79,6 +79,36 @@ pub fn unfinished(repo: &Path) -> bool {
             .all(|l| l.trim().is_empty() || l.starts_with('#'))
 }
 
+/// What githostd's own git takes over from an agent's clone's config, which the agent wrote: a
+/// hook, an fsmonitor, a submodule, a transport that runs a command (`ext::`, ssh) or an automatic
+/// gc would otherwise run a program here, outside any sandbox. A session under Remote Control can't
+/// change an existing clone's config or hooks (Claude Code's sandbox keeps them read-only), but in
+/// one command it could put a clone of its own making in one's place. Settings given on git's
+/// command line win over every file. Credential helpers are set the same way by the callers, and
+/// the transports by [`PROTOCOLS`].
+pub const UNTRUSTED: &[&str] = &[
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.sshCommand=false",
+    "-c",
+    "submodule.recurse=false",
+    "-c",
+    "fetch.recurseSubmodules=false",
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+];
+
+/// The transports githostd's git may use in an agent's clone, whatever its config says
+/// (`GIT_ALLOW_PROTOCOL` wins over every `protocol.*` setting): githost's own. Not `ext::`, which
+/// runs a command, nor ssh or a local path, which run the `uploadpack` the config names. A
+/// caller's `env` may say otherwise (tests reaching a local origin).
+pub const PROTOCOLS: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "https:http");
+
 /// git, quietly, in `git_dir`, with `env` added. Its output, or what it said on failing.
 fn git(
     git_dir: &Path,
@@ -87,9 +117,11 @@ fn git(
     input: Option<&[u8]>,
 ) -> Res<Vec<u8>> {
     let mut c = Command::new("git");
-    c.arg("--git-dir")
+    c.args(UNTRUSTED)
+        .arg("--git-dir")
         .arg(git_dir)
         .args(args)
+        .env(PROTOCOLS.0, PROTOCOLS.1)
         .envs(env.iter().map(|(k, v)| (k, v)))
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(if input.is_some() {
@@ -137,9 +169,11 @@ const AGAIN_IN: Duration = Duration::from_secs(5);
 /// git, like [`git`], stopped once it has run for `limit`.
 fn git_within(git_dir: &Path, args: &[&str], env: &[(String, String)], limit: Duration) -> Res<()> {
     let mut child = Command::new("git")
+        .args(UNTRUSTED)
         .arg("--git-dir")
         .arg(git_dir)
         .args(args)
+        .env(PROTOCOLS.0, PROTOCOLS.1)
         .envs(env.iter().map(|(k, v)| (k, v)))
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())

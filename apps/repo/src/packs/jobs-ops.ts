@@ -19,7 +19,9 @@
 // the old packs; a push checked against them stays valid after the swap, since a repack drops only
 // duplicates.
 import type {
+  CoverTimes,
   PackJobReport,
+  PartedPack,
   RepackResult,
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
@@ -38,7 +40,6 @@ import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import * as CoverOps from "./cover-ops.ts";
-import * as CoverSql from "./cover-sql.ts";
 import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
@@ -78,13 +79,8 @@ const mergeable = (
 ): PacksSql.Val[] => ownPacks(sql, packs).filter((p) => !p.hidden);
 
 /**
- * The packs no repack may merge now, oldest first among them as listed, none without either:
- * - a rewrite under way (reclaim's collect): its pick and every pack before it in `packs`, which
- *   is all its stored output depends on (ReclaimOps staleOf);
- * - a clone's cover, ready or being built (cover-ops.ts): the exact packs it was built from. A
- *   merge of any of them drops the cover, so a busy repository would build it again on every
- *   repack; held, the packs listed since merge only among themselves, and cover + since stays
- *   within what a clone streams.
+ * The packs no repack may merge now: a rewrite under way (reclaim's collect) holds its pick and
+ * every pack before it in `packs`, which is all its stored output depends on (ReclaimOps staleOf).
  * Held packs count as frozen in the plan (repackPlan), so they also shrink the others' share.
  */
 function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
@@ -95,27 +91,45 @@ function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
     for (const k of collect.older ?? []) out.add(k);
     for (const p of packs.slice(0, at + 1)) out.add(p.key);
   }
-  // A ready base needs none of its packs: what it holds is its own, and its ref keeps it.
-  for (const cover of [
-    CoverSql.selectCoverReady(sql, "rest"),
-    CoverSql.selectCoverBuilding(sql, "rest"),
-    CoverSql.selectCoverBuilding(sql, "base"),
-  ])
-    for (const k of cover?.packs ?? []) out.add(k);
   return out;
 }
 
-/** The merge due now among `own` (mergeable's), the held packs left out: indexes into `own`. */
+/**
+ * The merge due now among `own` (mergeable's), the held packs left out: indexes into `own`.
+ *
+ * A clone's cover, ready or being built, was built from the packs live when it was asked (its
+ * `packs`), and a merge keeps it only if it takes none of them or only them (CoverOps.replaced); one
+ * spanning the two drops the cover. So each set of packs alike to every cover (built from by the
+ * same covers) is planned on its own, the largest first, the rest frozen; only when none is due is
+ * the plan made over all of them, a merge that drops a cover. Holding a cover's packs outright, as
+ * this once did, left a busy repository with nothing to merge at all: a rest was asked every minute
+ * or two, each of all the packs then live (githost/githost, 2026-12-17: 1,926 packs, one repack in
+ * three hours).
+ */
 function planned(
   sql: SqlStorage,
   own: readonly PacksSql.Val[],
 ): number[] | null {
   const keep = held(sql, own);
-  return repackPlan(
-    own.map((p) => (keep.has(p.key) ? { ...p, bytes: Infinity } : p)),
-    MAX_STREAM_PACKS,
-    REPACK_MAX_BYTES,
-  );
+  const plan = (frozen: (p: PacksSql.Val) => boolean): number[] | null =>
+    repackPlan(
+      own.map((p) =>
+        keep.has(p.key) || frozen(p) ? { ...p, bytes: Infinity } : p,
+      ),
+      MAX_STREAM_PACKS,
+      REPACK_MAX_BYTES,
+    );
+  const builts = CoverOps.bound(sql).map((c) => new Set(c.packs));
+  if (builts.length === 0) return plan(() => false);
+  const classOf = (p: PacksSql.Val): string =>
+    builts.map((b) => (b.has(p.key) ? "1" : "0")).join("");
+  const sizes = new Map<string, number>();
+  for (const p of own) sizes.set(classOf(p), (sizes.get(classOf(p)) ?? 0) + 1);
+  for (const [alike] of [...sizes].sort((a, b) => b[1] - a[1])) {
+    const within = plan((p) => classOf(p) !== alike);
+    if (within !== null) return within;
+  }
+  return plan(() => false);
 }
 
 /**
@@ -173,7 +187,11 @@ async function repack(context: Repo.Context): Promise<void> {
     // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
     // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
     const plan = planned(sql, own);
-    if (plan === null) return undefined;
+    // Nothing to merge: a reclaim step that let this go first (ReclaimOps.reclaim) goes now.
+    if (plan === null) {
+      ReclaimOps.afterJob(sql, now);
+      return undefined;
+    }
     const merge = plan.flatMap((i) => {
       const p = own[i];
       return p === undefined ? [] : [p.key];
@@ -324,8 +342,22 @@ function swap(context: Repo.Context, message: SwapMessage): void {
           result.value,
           now,
         )
-      )
+      ) {
+        // The rewrite's packs hold part of what its pick did: a cover built from it stands.
+        CoverOps.replaced(
+          sql,
+          job.inputs,
+          [
+            ...(result.value.objects > 0 ? [result.value.key] : []),
+            ...result.value.extras.map((x) => x.key),
+            ...(result.value.kept === undefined || result.value.kept === null
+              ? []
+              : [result.value.kept.key]),
+          ],
+          now,
+        );
         noteInsert(sql, now);
+      }
     } else swapRepack(context, job, result.value, now);
     // A reclaim step or an index build that found this job running goes now, and a repack that
     // did (a repack's own swap marks the next, and its refusal waits for an insert). A removal's
@@ -425,6 +457,8 @@ function swapRepack(
       now,
     );
   else PacksSql.insertGarbage(sql, value.key, "repack stored nothing", now);
+  // A cover built from every merged pack is built from the output now: it holds what they did.
+  CoverOps.replaced(sql, job.inputs, value.objects > 0 ? [value.key] : [], now);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
   noteInsert(sql, now);
 }
@@ -715,16 +749,56 @@ function parseResult(v: unknown): JobResult {
         !count(value.bytes)
       )
         return bad("a cover names its key, and counts its objects and bytes");
-      return {
-        ok: true,
-        kind: "cover",
-        value: { key: value.key, objects: value.objects, bytes: value.bytes },
-      };
+      {
+        // Built as a flight, its parts: kept, or the cover would be served as one pack at its
+        // prefix, which holds none (cover-ops.ts partedOf checks them against key and length).
+        const parted = partedReport(value.parted);
+        const ms = msReport(value.ms);
+        if (parted === "bad" || ms === "bad")
+          return bad(
+            "a cover's parts are {prefix, parts, total}, its ms counts",
+          );
+        return {
+          ok: true,
+          kind: "cover",
+          value: {
+            key: value.key,
+            objects: value.objects,
+            bytes: value.bytes,
+            ...(parted === undefined ? {} : { parted }),
+            ...(ms === undefined ? {} : { ms }),
+          },
+        };
+      }
     default:
       return bad(
         "result.kind must be mirror, repack, scan, rewrite, index, check, reaches or cover",
       );
   }
+}
+
+/** A cover report's `parted`: absent, its shape, or "bad". */
+function partedReport(v: unknown): PartedPack | undefined | "bad" {
+  if (v === undefined) return undefined;
+  if (typeof v !== "object" || v === null) return "bad";
+  const prefix: unknown = Reflect.get(v, "prefix");
+  const parts: unknown = Reflect.get(v, "parts");
+  const total: unknown = Reflect.get(v, "total");
+  return typeof prefix === "string" && count(parts) && count(total)
+    ? { prefix, parts, total }
+    : "bad";
+}
+
+/** A cover report's `ms`, the engine's account of its time: absent, its counts, or "bad". */
+function msReport(v: unknown): CoverTimes | undefined | "bad" {
+  if (v === undefined) return undefined;
+  if (typeof v !== "object" || v === null) return "bad";
+  const fill: unknown = Reflect.get(v, "fill");
+  const wait: unknown = Reflect.get(v, "wait");
+  const build: unknown = Reflect.get(v, "build");
+  return count(fill) && count(wait) && count(build)
+    ? { fill, wait, build }
+    : "bad";
 }
 
 function messageOf(error: unknown): string {

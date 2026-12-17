@@ -64,6 +64,7 @@ const JOB_KINDS = [
   "stop",
   "retire",
   "resume",
+  "remove",
 ] as const;
 type JobKind = (typeof JOB_KINDS)[number];
 
@@ -81,12 +82,17 @@ type Goal =
     }
   | { readonly text: string };
 
-/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. With a budget, it runs only where githost's plugin can keep it. */
+/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. With a budget, it runs only where githost's plugin can keep it; with `remote_control`, under Remote Control. */
 interface JobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
   readonly budget: boolean;
+  /**
+   * Its sessions run under Remote Control, as its owner (a person) chose: the runner starts them so the
+   * owner can talk to them from the Claude app, on the owner's Claude login. Absent: they don't.
+   */
+  readonly remote_control?: true | undefined;
 }
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
@@ -130,6 +136,10 @@ interface Job {
     | undefined;
   /** Whose act queued it; none for a wake a delivery asked for. */
   readonly by?: string | undefined;
+  /** A remove's: the folder to remove, relative to the agent's folder (`<root>/<login>`), inside it. */
+  readonly path?: string | undefined;
+  /** A remove's: the account of whoever asked, who hears its answer. */
+  readonly by_id?: number | undefined;
   readonly transcripts?: false | undefined;
   /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
   readonly cut?: string | undefined;
@@ -191,6 +201,8 @@ interface JobResult {
   readonly ok: boolean;
   readonly native_id?: string | undefined;
   readonly workdir?: string | undefined;
+  /** The session's Remote Control link (isRemoteControlUrl), when it runs under it and has one. */
+  readonly remote_control_url?: string | undefined;
   readonly error?: string | undefined;
   readonly resumed?: boolean | undefined;
   readonly why?: string | undefined;
@@ -201,6 +213,8 @@ interface JobResult {
   readonly reclaimed?:
     | { readonly bytes: number; readonly path: string }
     | undefined;
+  /** A remove's: whether its saved home was saved again without the folder; false says `why`. */
+  readonly saved?: boolean | undefined;
 }
 
 const SESSION_STATES = [
@@ -263,6 +277,8 @@ interface Report {
     readonly session: string;
     readonly agent: string;
     readonly native_id?: string | undefined;
+    /** Its Remote Control link (isRemoteControlUrl), once it has one: a link can come after the start's ack. */
+    readonly remote_control_url?: string | undefined;
     readonly state: "running" | "asleep" | "ended";
     readonly why?: string | undefined;
   }[];
@@ -299,6 +315,16 @@ interface Ran {
   readonly start: number;
   readonly from: number;
   readonly to: number;
+}
+
+/**
+ * A Remote Control link as Claude Code prints it: `https://claude.ai/code/<id>`, the id letters,
+ * digits, `_` and `-`. Anything else a runner says is dropped, never shown or followed.
+ */
+const REMOTE_CONTROL_URL = /^https:\/\/claude\.ai\/code\/[A-Za-z0-9_-]{1,200}$/;
+
+function isRemoteControlUrl(value: unknown): value is string {
+  return typeof value === "string" && REMOTE_CONTROL_URL.test(value);
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
@@ -383,5 +409,6 @@ export {
   REPORT_MAX_SESSIONS,
   RUNNER_KINDS,
   SESSION_STATES,
+  isRemoteControlUrl,
   runnerQueueObjectName as objectName,
 };

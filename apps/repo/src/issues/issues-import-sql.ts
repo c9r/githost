@@ -5,9 +5,10 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Repo from "../repo/repo.ts";
 import type * as Issues from "./issues.ts";
+import * as IssuesSql from "./issues-sql.ts";
 
 /** How a part was credited: its verified pusher is its author (`push`), or nobody (`ghost`). */
-type ImportCredit = "push" | "ghost";
+type ImportCredit = "push" | "mapped" | "placeholder" | "ghost";
 
 /** The number the path holds, of either kind: an issue file's, or an issue imported from it. */
 function selectPathNumber(
@@ -139,14 +140,16 @@ function insertImport(
   path: string,
   by: Repo.AccountId,
   at: number,
+  tip: string,
 ): void {
   sql
     .exec(
-      "INSERT INTO issue_imports (number, path, by_id, at) VALUES (?, ?, ?, ?) RETURNING number",
+      "INSERT INTO issue_imports (number, path, by_id, at, tip) VALUES (?, ?, ?, ?, ?) RETURNING number",
       number,
       path,
       by,
       at,
+      tip,
     )
     .toArray();
 }
@@ -156,18 +159,22 @@ function insertCredit(
   sql: SqlStorage,
   part: string,
   number: number,
-  sha: string | null,
-  source: string,
-  credit: ImportCredit,
+  c: {
+    readonly sha: string | null;
+    readonly source: string;
+    readonly credit: ImportCredit;
+    readonly mappedIn: string | null;
+  },
 ): void {
   sql
     .exec(
-      "INSERT OR REPLACE INTO issue_import_credits (part, number, sha, source, credit) VALUES (?, ?, ?, ?, ?) RETURNING part",
+      "INSERT OR REPLACE INTO issue_import_credits (part, number, sha, source, credit, mapped_in) VALUES (?, ?, ?, ?, ?, ?) RETURNING part",
       part,
       number,
-      sha,
-      source,
-      credit,
+      c.sha,
+      c.source,
+      c.credit,
+      c.mappedIn,
     )
     .toArray();
 }
@@ -195,7 +202,99 @@ function selectCredits(
     .toArray();
 }
 
-export type { ImportCredit as Credit, ImportedIssue };
+/** An import's walk: where it stands. */
+interface ImportWalk {
+  readonly number: number;
+  readonly walked: string | null;
+  readonly done: boolean;
+  readonly peeled: readonly string[];
+  /** When the import made the issue. */
+  readonly at: number;
+  /** The commit it pinned: the walk reads history from it. Null for an import made before 0020. */
+  readonly tip: string | null;
+}
+
+function selectWalk(sql: SqlStorage, path: string): ImportWalk | undefined {
+  const r = sql
+    .exec<{
+      number: number;
+      walked: string | null;
+      done: number;
+      peeled: string;
+      at: number;
+      tip: string | null;
+    }>(
+      "SELECT number, walked, done, peeled, at, tip FROM issue_imports WHERE path = ?",
+      path,
+    )
+    .toArray()[0];
+  if (r === undefined) return undefined;
+  const peeled: unknown = JSON.parse(r.peeled);
+  return {
+    number: r.number,
+    walked: r.walked,
+    done: r.done !== 0,
+    at: r.at,
+    tip: r.tip,
+    peeled: Array.isArray(peeled)
+      ? peeled.filter((x): x is string => typeof x === "string")
+      : [],
+  };
+}
+
+/** The walk moved on to `walked` (and done, at the end), with the blocks peeled so far. */
+function updateWalk(
+  sql: SqlStorage,
+  number: number,
+  walked: string | null,
+  done: boolean,
+  peeled: readonly string[],
+): void {
+  sql
+    .exec(
+      "UPDATE issue_imports SET walked = ?, done = ?, peeled = ? WHERE number = ? RETURNING number",
+      walked,
+      done ? 1 : 0,
+      JSON.stringify(peeled),
+      number,
+    )
+    .toArray();
+}
+
+/**
+ * A version the walk kept, exempt from the restore window's sweep (its `kept_until` never comes): the
+ * text before another's change is the record of who wrote what, so it lasts as the issue does. Only
+ * imported body changes, a bounded few per imported file.
+ */
+function keepForGood(sql: SqlStorage, thingId: string, version: number): void {
+  sql
+    .exec(
+      "UPDATE issues_versions SET kept_until = ? WHERE thing_id = ? AND version = ? RETURNING version",
+      IssuesSql.KEPT_FOR_GOOD,
+      thingId,
+      version,
+    )
+    .toArray();
+}
+
+/** The issue's body, as the walk moves it. */
+function updateBody(
+  sql: SqlStorage,
+  number: number,
+  body: string,
+  at: number,
+): void {
+  sql
+    .exec(
+      "UPDATE issues SET body = ?, updated_at = MAX(updated_at, ?), version = version + 1 WHERE number = ? RETURNING number",
+      body,
+      at,
+      number,
+    )
+    .toArray();
+}
+
+export type { ImportCredit as Credit, ImportedIssue, ImportWalk as Walk };
 export {
   allocateImported,
   claimNumber,
@@ -203,8 +302,12 @@ export {
   insertComment,
   insertCredit,
   insertImport,
+  keepForGood,
   insertIssue,
   nextSubPosition,
   selectCredits,
   selectPathNumber,
+  selectWalk,
+  updateBody,
+  updateWalk,
 };

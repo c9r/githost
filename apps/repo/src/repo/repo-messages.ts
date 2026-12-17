@@ -6,7 +6,6 @@ import * as Acts from "../acts/acts.ts";
 import * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
-import * as AnswersActor from "../answers/answers-actor.ts";
 import type * as AgentWork from "../agent-work/agent-work.ts";
 import * as AuditActor from "../audit/audit-actor.ts";
 import * as CiActor from "../ci/ci-actor.ts";
@@ -57,7 +56,6 @@ type RepoDomainMessage =
   | MergeActor.Message
   | MergeQueueActor.Message
   | DecisionsActor.Message
-  | AnswersActor.Message
   | RecordActor.Message
   | ProtectionActor.Message
   | ReleasesActor.Message
@@ -116,8 +114,6 @@ async function receiveRepoDomainMessage(
       );
     case "decisions":
       return DecisionsActor.receive(access, message as DecisionsActor.Message);
-    case "answers":
-      return AnswersActor.receive(access, message as AnswersActor.Message);
     case "record":
       return RecordActor.receive(access, message as RecordActor.Message);
     case "protection":
@@ -169,7 +165,6 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...MergeActor.policies,
   ...MergeQueueActor.policies,
   ...DecisionsActor.policies,
-  ...AnswersActor.policies,
   ...RecordActor.policies,
   ...PacksActor.policies,
   ...ProtectionActor.policies,

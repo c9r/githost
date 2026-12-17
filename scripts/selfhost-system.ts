@@ -100,6 +100,14 @@ import { loadConfig, validHost } from "./selfhost/config.ts";
 import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import {
+  CHANGEOVER_MS,
+  GUARD_EVERY_MS,
+  checkUser,
+  guardSignIn,
+  rollBack,
+  type Before,
+} from "./selfhost/token-guard.ts";
+import {
   builtShape,
   readLive,
   uploadProblems,
@@ -118,7 +126,11 @@ import {
   readLiveVersion,
   type Live,
 } from "./selfhost/keep-live.ts";
-import { consumedQueues, startApiGaps } from "./selfhost/api-gaps.ts";
+import {
+  consumedQueues,
+  startApiGaps,
+  tokenListsQueues,
+} from "./selfhost/api-gaps.ts";
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
@@ -451,17 +463,20 @@ const gaps =
           WORKERS.map((w) => workerName(w.role)),
         );
         const name = zoneNames(host).at(-1) ?? host;
+        // A token given the queues since needs no stand-in for them: they're listed and made as
+        // with an account login.
+        const listsQueues = await tokenListsQueues(accountId);
         const api = await startApiGaps({
           accountId,
-          queues: consumed,
+          queues: listsQueues ? undefined : consumed,
           zone: { id: zoneId, name },
         });
         process.env.CLOUDFLARE_API_BASE_URL = api.base;
         process.on("exit", () => void api.close());
         say(
-          `  the token's gaps (queues, the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
+          `  the token's gaps (${listsQueues ? "" : "queues, "}the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
         );
-        return { ...api, consumed };
+        return { ...api, consumed, listsQueues };
       })()
     : undefined;
 
@@ -575,8 +590,15 @@ if (packsName !== undefined) {
     expire("expire-fetch-tmp", "tmp/", 1 * day),
     // A clone's pack in parts (crates/engine flight.rs, program clone-via-r2.md), deleted once its
     // followers are done, at most about 20 minutes on; a flight its engine's restart cut is never
-    // deleted, so this takes it.
-    expire("expire-flights", "flights/", 1 * day),
+    // deleted, so this takes it. A part past one request's body is a multipart upload: one a crash
+    // left incomplete goes after a day too, not R2's seven (EngineDomain's owner aborts it at the
+    // token's deadline first, src/uploads.ts).
+    {
+      ...expire("expire-flights", "flights/", 1 * day),
+      abortMultipartUploadsTransition: {
+        condition: { type: "Age", maxAge: 1 * day },
+      },
+    },
     // CI's logs, logs ZIPs, artifacts and caches (`ci/<repo>/…`) past the longest retention a
     // repository may set (MAX_RETENTION_DAYS, 90) that a missed sweep left behind. A cache entry
     // made longer ago than this goes too, used or not, and the next restore misses.
@@ -599,7 +621,13 @@ if (packsName !== undefined) {
   // Imports, restores, artifacts, caches and the engine upload in parts. Each upload's owner aborts
   // it once it fails or is abandoned (docs/selfhost/deploy.md); this rule is the backstop for an
   // abort R2 refused. Put one back if it's gone.
-  if (!rules.some((r) => r.abortMultipartUploadsTransition !== undefined))
+  if (
+    !rules.some(
+      (r) =>
+        r.abortMultipartUploadsTransition !== undefined &&
+        r.conditions.prefix === "",
+    )
+  )
     want.push(abortMultipart("abort-multipart", 7 * day));
   const same = (x: LifecycleRule, y: LifecycleRule) =>
     JSON.stringify(x) === JSON.stringify(y);
@@ -684,8 +712,8 @@ for (const w of WORKERS) {
 }
 const haveQueues = new Set<string>();
 /** With the token's gaps stood in for, what's known comes from the live Workers, and none is made. */
-const queuesUnseen = gaps !== undefined;
-if (gaps !== undefined) {
+const queuesUnseen = gaps !== undefined && !gaps.listsQueues;
+if (gaps !== undefined && !gaps.listsQueues) {
   for (const live of liveNow.values())
     for (const q of live.queues) haveQueues.add(q);
   for (const q of gaps.consumed.keys()) haveQueues.add(q);
@@ -1009,13 +1037,28 @@ for (const w of WORKERS) {
     if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
     const kept = live?.vars[name];
-    if (kept !== undefined) vars[name] = kept;
+    // The instance's config says what it means for the names it lists, over what's live: that's how
+    // an operator changes one (CLAUDE_LOGIN_ACCOUNT turned on, or blanked to turn it off again).
+    const configured = cfg.vars?.[name];
+    if (configured !== undefined) vars[name] = configured;
+    else if (kept !== undefined) vars[name] = kept;
     else if (k !== undefined) vars[name] = k;
-    else if (live !== undefined && keyFor(keyNames, w.role, name) !== undefined)
-      problems.push(
-        `${workerName(w.role)}: ${name}, a key's public half, isn't live, so --keep-live can't keep it: deploy from the secrets folder`,
-      );
-    else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
+    else if (
+      live !== undefined &&
+      keyFor(keyNames, w.role, name) !== undefined
+    ) {
+      // A key's public half is the same on every Worker that declares it (one ring, config/keys.ts),
+      // so one Worker newly declaring it takes it from another that has it live: the engine's
+      // CLAUDE_PUBLIC_KEYS, say, which auth has held since the ring was made.
+      const elsewhere = [...liveNow.values()]
+        .map((l) => l.vars[name])
+        .find((v) => v !== undefined);
+      if (elsewhere !== undefined) vars[name] = elsewhere;
+      else
+        problems.push(
+          `${workerName(w.role)}: ${name}, a key's public half, isn't live, so --keep-live can't keep it: deploy from the secrets folder`,
+        );
+    } else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
     else if (name === "RUNNER_GATEWAY") vars[name] = `https://${host}`;
     else if (name === "VAPID_SUBJECT") vars[name] = `https://${host}`;
     else if (name === "R2_S3_ENDPOINT")
@@ -1023,7 +1066,6 @@ for (const w of WORKERS) {
     else if (name === "R2_BUCKET" && packsBucket !== undefined)
       vars[name] = packsBucket;
     else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
-    else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.
   for (const p of secretProblems(r, new Set(declared)))
@@ -1305,6 +1347,37 @@ const pushWatch =
     ? watchPushes(host, checkRepo, gitIdentity(root), 10_000)
     : undefined;
 
+// The way back if sign-in stops working (scripts/selfhost/token-guard.ts): each Worker's version
+// now, read before anything is uploaded, and the deploying agent's token to ask with. A Worker on
+// two versions at once has no one version to go back to, and is left as it is.
+const guardToken = cf.dryRun ? undefined : gitToken(host);
+const before = new Map<string, Before>();
+if (guardToken === undefined)
+  say(
+    cf.dryRun
+      ? "  (a dry run: sign-in isn't guarded)"
+      : `  !! git has no credential for https://${host}: sign-in isn't guarded, and nothing rolls back by itself`,
+  );
+else
+  for (const s of await Promise.all(
+    order.map((role) => readServing(run, workerName(role))),
+  ))
+    before.set(s.worker, {
+      worker: s.worker,
+      version:
+        s.versions.length === 1 && s.versions[0]!.percentage === 100
+          ? s.versions[0]!.id
+          : undefined,
+    });
+const rollBackTo = async (workers: readonly string[]): Promise<string[]> =>
+  rollBack(
+    workers.map((w) => before.get(w) ?? { worker: w, version: undefined }),
+    async (args) => {
+      const r = await run(args);
+      return { code: r.code, said: said(r) };
+    },
+  );
+
 step("Deploy");
 const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
@@ -1339,9 +1412,43 @@ const deployed = await deployInOrder(
       writeFileSync(logFile, `${r.stdout}\n---- stderr ----\n${r.stderr}`);
       return relative(root, logFile);
     },
+    ...(guardToken !== undefined
+      ? {
+          guard: () =>
+            guardSignIn(
+              { probe: () => checkUser(host, guardToken), say },
+              { forMs: 0, everyMs: 10_000 },
+            ),
+          rollBack: (uploaded: readonly { worker: string }[]) =>
+            rollBackTo(uploaded.map((d) => d.worker)),
+        }
+      : {}),
   },
 );
 if (deployed !== null) fail(deployed);
+// Through the changeover: objects adopt the new code for up to five minutes after an upload, so a
+// fault only the new objects have shows late (2026-12-17's did). Every Worker goes back if it does.
+if (guardToken !== undefined) {
+  say(
+    `  sign-in through the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${CHANGEOVER_MS / 60_000} minutes`,
+  );
+  const failing = await guardSignIn(
+    { probe: () => checkUser(host, guardToken), say },
+    { forMs: CHANGEOVER_MS, everyMs: GUARD_EVERY_MS },
+  );
+  if (failing !== undefined) {
+    const back = await rollBackTo(order.map((role) => workerName(role)));
+    fail(
+      [
+        `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
+        "Rolled back, the last uploaded first:",
+        ...back.map((l) => `  ${l}`),
+        "Find why this commit refuses tokens before deploying it again.",
+      ].join("\n"),
+    );
+  }
+  say("  sign-in held through the changeover");
+}
 rmSync(uploadDir, { recursive: true, force: true });
 
 step("Every Worker on this version");

@@ -285,36 +285,6 @@ export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   };
 }
 
-/** A ready repository as the directory has it now, with its visibility. */
-export interface DirectoryRepoNow extends DirectoryRepo {
-  readonly visibility: "public" | "private" | "internal";
-}
-
-/** Ready repositories by id with their visibility now: one query, for lists kept as snapshots. */
-export function reposNowByIdsQuery(
-  ids: readonly number[],
-): Query<(RepoRow & { visibility: DirectoryRepoNow["visibility"] })[]> {
-  return {
-    sql:
-      "SELECT " +
-      REPO_COLUMNS +
-      ", r.visibility, 0 AS redirected FROM repos r JOIN accounts a ON a.id = r.owner_id " +
-      "WHERE r.id IN (SELECT value FROM json_each(?)) AND r.state = 'ready'",
-    params: [JSON.stringify(capped(ids))],
-  };
-}
-
-export async function reposNowByIds(
-  r: Reads,
-  ids: readonly number[],
-): Promise<Map<number, DirectoryRepoNow>> {
-  if (ids.length === 0) return new Map();
-  const rows = await query(r, reposNowByIdsQuery([...new Set(ids)]));
-  return new Map(
-    rows.map((x) => [x.id, { ...repo(x), visibility: x.visibility }]),
-  );
-}
-
 export async function reposByIds(
   r: Reads,
   ids: readonly number[],
@@ -562,7 +532,7 @@ export function agentsPageQuery(
   const name = slash === -1 ? "" : key.slice(slash + 1);
   return {
     sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, r.repos " +
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder, r.repos " +
       "FROM accounts a JOIN agents g ON g.owner_id = a.id LEFT JOIN agent_reach r ON r.id = g.id AND r.owner_id = g.owner_id " +
       // A range on login_lc (its index walks the owners in order), then past the key's name.
       "WHERE a.login_lc >= ? AND (a.login_lc > ? OR g.name_lc > ?) AND g.retired_at IS NULL " +
@@ -731,6 +701,11 @@ export interface DirectoryAgent {
   readonly revoked: boolean;
   /** When it was made; undefined for an agent copied here before the directory kept it. */
   readonly createdAt: number | undefined;
+  /**
+   * A placeholder for an identity from before githost (an import's author): retired from the start,
+   * never an agent that acted here. Bylines read it as "imported".
+   */
+  readonly placeholder: boolean;
 }
 
 interface AgentRow {
@@ -742,6 +717,7 @@ interface AgentRow {
   retired_at: number | null;
   revoked: number;
   created_at: number | null;
+  placeholder: number;
   /** How many repositories it reaches, as its home last counted (null until counted). */
   repos?: number | null;
 }
@@ -756,7 +732,38 @@ const agent = (x: AgentRow): DirectoryAgent => ({
   retiredAt: x.retired_at ?? undefined,
   revoked: x.revoked === 1,
   createdAt: x.created_at ?? undefined,
+  placeholder: x.placeholder === 1,
 });
+
+/**
+ * An owner's placeholder agents among `names` (any case; ≤ MAX_LOOKUP): its imported identities, by
+ * name lowercased, for an import that credits an old author to its placeholder and never to a real
+ * agent of that name. One query.
+ */
+export function placeholdersByNamesQuery(
+  ownerId: number,
+  names: readonly string[],
+): Query<{ id: number; name_lc: string }[]> {
+  return {
+    sql:
+      "SELECT id, name_lc FROM agents WHERE owner_id = ? AND placeholder = 1 " +
+      "AND name_lc IN (SELECT value FROM json_each(?))",
+    params: [
+      ownerId,
+      JSON.stringify(capped(names.map((n) => n.toLowerCase()))),
+    ],
+  };
+}
+
+export async function placeholdersByNames(
+  r: Reads,
+  ownerId: number,
+  names: readonly string[],
+): Promise<Map<string, number>> {
+  if (names.length === 0) return new Map();
+  const rows = await query(r, placeholdersByNamesQuery(ownerId, names));
+  return new Map(rows.map((x) => [x.name_lc, x.id]));
+}
 
 /** Owned agents by id, with their owners' logins: one query. Ids not indexed are left out. */
 export function agentsByIdsQuery(ids: readonly number[]): Query<AgentRow[]> {
@@ -767,7 +774,7 @@ export function agentsByIdsQuery(ids: readonly number[]): Query<AgentRow[]> {
 function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
   return {
     sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at " +
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder " +
       "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
       "WHERE g.id IN (SELECT value FROM json_each(?))",
     params: [JSON.stringify(ids)],
@@ -968,6 +975,36 @@ export async function messageSender(
 }
 
 /**
+ * Whether `recipient` answers for the live agent `agent`: its owner, or someone up its chain through
+ * who made it (a supervisor, or the person it starts from), as the directory says now. False for a
+ * retired or revoked agent, or anyone else. One query, however long the chain. For an agent whose
+ * other acts are refused (inbox-held.ts): whom it may still ask to be unstuck.
+ */
+export async function answersFor(
+  r: Reads,
+  agent: number,
+  recipient: number,
+): Promise<boolean> {
+  if (!isAgentId(agent)) return false;
+  const live = "g.id = ?1 AND g.retired_at IS NULL AND g.revoked = 0";
+  const [row] = await query<{ above: number }>(r, {
+    sql:
+      "WITH RECURSIVE up (at, depth) AS (SELECT " +
+      MAKER +
+      ", 1 FROM agents g WHERE " +
+      live +
+      " UNION ALL SELECT " +
+      MAKER +
+      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?3) " +
+      "SELECT (EXISTS (SELECT 1 FROM agents g WHERE " +
+      live +
+      " AND g.owner_id = ?2) OR EXISTS (SELECT 1 FROM up WHERE up.at = ?2)) AS above",
+    params: [agent, recipient, MAX_CLIMB],
+  });
+  return row !== undefined && row.above !== 0;
+}
+
+/**
  * Owned agents by `owner/name` login, any case: one query, for display (a mention's link). The
  * owner goes by its login or an old one; an agent's current name only. Retired agents are left
  * out, unless they're asked for too: what's addressed to one goes to who stands in for it, which
@@ -986,7 +1023,7 @@ export function agentsByLoginsQuery(
   });
   return {
     sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, " +
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, g.placeholder, " +
       "p.value ->> 0 || '/' || (p.value ->> 1) AS asked " +
       "FROM json_each(?) p " +
       "JOIN accounts a ON a.id = coalesce(" +

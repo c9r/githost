@@ -7,13 +7,25 @@
 //   their bottoms (planStream);
 // - anything else (shallow, a filter, depth, too many packs, a fork pull's run, a want that's no
 //   ref's, kept tip's or pull request's) is the engine's upload-pack, which serves a want by id only
-//   when something in the repository reaches it (packs/readable-ops.ts).
-import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
+//   when something in the repository reaches it (packs/readable-ops.ts);
+// - a want that's a fork pull's head (advertised as refs/pull/<n>/head, git-sql.ts) is the engine's
+//   too, with that head's packs lent for the call, as a fork pull's read is (forks.md, fork reads):
+//   this repository's own packs lack the fork's commits.
+import {
+  LARGEST_ENGINE_DISK,
+  type GrantScope,
+  type UploadPackHead,
+} from "@githost/engine/contract";
 import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
-import { cloneDeclined, objectsOf, planStream } from "../packs/plan.ts";
+import {
+  cloneDeclined,
+  objectsOf,
+  planStream,
+  reheadDeclined,
+} from "../packs/plan.ts";
 import type * as Repo from "../repo/repo.ts";
 import {
   JOB_GRANT_MS,
@@ -21,6 +33,9 @@ import {
   mintPacksGrant,
 } from "../repo/mint.ts";
 import { packsFor, readableFor } from "../packs/readable-ops.ts";
+import { FOLLOW_CAP_MS } from "@githost/engine/flights";
+import * as ForksOps from "../forks/forks-ops.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { resolveDeepenNot } from "./deepen-not.ts";
 import * as GitSql from "./git-sql.ts";
@@ -30,10 +45,51 @@ import type { FetchPlan, FetchWait } from "./git.ts";
 const NO_SHALLOW = { shallow: [], unshallow: [] };
 
 /**
+ * Fork pull heads one fetch borrows at most, each a loan from its head repository (1 subrequest): a
+ * mirror of a repository with more open fork pulls than this fetches them in rounds.
+ */
+const MAX_LENT = 8;
+
+/**
+ * The keys a fetch of `wants` borrows for the fork pull heads among them: each head's loan, ≤
+ * MAX_LENT calls. A head that lends nothing now (its author can't read it any longer) lends nothing
+ * here either: the engine serves what this repository holds of it, or says it has no such commit.
+ * Git's refusal, as its ERR line, past MAX_LENT.
+ */
+async function lentFor(
+  context: Repo.Context,
+  wants: readonly string[],
+): Promise<readonly string[] | { error: string }> {
+  if (wants.length === 0) return [];
+  const heads = GitSql.selectForkHeads(
+    context.sql,
+    context.entity.repoId,
+    wants,
+    MAX_LENT + 1,
+  );
+  if (heads.length > MAX_LENT)
+    return {
+      error: `githost: a fetch borrows the heads of at most ${String(MAX_LENT)} pull requests from forks; fetch fewer refs/pull/*/head at a time`,
+    };
+  const keys = new Set<string>();
+  for (const h of heads) {
+    try {
+      for (const k of await ForksOps.borrowedFor(context, h.number))
+        keys.add(k);
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 422)) throw error;
+    }
+  }
+  return [...keys];
+}
+
+/**
  * The plan for an authorized read of this repository. `for`: the principal the fetch serves (null
  * for a signed-out reader), named in the grant. `borrowed`: a fork head's keys, lent for its pull's
  * own run (ci-checkout.ts): the engine then serves exactly what the wants reach. Stored packs never
- * do: this repository's lack the fork's commit, and the fork's hold more than it.
+ * do: this repository's lack the fork's commit, and the fork's hold more than it. Without them and
+ * with `lends` (any fetch but a CI job's), a want that's a fork pull's head borrows its head's
+ * (lentFor), and every other want is checked.
  */
 async function planFetch(
   context: Repo.Context,
@@ -41,9 +97,14 @@ async function planFetch(
   forId: number | null,
   borrowed: readonly string[] = [],
   canWait = false,
+  lends = false,
 ): Promise<FetchPlan | FetchWait> {
   const { sql } = context;
   const packs = PacksSql.select(sql);
+  const lent =
+    borrowed.length === 0 && lends ? await lentFor(context, head.wants) : [];
+  if ("error" in lent) return lent;
+  const keys = borrowed.length === 0 ? lent : borrowed;
   // Wants by id: checked by the engine, which only its upload-pack does. A fork pull's run asks for
   // its head, which ci-checkout.ts checked against the run.
   const readable =
@@ -55,17 +116,17 @@ async function planFetch(
     head.deepenSince === null &&
     head.deepenNot.length === 0 &&
     head.filter === null &&
-    borrowed.length === 0;
+    keys.length === 0;
   // What the engine fills before it answers: not the hidden packs unless the wants may need one,
   // or the client's shallow commits do (a deepen walks from them, and one made before a rewrite may
   // now be only in a hidden pack).
-  const grant = () =>
+  const grant = (purpose: "fetch" | "follow" = "fetch") =>
     grantFor(
       context,
-      "fetch",
+      purpose,
       forId,
       packsFor(context, [...head.wants, ...head.shallow], packs),
-      borrowed,
+      keys,
     );
 
   // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
@@ -105,6 +166,8 @@ async function planFetch(
     );
     if (c !== undefined) {
       clonePath(`streamed from the cover, not the stored packs: ${declined}`);
+      // The next cover, asked while this one serves: queued, started by the repository's alarm.
+      if (CoverOps.renewDue(sql, c)) CoverOps.ask(context, now, head.wants);
       return {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         ...(await CoverOps.concatOf(context, forId, packs, c)),
@@ -113,15 +176,57 @@ async function planFetch(
     // None: one is asked for, so the clones after this one stream it. A caller that takes lines
     // waits for a rest beside a base, a fetch's work, told how it goes; for a base, or with any
     // other caller, the engine builds this one, as before.
-    const asked = CoverOps.ask(context, now);
+    const asked = CoverOps.ask(context, now, head.wants);
+    // Larger than any engine's disk: the engine path would fill until the disk is full and fail
+    // minutes in (it refuses at its first range now). Such a clone waits for the cover, which reads
+    // the stored packs by range, or is told to come back for it.
+    const waits = asked?.waits === true && canWait;
+    const filled = packs.reduce((n, p) => (p.hidden ? n : n + p.bytes), 0);
+    if (!waits && filled > LARGEST_ENGINE_DISK) {
+      clonePath(
+        `refused, no cover ready and ${String(filled)} bytes is past any engine's disk: ${declined}`,
+      );
+      // A cover read from the stored packs (re-headed) needs no engine disk and comes; a counted
+      // one fills them all and can't, so the client is told why rather than to come back.
+      const counted = reheadDeclined(packs);
+      return {
+        error:
+          counted === undefined
+            ? `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk, so it can be cloned only from a ready cover; one is being made, try again shortly`
+            : `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk, and its cover can't be made from them as they are (${counted}); it can't be cloned until that clears`,
+      };
+    }
     clonePath(
-      `${asked?.waits === true && canWait ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
+      `${waits ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
     );
-    if (asked?.waits === true && canWait)
+    if (waits)
       return {
         wait: {
           jobId: asked.jobId,
           stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
+          // A whole cover built as a flight: followed as it's written (cover-flight.md). Only here,
+          // where every want is a ref's and nothing is shallow or filtered: a reader that would be
+          // judged (readable) never reaches this branch, so a shared pack holds nothing hidden from it.
+          ...(asked.flight === undefined
+            ? {}
+            : {
+                follow: {
+                  prefix: asked.flight.prefix,
+                  plan: await CoverOps.flightPlan(asked.flight),
+                  head: {
+                    // The follow's own grant, for the whole follow (FOLLOW_CAP_MS): accepted only by
+                    // /flight/follow, so its reopens late in a long build are let in.
+                    ...(await grant("follow")),
+                    tags: GitSql.selectTags(sql).map(
+                      (t) => t.oid + ":" + t.peeled,
+                    ),
+                    deepenNot: [],
+                    protocol: head.protocol,
+                    follow: true,
+                    objects: objectsOf(packs),
+                  },
+                },
+              }),
         },
       };
   }
@@ -170,8 +275,8 @@ async function planFetch(
   );
   if ("error" in deepenNot) return { error: deepenNot.error };
   // No refusal at plan time: the packs' summed bytes count an object once per pack that holds it
-  // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. The flight's
-  // own FLIGHT_MAX_BYTES stops one that really is too large, at its 40th part (clone-via-r2.md).
+  // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. A flight has
+  // no size ceiling of its own (flight-bounds.ts PIECE_BYTES); the engine's disk bounds it.
   const engine: UploadPackHead = {
     ...(await grant()),
     tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),
@@ -188,6 +293,13 @@ async function planFetch(
   const network = ForksSql.selectNetwork(sql);
   return {
     engine,
+    // A flight's follow outlives the call's 10-minute grant (cover-flight.md, "A follow past ten
+    // minutes"): its own, accepted only by /flight/follow and only for this repository's flights,
+    // which the engine looks up by the grant's repo. Only for a reader nothing is judged for
+    // (readable) and no fork's packs are lent to: any flight here holds only what it may read.
+    ...(readable === undefined && keys.length === 0
+      ? { follow: await grant("follow") }
+      : {}),
     affinity:
       network === undefined
         ? storageKey(context.entity.repoId)
@@ -203,7 +315,7 @@ async function planFetch(
  */
 async function grantFor(
   context: Repo.Context,
-  purpose: "fetch" | "code" | "push" | "job",
+  purpose: "fetch" | "code" | "push" | "job" | "follow",
   forId: number | null,
   packs: readonly PacksSql.Val[],
   borrowed: readonly string[] = [],
@@ -226,7 +338,12 @@ async function grantFor(
     write: purpose === "push" || purpose === "job" ? repo : null,
     scope,
     rid: crypto.randomUUID(),
-    ttlMs: purpose === "job" ? JOB_GRANT_MS : REQUEST_GRANT_MS,
+    ttlMs:
+      purpose === "job"
+        ? JOB_GRANT_MS
+        : purpose === "follow"
+          ? FOLLOW_CAP_MS
+          : REQUEST_GRANT_MS,
   });
   return { grant, scope };
 }

@@ -777,14 +777,65 @@ describe("the lists gh reads", () => {
     expect(r.headers.get("link") ?? "").toContain('rel="next"');
     const asked = w.sent.find((s) => s.path.startsWith("/ci/commits/"));
     expect(asked?.path).toContain("/ci/commits/" + sha + "/checks");
-    // A filter not kept is refused rather than ignored.
+    // check_name and our sort=state go to the Repo as its name and order.
     const filtered = await call(
       w,
       "GET",
-      AT + "commits/" + sha + "/check-runs?check_name=test",
+      AT + "commits/" + sha + "/check-runs?check_name=test&sort=state",
       { auth: "Bearer " + w.accounts.person.token },
     );
-    expect(filtered.status).toBe(422);
+    expect(filtered.status).toBe(200);
+    const named = w.sent
+      .filter((s) => s.path.startsWith("/ci/commits/"))
+      .at(-1);
+    expect(named?.path).toContain("name=test");
+    expect(named?.path).toContain("order=state");
+    // A filter not kept is refused rather than ignored.
+    for (const q of ["status=completed", "app_id=1", "sort=age"]) {
+      const refused = await call(
+        w,
+        "GET",
+        AT + "commits/" + sha + "/check-runs?" + q,
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      expect(refused.status, q).toBe(422);
+    }
+  });
+});
+
+describe("a repository's cache limit", () => {
+  it("is read in GB and bytes, and set in either, one at a time", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const at = "/api/v3/repos/acceptance/pin/actions/cache/usage-policy";
+    const got = await call(w, "GET", at, { auth });
+    expect(got.body).toEqual({
+      repo_cache_size_limit_in_gb: 10,
+      repo_cache_size_limit_in_bytes: 10 * 1024 ** 3,
+    });
+    const set = async (body: unknown) => {
+      const r = await call(w, "PATCH", at, { auth, body });
+      const put = w.sent.filter((x) => x.path === "/ci/caches/policy").at(-1);
+      return [r.status, put?.method === "PUT" ? put.body : undefined];
+    };
+    expect(await set({ repo_cache_size_limit_in_bytes: 500_000_000 })).toEqual([
+      204,
+      { bytes: 500_000_000 },
+    ]);
+    expect(await set({ repo_cache_size_limit_in_gb: 2 })).toEqual([
+      204,
+      { bytes: 2 * 1024 ** 3 },
+    ]);
+    for (const body of [
+      {},
+      { repo_cache_size_limit_in_gb: 2, repo_cache_size_limit_in_bytes: 5 },
+      { repo_cache_size_limit_in_bytes: 0 },
+      { repo_cache_size_limit_in_bytes: 10 * 1024 ** 3 + 1 },
+      { repo_cache_size_limit_in_gb: 11 },
+    ]) {
+      const r = await call(w, "PATCH", at, { auth, body });
+      expect(r.status, JSON.stringify(body)).toBe(422);
+    }
   });
 });
 
@@ -1007,6 +1058,9 @@ describe("a pull request as text", () => {
     expect(String(field(big.body, "message"))).toContain(
       "maximum number of files (300)",
     );
+    expect(field(big.body, "errors")).toEqual([
+      { resource: "PullRequest", field: "diff", code: "too_large" },
+    ]);
     // JSON stays JSON.
     const json = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/5", {
       auth,

@@ -864,7 +864,6 @@ function legacyRepo(request: Request): Response {
             exclude: [],
             branch: null,
             issues: "issues",
-            decisions: "decisions",
           },
           ref: "refs/heads/main",
           builtFrom: legacy[0]!.oid,
@@ -886,7 +885,6 @@ function legacyRepo(request: Request): Response {
           projectActivity: [],
           activityMore: false,
           workers: [],
-          decisions: null,
           issues: null,
         });
   return json({ items: [], next: null });
@@ -2818,7 +2816,6 @@ export class RepoDomain {
           exclude: [],
           branch: null,
           issues: "issues",
-          decisions: "decisions",
         },
         ref: "refs/heads/main",
         builtFrom: oid(0xd4),
@@ -2864,7 +2861,6 @@ export class RepoDomain {
           : [],
         activityMore: false,
         workers: [],
-        decisions: null,
         issues: csv
           ? {
               assigned: [
@@ -4004,6 +4000,9 @@ const TENANTS: Record<
       { accountId: 103, role: "member", state: "pending" },
       { accountId: SCOUT, role: "member", state: "active" },
     ];
+    // Who the viewer (ada, the owner) is to the org, for the Projects tab's New project.
+    if (method === "GET" && url.pathname === "/projects/standing")
+      return json({ standing: "owner" });
     if (method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown[] =
         typeof body === "object" &&
@@ -4013,6 +4012,8 @@ const TENANTS: Record<
           ? body.ids
           : [];
       const active = members.filter((m) => m.state === "active");
+      // How the viewer (web asks with its own id first) stands, as the Tenant says it.
+      const me = active.find((m) => m.accountId === ids[0]);
       return json({
         members: active
           .filter((m) => ids.includes(m.accountId))
@@ -4020,6 +4021,7 @@ const TENANTS: Record<
         owners: active
           .filter((m) => m.role === "owner" && ids.includes(m.accountId))
           .map((m) => m.accountId),
+        caller: me === undefined ? null : me.role,
       });
     }
     // The org's issue types: Task and Bug (Bug disabled). A create named "Task" is refused, as the
@@ -4514,7 +4516,6 @@ const TENANTS: Record<
         text: string,
         issue: { repoId: number; number: number } | null,
         assuming: string[],
-        answered: number[],
       ) => ({
         id,
         at: at + mins * 60_000,
@@ -4527,13 +4528,6 @@ const TENANTS: Record<
           text,
           issue,
           assuming,
-          answered: answered.map((n) => ({
-            n,
-            belief: { status: Number(id.slice(2)), n },
-            at: at + (mins + 5) * 60_000,
-            repoId: 7,
-            byId: 101,
-          })),
           session: "s2",
           removed: null,
           sessionNow: null,
@@ -4582,7 +4576,6 @@ const TENANTS: Record<
               "A note links to one file, never a folder",
               "Old notes keep working: their links have no line",
             ],
-            [1],
           ),
           moment("se3", 12, "s2", "resumed", null, null, null),
           moment(
@@ -4594,14 +4587,9 @@ const TENANTS: Record<
             at + 11 * 60_000 + 3_600_000,
             null,
           ),
-          status(
-            "st1",
-            10,
-            "Making the index load faster",
-            null,
-            ["The cache is cold on each deploy"],
-            [],
-          ),
+          status("st1", 10, "Making the index load faster", null, [
+            "The cache is cold on each deploy",
+          ]),
           // s1 renewed into s2, the session running now, on auth's clock (mock/auth-worker.ts).
           moment(
             "se1",

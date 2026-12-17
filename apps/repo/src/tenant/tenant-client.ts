@@ -912,22 +912,6 @@ async function removeTenantStatusFrom(
   );
 }
 
-/** `PUT /statuses/:id/answered` (S(repo, status)): the answer a repository holds to one of its guesses. */
-async function markTenantStatusAnswered(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-  id: number,
-  from: Status.AnsweredFrom,
-): Promise<void> {
-  await callTenant(
-    access,
-    ref,
-    "PUT",
-    "/statuses/" + seg(id) + "/answered",
-    from,
-  );
-}
-
 /** `GET /statuses` (who answers for the agents asked about), at their home: newest first. */
 async function listTenantStatuses(
   access: Tenant.DomainAccess,
@@ -1368,6 +1352,20 @@ async function getStanding(
   }>();
 }
 
+/**
+ * `POST /projects/standing` (a principal's seal, or none): the caller's standing, and which of a
+ * Project's items' repositories it reads here.
+ */
+async function postStanding(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repos: readonly number[],
+): Promise<Projects.StandingAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/projects/standing", { repos })
+  ).json<Projects.StandingAnswer>();
+}
+
 /** `POST /projects` (a principal's seal): createProjectV2, numbered and made. */
 async function createProject(
   access: Tenant.DomainAccess,
@@ -1598,6 +1596,7 @@ async function listTenantShutOut(
 
 export {
   getStanding as standing,
+  postStanding as standingWith,
   createProject,
   listIssueTypes as issueTypes,
   createIssueType,
@@ -1682,7 +1681,6 @@ export {
   listTenantStatuses as statuses,
   removeTenantStatus as removeStatus,
   removeTenantStatusFrom as removeStatusFrom,
-  markTenantStatusAnswered as markStatusAnswered,
   latestTenantStatuses as latestStatuses,
   statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,
