@@ -83,6 +83,16 @@ void describe("a request beside an alarm", () => {
     );
   });
 
+  void it("reports a request it shared, even one within its bounds", () => {
+    const r = report(10, 50, [11, 20]);
+    const { shared, over } = holdCount([alarm(5, 60, 3), r]);
+    deepStrictEqual(over, []);
+    deepStrictEqual(
+      shared.map((h) => [h.invocation, h.own, h.bound, h.counted, h.alarms]),
+      [[r, 0, 0, 5, 1]],
+    );
+  });
+
   void it("shares nothing with another Worker's alarm", () => {
     const r = report(10, 50, [20]);
     deepStrictEqual(overOf([alarm(5, 60, 0, "githost-auth"), r]), [r]);

@@ -118,10 +118,24 @@ export interface Excess {
   readonly counted?: number | undefined;
 }
 
+/** A request held with the alarms beside it, since some of its calls started during one. */
+export interface Shared {
+  readonly invocation: Invocation;
+  /** Its calls no alarm was running for, and its own bound. */
+  readonly own: number;
+  readonly bound: number;
+  /** Its calls and the alarms', and the sum of their bounds. */
+  readonly counted: number;
+  readonly together: number;
+  readonly alarms: number;
+}
+
 /** What a count found. */
 export interface Count {
   readonly invocations: readonly Invocation[];
   readonly over: readonly Excess[];
+  /** Requests some of whose calls started during an alarm of their Worker, over or not. */
+  readonly shared: readonly Shared[];
   /** Fetches no route of their Worker's table matched (the table is missing a route). */
   readonly unrouted: readonly Invocation[];
   /** Each Worker's routes no invocation reached, `<role> <METHOD> <path>`. */
@@ -209,6 +223,7 @@ export async function countSubrequests(base: string): Promise<Count> {
 /** Hold each invocation to its bound: the count's judgment, apart from reading the trace. */
 export function holdCount(invocations: readonly Invocation[]): Count {
   const over: Excess[] = [];
+  const shared: Shared[] = [];
   const unrouted: Invocation[] = [];
   const reached = new Set<Route>();
   /** Each counted invocation's bound, and why. */
@@ -238,7 +253,12 @@ export function holdCount(invocations: readonly Invocation[]): Count {
   }
   const alarms = invocations.filter((i) => i.name === "alarm" && held.has(i));
   for (const [inv, { bound, by }] of held) {
-    // An alarm's calls are its own: the trace never parents a request's under it.
+    // An alarm's calls are its own: the trace never parents a request's under it. Beside means an
+    // alarm of the same Worker, not of the same object: workerd mis-parents only within one
+    // Durable Object, but nothing in the trace names an invocation's object (attributes empty, a
+    // Durable Object's URL is its route's), so a request shares with every alarm of its Worker
+    // running then, and its slack is the sum of their budgets. `shared` reports each such request,
+    // so one that keeps living on that slack shows.
     const beside =
       inv.name === "alarm"
         ? []
@@ -261,6 +281,14 @@ export function holdCount(invocations: readonly Invocation[]): Count {
       inv.subrequests + beside.reduce((n, a) => n + a.subrequests, 0);
     const together =
       bound + beside.reduce((n, a) => n + (held.get(a)?.bound ?? 0), 0);
+    shared.push({
+      invocation: inv,
+      own,
+      bound,
+      counted,
+      together,
+      alarms: beside.length,
+    });
     if (counted > together)
       over.push({
         invocation: inv,
@@ -273,7 +301,7 @@ export function holdCount(invocations: readonly Invocation[]): Count {
   for (const [role, table] of Object.entries(TABLES))
     for (const r of table.routes.flat())
       if (!reached.has(r)) unreached.push(`${role} ${r.method} ${r.path}`);
-  return { invocations, over, unrouted, unreached };
+  return { invocations, over, shared, unrouted, unreached };
 }
 
 /**
@@ -363,6 +391,10 @@ export function summarizeCount(c: Count): string[] {
   }
   return [
     ...[...most].map(([k, n]) => `${k}: ${String(n)}`),
+    ...c.shared.map(
+      (h) =>
+        `shared with ${String(h.alarms)} alarm(s): ${h.invocation.worker} ${h.invocation.name} ${h.invocation.url ?? ""}: ${String(h.own)} of ${String(h.invocation.subrequests)} its own (bound ${String(h.bound)}), ${String(h.counted)} together (bound ${String(h.together)})`,
+    ),
     `${String(c.unreached.length)} routes not reached`,
   ];
 }
