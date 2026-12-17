@@ -8,6 +8,8 @@ import { principal, service, type Route } from "@githost/lib/route-table";
 const MANAGE = [
   service(["repo"], "codespaces"),
   service(["auth"], "codespaces"),
+  // auth's, for a person's own account: every secret there is "selected", as on GitHub.
+  service(["auth"], "codespaces-user"),
 ];
 const NAME = ":name";
 
