@@ -17,6 +17,7 @@ import { recordedSession } from "../provenance/session.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
+import { visibleAmong } from "../packs/readable-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
@@ -122,6 +123,14 @@ function applyRefs(
 ): Refs.Result[] {
   const first =
     write.choosesDefault === true && !RefsSql.hasBranches(access.context.sql);
+  // What a clone may reach already, before the write: a ref moved to one brings nothing new to reach.
+  const reachable =
+    write.visibleOnly === true
+      ? new Set<string>()
+      : visibleAmong(
+          access.context,
+          commands.flatMap((c) => (c.new === ZERO_OID ? [] : [c.new])),
+        );
   const results = RefsSql.apply(
     access.context.sql,
     commands,
@@ -151,7 +160,12 @@ function applyRefs(
       ),
       moved:
         write.visibleOnly !== true &&
-        commands.some((c, i) => results[i]?.ok === true && c.new !== ZERO_OID),
+        commands.some(
+          (c, i) =>
+            results[i]?.ok === true &&
+            c.new !== ZERO_OID &&
+            !reachable.has(c.new),
+        ),
     },
     now,
   );

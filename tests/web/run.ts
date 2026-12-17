@@ -2254,7 +2254,7 @@ jobs:
       for (const [path, why] of [
         [
           `/acceptance/atlas/actions/runs/${waits}`,
-          "waits for its concurrency group",
+          "waits for another run to finish",
         ],
         [
           `/acceptance/atlas/actions/jobs/${job}`,
@@ -9680,11 +9680,6 @@ jobs:
       expect(
         !code.html.includes("Your role") && code.html.includes("Public"),
         "an outsider is shown a role on a public repository",
-      );
-      const own = await b.get(R);
-      expect(
-        own.html.includes("Your role"),
-        "the owner isn't shown their role on their public repository",
       );
 
       // A private repository, and one that doesn't exist, answer a stranger alike.

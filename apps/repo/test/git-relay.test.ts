@@ -116,7 +116,35 @@ describe("RepoService's relay of a clone's wait", () => {
     });
   });
 
-  it("relays the pack with its length after the plan", async () => {
+  it("relays the stored pack, its pack line with it, for the plan after the wait", async () => {
+    const concat = {
+      packs: ["r1/cover.pack"],
+      objects: 1,
+      scope: { read: ["r1"], keys: ["r1/cover.pack"], forget: [] },
+      grant: "g",
+    };
+    const plans: unknown[] = [];
+    const got = await read(
+      waited(
+        linesOf({ stream: STREAM, concat, bytes: 14 }),
+        (plan) => {
+          plans.push(plan);
+          return Promise.resolve(
+            streamOf(
+              JSON.stringify({ pack: true, bytes: 14 }) + "\nPACK the cover",
+            ),
+          );
+        },
+        noBuild,
+      ),
+    );
+    expect(plans).toEqual([{ stream: STREAM, concat, bytes: 14 }]);
+    expect(got).toEqual({
+      text: JSON.stringify({ pack: true, bytes: 14 }) + "\nPACK the cover",
+    });
+  });
+
+  it("says the stored pack's error as a line, and ends", async () => {
     const concat = {
       packs: ["r1/cover.pack"],
       objects: 1,
@@ -126,12 +154,12 @@ describe("RepoService's relay of a clone's wait", () => {
     const got = await read(
       waited(
         linesOf({ stream: STREAM, concat, bytes: 14 }),
-        () => Promise.resolve(streamOf("PACK the cover")),
+        () => Promise.resolve({ error: "githost: the readers are full" }),
         noBuild,
       ),
     );
     expect(got).toEqual({
-      text: JSON.stringify({ pack: true, bytes: 14 }) + "\nPACK the cover",
+      text: JSON.stringify({ error: "githost: the readers are full" }) + "\n",
     });
   });
 

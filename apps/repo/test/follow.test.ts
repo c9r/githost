@@ -334,6 +334,39 @@ describe("followPack", () => {
     ).rejects.toThrow(/no longer has this pack's build/);
   });
 
+  it("ends a flight built in memory from its end object, whose last part carries no end of its own", async () => {
+    // The last part, 10 bytes short of its plan, without metadata: its end is `<prefix>/end`.
+    const f = await stored(34);
+    const prefix = `flights/${f.repo}/${f.plan.hash}`;
+    const follow = () =>
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: f.repo,
+          prefix,
+          plan: f.plan,
+          sleep: soon,
+          open: async () => "unknown",
+        }),
+      );
+    // Without it, the engine's forgotten flight has no end to give.
+    await expect(follow()).rejects.toThrow(/no longer has this pack's build/);
+    await env.packs.put(
+      `${prefix}/end`,
+      JSON.stringify({ total: 34, trailer: f.trailer, parts: f.parts }),
+    );
+    onTestFinished(async () => {
+      await env.packs.delete(`${prefix}/end`);
+    });
+    expect(await follow()).toEqual(f.pack);
+    // One that doesn't add up is said, never taken.
+    await env.packs.put(
+      `${prefix}/end`,
+      JSON.stringify({ total: 34, trailer: "nope", parts: f.parts }),
+    );
+    await expect(follow()).rejects.toThrow(/end object doesn't add up/);
+  });
+
   it("relays a finished flight the engine forgot whole from R2, however many parts are left, within PARTS_MAX + PART_LOOKS GETs", async () => {
     const f = await stored(8 + 21 * 16, { meta: true });
     expect(f.parts).toBe(22);
@@ -565,7 +598,7 @@ describe("followAnswer", () => {
     );
   });
 
-  it("says it's alive after KEEPALIVE_MS of nothing new, until the pack's first byte", async () => {
+  it("says how long it has waited before the engine counts, then only that it's alive, until the pack's first byte", async () => {
     const f = await stored(34);
     // A clock that moves a second each time it's read: the quiet lines are seconds apart.
     let t = 0;
@@ -581,6 +614,8 @@ describe("followAnswer", () => {
           open: async () =>
             events([
               ...Array.from({ length: 12 }, () => ({})),
+              { progress: { counted: 7, written: 0 } },
+              ...Array.from({ length: 12 }, () => ({})),
               { stored: 0 },
               // Once the pack's bytes go, they keep git's line alive themselves.
               ...Array.from({ length: 12 }, () => ({})),
@@ -594,8 +629,16 @@ describe("followAnswer", () => {
     );
     const text = new TextDecoder("latin1").decode(out);
     const head = text.slice(0, text.indexOf("PACK:"));
-    expect(head.length).toBeGreaterThan(0);
-    expect(head.replaceAll("P:", "")).toBe("");
+    const [waited = "", counted = ""] = head.split("P:Counting objects: 7\r");
+    // Before the count: how long, rewritten in place; a tick at least, none after a second's gap.
+    const ticks = waited.split("P:").filter((l) => l !== "");
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const t of ticks)
+      expect(t).toMatch(
+        /^githost: waiting for the pack to be built, \d+ s so far\r$/,
+      );
+    // After it: empty keepalives, then the count closed.
+    expect(counted.replaceAll("P:", "")).toBe("Counting objects: 7, done.\n");
     expect(out.slice(head.length + "PACK:".length)).toEqual(f.pack);
   });
 

@@ -84,6 +84,10 @@ pub struct Session {
     /// Worked out again at each launch (a respawn keeps it, a resume makes a new one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_control_url: Option<String>,
+    /// Without a link, why not, as its log last said (harness.rs `remote_problem`): reported
+    /// beside the session, so the owner hears that Remote Control didn't start, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_control_problem: Option<String>,
     /// What its role's program gives it (kit.rs), kept for every launch of the session.
     #[serde(default)]
     pub kit: crate::kit::Kit,
@@ -619,6 +623,7 @@ pub const REMOTE_CONTROL_HOSTS: &[&str] = &[
 pub fn remote_control_denies(
     person: &Path,
     workdir: &Path,
+    tmp: &Path,
     githostd: &Path,
     doors: &[&str],
 ) -> Vec<String> {
@@ -633,7 +638,6 @@ pub fn remote_control_denies(
         format!("Edit({})", abs(&person.join(".gitconfig"))),
         format!("Edit({})", abs(&person.join(".bashrc"))),
         format!("Edit({})", abs(&person.join(".profile"))),
-        format!("Edit({}/**)", abs(githostd)),
         format!("Edit({work}/.claude/**)"),
         format!("Edit({work}/**/.claude/**)"),
         format!("Edit({work}/.mcp.json)"),
@@ -643,6 +647,14 @@ pub fn remote_control_denies(
         format!("Edit({work}/**/.git/config)"),
         format!("Edit({work}/**/.git/hooks/**)"),
     ];
+    for own in githostd_own(githostd, &[workdir, tmp]) {
+        let own = abs(&own);
+        rules.push(format!("Edit({own})"));
+        rules.push(format!("Edit({own}/**)"));
+    }
+    for name in GITHOSTD_SECRET {
+        rules.push(format!("Read({})", abs(&githostd.join(name))));
+    }
     for d in doors {
         let rule = format!("WebFetch(domain:{})", host_of(d));
         if !rules.contains(&rule) {
@@ -651,6 +663,65 @@ pub fn remote_control_denies(
     }
     rules
 }
+
+/// What githostd keeps in its own folder by name, whether or not it's there yet: its state, its
+/// token, its socket and records, the login's lease, each session's settings and its clones.
+const GITHOSTD_OWN: &[&str] = &[
+    "config.json",
+    "state.json",
+    "runner-token",
+    "githostd.sock",
+    "helper-addr",
+    "records.jsonl",
+    "browsers.log",
+    LEASE_FILE,
+    "sessions",
+    "clones",
+];
+
+/// githostd's own entries in its folder, each kept from a session's tools: the names it keeps, and
+/// whatever else is there when the session starts, except the folders a session writes in (its
+/// agent's folder and its temporary one, which live in githostd's folder in a container: a deny on
+/// the whole folder made the session's sandbox read-only everywhere, githost.ai, 17 Dec). Along the
+/// way down to each of those, whatever sits beside it is kept from the session too: another
+/// agent's folder, another session's temporary one. (Remote Control runs only in a container, one
+/// agent to it, where there are none; this keeps it so anywhere.)
+fn githostd_own(githostd: &Path, writes: &[&Path]) -> Vec<PathBuf> {
+    let mut names: Vec<std::ffi::OsString> =
+        GITHOSTD_OWN.iter().map(std::ffi::OsString::from).collect();
+    for n in entries(githostd) {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    let mut own = Vec::new();
+    for n in names {
+        beside(&githostd.join(n), writes, &mut own);
+    }
+    own
+}
+
+/// `p` if no folder a session writes in is at or under it; otherwise, for a folder above one,
+/// what's beside the way down, the same way.
+fn beside(p: &Path, writes: &[&Path], own: &mut Vec<PathBuf>) {
+    if !writes.iter().any(|w| w.starts_with(p)) {
+        own.push(p.to_path_buf());
+    } else if !writes.contains(&p) {
+        for n in entries(p) {
+            beside(&p.join(n), writes, own);
+        }
+    }
+}
+
+fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
+    std::fs::read_dir(dir)
+        .map(|es| es.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default()
+}
+
+/// What githostd keeps that a session may not even read: its own credential to githost, the
+/// address of the helper that answers for it, and the login's lease.
+const GITHOSTD_SECRET: &[&str] = &["runner-token", "helper-addr", LEASE_FILE];
 
 /// The host of a URL: `http://login.internal:80/x` is `login.internal`.
 fn host_of(url: &str) -> &str {
@@ -1568,6 +1639,7 @@ impl Runner {
                 settings["permissions"]["deny"] = json!(remote_control_denies(
                     &self.person,
                     &s.workdir,
+                    &tmp,
                     &self.home,
                     &[&c.gateway, c.login_door()],
                 ));
@@ -1679,6 +1751,20 @@ impl Runner {
                 json!({ "warning": format!("trusting {}: {e}", s.workdir.display()) }),
             );
         }
+        // The one-time "Enable Remote Control?" can't be asked of a session with no terminal, as
+        // `claude --bg` starts it; the owner said yes by opting the agent in. Only in a container:
+        // on a person's own computer the state file is theirs, and so is the question, for every
+        // session they start there. `state_file` is githostd's own HOME's, which is the sessions'
+        // in a container (they run as githostd's user); a launch as another user would need its own.
+        if s.agent.remote_control
+            && self.cfg.container.is_some()
+            && let Err(e) = crate::trust::consent_to_remote_control(&crate::trust::state_file())
+        {
+            record(
+                &self.home,
+                json!({ "warning": format!("answering Remote Control's question: {e}") }),
+            );
+        }
         Ok(Launch {
             workdir: s.workdir.clone(),
             prompt,
@@ -1764,18 +1850,23 @@ impl Runner {
         }
         let env = self.base_env();
         let began = Instant::now();
-        let url = loop {
-            if let Some(u) = self.claude.remote_url(&s.native, &env) {
-                break Some(u);
-            }
-            if began.elapsed() >= wait {
-                break None;
+        let (url, problem) = loop {
+            let (u, p) = self.claude.remote_url(&s.native, &env);
+            if u.is_some() || began.elapsed() >= wait {
+                break (u, p.map(str::to_string));
             }
             std::thread::sleep(Duration::from_millis(500));
         };
+        if problem.is_some() && problem != s.remote_control_problem {
+            record(
+                &self.home,
+                json!({ "session": session, "agent": s.agent.login, "remote_control": problem }),
+            );
+        }
         self.with_state(|st| {
             if let Some(x) = st.sessions.get_mut(session) {
                 x.remote_control_url = url.clone();
+                x.remote_control_problem = problem.clone();
             }
         });
         url
@@ -2017,6 +2108,25 @@ impl Runner {
         Ok(())
     }
 
+    /// For waking `session`: the others running, not counting it. One still marked running whose
+    /// process is gone (a container that started again holds its state but none of its processes)
+    /// would otherwise take its own place, and a runner of one session, as every container is,
+    /// would refuse to wake the only agent it has.
+    fn at_capacity_besides(&self, session: &str) -> Res<()> {
+        let others = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .values()
+            .filter(|s| s.state == "running" && s.session != session)
+            .count();
+        if others >= self.cfg.capacity {
+            return Err(at_capacity(self.cfg.capacity));
+        }
+        Ok(())
+    }
+
     fn check_disk(&self) -> Res<()> {
         let root = self.root();
         let _ = std::fs::create_dir_all(&root);
@@ -2199,6 +2309,7 @@ impl Runner {
             plugin: self.budget_plugin().is_ok(),
             kit: job.kit.clone().unwrap_or_default(),
             remote_control_url: None,
+            remote_control_problem: None,
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         // Capacity is checked again as the slot is taken: other agents' starts run alongside.
@@ -2652,6 +2763,7 @@ impl Runner {
             plugin,
             kit: job.kit.clone().unwrap_or_default(),
             remote_control_url: None,
+            remote_control_problem: None,
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
@@ -2766,7 +2878,7 @@ impl Runner {
                 job.agent.login
             ));
         }
-        self.at_capacity()?;
+        self.at_capacity_besides(&session)?;
         self.check_disk()?;
         self.token_for(&session)?;
         // Said after what's unheard is noted: it's worked out again at each wake, never repeated.
@@ -3415,6 +3527,9 @@ impl Runner {
                 if let Some(u) = &s.remote_control_url {
                     v["remote_control_url"] = json!(u);
                 }
+                if let Some(p) = &s.remote_control_problem {
+                    v["remote_control_problem"] = json!(p);
+                }
                 v
             })
             .collect();
@@ -3751,6 +3866,7 @@ impl Runner {
                 plugin: false,
                 kit: crate::kit::Kit::default(),
                 remote_control_url: None,
+                remote_control_problem: None,
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(
@@ -4082,6 +4198,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// In a container the agent's folder and its temporary one are inside githostd's: githostd's own
+    /// entries are kept from the session's tools, never those two (a deny on the whole of githostd's
+    /// folder left the first live session unable to write anywhere).
+    #[test]
+    fn a_remote_control_session_writes_its_folders_inside_githostds() {
+        let d = std::env::temp_dir().join(format!("githostd-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let home = d.join(".githostd");
+        let work = home.join("agents").join("githost").join("lead");
+        let tmp = home.join("tmp").join("s1");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(home.join("state.json"), "{}").unwrap();
+        std::fs::write(home.join("objects.waking"), "").unwrap();
+        let other = home.join("agents").join("githost").join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(home.join("tmp").join("s0")).unwrap();
+        let deny = remote_control_denies(&d, &work, &tmp, &home, &[]);
+        let abs = |p: &Path| format!("/{}", p.display());
+        let (h, w, t) = (abs(&home), abs(&work), abs(&tmp));
+        for rule in [
+            format!("Edit({h}/state.json)"),
+            format!("Edit({h}/runner-token)"),
+            format!("Edit({h}/objects.waking)"),
+            format!("Edit({h}/sessions/**)"),
+            format!("Edit({h}/{LEASE_FILE})"),
+            format!("Edit({})", abs(&other)),
+            format!("Edit({h}/tmp/s0/**)"),
+            format!("Read({h}/runner-token)"),
+            format!("Read({h}/helper-addr)"),
+            format!("Read({h}/{LEASE_FILE})"),
+        ] {
+            assert!(deny.contains(&rule), "{rule} in {deny:?}");
+        }
+        // No rule names githostd's folder itself, or any folder the session writes in or above it.
+        for rule in &deny {
+            let Some(path) = rule
+                .strip_prefix("Edit(")
+                .and_then(|r| r.strip_suffix(')'))
+                .map(|r| r.trim_end_matches("/**"))
+            else {
+                continue;
+            };
+            for write in [&w, &t] {
+                assert!(
+                    !write.starts_with(path) || path.starts_with(&format!("{w}/")),
+                    "{rule} covers {write}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_remote_control_sandbox_hides_the_login_and_never_runs_unsandboxed() {
         let person = Path::new("/srv/person");
@@ -4126,6 +4295,7 @@ mod tests {
         let deny = remote_control_denies(
             person,
             Path::new("/srv/person/agents/lead"),
+            Path::new("/srv/person/.githostd/tmp/s1"),
             Path::new("/srv/person/.githostd"),
             &["http://gateway.internal", "http://login.internal:80/"],
         );
@@ -4133,7 +4303,8 @@ mod tests {
             "Read(//srv/person/.claude/.credentials.json)",
             "Edit(//srv/person/.claude/.credentials.json)",
             "Edit(//srv/person/.claude/**)",
-            "Edit(//srv/person/.githostd/**)",
+            "Edit(//srv/person/.githostd/runner-token)",
+            "Edit(//srv/person/.githostd/sessions/**)",
             "Edit(//srv/person/agents/lead/**/.git/hooks/**)",
             "WebFetch(domain:gateway.internal)",
             "WebFetch(domain:login.internal)",
@@ -4301,6 +4472,40 @@ mod tests {
         // Kept for a githostd started again in this container start.
         let again = adopt_login(&d.join("githostd"), &r.person);
         assert!(again.others && again.held.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_session_marked_running_whose_process_is_gone_can_still_be_woken() {
+        let d = std::env::temp_dir().join(format!("githostd-capacity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("githostd")).unwrap();
+        let cfg = Config {
+            capacity: 1,
+            ..Config::default()
+        };
+        let r = Runner::new(d.join("githostd"), cfg, "t", None);
+        let session = |id: &str, login: &str| -> Session {
+            serde_json::from_value(json!({
+                "session": id, "agent": { "login": login },
+                "native": { "id": "", "session_id": format!("n-{id}") }, "nonce": "n",
+                "workdir": d.join(id), "state": "running", "started": 0, "plugin": true
+            }))
+            .unwrap()
+        };
+        // A container started again: its state says running, and no process is.
+        r.with_state(|st| {
+            st.sessions.insert("s1".into(), session("s1", "o/a"));
+        });
+        assert!(r.at_capacity().is_err(), "a new session has no room");
+        assert!(r.at_capacity_besides("s1").is_ok(), "its own wake does");
+        r.with_state(|st| {
+            st.sessions.insert("s2".into(), session("s2", "o/b"));
+        });
+        assert!(
+            r.at_capacity_besides("s1").is_err(),
+            "another running session still takes the place"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

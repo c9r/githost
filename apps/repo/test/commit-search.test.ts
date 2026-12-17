@@ -245,6 +245,8 @@ describe("commit search's index", () => {
         indexedTip: oid(6),
         walkTip: null,
         frontier: [],
+        failures: 0,
+        retryAt: undefined,
       });
       expect(await found(c, { q: "header" })).toHaveLength(2);
       // A push walks its new commit only: the indexed tip hidden.
@@ -258,14 +260,22 @@ describe("commit search's index", () => {
     });
   });
 
-  it("reads a deep history in steps of one page each, and keeps its place when a step fails", async () => {
-    const commits = Array.from({ length: 1200 }, (_, i) =>
+  it("reads a deep history in steps of one page each, keeps its place when a step fails, and backs off", async () => {
+    const commits = Array.from({ length: 1201 }, (_, i) =>
       commit(i + 1, i, i === 0 ? [] : [i], "change " + String(i + 1)),
     );
     const h: History = {
-      commits: new Map(commits.map((c) => [c.oid, c])),
+      commits: new Map(commits.slice(0, 1200).map((c) => [c.oid, c])),
       logs: [],
       fail: undefined,
+    };
+    /** Let a failure's wait pass, and make a step due. */
+    const waited = (c: Repo.Context): void => {
+      CommitsSql.setWalk(c.sql, {
+        ...CommitsSql.selectWalk(c.sql),
+        retryAt: Date.now() - 1,
+      });
+      PacksSql.setWork(c.sql, "commits", Date.now() - 1);
     };
     await repository(9402, h);
     await inRepo(9402, async (c) => {
@@ -273,28 +283,57 @@ describe("commit search's index", () => {
       PacksSql.setWork(c.sql, "commits", Date.now() - 1);
       await CommitsOps.walk(c);
       expect(CommitsSql.selectWalk(c.sql).frontier).toEqual([oid(700)]);
-      // The engine fails: the walk keeps its place, tried again later.
+      // The engine fails: the walk keeps its place, and waits an hour.
       h.fail = 503;
       PacksSql.setWork(c.sql, "commits", Date.now() - 1);
       await CommitsOps.walk(c);
-      expect(CommitsSql.selectWalk(c.sql).frontier).toEqual([oid(700)]);
-      expect(PacksSql.selectWork(c.sql, "commits") ?? 0).toBeGreaterThan(
-        Date.now() + 60_000,
-      );
-      // Meanwhile a search says it's incomplete, and finds what's indexed.
+      const failed = CommitsSql.selectWalk(c.sql);
+      expect(failed).toMatchObject({ frontier: [oid(700)], failures: 1 });
+      expect(failed.retryAt ?? 0).toBeGreaterThan(Date.now() + 59 * 60_000);
+      expect(PacksSql.selectWork(c.sql, "commits")).toBe(failed.retryAt);
+      // A search says it's incomplete, finds what's indexed, and asks for nothing sooner.
       const r = await readAction(call(c), "searchCommits", { q: "change" });
       expect(r).toMatchObject({
         ok: true,
         value: { total_count: 500, incomplete_results: true, indexed: null },
       });
+      expect(PacksSql.selectWork(c.sql, "commits")).toBe(failed.retryAt);
+      // A push doesn't hurry it: its step is put off to the wait's end, reading nothing.
       h.fail = undefined;
-      expect(await walkAll(c)).toBe(2);
+      const next = commits[1200];
+      if (next === undefined) throw new Error("no commit 1201");
+      h.commits.set(next.oid, next);
+      moveMain(c, oid(1200), oid(1201));
+      PacksSql.setWork(c.sql, "commits", Date.now() - 1);
+      await CommitsOps.walk(c);
+      expect(h.logs).toHaveLength(2);
+      expect(PacksSql.selectWork(c.sql, "commits")).toBe(failed.retryAt);
+      // The hour passes and it fails again: six hours.
+      h.fail = 503;
+      waited(c);
+      await CommitsOps.walk(c);
+      const again = CommitsSql.selectWalk(c.sql);
+      expect(again.failures).toBe(2);
+      expect(again.retryAt ?? 0).toBeGreaterThan(Date.now() + 5 * 60 * 60_000);
+      // Then it reads again: from its place, then the pushed commit, its failures forgotten.
+      h.fail = undefined;
+      waited(c);
+      expect(await walkAll(c)).toBe(3);
       expect(h.logs.map((p) => p["start"])).toEqual([
         [oid(1200)],
         [oid(700)],
         [oid(700)],
+        [oid(700)],
         [oid(200)],
+        [oid(1201)],
       ]);
+      expect(CommitsSql.selectWalk(c.sql)).toEqual({
+        indexedTip: oid(1201),
+        walkTip: null,
+        frontier: [],
+        failures: 0,
+        retryAt: undefined,
+      });
       expect(
         await readAction(call(c), "searchCommits", { q: "change" }),
       ).toMatchObject({
@@ -302,7 +341,7 @@ describe("commit search's index", () => {
         value: {
           total_count: 1000,
           incomplete_results: false,
-          indexed: oid(1200),
+          indexed: oid(1201),
         },
       });
     });

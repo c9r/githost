@@ -243,6 +243,9 @@ pub struct Ready {
     pub secrets: Vec<String>,
     /// It reads secrets in a way that names none: it needs every one its run may have.
     pub all_secrets: bool,
+    /// The Container size its `runs-on` names (runs_on.rs SIZES); none for the default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
 }
 
 /// Which workflows an event starts, each with its jobs.
@@ -498,13 +501,13 @@ fn sibling_failed(wf: &Workflow, base: &Scope, jobs: &[JobNow], j: &JobNow) -> b
     jobs.iter().filter(|q| q.id == j.id && q.key != j.key && q.state == State::Done && q.result() == "failure").any(|q| written || !matches!(machine(job, &job_scope(base, job, jobs, q)), Err((true, _))))
 }
 
-/// Whether githost has the machine the job's `runs-on` asks for. If not, why, and whether that's for
-/// want of one (true) or because the expression is wrong.
-fn machine(job: &Job, scope: &Scope) -> Result<(), (bool, String)> {
+/// The size of the machine the job's `runs-on` asks for (none: the default), if githost has it. If
+/// not, why, and whether that's for want of one (true) or because the expression is wrong.
+fn machine(job: &Job, scope: &Scope) -> Result<Option<&'static str>, (bool, String)> {
     let (missing, why) = match expr::eval_deep(&job.runs_on, scope) {
-        Ok(v) => match crate::runs_on::refusal(&v) {
-            None => return Ok(()),
-            Some(m) => (true, m),
+        Ok(v) => match crate::runs_on::machine(&v) {
+            Ok(size) => return Ok(size),
+            Err(m) => (true, m),
         },
         Err(e) => (false, e.to_string()),
     };
@@ -562,9 +565,10 @@ fn turn(wf: &Workflow, i: &StepIn, base: &Scope, jobs: &[JobNow], n: usize) -> T
     if let Some(u) = &job.unsupported {
         return wrong(u.clone());
     }
-    if let Err((_, why)) = machine(job, &scope) {
-        return wrong(why);
-    }
+    let instance = match machine(job, &scope) {
+        Ok(size) => size.map(str::to_string),
+        Err((_, why)) => return wrong(why),
+    };
     let most = expr::to_number(&now.strategy["max-parallel"]);
     let active = jobs.iter().filter(|q| q.id == now.id && q.state == State::Active).count();
     if job.strategy.is_some() && most.is_finite() && most >= 1.0 && active as f64 >= most {
@@ -579,7 +583,7 @@ fn turn(wf: &Workflow, i: &StepIn, base: &Scope, jobs: &[JobNow], n: usize) -> T
         Err(e) => return wrong(format!("jobs.{}.continue-on-error: {e}", job.id)),
     };
     let (names, all_secrets) = secrets(wf, job, &scope);
-    Turn::Ready(Box::new(Ready { key: now.key.clone(), needs, concurrency, continues, secrets: names.into_iter().collect(), all_secrets }))
+    Turn::Ready(Box::new(Ready { key: now.key.clone(), needs, concurrency, continues, secrets: names.into_iter().collect(), all_secrets, instance }))
 }
 
 fn holds(job: &Job, scope: &Scope) -> Result<bool, String> {

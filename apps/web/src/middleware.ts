@@ -2,7 +2,8 @@ import { defineMiddleware } from "astro:middleware";
 import { verifiable } from "@githost/auth/credential";
 import { HttpError } from "@githost/lib/http-error";
 import { count as countUnread } from "@githost/repo/inbox";
-import { BUDGET, Budget } from "./lib/budget";
+import { BUDGET, Budget, serverTiming } from "./lib/budget";
+import type { Env } from "./cloudflare";
 import { api } from "./lib/api";
 import {
   addressKey,
@@ -12,12 +13,14 @@ import {
   type Identity,
 } from "./lib/services/identity";
 import { services } from "./lib/services/request";
+import { timedEnv } from "./lib/services/timed";
 import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
 import { imageProxy } from "./lib/image-proxy/serve";
+import { ZONE_COOKIE, onlyZoneCookie, runInZone, zoneOf } from "./lib/zone";
 import {
   RENDER_HEADER,
   STRANGER_TTL_S,
@@ -143,7 +146,30 @@ async function signImages(res: Response): Promise<Response> {
 /** Addresses this isolate has seen go over the AnonLimiter, and until when (identity.ts). */
 const over = new Map<string, number>();
 
-export const onRequest = defineMiddleware(async (ctx, next) => {
+/** Cloudflare's guess at the zone of the address a request came from (`request.cf.timezone`). */
+function guessedZone(request: Request): string | undefined {
+  const cf: unknown = Reflect.get(request, "cf");
+  const zone: unknown =
+    typeof cf === "object" && cf !== null
+      ? Reflect.get(cf, "timezone")
+      : undefined;
+  return typeof zone === "string" ? zone : undefined;
+}
+
+// Every request runs in its reader's zone (lib/zone.ts), which lib/format.ts writes moments in.
+export const onRequest = defineMiddleware((ctx, next) => {
+  const slot = {
+    zone: zoneOf(ctx.cookies.get(ZONE_COOKIE)?.value, guessedZone(ctx.request)),
+  };
+  return runInZone(slot, () => handle(ctx, next, slot));
+});
+
+const handle = async (
+  ctx: Parameters<Parameters<typeof defineMiddleware>[0]>[0],
+  next: Parameters<Parameters<typeof defineMiddleware>[0]>[1],
+  slot: { zone: string | undefined },
+): Promise<Response> => {
+  const began = Date.now();
   // An outside image from rendered Markdown (lib/image-proxy/serve.ts): no session, no page view,
   // its own few subrequests, and nothing of the viewer's goes out with it.
   if (ctx.url.pathname.startsWith(PROXY_PREFIX)) {
@@ -184,6 +210,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // and past the budget the page fails (in every mode: no UI page needs more).
   const budget = new Budget(BUDGET, true);
   budget.label = `UI ${ctx.url.pathname}`;
+  // The page's bindings, each call timed into its budget for the Server-Timing header.
+  let timedBound: Promise<Env> | undefined;
+  const pageEnv = (): Promise<Env> =>
+    (timedBound ??= boundEnv().then((e) => timedEnv(e, budget)));
   // Read-your-writes across a redirect: the browser's bookmark goes on every directory read, and a
   // render that wrote hands the new one back (lib/bookmark.ts).
   const bookmarks = new Bookmarks(
@@ -245,7 +275,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // page renders, the 429 page included.
   const setServices = (): void => {
     ctx.locals.services = services({
-      env: boundEnv,
+      env: pageEnv,
       seal,
       viewerId,
       rid,
@@ -386,7 +416,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     read || (ctx.locals.me === null && signInRead(ctx.request.method, path));
   // A truly anonymous GET of a repository's page may be served from, and fill, the edge cache:
   // keyed by the URL alone, so only requests whose render depends on nothing but the URL may touch
-  // it. That means no Authorization and no Cookie header at all, not just no session: a render can
+  // it. That means no Authorization and no Cookie header but the zone's, not just no session: a render can
   // read any cookie it's sent (the read-your-writes bookmark does today), and the next cookie
   // someone adds that changes a page must not carry one visitor's page to another through here.
   const cacheable =
@@ -394,7 +424,11 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.request.method === "GET" &&
     session === null &&
     !ctx.request.headers.has("authorization") &&
-    !ctx.request.headers.has("cookie");
+    onlyZoneCookie(ctx.request.headers.get("cookie"));
+  // A render that may be kept for someone else writes no one's zone: its moments read relative,
+  // and each browser writes the rest in its own (Layout's script). The zone cookie alone doesn't
+  // stop a page being kept: such a render never reads it.
+  if (cacheable || rendering) slot.zone = undefined;
   const cacheKey = new Request(ctx.url.origin + path + ctx.url.search);
   // A repository's page goes to Workers Caching (lib/stranger-pages.ts); a profile to the named cache.
   const repoPage = repositoryRead(ctx.request.method, path);
@@ -542,6 +576,11 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       : null;
   if (flashed !== null) res.headers.append("set-cookie", flashed);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
+  // What the page waited on, to its headers: read in the viewer's own devtools.
+  res.headers.set(
+    "server-timing",
+    serverTiming(Date.now() - began, budget.took),
+  );
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   res.headers.set("x-frame-options", "DENY");
@@ -577,4 +616,4 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     res.headers.set("x-githost-web-subrequests", String(budget.used));
   }
   return res;
-});
+};

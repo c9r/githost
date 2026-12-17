@@ -119,6 +119,8 @@ interface StatusSessionNow {
   readonly until: number | null;
   /** The runner's or Claude Code's own words, as a failure's or a lost runner's; null for none. */
   readonly detail: string | null;
+  /** Who stopped or retired it, by account id: an ended moment's, when someone did; null otherwise. */
+  readonly by: number | null;
   readonly at: number;
 }
 

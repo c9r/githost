@@ -1236,6 +1236,16 @@ function commentId(sql: SqlStorage, path: string): number {
     .one().id;
 }
 
+/** A comment file's id, if it was ever given one: a lookup that never gives one. */
+function selectCommentId(sql: SqlStorage, path: string): number | undefined {
+  return sql
+    .exec<{ id: number }>(
+      "SELECT id FROM record_comment_ids WHERE path = ?",
+      path,
+    )
+    .toArray()[0]?.id;
+}
+
 // ---- noted (read-your-writes) ----
 
 /** Keep what `path`'s live row was before githost's own commit replaces it, once per pending pass. */
@@ -1507,6 +1517,7 @@ export {
   selectRecentIssues,
   RECENT_ISSUES,
   commentId,
+  selectCommentId,
   setCommentReach,
   selectCommentReach,
   noteWas,

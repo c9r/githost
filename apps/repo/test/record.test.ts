@@ -1478,17 +1478,34 @@ describe("record: whom a diff tells", () => {
           ];
         });
     });
+    // The comment, quoted from its row by its id (never from the event), and taken back by its id.
+    const said = "wrote:comment:1500000001";
+    const words = JSON.stringify({
+      by: 12,
+      at: SECOND,
+      words: "On it.",
+      more: false,
+      passages: [],
+    });
+    const posted = [
+      { comments: "0", [said]: "" },
+      { comments: "1", [said]: words },
+    ];
+    const deleted = [
+      { comments: "1", [said]: "" },
+      { comments: "0", [said]: "" },
+    ];
     expect(out.filter(([id]) => id === "13")).toEqual([
       // Assigned, and the only card in its column.
       ["13", "assign", { assigned: "0" }, { assigned: "1" }],
-      ["13", "comment", { comments: "0" }, { comments: "1" }],
-      ["13", "comment", { comments: "1" }, { comments: "0" }],
+      ["13", "comment", ...posted],
+      ["13", "comment", ...deleted],
       ["13", "assign", { assigned: "1" }, { assigned: "0" }],
     ]);
     // Its filer: the same comment and its undoing, then the goal, closed with nobody on it.
     expect(out.filter(([id]) => id === "7")).toEqual([
-      ["7", "comment", { comments: "0" }, { comments: "1" }],
-      ["7", "comment", { comments: "1" }, { comments: "0" }],
+      ["7", "comment", ...posted],
+      ["7", "comment", ...deleted],
       ["7", "goal_closed", { state: "open" }, { state: "closed" }],
     ]);
   });
@@ -4676,6 +4693,41 @@ describe("a role's guide (GET /record/guide)", () => {
       ].join("\n"),
     ).flatMap((l) => (l.path === undefined ? [] : [l.path]));
     expect(paths).toEqual(["a.md", "f.md", "g.md", "h.md"]);
+  });
+
+  it("reads the program's AGENTS.md, and a CLAUDE.md as Claude Code would: alone, importing AGENTS.md, or after it", () => {
+    const read = new Map<string, string | null>([
+      ["style.md", "Write plainly.\n"],
+    ]);
+    const program = (agents: string | null, claude: string | null) => {
+      const tops = RecordGuide.agentFiles(agents, claude);
+      return {
+        files: tops.map((t) => t.name),
+        imports: RecordGuide.importsOf(tops),
+        text: RecordGuide.programOf(tops, read),
+      };
+    };
+    expect(program(null, null)).toEqual({ files: [], imports: [], text: null });
+    // AGENTS.md alone, its import in place.
+    expect(program("# Rules\n@style.md\n", null)).toEqual({
+      files: ["AGENTS.md"],
+      imports: ["style.md"],
+      text: "# Rules\nWrite plainly.\n",
+    });
+    // A CLAUDE.md alone, as before AGENTS.md: read in its place.
+    expect(program(null, "# Old\n@style.md\n").text).toBe(
+      "# Old\nWrite plainly.\n",
+    );
+    // A CLAUDE.md that imports AGENTS.md: AGENTS.md in its place, read once, its own imports too.
+    expect(program("# Rules\n@style.md\n", "@AGENTS.md\n")).toEqual({
+      files: ["AGENTS.md", "CLAUDE.md"],
+      imports: ["style.md"],
+      text: "# Rules\nWrite plainly.\n",
+    });
+    // Someone else's CLAUDE.md with content of its own: after AGENTS.md, not lost.
+    expect(program("# Rules\n", "# Theirs\n").text).toBe(
+      "# Rules\n\n# Theirs\n",
+    );
   });
 
   it("reads a program's kit from .githost/settings.json and mcp.json, refusing one that isn't what Claude Code takes", () => {

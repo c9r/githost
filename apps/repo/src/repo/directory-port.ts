@@ -4,6 +4,8 @@
 // subrequest, and each is idempotent: a second call changes nothing and doesn't error. One read,
 // for merge/compute: CODEOWNERS' names to ids (@githost/directory/read, plat-fetch).
 
+import type * as DirectoryRead from "@githost/directory/read";
+
 /** The most names one `codeOwners` call takes (the directory's MAX_LOOKUP). */
 const MAX_OWNER_NAMES = 100;
 
@@ -92,6 +94,21 @@ interface DirectoryPort {
    * The site administrators' ids, the first hundred by login, and `ownerId`'s login (null when it
    * isn't found), in one D1 batch: who hears that a repository's database is filling, and its name.
    */
+  /**
+   * Whom an agent's ask goes to, and where: `saverId` when that's a live person (who saved a key of the name), the
+   * people who answer for `agentId` as the directory says now, nearest first, at most `max` (@githost/directory/read
+   * peopleAbove), and `ownerId`'s login (null when it isn't found), in one D1 batch. Repo's key asks.
+   */
+  askHearers(
+    ownerId: number,
+    agentId: number,
+    max: number,
+    saverId: number | null,
+  ): Promise<{
+    readonly owner: string | null;
+    readonly saver: DirectoryRead.PersonAbove | null;
+    readonly people: readonly DirectoryRead.PersonAbove[];
+  }>;
   siteAdmins(ownerId: number): Promise<{
     readonly owner: string | null;
     readonly ids: readonly number[];
