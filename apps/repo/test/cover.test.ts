@@ -1120,8 +1120,54 @@ async function building(
   return cover;
 }
 
+describe("a whole cover built as a flight", () => {
+  it("is never followed by a reader whose wants are checked: the engine builds its pack", async () => {
+    await messy(972, []);
+    // A want that's no ref's: the engine judges it, so the shared pack isn't this reader's.
+    const plan = lineReader(
+      await fetchPlan(972, cloneHead(972, [MAIN, "f".repeat(40)]), true),
+    );
+    expect(Object.keys((await plan()) as object)).toEqual([
+      "engine",
+      "affinity",
+    ]);
+    expect(
+      await inRepo(972, (c) => CoverSql.selectCoverBuilding(c.sql, "rest")),
+    ).toBeUndefined();
+  });
+
+  it("waits, unfollowed, when a clone's wants aren't all the cover's heads", async () => {
+    await messy(973, []);
+    const w = await asked(973);
+    const other = await inRepo(973, (c) =>
+      CoverOps.ask(c, Date.now(), [MAIN, "e".repeat(40)]),
+    );
+    expect(other).toEqual({ jobId: w.jobId, waits: false, flight: undefined });
+  });
+
+  it("leaves each part garbage when it fails, every part a flight may have when it never said", async () => {
+    await messy(974, []);
+    const w = await asked(974);
+    await finish(974, w.jobId, { ok: false, error: "out of disk" });
+    const prefix = w.flight?.prefix ?? "";
+    await inRepo(974, (c) => {
+      const keys = c.sql
+        .exec<{ key: string }>(
+          "SELECT key FROM pack_garbage WHERE substr(key, 1, ?) = ? ORDER BY key",
+          prefix.length + 1,
+          prefix + "/",
+        )
+        .toArray()
+        .map((r) => r.key);
+      expect(keys).toHaveLength(40);
+      expect(keys).toContain(prefix + "/0");
+      expect(keys).toContain(prefix + "/39");
+    });
+  });
+});
+
 describe("RepoService, a clone with no cover ready", () => {
-  it("has the engine build it while a base is asked for, then waits for the rest beside it", async () => {
+  it("waits for a whole cover with no base, then for the rest beside the base it asks for", async () => {
     await messy(971, []);
     const concats: ConcatRequest[] = [];
     const engine = concatOnly(concats);
@@ -1140,15 +1186,19 @@ describe("RepoService, a clone with no cover ready", () => {
         },
       },
     };
-    // With no base ready, a clone never waits: the engine builds this one, as before covers.
+    // With no base ready, the clone waits on a whole cover built as a flight, and streams its parts.
     const answer = answerReader(await relayed(971, withUpload));
-    // A line before the build, which git's Worker answers git on at once.
-    expect(await answer.line()).toEqual({ progress: "" });
-    expect(await answer.line()).toEqual({
-      engine: { bytes: 0, sideband: 0 },
-    });
-    expect(await answer.line()).toEqual({ pack: true });
-    expect(await answer.rest()).toBe("the engine's clone");
+    expect(await answer.line()).toEqual({ stream: NEGOTIATED });
+    const whole = await building(971, "rest");
+    await built(971, whole.jobId, 30, 3000);
+    let first = await answer.line();
+    while ("progress" in Object(first)) first = await answer.line();
+    expect(first).toEqual({ pack: true, bytes: 3000 });
+    expect(await answer.rest()).toBe("PACK the cover");
+    expect(concats.map((c) => c.packs)).toEqual([
+      [{ prefix: whole.key, parts: 1, total: 3000 }],
+    ]);
+    concats.length = 0;
     const base = await building(971, "base");
     await built(971, base.jobId, 20, 2000);
     // A base ready asks for its rest at once, a fetch's work: RepoService takes lines, so the next
@@ -1165,6 +1215,6 @@ describe("RepoService, a clone with no cover ready", () => {
     });
     expect(await next.rest()).toBe("PACK the cover");
     expect(concats.map((c) => c.packs)).toEqual([[base.key, rest.key]]);
-    expect(uploads).toHaveLength(1);
+    expect(uploads).toHaveLength(0);
   });
 });

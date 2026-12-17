@@ -280,6 +280,7 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
         weight: flight::build_weight(flight::objects_in(&pack_dir)),
         bytes: flight::pack_bytes(&pack_dir),
         cap: flight::JOB_WAIT_CAP,
+        fetch: false,
     })
     .map_err(|b| b.to_string())?;
     let admitted = t.elapsed();
