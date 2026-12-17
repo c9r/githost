@@ -3369,7 +3369,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2486",
       check:
         "readersOf: at most 100 items and 500 logins each, and at most MAX_TEAMS 10 team mentions per item (members paged TEAM_MEMBERS 50 at a time).",
-      system: "apps/repo/src/tenant/reach/reach.ts:241",
+      system: "apps/repo/src/tenant/reach/reach.ts:247",
       anchor: "const MAX_MENTION_TEAMS = 10;",
       status: "same",
       how: "",
