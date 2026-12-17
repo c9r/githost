@@ -24,6 +24,8 @@ interface FakeJob {
   readonly continues?: boolean;
   readonly secrets?: readonly string[];
   readonly allSecrets?: boolean;
+  /** The size its `runs-on` names. */
+  readonly instance?: Plan.Instance;
   readonly permissions?: { readonly [scope: string]: string };
 }
 
@@ -250,6 +252,7 @@ function step(i: Plan.Step): Plan.Stepped {
           continues: def.continues ?? false,
           secrets: def.secrets ?? [],
           allSecrets: def.allSecrets ?? false,
+          ...(def.instance === undefined ? {} : { instance: def.instance }),
         });
       }
     }
