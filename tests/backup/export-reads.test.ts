@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { isExportRead } from "../../apps/api/src/admin/instance-export.ts";
 import {
+  StatusError,
   backupAll,
   type Client,
   type ReqOptions,
@@ -30,7 +31,12 @@ const firstPage = (url: URL, rows: unknown[]): Response =>
   json((url.searchParams.get("after") ?? "") === "" ? rows : []);
 
 /** What the instance answers a backup, by method and path; undefined for anything it doesn't serve. */
-function answer(method: string, url: URL): Response | undefined {
+/** The fake instance's answer; `listing` is what GET /api/admin/repos lists this time. */
+function answer(
+  method: string,
+  url: URL,
+  listing: readonly string[],
+): Response | undefined {
   const path = url.pathname;
   const at = `${REPO}/export/${EXPORT_ID}`;
   if (method === "DELETE" && path === at)
@@ -74,7 +80,7 @@ function answer(method: string, url: URL): Response | undefined {
     case "/api/orgs/acme/teams":
       return firstPage(url, [{ slug: "core", name: "Core" }]);
     case "/api/admin/repos":
-      return json([{ full_name: "acme/pin" }]);
+      return json(listing.map((full_name) => ({ full_name })));
     case at:
       return json({ id: EXPORT_ID });
     case `${at}/tables/refs`:
@@ -99,9 +105,13 @@ function answer(method: string, url: URL): Response | undefined {
   }
 }
 
-/** A client of the fake instance that records each request as `METHOD /path` (the path as sent). */
-function fakeClient(): { c: Client; sent: string[] } {
+/**
+ * A client of the fake instance that records each request as `METHOD /path` (the path as sent).
+ * acme/gone's export answers 404; the first listing names it, and later ones do only if `relisted`.
+ */
+function fakeClient(relisted: boolean): { c: Client; sent: string[] } {
   const sent: string[] = [];
+  let listings = 0;
   const req = async (
     method: string,
     path: string,
@@ -109,9 +119,13 @@ function fakeClient(): { c: Client; sent: string[] } {
   ): Promise<Response> => {
     const url = new URL(BASE + path);
     sent.push(`${method} ${url.pathname}`);
-    const r = answer(method, url) ?? json({ message: "not served here" }, 404);
+    if (url.pathname === "/api/admin/repos") listings++;
+    const listing =
+      listings === 1 || relisted ? ["acme/pin", "acme/gone"] : ["acme/pin"];
+    const r =
+      answer(method, url, listing) ?? json({ message: "not served here" }, 404);
     if (!ok.includes(r.status))
-      throw new Error(`${method} ${path}: ${String(r.status)}`);
+      throw new StatusError(r.status, `${method} ${path}: ${String(r.status)}`);
     return r;
   };
   return {
@@ -128,10 +142,17 @@ function fakeClient(): { c: Client; sent: string[] } {
 void test("every request a whole backup makes is one the scheduled backup's seal may make", async () => {
   const dir = mkdtempSync(join(tmpdir(), "export-reads-"));
   try {
-    const { c, sent } = fakeClient();
+    const { c, sent } = fakeClient(false);
     const got = await backupAll(c, dir);
     // The fakes carried it the whole way: every account, the repository whole, and the version.
-    assert.deepEqual(got, { accounts: 3, done: ["acme/pin"], failed: [] });
+    // A repository deleted during the run (its export 404s, and the listing no longer names it) is
+    // neither saved nor failed (selfhost-lead).
+    assert.deepEqual(got, {
+      accounts: 3,
+      done: ["acme/pin"],
+      failed: [],
+      gone: ["acme/gone"],
+    });
     const manifest = JSON.parse(
       readFileSync(join(dir, "backup.json"), "utf8"),
     ) as { version?: unknown };
@@ -149,6 +170,25 @@ void test("every request a whole backup makes is one the scheduled backup's seal
       return !isExportRead(method, path);
     });
     assert.deepEqual(refused, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("a repository whose export 404s but that is still listed is a failure, not gone", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "export-reads-"));
+  try {
+    const { c, sent } = fakeClient(true);
+    const got = await backupAll(c, dir);
+    assert.deepEqual(got.done, ["acme/pin"]);
+    assert.deepEqual(got.gone, []);
+    assert.deepEqual(
+      got.failed.map((f) => f.repo),
+      ["acme/gone"],
+    );
+    assert.match(got.failed.map((f) => f.error).join(), /listed still.*404/);
+    // Listed twice: once to run through, once to check the 404.
+    assert.equal(sent.filter((s) => s === "GET /api/admin/repos").length, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
