@@ -508,7 +508,7 @@ pub(crate) fn counting() -> Option<Arc<std::sync::atomic::AtomicUsize>> {
     COUNTING.with(|c| c.borrow().clone())
 }
 
-/// A flight's fill, as its `prepare` goes: packs filled of those missing, and their bytes.
+/// A flight's fill, as its `prepare` goes: packs filled of those missing, and the bytes fetched.
 #[derive(Default)]
 pub(crate) struct Filling {
     packs: std::sync::atomic::AtomicUsize,
@@ -522,14 +522,19 @@ impl Filling {
         self.of.store(n, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// One of them is filled, `bytes` long.
-    pub(crate) fn filled(&self, bytes: u64) {
+    /// One of them is filled.
+    pub(crate) fn filled(&self) {
         self.packs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.bytes.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// `n` more bytes fetched, as they arrive: one large pack's fill moves too (rev-eng, plat-git's
+    /// FOLLOW_STALL_MS, which only a progress that moved resets).
+    pub(crate) fn fetched(&self, n: u64) {
+        self.bytes.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// (packs filled, of, bytes).
-    fn get(&self) -> (usize, usize, u64) {
+    pub(crate) fn get(&self) -> (usize, usize, u64) {
         use std::sync::atomic::Ordering::Relaxed;
         (self.packs.load(Relaxed), self.of.load(Relaxed), self.bytes.load(Relaxed))
     }
@@ -545,11 +550,12 @@ pub(crate) fn filling() -> Option<Arc<Filling>> {
     FILLING.with(|c| c.borrow().clone())
 }
 
-/// The flight's fill, set for this thread's `prepare` and cleared after it, however it ends.
-struct Preparing;
+/// The flight's fill, set for this thread's `prepare` (and each of its packs' fills, main.rs
+/// `ensure_packs_counted`) and cleared after it, however it ends.
+pub(crate) struct Preparing;
 
 impl Preparing {
-    fn set(filling: &Arc<Filling>) -> Preparing {
+    pub(crate) fn set(filling: &Arc<Filling>) -> Preparing {
         FILLING.with(|c| *c.borrow_mut() = Some(filling.clone()));
         Preparing
     }
@@ -1789,10 +1795,14 @@ mod tests {
                 seen.send(find(&repo, &hash).expect("known")).unwrap();
                 let f = filling().expect("a flight's prepare fills into it");
                 f.of(3);
-                f.filled(10);
+                f.fetched(10);
+                f.filled();
                 std::thread::sleep(KEEPALIVE * 3);
-                f.filled(20);
-                f.filled(30);
+                f.fetched(20);
+                std::thread::sleep(KEEPALIVE * 3);
+                f.fetched(30);
+                f.filled();
+                f.filled();
                 std::thread::sleep(KEEPALIVE * 3);
                 Ok(())
             })
@@ -1809,7 +1819,8 @@ mod tests {
             .filter_map(|p| p.get("filling"))
             .map(|f| (f["packs"].as_u64().unwrap(), f["of"].as_u64().unwrap(), f["bytes"].as_u64().unwrap()))
             .collect();
-        assert_eq!(fills, [(1, 3, 10), (3, 3, 60)], "{ev:?}");
+        // Bytes as they come, a pack's fill before it's whole too.
+        assert_eq!(fills, [(1, 3, 10), (1, 3, 30), (3, 3, 60)], "{ev:?}");
         let admitted = progress.iter().position(|p| p["admitted"] == true).expect("admitted, once");
         assert_eq!(progress.iter().filter(|p| p["admitted"] == true).count(), 1, "{ev:?}");
         assert!(progress[..admitted].iter().all(|p| p.get("filling").is_some()), "the fill first: {ev:?}");
