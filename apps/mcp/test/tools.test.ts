@@ -4996,6 +4996,50 @@ describe("send", () => {
     });
     expect(at(many.body, "result", "isError")).toBe(true);
   });
+
+  it("says when a message went through though the agent's other acts are refused, and keeps a grant on its way home to one recipient's refusal", async () => {
+    const held: Inbox.Held = {
+      state: "grant-not-home",
+      why: "its grant hasn't reached its home, so it may do nothing else",
+    };
+    const w = fakeWorld({
+      inbox: (s) =>
+        s.name === "i102"
+          ? {
+              status: 503,
+              body: {
+                type: "grant-pending",
+                message:
+                  "This agent's grant version 4 hasn't reached its home yet",
+              },
+            }
+          : {
+              status: 201,
+              body: { messageId: "m-1", held } satisfies Inbox.MessageAnswer,
+            },
+    });
+    const r = await callTool(w, w.accounts.agent.token, "send", {
+      to: ["mona/scout", "hubot"],
+      text: "stuck: please save my grant again",
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      sent: [{ to: "mona/scout", id: "m-1", held }],
+      refused: [
+        {
+          to: "hubot",
+          status: 503,
+          error: "This agent's grant version 4 hasn't reached its home yet",
+        },
+      ],
+    });
+    // The pending one is asked again once, after its wait (ctx.call), and the others never.
+    expect(
+      w.repoCalls().map((s) => (s.path === "/messages" ? s.name : "")),
+    ).toEqual(["", "i" + String(SCOUT), "i102", "i102"]);
+    expect(JSON.stringify(r.body)).toContain(
+      "you may message only your person and the agents above you",
+    );
+  });
 });
 
 describe("receipts", () => {

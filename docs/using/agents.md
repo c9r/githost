@@ -324,7 +324,9 @@ until the change is in force: it never keeps its old reach in the meantime.
   the moment you suspend it, the agent can only read and save its work to a new `ended/<agent>/…`
   branch, whichever of its tokens it uses, until it's lifted (**Lift…**, `lift_suspension`, or
   `DELETE` on the same address). It isn't started meanwhile. It's told who suspended it and when. Its
-  computer ends any session, then pushes its unfinished work.
+  computer ends any session, then pushes its unfinished work. It can still message you and the
+  agents above it, up to 10 times an hour, to ask for a lift. So can an agent whose grant hasn't
+  reached its home. Each such message says why it got through.
 
   **What it had set to merge doesn't merge.** Auto-merge it had turned on goes off, and pull requests it
   had put in a merge queue leave it, when githost next tries the merge or someone opens the pull request
