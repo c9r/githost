@@ -4,12 +4,12 @@
 // (streamPacks) and internal.ts (delete, list), minus the side-band framing, which git does now.
 // An engine-built fetch pack never passes here: the engine streams it as it writes it.
 //
-// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; delete 1; list 1; put ≤ 2 (the pack, and its index when it has one).
+// Calls, each fixed: concat ≤ MAX_CONCAT_GETS R2 gets; delete 1; list 1; put ≤ 2 (the pack, and its index when it has one).
 
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { IssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import type { ListPage, Purpose } from "./engine.ts";
+import type { ListPage, PartedPack, Purpose } from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { storeLog } from "./logs.ts";
@@ -19,10 +19,11 @@ import {
   packKey,
   packOfIndex,
   readEntries,
+  readPartedEntries,
   validReachKey,
   validRootsKey,
 } from "./packstore.ts";
-import { MAX_CONCAT } from "./routes.ts";
+import { MAX_CONCAT, MAX_CONCAT_GETS } from "./routes.ts";
 import { splitAt } from "./split-stream.ts";
 
 /** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
@@ -85,6 +86,27 @@ export async function packsRoute(
 const isStrings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((s) => typeof s === "string");
 
+/** A parted pack as a concat names it: a cover's prefix, its part count, its total bytes. */
+function isParted(v: unknown): v is PartedPack {
+  if (typeof v !== "object" || v === null) return false;
+  const prefix: unknown = Reflect.get(v, "prefix");
+  const parts: unknown = Reflect.get(v, "parts");
+  const total: unknown = Reflect.get(v, "total");
+  return (
+    typeof prefix === "string" &&
+    PARTED_PREFIX.test(prefix) &&
+    typeof parts === "number" &&
+    Number.isSafeInteger(parts) &&
+    parts > 0 &&
+    typeof total === "number" &&
+    Number.isSafeInteger(total) &&
+    total >= 32
+  );
+}
+
+/** A parted pack's prefix: a cover's, `<repo>/cover-<ms>-<uuid>` (cover-flight.md). */
+const PARTED_PREFIX = /^[^/]+\/cover-[A-Za-z0-9-]+$/;
+
 /** The storage key a pack key sits under: `r7` of `r7/….pack`. */
 const prefixOf = (key: string): string => key.slice(0, key.indexOf("/"));
 
@@ -99,8 +121,22 @@ function concat(
   keys: unknown,
   objects: unknown,
 ): Response {
-  if (!isStrings(keys) || keys.length === 0 || keys.length > MAX_CONCAT)
+  if (
+    !Array.isArray(keys) ||
+    keys.length === 0 ||
+    keys.length > MAX_CONCAT ||
+    !keys.every((k) => typeof k === "string" || isParted(k))
+  )
     throw bad(`A concat takes 1 to ${String(MAX_CONCAT)} packs`);
+  const entries: readonly (string | PartedPack)[] = keys;
+  const gets = entries.reduce(
+    (n, k) => n + (typeof k === "string" ? 1 : k.parts),
+    0,
+  );
+  if (gets > MAX_CONCAT_GETS)
+    throw bad(
+      `A concat reads at most ${String(MAX_CONCAT_GETS)} objects; this one ${String(gets)}`,
+    );
   if (
     typeof objects !== "number" ||
     !Number.isSafeInteger(objects) ||
@@ -110,10 +146,12 @@ function concat(
     throw bad("objects isn't a pack's object count");
   const live = new Set(v.scope.keys);
   const read = new Set(v.scope.read);
-  for (const k of keys)
+  for (const e of entries) {
+    const k = typeof e === "string" ? e : e.prefix;
     if (!live.has(k) || !read.has(prefixOf(k)))
       throw outside(`${k} isn't one of the grant's packs`);
-  return new Response(concatenated(packs, keys, objects), {
+  }
+  return new Response(concatenated(packs, entries, objects), {
     headers: { "content-type": "application/x-git-packfile" },
   });
 }
@@ -127,7 +165,7 @@ function concat(
  */
 function concatenated(
   packs: R2Bucket,
-  keys: readonly string[],
+  keys: readonly (string | PartedPack)[],
   objects: number,
 ): ReadableStream<Uint8Array> {
   const hash = new crypto.DigestStream("SHA-1");
@@ -150,7 +188,11 @@ function concatenated(
               c.enqueue(new Uint8Array(await hash.digest));
               return c.close();
             }
-            cur = readEntries(packs, key).getReader();
+            cur = (
+              typeof key === "string"
+                ? readEntries(packs, key)
+                : readPartedEntries(packs, key.prefix, key.parts, key.total)
+            ).getReader();
           }
           const { done, value } = await cur.read();
           if (done) {
@@ -206,6 +248,7 @@ async function deleteKeys(
       (prefixOf(k) !== prefix ||
         !(
           k.endsWith(".pack") ||
+          COVER_PART_KEY.test(k) ||
           validRootsKey(k) ||
           validReachKey(k)
         ))
@@ -223,6 +266,9 @@ async function deleteKeys(
     await packs.delete(stored.slice(i, i + R2_DELETE));
   return { deleted: keys.length };
 }
+
+/** A part of a cover built as a flight: `<repo>/cover-<name>/<n>`, under packs/ (egress.ts). */
+const COVER_PART_KEY = /^[^/]+\/cover-[A-Za-z0-9-]{1,80}\/([0-9]|[1-3][0-9])$/;
 
 /** A code search segment's key, which is its R2 key (search.rs key_name; egress.ts). */
 const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;

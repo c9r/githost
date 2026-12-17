@@ -4347,9 +4347,75 @@ describe("the supervisor tools", () => {
         { id: SCOUT_SESSION.id, started_by: "mona", goal_set_by: "mona" },
       ],
     });
-    const list = w.repoCalls().find((c) => c.to === "account");
+    // No grant: it reaches what its roles do, and the version set_grant takes.
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      grant: null,
+      grant_version: 2,
+    });
+    const list = w
+      .repoCalls()
+      .find((c) => c.to === "account" && c.path.startsWith("/session/list"));
     expect(list?.name).toBe("a" + String(SCOUT));
     expect(list?.path).toBe("/session/list?limit=5");
+
+    // A grant comes back as set_grant takes it, its repositories by name; one gone is counted.
+    const granted = fakeWorld({
+      account: (s) =>
+        s.path === "/grant"
+          ? {
+              status: 200,
+              body: {
+                grant: {
+                  scopes: { contents: "write", issues: "read" },
+                  repos: [501, 999],
+                  refs: null,
+                  paths: null,
+                  expiresAt: null,
+                  makesRepos: false,
+                },
+                version: 7,
+                covers: null,
+              } satisfies Agents.GrantAnswer,
+            }
+          : accountAnswer(s),
+    });
+    const read = await callTool(
+      granted,
+      granted.accounts.person.token,
+      "agent",
+      { agent: "scout" },
+    );
+    expect(at(read.body, "result", "structuredContent")).toMatchObject({
+      grant_version: 7,
+      grant: {
+        permissions: { contents: "write", issues: "read" },
+        repositories: ["mona/kiosk"],
+        repositories_not_found: 1,
+        refs: null,
+        paths: null,
+        expires_at: null,
+        make_repositories: false,
+      },
+    });
+
+    // One the caller may not read leaves the grant out, and answers the rest.
+    const hidden = fakeWorld({
+      account: (s) =>
+        s.path === "/grant"
+          ? { status: 403, body: { type: "forbidden", message: "no" } }
+          : accountAnswer(s),
+    });
+    const shown = at(
+      (
+        await callTool(hidden, hidden.accounts.person.token, "agent", {
+          agent: "scout",
+        })
+      ).body,
+      "result",
+      "structuredContent",
+    );
+    expect(shown).toMatchObject({ agent: "mona/scout", state: "running" });
+    expect(shown).not.toHaveProperty("grant");
 
     const none = fakeWorld({ account: accountAnswer });
     const missing = await callTool(none, none.accounts.person.token, "agent", {

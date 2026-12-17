@@ -1039,6 +1039,243 @@ describe("releases", () => {
     );
   });
 
+  it("uploads an asset in parts: begun and completed at the object, each part through RepoService", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]));
+    const repoId = nextRepo++;
+    const stub = await repo(repoId, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1" });
+    const first = new Uint8Array(5 * 1024 ** 2).fill(97);
+    const last = new TextEncoder().encode("the end");
+    const size = first.length + last.length;
+    const begun = await as(stub, OWNER, "POST", "/releases/1/assets/uploads", {
+      name: "big.bin",
+      label: "Big",
+      contentType: "application/octet-stream",
+      bytes: size,
+    });
+    expect(begun.status).toBe(201);
+    const { asset, partSize } = begun.body as Releases.AssetBegun;
+    expect(partSize).toBe(64 * 1024 ** 2);
+    expect(asset).toMatchObject({
+      name: "big.bin",
+      label: "Big",
+      bytes: size,
+      state: "uploading",
+      uploader: { accountId: OWNER, ownerId: null },
+    });
+    // The upload's id stays in the object: not in the answer, but on the row.
+    expect(JSON.stringify(begun.body)).not.toContain("uploadId");
+    expect(
+      await sqlOf(
+        stub,
+        (sql) =>
+          sql
+            .exec<{ uploadId: string | null }>(
+              "SELECT upload_id AS uploadId FROM release_assets WHERE asset_id = ?",
+              asset.assetId,
+            )
+            .one().uploadId,
+      ),
+    ).toEqual(expect.any(String));
+    expect(f.calls).toContain("reserve release-asset " + String(size));
+
+    const partPath = (n: number): string =>
+      "/repos/" +
+      String(repoId) +
+      "/releases/assets/" +
+      String(asset.assetId) +
+      "/parts/" +
+      String(n);
+    const put = (who: number, n: number, body: Uint8Array): Promise<Response> =>
+      service(who, "PUT", partPath(n), {
+        body,
+        headers: { "Content-Length": String(body.length) },
+      });
+    const updatedAt = async (): Promise<number> =>
+      await sqlOf(
+        stub,
+        (sql) =>
+          sql
+            .exec<{ t: number }>(
+              "SELECT updated_at AS t FROM release_assets WHERE asset_id = ?",
+              asset.assetId,
+            )
+            .one().t,
+      );
+    await sqlOf(stub, (sql) =>
+      sql.exec(
+        "UPDATE release_assets SET updated_at = 1 WHERE asset_id = ?",
+        asset.assetId,
+      ),
+    );
+    const one = await put(OWNER, 1, first);
+    expect(one.status).toBe(200);
+    const p1 = await one.json<Releases.AssetPart>();
+    expect(p1.partNumber).toBe(1);
+    // A part keeps the upload alive.
+    expect(await updatedAt()).toBeGreaterThan(1);
+
+    // Another writer, a stranger, a part number past 10000, no length, a part past 64 MiB.
+    const member = await put(MEMBER, 2, last);
+    expect(member.status).toBe(403);
+    await member.body?.cancel();
+    const stranger = await put(STRANGER, 2, last);
+    expect(stranger.status).toBe(403);
+    await stranger.body?.cancel();
+    const past = await put(OWNER, 10_001, last);
+    expect(past.status).toBe(422);
+    await past.body?.cancel();
+    const noLength = await service(OWNER, "PUT", partPath(2));
+    expect(noLength.status).toBe(411);
+    await noLength.body?.cancel();
+    const tooLarge = await service(OWNER, "PUT", partPath(2), {
+      body: last,
+      headers: { "Content-Length": String(64 * 1024 ** 2 + 1) },
+    });
+    expect(tooLarge.status).toBe(413);
+    await tooLarge.body?.cancel();
+
+    const two = await put(OWNER, 2, last);
+    expect(two.status).toBe(200);
+    const p2 = await two.json<Releases.AssetPart>();
+
+    const completePath =
+      "/releases/assets/" + String(asset.assetId) + "/parts/complete";
+    // Another writer can't complete it; parts R2 refuses leave the upload for a retry.
+    expect(
+      (await as(stub, MEMBER, "POST", completePath, { parts: [p1, p2] }))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await as(stub, OWNER, "POST", completePath, {
+          parts: [p1, { ...p2, etag: "nope" }],
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await as(stub, OWNER, "POST", completePath, { parts: [] })).status,
+    ).toBe(422);
+    const done = await as(stub, OWNER, "POST", completePath, {
+      parts: [p1, p2],
+    });
+    expect(done.status).toBe(200);
+    expect(done.body).toMatchObject({ state: "uploaded", bytes: size });
+    const key = "releases/" + String(repoId) + "/" + String(asset.assetId);
+    expect((await env.packs.head(key))?.size).toBe(size);
+    // Completing again answers it again; a part after the complete is refused.
+    expect(
+      (await as(stub, OWNER, "POST", completePath, { parts: [p1, p2] })).body,
+    ).toMatchObject({ state: "uploaded" });
+    const late = await put(OWNER, 3, last);
+    expect(late.status).toBe(409);
+    await late.body?.cancel();
+
+    const down = await service(
+      STRANGER,
+      "GET",
+      "/repos/" + String(repoId) + "/releases/assets/" + String(asset.assetId),
+    );
+    expect(down.status).toBe(200);
+    const got = new Uint8Array(await down.arrayBuffer());
+    expect(got.length).toBe(size);
+    expect(new TextDecoder().decode(got.slice(first.length))).toBe("the end");
+  });
+
+  it("removes an upload in parts whose size isn't the one reserved, and refuses one begun whole", async () => {
+    const f = fakes();
+    const repoId = nextRepo++;
+    const stub = await repo(repoId, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1" });
+    const begun = await as(stub, OWNER, "POST", "/releases/1/assets/uploads", {
+      name: "short.bin",
+      contentType: "application/octet-stream",
+      bytes: 7,
+    });
+    expect(begun.status).toBe(201);
+    const { asset } = begun.body as Releases.AssetBegun;
+    const bytes = new TextEncoder().encode("abcde");
+    const part = await service(
+      OWNER,
+      "PUT",
+      "/repos/" +
+        String(repoId) +
+        "/releases/assets/" +
+        String(asset.assetId) +
+        "/parts/1",
+      { body: bytes, headers: { "Content-Length": String(bytes.length) } },
+    );
+    expect(part.status).toBe(200);
+    const p1 = await part.json<Releases.AssetPart>();
+    const done = await as(
+      stub,
+      OWNER,
+      "POST",
+      "/releases/assets/" + String(asset.assetId) + "/parts/complete",
+      { parts: [p1] },
+    );
+    expect(done).toMatchObject({
+      status: 422,
+      body: { message: "the upload has 5 bytes, not the 7 reserved" },
+    });
+    // Gone at once, its bytes uncounted and its R2 object's delete queued; its name free again.
+    expect(
+      (
+        await as(
+          stub,
+          OWNER,
+          "GET",
+          "/releases/assets/" + String(asset.assetId),
+        )
+      ).status,
+    ).toBe(404);
+    const key = "releases/" + String(repoId) + "/" + String(asset.assetId);
+    expect(await queuedDeletes(stub)).toEqual([[key]]);
+    await drainDeletes(stub);
+    expect(await env.packs.head(key)).toBeNull();
+    expect(f.calls).toContain(
+      "settle asset-gone:" + String(asset.assetId) + " -7 -",
+    );
+
+    // An asset reserved for one request has no upload in parts: its parts and complete are 409.
+    const reserved = await call(
+      stub,
+      await repoClaim({
+        kind: "service",
+        purpose: "assets",
+        on: await sealOf(OWNER),
+      }),
+      "POST",
+      "/releases/1/assets/reserve",
+      { name: "short.bin", contentType: "text/plain", bytes: 3 },
+    );
+    expect(reserved.status).toBe(201);
+    const whole = (reserved.body as Releases.AssetReserved).asset;
+    expect(
+      (
+        await as(
+          stub,
+          OWNER,
+          "POST",
+          "/releases/assets/" + String(whole.assetId) + "/parts/complete",
+          { parts: [p1] },
+        )
+      ).status,
+    ).toBe(409);
+    // The part's place is RepoService's alone.
+    expect(
+      (
+        await as(
+          stub,
+          OWNER,
+          "POST",
+          "/releases/assets/" + String(whole.assetId) + "/parts",
+          {},
+        )
+      ).status,
+    ).toBe(401);
+  });
+
   it("counts an asset's bytes to the owner's storage while its row exists, and refuses one past the plan", async () => {
     const f = fakes();
     const repoId = nextRepo++;
