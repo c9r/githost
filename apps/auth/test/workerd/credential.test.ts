@@ -1122,9 +1122,9 @@ describe("a token's name, on what's done with it (githost#112)", () => {
     expect(await credentialOf(signedIn)).toEqual({ kind: "signed-in" });
   });
 
-  it("is required, and at most 100 characters", async () => {
+  it("is required, at most 100 characters, and never an agent's name", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
-    for (const name of ["", "   ", "x".repeat(101), null]) {
+    for (const name of ["", "   ", "x".repeat(101), null, "githost/lead"]) {
       const refused = await make(name);
       expect(refused.status).toBe(422);
       await refused.body?.cancel();
