@@ -412,9 +412,10 @@ void describe("server rendering", () => {
     });
     const html = await res.text();
     // identify, the unread count; the merged reviews and events, the feed marker, the decisions
-    // asked; whom the viewer answers for and their agents' newest words (lib/home/agents.ts); their
+    // asked; whom the viewer answers for and their agents' newest words (lib/home/agents.ts), and
+    // what was said in the repository its agents acted in (lib/home/heard.ts, one here); their
     // people and repositories, and which of the decisions' the viewer reads.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "12");
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "13");
     // A decision asked in a repository the viewer no longer reads (hopper's diary) isn't shown.
     assert.doesNotMatch(html, /the secret plan/);
     const section = (id: string) =>

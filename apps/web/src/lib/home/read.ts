@@ -6,9 +6,10 @@
 // Bounds, in subrequests: 6 (reviews, events, the marker, the decisions asked; people,
 // repositories), plus 1 when decisions are asked (which of their repositories the viewer still
 // reads: a card from one they've lost isn't shown, as main's list skipped it), plus at most
-// 1 + HOME_OWNERS for the agents' words, plus ORDER_REPOS + ORDERS_SHOWN for the top of the order (./order.ts: which Projects the named issues are on, then each order read), plus 2 on a first run (the viewer's repositories and
+// 1 + HOME_OWNERS for the agents' words, plus HEARD_REPOS for theirs where the Tenant doesn't answer
+// them (./heard.ts), plus ORDER_REPOS + ORDERS_SHOWN for the top of the order (./order.ts: which Projects the named issues are on, then each order read), plus 2 on a first run (the viewer's repositories and
 // agents), asked only when nothing is ready for them; then the feed's older pages, back toward the
-// marker (./feed.ts): at most 4, and only as many as the page's budget leaves after what's still
+// marker (./feed.ts): at most 1, and only as many as the page's budget leaves after what's still
 // to come. The depth gives way, never the budget.
 
 import * as ReadsClient from "@githost/repo/reads";
@@ -23,6 +24,7 @@ import {
 } from "../events/read";
 import { HOME_EVENTS, feedSince } from "./feed";
 import { agentsSaid, HOME_OWNERS, type AgentSaid } from "./agents";
+import { HEARD_REPOS, heardRepos, readHeard, withHeard } from "./heard";
 import {
   ORDER_REPOS,
   ORDERS_SHOWN,
@@ -107,6 +109,8 @@ export async function readHome(s: Services): Promise<Home> {
   ]);
   // The agents' words: asked now, beside the feed's older pages, and counted in what's still to come.
   const saying = agentsSaid(s);
+  // And where the Tenant doesn't answer an agent's words to this viewer, the repositories' (./heard.ts).
+  const hearing = readHeard(s, heardRepos(first.events));
   // Still to come once the feed is read: the people and repositories it names, the agents' words,
   // and a first run's two (asked only when nothing is ready for the viewer).
   // The cards Home shows: a decision file's isn't one (cardOf).
@@ -120,6 +124,7 @@ export async function readHome(s: Services): Promise<Home> {
     (askedIn.length > 0 ? 1 : 0) +
     1 +
     HOME_OWNERS +
+    HEARD_REPOS +
     ORDER_REPOS +
     ORDERS_SHOWN +
     2;
@@ -133,11 +138,11 @@ export async function readHome(s: Services): Promise<Home> {
   // Which of the decisions' repositories the viewer reads now: the Inbox keeps a card after its
   // reader loses the repository (or it's deleted), and the card must not say what's asked there.
   const reading = readableRepos(s, askedIn);
-  const agents = await saying;
+  const [said, heard] = await Promise.all([saying, hearing]);
   const [orders, who, repo, readable] = await Promise.all([
-    readOrders(s, orderRepos(agents)),
+    readOrders(s, orderRepos(said)),
     people(s, [
-      ...agents.map((a) => a.agentId),
+      ...said.map((a) => a.agentId),
       ...reviewIds(reviews.reviews),
       ...eventIds(kept),
       // A held decision names its asker by id alone.
@@ -177,7 +182,12 @@ export async function readHome(s: Services): Promise<Home> {
     ),
     events: eventRows(kept, who, repo),
     seen,
-    agents,
+    agents: withHeard(
+      said,
+      new Set(kept.flatMap((e) => (e.actorId === null ? [] : [e.actorId]))),
+      heard,
+      repo,
+    ),
     orders,
     who,
   };

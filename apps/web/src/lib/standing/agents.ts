@@ -7,14 +7,14 @@
 // assumedBy 1, or 0 when the author isn't an agent.
 
 import { HttpError } from "@githost/lib/http-error";
-import type * as Said from "@githost/repo/said";
 import * as SaidClient from "@githost/repo/said-client";
 import * as Tenant from "@githost/repo/tenant";
 import type { User } from "../collab";
 import { onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
 import { assumedFor, type Assumed } from "./assumed";
-import type { AgentNow, Status } from "./standing";
+import { statusHere, statusesHere } from "./said-here";
+import type { AgentNow } from "./standing";
 
 export interface AgentsNow {
   readonly agents: readonly AgentNow[];
@@ -41,40 +41,10 @@ export async function onTenant<T>(
 }
 
 /** Null where it isn't the viewer's to read; anything else is a failure. */
-function refused(e: unknown): null {
+export function refused(e: unknown): null {
   if (e instanceof HttpError && (e.status === 403 || e.status === 404))
     return null;
   throw e;
-}
-
-/** What was said about `repoId`'s issues, as a status; its words are gone once it's removed. */
-function statusesHere(
-  list: Said.List | null,
-  repoId: number,
-  repo: string,
-): (Status & { readonly agentId: number; readonly ownerId: number })[] {
-  return (list?.statuses ?? []).flatMap((s) => {
-    const status = statusHere(s, repoId, repo);
-    return status === null
-      ? []
-      : [{ ...status, agentId: s.agentId, ownerId: s.homeId }];
-  });
-}
-
-function statusHere(s: Said.Val, repoId: number, repo: string): Status | null {
-  return s.removed !== null || s.issue === null
-    ? null
-    : {
-        id: s.statusId,
-        at: s.at,
-        text: s.text,
-        issue: { repoId, repo, ...s.issue },
-        assuming: s.assuming,
-        // A repository keeps no session: whether it's running is for those the agent answers to.
-        session: null,
-        sessionNow: null,
-        agentNow: null,
-      };
 }
 
 /**
