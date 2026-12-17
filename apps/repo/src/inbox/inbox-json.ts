@@ -56,6 +56,7 @@ const REASONS: readonly Inbox.Reason[] = [
   "budget",
   "key_ask",
   "watch_done",
+  "stalled",
 ];
 
 const VISIBILITIES: readonly Inbox.RepoRef["visibility"][] = [

@@ -972,6 +972,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "POST",
+    path: "/session/stall",
+    accepts: [service(["auth"], "inbox/wake")],
+    // One delivery to each reader told: whoever made the agent, and up to four senders.
+    subrequests: 5,
+    summary:
+      "The agent's Inbox says something addressed to it has waited untaken for minutes (a stall message), or no longer: while its session runs it's marked unheard, and whoever made it and the senders it trusts are told.",
+  },
+  {
+    aspect: "session",
     method: "PUT",
     path: "/session/listed",
     accepts: [service(["auth"], "session")],

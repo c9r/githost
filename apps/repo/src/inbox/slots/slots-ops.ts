@@ -129,7 +129,9 @@ function kindOf(reason: string): SettleKind {
     // Theirs to accept or decline: nothing else comes with it.
     reason === "invitation" ||
     // An agent waits on it: theirs to give or decline.
-    reason === "key_ask"
+    reason === "key_ask" ||
+    // An agent they answer for stopped taking in what's sent to it: nothing else comes with it.
+    reason === "stalled"
   )
     return "ask";
   if (
@@ -1336,6 +1338,8 @@ function ack(
     if (taken > 0) {
       PushSql.count(sql, "takes", 1, t);
       PushSql.count(sql, "taken", taken, t);
+      // A stall said may be over.
+      WakeOps.acked(context, t);
     }
   });
 }

@@ -2649,6 +2649,10 @@ describe("the agents' channel and the wake", () => {
     fake = freshFake();
   });
 
+  /** What the wake queue got but stalls (a test's ten-minute settle leaves lines waiting long enough). */
+  const wakes = (): Inbox.WakeMessage[] =>
+    fake.wakes.filter((m) => m.kind !== "stall");
+
   it("refuses a plain GET: the channel is a WebSocket", async () => {
     const name = await fresh("agent");
     const res = await call(name, "GET", "/channel", as("agent"));
@@ -2693,7 +2697,7 @@ describe("the agents' channel and the wake", () => {
     // Never listened: nothing to wake.
     await deliver(name, delivery(1, { event: "n1" }));
     await settle(name);
-    expect(fake.wakes).toEqual([]);
+    expect(wakes()).toEqual([]);
     const first = await openChannel(name);
     await until(() => first.frames.length >= 2);
     first.ws.close(1000, "bye");
@@ -2708,23 +2712,23 @@ describe("the agents' channel and the wake", () => {
     // The wake queue refusing: nothing is marked said, and the successor sends it.
     fake.wakeThrows = true;
     await settle(name);
-    expect(fake.wakes).toEqual([]);
+    expect(wakes()).toEqual([]);
     fake.wakeThrows = false;
     await settle(name, 2 * 60_000);
-    expect(fake.wakes).toHaveLength(1);
-    expect(fake.wakes[0]).toMatchObject({
+    expect(wakes()).toHaveLength(1);
+    expect(wakes()[0]).toMatchObject({
       kind: "wake",
       agentId: A.agent,
       reasons: ["mention"],
     });
-    const w = fake.wakes[0];
+    const w = wakes()[0];
     expect(
       w?.kind === "wake" ? [...w.authors].toSorted((a, b) => a - b) : [],
     ).toEqual([A.stranger, A.member].toSorted((a, b) => a - b));
     // Listening again after a wake was said: a "took" goes on the queue.
     const second = await openChannel(name);
     await runQueue(name);
-    expect(fake.wakes.at(-1)).toMatchObject({ kind: "took", agentId: A.agent });
+    expect(wakes().at(-1)).toMatchObject({ kind: "took", agentId: A.agent });
     second.ws.close(1000, "bye");
   });
 
@@ -2738,19 +2742,19 @@ describe("the agents' channel and the wake", () => {
     await until(async () => (await openSockets(name)) === 0);
     await deliver(name, delivery(2, { event: "m2" }));
     await settle(name);
-    expect(fake.wakes).toHaveLength(1);
+    expect(wakes()).toHaveLength(1);
     // Nothing listened (its runner refused, say): said again after its backoff, then later each time.
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(2);
+    expect(wakes()).toHaveLength(2);
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(2);
+    expect(wakes()).toHaveLength(2);
     // The same person, the same reason, a new message: woken a minute after the last, not at the backoff.
     await deliver(name, delivery(3, { event: "m3" }));
     await settle(name, 35_000);
-    expect(fake.wakes).toHaveLength(3);
+    expect(wakes()).toHaveLength(3);
     // And nothing new since: the backoff again.
     await settle(name, 60_000);
-    expect(fake.wakes).toHaveLength(3);
+    expect(wakes()).toHaveLength(3);
   });
 
   it("offers again what a session that went asleep held, and closes its channels", async () => {
@@ -2790,6 +2794,106 @@ describe("the agents' channel and the wake", () => {
     await deliver(name, delivery(1, { event: "z1" }));
     await settle(name, 35_000);
     expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
+  });
+});
+
+describe("a stall: what's sent to an agent goes untaken while it listens", () => {
+  beforeEach(() => {
+    fake = freshFake();
+  });
+
+  const stalls = (): Inbox.WakeMessage[] =>
+    fake.wakes.filter((m) => m.kind === "stall");
+
+  it("says a stall once what waits has gone untaken five minutes, and that it's over once taken", async () => {
+    const name = await fresh("agent");
+    const { ws, frames } = await openChannel(name);
+    await until(() => frames.length >= 1);
+    const sender = {
+      accountId: A.member,
+      kind: "User",
+      ownerId: null,
+    } as const;
+    await deliver(
+      name,
+      delivery(1, { event: "st1", reason: "message", actor: sender }),
+    );
+    await settle(name, 10_000);
+    await until(() => frames.length >= 2);
+    const ready = frames[1];
+    if (ready?.kind !== "ready") throw new Error("not ready");
+    const rang = Date.now() + fake.skew;
+    // Taken by the channel but never acked, the way a session in one long step leaves it.
+    await settle(name, 4 * 60_000);
+    expect(stalls()).toEqual([]);
+    await settle(name, 60_000 + 5_000);
+    expect(stalls()).toHaveLength(1);
+    const s = stalls()[0];
+    if (s?.kind !== "stall") throw new Error("no stall");
+    expect(s.agentId).toBe(A.agent);
+    expect(s.since).not.toBeNull();
+    expect(Math.abs((s.since ?? 0) - rang)).toBeLessThan(30_000);
+    expect(s.senders).toEqual([sender]);
+    // Said once, however long it lasts.
+    await settle(name, 20 * 60_000);
+    expect(stalls()).toHaveLength(1);
+    // Taken in: it's over, and those it named hear so.
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + ready.delivery.deliveryId + "/ack",
+      as("agent"),
+    );
+    await runQueue(name);
+    expect(stalls()).toHaveLength(2);
+    expect(stalls()[1]).toMatchObject({
+      kind: "stall",
+      since: null,
+      senders: [sender],
+    });
+    ws.close(1000, "bye");
+  });
+
+  it("says nothing for an agent that never listened, or one that takes what's sent", async () => {
+    const name = await fresh("agent");
+    await deliver(name, delivery(1, { event: "q1" }));
+    await settle(name);
+    await settle(name);
+    expect(stalls()).toEqual([]);
+    const { ws, frames } = await openChannel(name);
+    await until(() => frames.length >= 2);
+    const ready = frames[1];
+    if (ready?.kind !== "ready") throw new Error("not ready");
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + ready.delivery.deliveryId + "/ack",
+      as("agent"),
+    );
+    await settle(name);
+    await settle(name);
+    expect(stalls()).toEqual([]);
+    ws.close(1000, "bye");
+  });
+
+  it("counts a wait from when the session went to sleep, not before", async () => {
+    const name = await fresh("agent");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    await deliver(name, delivery(1, { event: "a1" }));
+    await settle(name, 10_000);
+    await until(() => first.frames.length >= 2);
+    await settle(name, 4 * 60_000);
+    await ok(name, "POST", "/asleep", auth("asleep"), {
+      sessionId: "s-1",
+      at: 0,
+    });
+    await until(async () => (await openSockets(name)) === 0);
+    // Six minutes since it rang, two since the session slept: no stall yet.
+    await settle(name, 2 * 60_000);
+    expect(stalls()).toEqual([]);
+    await settle(name, 3 * 60_000 + 5_000);
+    expect(stalls()).toMatchObject([{ kind: "stall", agentId: A.agent }]);
   });
 });
 

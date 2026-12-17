@@ -6,6 +6,7 @@ import migration0002 from "../../../migrations/slots/0002-leased.sql";
 import migration0003 from "../../../migrations/slots/0003-reach.sql";
 import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
 import migration0005 from "../../../migrations/slots/0005-held.sql";
+import migration0006 from "../../../migrations/slots/0006-waiting-since.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -19,6 +20,12 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 3, name: "reach", sql: migration0003 },
   { aspect: "slots", version: 4, name: "maker-out", sql: migration0004 },
   { aspect: "slots", version: 5, name: "held", sql: migration0005 },
+  {
+    aspect: "slots",
+    version: 6,
+    name: "waiting-since",
+    sql: migration0006,
+  },
 ];
 
 /** slots/settle's mark. */
@@ -326,10 +333,14 @@ function settleRing(
     .exec<{ fired: string }>(
       "UPDATE slots SET " +
         SETTLED +
-        ", rings = rings + 1, fired = (rings + 1) || ':' || ?, change = ? WHERE key = ? RETURNING fired",
+        ", rings = rings + 1, fired = (rings + 1) || ':' || ?, change = ?, " +
+        // A ring after an acked one (or none) begins a wait; one over an unacked ring goes on with it.
+        "waiting_since = CASE WHEN fired IS NOT NULL AND (delivered IS NULL OR delivered != fired) " +
+        "AND waiting_since IS NOT NULL THEN waiting_since ELSE ? END WHERE key = ? RETURNING fired",
       t,
       token,
       change,
+      t,
       key,
     )
     .one().fired;
@@ -555,6 +566,53 @@ function waitingSlots(
     .toArray();
 }
 
+/** What has waited longest untaken (stall's): when it began, and the messages waiting, by sender. */
+type StallRow = {
+  readonly since: number;
+  /** The waiting messages' actors (a JSON array of ActorRefs), at most the limit asked for. */
+  readonly senders: string;
+};
+
+/**
+ * When the oldest line the agent hasn't taken in began waiting (rung, unacked, unread and not done,
+ * as `waiting` reads them, whatever its tier or reach), with the actors of up to `limit` waiting
+ * messages; undefined when nothing waits. Lines from before waiting_since was kept count from now.
+ */
+function oldestWaiting(
+  sql: SqlStorage,
+  limit: number,
+  scope: Inbox.Scope | null,
+  now: number,
+): StallRow | undefined {
+  const scoped = scopeTerm(scope, "th");
+  const where =
+    "FROM slots s JOIN threads th ON th.key = s.key " +
+    "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
+    "AND th.unread = 1 AND th.done = 0 AND " +
+    scoped.sql;
+  const row = sql
+    .exec<{ readonly since: number | null; readonly n: number }>(
+      "SELECT MIN(COALESCE(s.waiting_since, ?)) AS since, COUNT(*) AS n " +
+        where,
+      now,
+      ...scoped.args,
+    )
+    .one();
+  if (row.n === 0 || row.since === null) return undefined;
+  const senders = sql
+    .exec<{ readonly actor: string | null }>(
+      "SELECT th.actor " +
+        where +
+        " AND th.reason = 'message' AND th.actor IS NOT NULL ORDER BY COALESCE(s.waiting_since, ?) LIMIT ?",
+      ...scoped.args,
+      now,
+      limit,
+    )
+    .toArray()
+    .flatMap((r) => (r.actor === null ? [] : [parseText(r.actor)]));
+  return { since: row.since, senders: JSON.stringify(senders) };
+}
+
 /**
  * Retention's page: delete at most `limit` idle slots (nothing due) last updated before `before`,
  * oldest first. Returns how many went. A slot with something due is kept whatever its age.
@@ -583,6 +641,7 @@ function oldestIdle(sql: SqlStorage): number | null {
 
 export type {
   AckedRow,
+  StallRow,
   DueRow,
   Held,
   ReadyRow,
@@ -619,6 +678,7 @@ export {
   settleRing,
   setMakerOut,
   slotsMigrations as migrations,
+  oldestWaiting,
   unheardSlots as unheard,
   updateSeen,
   upsertSlot as upsert,

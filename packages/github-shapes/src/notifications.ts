@@ -403,6 +403,8 @@ const TIERS: Readonly<Record<string, Tier>> = {
   delegated: "ready_for_you",
   // A build of the reader's own work failed.
   ci_activity: "ready_for_you",
+  // An agent the reader answers for, or sent a message, stopped taking in what's sent to it.
+  stalled: "ready_for_you",
   comment: "in_it",
   author: "in_it",
   subscribed: "in_it",
@@ -808,6 +810,9 @@ function whyOf(s: SummaryFacts): string {
       return "Message";
     case "watch_done":
       return "You asked to be told";
+    case "stalled":
+      // An agent named in the title has a running session that hasn't taken in what waits for it.
+      return "Not taking anything in";
     case "subscribed":
     case "manual":
       return "Subscribed";

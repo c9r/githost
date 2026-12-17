@@ -734,6 +734,14 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.sessionHeard(access, ref, f.body);
   },
+  "POST /session/stall": (
+    f: Fixture<Inbound.StallMessage, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.sessionStall(access, ref, f.body);
+  },
   "PUT /session/listed": (
     f: Fixture<Session.ListedBody, unknown>,
     sent: Sent[],

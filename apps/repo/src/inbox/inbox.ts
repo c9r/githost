@@ -99,7 +99,12 @@ type Reason =
   /** An agent would like a key you may give it (repo's keys/asks): yours to give or decline. */
   | "key_ask"
   /** A watch on one thing, answered: the recipient asked to be told (watches-once-ops.ts). */
-  | "watch_done";
+  | "watch_done"
+  /**
+   * An agent you answer for, or one you sent a message, has a running session that hasn't taken in
+   * what was sent to it for minutes (wake-ops.ts stall): a failure in what you answer for.
+   */
+  | "stalled";
 
 /** What a watch's notification covers. */
 interface WatchMatch {
@@ -611,7 +616,20 @@ type WakeMessage =
       readonly reasons: readonly string[];
       readonly at: number;
     }
-  | { readonly kind: "took"; readonly agentId: number; readonly at: number };
+  | { readonly kind: "took"; readonly agentId: number; readonly at: number }
+  | {
+      /**
+       * Something addressed to the agent has waited untaken since `since` (wake-ops.ts STALL_MS),
+       * though its Inbox was listened to; null: what waited was taken in. auth judges whether its
+       * session runs, and tells who answers for it.
+       */
+      readonly kind: "stall";
+      readonly agentId: number;
+      readonly since: number | null;
+      /** Who sent the messages waiting (≤ STALL_SENDERS), with their owners; empty when over. */
+      readonly senders: readonly ActorRef[];
+      readonly at: number;
+    };
 
 /** What a client needs to call an Inbox (backend-client): the namespace, and the caller's seal for this call. */
 interface InboxDomainAccess {

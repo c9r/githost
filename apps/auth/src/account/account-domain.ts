@@ -469,6 +469,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postWakeCheck(access, request);
       case "POST /session/heard":
         return await SessionDomain.postHeard(access, request);
+      case "POST /session/stall":
+        return await SessionDomain.postStall(access, request);
       case "PUT /session/listed":
         return await SessionDomain.putListed(access, request);
       case "GET /transcripts/:session":

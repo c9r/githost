@@ -29,6 +29,8 @@ const ADDRESSED: Readonly<Record<Inbox.Reason, boolean>> = {
   hook: false,
   goal: false,
   budget: false,
+  // About the agent, not to it: it ends with the agent it's about.
+  stalled: false,
 };
 
 export { ADDRESSED };

@@ -3616,6 +3616,148 @@ function sessionHeard(
   });
 }
 
+/** The most a stall tells: whoever made the agent, and the senders of what waits whom it trusts. */
+const STALL_TOLD = 5;
+
+/** Whole minutes, at least one, in words. */
+const minutesWords = (ms: number): string => {
+  const m = Math.max(1, Math.round(ms / 60_000));
+  return m === 1 ? "a minute" : String(m) + " minutes";
+};
+
+/**
+ * Who hears of a stall: whoever made the agent, then each sender of what waits who answers for it
+ * or works beside it (its chain, its owner, or an agent of its owner), at most STALL_TOLD, never the
+ * agent itself. A stranger who messaged it learns nothing of its session.
+ */
+function stallTold(
+  context: Account.Context,
+  agent: Account.BotDef,
+  senders: readonly Inbound.StallSender[],
+): number[] {
+  const chain = chainOf(context);
+  const near = new Set<number>([...chain, agent.ownerId]);
+  const told: number[] = [];
+  const add = (id: number): void => {
+    if (
+      id !== agent.accountId &&
+      !told.includes(id) &&
+      told.length < STALL_TOLD
+    )
+      told.push(id);
+  };
+  const creator = chain[0];
+  if (creator !== undefined) add(creator);
+  for (const s of senders)
+    if (near.has(s.accountId) || s.ownerId === agent.ownerId) add(s.accountId);
+  return told;
+}
+
+/**
+ * POST /session/stall (the wake consumer, a stall): something addressed to the agent has waited
+ * untaken since `since`. While its session runs, that's a stall: the session is marked unheard from
+ * then, and whoever made it, and the senders it trusts, are told (≤ STALL_TOLD calls). A stall while
+ * it isn't running (asleep, starting, ended) is the wake's to answer, and tells no one. Over
+ * (`since: null`): the same readers' line goes back, withdrawn where it's unread, and says how it
+ * ended where it was read; to a reader never told it's no news, and nothing shows.
+ */
+async function sessionStall(
+  access: Account.ContextAccess,
+  body: Inbound.StallMessage,
+  now: number,
+): Promise<{ readonly told: number }> {
+  const { context } = access;
+  requireActingFor(access, context.entity.accountId);
+  const agent = context.entity;
+  if (agent.type !== "Bot" || body.agentId !== agent.accountId)
+    return { told: 0 };
+  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  const running = live !== undefined && live.state === "running";
+  const since = body.since;
+  if (since !== null) {
+    if (!running) return { told: 0 };
+    context.storage.transactionSync(() => {
+      if (SessionSql.markUnheard(context.sql, live, since)) recompact(context);
+    });
+  } else if (running)
+    context.storage.transactionSync(() => {
+      if (SessionSql.markHeard(context.sql, live)) recompact(context);
+    });
+  const title =
+    since !== null
+      ? agent.login +
+        " hasn't taken in what was sent to it for " +
+        minutesWords(body.at - since) +
+        ", though its session is running: it may be in one long command, or stuck."
+      : running
+        ? agent.login + " is taking in what's sent to it again."
+        : agent.login +
+          "'s session stopped running with what was sent to it untaken.";
+  const told = stallTold(context, agent, body.senders);
+  for (const to of told)
+    await tellStall(access, agent, to, title, since, body.at, now);
+  return { told: told.length };
+}
+
+/** One stall line to `to`, about the agent (1): one thread per agent, its `stall` facet the wait. */
+async function tellStall(
+  access: RunnerAccess,
+  agent: Account.BotDef,
+  to: number,
+  title: string,
+  since: number | null,
+  at: number,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  try {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "deliver",
+      aud: ["repo"],
+      acting: { for: to },
+      rid: access.rid,
+    });
+    await InboxClient.deliver(
+      { InboxDomain: context.env.InboxDomain, token },
+      { accountId: to },
+      {
+        event:
+          "stalled:" +
+          String(agent.accountId) +
+          ":" +
+          (since === null ? "over:" + String(at) : String(since)),
+        repo: null,
+        subject: {
+          type: "Session",
+          title,
+          url: agentPage(agent.login) + "#stalled",
+        },
+        reason: "stalled",
+        involved: null,
+        actor: {
+          accountId: agent.accountId,
+          kind: "Bot",
+          ownerId: agent.ownerId,
+        },
+        retiredMentionId: null,
+        watch: null,
+        // The wait it names, or none: a stall over before it's read nets to nothing.
+        state: {
+          v: at,
+          now: { stall: since === null ? "" : String(since) },
+          was: { stall: "" },
+        },
+        look: false,
+        admin: false,
+        at: now,
+      },
+    );
+  } catch (error) {
+    console.error("session: telling of a stall", error);
+  }
+}
+
 /** Whether a refusal answers the same however often it's asked: a 4xx, but a timeout or a throttle. */
 const isFinalRefusal = (error: unknown): boolean =>
   error instanceof HttpError &&
@@ -3806,6 +3948,7 @@ export {
   putListed,
   relist,
   sessionHeard,
+  sessionStall,
   parseRemoveBody,
   removeFolder,
   runnerDisk,

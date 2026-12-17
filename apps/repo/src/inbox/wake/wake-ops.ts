@@ -13,8 +13,18 @@
 // The first listen after a wake was said owes a "took" on the same queue, so the consumer can clear
 // the session's "unheard" mark; wake/judge sends it.
 //
-// Interleaving (judge): the one await is the send. The wake is marked said before it, and unmarked
+// A stall (the same judgment, on the same mark): something addressed to the agent has waited untaken
+// for STALL_MS though its Inbox has been listened to. The plugin acks a line only once its session
+// has taken it in, so a session busy in one long step, or stuck, leaves its lines waiting however
+// many times its plugin takes them. The judge says `stall` once for a wait, on the wake queue, with
+// when it began and who sent the messages in it; auth judges whether the session runs and tells who
+// answers for it. Once nothing waits (or what waits began later), it says the stall is over. Each
+// is said only on a change, so a stall costs two messages however long it lasts; an ack, a ring
+// and a listen each re-arm the judge.
+//
+// Interleaving (judge): the one await is the send (two, when a wake and a stall are both due). The wake is marked said before it, and unmarked
 // if it fails (only this mark: a listen or a newer wake since leaves theirs).
+import * as Inbound from "@githost/lib/inbound";
 import type * as Queue from "@githost/lib/queue";
 import { isStrs } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
@@ -39,9 +49,11 @@ const judgeMessage = (bit: number): JudgeMessage => ({
 const judgePolicy: Queue.TypePolicy = {
   kind: "must-not-be-lost",
   why:
-    "An agent with work waiting and nothing listening is woken only by this. Scheduled: at the next " +
-    "moment the answer can change. A failed send is unmarked and retried by its successor, never thrown.",
-  cost: 1,
+    "An agent with work waiting and nothing listening is woken only by this, and one whose session " +
+    "stopped taking in what's sent to it is noticed only by this. Scheduled: at the next moment the " +
+    "answer can change. A failed send is unmarked and retried by its successor, never thrown.",
+  // A wake (or took) and a stall.
+  cost: 2,
 };
 
 /** A listen within this long means the agent's session is listening. */
@@ -60,6 +72,13 @@ const CAUSE_ROWS = 200;
 const CAUSE_BIT = 1;
 /** A failed send tries again after this long. */
 const SEND_RETRY_MS = 60_000;
+/**
+ * Something addressed to the agent waiting untaken this long is a stall. A line the plugin holds for
+ * a turn waits about a minute at most; past a few, the session isn't taking steps.
+ */
+const STALL_MS = 5 * 60_000;
+/** The most senders of waiting messages a stall names: each may be told. */
+const STALL_SENDERS = Inbound.STALL_SENDERS;
 
 /** Judge at `at` (settle's turn, the session asleep, a listen begun or ended). In a transaction. */
 function armJudge(context: Ctx.Context, at: number): void {
@@ -205,6 +224,104 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
   };
 }
 
+type Stall = {
+  /** The stall to say, marked said; undefined when nothing changed. */
+  readonly say: Extract<Inbox.WakeMessage, { kind: "stall" }> | undefined;
+  /** What was said before it, to put back if the send fails. */
+  readonly before: { readonly since: number | null; readonly senders: string };
+  readonly next: number | undefined;
+};
+
+/** Stored actors (JSON), as ActorRefs; those that don't read are left out. */
+function actorsOf(text: string): Inbox.ActorRef[] {
+  const v = parseText(text);
+  return (Array.isArray(v) ? v : []).flatMap((a) => {
+    const actor = actorOf(a);
+    return actor === undefined ? [] : [actor];
+  });
+}
+
+/** The stall rule, DO-local. A stall (or its end) to send is marked said here. */
+function checkStall(context: Ctx.Context, at: number): Stall {
+  const sql = context.sql;
+  const row = WakeSql.select(sql);
+  // Never listened to: no session to stall.
+  if (row === undefined || row.tookAt === null)
+    return {
+      say: undefined,
+      before: { since: null, senders: "[]" },
+      next: undefined,
+    };
+  const before = { since: row.stallSince, senders: row.stallSenders };
+  const oldest = SlotsSql.oldestWaiting(
+    sql,
+    STALL_SENDERS,
+    ChainSql.selectScope(sql),
+    at,
+  );
+  // Before the session last slept, nothing was there to take it in: the wait counts from then.
+  const from =
+    oldest === undefined
+      ? undefined
+      : Math.max(oldest.since, row.awakeFrom ?? 0);
+  const due = from === undefined ? undefined : from + STALL_MS;
+  // Stalled now, on the wait that began at `from`; undefined when not (yet).
+  const since =
+    from !== undefined && due !== undefined && at >= due ? from : undefined;
+  const next = since === undefined ? due : undefined;
+  if ((since ?? null) === before.since) return { say: undefined, before, next };
+  // Over: those it named hear so. Begun: the senders of what waits now.
+  const senders =
+    since === undefined || oldest === undefined
+      ? row.stallSenders
+      : oldest.senders;
+  WakeSql.sayStall(
+    sql,
+    {
+      since: since ?? null,
+      senders: since === undefined ? "[]" : senders,
+    },
+    before.since,
+  );
+  return {
+    say: {
+      kind: "stall",
+      agentId: context.entity.accountId,
+      since: since ?? null,
+      senders: actorsOf(senders),
+      at,
+    },
+    before,
+    next,
+  };
+}
+
+/** Send a stall marked said; on failure, unmark it and say when to try again. */
+async function sendStall(
+  context: Ctx.Context,
+  s: Stall,
+  at: number,
+): Promise<number | undefined> {
+  if (s.say === undefined) return s.next;
+  try {
+    await context.ports.wake.send(s.say);
+    return s.next;
+  } catch (error) {
+    console.warn("inbox wake: the stall send failed", error);
+    const said = s.say.since;
+    context.storage.transactionSync(() =>
+      WakeSql.sayStall(context.sql, s.before, said),
+    );
+    return at + SEND_RETRY_MS;
+  }
+}
+
+const earliest = (
+  a: number | undefined,
+  b: number | undefined,
+): number | undefined =>
+  a === undefined ? b : b === undefined ? a : Math.min(a, b);
+
 async function judge(
   access: Queue.ReceiveAccess<Ctx.Context>,
   message: JudgeMessage,
@@ -213,11 +330,14 @@ async function judge(
   const { sql, storage } = context;
   const at = context.ports.now();
   const listening = context.state.getWebSockets().length > 0;
-  const j = storage.transactionSync(() => {
+  const judged = storage.transactionSync(() => {
     const go = takeMark(sql, WakeSql.JUDGE_MARK, message.bit, at, message);
-    return go === "run" ? check(context, listening, at) : undefined;
+    return go === "run"
+      ? { j: check(context, listening, at), stall: checkStall(context, at) }
+      : undefined;
   });
-  if (j === undefined) return;
+  if (judged === undefined) return;
+  const { j, stall } = judged;
   let next: number | undefined;
   switch (j.kind) {
     case "none":
@@ -245,6 +365,7 @@ async function judge(
       }
       break;
   }
+  next = earliest(next, await sendStall(context, stall, at));
   if (next !== undefined) {
     const when = next;
     storage.transactionSync(() =>
@@ -272,6 +393,12 @@ function stopListening(context: Ctx.Context, at: number): void {
   armJudge(context, at + WAKE_AFTER_MS);
 }
 
+/** Lines were acked: a stall said may be over, so it's judged now. In a transaction. */
+function acked(context: Ctx.Context, at: number): void {
+  if ((WakeSql.select(context.sql)?.stallSince ?? null) !== null)
+    armJudge(context, at);
+}
+
 /** The session slept: its leases are offered again, and what waits is judged now. In a transaction. */
 function asleep(context: Ctx.Context, at: number): void {
   SlotsSql.releaseLeases(context.sql);
@@ -281,7 +408,9 @@ function asleep(context: Ctx.Context, at: number): void {
 
 export type { JudgeMessage };
 export {
+  STALL_MS,
   WAKE_AFTER_MS,
+  acked,
   armJudge as arm,
   asleep,
   judge,

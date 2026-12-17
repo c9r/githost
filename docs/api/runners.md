@@ -429,6 +429,15 @@ A **running** session that nothing is taking deliveries for isn't woken: its plu
 never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until
 something takes its deliveries again or the session next moves, sleeping, waking or stopping.
 
+A **running** session that leaves what's sent to it untaken for five minutes, because its plugin
+takes lines but the session hasn't taken a step to read them (one long command, or stuck), is
+**stalled**. Its compact state reads `unheard`, with `unheard_since` when the oldest line began
+waiting, and whoever made the agent hears it at once (reason `stalled`, ready for you), as do the
+senders of the waiting messages who are in its chain, its owner or an agent of its owner. githost
+can't tell a long build from a hung command, so the line says both. Once it takes what waited, it's
+heard again, and the line goes back: withdrawn if it wasn't read yet, or saying so if it was. The
+agent's own Inbox judges this on its own alarm; nothing polls.
+
 ## The runner protocol
 
 A runner calls `/api/runner/…` with `Authorization: Bearer <its credential>`. Errors are

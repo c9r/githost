@@ -1,12 +1,13 @@
 // The session aspect's Workers Queue consumers (backend-queue): what repo tells Account by queue
 // (lib's Inbound; repo never calls auth). Ported from the gateway's src/runners/wake-consumer.ts.
 //
-// githost-wake: the agent's Inbox has a delivery waiting and nothing takes it (`wake`), or something
-// took again after one (`took`). Per wake: the agent's Account judges (POST /session/wake-check); at
-// most once an author's Account says its chain and owner (GET /tree), and the agent judges again with
+// githost-wake: the agent's Inbox has a delivery waiting and nothing takes it (`wake`), something
+// took again after one (`took`), or what waits has gone untaken for minutes, or no longer (`stall`).
+// Per wake: the agent's Account judges (POST /session/wake-check); at most once an author's Account says its chain and owner (GET /tree), and the agent judges again with
 // them (a message wakes it from an agent of the same owner, as the gateway's did); then
 // the runner's RunnerQueue gets the wake. A teammate in the wake's `writers` is passed as trusted, so
-// it's judged in one call. ≤ 4 calls a message; a took is 1 (POST /session/heard).
+// it's judged in one call. ≤ 4 calls a message; a took is 1 (POST /session/heard), and a stall 1
+// (POST /session/stall, whose Account tells at most 5 readers).
 //
 // githost-session-moved: a runner moved a session; the agent's Account applies it if its seq is
 // newer (POST /session/moved, which tells the agent's Inbox of a move to asleep). 1 call a message.
@@ -31,6 +32,7 @@ import * as SessionClient from "./session-client.ts";
 type WakeOutcome =
   | { readonly woke: string; readonly job: string }
   | { readonly heard: true }
+  | { readonly stall: number }
   | { readonly skipped: string };
 
 /**
@@ -96,6 +98,10 @@ async function wakeOne(
   if (message.kind === "took") {
     await SessionClient.sessionHeard(access, ref, { at: message.at });
     return { heard: true };
+  }
+  if (message.kind === "stall") {
+    const r = await SessionClient.sessionStall(access, ref, message);
+    return { stall: r.told };
   }
   // A teammate (the producer judged it: it can write where the agent can) wakes it as its tree does:
   // the Account takes it as trusted, and judges in one call.

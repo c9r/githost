@@ -67,7 +67,38 @@ interface InboundTookMessage {
   readonly at: number;
 }
 
-type InboundWakeQueueMessage = InboundWakeMessage | InboundTookMessage;
+/** The most senders one stall names. */
+const STALL_SENDERS = 4;
+
+/** Who sent a message that waits, as the Inbox kept them: its owner, and an agent's chain above it. */
+interface InboundStallSender {
+  readonly accountId: number;
+  readonly kind: "User" | "Bot";
+  /** An agent's owner; null for a person, or where the sender didn't know it. */
+  readonly ownerId: number | null;
+  /** An agent sender's chain, its creator first, as its credential said; absent otherwise. */
+  readonly above?: readonly number[];
+}
+
+/**
+ * Something addressed to the agent has waited untaken since `since`, though its Inbox was listened
+ * to (the Inbox's wake judge); `since: null`, no longer. auth judges whether its session is running,
+ * and tells who answers for it.
+ */
+interface InboundStallMessage {
+  readonly kind: "stall";
+  readonly agentId: number;
+  readonly since: number | null;
+  /** Who sent the messages that wait (at most STALL_SENDERS); empty when it's over. */
+  readonly senders: readonly InboundStallSender[];
+  /** The Inbox's clock when it judged. */
+  readonly at: number;
+}
+
+type InboundWakeQueueMessage =
+  | InboundWakeMessage
+  | InboundTookMessage
+  | InboundStallMessage;
 
 /** A session's states, as the runner reports them. */
 const SESSION_STATES = [
@@ -251,9 +282,27 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
 }
 
 /** Is `v` a message auth's `githost-wake` consumer accepts? */
+function isStallSender(v: unknown): v is InboundStallSender {
+  return (
+    isRecord(v) &&
+    isId(v["accountId"]) &&
+    (v["kind"] === "User" || v["kind"] === "Bot") &&
+    (v["ownerId"] === null || isId(v["ownerId"])) &&
+    (v["above"] === undefined ||
+      (Array.isArray(v["above"]) && v["above"].every(isId)))
+  );
+}
+
 function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
   if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
   if (v["kind"] === "took") return true;
+  if (v["kind"] === "stall")
+    return (
+      (v["since"] === null || isTime(v["since"])) &&
+      Array.isArray(v["senders"]) &&
+      v["senders"].length <= STALL_SENDERS &&
+      v["senders"].every(isStallSender)
+    );
   return (
     v["kind"] === "wake" &&
     Array.isArray(v["authors"]) &&
@@ -468,6 +517,8 @@ export type {
   InboundCredentialLeakedMessage as CredentialLeakedMessage,
   InboundWakeMessage as WakeMessage,
   InboundTookMessage as TookMessage,
+  InboundStallMessage as StallMessage,
+  InboundStallSender as StallSender,
   InboundWakeQueueMessage as WakeQueueMessage,
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,
@@ -492,6 +543,7 @@ export {
   isCredentialLeakedMessage,
   MOD_START_CHARS,
   USAGE_METRICS,
+  STALL_SENDERS,
   WAKE_AUTHORS,
   SESSION_STATES,
   isWakeQueueMessage,

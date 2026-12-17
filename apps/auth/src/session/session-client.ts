@@ -272,6 +272,22 @@ async function wakeCheck(
   return response.json<Session.WakeCheck>();
 }
 
+/** `POST /session/stall`: what waits for the agent has gone untaken, or no longer (auth `inbox/wake`). */
+async function sessionStall(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.StallMessage,
+): Promise<{ readonly told: number }> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/stall",
+    { json: body },
+  );
+  return response.json<{ readonly told: number }>();
+}
+
 /** `POST /session/heard`: the agent took its inbox (auth `inbox/wake`). */
 async function sessionHeard(
   access: Client.AccountAccess,
@@ -489,6 +505,7 @@ export {
   startByMod,
   wakeCheck,
   sessionHeard,
+  sessionStall,
   putSessionListed,
   reportUsage,
   claudeUsed,

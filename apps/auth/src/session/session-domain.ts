@@ -230,6 +230,21 @@ async function postHeard(
   return new Response(null, { status: 204 });
 }
 
+/** POST /session/stall: the agent's Inbox says what waits for it has gone untaken (or no longer). */
+async function postStall(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isWakeQueueMessage(body) || body.kind !== "stall")
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A stall message",
+    });
+  return Response.json(await SessionOps.sessionStall(access, body, Date.now()));
+}
+
 /** PUT /session/listed, at the owner. */
 async function putListed(
   access: Account.ContextAccess,
@@ -241,6 +256,7 @@ async function putListed(
 }
 
 export {
+  postStall,
   getById,
   deleteSession,
   deleteStop,

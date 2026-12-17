@@ -61,6 +61,9 @@ function whyOf(s: Settled): string {
       return "Message";
     case "watch_done":
       return "You asked to be told";
+    case "stalled":
+      // An agent named in the title has a running session that hasn't taken in what waits for it.
+      return "Not taking anything in";
     case "subscribed":
     case "manual":
       return "Subscribed";

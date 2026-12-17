@@ -2894,6 +2894,78 @@ describe("a container's disk filling", () => {
   });
 });
 
+describe("a stall: what's sent to it goes untaken while its session runs", () => {
+  const stall = async (body: Record<string, unknown>): Promise<unknown> => {
+    const res = await call(
+      AGENT,
+      await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+      "POST",
+      "/session/stall",
+      { kind: "stall", agentId: AGENT, senders: [], ...body },
+    );
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body;
+  };
+  const told = async (to: number): Promise<unknown[]> =>
+    (await sentTo(env.InboxDomain, "i" + String(to)))
+      .filter((s) => s.path === "/deliver")
+      .map((s) => s.body);
+  const compact = (): Promise<Session.Compact> =>
+    inAccount(AGENT, (c) => SessionOps.compactOf(c));
+
+  it("tells no one while the session isn't running", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "asleep"));
+    expect(await stall({ since: 1000, at: 400_000 })).toEqual({ told: 0 });
+    expect(await told(ACCOUNTS.person)).toEqual([]);
+  });
+
+  it("marks a running session unheard from when the wait began, and tells whoever made it and the senders it trusts", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const since = Date.now() - 6 * 60_000;
+    expect(
+      await stall({
+        since,
+        at: Date.now(),
+        senders: [
+          { accountId: ACCOUNTS.stranger, kind: "User", ownerId: null },
+          { accountId: ACCOUNTS.person, kind: "User", ownerId: null },
+        ],
+      }),
+    ).toEqual({ told: 1 });
+    expect(await compact()).toMatchObject({
+      state: "unheard",
+      since,
+      session: id,
+    });
+    const lines = await told(ACCOUNTS.person);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      reason: "stalled",
+      subject: {
+        type: "Session",
+        title:
+          "mona/scout hasn't taken in what was sent to it for 6 minutes, though its session is running: it may be in one long command, or stuck.",
+      },
+      state: { now: { stall: String(since) } },
+    });
+    expect(JSON.stringify(lines[0])).toMatch(/\/agents\/mona\/scout#stalled"/);
+    // A stranger who messaged it learns nothing of its session.
+    expect(await told(ACCOUNTS.stranger)).toEqual([]);
+    // Over: it's heard again, and the line goes back.
+    await stall({ since: null, at: Date.now() });
+    expect(await compact()).toMatchObject({ state: "running", session: id });
+    expect((await told(ACCOUNTS.person)).at(-1)).toMatchObject({
+      reason: "stalled",
+      subject: { title: "mona/scout is taking in what's sent to it again." },
+      state: { now: { stall: "" } },
+    });
+  });
+});
+
 describe("a session asleep on its owner's Claude limit", () => {
   it("isn't woken before the limit resets, is woken by githost then, and its maker hears each wait", async () => {
     await world();
@@ -4864,7 +4936,7 @@ describe("each route's calls, within its row", () => {
     }
   });
 
-  it("the consumers' and the readers' routes: at most the Inbox's asleep", async () => {
+  it("the consumers' and the readers' routes: at most the Inbox's asleep, or a stall's readers", async () => {
     await world();
     const id = await started();
     const service = (purpose: string): Promise<string> =>
@@ -4901,6 +4973,22 @@ describe("each route's calls, within its row", () => {
         await service("inbox/wake"),
         (a) => SessionOps.sessionHeard(a, { at: Date.now() }),
       ],
+      [
+        "POST /session/stall",
+        await service("inbox/wake"),
+        (a) =>
+          SessionOps.sessionStall(
+            a,
+            {
+              kind: "stall",
+              agentId: AGENT,
+              since: null,
+              senders: [],
+              at: Date.now(),
+            },
+            Date.now(),
+          ),
+      ],
       ["GET /session", person, (a) => SessionOps.getSession(a)],
       [
         "GET /session/list",
@@ -4922,7 +5010,12 @@ describe("each route's calls, within its row", () => {
     for (const [key, bearer, run] of runs) {
       const calls = await counted(bearer, run);
       expect(calls, key).toEqual(
-        key === "POST /session/moved" ? ["i" + String(AGENT)] : [],
+        key === "POST /session/moved"
+          ? ["i" + String(AGENT)]
+          : // A stall's end goes back to whoever made it (and senders it trusts: none here).
+            key === "POST /session/stall"
+            ? ["i" + String(ACCOUNTS.person)]
+            : [],
       );
       expect(calls.length, key).toBeLessThanOrEqual(ceiling(key));
     }
