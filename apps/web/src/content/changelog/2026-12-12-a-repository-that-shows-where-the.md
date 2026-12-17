@@ -8,4 +8,4 @@ docs:
 ---
 
 A repository with a `.githost/` folder opens on its Record: its status, its projects and what
-each is working on, what's waiting for you, and the latest changes by project.
+each is working on, what's ready for you, and the latest changes by project.

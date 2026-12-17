@@ -1,0 +1,100 @@
+---
+/**
+ * An agent's pull requests as one of its page's sections shows them (lib/account/agent-pulls.ts):
+ * each its title and where, then the evidence it carries (its size, its checks, its reviews), when,
+ * and the one act beside it. "ready": put in front of the viewer, with Review. "wrong": what's
+ * wrong in a few words, the failing checks named, with Open #N. "landed": merged, with its size and
+ * checks as they were, no act. "open": the rest of what it has open, with whose move it is.
+ *
+ * "ready" also takes its questions to the viewer (`asks`, lib/account/work.ts asksOf), first, each
+ * in its own words whole, with Reply.
+ *
+ * @example <PullRows pulls={shown.ready} asks={asks} as="ready" labelledby="ready-h" />
+ */
+import type { AgentPull } from "../../lib/account/agent-pulls";
+import { troubles } from "../../lib/account/agent-pulls";
+import type { AskRow } from "../../lib/account/work";
+import { pullPath } from "../../lib/format";
+import Button from "../Button.astro";
+import Icon from "../Icon.astro";
+import Time from "../Time.astro";
+
+interface Props {
+  pulls: readonly AgentPull[];
+  as: "ready" | "wrong" | "open" | "landed";
+  /** The list's accessible name: its section's heading's id. */
+  labelledby: string;
+  /** Its questions to the viewer, for "ready". */
+  asks?: readonly AskRow[] | undefined;
+}
+const { pulls, as, labelledby, asks = [] } = Astro.props;
+const n = (x: number) => x.toLocaleString("en-US");
+const ASKED: Record<AgentPull["move"], string> = { reviewers: "Your review", merger: "Yours to merge", author: "", nobody: "" };
+---
+<ul class="sheet sheet-rows pull-list" aria-labelledby={labelledby}>
+  {asks.map((q) => (
+    <li class="item-row pull-row">
+      <span class="pull-mark is-ready" aria-hidden="true"><Icon name="comment" /></span>
+      <div class="pull-body">
+        <p class="pull-title">Asked a question on <a href={q.href}>{q.title}</a> <span class="pull-where">{q.repo}#{q.number}</span></p>
+        <blockquote class="pull-words">{q.words}</blockquote>
+        <p class="pull-meta"><span><Time at={q.at} /></span></p>
+      </div>
+      <Button size="sm" href={q.href} icon="reply">Reply</Button>
+    </li>
+  ))}
+  {pulls.map((p) => {
+    const href = pullPath(p.repo, p.number);
+    const wrong = troubles(p);
+    return (
+      <li class="item-row pull-row">
+        <span class:list={["pull-mark", `is-${as}`]} aria-hidden="true"><Icon name={as === "landed" ? "git-merge" : as === "wrong" ? "x-circle" : as === "open" && p.draft ? "git-pull-request-draft" : "git-pull-request"} /></span>
+        <div class="pull-body">
+          <p class="pull-title"><a href={href}>{p.title}</a> <span class="pull-where">{p.repo}#{p.number}</span></p>
+          {as === "wrong" && <p class="pull-wrong">{wrong.join(", ").replace(/^./, (c) => c.toUpperCase())}{p.failing.length > 0 && <>: {p.failing.map((f, i) => <>{i > 0 && ", "}{f.url !== undefined ? <a href={f.url}>{f.name}</a> : f.name}</>)}</>}</p>}
+          <p class="pull-meta">
+            {p.additions !== undefined && p.deletions !== undefined && <span class="pull-size"><span class="add">+{n(p.additions)}</span> <span class="del">−{n(p.deletions)}</span>{p.files !== undefined && <> in {p.files === 1 ? "1 file" : `${n(p.files)} files`}</>}</span>}
+            {as !== "wrong" && p.checks === "passing" && <span class="pull-checks is-ok"><Icon name="check" size={12} /> checks pass</span>}
+            {as !== "wrong" && p.checks === "pending" && <span class="pull-checks">checks running</span>}
+            {as !== "wrong" && p.review === "approved" && <span>approved</span>}
+            {as === "ready" && ASKED[p.move] !== "" && <span class="pull-asked">{ASKED[p.move]}</span>}
+            {as === "open" && p.draft && <span>draft</span>}
+            {as === "open" && !p.draft && p.move === "reviewers" && p.moveBy.length > 0 && <span>review asked of {p.moveBy.join(", ")}</span>}
+            {as === "open" && !p.draft && p.move === "merger" && p.moveBy.length > 0 && <span>{p.moveBy.join(", ")} to merge</span>}
+            {as === "landed" && p.mergedAt !== undefined ? <span>merged <Time at={p.mergedAt} /></span> : <span>opened <Time at={p.createdAt} /></span>}
+          </p>
+        </div>
+        {as === "ready" && <Button size="sm" variant="primary" href={`${href}/files`}>Review</Button>}
+        {as === "wrong" && <Button size="sm" href={href}>Open #{p.number}</Button>}
+      </li>
+    );
+  })}
+</ul>
+<style>
+  .pull-list { list-style: none; margin: 0; padding: 0; }
+  .pull-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); }
+  .pull-row > :global(.btn) { align-self: center; }
+  .pull-mark { display: inline-flex; padding-top: 3px; color: var(--fg-muted); }
+  .pull-mark.is-landed { color: var(--fg-done); }
+  .pull-mark.is-wrong { color: var(--fg-danger); }
+  .pull-mark.is-ready { color: var(--fg-accent); }
+  .pull-mark.is-open { color: var(--fg-open); }
+  .pull-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .pull-body p { margin: 0; }
+  .pull-title a { font-weight: var(--fw-medium); }
+  .pull-where { color: var(--fg-muted); }
+  .pull-words { margin: var(--space-1) 0; padding-left: var(--space-3); border-left: 3px solid var(--border-default); white-space: pre-line; overflow-wrap: anywhere; }
+  .pull-wrong { color: var(--fg-danger); font-size: var(--text-sm); }
+  .pull-wrong a { color: inherit; }
+  .pull-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: var(--text-meta); color: var(--fg-muted); }
+  .pull-size { font-variant-numeric: tabular-nums; }
+  .add { color: var(--fg-success); }
+  .del { color: var(--fg-danger); }
+  .pull-checks.is-ok { color: var(--fg-success); }
+  .pull-checks :global(svg) { vertical-align: -1px; }
+  .pull-asked { color: var(--fg-default); }
+  @media (max-width: 33.99rem) {
+    .pull-row { grid-template-columns: auto minmax(0, 1fr); }
+    .pull-row > :global(.btn) { grid-column: 2; justify-self: start; }
+  }
+</style>

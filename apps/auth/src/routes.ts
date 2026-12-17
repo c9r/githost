@@ -700,6 +700,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "{write, name?}: may the caller read or change this account's Codespaces secrets: the person itself or an org owner, on a full credential (whichMembers, 1); CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator (their Account, 1), the second only at a person's account. {token, by}: auth's `codespaces` claim for this account, for its keys object.",
   },
   {
+    aspect: "runner",
+    method: "POST",
+    path: "/runner/start-secrets",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "What the container's start gets codespace secrets by, for api on the engine's claim for that container alone: the agent, its owner, and at the agent (GET /session/start-of, 1) the person it answers to, its goal's repository and Remote Control. 404 unless it's this account's own live agent with a container runner, live and not stopped.",
+  },
+  {
     aspect: "claude",
     method: "PUT",
     path: "/claude-key",
@@ -747,38 +756,20 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "claude",
     method: "POST",
-    path: "/claude-login",
+    path: "/claude-login/standing",
     accepts: [service(["engine"], "container")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The owner's claude.ai sign-in (sealed to the engine), for the engine's claim for one opted-in agent's container, once per container start ({seed, boot}), with a 5-minute lease: {kind: given, box, generation, until}. The agent's standing is read at it (GET /session/ends, 1): its own account's, live, a container runner, not stopped or retired, Remote Control on. {kind: held, until} while another container start holds it, the same agent's included (never who); {kind: refused} otherwise, or for a boot given it already. A new CLAUDE_LOGIN (seed's digest) re-seeds first: the pair replaced, a new generation, the lease let go.",
-  },
-  {
-    aspect: "claude",
-    method: "PUT",
-    path: "/claude-login",
-    accepts: [service(["engine"], "container")],
-    subrequests: 1,
-    summary:
-      "A refreshed pair from the container start holding `generation`'s lease ({seed, boot, generation, box, expiresAt}), kept only if it expires later; the lease renewed: {kind: held, until, kept}. Standing as POST /claude-login (GET /session/ends, 1). {kind: lost} when the caller doesn't hold that generation's lease; {kind: refused} when it may not hold the sign-in, which lets its lease go.",
-  },
-  {
-    aspect: "claude",
-    method: "POST",
-    path: "/claude-login/lease",
-    accepts: [service(["engine"], "container")],
-    subrequests: 1,
-    summary:
-      "The container start holding `generation`'s lease, still there ({seed, boot, generation}): its lease renewed, {kind: held, until, kept: false}. Standing as POST /claude-login (GET /session/ends, 1), so a stop or Remote Control turned off cuts the holder here: {kind: refused}, its lease let go. {kind: lost} after a re-seed or once another agent took the lapsed lease.",
+      "May the agent the engine's claim names hold its person's Remote Control login now ({carry, boot}): its own account's, live, a container runner, not stopped or retired, and its Remote Control turned on by the person it answers to (GET /session/ends, 1). {may: true, agentId, personId, old, carry} or {may: false, agent: {agentId, personId} | null}. With `carry` and this account's old store holding a login: that login, sealed under the Claude ring, its generation, and its lease when the caller's start holds it, only while its person is a site administrator (isSiteAdminId, 1).",
   },
   {
     aspect: "claude",
     method: "DELETE",
-    path: "/claude-login/lease",
+    path: "/claude-login/old",
     accepts: [service(["engine"], "container")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The container start in the body ({boot}) of the agent the engine's claim names lets go of the sign-in's lease, if it holds it; 204 either way.",
+      "The old store's login, once carried into its person's codespace secret, is forgotten: for the container agent that may hold it (GET /session/ends, 1); 403 otherwise. 204.",
   },
   {
     aspect: "runner",
@@ -854,6 +845,33 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "GET",
+    path: "/machine/:op",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 4,
+    summary:
+      "A person in the agent's machine (program#394): whoever may steer it (mayRun, an administrator's check 1), a person only, and only the login's person where it runs on a Claude login; its running session's runner's queue carries it to the container (1). A shell is a WebSocket passed through as it comes.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/machine/wake",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 3,
+    summary:
+      "Wake an asleep agent's machine for a visit, not the agent (program#394): by GET /machine's rule (an administrator's check never: chain membership 1), its runner's queue gets an `open` job (1), which boots its container and serves githostd's door without starting a session. 202.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
+    path: "/machine/file",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 4,
+    summary:
+      "A file put into the agent's machine, by the same rule: its body streamed through its runner's queue (1).",
+  },
+  {
+    aspect: "session",
     method: "POST",
     path: "/session/wake",
     accepts: [principal, service(FRONTS, "session")],
@@ -912,6 +930,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [runner],
     subrequests: 0,
     summary: "The live session's token, for the runner that holds it.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/start-of",
+    accepts: [service(["auth"], "start-secrets")],
+    subrequests: 0,
+    summary:
+      "For its owner's POST /runner/start-secrets alone: the person the agent answers to, its open session's goal repository and Remote Control (Session.StartOf). 404 when revoked, retired, stopped or with no session open.",
   },
   {
     aspect: "session",

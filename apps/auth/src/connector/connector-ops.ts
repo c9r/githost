@@ -30,8 +30,11 @@ const REFRESH_GRACE_MS = 60_000;
 const MAX_CONNECTIONS = 100;
 /** The scopes githost grants: mcp's tools, and a refresh token. */
 const SCOPES: readonly string[] = ["mcp", "offline_access"];
-/** A grant's access token touches its last use at most this often. */
-const TOUCH_MS = 60_000;
+/**
+ * A grant's access token touches its last use at most this often, as a token does
+ * (Credential.TOUCH_MS): an idle grant ends IDLE_MS after it, and to the hour is what anyone reads.
+ */
+const TOUCH_MS = 3_600_000;
 
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 /** RFC 7636: 43 to 128 characters of the unreserved set. */

@@ -1245,7 +1245,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1829",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1833",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -2728,7 +2728,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/api/src/runner/runner-protocol.ts:274",
+    system: "apps/api/src/runner/runner-protocol.ts:446",
     anchor: "const v = await RunnerClient.verifyRunner(",
     status: "same",
     how: "[G-ci-60] The runner protocol asks auth's verifyRunner, which takes only a runner's credential of this version and account; 401 otherwise.",
@@ -2752,7 +2752,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:62",
     check:
       "a runner credential that fails to verify counts against the caller's IP limit (limitIp); 429 past it.",
-    system: "apps/api/src/runner/runner-protocol.ts:124",
+    system: "apps/api/src/runner/runner-protocol.ts:129",
     anchor: "return (await chargeVerify(call.env.VerifyLimiter, ip))",
     status: "same",
     how: "[G-ci-62] A runner credential that doesn't verify charges the address's verify key on VerifyLimiter; past it, 429.",
@@ -2938,7 +2938,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:529",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:566",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2950,7 +2950,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:486",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:523",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2963,7 +2963,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:470",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:507",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -3022,7 +3022,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2876",
+    system: "apps/auth/src/session/session-ops.ts:3140",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3443,7 +3443,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1321",
     check:
       "Revoked/retired account: every credential refused on the next request, except a stopping agent's session for an hour.",
-    system: "apps/auth/src/ratelimit/ratelimit-domain.ts:105",
+    system: "apps/auth/src/ratelimit/ratelimit-domain.ts:101",
     anchor: "if (!CredentialOps.standsByHash(context, credential, Date.now()))",
     status: "different",
     how: "[G-rest-9] Stricter since api-parity-1 (6b6718728): every api request served on a cached seal is charged at the account, which first asks standsByHash (account not revoked or retired, the token or session live), so a revoked or retired account's credentials stop on the next request. Stricter: standsByHash refuses a retired or revoked agent's stopping session too, so its runner's api calls in its last hour get 401 after the first, where main served them (its push over git is unaffected).",
@@ -3876,7 +3876,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/ratelimit.ts:71",
     check:
       "Primary limit: 5000 core requests/h per account (shared by all its tokens), charged on every request in the Account DO.",
-    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:150",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:158",
     anchor: ": bucket.used + meter.cost > bucket.limit",
     status: "same",
     how: "[G-rest-46] Same since rate-charge-1 (5ef6d91fa): every authenticated api request, cached seal or not, is charged to the account's core bucket (5,000/h) in the Account Domain (POST /rate/charge).",
@@ -3888,7 +3888,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/ratelimit.ts:218",
     check:
       "Secondary limit: 80 writes/min and 500 writes/h per account, with 429 Retry-After.",
-    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:182",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:188",
     anchor: "minute.count >= perMinute",
     status: "same",
     how: "[G-rest-47] Same since rate-charge-1 (5ef6d91fa): every write is charged with WRITE_METER at the account, 80 a minute and 500 an hour, refused 429 with Retry-After.",
@@ -3912,8 +3912,8 @@ const REST: readonly Row[] = [
     kind: "rate",
     main: "apps/gateway/src/accounts/ratelimit.ts:363",
     check: "Site-admin/owner rate caps on accounts (validCaps)",
-    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:131",
-    anchor: "const caps = capsOf(sql, accountId);",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:139",
+    anchor: "const caps = capsOf(store, accountId);",
     status: "same",
     how: "[G-rest-49] Same since rate-charge-1 (5ef6d91fa): caps are validated as main's validCaps (parseCapsChange: positive integers, past the default or the secondary limit a site administrator's only) and read on every charge, cached seal or not.",
     owner: "plat-retire",

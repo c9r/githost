@@ -61,15 +61,19 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
   },
   // An agent's sessions (docs/api/runners.md) and its compact state. Running is its healthy
   // normal, so green; `unheard` (running, but nothing takes its deliveries) is the stuck case and
-  // reads "unreachable", in danger; asleep and ended are quiet.
+  // reads "Hasn't heard you" (lib/account/agent-state.ts UNHEARD), in attention: githost's to fix,
+  // not the agent's fault; asleep and ended are quiet.
   session: {
     starting: { v: "attention", icon: "clock", word: "Starting" },
     running: { v: "success", icon: "dot-fill", word: "Running" },
-    unheard: { v: "danger", icon: "alert", word: "Unreachable" },
+    unheard: { v: "attention", icon: "alert", word: "Hasn't heard you" },
     // Its budget is spent (docs/api/runners.md "Budgets"): an expected stop that waits on someone's
     // decision (fund it), not a fault, so attention, as an open question is.
     exhausted: { v: "attention", icon: "stop", word: "Out of budget" },
     asleep: { v: "default", icon: "moon", word: "Asleep" },
+    // The agent's line (githost#145): between turns it's done for now, whatever its machine is
+    // doing; reaching it brings it back, so no machine state shows.
+    done: { v: "default", icon: "check", word: "Done for now" },
     stopping: { v: "attention", icon: "clock", word: "Stopping" },
     ended: { v: "default", icon: "dot-fill", word: "Ended" },
     failed: { v: "danger", icon: "x-circle", word: "Failed to start" },

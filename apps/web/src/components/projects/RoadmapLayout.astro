@@ -204,8 +204,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                 <span class="rm-row">
                   <span class="rm-t rm-gt">
                     <button type="button" class="rm-foldbtn" aria-expanded="true" aria-controls={`rmg-${gi}`} data-rm-fold><Icon name="chevron-right" class="rm-fold" /><span class="sr-only">Fold {g.name}</span></button>
-                    <span class="rm-gname" title={g.name}>{g.name}</span>
-                    <span class="rm-gcount">{g.count}</span>
+                    <span class="rm-tt"><span class="rm-gname" title={g.name}>{g.name}</span><span class="rm-gcount">{g.count}</span></span>
                   </span>
                   <span class="rm-track">
                     {g.span !== undefined && g.span.outside === undefined && (() => {
@@ -235,8 +234,10 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                     <li class="rm-row" data-item={r.itemId}>
                       <span class="rm-t">
                         <span class:list={["rm-state", stateClass(r)]} aria-hidden="true"><Icon name={stateIcon(r)} /></span>
-                        {url !== undefined ? <a href={url} class="rm-title" title={r.title}><TitleText text={r.title} /></a> : <span class="rm-title" title={r.title}><TitleText text={r.title} /></span>}
-                        {r.repo !== null && r.number !== null && <span class="rm-num small">#{r.number}</span>}
+                        <span class="rm-tt">
+                          {url !== undefined ? <a href={url} class="rm-title" title={r.title}><TitleText text={r.title} /></a> : <span class="rm-title" title={r.title}><TitleText text={r.title} /></span>}
+                          {r.repo !== null && r.number !== null && <span class="rm-num small">#{r.number}</span>}
+                        </span>
                         <button type="button" class="btn btn-sm btn-invisible btn-icon rm-datesbtn" popovertarget={pop(r)} aria-label={`Dates: ${row.label}`} title="Dates"><Icon name="calendar" /></button>
                       </span>
                       <span class="rm-track">
@@ -364,7 +365,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm { --title: 22rem; --row: 36px; min-width: 0; }
   /* At tablet widths the timeline gets most of the room; titles truncate, whole on hover. */
   @media (max-width: 1199.98px) { .rm { --title: 14rem; } }
-  .rm-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-block-end: var(--space-2); }
+  .rm-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-block-end: var(--space-2); padding-inline: var(--head-inset); }
   .rm-caption { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
   .rm-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .rm-nav a[aria-current] { font-weight: var(--fw-medium); }
@@ -416,6 +417,8 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-row { position: relative; display: grid; grid-template-columns: var(--title) 1fr; min-height: var(--row); }
   .rm-t { position: sticky; left: 0; z-index: 3; display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-2) 0 var(--space-3); background: var(--bg-canvas); border-inline-end: 1px solid var(--border-default); font-size: var(--text-sm); }
   .rm-rows > .rm-row + .rm-row .rm-t, .rm-rows > .rm-row + .rm-row .rm-track { border-block-start: 1px solid color-mix(in srgb, var(--border-default) 50%, transparent); }
+  /* The words of a row (a title and its number, a group's name and count) share a baseline; the row centers them as one. */
+  .rm-tt { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
   .rm-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; }
   a.rm-title:hover, a.rm-title:focus-visible { text-decoration: underline; color: var(--fg-accent); }
   .rm-num { flex: none; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
@@ -484,6 +487,8 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   /* Sticky from the track's start to the scrollport's right edge, then back by its own width: a sticky box's
      margin can't leave the track, so pushing it to the end with a margin would pin it there. */
   .rm-off-after { position: sticky; left: calc(100% - 4px); translate: -100% 0; padding: 0 2px 0 6px; }
+  /* A bar out of view: a chip at that edge of the timeline (made by the script), sticky to it.
+     baseline: never shows, as the chip is a flex item of its track, placed by its top (align-items: flex-start). */
   :global(.rm-peek) { position: sticky; top: 9px; margin-top: 9px; display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; height: 20px; border: 0; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); font: inherit; font-size: var(--text-xs); cursor: pointer; vertical-align: top; }
   :global(.rm-peek-before) { left: calc(var(--title) + 4px); }
   :global(.rm-peek-after) { left: calc(100% - 4px); translate: -100% 0; }
@@ -517,11 +522,13 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
     .rm-pop { position: fixed; inset: auto 0 0 0; width: 100%; max-width: none; box-sizing: border-box; margin: 0; border-radius: var(--radius-container) var(--radius-container) 0 0; border-inline: 0; border-block-end: 0; padding-block-end: env(safe-area-inset-bottom); }
     .rm-pop::backdrop { background: rgb(0 0 0 / 0.35); }
   }
-  .rm-a-month { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: clip; }
-  .rm-a-h { margin: 0; padding: var(--space-2) var(--space-3); background: var(--bg-subtle); border-block-end: 1px solid var(--border-default); font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  /* A month: its name over its sheet, on the sheet's inset (a sheet's title stands above it, never in a band). */
+  .rm-a-month { display: grid; gap: var(--space-2); }
+  .rm-a-month > .rm-a-list { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: clip; }
+  .rm-a-h { margin: 0; padding-inline: var(--head-inset); font-size: var(--text-sm); font-weight: var(--fw-semibold); }
   .rm-a-list { list-style: none; margin: 0; padding: 0; }
   .rm-a-list > li + li { border-block-start: 1px solid color-mix(in srgb, var(--border-default) 60%, transparent); }
-  .rm-a-item { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "t e" "d e" "k e"; column-gap: var(--space-2); padding: var(--space-2) var(--space-3); }
+  .rm-a-item { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "t e" "d e" "k e"; column-gap: var(--space-2); padding: var(--space-2) var(--sheet-inset); }
   .rm-a-tt { grid-area: t; display: flex; gap: var(--space-2); align-items: baseline; min-width: 0; }
   .rm-a-item .rm-title { white-space: normal; }
   .rm-a-d { grid-area: d; }
@@ -529,15 +536,16 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-a-bar { position: absolute; inset-block: 0; left: calc(var(--a) * 100%); width: max(calc((var(--b) - var(--a)) * 100%), 6px); border-radius: 3px; background: var(--fg-default); }
   .rm-a-more { border-start-end-radius: 0; border-end-end-radius: 0; }
   .rm-a-edit { grid-area: e; align-self: center; }
-  .rm-a-today { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-3); font-size: var(--text-xs); font-weight: var(--fw-medium); color: var(--fg-accent); }
+  .rm-a-today { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--sheet-inset); font-size: var(--text-xs); font-weight: var(--fw-medium); color: var(--fg-accent); }
   .rm-a-today::after { content: ""; flex: 1; height: 2px; background: var(--bg-accent-emphasis); opacity: .8; }
-  .rm-a-mile { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--space-2); padding: var(--space-2) var(--space-3); background: var(--bg-subtle); }
+  .rm-a-mile { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--space-2); padding: var(--space-2) var(--sheet-inset); background: var(--bg-subtle); }
+  .rm-a-mile .rm-diamond { align-self: center; }
   .rm-a-mt { font-weight: var(--fw-semibold); }
   .rm-a-mile .rm-a-d { color: var(--fg-muted); }
-  .rm-a-earlier > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); padding: var(--space-1) 0; }
+  .rm-a-earlier > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); padding: var(--space-1) var(--head-inset); }
   .rm-a-earlier > summary::-webkit-details-marker { display: none; }
   .rm-a-earlier > .rm-a-list { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
-  .rm-a-earlier > .rm-a-list > li { display: grid; padding: var(--space-2) var(--space-3); }
+  .rm-a-earlier > .rm-a-list > li { display: grid; padding: var(--space-2) var(--sheet-inset); }
   .rm-a-earlier .rm-a-item { grid-template-areas: "t e"; }
 </style>
 <script>

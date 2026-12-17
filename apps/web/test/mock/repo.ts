@@ -4573,6 +4573,7 @@ const TENANTS: Record<
       );
       return json({
         latest: newest.status,
+        made: [],
         events: [
           message(
             "m3",
@@ -4622,6 +4623,34 @@ const TENANTS: Record<
         unheard: 1,
       });
     }
+    // The keys builder-1 was given: one in atlas, from ada, used an hour ago.
+    if (
+      method === "GET" &&
+      url.pathname === `/reach/agent-keys/${String(BUILDER)}/uses`
+    )
+      return json({
+        repos: [
+          {
+            repoId: 7,
+            fullName: "acceptance/atlas",
+            mayTakeAway: true,
+            keys: [
+              {
+                key: "r7.2",
+                number: 2,
+                name: "TILE_CDN_TOKEN",
+                hosts: ["tiles.example.com"],
+                givenBy: 101,
+                givenByLogin: "ada",
+                givenAt: Date.now() - 86_400_000,
+                until: null,
+                lastUsedAt: Date.now() - 3_600_000,
+              },
+            ],
+          },
+        ],
+        next: null,
+      });
     // What stopping builder-1 put down, at its home: a pull request in atlas, one in a repository
     // nobody here can name, and a CI run (only asked while it's stopped).
     if (method === "GET" && url.pathname === `/stops/${String(BUILDER)}`)

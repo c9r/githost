@@ -13,5 +13,5 @@ shot:
   narrow: true
 ---
 
-A decision file becomes a page: the question, the options and the recommendation. If it's asked
-of you, one tap answers it, with Undo. Decisions waiting on you show in For you.
+A decision file becomes a page: the question, the options and the recommendation. If it's for
+you, one tap answers it, with Undo. Decisions ready for you show in For you.
