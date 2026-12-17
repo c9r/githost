@@ -242,11 +242,13 @@ shows it to whoever can read the repository it's in.
 `n` when the commit reaches the default branch, whether pushed or merged. The issue gets a
 `closed` event with the commit's `commit_id`, attributed to whoever pushed or merged it, and
 `state_reason` `completed`. Any other `#n` in the message adds a `referenced` event with the
-`commit_id`, to an issue or a pull request, except on the pull request the commit merged. The same keywords in a pull request's description close the issues when the pull
-request merges into the default branch, and so do they in the pull request's own commits, even
-when it's squashed or rebased so those commits never reach the branch themselves. Either way
+`commit_id`, to an issue or a pull request, except on the pull request the commit merged. The same keywords in a pull request's description close the issues when its merge reaches the
+default branch (merged there, or into a branch that later is), and so do they in the pull
+request's own commits, even when it's squashed so those commits never reach the branch themselves. Of a squashed pull
+request's own commits, only the first 5,000 are read; past that, the rest close nothing. Either way
 the `closed` event carries the merge `commit_id` and `"pull_request": {"number", "url"}`, and
-is attributed to whoever merged it. Pull requests are never closed this way. A push's commits
+is attributed to whoever merged it. A rebase merge lands the pull request's commits on the
+branch, and each closes what it names as a pushed commit does, with its own `commit_id`. Pull requests are never closed this way. A push's commits
 are read whole, 100 at a time on collab's queue consumer, so every one is seen however many a push
 brings (a page takes about a second). A message is read to 65,536 characters, as a body is.
 

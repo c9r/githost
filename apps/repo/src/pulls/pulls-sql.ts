@@ -2388,6 +2388,10 @@ type MergedByRow = {
   readonly mergedById: number;
   readonly mergedByOwnerId: number | null;
   readonly body: string | null;
+  /** How it merged ("merge", "squash", "rebase"): a squash's own commits never reach the branch. */
+  readonly mergeMethod: string | null;
+  /** Its head as it merged: where a squash's own commits are walked from. */
+  readonly headOid: string;
 };
 
 function selectMergedBy(
@@ -2397,7 +2401,8 @@ function selectMergedBy(
   return sql
     .exec<MergedByRow>(
       "SELECT p.number, p.merged_oid AS mergedOid, p.merged_by_id AS mergedById, " +
-        "p.merged_by_owner_id AS mergedByOwnerId, i.body FROM pulls p JOIN issues i ON i.number = p.number " +
+        "p.merged_by_owner_id AS mergedByOwnerId, i.body, p.merge_method AS mergeMethod, p.head_oid AS headOid " +
+        "FROM pulls p JOIN issues i ON i.number = p.number " +
         "WHERE p.merged_oid IN (SELECT value FROM json_each(?)) AND p.merged_by_id IS NOT NULL",
       JSON.stringify(oids),
     )
