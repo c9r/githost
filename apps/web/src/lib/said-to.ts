@@ -12,6 +12,7 @@
 // Subrequests: 1 (the repository's comments), or 0 with no repository or no viewer.
 
 import * as IssuesClient from "@githost/repo/issues-client";
+import { HttpError } from "@githost/lib/http-error";
 import { onRepo } from "./repo/collab";
 import { firstWords, type ListedComment } from "./standing/after";
 import type { Services } from "./services/request";
@@ -81,6 +82,10 @@ export async function readSaidTo(
       since: Date.now() - DAYS * 24 * 60 * 60 * 1000,
       limit: COMMENTS_READ,
     }),
-  ).catch(() => null);
+  ).catch((e: unknown) => {
+    // A refusal or a failing read says so; anything else (the page's budget spent) is a bug to see.
+    if (e instanceof HttpError) return null;
+    throw e;
+  });
   return page === null ? null : saidTo(viewer, agentId, where.repo, page.items);
 }
