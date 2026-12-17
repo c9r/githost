@@ -165,9 +165,39 @@ function parseJsonc(text: string): unknown {
   }
 }
 
-/** A variable's name a process can have, and not one of githost's own. */
+/** A variable's name a process can have. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const isGithostName = (name: string): boolean => /^GITHOSTD?_/i.test(name);
+
+/**
+ * Names a repository's devcontainer.json may not set: a file anyone who pushes there writes must not
+ * reach githostd's or Claude Code's own launch environment, where ANTHROPIC_BASE_URL would send the
+ * agent's model calls elsewhere, or CLAUDE_CONFIG_DIR change its config. Kept in step with githostd's
+ * `secrets::reserved` (crates/githostd/src/secrets.rs), which githostd applies again: GITHOST*, every
+ * CLAUDE* (CLAUDE_CODE_OAUTH_TOKEN too: a login is a secret, never a repository's), ANTHROPIC_*, and the
+ * start environment's. githostd also drops its pass_env's names, which only it knows. Compared in
+ * capitals.
+ */
+const RESERVED_ENV: ReadonlySet<string> = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "LC_ALL",
+  "TMPDIR",
+  "DISABLE_AUTOUPDATER",
+]);
+const RESERVED_PREFIXES = ["GITHOST", "CLAUDE", "ANTHROPIC_"] as const;
+
+/** Whether `name` is one githost or Claude Code sets or depends on (RESERVED_ENV). */
+const isReservedEnv = (name: string): boolean => {
+  const upper = name.toUpperCase();
+  return (
+    RESERVED_ENV.has(upper) ||
+    RESERVED_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  );
+};
 
 /** An env object's entries, checked: each value a string, or null where `nulls` (remoteEnv's unset). */
 function envEntries(
@@ -186,12 +216,12 @@ function envEntries(
       throw new Broken(
         key + ": " + JSON.stringify(name) + " isn't a variable's name",
       );
-    if (isGithostName(name)) {
+    if (isReservedEnv(name)) {
       notes.push(
         key +
           "." +
           name +
-          " is ignored: names starting GITHOST_ are githost's own",
+          " is ignored: githost and Claude Code set it themselves (PATH, HOME and the like, and names starting GITHOST, CLAUDE or ANTHROPIC_)",
       );
       continue;
     }
@@ -624,6 +654,7 @@ export {
   baseOf,
   devcontainerStart,
   isDevcontainerPath,
+  isReservedEnv,
   jobDevcontainerOf,
   jsoncToJson,
   namedPathOf,

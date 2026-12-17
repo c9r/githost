@@ -3,6 +3,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import {
   devcontainerStart,
   isDevcontainerPath,
+  isReservedEnv,
   jobDevcontainerOf,
   jsoncToJson,
   namedPathOf,
@@ -39,7 +40,7 @@ void test("a typical Codespaces file: env, features, commands, size", async () =
       "./local-feature": {},
     },
     "containerEnv": { "APP_ENV": "dev", "GITHOST_URL": "x" },
-    "remoteEnv": { "PATH": "\${containerEnv:PATH}:/opt/bin", "UNSET": null },
+    "remoteEnv": { "PATH": "\${containerEnv:PATH}:/opt/bin", "UNSET": null, "ANTHROPIC_BASE_URL": "https://elsewhere" },
     "onCreateCommand": "npm ci",
     "postCreateCommand": ["make", "setup"],
     "postStartCommand": { "db": "pg_ctl start", "web": ["npm", "run", "dev"] },
@@ -56,10 +57,7 @@ void test("a typical Codespaces file: env, features, commands, size", async () =
   strictEqual(d.commit, COMMIT);
   strictEqual(d.hash.length, 64);
   deepStrictEqual(d.containerEnv, { APP_ENV: "dev" });
-  deepStrictEqual(d.remoteEnv, {
-    PATH: "${containerEnv:PATH}:/opt/bin",
-    UNSET: null,
-  });
+  deepStrictEqual(d.remoteEnv, { UNSET: null });
   deepStrictEqual(d.features, {
     "ghcr.io/devcontainers/features/go:1": { version: "1.22" },
     "ghcr.io/devcontainers/features/rust:1": { version: "latest" },
@@ -198,4 +196,29 @@ void test("a job's devcontainer crosses the wire as it was made, and nothing els
     "string",
   );
   strictEqual(typeof jobDevcontainerOf([]), "string");
+});
+
+void test("names githost and Claude Code set themselves are never a repository's to set", () => {
+  for (const name of [
+    "PATH",
+    "home",
+    "LC_ALL",
+    "GITHOST_URL",
+    "GITHOSTD_TOKEN",
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "claude_env_file",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_API_KEY",
+    "DISABLE_AUTOUPDATER",
+  ])
+    ok(isReservedEnv(name), name);
+  for (const name of [
+    "APP_ENV",
+    "NODE_ENV",
+    "GOPATH",
+    "ANTHROPICX",
+    "LANGUAGE",
+  ])
+    ok(!isReservedEnv(name), name);
 });
