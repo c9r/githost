@@ -203,6 +203,8 @@ function specOf(v: unknown): JobSpec {
       // A job kept without it is taken as an agent with one, rather than not read at all: a job
       // that can't be read would hold up those behind it.
       budget: a.budget !== false,
+      // Only true turns it on: anything else is a job that runs as any other.
+      ...(a.remote_control === true ? { remote_control: true as const } : {}),
     },
     session: v.session,
     ends: optStr(v, "ends"),

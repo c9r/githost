@@ -115,6 +115,23 @@ describe("REST v3 agent sessions", () => {
     });
   });
 
+  it("passes remote_control on to the start, and refuses one that isn't true or false", async () => {
+    const w = world();
+    const bad = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { remote_control: "yes" },
+    });
+    expect(bad.status).toBe(422);
+    const r = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { remote_control: true },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(w.sent.find((s) => s.path === "/session")?.body).toMatchObject({
+      remoteControl: true,
+    });
+  });
+
   it("acts on a named session only when it is the live one", async () => {
     const w = world();
     const other = "f".repeat(20);

@@ -82,12 +82,17 @@ type Goal =
     }
   | { readonly text: string };
 
-/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. With a budget, it runs only where githost's plugin can keep it. */
+/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. With a budget, it runs only where githost's plugin can keep it; with `remote_control`, under Remote Control. */
 interface JobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
   readonly budget: boolean;
+  /**
+   * Its sessions run under Remote Control, as its owner (a person) chose: the runner starts them so the
+   * owner can talk to them from the Claude app, on the owner's Claude login. Absent: they don't.
+   */
+  readonly remote_control?: true | undefined;
 }
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */

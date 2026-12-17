@@ -6,13 +6,14 @@
  *
  * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later.
  *
- * Subrequests, at most 11: the repository (2), then lib/standing/read.ts (9). What agents spent
+ * Subrequests, at most 12: the repository (2), then lib/standing/read.ts (10). What agents spent
  * here comes as a server island of its own (components/standing/Spent.astro), with its own budget,
  * and only for someone signed in: a stranger sees no money.
  */
 import Blankslate from "../../../components/Blankslate.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
+import Asked from "../../../components/standing/Asked.astro";
 import Belief from "../../../components/standing/Belief.astro";
 import Said from "../../../components/standing/Said.astro";
 import Spent from "../../../components/standing/Spent.astro";
@@ -22,6 +23,7 @@ import { agentShown, issuePath, plural, pullPath, relativeWords, repoParam } fro
 import { load } from "../../../lib/page";
 import { boardPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
+import type { User } from "../../../lib/collab";
 import { readStanding } from "../../../lib/standing/read";
 import { runOf } from "../../../lib/standing/run";
 import { orderWords, type NamedIssue } from "../../../lib/standing/standing";
@@ -31,7 +33,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? ""));
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard } = data;
+const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard, asked, issueTitle } = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -45,6 +47,9 @@ const OPEN = 4;
 const names = (ids: readonly number[]) => [...new Set(ids.map((id) => { const u = who(id); return u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login) : u.login; }))].join(", ");
 
 const folded = assuming.slice(OPEN);
+/** Of what the viewer asked, how many show before the rest fold. */
+const ASKED = 3;
+const askedShown = (a: (typeof asked)[number]) => ({ asked: a, href: issuePath(name, a.issue), title: issueTitle(a.issue), agents: a.agents.map(({ agentId, ...x }) => ({ agent: who(agentId), ...x })), restart: (u: User) => (u.agent_owner?.login !== undefined && u.agent_owner.login === Astro.locals.me?.name ? "/agents/stopped" : undefined) });
 
 /** How much of the board is in order, whenever some open card isn't. */
 const inOrder = orderWords(rows.length, rows.length + unranked);
@@ -53,7 +58,7 @@ const ready = pulls.length;
 /** The board's open cards, keyed as the Repo keeps what was spent on each. */
 const spendCards = rows.map((r) => ({ key: `:${r.card.path}`, title: r.card.title, path: r.card.path }));
 const signedIn = Astro.locals.services.viewerId !== null;
-const nothing = rows.length === 0 && also.length === 0 && quiet.length === 0 && revoked.length === 0 && ready === 0;
+const nothing = rows.length === 0 && also.length === 0 && quiet.length === 0 && revoked.length === 0 && ready === 0 && asked.length === 0;
 /** Where a status's issue is read, and what to call it; null when the viewer can't read it. */
 const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   if (i === null || !mayRead(i.repoId)) return null;
@@ -142,6 +147,20 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
       </section>
     )}
 
+    {asked.length > 0 && (
+      <section class="st-sec" aria-labelledby="asked-h">
+        <h2 id="asked-h">What you asked them</h2>
+        <ul class="sheet">
+          {asked.slice(0, ASKED).map((a) => <li class="st-card"><Asked {...askedShown(a)} /></li>)}
+        </ul>
+        {asked.length > ASKED && (
+          <details class="st-rest">
+            <summary>{asked.length - ASKED} more</summary>
+            <ul class="sheet">{asked.slice(ASKED).map((a) => <li class="st-card"><Asked {...askedShown(a)} /></li>)}</ul>
+          </details>
+        )}
+      </section>
+    )}
     {/* Money is a second question about the same work: after the board and the guesses (design-head). */}
     {signedIn && <Spent server:defer repoId={found.repoId} name={name} cards={spendCards} />}
 

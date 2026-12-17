@@ -5,20 +5,26 @@
 // Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
 // summary, the open pull requests and the agents' statuses together (5, or 6 when the repository isn't the viewer's own); the first card's
 // history (1), for who put it first; which other repositories a status names the viewer may read
-// (1, only when one does); and everyone named (1). At most 9, whatever the repository holds.
+// (1, only when one does); the comments of the last few days, for what the viewer asked their
+// agents (1, when signed in and some agent has said something here: ./after.ts); and everyone named
+// (1). At most 10, whatever the repository holds.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
+import * as IssuesClient from "@githost/repo/issues-client";
 import * as RecordClient from "@githost/repo/record-client";
 import * as ReadsClient from "@githost/repo/reads";
 import type { User } from "../collab";
+import { agentShown } from "../format";
 import { firstsOf, inRankOrder, type Account } from "../board-order";
 import { onRepo, peopleAndNames } from "../repo/collab";
 import { recordPeople } from "../repo/record-summary";
 import type { FoundRepo } from "../repo/page";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
+import { askedBy, type Asked, type ListedComment } from "./after";
 import { agentsNow } from "./agents";
+import { runOf } from "./run";
 import { assumedFor, type Assumed } from "./assumed";
 import {
   assumedIn,
@@ -31,6 +37,9 @@ import {
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
+/** The comments read for what the viewer asked: one page, the most a page holds, of these last days. */
+const COMMENTS_READ = 100;
+const ASKED_DAYS = 3;
 
 /** A pull request ready for the viewer's review. */
 export interface ReadyPull {
@@ -55,6 +64,11 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly unranked: number;
   /** Whether every agent whose beliefs are listed is the viewer's own. */
   readonly assumingYours: boolean;
+  /** What the viewer asked agents here in comments of the last few days, newest first, and whether
+   *  each has said anything since. */
+  readonly asked: readonly Asked[];
+  /** An issue of this repository's title, where the board has it as a card, open or closed. */
+  readonly issueTitle: (number: number) => string | undefined;
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
   readonly pulls: readonly ReadyPull[];
@@ -142,7 +156,7 @@ export async function readStanding(
       }),
     ),
   ];
-  const [history, readable] = await Promise.all([
+  const [history, readable, comments] = await Promise.all([
     top === undefined
       ? null
       : onRepo(s, "repo record file", (a) =>
@@ -158,6 +172,17 @@ export async function readStanding(
             ids: beyond.slice(0, ReadsClient.MAX_READABLE),
           });
         }),
+    s.viewerId === null || said.agents.length === 0
+      ? []
+      : onRepo(s, "repo issue comments", (a) =>
+          IssuesClient.listRepoComments(a, repoId, {
+            since: Date.now() - ASKED_DAYS * 24 * 60 * 60 * 1000,
+            limit: COMMENTS_READ,
+          }),
+        ).then(
+          (page): readonly ListedComment[] => page.items,
+          none<readonly ListedComment[]>([]),
+        ),
   ]);
   const put =
     top === undefined || history === null ? null : putFirst(top.rank, history);
@@ -184,6 +209,21 @@ export async function readStanding(
     isRevoked: revoked,
     now: Date.now(),
   });
+  const asked =
+    s.viewerId === null
+      ? []
+      : askedBy(
+          s.viewerId,
+          comments,
+          said.agents.map((a) => ({
+            agentId: a.agentId,
+            newest:
+              a.status === null
+                ? null
+                : { at: a.status.at, text: a.status.text },
+            run: a.status === null ? { kind: "unknown" } : runOf(a.status),
+          })),
+        );
   const reads = new Map(
     (readable?.found ?? []).map((f) => [
       f.repo.repoId,
@@ -228,12 +268,19 @@ export async function readStanding(
         : countWords(standing.count, {
             more: said.more,
             yours: said.agents.every((a) => a.ownerId === s.viewerId),
+            name: (id) => {
+              const u = who(id);
+              return agentShown(u.login, u.agent_owner?.login);
+            },
           }),
     assumingYours: standing.assuming.every((a) =>
       said.agents.some(
         (x) => x.agentId === a.agentId && x.ownerId === s.viewerId,
       ),
     ),
+    asked,
+    issueTitle: (number) =>
+      [...open, ...closed].find((c) => c.number === number)?.title,
     unranked: open.length - standing.rows.length,
     pending: board?.pending ?? false,
     pulls: ready,
