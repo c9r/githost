@@ -5,7 +5,6 @@
 // is made up.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import type { Sub } from "@githost/lib/claims";
 import type * as KeyPlace from "@githost/lib/key-place";
 import { openBox } from "@githost/lib/sealed-box";
 import { b64, sealTo, unb64 } from "../src/ci/ci-secrets-ops.ts";
@@ -36,11 +35,8 @@ async function call<T>(
   path: string,
   body?: unknown,
 ): Promise<Answered<T>> {
-  const res = await (
-    env.KeysDomain.getByName(name) as unknown as {
-      fetch(url: string, init: RequestInit): Promise<Response>;
-    }
-  ).fetch("https://keys.local/codespaces" + path, {
+  const stub = env.KeysDomain.getByName(name);
+  const res = await stub.fetch("https://keys.local/codespaces" + path, {
     method,
     headers: {
       Authorization: "Bearer " + token,
@@ -70,7 +66,7 @@ const claim = (
   testSeal({
     iss,
     key: KEYS_BY_ISS[iss],
-    sub: { kind: "service", purpose, for: forId } as Sub,
+    sub: { kind: "service", purpose, for: forId },
   });
 
 /** auth's claim for account `id`, and the object it's for. */
