@@ -24,6 +24,7 @@ import {
   renderFetch,
   type Quiet,
   renderReceive,
+  terminated,
 } from "../src/protocol.ts";
 import type { RefsResult } from "@githost/repo/packs";
 import { pkt, WireError } from "../src/wire/wire.ts";
@@ -683,13 +684,47 @@ describe("fetch", () => {
       ),
       true,
     );
+    // Said without an ending, it reaches the wire as a line git prints at once.
     expect(out).toContain(
-      "2|githost: building one pack for this repository's clones",
+      "2|githost: building one pack for this repository's clones\n",
     );
     expect(out.at(-1)).toBe(
       "3|githost: the pack for this clone couldn't be built (out of disk); try again\n",
     );
     expect(out.some((p) => p.startsWith("ERR "))).toBe(false);
+  });
+
+  it("ends a progress line with \\n when it has no ending, keeping \\r, \\n and the keepalive as they are", async () => {
+    const stream = fetchStream.response.find(
+      (l) => typeof l !== "string" && "stream" in l,
+    );
+    const lines = [
+      stream,
+      { progress: "githost: waiting, 5 s so far" },
+      { progress: "Counting objects: 7\r" },
+      { progress: "Counting objects: 7, done.\n" },
+      { progress: "" },
+      { error: "githost: stop here" },
+    ];
+    const out = pkts(
+      await all(
+        renderFetch(
+          new Framed(
+            new Response(lines.map((l) => JSON.stringify(l) + "\n").join(""))
+              .body ?? new ReadableStream(),
+          ),
+          v2Call,
+        ),
+      ),
+      true,
+    );
+    const band2 = out.filter((p) => p.startsWith("2|"));
+    expect(band2).toEqual([
+      "2|githost: waiting, 5 s so far\n",
+      "2|Counting objects: 7\r",
+      "2|Counting objects: 7, done.\n",
+    ]);
+    expect(terminated("")).toBe("");
   });
 
   it("takes a pack line with or without its length, and nothing else in it", () => {
