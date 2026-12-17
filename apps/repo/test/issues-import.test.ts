@@ -73,10 +73,26 @@ const legacy = commit(
 const TEXT =
   "---\nstate: done\nlabels: [api]\n---\n\n# Fix it\n\nWhat's wrong, and why.\n";
 
-/** An engine that answers `history` by path (newest first) and `blobs` with TEXT at ADD. */
+/** The file's own history, newest first, and its text at each commit. */
+interface Story {
+  readonly history: readonly CodeEngineCommit[];
+  readonly texts: ReadonlyMap<string, string>;
+}
+
+// Added, then closed: the close changes only front matter.
+const PLAIN: Story = {
+  history: [closed, added],
+  texts: new Map([
+    [ADD, TEXT],
+    [CLOSE, TEXT.replace("state: done", "state: closed")],
+  ]),
+};
+
+/** An engine that answers `history` by path (newest first) and `blobs` with the story's texts. */
 function withEngine(
   access: Repo.ContextAccess,
   calls: string[],
+  story: Story = PLAIN,
 ): Repo.ContextAccess {
   const engine: Engine.Port = {
     ...noEngine,
@@ -87,15 +103,16 @@ function withEngine(
         return Promise.resolve({
           ok: true,
           value: {
-            commits: p.path === PATH ? [closed, added] : [note, legacy],
+            commits: p.path === PATH ? story.history : [note, legacy],
             next: null,
             scanned: 2,
           },
         } as Engine.Answer<T>);
-      if (action === "blobs" && p.commit === ADD)
+      const text = story.texts.get(p.commit ?? "");
+      if (action === "blobs" && text !== undefined)
         return Promise.resolve({
           ok: true,
-          value: { files: [{ path: PATH, oid: "e".repeat(40), text: TEXT }] },
+          value: { files: [{ path: PATH, oid: "e".repeat(40), text }] },
         } as Engine.Answer<T>);
       return Promise.reject(new Error("unexpected " + action));
     },
@@ -211,13 +228,15 @@ describe("issues import", () => {
       const access = withEngine(plain, calls);
       const number = seed(access);
       const admin = acting(OWNER, "admin");
-      const issue = await IssuesImport.importIssue(
+      const made = await IssuesImport.importIssue(
         access,
         admin,
         PATH,
         true,
         T0,
       );
+      expect(made.outcome).toBe("made");
+      const { issue } = made;
       expect(issue.number).toBe(number);
       expect(issue.title).toBe("Fix it");
       // The text as the commit that added it wrote it: no front matter, no title heading, no later note.
@@ -260,18 +279,150 @@ describe("issues import", () => {
         kind: "issue",
       });
       expect(IssuesSql.selectFileNumber(sql, PATH)).toBeUndefined();
-      // Again: the same issue, nothing read or written.
+      // Again: the walk takes the close, a front matter change whose event is made, and ends.
+      const walk = () =>
+        IssuesImport.importIssue(access, admin, PATH, true, T0 + HOUR);
+      const step = await walk();
+      expect(step.outcome).toBe("walked");
+      expect(step.issue.body).toBe("What's wrong, and why.");
+      expect((await walk()).outcome).toBe("done");
+      // Done: the same issue, nothing read or written.
       const reads = calls.length;
-      const again = await IssuesImport.importIssue(
-        access,
-        admin,
-        PATH,
-        true,
-        T0 + HOUR,
-      );
-      expect(again.number).toBe(number);
+      const again = await walk();
+      expect(again.outcome).toBe("done");
+      expect(again.issue.number).toBe(number);
       expect(calls.length).toBe(reads);
       expect(comments()).toHaveLength(1);
+    });
+  });
+
+  it("walks the file's later commits: the opener's edits as versions, another's addition as their comment, another's rewrite as their version", async () => {
+    const EDIT = "1".repeat(40);
+    const APPEND = "2".repeat(40);
+    const REWRITE = "3".repeat(40);
+    const front = "---\nstate: todo\nlabels: [api]\n---\n\n# Fix it\n\n";
+    const edit = commit(
+      EDIT,
+      String(AGENT) + "+acme.builder@noreply.githost.test",
+      T0 - 170 * 60_000,
+      "builder",
+    );
+    const append = commit(
+      APPEND,
+      "sweep@agents.invalid",
+      T0 - 160 * 60_000,
+      "sweep",
+    );
+    const rewrite = commit(
+      REWRITE,
+      String(OWNER) + "+owner@noreply.githost.test",
+      T0 - 150 * 60_000,
+      "owner",
+    );
+    const story: Story = {
+      history: [closed, rewrite, append, edit, added],
+      texts: new Map([
+        [ADD, TEXT],
+        [EDIT, front + "What's wrong, and why it matters.\n"],
+        [
+          APPEND,
+          front + "What's wrong, and why it matters.\n\nSweep: seen again.\n",
+        ],
+        [
+          REWRITE,
+          front + "What's wrong: the owner's words.\n\nSweep: seen again.\n",
+        ],
+        [
+          CLOSE,
+          front.replace("todo", "done") +
+            "What's wrong: the owner's words.\n\nSweep: seen again.\n",
+        ],
+      ]),
+    };
+    await withCollab(async (plain) => {
+      const access = withEngine(plain, [], story);
+      const number = seed(access);
+      const { sql } = access.context;
+      ProvenanceSql.recordCommits(
+        sql,
+        [EDIT],
+        {
+          act: actOf(AGENT, OWNER),
+          reason: "push",
+          session: null,
+        },
+        3,
+        T0,
+      );
+      ProvenanceSql.recordCommits(
+        sql,
+        [APPEND, REWRITE],
+        {
+          act: actOf(OWNER),
+          reason: "push",
+          session: null,
+        },
+        4,
+        T0,
+      );
+      const admin = acting(OWNER, "admin");
+      const call = () =>
+        IssuesImport.importIssue(access, admin, PATH, true, T0);
+      expect((await call()).outcome).toBe("made");
+      const outcomes: string[] = [];
+      for (let i = 0; i < 6; i++) outcomes.push((await call()).outcome);
+      expect(outcomes).toEqual([
+        "walked",
+        "walked",
+        "walked",
+        "walked",
+        "done",
+        "done",
+      ]);
+      const issue = IssuesSql.selectRow(sql, number);
+      // The body as it stands: the owner's rewrite, the sweep's addition left out.
+      expect(issue?.body).toBe("What's wrong: the owner's words.");
+      // The sweep's addition is its comment (ghost: its pusher isn't the identity it names), at its time.
+      const added_ = sql
+        .exec<{ author: number; body: string; at: number }>(
+          "SELECT author_id AS author, body, created_at AS at FROM issue_comments WHERE number = ? ORDER BY created_at",
+          number,
+        )
+        .toArray()
+        .map((c) => [c.author, c.body, c.at]);
+      expect(added_).toEqual([
+        [0, "Sweep: seen again.", append.author.at],
+        [0, "Swept: it's still there.", note.author.at],
+      ]);
+      // Each body change kept the text before it, credited to whoever made it.
+      const versions = sql
+        .exec<{ prior: string; actor: number | null; reason: string }>(
+          "SELECT prior, actor, reason FROM issues_versions WHERE thing_id = ? ORDER BY version",
+          "issue/" + String(number) + "/body",
+        )
+        .toArray()
+        .map((v): unknown[] => [
+          JSON.parse(v.prior) as unknown,
+          v.actor,
+          v.reason,
+        ]);
+      expect(versions).toEqual([
+        ["What's wrong, and why.", AGENT, "import " + EDIT],
+        ["What's wrong, and why it matters.", OWNER, "import " + REWRITE],
+      ]);
+      // And the import's own record names each commit for good.
+      const credits = IssuesImportSql.selectCredits(sql, number).map((c) => [
+        c.part.split("/")[0],
+        c.sha,
+        c.credit,
+      ]);
+      expect(credits).toEqual(
+        expect.arrayContaining([
+          ["body", EDIT, "push"],
+          ["body", REWRITE, "push"],
+          ["comment", APPEND, "ghost"],
+        ]),
+      );
     });
   });
 

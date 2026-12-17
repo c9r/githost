@@ -195,7 +195,75 @@ function selectCredits(
     .toArray();
 }
 
-export type { ImportCredit as Credit, ImportedIssue };
+/** An import's walk: where it stands. */
+interface ImportWalk {
+  readonly number: number;
+  readonly walked: string | null;
+  readonly done: boolean;
+  readonly peeled: readonly string[];
+}
+
+function selectWalk(sql: SqlStorage, path: string): ImportWalk | undefined {
+  const r = sql
+    .exec<{
+      number: number;
+      walked: string | null;
+      done: number;
+      peeled: string;
+    }>(
+      "SELECT number, walked, done, peeled FROM issue_imports WHERE path = ?",
+      path,
+    )
+    .toArray()[0];
+  if (r === undefined) return undefined;
+  const peeled: unknown = JSON.parse(r.peeled);
+  return {
+    number: r.number,
+    walked: r.walked,
+    done: r.done !== 0,
+    peeled: Array.isArray(peeled)
+      ? peeled.filter((x): x is string => typeof x === "string")
+      : [],
+  };
+}
+
+/** The walk moved on to `walked` (and done, at the end), with the blocks peeled so far. */
+function updateWalk(
+  sql: SqlStorage,
+  number: number,
+  walked: string | null,
+  done: boolean,
+  peeled: readonly string[],
+): void {
+  sql
+    .exec(
+      "UPDATE issue_imports SET walked = ?, done = ?, peeled = ? WHERE number = ? RETURNING number",
+      walked,
+      done ? 1 : 0,
+      JSON.stringify(peeled),
+      number,
+    )
+    .toArray();
+}
+
+/** The issue's body, as the walk moves it. */
+function updateBody(
+  sql: SqlStorage,
+  number: number,
+  body: string,
+  at: number,
+): void {
+  sql
+    .exec(
+      "UPDATE issues SET body = ?, updated_at = MAX(updated_at, ?), version = version + 1 WHERE number = ? RETURNING number",
+      body,
+      at,
+      number,
+    )
+    .toArray();
+}
+
+export type { ImportCredit as Credit, ImportedIssue, ImportWalk as Walk };
 export {
   allocateImported,
   claimNumber,
@@ -207,4 +275,7 @@ export {
   nextSubPosition,
   selectCredits,
   selectPathNumber,
+  selectWalk,
+  updateBody,
+  updateWalk,
 };

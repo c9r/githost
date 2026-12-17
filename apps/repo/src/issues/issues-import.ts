@@ -210,7 +210,7 @@ async function importIssue(
   path: string,
   partial: boolean,
   now: number,
-): Promise<Issues.Val> {
+): Promise<Imported> {
   // The body's later commits (the opener's edits, others' notes and rewrites) aren't walked yet, and
   // an import is final: until they are, only an import that says it knows this is taken.
   if (!partial)
@@ -223,12 +223,12 @@ async function importIssue(
     fail(403, "forbidden", "importing issues needs admin access");
   const { context } = access;
   const { sql } = context;
-  const held = IssuesImportSql.selectPathNumber(sql, path);
-  if (
-    held?.kind === "issue" &&
-    IssuesSql.selectRow(sql, held.number) !== undefined
-  )
-    return IssuesOps.mustIssue(access, held.number);
+  // Imported already: walk its next commit, or answer it as it is when the walk is done.
+  const walk = IssuesImportSql.selectWalk(sql, path);
+  if (walk !== undefined) {
+    const outcome = walk.done ? "done" : await step(access, path, walk, now);
+    return { issue: IssuesOps.mustIssue(access, walk.number), outcome };
+  }
   const row = RecordSql.selectListed(sql, path);
   if (row === undefined || row.kind !== "issue" || row.branch !== null)
     return fail(
@@ -269,7 +269,10 @@ async function importIssue(
       now_?.kind === "issue" &&
       IssuesSql.selectRow(sql, now_.number) !== undefined
     )
-      return IssuesOps.mustIssue(access, now_.number);
+      return {
+        issue: IssuesOps.mustIssue(access, now_.number),
+        outcome: "done",
+      };
     const number =
       now_ === undefined
         ? IssuesImportSql.allocateImported(sql, path, now)
@@ -315,6 +318,7 @@ async function importIssue(
       acting.actor.accountId,
       now,
     );
+    IssuesImportSql.updateWalk(sql, number, read.opening.oid, false, []);
     const kept = (part: string, c: Credited): void => {
       IssuesImportSql.insertCredit(
         sql,
@@ -420,8 +424,145 @@ async function importIssue(
         kept("event/" + String(id), by);
       }
     }
-    return IssuesOps.mustIssue(access, number);
+    return { issue: IssuesOps.mustIssue(access, number), outcome: "made" };
   });
 }
 
+/** What an import call did: made the issue, walked one more commit of its file, or found it done. */
+interface Imported {
+  readonly issue: Issues.Val;
+  readonly outcome: "made" | "walked" | "done";
+}
+
+/** Someone credited by a commit, as the versions table names who made a change; no act of theirs here. */
+const actingAs = (actor: Repo.Actor): Issues.Acting =>
+  recorded({
+    actor,
+    act: Acts.nobody,
+    role: null,
+    relation: "none",
+  });
+
+/**
+ * One commit more of the file's history walked into the issue (can() 1, the history 1, the text
+ * then 1). Text unchanged (a front matter change, whose event the import made) moves the walk on
+ * alone. The opener's own edit moves the body forward, the prior text kept as a version credited to
+ * that commit. Someone else's text added after the body as it stood becomes their comment, at that
+ * commit's time, and later bodies leave the block out. Someone else's rewrite is a version credited
+ * to them (or ghost), never folded silently into the opener's words. The walk ends at the file's
+ * tip: the body is where it ends.
+ */
+async function step(
+  access: Repo.ContextAccess,
+  path: string,
+  walk: IssuesImportSql.Walk,
+  now: number,
+): Promise<"walked" | "done"> {
+  const { context } = access;
+  const { sql, entity } = context;
+  const issue = IssuesSql.selectRow(sql, walk.number);
+  if (issue === undefined)
+    return fail(404, "not-found", "no issue " + String(walk.number));
+  const head = RefsSql.selectHead(sql, entity.defaultBranch);
+  const tip = head === undefined ? undefined : RefsSql.select(sql, head)?.oid;
+  if (tip === undefined)
+    return fail(404, "not-found", "the repository has no default branch");
+  const oldestFirst = (await historyOf(context, tip, path)).toReversed();
+  const at =
+    walk.walked === null
+      ? -1
+      : oldestFirst.findIndex((c) => c.oid === walk.walked);
+  if (walk.walked !== null && at < 0)
+    fail(
+      409,
+      "conflict",
+      path +
+        "'s history no longer has " +
+        walk.walked +
+        ", where its import stood",
+    );
+  const next = oldestFirst[at + 1];
+  if (next === undefined) {
+    context.storage.transactionSync(() =>
+      IssuesImportSql.updateWalk(
+        sql,
+        walk.number,
+        walk.walked,
+        true,
+        walk.peeled,
+      ),
+    );
+    return "done";
+  }
+  const r = await context.ports.engine.code<CodeActions["blobs"]["answer"]>(
+    await codeGrant(context, null),
+    "blobs",
+    { commit: next.oid, paths: [path] },
+  );
+  if (!r.ok) return fail(503, "unavailable", "engine: " + r.message);
+  const text = r.value.files[0]?.text;
+  let body =
+    text === undefined || text === null ? null : bodyOf(text, issue.title);
+  for (const block of walk.peeled)
+    if (body !== null)
+      body = body
+        .replace(block, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+  return context.storage.transactionSync(() => {
+    const prior = IssuesSql.selectRow(sql, walk.number)?.body ?? "";
+    const peeled = [...walk.peeled];
+    if (body !== null && body !== prior) {
+      const by = creditor(sql, new Map([[next.oid, next]]))(next.oid, "");
+      const opener = IssuesImportSql.selectCredits(sql, walk.number).find(
+        (c) => c.part === "issue/" + String(walk.number),
+      );
+      const theirs = opener === undefined || opener.source !== by.source;
+      const added = body.startsWith(prior)
+        ? body.slice(prior.length).trim()
+        : "";
+      if (theirs && added !== "") {
+        const id = IssuesImportSql.insertComment(
+          sql,
+          walk.number,
+          by.actor,
+          by.credit === "push" ? "contributor" : "none",
+          added,
+          by.at ?? now,
+        );
+        IssuesImportSql.insertCredit(
+          sql,
+          "comment/" + String(id),
+          walk.number,
+          by.sha,
+          by.source,
+          by.credit,
+        );
+        peeled.push(added);
+      } else {
+        IssuesOps.keep(
+          access,
+          by.credit === "push" ? actingAs(by.actor) : null,
+          "issue/" + String(walk.number) + "/body",
+          prior,
+          "import " + next.oid,
+          now,
+        );
+        IssuesImportSql.updateBody(sql, walk.number, body, by.at ?? now);
+        IssuesImportSql.insertCredit(
+          sql,
+          "body/" + next.oid,
+          walk.number,
+          by.sha,
+          by.source,
+          by.credit,
+        );
+      }
+    }
+    IssuesImportSql.updateWalk(sql, walk.number, next.oid, false, peeled);
+    return "walked";
+  });
+}
+
+export type { Imported };
 export { MAX_IMPORT_COMMITS, MAX_IMPORT_COMMENTS, bodyOf, importIssue };

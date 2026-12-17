@@ -447,7 +447,8 @@ number the file holds. Only a repository admin may do it. The caller names the f
 else; githost reads the rest from its own record of the file and from the repository's history:
 
 - The title, state, labels, assignees and parent are the file's front matter as it is now.
-- The body is the file's text as the commit that added it wrote it.
+- The body starts as the file's text as the commit that added it wrote it, and is walked forward
+  through the file's later commits, one commit per call (below).
 - Each comment file becomes a comment, dated by the commit that added it.
 - Each change the record's history keeps to the state, labels or assignees becomes its timeline
   event.
@@ -457,14 +458,27 @@ verified pusher is the account its author email names. A commit carried in by so
 as a history move carries every older commit, is credited to nobody (ghost), and the identity the
 commit names is kept beside the part.
 
-An import announces nothing: no notification, subscription, webhook or feed entry. Importing the
-same file again answers the issue (200) and changes nothing; the first import answers 201. A file
-whose history and comments together pass 100 commits is refused (413), never cut short.
+The first call makes the issue (201). Each call after walks one more commit of the file (202) until
+the walk reaches the file's tip, and then answers the issue as it is (200), changing nothing:
 
-Not yet carried: the body's later commits. The body is the text as the file was opened, so for now
-an import must say `partial: true` (422 without), and no real repository should be imported until
-that's done, since an import is final. Once
-imported, the path is never numbered again, so the file can be deleted when every issue is in.
+- A commit that changes only front matter moves the walk on; its event was made with the issue.
+- The opener's own edit moves the body forward. The text before it is kept as a version.
+- Text someone else added after the body becomes their comment, dated by their commit, and is left
+  out of the body from then on.
+- Someone else's rewrite moves the body forward as their version, never folded into the opener's
+  words.
+
+The import's own record names the commit of every part, comment and body change, for good. The
+versions of the body are kept for the restore window like any edit's; the text of each is the file
+at its commit.
+
+An import announces nothing: no notification, subscription, webhook or feed entry. A file whose
+history and comments together pass 100 commits is refused (413), never cut short.
+
+Until the rest of the import is in (who an imported identity is mapped to, the timeline's and the
+API's record of where a part came from, and an audit entry for each run), an import must say
+`partial: true` (422 without), and no real repository should be imported, since an import is final.
+Once imported, the path is never numbered again, so the file can be deleted when every issue is in.
 
 ### Numbers for issue files
 
