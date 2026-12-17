@@ -9,6 +9,7 @@ import type {
   DurableObjectState,
   DurableObjectStub,
 } from "@cloudflare/workers-types";
+import { sealExpiry } from "@githost/lib/claims";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   type ConcatRequest,
@@ -229,6 +230,7 @@ function fakeEngine(
       importPack: () => Promise.reject(new Error("not a fetch")),
       code: () => Promise.reject(new Error("not a fetch")),
       follow: async () => "unknown" as const,
+      tail: () => Promise.reject(new Error("no tail asked")),
       uploadPack: async (_, head, request) => {
         calls.uploadPack.push({
           head,
@@ -570,7 +572,7 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: ["a".repeat(40)], moved: false },
+          { kept: true, moved: false },
           Date.now(),
         );
       },
@@ -582,7 +584,7 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: [], moved: true },
+          { kept: false, moved: true },
           Date.now(),
         );
       },
@@ -601,6 +603,7 @@ describe("RepoService POST /git/fetch", () => {
     for (const [n, part] of parts.entries())
       await env.packs.put(keys[n] ?? "", part);
     const follows: number[] = [];
+    const followGrants: string[] = [];
     const { engine, calls } = fakeEngine();
     const flying: EnginePort = {
       ...engine,
@@ -623,6 +626,7 @@ describe("RepoService POST /git/fetch", () => {
           expect(head.follow).toBe(true);
           expect(req.hash).toBe(hash);
           follows.push(req.from);
+          followGrants.push(head.grant);
           const lines = [
             { stored: 0 },
             { stored: 1 },
@@ -639,6 +643,11 @@ describe("RepoService POST /git/fetch", () => {
       flying,
     );
     await env.packs.delete(keys);
+    // When the first pack byte left: the engine's head can't say it, since the pack is followed.
+    const timed = got.lines.splice(3, 1);
+    expect(JSON.stringify(timed)).toMatch(
+      /^\[\{"progress":"githost: first pack byte \d+\.\d s after the engine's answer\\n"\}\]$/,
+    );
     expect(got.lines).toEqual([
       { progress: "" },
       { engine: { bytes: 13, sideband: 2 } },
@@ -648,6 +657,14 @@ describe("RepoService POST /git/fetch", () => {
     ]);
     expect(calls.uploadPack[0]?.head.follow).toBe(true);
     expect(follows).toEqual([0]);
+    // The follow opens under its own grant, past the call's 10 minutes (cover-flight.md, "A follow
+    // past ten minutes"), not the upload-pack's.
+    const [followGrant] = followGrants;
+    expect(followGrant).toBeDefined();
+    expect(followGrant).not.toBe(calls.uploadPack[0]?.head.grant);
+    expect(sealExpiry(followGrant ?? "") ?? 0).toBeGreaterThan(
+      Date.now() + 10 * 60_000,
+    );
   });
 
   it("tries a head cut on the way again with the same request, and says one that keeps failing as an error line", async () => {

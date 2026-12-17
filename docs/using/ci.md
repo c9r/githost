@@ -254,7 +254,7 @@ twin can't both be given.
 | Key | Supported | Notes |
 |---|---|---|
 | `name` | yes | May use `matrix`, `github`, `inputs`. |
-| `runs-on` | x86 Linux only | Required (as on GitHub). `ubuntu-latest`, Ubuntu in any other version or size, and `githost` all mean githost's one runner, and the log's `Machine:` line says which system and how many CPUs the job got. A job that asks for anything else (macOS, Windows, ARM, `self-hosted`, a runner group, a label githost doesn't know) fails before its first step and says why. |
+| `runs-on` | x86 Linux only | Required (as on GitHub). `ubuntu-latest`, Ubuntu in any other version or size, and `githost` all mean githost's one runner, and the log's `Machine:` line says which system and how many CPUs the job got. A job runs in a Container of its own, 1 vCPU and 6 GiB unless it names a size beside its runner: `runs-on: [githost, standard-4]` for 4 vCPU and 12 GiB; `standard-1` (½ vCPU, 4 GiB), `standard-2` (the default) and `standard-3` (2 vCPU, 8 GiB) are the others. A size githost doesn't have, or two sizes, fail the job rather than give it another. A job that asks for anything else (macOS, Windows, ARM, `self-hosted`, a runner group, a label githost doesn't know) fails before its first step and says why. |
 | `needs` | yes | A string or list. Unknown jobs and cycles are errors. |
 | `if` | yes | Implicitly `success() && (...)` unless it calls a status function. |
 | `strategy.matrix` | yes | Lists, `include`, `exclude`, or one `${{ }}` (e.g. `fromJSON(inputs.m)`). At most 256 combinations. |
@@ -636,7 +636,8 @@ from the same release as the instance it serves; an older one can't run the new 
 ### Differences from GitHub, in short
 
 - One kind of runner, x86 Linux: a job whose `runs-on` asks for another system or processor, or for a
-  label githost doesn't know, fails and says so.
+  label githost doesn't know, fails and says so. Its size is a label of Cloudflare's instance names
+  (`standard-4`), not GitHub's larger-runner names, which run at the default size.
 - `actions/checkout`, `actions/upload-artifact`, `actions/download-artifact` and `actions/cache` are
   built in; other actions come from github.com. Reusable workflows aren't built yet.
 - Artifacts download only within their run; the archive endpoint streams the zip instead of
@@ -727,7 +728,7 @@ within 6 hours fails, saying why.
   a pull request's author included, as on GitHub. The thread's subject is the run's check suite,
   titled as GitHub titles it, "<workflow> workflow run failed for <branch> branch" (its head branch,
   for a pull request's run too; "failed" for a run that timed out as well). Its `subject.url` is
-  null, as GitHub sends a check suite's. Successful and cancelled runs notify nobody.
+  null, as GitHub sends a check suite's, and `subject.html_url` is the run's page. Successful and cancelled runs notify nobody.
 
 ### Logs
 

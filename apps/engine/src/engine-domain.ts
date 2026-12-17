@@ -86,7 +86,6 @@ import {
   pollDelay,
 } from "./job-poll.ts";
 import {
-  PART,
   packKey,
   readWhole,
   sliced,
@@ -389,11 +388,13 @@ function jobOf(raw: unknown, v: Verified): Job {
           !coverPrefix(prefix, v.claim.repo) ||
           typeof size !== "number" ||
           !Number.isSafeInteger(size) ||
-          size < 1 ||
-          size > PART
+          size < 1
         )
+          // A part's size has no most (flight.rs part_size, cover-ops.ts coverPartSize): one past
+          // PART goes up as a multipart object (flight-bounds.ts PIECE_BYTES). Capped at PART here,
+          // every cover past 16 × 64 MiB was refused before it started (r112, 2026-12-17).
           return bad(
-            "A cover's flight is {prefix: <repo>/cover-<name>, size: 1 to PART}",
+            "A cover's flight is {prefix: <repo>/cover-<name>, size: a positive whole number}",
           );
         const sources = sourcesOf(
           typeof flight === "object" && flight !== null
@@ -815,6 +816,9 @@ function errorOf(value: unknown, status: number): string {
 const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   "receive-pack": ["push"],
   "upload-pack": ["fetch"],
+  tail: ["fetch"],
+  // A flight's follow: under the clone's fetch grant, or its `follow` grant, which outlives it.
+  follow: ["fetch", "follow"],
   code: ["code", "fetch", "push", "job"],
   warm: ["fetch", "push", "code"],
   import: ["push"],
@@ -823,6 +827,14 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   search: ["code"],
   "logs-zip": ["log"],
 };
+
+/** Whether `x` is a list of object ids. */
+const isOids = (x: unknown): x is string[] =>
+  Array.isArray(x) &&
+  x.every((o) => typeof o === "string" && /^[0-9a-f]{40}$/.test(o));
+
+/** Most wants, and most haves, one tail names: a clone's refs, and a cover's heads. */
+const MAX_TAIL_OIDS = 100_000;
 
 export class EngineDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
@@ -978,6 +990,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return this.receivePack(req, keys);
       case "upload-pack":
         return this.uploadPack(req, keys);
+      case "tail":
+        return this.tailPack(req, keys);
       case "flight":
         if (action !== "follow")
           throw new HttpError({
@@ -1925,6 +1939,63 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return await this.uploadPackVerified(v, head as UploadPackHead, rest, req);
   }
 
+  /**
+   * POST /tail (TailRequest): a clone's tail beyond its cover, built by the engine from the grant's
+   * packs alone, less what the named covers' indexes list (tail.rs). Its answer, the pack or the
+   * engine's refusal, passed back as it is.
+   */
+  protected async tailPack(req: Request, keys: IssuerKeys): Promise<Response> {
+    const body: unknown = await req.json();
+    const v = await this.verified(body, keys, "tail");
+    const field = (name: string): unknown =>
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, name)
+        : undefined;
+    const oids = (name: string, most: number): string[] => {
+      const x = field(name);
+      if (!isOids(x) || x.length > most)
+        throw new HttpError({
+          status: 400,
+          message: `A tail's ${name} are at most ${String(most)} object ids`,
+        });
+      return x;
+    };
+    const wants = oids("wants", MAX_TAIL_OIDS);
+    const haves = oids("haves", MAX_TAIL_OIDS);
+    const exclude = field("exclude");
+    const cover = new RegExp(`^${v.claim.repo}/cover-[A-Za-z0-9-]+\\.pack$`);
+    if (
+      !Array.isArray(exclude) ||
+      exclude.length < 1 ||
+      exclude.length > 2 ||
+      !exclude.every((k) => typeof k === "string" && cover.test(k))
+    )
+      throw new HttpError({
+        status: 400,
+        message:
+          "A tail is built beyond one or two of this repository's covers",
+      });
+    const egress = await this.egressFor(v, false);
+    const headers = new Headers({
+      "content-type": "application/json",
+      "x-githost-egress": egress.token,
+    });
+    for (const [k, val] of Object.entries(this.waitHeaders(v, req)))
+      headers.set(k, val);
+    return this.forward(
+      v,
+      "/tail",
+      headers,
+      JSON.stringify({
+        packs: v.scope.keys,
+        wants,
+        haves,
+        exclude,
+        egress_grants: Object.fromEntries(egress.grants),
+      }),
+    );
+  }
+
   /** What else its Container's environment says: nothing for a repository's own engine. */
   protected containerEnv(): Record<string, string> {
     return {};
@@ -1940,7 +2011,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (req.body === null)
       throw new HttpError({ status: 400, message: "No body" });
     const { head, rest } = await readFramed(req.body);
-    const v = await this.verified(head, keys, "upload-pack");
+    const v = await this.verified(head, keys, "follow");
     const asked = await smallJson(rest, FOLLOW_ASK_BYTES);
     const hash: unknown = Reflect.get(Object(asked), "hash");
     const from: unknown = Reflect.get(Object(asked), "from");
@@ -2266,7 +2337,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return {
       name: "EngineDomain",
       out: {
-        host: EGRESS_HOST,
+        hosts: [EGRESS_HOST],
         // The Container's only way out: EngineEgress, with this repository in its props.
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");

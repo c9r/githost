@@ -60,7 +60,6 @@ import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
-import * as ReachSharedOps from "./reach/reach-shared-ops.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
@@ -439,6 +438,19 @@ function placesAskOf(body: Json): Places.Ask {
   return { kind, holder, holds, wants };
 }
 
+/** POST /projects/standing's body: {repos}, repository ids. */
+function standingReposOf(body: Json): readonly number[] {
+  const { repos } = body;
+  if (
+    !Array.isArray(repos) ||
+    !repos.every(
+      (r): r is number => typeof r === "number" && Number.isSafeInteger(r),
+    )
+  )
+    return contract("repos must be repository ids");
+  return repos;
+}
+
 /** POST /projects's body: {title, ownerLogin}. */
 function projectMakeOf(body: Json): TenantProjectsOps.ProjectMake {
   const { title, ownerLogin } = body;
@@ -666,7 +678,11 @@ class TenantDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "ingest":
-        return json(IngestOps.deliver(context, await readObject(request)));
+        if (key === "GET /ingest/refused")
+          return json(IngestOps.refused(context, url));
+        return key === "POST /ingest/replay"
+          ? json(IngestOps.replay(context, await readObject(request)))
+          : json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
         if (request.method === "GET") return json(AuditRead.list(access, url));
         AuditCopies.keep(access, await readObject(request), Date.now());
@@ -692,6 +708,13 @@ class TenantDomain extends DurableObject<Env> {
       case "issue-types":
         return this.issueTypes(access, key, params, request);
       case "projects":
+        if (key === "POST /projects/standing")
+          return json(
+            TenantProjectsOps.standingWith(
+              access,
+              standingReposOf(await readObject(request)),
+            ),
+          );
         return key === "GET /projects/standing"
           ? json({ standing: TenantProjectsOps.standing(access) })
           : json(
@@ -993,8 +1016,12 @@ class TenantDomain extends DurableObject<Env> {
           ReachKeysOps.agentKeys(context, param(params, "accountId")),
         );
       case "POST /reach/members/which": {
-        if (!isService(access.opened)) TenantAuth.requireInside(access);
-        return json(ReachOps.which(context, idsOf(await readObject(request))));
+        const caller = isService(access.opened)
+          ? null
+          : TenantAuth.standingOf(access, TenantAuth.requireInside(access));
+        return json(
+          ReachOps.which(context, idsOf(await readObject(request)), caller),
+        );
       }
       case "GET /reach/members": {
         // auth's `members` pages an org's owners to deliver its account notices.
@@ -1088,13 +1115,6 @@ class TenantDomain extends DurableObject<Env> {
           return contract("base must be a repository role or null");
         ReachOps.putBase(access, body.base);
         return noContent();
-      }
-      case "POST /reach/together": {
-        const { accounts } = await readObject(request);
-        if (!isIds(accounts) || accounts.length !== 2)
-          return contract("accounts must be two ids");
-        const [a = 0, b = 0] = accounts;
-        return json(ReachSharedOps.together(context, a, b));
       }
       case "POST /reach/roles": {
         const body = await readObject(request);

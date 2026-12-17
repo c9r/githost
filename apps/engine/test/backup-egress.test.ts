@@ -1,18 +1,25 @@
 // BackupEgress (backup-egress.ts) and the backup's start (backup-domain.ts backupStart): what the backup
-// Container's calls to githost.internal become, and what it's started with, or why it isn't.
+// Container's calls to githost.internal become (githost's API under a seal, or the bucket's binding), and
+// what it's started with, or why it isn't.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { backupEgress } from "../src/backup-egress.ts";
+import type { BackupReportBody } from "@githost/lib/backup-run";
+import { PART_BYTES, backupEgress } from "../src/backup-egress.ts";
+import { memoryBucket } from "./backup-bucket.ts";
 import { backupStart, notDue } from "../src/backup-start.ts";
 
 const GATEWAY = "https://githost.example";
 
 function harness(run = true) {
   const sent: Request[] = [];
+  const reports: BackupReportBody[] = [];
   let heard = 0;
   let status = 200;
+  const bucket = memoryBucket();
   return {
     sent,
+    reports,
+    bucket,
     heard: () => heard,
     answer: (s: number) => {
       status = s;
@@ -20,9 +27,15 @@ function harness(run = true) {
     to: {
       run,
       gateway: GATEWAY,
+      host: new URL(GATEWAY).host,
       mint: () => Promise.resolve("sealed"),
+      bucket,
       heard: () => {
         heard++;
+        return Promise.resolve();
+      },
+      report: (body: BackupReportBody) => {
+        reports.push(body);
         return Promise.resolve();
       },
       send: (r: Request) => {
@@ -58,6 +71,55 @@ void describe("backupEgress", () => {
     assert.equal(r.headers.get("accept-encoding"), "identity");
     assert.equal(r.redirect, "manual");
     assert.equal(h.heard(), 1);
+  });
+
+  void it("states the digest of a digested answer as it reached the egress, and leaves others streaming", async () => {
+    const digest = async (text: string) =>
+      "sha-256=:" +
+      Buffer.from(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+      ).toString("base64") +
+      ":";
+    const page = '{"manifest":{"tables":[]}}';
+    const h = harness();
+    const answers = [
+      new Response(page, {
+        status: 201,
+        headers: {
+          "content-type": "application/json",
+          // As if api had digested other bytes: the egress says what it got, not what api claimed.
+          "content-digest": await digest("{}"),
+        },
+      }),
+      new Response("pack bytes", {
+        headers: { "content-type": "application/octet-stream" },
+      }),
+    ];
+    h.to.send = (r: Request) => {
+      h.sent.push(r);
+      const next = answers.shift();
+      assert.ok(next !== undefined);
+      return Promise.resolve(next);
+    };
+    const start = await backupEgress(
+      new Request("http://githost.internal/api/repos/o%2Fr/export", {
+        method: "POST",
+        body: "{}",
+      }),
+      h.to,
+    );
+    assert.equal(start.status, 201);
+    assert.equal(start.headers.get("content-digest"), await digest("{}"));
+    assert.equal(start.headers.get("x-egress-digest"), await digest(page));
+    assert.equal(await start.text(), page);
+    const object = await backupEgress(
+      new Request(
+        "http://githost.internal/api/repos/o%2Fr/export/1/object?path=p",
+      ),
+      h.to,
+    );
+    assert.equal(object.headers.get("x-egress-digest"), null);
+    assert.equal(await object.text(), "pack bytes");
   });
 
   void it("passes an export's start and deletion, with its body", async () => {
@@ -125,18 +187,228 @@ void describe("backupEgress", () => {
   });
 });
 
-const BUCKET = {
-  BACKUP_R2_ENDPOINT: "https://acct.r2.cloudflarestorage.com",
-  BACKUP_R2_BUCKET: "githost-backups",
-  BACKUP_R2_ACCESS_KEY_ID: "id",
-  BACKUP_R2_SECRET_ACCESS_KEY: "secret",
-};
+void describe("backupEgress's bucket", () => {
+  const B = "http://githost.internal/bucket/";
+  const call = (
+    h: ReturnType<typeof harness>,
+    method: string,
+    path: string,
+    body?: string | Uint8Array,
+  ): Promise<Response> =>
+    backupEgress(
+      new Request(B + path, {
+        method,
+        ...(body !== undefined
+          ? {
+              body,
+              headers: {
+                "content-length": String(
+                  typeof body === "string"
+                    ? Buffer.byteLength(body)
+                    : body.length,
+                ),
+              },
+            }
+          : {}),
+      }),
+      h.to,
+    );
+
+  void it("puts, heads and gets an object under the instance's host, never calling githost, and a write is heard", async () => {
+    const h = harness();
+    const put = await call(h, "PUT", "githost.example/index.json", "{}");
+    assert.equal(put.status, 200);
+    assert.equal(h.heard(), 1);
+    const head = await call(h, "HEAD", "githost.example/index.json");
+    // The size in its own header, not content-length, which workerd decides from a null body.
+    assert.equal(head.headers.get("x-object-size"), "2");
+    const got = await call(h, "GET", "githost.example/index.json");
+    assert.equal(await got.text(), "{}");
+    assert.equal(
+      (await call(h, "HEAD", "githost.example/none.json")).status,
+      404,
+    );
+    assert.equal(
+      (await call(h, "GET", "githost.example/none.json")).status,
+      404,
+    );
+    // Reads keep nothing alive: only a write says the backup is working.
+    assert.equal(h.heard(), 1);
+    assert.equal(h.sent.length, 0);
+    // An encoded key is the key it names.
+    await call(h, "PUT", "githost.example/packs/a%20b.pack", "x");
+    assert.ok(h.bucket.objects.has("githost.example/packs/a b.pack"));
+  });
+
+  void it("streams a body to the bucket as it came, at its stated length", async () => {
+    const h = harness();
+    const req = new Request(B + "githost.example/backups/1/a", {
+      method: "PUT",
+      body: "abc",
+      headers: { "content-length": "3" },
+    });
+    const stream = req.body;
+    await backupEgress(req, h.to);
+    // The request's own stream, not a copy read whole first.
+    assert.equal(h.bucket.bodies[0], stream);
+  });
+
+  void it("writes a large object in parts, each at most PART_BYTES, and completes it", async () => {
+    const h = harness();
+    const key = "githost.example/packs/w/o/r/p.pack";
+    const begun = await call(h, "POST", key + "?uploads");
+    const { uploadId } = (await begun.json()) as { uploadId: string };
+    const parts = [];
+    for (const [n, bytes] of [
+      [1, 5],
+      [2, 5],
+      [3, 2],
+    ] as const) {
+      const r = await call(
+        h,
+        "PUT",
+        `${key}?uploadId=${uploadId}&partNumber=${String(n)}`,
+        new Uint8Array(bytes).fill(n),
+      );
+      assert.equal(r.status, 200);
+      parts.push(await r.json());
+    }
+    const done = await backupEgress(
+      new Request(`${B}${key}?uploadId=${uploadId}`, {
+        method: "POST",
+        body: JSON.stringify({ parts }),
+      }),
+      h.to,
+    );
+    assert.equal(done.status, 200);
+    assert.deepEqual(
+      [...(h.bucket.objects.get(key) ?? [])],
+      [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3],
+    );
+    const big = await backupEgress(
+      new Request(`${B}${key}2`, {
+        method: "PUT",
+        headers: { "content-length": String(PART_BYTES + 1) },
+        body: "x",
+      }),
+      h.to,
+    );
+    assert.equal(big.status, 413);
+    // A write in parts can be dropped.
+    const again = (await (await call(h, "POST", key + "3?uploads")).json()) as {
+      uploadId: string;
+    };
+    assert.equal(
+      (await call(h, "DELETE", `${key}3?uploadId=${again.uploadId}`)).status,
+      204,
+    );
+  });
+
+  void it("refuses what an upload doesn't need: another host's keys, odd segments, no length, deleting an object, no backup's Container", async () => {
+    const refused = async (
+      method: string,
+      path: string,
+      status: number,
+      init: RequestInit = {},
+      run = true,
+    ) => {
+      const h = harness(run);
+      const res = await backupEgress(
+        new Request(B + path, { method, ...init }),
+        h.to,
+      );
+      assert.equal(res.status, status, `${method} ${path}`);
+      assert.equal(h.bucket.seen.length, 0, `${method} ${path}`);
+    };
+    await refused("GET", "elsewhere.example/index.json", 403);
+    await refused("PUT", "elsewhere.example/index.json", 403, { body: "x" });
+    await refused("GET", "githost.example", 403);
+    await refused("GET", "githost.example/a//b", 403);
+    // The parser resolves dots in the path; an encoded slash would hide them from it.
+    await refused("GET", "githost.example/a%2F..%2Fb", 403);
+    await refused("GET", "githost.example/%E0%A4%A", 403);
+    await refused("DELETE", "githost.example/index.json", 403);
+    await refused("PATCH", "githost.example/index.json", 403, { body: "x" });
+    await refused("PUT", "githost.example/index.json", 413, {
+      body: new Blob(["x"]).stream(),
+      duplex: "half",
+    });
+    await refused("PUT", "githost.example/p?uploadId=u1&partNumber=0", 400, {
+      body: "x",
+    });
+    await refused("POST", "githost.example/p?uploadId=u1", 400, {
+      body: JSON.stringify({ parts: [] }),
+    });
+    await refused("GET", "githost.example/index.json", 403, {}, false);
+  });
+});
+
 const VERSION = { id: "v-1", tag: "0123456789ab", timestamp: "" };
 
+void describe("backupEgress's report", () => {
+  const REPORT = {
+    sha: "0123456789ab",
+    accounts: 3,
+    done: ["acme/pin"],
+    failed: [{ what: "acme/big", error: "x".repeat(5000) }],
+    uploaded: "backups/20261217T031700Z-0123456789ab",
+    stopped: null,
+  };
+  const post = (body: string, headers: Record<string, string> = {}) =>
+    new Request("http://githost.internal/report", {
+      method: "POST",
+      headers: {
+        "content-length": String(new TextEncoder().encode(body).length),
+        ...headers,
+      },
+      body,
+    });
+
+  void it("keeps the run's report with BackupDomain, an error cut, calling nothing else", async () => {
+    const h = harness();
+    const res = await backupEgress(post(JSON.stringify(REPORT)), h.to);
+    assert.equal(res.status, 204);
+    assert.equal(h.reports.length, 1);
+    const kept = h.reports[0];
+    assert.ok(kept !== undefined);
+    assert.deepEqual(kept.done, ["acme/pin"]);
+    const [failure] = kept.failed;
+    assert.ok(failure !== undefined);
+    assert.equal(failure.what, "acme/big");
+    assert.equal(failure.error.length, 2000);
+    assert.equal(h.sent.length, 0);
+    assert.equal(h.heard(), 0);
+  });
+
+  void it("refuses a report that isn't one, is too large, or isn't a POST, and keeps nothing", async () => {
+    const h = harness();
+    const bad = [
+      post("not json"),
+      post(JSON.stringify({ ...REPORT, sha: "main" })),
+      post(JSON.stringify({ ...REPORT, done: [""] })),
+      post(JSON.stringify({ ...REPORT, failed: [{ what: "a" }] })),
+      post(JSON.stringify({ ...REPORT, accounts: -1 })),
+    ];
+    for (const r of bad)
+      assert.equal((await backupEgress(r, h.to)).status, 400);
+    const big = post("{}", { "content-length": String(2 * 1024 * 1024) });
+    assert.equal((await backupEgress(big, h.to)).status, 413);
+    const got = new Request("http://githost.internal/report");
+    assert.equal((await backupEgress(got, h.to)).status, 405);
+    // Only the backup's Container reports.
+    const none = harness(false);
+    assert.equal(
+      (await backupEgress(post(JSON.stringify(REPORT)), none.to)).status,
+      403,
+    );
+    assert.equal(h.reports.length + none.reports.length, 0);
+  });
+});
+
 void describe("backupStart", () => {
-  void it("starts with the deployed commit, the instance's host, the bucket, and githost only through the egress", () => {
+  void it("starts with the deployed commit and the instance's host, reaching githost and the bucket only through the egress", () => {
     const s = backupStart(
-      { VERSION, RUNNER_GATEWAY: "https://githost.ai", ...BUCKET },
+      { VERSION, RUNNER_GATEWAY: "https://githost.ai" },
       "registry/backup@sha256:1",
     );
     assert.ok("options" in s);
@@ -147,32 +419,49 @@ void describe("backupStart", () => {
       BACKUP_HOST: "githost.ai",
       BACKUP_SHA: "0123456789ab",
       BACKUP_DIR: "/backup",
-      ...BUCKET,
+      BACKUP_BUCKET_URL: "http://githost.internal/bucket",
     });
-    // Nothing that reads githost is in its environment.
+    // No credential at all: nothing that reads githost, and nothing that reaches the bucket but the egress.
+    assert.deepEqual(
+      Object.keys(s.options.env ?? {}).filter((k) =>
+        /KEY|SECRET|TOKEN/.test(k),
+      ),
+      [],
+    );
     for (const v of Object.values(s.options.env ?? {}))
       assert.doesNotMatch(String(v), /^(?:ghp_|gho_|ghs_|eyJ)/);
   });
 
   void it("takes the deploy's GITHOST_COMMIT when a secret's change left the version untagged, the tag first", () => {
     const untagged = { id: "v-2", tag: "", timestamp: "" };
-    const at = { RUNNER_GATEWAY: "https://githost.ai", ...BUCKET };
     const s = backupStart(
-      { VERSION: untagged, GITHOST_COMMIT: "fedcba987654", ...at },
+      {
+        VERSION: untagged,
+        GITHOST_COMMIT: "fedcba987654",
+        RUNNER_GATEWAY: "https://githost.ai",
+      },
       undefined,
     );
     assert.ok("sha" in s);
     assert.equal(s.sha, "fedcba987654");
     assert.equal(s.options.env?.["BACKUP_SHA"], "fedcba987654");
     const both = backupStart(
-      { VERSION, GITHOST_COMMIT: "fedcba987654", ...at },
+      {
+        VERSION,
+        GITHOST_COMMIT: "fedcba987654",
+        RUNNER_GATEWAY: "https://githost.ai",
+      },
       undefined,
     );
     assert.ok("sha" in both);
     assert.equal(both.sha, "0123456789ab");
     // A dirty tree's commit names no githost to restore on.
     const dirty = backupStart(
-      { VERSION: untagged, GITHOST_COMMIT: "fedcba987654-dirty", ...at },
+      {
+        VERSION: untagged,
+        GITHOST_COMMIT: "fedcba987654-dirty",
+        RUNNER_GATEWAY: "https://githost.ai",
+      },
       undefined,
     );
     assert.ok("why" in dirty);
@@ -185,26 +474,12 @@ void describe("backupStart", () => {
       { id: "v", tag: "main", timestamp: "" },
     ]) {
       const s = backupStart(
-        { VERSION: VERSION_, RUNNER_GATEWAY: "https://githost.ai", ...BUCKET },
+        { VERSION: VERSION_, RUNNER_GATEWAY: "https://githost.ai" },
         undefined,
       );
       assert.ok("why" in s);
       assert.match(s.why, /version tag/);
     }
-  });
-
-  void it("refuses without the whole bucket, naming what's missing", () => {
-    const s = backupStart(
-      {
-        VERSION,
-        RUNNER_GATEWAY: "https://githost.ai",
-        ...BUCKET,
-        BACKUP_R2_SECRET_ACCESS_KEY: " ",
-      },
-      undefined,
-    );
-    assert.ok("why" in s);
-    assert.match(s.why, /BACKUP_R2_SECRET_ACCESS_KEY/);
   });
 });
 

@@ -33,12 +33,13 @@ import {
   mintPacksGrant,
 } from "../repo/mint.ts";
 import { packsFor, readableFor } from "../packs/readable-ops.ts";
+import { FOLLOW_CAP_MS } from "@githost/engine/flights";
 import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { resolveDeepenNot } from "./deepen-not.ts";
 import * as GitSql from "./git-sql.ts";
-import type { FetchPlan, FetchWait } from "./git.ts";
+import type { EngineCall, FetchPlan, FetchWait } from "./git.ts";
 
 /** What the stream lines say when no shallow history is involved (streams never are). */
 const NO_SHALLOW = { shallow: [], unshallow: [] };
@@ -119,14 +120,46 @@ async function planFetch(
   // What the engine fills before it answers: not the hidden packs unless the wants may need one,
   // or the client's shallow commits do (a deepen walks from them, and one made before a rewrite may
   // now be only in a hidden pack).
-  const grant = () =>
+  const grant = (purpose: "fetch" | "follow" = "fetch") =>
     grantFor(
       context,
-      "fetch",
+      purpose,
       forId,
       packsFor(context, [...head.wants, ...head.shallow], packs),
       keys,
     );
+
+  // The engine's build of this fetch's pack: its plan, or a clone's tail's fallback.
+  const engineCall = async (oids: string[]): Promise<EngineCall> => {
+    const engine: UploadPackHead = {
+      ...(await grant()),
+      tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),
+      deepenNot: oids,
+      protocol: head.protocol,
+      ...(readable === undefined ? {} : { readable }),
+      // What the build weighs in a reader's admission (engine-reader.ts): a clone (no haves) sends
+      // about every object, so it weighs the repository's count; a fetch with haves walks and sends
+      // only what's past them, so it weighs the base alone (eng-load, 2026-12-16: the walk and the
+      // count scale with the fetch; the repository shows only as mmapped, reclaimable pages). The
+      // engine's own gate is the bound when this is wrong.
+      ...(head.haves.length === 0 ? { objects: objectsOf(packs) } : {}),
+    };
+    const network = ForksSql.selectNetwork(sql);
+    return {
+      engine,
+      // A flight's follow outlives the call's 10-minute grant (cover-flight.md, "A follow past ten
+      // minutes"): its own, accepted only by /flight/follow and only for this repository's flights,
+      // which the engine looks up by the grant's repo. Only for a reader nothing is judged for
+      // (readable) and no fork's packs are lent to: any flight here holds only what it may read.
+      ...(readable === undefined && keys.length === 0
+        ? { follow: await grant("follow") }
+        : {}),
+      affinity:
+        network === undefined
+          ? storageKey(context.entity.repoId)
+          : "n" + String(network),
+    };
+  };
 
   // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
   // so include-tag adds nothing the stream lacks.
@@ -139,7 +172,7 @@ async function planFetch(
   };
   if (head.haves.length === 0 && !(complete && head.done))
     clonePath(
-      `built by the engine: ${complete ? "not done" : "shallow, a filter, a deepen, a want to check or a fork's"}`,
+      `built by the engine: ${complete ? "not done" : incomplete(head, readable !== undefined, keys.length > 0)}`,
     );
   if (complete && head.done && head.haves.length === 0) {
     const declined = cloneDeclined(packs);
@@ -158,16 +191,38 @@ async function planFetch(
       };
     }
     // Else the cover, one stored pack of what the advertised refs reach, and the packs listed since
-    // (cover-ops.ts): never a pack the engine builds for this clone alone.
+    // (cover-ops.ts), or when those don't stream, a tail the engine builds beyond it: what the
+    // pushes since brought, never the whole clone's pack.
     const now = Date.now();
     const c = context.storage.transactionSync(() =>
       CoverOps.covered(sql, packs, head.wants, now),
     );
-    if (c !== undefined) {
-      clonePath(`streamed from the cover, not the stored packs: ${declined}`);
-      return {
+    // A tail is built from exactly the packs the engine's build of this clone would read
+    // (packsFor, as `grant`), by the same walk: it can send nothing that build wouldn't (rev-auth).
+    const served = c;
+    if (served !== undefined) {
+      clonePath(
+        `streamed from the cover${served.tail === undefined ? "" : " and a tail beyond it"}, not the stored packs: ${declined}`,
+      );
+      // The next cover, asked while this one serves: queued, started by the repository's alarm.
+      if (CoverOps.renewDue(sql, served))
+        CoverOps.ask(context, now, head.wants);
+      const stream = {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
-        ...(await CoverOps.concatOf(context, forId, packs, c)),
+        ...(await CoverOps.concatOf(context, forId, packs, served)),
+      };
+      if (served.tail === undefined) return stream;
+      return {
+        ...stream,
+        tail: {
+          request: {
+            ...(await grant()),
+            wants: [...head.wants],
+            haves: [...served.tail.haves],
+            exclude: [...served.tail.exclude],
+          },
+          fallback: await engineCall([]),
+        },
       };
     }
     // None: one is asked for, so the clones after this one stream it. A caller that takes lines
@@ -211,9 +266,9 @@ async function planFetch(
                   prefix: asked.flight.prefix,
                   plan: await CoverOps.flightPlan(asked.flight),
                   head: {
-                    // A call's grant, 10 minutes at most (engine grants.ts), as a clone's flight's
-                    // follow has: FOLLOW_CAP_MS is the same, from the follow's start.
-                    ...(await grant()),
+                    // The follow's own grant, for the whole follow (FOLLOW_CAP_MS): accepted only by
+                    // /flight/follow, so its reopens late in a long build are let in.
+                    ...(await grant("follow")),
                     tags: GitSql.selectTags(sql).map(
                       (t) => t.oid + ":" + t.peeled,
                     ),
@@ -274,27 +329,7 @@ async function planFetch(
   // No refusal at plan time: the packs' summed bytes count an object once per pack that holds it
   // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. A flight has
   // no size ceiling of its own (flight-bounds.ts PIECE_BYTES); the engine's disk bounds it.
-  const engine: UploadPackHead = {
-    ...(await grant()),
-    tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),
-    deepenNot: deepenNot.oids,
-    protocol: head.protocol,
-    ...(readable === undefined ? {} : { readable }),
-    // What the build weighs in a reader's admission (engine-reader.ts): a clone (no haves) sends
-    // about every object, so it weighs the repository's count; a fetch with haves walks and sends
-    // only what's past them, so it weighs the base alone (eng-load, 2026-12-16: the walk and the
-    // count scale with the fetch; the repository shows only as mmapped, reclaimable pages). The
-    // engine's own gate is the bound when this is wrong.
-    ...(head.haves.length === 0 ? { objects: objectsOf(packs) } : {}),
-  };
-  const network = ForksSql.selectNetwork(sql);
-  return {
-    engine,
-    affinity:
-      network === undefined
-        ? storageKey(context.entity.repoId)
-        : "n" + String(network),
-  };
+  return await engineCall(deepenNot.oids);
 }
 
 /**
@@ -305,7 +340,7 @@ async function planFetch(
  */
 async function grantFor(
   context: Repo.Context,
-  purpose: "fetch" | "code" | "push" | "job",
+  purpose: "fetch" | "code" | "push" | "job" | "follow",
   forId: number | null,
   packs: readonly PacksSql.Val[],
   borrowed: readonly string[] = [],
@@ -328,7 +363,12 @@ async function grantFor(
     write: purpose === "push" || purpose === "job" ? repo : null,
     scope,
     rid: crypto.randomUUID(),
-    ttlMs: purpose === "job" ? JOB_GRANT_MS : REQUEST_GRANT_MS,
+    ttlMs:
+      purpose === "job"
+        ? JOB_GRANT_MS
+        : purpose === "follow"
+          ? FOLLOW_CAP_MS
+          : REQUEST_GRANT_MS,
   });
   return { grant, scope };
 }
@@ -338,6 +378,22 @@ async function grantFor(
  * live keys sit under (a fork's borrowed packs live under their ancestor's), then the repository's
  * own, in that order and once each, so the digest is stable (the gateway's readsNamed).
  */
+/** Why a clone isn't complete, each reason that applies, so its log line says which. */
+function incomplete(head: FetchHead, byId: boolean, forked: boolean): string {
+  const why = [
+    head.shallow.length > 0 ? "shallow" : "",
+    head.deepen !== null ||
+    head.deepenSince !== null ||
+    head.deepenNot.length > 0
+      ? "a deepen"
+      : "",
+    head.filter !== null ? `a filter (${head.filter})` : "",
+    byId ? "a want to check" : "",
+    forked ? "a fork's" : "",
+  ].filter((w) => w !== "");
+  return why.join(", ");
+}
+
 function readPrefixes(keys: readonly string[], repo: string): string[] {
   const prefixes = keys.map((k) => k.slice(0, Math.max(0, k.indexOf("/"))));
   return [...new Set([...prefixes.filter((p) => p !== ""), repo])];

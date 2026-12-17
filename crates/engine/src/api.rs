@@ -115,9 +115,13 @@ pub(crate) fn sig(s: gix::actor::SignatureRef<'_>) -> Value {
 }
 
 pub(crate) fn commit_json(c: &gix::Commit<'_>) -> Res<Value> {
-    let d = c.decode()?;
+    commit_value(&c.id, &c.decode()?)
+}
+
+/// A commit's JSON, as `commit_json`'s, from its decoded form.
+pub(crate) fn commit_value(id: &gix::oid, d: &gix::objs::CommitRef<'_>) -> Res<Value> {
     let mut v = json!({
-        "oid": c.id.to_string(),
+        "oid": id.to_string(),
         "tree": d.tree().to_string(),
         "parents": d.parents().map(|p| p.to_string()).collect::<Vec<_>>(),
         "author": sig(d.author()?),
@@ -144,39 +148,47 @@ pub(crate) fn log(g: &gix::Repository, o: &Value) -> Res<Out> {
 }
 
 pub(crate) fn log_capped(g: &gix::Repository, o: &Value, time: std::time::Duration, max_commits: usize) -> Res<Out> {
+    // Every commit read (skipped through `after`, or painted hidden) counts against the caps: an
+    // `after` 900k commits deep took 3.0–3.4 s uncapped.
+    let caps = super::code::Caps::new(g, time, max_commits);
+    let res = log_page(&caps, &g.objects, o);
+    if let Some(v) = caps.timeout("listing this page of history", LOG_ADVICE) {
+        return Ok(Out::Json(422, v));
+    }
+    Ok(Out::Json(200, Value::Array(res?)))
+}
+
+/// What a log past its caps is told to do instead.
+pub(crate) const LOG_ADVICE: &str = "Start nearer: list from an older commit (ref=<commit id>) rather than paging deep with after.";
+
+/// The page of history `o` asks for (`log`): walked through `walk`, which counts what it reads
+/// against the caps, and each commit listed read through `read`, which doesn't.
+pub(crate) fn log_page(walk: &impl gix::objs::Find, read: &impl gix::objs::Find, o: &Value) -> Res<Vec<Value>> {
     let start = oids(o, "start")?;
     let hide = oids(o, "hide")?;
     let limit = o.get("limit").and_then(Value::as_u64).unwrap_or(50).min(1000) as usize;
     let after = o.get("after").and_then(Value::as_str).map(str::to_owned);
-    // Every commit read (skipped through `after`, or painted hidden) counts against the caps: an
-    // `after` 900k commits deep took 3.0–3.4 s uncapped.
-    let caps = super::code::Caps::new(g, time, max_commits);
-    let res = (|| -> Res<Vec<Value>> {
-        let walk = gix::traverse::commit::Simple::new(start, &caps)
-            .sorting(gix::traverse::commit::simple::Sorting::ByCommitTime(Default::default()))?
-            .hide(hide)?;
-        let mut skipping = after.is_some();
-        let mut out = Vec::new();
-        for info in walk {
-            let info = info?;
-            if skipping {
-                if Some(info.id.to_string()) == after {
-                    skipping = false;
-                }
-                continue;
+    let commits = gix::traverse::commit::Simple::new(start, walk)
+        .sorting(gix::traverse::commit::simple::Sorting::ByCommitTime(Default::default()))?
+        .hide(hide)?;
+    let mut skipping = after.is_some();
+    let mut out = Vec::new();
+    let mut buf = Vec::new();
+    for info in commits {
+        let info = info?;
+        if skipping {
+            if Some(info.id.to_string()) == after {
+                skipping = false;
             }
-            out.push(commit_json(&g.find_commit(info.id)?)?);
-            if out.len() >= limit {
-                break;
-            }
+            continue;
         }
-        Ok(out)
-    })();
-    let advice = "Start nearer: list from an older commit (ref=<commit id>) rather than paging deep with after.";
-    if let Some(v) = caps.timeout("listing this page of history", advice) {
-        return Ok(Out::Json(422, v));
+        let data = read.try_find(&info.id, &mut buf)?.ok_or_else(|| format!("commit {} not found", info.id))?;
+        out.push(commit_value(&info.id, &gix::objs::CommitRef::from_bytes(data.data, gix::hash::Kind::Sha1)?)?);
+        if out.len() >= limit {
+            break;
+        }
     }
-    Ok(Out::Json(200, Value::Array(res?)))
+    Ok(out)
 }
 
 pub(crate) fn commits(g: &gix::Repository, o: &Value) -> Res<Value> {
@@ -679,6 +691,7 @@ pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value, max_ob
         now: new_commit_time(o)?,
         write: !dry,
         sessions: o.get("sessions").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).take(20).map(str::to_owned).collect()).unwrap_or_default(),
+        deadline: None,
     };
     let g = if dry { g.with_object_memory() } else { g };
     // The new tip as a commit (`commit_json`), for callers that describe it (the merge queue's
@@ -854,8 +867,14 @@ fn too_far(e: Box<dyn std::error::Error + Send + Sync>) -> Res<Out> {
     }
 }
 
+/// Most a mergeability check spends replaying a rebase: well inside Repo's 40 s for the engine
+/// (engine-deadline.ts), with merge, squash and the sums beside it. Past it, rebase alone answers
+/// unavailable, as past REBASE_LIMIT.
+const REBASE_CHECK: std::time::Duration = std::time::Duration::from_secs(15);
+
 pub(crate) fn mergeability(g: gix::Repository, o: &Value, max_objects: Option<u64>) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
+    let started = std::time::Instant::now();
     let ours = oid(o, "ours")?;
     let theirs = oid(o, "theirs")?;
     // `carry: true` (a fork's pull): the merge would carry the head's objects, so past the
@@ -928,6 +947,8 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value, max_objects: Option<u6
         now: 0,
         write: false,
         sessions: Vec::new(),
+        // A rebase replays every commit; its check stops at the budget (rebase alone unavailable).
+        deadline: (method == Method::Rebase).then(|| started + REBASE_CHECK),
     };
     let state = |out: Outcome| match out {
         Outcome::UpToDate => json!({"state": "up-to-date", "conflicts": [], "conflictsTotal": 0}),

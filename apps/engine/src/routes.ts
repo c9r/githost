@@ -16,17 +16,7 @@ import {
   type Method,
   type Route,
 } from "@githost/lib/route-table";
-
-/** Most packs a streamed clone concatenates: RepoDomain plans a stream only up to this many. */
-const MAX_CONCAT = 8;
-
-/**
- * Most R2 gets one concat makes: a key's one, a parted pack's one a part. A clone streams a base
- * and a rest, each a cover that may be parted (at most COVER_PARTS_MAX parts: RepoDomain sizes a
- * cover's parts so, cover-flight.md), and the packs since: 2 × 20 + MAX_CONCAT. RepoDomain plans
- * no stream past it; that clone's pack is built by the engine.
- */
-const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
+import { MAX_CONCAT, MAX_CONCAT_GETS } from "./engine.ts";
 
 /**
  * What a Container's start waits after each /health that didn't answer, doubling from 100 ms to
@@ -50,6 +40,42 @@ const SEND = 1 + 3 + HEALTH_TRIES;
 const FORWARD = 2 * SEND;
 
 const SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "backup",
+    method: "GET",
+    path: "/backup",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      "The scheduled backup for a site administrator (api checked with auth): BackupDomain.status (1). {running, last, report} (lib's backup-run.ts); the report names repositories.",
+  },
+  {
+    aspect: "backup",
+    method: "POST",
+    path: "/backup/run",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      "Start the scheduled backup now (?force=1 passes over the schedule, never over a run that's going): BackupDomain.run (1). {started: true, sha} or {started: false, why}, in the cron's words.",
+  },
+  {
+    aspect: "backup",
+    method: "GET",
+    path: "/instance",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      "The instance's line for a site administrator (api checked with auth; program#393): this engine's version and when it was uploaded, and BackupDomain.instance (1): the newest verified run in counts, whether one runs, the last deploy recorded. {version, deployed_at, backup, backup_running, deploy} (lib's backup-run.ts InstanceStatus), times in epoch ms.",
+  },
+  {
+    aspect: "backup",
+    method: "POST",
+    path: "/instance/deploy",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      'A deploy, as the deploying tool records it at its end: {version, outcome: "held" | "rolled_back", why} (lib\'s parseDeploy; why a sentence when it rolled back, else null), kept by BackupDomain.deployed (1). 201 the record with its at; 400 another shape; 413 past 4 KB.',
+  },
   {
     aspect: "plan",
     method: "POST",
@@ -75,7 +101,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [packs],
     subrequests: MAX_CONCAT_GETS,
     summary:
-      "The grant's packs back to back: one ranged R2 get a key, one a part of a parted pack, at most MAX_CONCAT_GETS.",
+      "The grant's packs back to back: one ranged R2 get a key, one a part of a parted pack, at most MAX_CONCAT_GETS. Framed, a clone's tail (POST /tail, at most MAX_TAIL_BYTES) follows the request and its entries the packs': no get of its own.",
   },
   {
     aspect: "packs",
@@ -151,16 +177,25 @@ const SERVICE_ROUTES: readonly Route[] = [
 ];
 
 const DOMAIN_ROUTES: readonly Route[] = [
-  ...(["receive-pack", "upload-pack", "warm", "import", "adopt"] as const).map(
-    (action): Route => ({
-      aspect: "engine",
-      method: "POST",
-      path: "/" + action,
-      accepts: [packs],
-      subrequests: FORWARD,
-      summary: "Forwarded to the repository's Container (FORWARD).",
-    }),
-  ),
+  ...(
+    ["receive-pack", "upload-pack", "tail", "warm", "import", "adopt"] as const
+  ).map((action): Route => ({
+    aspect: "engine",
+    method: "POST",
+    path: "/" + action,
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary: "Forwarded to the repository's Container (FORWARD).",
+  })),
+  {
+    aspect: "engine",
+    method: "POST",
+    path: "/flight/follow",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "A flight's events from a part on, under a follow grant (or the fetch's own): forwarded to the repository's Container (FORWARD). Only part numbers pass, never a pack's bytes.",
+  },
   {
     aspect: "code",
     method: "POST",
@@ -270,6 +305,21 @@ const CONTAINER_EGRESS_PATHS: readonly (readonly [
   ["GET", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
   ["PUT", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
   ["DELETE", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
+  // login.internal, the owner's sign-in under Remote Control (agent-login.ts): one call to githost each.
+  [
+    "GET",
+    "/claude-login",
+    1,
+    "The owner's sign-in, once per container start, and its lease (1).",
+  ],
+  [
+    "PUT",
+    "/claude-login",
+    1,
+    "A refreshed sign-in from the lease's holder (1).",
+  ],
+  ["POST", "/claude-login/lease", 1, "The holder, still there (1)."],
+  ["DELETE", "/claude-login/lease", 1, "The holder lets the lease go (1)."],
 ];
 const CONTAINER_EGRESS_ROUTES: readonly Route[] = CONTAINER_EGRESS_PATHS.map(
   ([method, path, subrequests, summary]): Route => ({
@@ -334,7 +384,7 @@ const RUNNER_EGRESS_ROUTES: readonly Route[] = RUNNER_EGRESS_PATHS.map(
   }),
 );
 
-/** EngineReader (engine-reader.ts): a reader's one route. */
+/** EngineReader (engine-reader.ts): a reader's two routes. */
 const READER_ROUTES: readonly Route[] = [
   {
     aspect: "reader",
@@ -344,6 +394,15 @@ const READER_ROUTES: readonly Route[] = [
     subrequests: FORWARD,
     summary:
       "Admitted by its estimated memory, then forwarded to the reader's Container (FORWARD); a 503 reader-busy before the client's request is read when there's no room.",
+  },
+  {
+    aspect: "reader",
+    method: "POST",
+    path: "/flight/follow",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "A flight's events from a part on, under a follow grant (or the fetch's own): forwarded to the reader's Container (FORWARD). Only part numbers pass, never a pack's bytes.",
   },
 ];
 

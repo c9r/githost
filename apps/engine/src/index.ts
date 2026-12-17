@@ -8,6 +8,12 @@ import {
   importIssuerKeys,
   requireService,
 } from "@githost/lib/claims";
+import {
+  BACKUP_PURPOSE,
+  parseDeploy,
+  type InstanceStatus,
+} from "@githost/lib/backup-run";
+import { codeVersionOf } from "@githost/lib/code-version";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { CLAIMS_MS } from "@githost/lib/claims";
@@ -18,6 +24,7 @@ import type * as AgentGithost from "./agent-githost.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import { BACKUP_OBJECT } from "./backup-domain.ts";
 import { backupEgress } from "./backup-egress.ts";
+import { backupBucket } from "./backup-r2.ts";
 import { githostOf } from "./container-domain.ts";
 import { egress, type EgressProps } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
@@ -31,7 +38,12 @@ import { planRoute } from "./plan-route.ts";
 import { mintReportClaims } from "./report-claims.ts";
 import { type EgressJob, jobEgress } from "./runner-egress.ts";
 import { egressSend, keyEgress } from "./key-egress.ts";
-import { logPutRoute, packsRoute, putRoute } from "./service.ts";
+import {
+  concatTailRoute,
+  logPutRoute,
+  packsRoute,
+  putRoute,
+} from "./service.ts";
 import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
@@ -86,6 +98,8 @@ export class JobEgress extends WorkerEntrypoint<EngineEnv, JobEgressProps> {
 /** What ContainerDomain gives each Container start: whose it is. */
 interface ContainerEgressProps {
   readonly of?: AgentGithost.Of | undefined;
+  /** This start of the container (ContainerDomain's), which the sign-in is given to once (agent-login.ts). */
+  readonly boot?: string | undefined;
 }
 
 /** An agent's Container's calls to gateway.internal (agent-egress.ts). */
@@ -95,7 +109,11 @@ export class ContainerEgress extends WorkerEntrypoint<
 > {
   override async fetch(req: Request): Promise<Response> {
     try {
-      const { of } = this.ctx.props;
+      // Whose container this is, as its start said. A container's intercept outlives a deploy with the
+      // props it was given, so a field added here is absent for every container started before it
+      // (07:30Z 17 Dec: `boot` refused every running agent's calls until each was ended as silent):
+      // only `of` is required, and each use of a later field says what its absence means.
+      const { of, boot } = this.ctx.props;
       if (of === undefined)
         throw new HttpError({
           status: 403,
@@ -103,6 +121,7 @@ export class ContainerEgress extends WorkerEntrypoint<
         });
       return await agentEgress(req, {
         of,
+        boot,
         githost: githostOf(this.env),
         folders: this.env.folders,
         afterwards: (work) => {
@@ -143,7 +162,7 @@ async function instanceExportSeal(serviceKeys: string): Promise<string> {
   );
 }
 
-/** The backup Container's calls to githost.internal (backup-egress.ts): per request, the call, and telling BackupDomain. */
+/** The backup Container's calls to githost.internal (backup-egress.ts): per request, the call or the bucket's, and telling BackupDomain. */
 export class BackupEgress extends WorkerEntrypoint<
   EngineEnv,
   BackupEgressProps
@@ -152,8 +171,13 @@ export class BackupEgress extends WorkerEntrypoint<
     return backupEgress(req, {
       run: this.ctx.props.run === true,
       gateway: this.env.RUNNER_GATEWAY,
+      // As backupStart names the instance to the Container (BACKUP_HOST).
+      host: new URL(this.env.RUNNER_GATEWAY).host,
       mint: () => instanceExportSeal(this.env.SERVICE_KEYS),
+      bucket: backupBucket(this.env.backups),
       heard: () => this.env.BackupDomain.getByName(BACKUP_OBJECT).heard(),
+      report: (body) =>
+        this.env.BackupDomain.getByName(BACKUP_OBJECT).report(body),
       send: (r) => fetch(r),
     });
   }
@@ -161,6 +185,10 @@ export class BackupEgress extends WorkerEntrypoint<
 
 /** repo's seal on a planning call (routes.ts). */
 const PLAN = { iss: ["repo"], purpose: "ci.plan" } as const;
+/** api's claim for a site administrator's backup calls (lib's backup-run.ts): api asked auth first. */
+const BACKUP_ADMIN = { iss: ["api"], purpose: BACKUP_PURPOSE } as const;
+/** The most a deploy's record may be: a version and a sentence. */
+const DEPLOY_MAX_BYTES = 4096;
 
 /**
  * An agent's or a CI job's Container's HTTPS calls to one host its saved keys go to (key-egress.ts): a
@@ -227,7 +255,10 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
 
   override async fetch(req: Request): Promise<Response> {
     try {
-      const [, first, route] = new URL(req.url).pathname.split("/");
+      const url = new URL(req.url);
+      const [, first, route] = url.pathname.split("/");
+      if (first === "backup") return await this.backup(req, url, route);
+      if (first === "instance") return await this.instance(req, route);
       if (
         (first !== "packs" && first !== "logs" && first !== "plan") ||
         route === undefined
@@ -279,6 +310,18 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
           throw new HttpError({ status: 400, message: "No pack" });
         return await putRoute(req.body, { packs: this.env.packs, keys });
       }
+      // A concat with a tail is framed: the request, then the tail's bytes.
+      if (
+        route === "concat" &&
+        req.headers.get("content-type") === "application/octet-stream"
+      ) {
+        if (req.body === null)
+          throw new HttpError({ status: 400, message: "No tail" });
+        return await concatTailRoute(req.body, {
+          packs: this.env.packs,
+          keys,
+        });
+      }
       return await packsRoute(route, await req.json(), {
         packs: this.env.packs,
         keys,
@@ -286,5 +329,97 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
     } catch (e) {
       return toHttpErrorResponse(e);
     }
+  }
+
+  /**
+   * A site administrator's backup calls, on api's S(api, backup): `GET /backup`, the latest run and its
+   * report (BackupDomain.status); `POST /backup/run`, start one (`?force=1` passes over the schedule,
+   * never over a run that's going). One call to BackupDomain.
+   */
+  private async backup(
+    req: Request,
+    url: URL,
+    route: string | undefined,
+  ): Promise<Response> {
+    const get = route === undefined && req.method === "GET";
+    const run = route === "run" && req.method === "POST";
+    if (!get && !run) {
+      await req.body?.cancel();
+      throw new HttpError({ status: 404, message: "Not found" });
+    }
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    requireService(
+      await getAuthClaims(req, { keys, self: "engine" }),
+      BACKUP_ADMIN,
+    );
+    const domain = this.env.BackupDomain.getByName(BACKUP_OBJECT);
+    const answer = get
+      ? await domain.status()
+      : await domain.run(url.searchParams.get("force") === "1");
+    return Response.json(answer);
+  }
+
+  /**
+   * The instance's line for a site administrator, on api's S(api, backup) (program#393): `GET /instance`,
+   * this engine's version beside BackupDomain's newest verified run, whether one runs, and the last
+   * deploy; `POST /instance/deploy`, the deploying tool's record of a deploy. One call to BackupDomain.
+   */
+  private async instance(
+    req: Request,
+    route: string | undefined,
+  ): Promise<Response> {
+    const get = route === undefined && req.method === "GET";
+    const deploy = route === "deploy" && req.method === "POST";
+    if (!get && !deploy) {
+      await req.body?.cancel();
+      throw new HttpError({ status: 404, message: "Not found" });
+    }
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    requireService(
+      await getAuthClaims(req, { keys, self: "engine" }),
+      BACKUP_ADMIN,
+    );
+    const domain = this.env.BackupDomain.getByName(BACKUP_OBJECT);
+    if (deploy) {
+      const text = await req.text();
+      if (text.length > DEPLOY_MAX_BYTES)
+        throw new HttpError({
+          status: 413,
+          type: "contract",
+          message: `a deploy's record is at most ${String(DEPLOY_MAX_BYTES)} bytes`,
+        });
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = undefined;
+      }
+      const body = parseDeploy(parsed);
+      if (body === undefined)
+        throw new HttpError({
+          status: 400,
+          type: "contract",
+          message:
+            'a deploy is {version, outcome: "held" | "rolled_back", why}: why null when it held, a sentence when it rolled back',
+        });
+      return Response.json(await domain.deployed(body), { status: 201 });
+    }
+    const held = await domain.instance();
+    const version = this.env.VERSION;
+    const uploaded =
+      version === undefined ? Number.NaN : Date.parse(version.timestamp);
+    return Response.json({
+      version: codeVersionOf(version, this.env.GITHOST_COMMIT).tag,
+      deployed_at: Number.isFinite(uploaded) ? uploaded : null,
+      backup: held.backup,
+      backup_running: held.running,
+      deploy: held.deploy,
+    } satisfies InstanceStatus);
   }
 }

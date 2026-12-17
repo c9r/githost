@@ -454,9 +454,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/creator",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 3,
+    subrequests: 9,
     summary:
-      "Adopt an agent (main's POST /users/:login/adopt): a person, its person owner or an owner of its organization (whichMembers, 1), on a full credential, becomes its creator, heading its chain. Never a retired agent (409). The adopter's Account records the child first (1); the old creator drops it (1, best effort). Its home and owner's list hear on its own queue.",
+      "Adopt an agent (main's POST /users/:login/adopt): a person, its person owner or an owner of its organization (whichMembers, 1), on a full credential, becomes its creator, heading its chain. Or another agent of its owner with agents: write, not under it (DeputyOps, 2; #105), on its full credential, takes it as its report, its chain the adopter's, and tells it the choice a person made for the adopter, if any (1). Never a retired agent (409). The adopter's Account records the child first (1); the old creator drops it (1, best effort). Its home and owner's list hear on its own queue.",
   },
   {
     aspect: "agents",
@@ -483,7 +483,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 1,
     summary:
-      "At an agent whose creator's grant narrowed (auth `tree`, for that creator): its own grant becomes what lies within it, at the next version, delivered to its home Tenant (1), and the agents it made hear it from its queue. 403 from anyone but its creator. Told again, or told an older version than it has heard, it changes nothing.",
+      "{chosen: {by, at, grant}, version}: at an agent whose creator's grant a person chose (#105; auth `tree`, for that creator): its own grant becomes what lies within the choice, which it holds as its own, at the next version, delivered to its home Tenant (1), and the agents it made hear it from its queue. 403 from anyone but its creator. Told again, or told an older version than it has heard, it changes nothing.",
   },
   {
     aspect: "tree",
@@ -492,7 +492,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 6,
     summary:
-      "At an agent making another, before the child's Account exists: in one transaction, the maker is live, the child's grant lies within its own, the chain has room, the budget comes out of its headroom, and the child is recorded. Answers the child's chain and the grant version it was checked against. 403 for a maker that may make none, 422 naming what's too wide, too deep or too much. Repeated for the same child, it allots nothing more.",
+      "At an agent making another, before the child's Account exists: in one transaction, the maker is live with agents: write, the child's grant (null: the maker's own) lies within any choice a person made for the maker, which the child holds too, the chain has room, and the child is recorded. Then a budget asked for the child is written out of the one the maker spends from (POST /budget/give there, 1, and 1 for each it's passed on to). Answers the child's chain, the grant version it was checked against, its grant, the choice it holds and whose budget the maker spends from. 403 for a maker that may make none, 422 naming what's too wide, too deep or too much. Repeated for the same child, it gives nothing more; with another budget, 422.",
   },
   {
     aspect: "tree",
@@ -508,9 +508,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/tree/children/:id/reassign",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 4,
+    subrequests: 3,
     summary:
-      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2), or one with an allotment to a `to` with no budget of its own. It's narrowed to `to`'s grant (its GET /grant, 1) before `to` is its creator. Its allotment goes with it: this account's totals and headroom stay as they are. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
+      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2), or one with an allotment to a `to` with no budget of its own. Its grant stays; once it arrives, `to`'s choice, if a person made one, reaches it. Its allotment goes with it: this account's totals and headroom stay as they are. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
   },
   {
     aspect: "tree",
@@ -547,16 +547,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 3,
     summary:
-      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a deputy, an organization's agent that may set it (DeputyOps, 2); a site administrator (their Account, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read; that id's Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
+      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a deputy, an agent of its owner that may set it (DeputyOps, 2); a site administrator (their Account, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read; that id's Account, 1). Or auth reading a setter's or deputy's grant and the choice it holds (`grant`). With `chosen`: the grant a person chose for it (#105), or null.",
   },
   {
     aspect: "agents",
     method: "PUT",
     path: "/grant",
     accepts: [principal, service(["mcp"], "agents"), service(["api"], "admin")],
-    subrequests: 4,
+    subrequests: 3,
     summary:
-      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside. Or an agent above it in its chain (its Account, 1, unless it's the creator), or one of its organization's agents with agents: write (DeputyOps: its Tenant and Account, 2), on its full credential or a session's: narrowing freely, and widening only within what its own grant covers (403). Never the agent itself, a person's session token or a connector. Within its creator's when that's an agent (its GET /grant, 1), and recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
+      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside; a person's grant is their choice (#105), recorded with it, which holds against every agent's write after it and reaches the agents it made (tree/narrow). Or an agent above it in its chain (its Account, 1), or another agent of its owner with agents: write (DeputyOps: its Tenant and Account, 2), on its full credential or a session's: grants don't nest, so it narrows or widens past its own, adding only what lies within the choice a person made for this agent and for itself, if any (403 `chosen`). Never the agent itself, a person's session token or a connector. Recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",
@@ -727,6 +727,51 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Read at the agent (GET /session/ends, 1). With a message call in the body ({call}), the agent asks the budget it spends from instead (POST /budget/ask, 1): `ended` once it was stopped or retired, `budget` when nothing is left, else `budgetId`, the budget that takes what the call costs (POST /usage/claude).",
   },
   {
+    aspect: "claude",
+    method: "GET",
+    path: "/claude-login",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Whether the owner's claude.ai sign-in is kept at this account, and which agent holds its lease now, until when ({kept, holder: {agentId, until} | null}), as an agent's page shows it. Never anything of the pair. The person itself, or an organization's member (whichMembers, 1); 403 for an agent or a connector.",
+  },
+  {
+    aspect: "claude",
+    method: "POST",
+    path: "/claude-login",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "The owner's claude.ai sign-in (sealed to the engine), for the engine's claim for one opted-in agent's container, once per container start ({seed, boot}), with a 5-minute lease: {kind: given, box, generation, until}. The agent's standing is read at it (GET /session/ends, 1): its own account's, live, a container runner, not stopped or retired, Remote Control on. {kind: held, until} while another container start holds it, the same agent's included (never who); {kind: refused} otherwise, or for a boot given it already. A new CLAUDE_LOGIN (seed's digest) re-seeds first: the pair replaced, a new generation, the lease let go.",
+  },
+  {
+    aspect: "claude",
+    method: "PUT",
+    path: "/claude-login",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "A refreshed pair from the container start holding `generation`'s lease ({seed, boot, generation, box, expiresAt}), kept only if it expires later; the lease renewed: {kind: held, until, kept}. Standing as POST /claude-login (GET /session/ends, 1). {kind: lost} when the caller doesn't hold that generation's lease; {kind: refused} when it may not hold the sign-in, which lets its lease go.",
+  },
+  {
+    aspect: "claude",
+    method: "POST",
+    path: "/claude-login/lease",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "The container start holding `generation`'s lease, still there ({seed, boot, generation}): its lease renewed, {kind: held, until, kept: false}. Standing as POST /claude-login (GET /session/ends, 1), so a stop or Remote Control turned off cuts the holder here: {kind: refused}, its lease let go. {kind: lost} after a re-seed or once another agent took the lapsed lease.",
+  },
+  {
+    aspect: "claude",
+    method: "DELETE",
+    path: "/claude-login/lease",
+    accepts: [service(["engine"], "container")],
+    subrequests: 0,
+    summary:
+      "The container start in the body ({boot}) of the agent the engine's claim names lets go of the sign-in's lease, if it holds it; 204 either way.",
+  },
+  {
     aspect: "runner",
     method: "POST",
     path: "/runners/pick",
@@ -740,7 +785,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 15,
+    subrequests: 14,
     summary:
       "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A suspended agent isn't started (409 suspended): its suspension is lifted first (DELETE /stop). The owner's /runners/pick (1), which keeps a computer to whoever registered it and its list. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and whether the starter may have a role's guide is asked on their seal (the directory 1, the Repo's GET /record/guide/check 1, which reads no file; 422 no-role). Recorded as starting and answered 202, `pending` the guide and the runner: the agent's own queue reads the guide and queues RunnerQueue's job (session/prepare), and a start it can't finish within ten minutes, or that's refused for good, ends `failed: …`. The same start asked again by the same caller while its session is live answers it, 200; another is 409 busy. An agent with no budget of its own isn't started while the one it spends from is spent (POST /budget/below/ask there, 1, and 1 for each it's passed on to).",
   },
@@ -750,7 +795,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,
-    summary: "Stop the agent by its session (404 without one): as PUT /stop.",
+    summary:
+      "End the agent's session, and only that (404 no-session without one): whoever may suspend it. Its runner's stop job (1) pushes its work and ends it; its owner's list hears (1). The agent isn't suspended: its other tokens go on, and the agents it made stay its own.",
   },
   {
     aspect: "stop",
@@ -759,7 +805,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,
     summary:
-      "Stop the agent, with a session or without one (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's started again every token of its own may read and save its work, and nothing else. Its grant version and the stop reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1). The agents it made pass up to its creator, from its `tree/step` saga; starting it again doesn't bring them back.",
+      "Suspend the agent, with a session or without one, saying who, when and why (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's lifted (DELETE /stop) every token of its own may read and save its work, and nothing else, and it isn't started. Its grant version and the suspension reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1) for a session it has. The agents it made stay its own.",
   },
   {
     aspect: "session",
@@ -777,7 +823,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 3,
     summary:
-      "Lift the agent's stop without starting a session, for one working outside githost: whoever may start it again (403 stopped), as POST /session judges it (2). It reaches its home Tenant (1) before this answers.",
+      "Lift the agent's suspension, starting no session: whoever suspended it, or someone level with them or above (403 stopped), as StopOps.requireMayLift judges it (2). It reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "session",

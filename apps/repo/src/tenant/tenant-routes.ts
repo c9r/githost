@@ -74,6 +74,24 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "A batch of ≤100 events from one stream, applied in one transaction. Answers {acked, refused} or {resendFrom}. Recipients are computed here; the send runs on the next alarm turn.",
   },
+  {
+    aspect: "ingest",
+    method: "GET",
+    path: "/ingest/refused",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "The events this Tenant refused and keeps, oldest first, each whole (?after=<next>&limit=≤100): {refused: [{stream, seq, type, refused_at, event}], next}. A site administrator's, through api.",
+  },
+  {
+    aspect: "ingest",
+    method: "POST",
+    path: "/ingest/replay",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "{stream: {kind, id}, seq}: a refused event applied again, as delivered now (an authority event that throws denies its agent, as on delivery). {applied: true} forgets it; {applied: false, why} keeps it. 404 not-refused. A site administrator's, through api.",
+  },
   // directory
   {
     aspect: "directory",
@@ -205,7 +223,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: KEY_REPOS + 1,
     summary:
-      "The saved keys an agent has, at its home (?after=<repoId>): Reach.AgentKeyUses, by repository, from each one's keys object (at most 8 a page), named by the directory, with whether the reader may take them away. For the agent, its chain or the Tenant's owners, on a full credential. 503 rather than leave a repository out.",
+      "The saved keys an agent has, at its home (?after=<repoId>): Reach.AgentKeyUses, by repository, from each one's keys object (at most 8 a page), each key with when the agent last used it; the repositories and who gave each key named by the directory (1), with whether the reader may take them away. For the agent, its chain or the Tenant's owners, on a full credential. 503 rather than leave a repository out.",
   },
   {
     aspect: "reach",
@@ -287,15 +305,6 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The org's teams by id, paged, each with its member count, and the total (a trigger-kept count).",
-  },
-  {
-    aspect: "reach",
-    method: "POST",
-    path: "/reach/together",
-    accepts: [service(["repo"], "authorize")],
-    subrequests: 0,
-    summary:
-      "{accounts: [a, b]} to whether one repository here gave each a role (its owner's, an organization's owner's, a team's or a direct grant; never public or base read), and the other Tenants each stands in when homed here (≤200): an Inbox's check of who may message whom across owners.",
   },
   {
     aspect: "reach",
@@ -666,6 +675,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "POST",
+    path: "/projects/standing",
+    accepts: [anonymous, principal],
+    subrequests: 0,
+    summary:
+      "{repos: number[] (≤ 1000)} → Projects.StandingAnswer: the caller's standing, as GET /projects/standing's; an agent's cap on what a collaborator's role gives it, by its grant's and token's organization_projects; and which of those repositories (a Project's items') the caller reads here, as GET /reach/role judges it, an agent's chain, grant and token narrowing it; signed out, the public ones. A repository not this Tenant's isn't read here. A Project redacts an item whose repository isn't in it.",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
     path: "/projects",
     accepts: [principal],
     subrequests: 3,
@@ -887,7 +905,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "timeline")],
     subrequests: 1,
     summary:
-      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
+      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`) and carries its newest status, however far back (`latest`, null where it removed it). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
   },
   // status
   {

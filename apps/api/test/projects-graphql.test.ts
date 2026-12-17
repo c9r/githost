@@ -128,4 +128,14 @@ describe("gh project's GraphQL", () => {
     expect(write.errors.map((e) => e.message)).toEqual([]);
     expect(write.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 1);
   });
+
+  it("plans updateProjectV2Collaborators as the directory's one batch and the Project's one write", () => {
+    const { doc, op } = operation(
+      'mutation{updateProjectV2Collaborators(input:{projectId:"PVT_x",collaborators:[{userId:"VV8x",role:READER},{userId:"Qk9UXzI=",role:WRITER}]}){collaborators(first:100){totalCount nodes{... on User{login} ... on Bot{login}}}}}',
+    );
+    const p = planOf(schema, doc, op, {});
+    expect(p.errors.map((e) => e.message)).toEqual([]);
+    // namedByIds (1), whatever the number of collaborators; the Project's PUT /collaborators (1).
+    expect(p.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 2);
+  });
 });

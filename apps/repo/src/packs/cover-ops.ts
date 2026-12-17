@@ -33,6 +33,7 @@ import type { CodeActions } from "@githost/engine/contract";
 import {
   concatBytes,
   jobLost,
+  MAX_STREAM_BYTES,
   type Job,
   type FlightPlan,
   type PackJobReport,
@@ -52,11 +53,13 @@ import * as CoverSql from "./cover-sql.ts";
 import { JOB_DEADLINE_MS } from "./jobs.ts";
 import * as PacksSql from "./packs-sql.ts";
 import {
+  holdsUnreadable,
   MAX_STREAM_PACKS,
   objectsOf,
   planStream,
   reheadDeclined,
 } from "./plan.ts";
+import type { StreamPlan } from "./plan.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 
 /** packs/cover: start the cover job `jobId` that ask recorded. */
@@ -154,12 +157,49 @@ interface Covered {
   /** None: the base alone, with the packs since, holds everything wanted (baseAlone). */
   readonly rest: Ready | undefined;
   readonly since: readonly PacksSql.Val[];
+  /**
+   * When the packs since don't stream from it: the engine builds what the wants reach beyond the
+   * cover (`haves`, its heads and its base's tip), less what the covers `exclude` hold (their stored
+   * indexes), and it's spliced after them (engine tail.rs). `since` is empty then.
+   */
+  readonly tail: Tail | undefined;
+}
+
+/** What a clone's tail is built beyond: the cover's heads, and the covers whose indexes it leaves out. */
+interface Tail {
+  readonly haves: readonly string[];
+  readonly exclude: readonly string[];
 }
 
 const readyOf = (c: CoverSql.Cover | undefined): Ready | undefined =>
   c === undefined || c.objects === null || c.bytes === null
     ? undefined
     : { ...c, objects: c.objects, bytes: c.bytes };
+
+/**
+ * Whether a clone served `c` should also ask for the next cover, built while this one serves: once
+ * its packs since are half of what a clone streams beside it, by count or by bytes. Asked only by a
+ * clone refused, the next cover would make that clone wait for a build on a busy repository: here
+ * it's asked while the old one still serves, and swaps in when ready (rev-eng: no clone waits on a
+ * cover about to be replaced). Not after a rest that failed (reheadWhy's way): only a clone refused
+ * asks again then, as before, so a rest that keeps failing can't keep its engine building.
+ */
+function renewDue(sql: SqlStorage, c: Covered): boolean {
+  if (c.since.length === 0 && c.tail === undefined) return false;
+  const stored =
+    (c.base === undefined ? 0 : 1) + (c.rest === undefined ? 0 : 1);
+  const bytes = c.since.reduce((n, p) => n + p.bytes, 0);
+  if (
+    c.tail === undefined &&
+    c.since.length + stored < MAX_STREAM_PACKS / 2 &&
+    bytes < MAX_STREAM_BYTES / 2
+  )
+    return false;
+  return (
+    CoverSql.selectPrevious(sql, "rest", Number.MAX_SAFE_INTEGER)?.state !==
+    "failed"
+  );
+}
 
 /**
  * The ready base, unless its ref has moved away since it was built: then it's dropped, with the rest
@@ -191,7 +231,7 @@ function covered(
   const base = baseServing(sql, now);
   const withRest = restCovered(sql, base, packs, wants, now);
   if (withRest !== undefined || base === undefined) return withRest;
-  return baseAlone(base, packs, wants);
+  return baseAlone(sql, base, packs, wants);
 }
 
 /**
@@ -201,6 +241,7 @@ function covered(
  * be sent an incomplete pack. planStream honors the marks (no stray, hidden or duplicated pack).
  */
 function baseAlone(
+  sql: SqlStorage,
   base: Ready,
   packs: readonly PacksSql.Val[],
   wants: readonly string[],
@@ -208,16 +249,110 @@ function baseAlone(
   const tip = base.tip;
   if (tip === null) return undefined;
   if (wants.every((w) => w === tip))
-    return { base, rest: undefined, since: [] };
-  const built = new Set(base.packs);
-  const stream = planStream(
-    packs.filter((p) => !built.has(p.key)),
-    wants,
-    [tip],
-  );
+    return { base, rest: undefined, since: [], tail: undefined };
+  const stream = streamSince(sql, base, packs, wants, [tip]);
+  // Never a tail here: beyond the base is every other head's history, the rest's work, not a push's.
   if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS)
     return undefined;
-  return { base, rest: undefined, since: stream.packs };
+  return { base, rest: undefined, since: stream.packs, tail: undefined };
+}
+
+/**
+ * The cover with a tail the engine builds beyond `heads` (Covered's `tail`), when every cover it
+ * streams has its index stored: a base, and a rest counted and built (cover.rs store_index). A whole
+ * cover written as a flight, or re-headed from the stored packs, has none: undefined then, and the
+ * clone goes on as before.
+ */
+function tailed(
+  base: Ready | undefined,
+  rest: Ready | undefined,
+  heads: readonly string[],
+): Covered | undefined {
+  const stored = [base, rest].filter((s) => s !== undefined);
+  if (stored.some((s) => s.parts !== null || s.reheaded)) return undefined;
+  const haves = [
+    ...new Set([...heads, ...(base?.tip == null ? [] : [base.tip])]),
+  ];
+  return {
+    base,
+    rest,
+    since: [],
+    tail: { haves, exclude: stored.map((s) => s.key) },
+  };
+}
+
+/**
+ * The packs listed since `cover` that stream from what it holds, for `wants` (planStream): from its
+ * heads, and from the older tips of its refs that the packs since bottom on (a push builds on the
+ * tip it fetched, seldom the very one the cover was asked at), each proven held from the ref log
+ * (RefsSql.selectHeldTips), never guessed. Undefined, with why logged: none do.
+ */
+function streamSince(
+  sql: SqlStorage,
+  cover: Ready,
+  packs: readonly PacksSql.Val[],
+  wants: readonly string[],
+  heads: readonly string[],
+): StreamPlan | undefined {
+  const built = new Set(cover.packs);
+  const since = packs.filter((p) => !built.has(p.key));
+  const head = new Set(heads);
+  const bottoms = [
+    ...new Set(
+      since.flatMap((p) => p.cut?.bottom.filter((b) => !head.has(b)) ?? []),
+    ),
+  ];
+  const held = RefsSql.selectHeldTips(sql, bottoms, cover.logSeq, heads);
+  const stream = planStream(since, wants, [...heads, ...held]);
+  if (stream === undefined)
+    console.info(
+      `packs: cover ${cover.key} not served: the ${String(since.length)} packs since don't stream from it (${whyNot(since, wants, new Set([...heads, ...held]))})`,
+    );
+  return stream;
+}
+
+/**
+ * Why planStream found no stream: the first want, or bottom of a pack it chose, that no usable pack
+ * since gives and the cover doesn't hold. Bounds aside: planStream's own.
+ */
+function whyNot(
+  since: readonly PacksSql.Val[],
+  wants: readonly string[],
+  holds: ReadonlySet<string>,
+): string {
+  const byHead = new Map(
+    since.flatMap((p) => (p.cut?.heads ?? []).map((h) => [h, p] as const)),
+  );
+  const seen = new Set<string>();
+  const queue: { readonly oid: string; readonly of?: string }[] = wants
+    .filter((w) => !holds.has(w))
+    .map((oid) => ({ oid }));
+  for (let w = queue.pop(); w !== undefined; w = queue.pop()) {
+    if (seen.has(w.oid)) continue;
+    seen.add(w.oid);
+    const p = byHead.get(w.oid);
+    const what =
+      w.of === undefined ? `want ${w.oid}` : `${w.oid}, a bottom of ${w.of},`;
+    if (p === undefined)
+      return w.of === undefined
+        ? `${what} heads no pack since`
+        : `${what} is neither its head nor a tip the ref log proves it holds`;
+    const unusable = p.hidden
+      ? "is hidden"
+      : holdsUnreadable(p)
+        ? `holds what a reader mayn't be given (${p.stray?.slice(0, 3).join(", ") ?? "?"})`
+        : p.duplicates > 0
+          ? "holds duplicates"
+          : undefined;
+    if (unusable !== undefined)
+      return `${what} heads ${p.key}, which ${unusable}`;
+    queue.push(
+      ...(p.cut?.bottom ?? [])
+        .filter((b) => !holds.has(b))
+        .map((oid) => ({ oid, of: p.key })),
+    );
+  }
+  return "more than a stream's bounds";
 }
 
 /** The ready rest beside `base`, and the packs since it, when they hold every want (covered). */
@@ -243,7 +378,12 @@ function restCovered(
   const gone = sourceLost(cover, packs);
   const moved =
     gone === undefined
-      ? RefsSql.movedAwaySince(sql, checkedThrough(cover), prefixesOf(cover))
+      ? RefsSql.movedAwaySince(
+          sql,
+          checkedThrough(cover),
+          prefixesOf(cover),
+          keptCounts(cover),
+        )
       : undefined;
   // Suspended while its reach check runs (refsMoved): never served unsure, and not dropped either.
   if (gone === undefined && moved !== undefined && cover.checkingSeq !== null)
@@ -261,23 +401,19 @@ function restCovered(
   }
   const heads = CoverSql.selectCoverHeads(sql, cover.id);
   const held = new Set(heads);
-  if (wants.every((w) => held.has(w))) return { base, rest: cover, since: [] };
-  const built = new Set(cover.packs);
-  const stream = planStream(
-    packs.filter((p) => !built.has(p.key)),
-    wants,
-    heads,
-  );
+  if (wants.every((w) => held.has(w)))
+    return { base, rest: cover, since: [], tail: undefined };
+  // When none stream, a tail the engine builds beyond it (tailed): say why (streamSince).
+  const stream = streamSince(sql, cover, packs, wants, heads);
+  if (stream === undefined) return tailed(base, cover, heads);
   const stored = base === undefined ? 1 : 2;
-  if (stream === undefined || stream.packs.length + stored > MAX_STREAM_PACKS) {
-    // Kept, and another built beside it: say why, since a busy repository that does this on every
-    // clone builds a whole-history pack each time.
+  if (stream.packs.length + stored > MAX_STREAM_PACKS) {
     console.info(
-      `packs: cover ${cover.key} not served: ${stream === undefined ? `the ${String(packs.length - built.size)} packs since don't stream from its heads` : `${String(stream.packs.length)} packs since it, more than a clone streams beside it`}`,
+      `packs: cover ${cover.key} not served with its packs since: ${String(stream.packs.length)} of them, more than a clone streams beside it`,
     );
-    return undefined;
+    return tailed(base, cover, heads);
   }
-  return { base, rest: cover, since: stream.packs };
+  return { base, rest: cover, since: stream.packs, tail: undefined };
 }
 
 /**
@@ -405,8 +541,12 @@ function ask(
     // following it started before the move, as any clone in progress did.
     if (
       cover === undefined ||
-      RefsSql.movedAwaySince(context.sql, cover.logSeq, prefixesOf(cover)) !==
-        undefined
+      RefsSql.movedAwaySince(
+        context.sql,
+        cover.logSeq,
+        prefixesOf(cover),
+        keptCounts(cover),
+      ) !== undefined
     )
       return { jobId: asked.jobId, waits: false, flight: undefined };
     const heads = new Set(CoverSql.selectCoverHeads(context.sql, cover.id));
@@ -500,7 +640,8 @@ function reheadWhy(
  * Refs were written, in the write's transaction (RefsOps.applyRefs). A ready base that its ref moved
  * away from since it was built is dropped now, and the next asked for at once: the clone after finds
  * it built or building, instead of paying for it. A ready rest that a clone ref moved away from (a
- * deletion, a forced update, a queue ref: what it holds may be no one's to clone) is suspended, and
+ * queue ref, or for a re-headed one a deletion or forced update too, keptCounts: what it holds may be
+ * no one's to clone) is suspended, and
  * the engine asked whether the refs as they are now still reach each tip that moved away (reach):
  * a branch deleted once it landed leaves nothing unreachable, and the rest serves again. Moved away
  * by more refs than one check asks about, it's dropped as before. A fast-forward drops nothing: the
@@ -515,6 +656,18 @@ function refsMoved(context: Repo.Context, now: number): void {
   if (rest !== undefined && rest.checkingSeq === null)
     dropped = suspend(context, rest, now) || dropped;
   if (dropped) askIn(context, now);
+}
+
+/**
+ * Whether a ref's move away from a kept tip (a deletion, a forced update) counts against `cover`.
+ * Not for one counted from the refs: what it holds past them, a kept tip reaches, and a reader it
+ * serves (no `readable` limit, nothing lent: the clone path) may read that by id (98, plan.ts
+ * holdsUnreadable), so it serves on; a kept tip taken out for good drops every cover at once
+ * (ReclaimOps.noteExpired), as a removal does. A re-headed one, the stored packs as they were,
+ * answers to every move away (rev-auth: no unadvertised ref vouches for it).
+ */
+function keptCounts(cover: CoverSql.Cover): boolean {
+  return cover.reheaded;
 }
 
 /** The last ref_log row the rest `cover` holds against: built after it, or checked through it. */
@@ -538,6 +691,7 @@ function suspend(
     checkedThrough(rest),
     prefixesOf(rest),
     MAX_REACH + 1,
+    keptCounts(rest),
   );
   const [first] = rows;
   const last = rows.at(-1);
@@ -583,6 +737,7 @@ async function reach(
       checkedThrough(rest),
       prefixesOf(rest),
       MAX_REACH,
+      keptCounts(rest),
     ).filter((r) => r.seq <= through);
     // Re-headed, what the advertised refs reach (rev-auth): no unadvertised ref vouches for anything.
     // Nor a pull's head, read from the pulls table, which moves or is let go with no ref write, so
@@ -1232,11 +1387,12 @@ function replaced(
       if (cover.state !== "ready") queueMicrotask(() => wake(cover.jobId));
       continue;
     }
-    if (taken < merged.size && cover.kind === "rest") {
-      drop(sql, cover, "a repack merged some of its packs with others", now);
-      if (cover.state !== "ready") queueMicrotask(() => wake(cover.jobId));
-      continue;
-    }
+    // Kept, as a base always was, its packs now the merge's outputs beside those it kept, even when
+    // the merge took others too: the outputs then hold objects it doesn't, and counted among its
+    // packs, they're never streamed beside it as packs since, so a want only they hold isn't proven
+    // there (planStream) and the clone's tail brings it instead. Dropping such a rest, as this once
+    // did, left a repository repacking every few seconds with no cover for long (githost/githost,
+    // 2026-12-17: rests dropped within a minute of being ready, clones waiting ~35 s for the next).
     const kept = cover.packs.filter((k) => !merged.has(k));
     CoverSql.setCoverPacks(sql, cover.id, [...kept, ...outputs]);
   }
@@ -1298,6 +1454,7 @@ export type {
 };
 export {
   ask,
+  renewDue,
   bound,
   concatBytes,
   concatOf,

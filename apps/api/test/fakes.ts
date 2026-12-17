@@ -1082,6 +1082,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           expiresAt: null,
           makesRepos: false,
         },
+        chosen: null,
       } satisfies Agents.GrantAnswer,
     };
   if (s.method === "GET" && s.path === "/plan/usage")
@@ -2090,7 +2091,11 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     return Array.isArray(ids) && ids.includes(102)
       ? {
           status: 200,
-          body: { members: [102], owners: [] } satisfies Reach.WhichAnswer,
+          body: {
+            members: [102],
+            owners: [],
+            caller: "member",
+          } satisfies Reach.WhichAnswer,
         }
       : NOT_FOUND;
   }
@@ -2113,6 +2118,32 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         role: memberRoleOf(field(s.body, "role")),
         state: "active",
       } satisfies Reach.Member,
+    };
+  // The events the Tenant refused: one, and its replay applies.
+  if (s.method === "GET" && s.path.startsWith("/ingest/refused"))
+    return {
+      status: 200,
+      body: {
+        refused: [
+          {
+            stream: { kind: "account", id: 9 },
+            seq: 3,
+            type: "account/grant",
+            refused_at: "2026-12-17T10:00:00.000Z",
+            event: { type: "account/grant", seq: 3 },
+          },
+        ],
+        next: null,
+      },
+    };
+  if (s.method === "POST" && s.path === "/ingest/replay")
+    return {
+      status: 200,
+      body: {
+        applied: true,
+        stream: field(s.body, "stream"),
+        seq: field(s.body, "seq"),
+      },
     };
   // The org's audit log: one repository made by mona, and more before it.
   if (
@@ -2273,6 +2304,7 @@ async function fakeTenant(
               why: "turn",
               until: null,
               detail: "API Error: 529 overloaded",
+              by: null,
               at: Date.UTC(2026, 11, 3),
             },
           })),
@@ -2355,6 +2387,7 @@ async function fakeTenant(
         // One agent's whole read counts its unheard notes (timeline-ops.ts).
         unheard:
           s.path.includes("accountId=") && !s.path.includes("with=") ? 1 : null,
+        latest: null,
       } satisfies Timeline.Page,
     };
   }
@@ -4085,6 +4118,7 @@ function fakePulls(s: Sent): Answer | undefined {
     enqueuedAt: 0,
     head: "e".repeat(40),
     group: null,
+    waitingAhead: false,
   };
   if (s.method === "PUT" && /^\/pulls\/\d+\/queue$/.test(path))
     return { status: 201, body: entry };
@@ -4813,6 +4847,8 @@ interface FakeOptions {
   readonly project?: ((s: Sent) => Answer | undefined) | undefined;
   /** A repository's keys object's answers (undefined: 404). */
   readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
+  /** The engine's EngineService (the scheduled backup's /backup); 404 unless given. */
+  readonly engine?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Tenant answers, asked before the shared ones (undefined: not this test's). */
   readonly tenant?: ((s: Sent) => Answer | undefined) | undefined;
   /** The VERSION binding a deploy gives api (undefined: none, as in the Vitest pool). */
@@ -4911,6 +4947,8 @@ async function fakeOrgReach(s: Sent): Promise<Answer | undefined> {
       body: {
         members: [],
         owners: asked.filter((x) => x === 101),
+        // Only 101 gets this far: the org's owner.
+        caller: "owner",
       } satisfies Reach.WhichAnswer,
     };
   }
@@ -5014,6 +5052,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         getByName: (name: string) =>
           fakeStub("keys", name, sent, (st) => options.keys?.(st) ?? NOT_FOUND),
       },
+      EngineService: fakeStub(
+        "engine",
+        "",
+        sent,
+        (st) => options.engine?.(st) ?? NOT_FOUND,
+      ),
       ProjectDomain: {
         getByName: (name: string) =>
           fakeStub(

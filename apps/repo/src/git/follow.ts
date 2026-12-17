@@ -26,6 +26,7 @@ import { flightPartSize, type FlightPlan } from "@githost/engine/contract";
 import {
   FOLLOW_CAP_MS,
   FOLLOW_OPENS,
+  FOLLOW_STALL_MS,
   PART_LOOKS,
   PARTS_MAX,
 } from "@githost/engine/flights";
@@ -55,7 +56,7 @@ export function flightPrefix(repo: string, hash: string): string {
  * Part n's R2 key: a flight's parts lie under its own `flights/` prefix; a cover's are lasting pack
  * objects, under `packs/` as every stored pack is (packstore.ts packKey, concat's readStored).
  */
-export function partKey(prefix: string, n: number): string {
+export function partKey(prefix: string, n: number | "end"): string {
   return prefix.startsWith("flights/")
     ? `${prefix}/${String(n)}`
     : `packs/${prefix}/${String(n)}`;
@@ -144,6 +145,11 @@ export interface Framing {
   progress: (text: string) => Uint8Array;
   /** The line after which every byte is the pack's. */
   pack: Uint8Array;
+  /**
+   * Say, before the pack line, how long after this answer began its first byte left: the time the
+   * engine's own line (in its head, main.rs `fly`) can't know, since the pack is followed here.
+   */
+  timed?: boolean | undefined;
 }
 
 /**
@@ -156,6 +162,8 @@ export function followAnswer(
   framing: Framing,
 ): ReadableStream<Uint8Array> {
   const parts = follow(f);
+  const clock = f.now ?? Date.now;
+  const began = clock();
   /** The last count said, so `done` closes the line git keeps rewriting; undefined while none was. */
   let said: number | undefined;
   let packed = false;
@@ -169,8 +177,26 @@ export function followAnswer(
             return c.close();
           }
           if (!(r.value instanceof Uint8Array)) {
-            // git's Worker gives an empty progress line as a keepalive.
-            if ("alive" in r.value) return c.enqueue(framing.progress(""));
+            // Nothing new for KEEPALIVE_MS. Before the engine has counted anything (a cover or a
+            // pack still in its gate, or counting a large repository's first commits), git hears
+            // how long it has waited, as git-routes' own wait lines tick; once it counts, the count
+            // says it's alive, and git's Worker gives an empty line as a keepalive.
+            if ("alive" in r.value)
+              return c.enqueue(
+                framing.progress(
+                  said === undefined && !packed
+                    ? `githost: waiting for the pack to be built, ${String(Math.round((clock() - began) / 1000))} s so far\r`
+                    : "",
+                ),
+              );
+            if ("filling" in r.value) {
+              const f = r.value.filling;
+              return c.enqueue(
+                framing.progress(
+                  `githost: filling the cache: ${String(f.packs)} of ${String(f.of)} packs, ${mib(f.bytes)}\r`,
+                ),
+              );
+            }
             said = r.value.counted;
             return c.enqueue(
               framing.progress(`Counting objects: ${String(said)}\r`),
@@ -181,6 +207,12 @@ export function followAnswer(
             if (said !== undefined)
               c.enqueue(
                 framing.progress(`Counting objects: ${String(said)}, done.\n`),
+              );
+            if (framing.timed === true)
+              c.enqueue(
+                framing.progress(
+                  `githost: first pack byte ${((clock() - began) / 1000).toFixed(1)} s after the engine's answer\n`,
+                ),
               );
             c.enqueue(framing.pack);
           }
@@ -222,6 +254,11 @@ interface Alive {
   alive: true;
 }
 
+/** The engine filling its cache before the build (flight.rs `Filling`): packs of all, bytes so far. */
+interface Filling {
+  filling: { packs: number; of: number; bytes: number };
+}
+
 /**
  * How often a follow with nothing to say says so, before the pack's first byte. The engine writes a
  * line about every second, so this is ~5 s while it lives; one gone quiet is cut at FOLLOW_SILENCE_MS
@@ -244,11 +281,14 @@ type Event =
   | { kind: "end"; end: End }
   | { kind: "inline"; bytes: Uint8Array; end: End }
   | { kind: "counted"; n: number }
+  | { kind: "filling"; packs: number; of: number; bytes: number }
+  /** Any other progress (admitted, written): the build moved, nothing to say of it. */
+  | { kind: "moved" }
   | { kind: "quiet" };
 
 async function* follow(
   f: Follow,
-): AsyncGenerator<Uint8Array | Counted | Alive, void> {
+): AsyncGenerator<Uint8Array | Counted | Alive | Filling, void> {
   const now = f.now ?? Date.now;
   const sleep =
     f.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -258,6 +298,8 @@ async function* follow(
    * stored yet is the build's, and an event already sent answers at once, adding nothing.
    */
   let waited = 0;
+  /** `waited` when the build last moved: FOLLOW_STALL_MS past it with nothing new ends the follow. */
+  let movedAt = 0;
   if (!ownPrefix(f.repo, f.prefix))
     throw new FollowError(
       `the pack's parts aren't this repository's (${f.prefix})`,
@@ -295,13 +337,45 @@ async function* follow(
     return f.bucket.get(key(n));
   };
 
+  /** Whether R2 has been asked for the flight's end object. */
+  let endLooked = false;
+
+  /** The flight's end object, if it has one: counted as a part's read is. */
+  const endObject = async (): Promise<End | undefined> => {
+    if (gets >= PARTS_MAX + PART_LOOKS)
+      throw new FollowError(
+        `the pack's parts took more than ${String(PARTS_MAX + PART_LOOKS)} reads`,
+      );
+    gets++;
+    const got = await f.bucket.get(partKey(f.prefix, "end"));
+    if (got === null) return undefined;
+    const told: unknown = await got.json().catch(() => undefined);
+    const total: unknown = Reflect.get(Object(told), "total");
+    const trailer: unknown = Reflect.get(Object(told), "trailer");
+    const parts: unknown = Reflect.get(Object(told), "parts");
+    if (
+      !count(total) ||
+      typeof trailer !== "string" ||
+      !/^[0-9a-f]{40}$/.test(trailer) ||
+      !count(parts) ||
+      parts < 1 ||
+      parts > PARTS_MAX ||
+      parts <= stored
+    )
+      throw new FollowError("the pack's end object doesn't add up");
+    return { total, trailer, parts };
+  };
+
   /** One event: from the follow, opened again when it's cut, or from R2 once it's unknown. */
   const take = async (): Promise<Event> => {
     const t0 = now();
+    let e: Event = { kind: "quiet" };
     try {
-      return await event();
+      e = await event();
+      return e;
     } finally {
       waited += now() - t0;
+      if (e.kind !== "quiet") movedAt = waited;
     }
   };
 
@@ -309,6 +383,10 @@ async function* follow(
     if (waited > FOLLOW_CAP_MS)
       throw new FollowError(
         `the pack took longer than ${String(FOLLOW_CAP_MS / 60_000)} minutes to build`,
+      );
+    if (waited - movedAt > FOLLOW_STALL_MS)
+      throw new FollowError(
+        `the pack's build said nothing new for ${String(FOLLOW_STALL_MS / 1000)} s`,
       );
     // A cover's flight the engine never knew: a cover job that was busy, lost or failed before its
     // build began. Its waiters plan again rather than wait out every reopen (rev-eng).
@@ -345,6 +423,14 @@ async function* follow(
     const n = stored + 1;
     const got = await get(n);
     if (got === null) {
+      // A flight built in memory ends with a part whose size wasn't known when it began, so its
+      // object has no total or trailer: its end is `<prefix>/end` (eng-flight's /11). Looked for
+      // once, at the first part not there, as one of the reads `get` counts.
+      if (!endLooked) {
+        endLooked = true;
+        const told = await endObject();
+        if (told !== undefined) return { kind: "end", end: told };
+      }
       misses++;
       if (misses >= PART_LOOKS)
         throw new FollowError("the engine no longer has this pack's build");
@@ -418,11 +504,19 @@ async function* follow(
           yield { counted: e.n };
           continue;
         }
+        if (e.kind === "filling" && relayed === 0) {
+          said = now();
+          yield {
+            filling: { packs: e.packs, of: e.of, bytes: e.bytes },
+          };
+          continue;
+        }
         if (relayed === 0 && now() - said >= KEEPALIVE_MS) {
           said = now();
           yield { alive: true };
         }
-        if (e.kind === "counted") continue;
+        if (e.kind === "counted" || e.kind === "filling" || e.kind === "moved")
+          continue;
         const inline = apply(e);
         if (inline !== undefined) {
           if (end === undefined)
@@ -619,6 +713,16 @@ function eventOf(v: unknown, stored: number): Event {
       written === 0
     )
       return { kind: "counted", n };
+    const filling: unknown = Reflect.get(progress, "filling");
+    if (typeof filling === "object" && filling !== null) {
+      const packs: unknown = Reflect.get(filling, "packs");
+      const of: unknown = Reflect.get(filling, "of");
+      const bytes: unknown = Reflect.get(filling, "bytes");
+      if (count(packs) && count(of) && count(bytes))
+        return { kind: "filling", packs, of, bytes };
+    }
+    // Admitted, or written: the build moved (flight.rs says a progress only when one has).
+    return { kind: "moved" };
   }
   return { kind: "quiet" };
 }
@@ -663,4 +767,14 @@ export function orElse(
       return reader.cancel(reason);
     },
   });
+}
+
+/** A whole number a progress line may carry. */
+function count(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+}
+
+/** Bytes as git's own progress says them: MiB to two places. */
+function mib(bytes: number): string {
+  return `${(bytes / 2 ** 20).toFixed(2)} MiB`;
 }

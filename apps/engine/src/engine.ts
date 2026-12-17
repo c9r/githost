@@ -438,7 +438,8 @@ export type CodeAction =
   | "tree-delta"
   | "tree-commits"
   | "push-hooks"
-  | "search";
+  | "search"
+  | "prefix";
 /** A grant for code reads, with the packs it fills only on a miss (CodeRequest's `lazy`). */
 export interface CodeGranted extends Granted {
   /**
@@ -884,6 +885,15 @@ export type CodeRecordIssuesAsk =
 
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {
+  /**
+   * The commits whose ids start with each of `prefixes` (code.rs commits_by_prefix): 7 to 39 hex
+   * digits, at most 10. Each answers at most 10 commits, sorted: one is the commit, more are
+   * ambiguous, none is no such commit (or none the caller may read by its id).
+   */
+  prefix: {
+    params: { prefixes: string[] };
+    answer: { commits: Record<string, string[]> };
+  };
   /**
    * Files' text at a commit (code.rs blobs): each path's blob id (null: no file there) and its text
    * (null past the engine's per-file or total cap). At most MAX_BLOBS paths.
@@ -1379,6 +1389,17 @@ export interface CodeActions {
       object: MakeObject;
       tips: readonly string[];
       strangers: readonly string[];
+      /**
+       * Listed packs a reader mayn't be given (Repo's holdsUnreadable): an id only they hold is
+       * answered as one not stored, and what's sent that only they hold is stored again.
+       */
+      unreadable: readonly string[];
+      /**
+       * In a fork, packs borrowed from a repository its writer can't read: fenced out as `unreadable`
+       * is, but for what the fork's last scan reached (`reach`, its key; null before the first scan).
+       */
+      lent?: readonly string[] | undefined;
+      reach?: string | null | undefined;
     };
     answer: {
       oid: string;
@@ -1910,6 +1931,28 @@ export function jobDeadlineMs(bytes: number): number {
  */
 export const LARGEST_ENGINE_DISK = 20e9;
 
+/** Most packs a clone streams beside a cover (its packs since): RepoDomain's stream plans. */
+export const MAX_CONCAT = 8;
+
+/**
+ * Most R2 gets one POST /packs/concat makes, its route's declared subrequests (routes.ts): a key's
+ * one, a parted pack's one a part. A clone streams a base and a rest, each a cover that may be
+ * parted (at most COVER_PARTS_MAX parts: RepoDomain sizes a cover's parts so, cover-flight.md), and
+ * the packs since: 2 × 20 + MAX_CONCAT. A clone streamed from the stored packs alone, with no cover,
+ * makes one get a pack: as many as this (repo's MAX_CLONE_PACKS). RepoDomain plans no stream past
+ * it; that clone's pack is built by the engine, or a cover.
+ */
+export const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
+
+/**
+ * Most bytes a clone's tail may be (POST /tail, the engine's tail.rs MAX_TAIL_BYTES): what its
+ * wants reach beyond the cover it streams, built by the engine and spliced after the cover by
+ * POST /packs/concat. Held once, as the chunks it came in, by RepoService and by EngineService: an
+ * isolate serves many requests within one 128 MB, so ten tails at once there stay under 100 MB
+ * (rev-eng). A tail is a few pushes between rest renewals; past it the engine builds the clone.
+ */
+export const MAX_TAIL_BYTES = 8 * 2 ** 20;
+
 /**
  * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the
  * engine (packs/plan.ts). A concat is one invocation of EngineService, of RepoService that pipes
@@ -2002,6 +2045,20 @@ export interface ConcatRequest extends Granted {
    */
   packs: (string | PartedPack)[];
   objects: number;
+}
+
+/**
+ * POST /tail (EngineDomain, forwarded to the Container's tail.rs): what `wants` reach beyond a
+ * cover's `haves`, less every object the covers `exclude` names hold (their stored indexes), as a
+ * whole pack of at most MAX_TAIL_BYTES: 413 `tail-too-large` past it. Built from the grant's packs,
+ * which RepoDomain chooses as an ordinary fetch's for the reader, never wider.
+ */
+export interface TailRequest extends Granted {
+  wants: string[];
+  /** The cover's heads, and its base's tip. */
+  haves: string[];
+  /** The covers it streams, base first: 1 or 2 keys under the grant's repository. */
+  exclude: string[];
 }
 
 /**
@@ -2256,6 +2313,11 @@ export interface EngineDomainClient {
     request: ReadableStream<Uint8Array>,
   ): Promise<UploadPackResult & Forgotten>;
   /**
+   * POST /tail: a clone's tail, whole, as the chunks it came in (never joined: one copy), at most
+   * MAX_TAIL_BYTES in all; an HttpError when the engine refused it.
+   */
+  tail(access: DomainAccess, req: TailRequest): Promise<Uint8Array[]>;
+  /**
    * POST /flight/follow: the flight's events as NDJSON (FlightEvent), under the same grant as the
    * upload-pack that answered it; "unknown" when the engine has no such flight (404).
    */
@@ -2285,10 +2347,16 @@ export interface EngineDomainClient {
 
 /** EngineService. */
 export interface EngineServiceClient {
-  /** POST /packs/concat: the pack stream. */
+  /**
+   * POST /packs/concat: the pack stream; with `tail` (a whole pack from POST /tail), its entries
+   * after the packs', counted in the header: `tailBytes` longer than concatBytes says. The tail's
+   * chunks are taken out of `tail` (it's left empty) once the body holds them, so a tailed clone
+   * holds its tail once while the call waits, not twice.
+   */
   concat(
     access: ServiceAccess,
     req: ConcatRequest,
+    tail?: Uint8Array[],
   ): Promise<ReadableStream<Uint8Array>>;
   deleteKeys(
     access: ServiceAccess,
@@ -2352,4 +2420,9 @@ export function jobLost(error: string): boolean {
  */
 export function concatBytes(sizes: readonly number[]): number {
   return 12 + sizes.reduce((n, b) => n + b - 32, 0) + 20;
+}
+
+/** What a tail of `bytes` (a whole pack) adds to a concat's length: its entries. */
+export function tailBytes(bytes: number): number {
+  return bytes - 32;
 }

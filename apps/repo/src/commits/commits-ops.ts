@@ -46,6 +46,7 @@ import { storageKey } from "../git/git-fetch.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { visibleAmong } from "../packs/readable-ops.ts";
 import { reachOf } from "../objects/objects-own.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
@@ -260,8 +261,7 @@ function parentAt(
       return req.from;
     }
     const at = RefsSql.select(sql, "refs/heads/" + req.from)?.oid;
-    if (at === undefined)
-      fail(422, "validation", "from: no branch " + req.from);
+    if (at === undefined) fail(404, "not-found", "from: no branch " + req.from);
     return at;
   }
   if (tip === null) {
@@ -390,6 +390,11 @@ async function commitFiles(
   const { context } = access;
   const { sql } = context;
   const branchRef = checkRequest(req);
+  // Secret scanning, over the request's own bytes before anything is read or reserved: githost's own tokens
+  // in the message or a file refuse the commit, and their holders' Accounts end them (repo/leaked.ts: on a
+  // refusal 2 subrequests, and nothing else is called).
+  const leaked = await Leaked.inFiles(req.message, req.edits);
+  if (leaked !== null) throw await Leaked.refusal(access, leaked, "a commit");
   const ref = onto === null ? branchRef : onto.ref;
   const tipNow = (): Repo.Oid | null =>
     onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);
@@ -617,6 +622,11 @@ async function commitFiles(
           reason: "push",
           session: null,
           choosesDefault: RefsOps.mayChoose(answer),
+          // Made from its files and its parent's trees alone: on a parent a clone may reach, it
+          // reaches into no hidden pack.
+          ...(parent === null || visibleAmong(context, [parent]).has(parent)
+            ? { visibleOnly: true }
+            : {}),
           ...(req.as === undefined ? {} : { as: req.as }),
           ...(under === undefined
             ? {}

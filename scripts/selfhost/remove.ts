@@ -45,13 +45,30 @@ export function anothers(prefix: string, kind: Kind, name: string): boolean {
   return false;
 }
 
+/**
+ * The account's buckets (R2Resource.account: the backups'), which outlive every instance: removing one
+ * never touches them, even when an instance's prefix would match (`githost-backups` under `githost`).
+ */
+const ACCOUNT_BUCKETS: ReadonlySet<string> = new Set(
+  WORKERS.flatMap((w) =>
+    RESOURCES[w.role]("production")
+      .r2.filter((b) => b.account === true)
+      .map((b) => b.name),
+  ),
+);
+
 /** The names a deploy with `prefix` gives what it makes (selfhost-system.ts's `rn`, workerName). */
 export function instanceNames(prefix: string): Names {
   const rn = (n: string) =>
     n.startsWith("githost-") ? `${prefix}-${n.slice(8)}` : n;
   const all = WORKERS.map((w) => RESOURCES[w.role]("production"));
   const uniq = (xs: string[]) => [...new Set(xs)].sort();
-  const buckets = uniq(all.flatMap((r) => r.r2.map((b) => rn(b.name))));
+  // The account's buckets (the backups') aren't the instance's: never among what it removes.
+  const buckets = uniq(
+    all.flatMap((r) =>
+      r.r2.filter((b) => b.account !== true).map((b) => rn(b.name)),
+    ),
+  );
   return {
     Worker: WORKERS.map((w) => `${prefix}-${w.role}`).sort(),
     "container application": uniq(
@@ -80,6 +97,8 @@ interface Listing {
   name: string;
   id: string;
   del: string[];
+  /** A token that may list everything else may not list this: left unread, and said so. */
+  optional?: true;
 }
 const LISTINGS = (prefix: string): Record<Kind, Listing> => ({
   Worker: {
@@ -136,6 +155,7 @@ const LISTINGS = (prefix: string): Record<Kind, Listing> => ({
     name: "name",
     id: "id",
     del: ["accounts", "tokens", "delete", "--force"],
+    optional: true,
   },
 });
 /** Deleted in this order: a Worker first, since a queue it consumes or a class it binds holds the rest. */
@@ -197,6 +217,8 @@ export interface Removal {
   left: string[];
   /** Names starting with `<prefix>-` that aren't this release's: listed, left in place. */
   others: string[];
+  /** Kinds the token couldn't list (an optional listing refused), each with why: neither read nor removed. */
+  unread: string[];
 }
 
 /** List what an instance has, and with `remove`, delete it. */
@@ -212,8 +234,9 @@ export async function removeInstance(
     return {
       ours: rows.filter(
         (r) =>
-          names[k].includes(r.name) ||
-          (r.name.startsWith(`${prefix}-`) && !anothers(prefix, k, r.name)),
+          !(k === "bucket" && ACCOUNT_BUCKETS.has(r.name)) &&
+          (names[k].includes(r.name) ||
+            (r.name.startsWith(`${prefix}-`) && !anothers(prefix, k, r.name))),
       ),
       others: rows.filter((r) => anothers(prefix, k, r.name)),
     };
@@ -278,8 +301,18 @@ export async function removeInstance(
 
   const left: string[] = [];
   const others: string[] = [];
+  const unread: string[] = [];
   for (const k of ORDER) {
-    let found = await find(k);
+    let found: Awaited<ReturnType<typeof find>>;
+    try {
+      found = await find(k);
+    } catch (e) {
+      if (listings[k].optional !== true) throw e;
+      unread.push(
+        `${k}s (${/\b403\b/.test((e as Error).message) ? "the token may not list them" : ((e as Error).message.split("\n")[0] ?? "")})`,
+      );
+      continue;
+    }
     // A Worker another still binds is refused at first, so what's left is tried again.
     for (let round = 0; remove && round < 3 && found.ours.length > 0; round++) {
       for (const x of found.ours) {
@@ -304,7 +337,7 @@ export async function removeInstance(
         }`,
       );
   }
-  return { left, others };
+  return { left, others, unread };
 }
 
 const firstLine = (r: CfResult): string =>

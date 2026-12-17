@@ -415,6 +415,16 @@ class AccountDomain extends DurableObject<Env> {
         return await ClaudeDomain.deleteKey(access);
       case "POST /claude/spend":
         return await ClaudeDomain.postSpend(access, request);
+      case "GET /claude-login":
+        return await ClaudeDomain.getLogin(access);
+      case "POST /claude-login":
+        return await ClaudeDomain.postLogin(access, request);
+      case "PUT /claude-login":
+        return await ClaudeDomain.putLogin(access, request);
+      case "POST /claude-login/lease":
+        return await ClaudeDomain.renewLogin(access, request);
+      case "DELETE /claude-login/lease":
+        return await ClaudeDomain.releaseLogin(access, request);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":
@@ -690,7 +700,12 @@ class AccountDomain extends DurableObject<Env> {
                 : { placeholder: true, shownCreatedAt: entity.createdAt }),
             },
           });
-          AgentsOps.constructGrant(context, body.grant, now);
+          AgentsOps.constructGrant(
+            context,
+            body.grant,
+            body.chosen ?? null,
+            now,
+          );
         },
       );
       AgentsSql.insertTree(context.sql, entity.accountId, {

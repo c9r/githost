@@ -138,7 +138,7 @@ describe("followPack", () => {
 
   it("relays a slow client's pack for as long as it takes: FOLLOW_CAP_MS bounds only the build", async () => {
     const f = await stored(34);
-    // The client takes 6 minutes over each chunk; the build was done before the first.
+    // The client takes 25 minutes over each chunk; the build was done before the first.
     let t = 0;
     const reader = followPack({
       bucket: env.packs,
@@ -160,15 +160,15 @@ describe("followPack", () => {
       const r = await reader.read();
       if (r.done) break;
       chunks.push(r.value);
-      t += 6 * 60_000;
+      t += 25 * 60_000;
     }
     expect(t).toBeGreaterThan(FOLLOW_CAP_MS);
     expect(Uint8Array.from(chunks.flatMap((c) => [...c]))).toEqual(f.pack);
   });
 
-  it("ends when the build itself keeps it waiting past FOLLOW_CAP_MS", async () => {
+  it("ends when the build itself keeps it waiting past FOLLOW_CAP_MS, though it keeps moving", async () => {
     const f = await stored(34);
-    // A minute each time the clock is read: the engine's `{}`s come, but no part is ever stored.
+    // A minute each time the clock is read: the build says it moved each time, but stores nothing.
     let t = 0;
     await expect(
       read(
@@ -179,10 +179,83 @@ describe("followPack", () => {
           plan: f.plan,
           sleep: soon,
           now: () => (t += 60_000),
-          open: async () => events(Array.from({ length: 40 }, () => ({}))),
+          open: async () =>
+            events(
+              Array.from({ length: 80 }, (_, i) => ({
+                progress: { counted: 9, written: i + 1 },
+              })),
+            ),
         }),
       ),
-    ).rejects.toThrow(/longer than 10 minutes to build/);
+    ).rejects.toThrow(/longer than 60 minutes to build/);
+  });
+
+  it("ends when the build says nothing new for FOLLOW_STALL_MS: `{}`s alone aren't progress", async () => {
+    const f = await stored(34);
+    let t = 0;
+    await expect(
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
+          plan: f.plan,
+          sleep: soon,
+          now: () => (t += 60_000),
+          open: async () =>
+            events([
+              { progress: { filling: { packs: 0, of: 1, bytes: 0 } } },
+              ...Array.from({ length: 40 }, () => ({})),
+            ]),
+        }),
+      ),
+    ).rejects.toThrow(/said nothing new for 150 s/);
+  });
+
+  it("keeps a long fill and admission going, and tells git the fill as it moves", async () => {
+    const f = await stored(34);
+    const framing = {
+      progress: (text: string) => encoder.encode(`P:${text}`),
+      pack: encoder.encode("PACK:"),
+    };
+    // Two minutes a read: past FOLLOW_STALL_MS between any two `{}`s, never between two moves.
+    let t = 0;
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
+          plan: f.plan,
+          sleep: soon,
+          now: () => (t += 120_000),
+          open: async () =>
+            events([
+              { progress: { filling: { packs: 0, of: 1, bytes: 0 } } },
+              {
+                progress: { filling: { packs: 0, of: 1, bytes: 3 * 2 ** 20 } },
+              },
+              {
+                progress: { filling: { packs: 1, of: 1, bytes: 6 * 2 ** 20 } },
+              },
+              { progress: { admitted: true } },
+              { stored: 0 },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    expect(text).toContain(
+      "P:githost: filling the cache: 0 of 1 packs, 3.00 MiB\r",
+    );
+    expect(text).toContain(
+      "P:githost: filling the cache: 1 of 1 packs, 6.00 MiB\r",
+    );
+    expect(out.slice(text.indexOf("PACK:") + "PACK:".length)).toEqual(f.pack);
   });
 
   it("opens a cut follow again from the first part not seen stored", async () => {
@@ -259,6 +332,39 @@ describe("followPack", () => {
         }),
       ),
     ).rejects.toThrow(/no longer has this pack's build/);
+  });
+
+  it("ends a flight built in memory from its end object, whose last part carries no end of its own", async () => {
+    // The last part, 10 bytes short of its plan, without metadata: its end is `<prefix>/end`.
+    const f = await stored(34);
+    const prefix = `flights/${f.repo}/${f.plan.hash}`;
+    const follow = () =>
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: f.repo,
+          prefix,
+          plan: f.plan,
+          sleep: soon,
+          open: async () => "unknown",
+        }),
+      );
+    // Without it, the engine's forgotten flight has no end to give.
+    await expect(follow()).rejects.toThrow(/no longer has this pack's build/);
+    await env.packs.put(
+      `${prefix}/end`,
+      JSON.stringify({ total: 34, trailer: f.trailer, parts: f.parts }),
+    );
+    onTestFinished(async () => {
+      await env.packs.delete(`${prefix}/end`);
+    });
+    expect(await follow()).toEqual(f.pack);
+    // One that doesn't add up is said, never taken.
+    await env.packs.put(
+      `${prefix}/end`,
+      JSON.stringify({ total: 34, trailer: "nope", parts: f.parts }),
+    );
+    await expect(follow()).rejects.toThrow(/end object doesn't add up/);
   });
 
   it("relays a finished flight the engine forgot whole from R2, however many parts are left, within PARTS_MAX + PART_LOOKS GETs", async () => {
@@ -391,6 +497,35 @@ describe("followAnswer", () => {
     pack: encoder.encode("PACK:"),
   };
 
+  it("says when the first pack byte left, after the count and before the pack line, when timed", async () => {
+    const f = await stored(34);
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
+          plan: f.plan,
+          sleep: soon,
+          open: async () =>
+            events([
+              { progress: { counted: 120, written: 0 } },
+              { stored: 0 },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        { ...framing, timed: true },
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const head = text.slice(0, text.indexOf("PACK:") + "PACK:".length);
+    expect(head).toMatch(
+      /^P:Counting objects: 120\rP:Counting objects: 120, done\.\nP:githost: first pack byte \d+\.\d s after the engine's answer\nPACK:$/,
+    );
+  });
+
   it("says the engine's count while it writes nothing, closes it, then the pack line and the pack", async () => {
     const f = await stored(34);
     const out = await read(
@@ -463,7 +598,7 @@ describe("followAnswer", () => {
     );
   });
 
-  it("says it's alive after KEEPALIVE_MS of nothing new, until the pack's first byte", async () => {
+  it("says how long it has waited before the engine counts, then only that it's alive, until the pack's first byte", async () => {
     const f = await stored(34);
     // A clock that moves a second each time it's read: the quiet lines are seconds apart.
     let t = 0;
@@ -479,6 +614,8 @@ describe("followAnswer", () => {
           open: async () =>
             events([
               ...Array.from({ length: 12 }, () => ({})),
+              { progress: { counted: 7, written: 0 } },
+              ...Array.from({ length: 12 }, () => ({})),
               { stored: 0 },
               // Once the pack's bytes go, they keep git's line alive themselves.
               ...Array.from({ length: 12 }, () => ({})),
@@ -492,8 +629,16 @@ describe("followAnswer", () => {
     );
     const text = new TextDecoder("latin1").decode(out);
     const head = text.slice(0, text.indexOf("PACK:"));
-    expect(head.length).toBeGreaterThan(0);
-    expect(head.replaceAll("P:", "")).toBe("");
+    const [waited = "", counted = ""] = head.split("P:Counting objects: 7\r");
+    // Before the count: how long, rewritten in place; a tick at least, none after a second's gap.
+    const ticks = waited.split("P:").filter((l) => l !== "");
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const t of ticks)
+      expect(t).toMatch(
+        /^githost: waiting for the pack to be built, \d+ s so far\r$/,
+      );
+    // After it: empty keepalives, then the count closed.
+    expect(counted.replaceAll("P:", "")).toBe("Counting objects: 7, done.\n");
     expect(out.slice(head.length + "PACK:".length)).toEqual(f.pack);
   });
 

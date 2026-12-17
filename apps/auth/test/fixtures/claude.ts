@@ -81,6 +81,105 @@ const spend = {
   match: ["may", "why"],
 } satisfies Fixture<null, Claude.Spend>;
 
-const CLAUDE_FIXTURES = { give, giveElsewhere, none, remove, spend };
+/** A stand-in seed: CLAUDE_LOGIN's digest, and a box that is no real seal. */
+const LOGIN_SEED = {
+  seed: "a".repeat(64),
+  box: "stand-in-box",
+  expiresAt: 1_000,
+} as const;
+
+const LOGIN_BOOT = "11111111-1111-4111-8111-111111111111";
+
+/** The engine's claim for the person's agent, which has no container runner in the replay. */
+const ENGINE = {
+  kind: "service",
+  iss: "engine",
+  purpose: "container",
+  for: "agent",
+} as const;
+
+const loginAsk = {
+  name: "an agent with no container here isn't given the Claude login",
+  method: "POST",
+  route: "/claude-login",
+  path: "/claude-login",
+  account: "person",
+  caller: ENGINE,
+  body: { seed: LOGIN_SEED, boot: LOGIN_BOOT },
+  status: 200,
+  answer: { kind: "refused" },
+  match: ["kind"],
+} satisfies Fixture<Claude.LoginAsk, Claude.LoginGiven>;
+
+const loginPut = {
+  name: "an agent with no container here can't put a refreshed Claude login",
+  method: "PUT",
+  route: "/claude-login",
+  path: "/claude-login",
+  account: "person",
+  caller: ENGINE,
+  body: {
+    seed: LOGIN_SEED,
+    boot: LOGIN_BOOT,
+    generation: 1,
+    box: "stand-in-box-refreshed",
+    expiresAt: 2_000,
+  },
+  status: 200,
+  answer: { kind: "refused" },
+  match: ["kind"],
+} satisfies Fixture<Claude.LoginPut, Claude.LoginHeld>;
+
+const loginRenew = {
+  name: "an agent with no container here can't renew the Claude login's lease",
+  method: "POST",
+  route: "/claude-login/lease",
+  path: "/claude-login/lease",
+  account: "person",
+  caller: ENGINE,
+  body: { seed: LOGIN_SEED, boot: LOGIN_BOOT, generation: 1 },
+  status: 200,
+  answer: { kind: "refused" },
+  match: ["kind"],
+} satisfies Fixture<Claude.LoginRenew, Claude.LoginHeld>;
+
+const loginRelease = {
+  name: "letting go of a Claude login lease nobody holds is no error",
+  method: "DELETE",
+  route: "/claude-login/lease",
+  path: "/claude-login/lease",
+  account: "person",
+  caller: ENGINE,
+  body: { boot: LOGIN_BOOT },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<{ readonly boot: string }, null>;
+
+const loginHolding = {
+  name: "a person with no Claude login kept is told so, and of no holder",
+  method: "GET",
+  route: "/claude-login",
+  path: "/claude-login",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { kept: false, holder: null },
+  match: ["kept", "holder"],
+} satisfies Fixture<null, Claude.LoginHolding>;
+
+const CLAUDE_FIXTURES = {
+  give,
+  giveElsewhere,
+  none,
+  remove,
+  spend,
+  loginHolding,
+  loginAsk,
+  loginPut,
+  loginRenew,
+  loginRelease,
+};
 
 export { CLAUDE_FIXTURES };

@@ -256,12 +256,26 @@ function stub(object: string, handler: Handler, count: () => void) {
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
+/** Mona's retired agent, mona/old (the directory's display copy names it), and when it retired. */
+export const RETIRED_AGENT = AGENT + 2;
+export const RETIRED_AT = 1_700_000_000_000;
+
 // auth: profiles from auth's fixtures, and the one agent Mona owns.
 const personVal = ACCOUNT_FIXTURES.theAccountItselfSeesEverything.answer;
 const profiles = new Map<number, AccountView>([
   [MONA, ACCOUNT_FIXTURES.anyoneSeesThePublicProfile.answer],
   [ORG, ACCOUNT_FIXTURES.constructAnOrganizationWithItsFirstOwner.answer],
   [AGENT, ACCOUNT_FIXTURES.constructAnAgentWithItsOwner.answer],
+  // mona/old, retired: its profile stays, as auth keeps it.
+  [
+    RETIRED_AGENT,
+    {
+      ...ACCOUNT_FIXTURES.constructAnAgentWithItsOwner.answer,
+      accountId: RETIRED_AGENT,
+      login: "mona/old",
+      retiredAt: RETIRED_AT,
+    },
+  ],
   [
     STRANGER,
     { ...personVal, accountId: STRANGER, login: "stranger", name: "" },
@@ -312,6 +326,12 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
       return AGENT_KEY;
     if (method === "GET" && url.pathname === "/tree" && id === AGENT)
       return treeFor(viewer, near);
+    if (method === "GET" && url.pathname === "/tree" && id === RETIRED_AGENT)
+      return {
+        ...AGENTS_FIXTURES.treeFar.answer,
+        accountId: RETIRED_AGENT,
+        retired: { at: RETIRED_AT, by: "mona", returned: null },
+      } satisfies Tree;
     throw notFound();
   };
 }
@@ -396,6 +416,8 @@ function tenantHandler(
   method: string,
   url: URL,
   body: unknown,
+  viewer: Viewer | undefined,
+  options: WorldOptions | undefined,
 ): unknown {
   const id = Number(object.slice(1));
   const path = method + " " + url.pathname;
@@ -545,6 +567,16 @@ function tenantHandler(
         : [];
     const active =
       id === ORG ? orgMembers.filter((m) => m.state === "active") : [];
+    // As the Tenant answers a principal: 404 to anyone outside, and how the caller stands to
+    // anyone inside: a member by its row, an agent by the Tenant's judgment (insideAgent).
+    const row = active.find((m) => m.accountId === viewer?.accountId);
+    const caller =
+      row !== undefined
+        ? row.role
+        : options?.insideAgent === true && id === ORG
+          ? "member"
+          : null;
+    if (caller === null) throw notFound();
     return {
       members: active
         .filter((m) => asked.includes(m.accountId))
@@ -552,6 +584,7 @@ function tenantHandler(
       owners: active
         .filter((m) => m.role === "owner" && asked.includes(m.accountId))
         .map((m) => m.accountId),
+      caller,
     } satisfies Reach.WhichAnswer;
   }
   if (path === "GET /reach/members" && id === ORG) {
@@ -1651,6 +1684,11 @@ export interface TenantCall {
 export interface WorldOptions {
   /** The agent's tree for those near it, in place of auth's near fixture. */
   readonly nearTree?: Tree | undefined;
+  /**
+   * The org's Tenant judges the agent viewer inside (isInside: its grant reads every repository and
+   * the org or an active member owns it), so it reads as a member does.
+   */
+  readonly insideAgent?: boolean | undefined;
 }
 
 /** A fresh world for one test, as `viewer` (undefined: anonymous). */
@@ -1694,7 +1732,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
             (object, method, url, body) => {
               if (method !== "GET")
                 tenantCalls.push({ path: method + " " + url.pathname, body });
-              return tenantHandler(object, method, url, body);
+              return tenantHandler(object, method, url, body, viewer, options);
             },
             () => {
               counts.tenant++;

@@ -3,12 +3,27 @@
 // which BackupDomain intercepts for this, and holds no githost credential: each call is rebuilt here from
 // its parts and goes on to the instance's public origin with a seal made here for that one call, good
 // for a minute, which api takes only on the routes a backup reads (apps/api/src/admin/instance-export.ts).
-// Whatever the Container sent as its credential stays here. The bucket the backup goes to it reaches over
-// the internet, with a token for that bucket alone.
+// Whatever the Container sent as its credential stays here.
 //
-// At most two subrequests a request: the call itself, both ways streamed (a redirect is handed back,
-// never followed), and, when githost accepted it, telling BackupDomain, which keeps the Container from
-// being stopped as idle while it works (backup-domain.ts IDLE_MS).
+// The bucket the backup goes to is reached here too, under /bucket/ (BUCKET_PATH): the engine's R2 binding
+// to it, so the Container holds no token for it either. What it may do there is what an upload and a
+// download need and no more: read an object, write one under the instance's own host (whole, or in
+// parts for one past PART_BYTES), and drop a write in parts it started. It can't delete or list
+// anything, and the bucket's own locks still refuse an overwrite under backups/ and packs/.
+//
+// At the end of its run the Container says what it did, at POST /report (REPORT_PATH): checked here
+// (lib's parseReport, at most REPORT_MAX_BYTES) and kept by BackupDomain with the run, where only a site
+// administrator reads it (api's GET /api/admin/backup), since it names repositories. One subrequest.
+//
+// At most two subrequests a request: the call itself (to the origin, both ways streamed, a redirect
+// handed back and never followed; or one R2 call, its body streamed at its stated length), and, when it
+// was accepted, telling BackupDomain, which keeps the Container from being stopped as idle while it
+// works (backup-domain.ts IDLE_MS).
+import {
+  REPORT_MAX_BYTES,
+  parseReport,
+  type BackupReportBody,
+} from "@githost/lib/backup-run";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 
@@ -23,17 +38,228 @@ const HEADERS = [
   "user-agent",
 ] as const;
 
+/** Where the run's report goes, on githost.internal (scripts/backup-scheduled.ts). */
+const REPORT_PATH = "/report";
+
+/** Where the bucket is, on githost.internal: `/bucket/<host>/<key>` (scripts/backup-upload.ts bindingTarget). */
+const BUCKET_PATH = "/bucket/";
+/**
+ * The header a HEAD answers an object's size in. Not content-length: workerd sets that from the
+ * body, and a HEAD's is null, so a stated one may arrive as 0 or not at all, and every stored pack
+ * would look missing and be sent again, into the bucket lock's refusal (rev-eng).
+ */
+const OBJECT_SIZE = "x-object-size";
+
+/**
+ * The most one write carries: an object put whole, or one part of one put in parts. A Container's
+ * outbound handler takes a body of at most 100 MiB; R2 wants every part but the last the same size,
+ * at least 5 MiB. The script cuts at exactly this.
+ */
+const PART_BYTES = 32 * 2 ** 20;
+
+/** A part R2 took: what completing the write names. */
+interface BucketPart {
+  readonly partNumber: number;
+  readonly etag: string;
+}
+
+/**
+ * The backup bucket, as the egress uses it: the engine's R2 binding (index.ts adapts it, each body
+ * streamed through a FixedLengthStream of its stated length). One R2 call each.
+ */
+interface BackupBucket {
+  /** The object's size, or null when there's none. */
+  head(key: string): Promise<number | null>;
+  get(key: string): Promise<{
+    readonly body: ReadableStream<Uint8Array>;
+    readonly size: number;
+  } | null>;
+  put(
+    key: string,
+    body: ReadableStream<Uint8Array>,
+    size: number,
+  ): Promise<void>;
+  /** A write in parts begun: its id. */
+  begin(key: string): Promise<string>;
+  part(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    body: ReadableStream<Uint8Array>,
+    size: number,
+  ): Promise<BucketPart>;
+  complete(
+    key: string,
+    uploadId: string,
+    parts: readonly BucketPart[],
+  ): Promise<void>;
+  abort(key: string, uploadId: string): Promise<void>;
+}
+
 /** The methods a backup's calls have: reads, and an export's start and its deletion. */
 const METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "POST", "DELETE"]);
 
-async function refuse(req: Request, message: string): Promise<Response> {
-  await req.body?.cancel();
+async function refuse(
+  req: Request,
+  message: string,
+  status = 403,
+): Promise<Response> {
+  if (!req.bodyUsed) await req.body?.cancel();
   return toHttpErrorResponse(
-    new HttpError({ status: 403, type: "backup-egress", message }),
+    new HttpError({ status, type: "backup-egress", message }),
   );
 }
 
+const json = (value: unknown): Response =>
+  new Response(JSON.stringify(value), {
+    headers: { "content-type": "application/json" },
+  });
+
+/**
+ * The object's key from a /bucket/ path, or why it isn't one: under the instance's own host, every
+ * segment a name (no empty, `.` or `..` one, which a key in R2 would keep as it is).
+ */
+function bucketKey(pathname: string, host: string): string | { why: string } {
+  let key: string;
+  try {
+    key = decodeURIComponent(pathname.slice(BUCKET_PATH.length));
+  } catch {
+    return { why: "the bucket's key isn't encoded as a URL path" };
+  }
+  const segments = key.split("/");
+  if (segments[0] !== host || segments.length < 2)
+    return { why: `the backup writes only under its own host, ${host}/` };
+  if (segments.some((s) => s === "" || s === "." || s === ".."))
+    return { why: "a key's segments are names: none empty, . or .." };
+  return key;
+}
+
+/** The body's stated length, when it's one this takes: up to PART_BYTES. */
+function sizeOf(req: Request): number | { why: string } {
+  const stated = req.headers.get("content-length");
+  const size = stated === null ? NaN : Number(stated);
+  if (!Number.isSafeInteger(size) || size < 0)
+    return { why: "a write to the bucket states its content-length" };
+  if (size > PART_BYTES)
+    return {
+      why: `a write carries at most ${String(PART_BYTES)} bytes: put a larger object in parts`,
+    };
+  return size;
+}
+
+/** A part's number, R2's 1 to 10000. */
+function partNumberOf(v: string | null): number | null {
+  const n = v === null ? NaN : Number(v);
+  return Number.isSafeInteger(n) && n >= 1 && n <= 10_000 ? n : null;
+}
+
+const isPart = (v: unknown): v is BucketPart =>
+  typeof v === "object" &&
+  v !== null &&
+  partNumberOf(String(Reflect.get(v, "partNumber"))) !== null &&
+  typeof Reflect.get(v, "etag") === "string";
+
+/** A call to the bucket: one R2 call (BackupBucket), and the answer the script's bindingTarget reads. */
+async function bucketCall(
+  req: Request,
+  url: URL,
+  bucket: BackupBucket,
+  host: string,
+): Promise<Response> {
+  const key = bucketKey(url.pathname, host);
+  if (typeof key !== "string") return refuse(req, key.why);
+  const q = url.searchParams;
+  const uploadId = q.get("uploadId");
+  const body = req.body ?? new Blob([]).stream();
+  if (req.method === "HEAD" || req.method === "GET") {
+    if (req.method === "HEAD") {
+      const size = await bucket.head(key);
+      return size === null
+        ? new Response(null, { status: 404 })
+        : new Response(null, { headers: { [OBJECT_SIZE]: String(size) } });
+    }
+    const got = await bucket.get(key);
+    return got === null
+      ? new Response("no such object", { status: 404 })
+      : new Response(got.body, {
+          headers: { "content-length": String(got.size) },
+        });
+  }
+  if (req.method === "POST" && q.has("uploads"))
+    return json({ uploadId: await bucket.begin(key) });
+  if (uploadId === null || uploadId === "") {
+    if (req.method !== "PUT")
+      return refuse(
+        req,
+        "the bucket takes HEAD, GET, PUT, and a write in parts",
+      );
+    const size = sizeOf(req);
+    if (typeof size !== "number") return refuse(req, size.why, 413);
+    await bucket.put(key, body, size);
+    return new Response(null, { status: 200 });
+  }
+  if (req.method === "PUT") {
+    const partNumber = partNumberOf(q.get("partNumber"));
+    if (partNumber === null)
+      return refuse(req, "a part's number is 1 to 10000", 400);
+    const size = sizeOf(req);
+    if (typeof size !== "number") return refuse(req, size.why, 413);
+    return json(await bucket.part(key, uploadId, partNumber, body, size));
+  }
+  if (req.method === "POST") {
+    let parts: unknown;
+    try {
+      parts = Reflect.get(Object(await req.json()), "parts");
+    } catch {
+      parts = undefined;
+    }
+    if (!Array.isArray(parts) || parts.length === 0 || !parts.every(isPart))
+      return refuse(
+        req,
+        "completing a write names its parts: {parts: [{partNumber, etag}]}",
+        400,
+      );
+    await bucket.complete(key, uploadId, parts);
+    return new Response(null, { status: 200 });
+  }
+  if (req.method === "DELETE") {
+    await bucket.abort(key, uploadId);
+    return new Response(null, { status: 204 });
+  }
+  return refuse(req, "the bucket takes HEAD, GET, PUT, and a write in parts");
+}
+
 /** Tell the Container's object that it was heard. It never costs the backup its answer. */
+/** POST /report: the run's report, checked and kept (one call to BackupDomain); 400 or 413 for anything else. */
+async function reportCall(
+  req: Request,
+  report: (body: BackupReportBody) => Promise<void>,
+): Promise<Response> {
+  if (req.method !== "POST") return refuse(req, "the report is a POST", 405);
+  const stated = Number(req.headers.get("content-length") ?? "");
+  if (!Number.isSafeInteger(stated) || stated < 0 || stated > REPORT_MAX_BYTES)
+    return refuse(
+      req,
+      `a report states its content-length, at most ${String(REPORT_MAX_BYTES)} bytes`,
+      413,
+    );
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await req.text());
+  } catch {
+    parsed = undefined;
+  }
+  const body = parseReport(parsed);
+  if (body === undefined)
+    return refuse(
+      req,
+      "a report is {sha, accounts, done, failed: [{what, error}], uploaded, stopped}",
+      400,
+    );
+  await report(body);
+  return new Response(null, { status: 204 });
+}
+
 async function said(heard: Promise<void>): Promise<void> {
   try {
     await heard;
@@ -53,18 +279,33 @@ async function backupEgress(
   to: {
     run: boolean;
     gateway: string;
+    /** The instance's name in the bucket, the only host it writes under: backupStart's BACKUP_HOST. */
+    host: string;
     /** The instance-export seal, for a minute. */
     mint: () => Promise<string>;
+    bucket: BackupBucket;
     heard: () => Promise<void>;
+    /** Keep the run's report with the run (BackupDomain.report). */
+    report: (body: BackupReportBody) => Promise<void>;
     send: (req: Request) => Promise<Response>;
   },
 ): Promise<Response> {
   const url = new URL(req.url);
   if (!to.run || url.hostname !== BACKUP_EGRESS_HOST)
     return refuse(req, "githost.internal answers only the backup's Container");
+  if (url.pathname === REPORT_PATH) return await reportCall(req, to.report);
+  if (url.pathname.startsWith(BUCKET_PATH)) {
+    const answer = await bucketCall(req, url, to.bucket, to.host);
+    if (answer.ok && req.method !== "GET" && req.method !== "HEAD")
+      await said(to.heard());
+    return answer;
+  }
   // Parsing has resolved any dots: what's matched is what the origin routes by.
   if (!url.pathname.startsWith("/api/") || !METHODS.has(req.method))
-    return refuse(req, "githost.internal takes only a backup's calls to /api/");
+    return refuse(
+      req,
+      "githost.internal takes only a backup's calls to /api/ and /bucket/",
+    );
   const headers = new Headers();
   for (const name of HEADERS) {
     const value = req.headers.get(name);
@@ -88,7 +329,42 @@ async function backupEgress(
     }),
   );
   if (answer.ok) await said(to.heard());
-  return answer;
+  return witnessed(answer);
 }
 
-export { BACKUP_EGRESS_HOST, backupEgress };
+/**
+ * The header the egress states, beside api's RFC 9530 `Content-Digest`, the digest of the body as
+ * it reached this Worker: `sha-256=:…:`, in the same form. Three answers have reached the Container
+ * at their full length with other content (program notebook port-backup-auth.md, "The lost start";
+ * the 09:17 run's program-history export, 2026-12-17), and backup.ts can't tell from its own end
+ * which hop changed them. Equal to api's and not to what arrived: between this Worker and the
+ * Container. Unequal to api's: before it, at the edge or in front of api.
+ */
+const EGRESS_DIGEST = "x-egress-digest";
+
+/**
+ * The answer with EGRESS_DIGEST, when api digested it: a JSON page api built whole, so holding it
+ * here costs no more than api did. Anything else (an object's bytes) streams through untouched.
+ */
+async function witnessed(answer: Response): Promise<Response> {
+  if (answer.body === null || !answer.headers.has("content-digest"))
+    return answer;
+  const bytes = await answer.arrayBuffer();
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const headers = new Headers(answer.headers);
+  // The bytes held are fetch's, decoded: workerd states their length, and they carry no coding.
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  headers.set(
+    EGRESS_DIGEST,
+    "sha-256=:" + btoa(String.fromCharCode(...sum)) + ":",
+  );
+  return new Response(bytes, {
+    status: answer.status,
+    statusText: answer.statusText,
+    headers,
+  });
+}
+
+export type { BackupBucket, BucketPart };
+export { BACKUP_EGRESS_HOST, BUCKET_PATH, PART_BYTES, backupEgress };

@@ -3,10 +3,30 @@
 // machine to itself (crates/runner's Dockerfile, GITHOST_RUNNER_ISOLATION). The Container binds
 // nothing, and what its runner calls githost for is JobEgress's to allow.
 import type { ContainerStartupOptions } from "@cloudflare/workers-types";
+import type * as Plan from "./plan.ts";
 import { RUNNER_EGRESS_HOST } from "./runner-egress.ts";
 
-/** 1 vCPU, 6 GiB, 12 GB disk: a workspace, a toolchain cache, and the job's own processes (main's). */
-const INSTANCE = "standard-2";
+/**
+ * What a job gets when its `runs-on` names no size: 1 vCPU, 6 GiB, 12 GB disk, which holds a workspace,
+ * a toolchain cache and the job's own processes (main's). A job that builds in parallel asks for more
+ * (`runs-on: [githost, standard-4]`): on one core, githost's own gate spent 9 minutes building.
+ */
+const DEFAULT_INSTANCE: Plan.Instance = "standard-2";
+
+const INSTANCES: readonly Plan.Instance[] = [
+  "standard-1",
+  "standard-2",
+  "standard-3",
+  "standard-4",
+];
+
+const isInstance = (v: unknown): v is Plan.Instance =>
+  INSTANCES.some((i) => i === v);
+
+/** A size as it arrives from repo, untyped: one githost has, or undefined for the default. */
+function instanceOf(v: unknown): Plan.Instance | undefined {
+  return isInstance(v) ? v : undefined;
+}
 
 /**
  * A job's Container is stopped when JobDomain has heard nothing for this long: what runs inside one
@@ -53,13 +73,14 @@ async function jobStart(of: {
   image: string | undefined;
   secret: string;
   door: string;
+  instance: Plan.Instance | undefined;
   env?: Readonly<Record<string, string>>;
 }): Promise<ContainerStartupOptions> {
   const trust = of.env ?? {};
   const names = Object.keys(trust);
   return {
     ...(of.image !== undefined ? { image: of.image } : {}),
-    instance: INSTANCE,
+    instance: of.instance ?? DEFAULT_INSTANCE,
     env: {
       GITHOST_RUNNER_SECRET: await runnerSecret(of.secret, of.door),
       GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}`,
@@ -77,4 +98,11 @@ async function jobStart(of: {
   };
 }
 
-export { JOB_LIMIT_MS, RUNNER_IDLE_MS, jobStart, runnerSecret };
+export {
+  DEFAULT_INSTANCE,
+  JOB_LIMIT_MS,
+  RUNNER_IDLE_MS,
+  instanceOf,
+  jobStart,
+  runnerSecret,
+};

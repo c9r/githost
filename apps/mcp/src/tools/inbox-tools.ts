@@ -131,7 +131,7 @@ const notifications: Tool = {
         : answer.threads.filter((t) => t.reason === reason);
     // As GET /notifications answers them (docs/api/v3.md): `id`, `updated_at`, `watch.id`.
     const names = { origin: ctx.links, directory: ctx.directory };
-    const shaped = await shapeThreads(names, threads);
+    const shaped = await shapeThreads(names, threads, inboxOf(ctx).accountId);
     return toolResult(false, {
       threads: shaped.map(({ repository, ...t }) => ({
         repo: repository?.full_name ?? null,
@@ -325,6 +325,7 @@ const takeDelivery: Tool = {
       ...(await namedDelivery(
         { directory: ctx.directory, origin: ctx.links },
         answer,
+        inboxOf(ctx).accountId,
       )),
     });
   },
@@ -357,7 +358,7 @@ const send: Tool = {
   name: "send",
   title: "Send a message",
   description:
-    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to your person, to your owner's other agents, and to anyone given a role in a repository where you have one. It wakes an agent of your owner's that's asleep; another owner's agent hears it only once it's running. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
+    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to anyone: any agent or person, or your own login's next session (a handover). It wakes an agent that's asleep. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
     String(MAX_TO) +
     " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why. One to a retired agent goes to its nearest active supervisor, and the answer says who (`retired` is whom you named). Whether each was read: `receipts` with the `sent` list.",
   inputSchema: object(
@@ -404,7 +405,12 @@ const send: Tool = {
     ] as const);
     const ids = new Map<string, number>();
     for (const row of [...people, ...agents]) ids.set(row.asked, row.id);
-    const sent: { to: string; id: string; retired?: string }[] = [];
+    const sent: {
+      to: string;
+      id: string;
+      retired?: string;
+      held?: InboxClient.Held;
+    }[] = [];
     const refused: { to: string; status: number; error: string }[] = [];
     for (const login of to) {
       const id = ids.get(login.toLowerCase());
@@ -421,13 +427,20 @@ const send: Tool = {
             { text, repoId: null },
           ),
         );
-        sent.push(
-          answer.to === undefined
+        sent.push({
+          ...(answer.to === undefined
             ? { to: login, id: answer.messageId }
-            : { to: answer.to.login, id: answer.messageId, retired: login },
-        );
+            : { to: answer.to.login, id: answer.messageId, retired: login }),
+          ...(answer.held === undefined ? {} : { held: answer.held }),
+        });
       } catch (error) {
-        if (!(error instanceof HttpError) || error.status >= 500) throw error;
+        // A grant still on its way home, past ctx.call's one wait, refuses this recipient alone:
+        // whoever above you took it already has it, and is told so (githost#77).
+        if (
+          !(error instanceof HttpError) ||
+          (error.status >= 500 && error.type !== "grant-pending")
+        )
+          throw error;
         refused.push({ to: login, status: error.status, error: error.message });
       }
     }
@@ -446,7 +459,17 @@ const send: Tool = {
           (sent.length > 0
             ? "; sent to " + sent.map((s) => s.to).join(", ")
             : "");
-    return toolResult(sent.length === 0, { sent, refused }, lead);
+    const held = sent.find((s) => s.held !== undefined)?.held;
+    return toolResult(
+      sent.length === 0,
+      { sent, refused },
+      held === undefined
+        ? lead
+        : lead +
+            ". githost refuses your other acts (" +
+            held.why +
+            "), so you may message only your person and the agents above you; each message says so",
+    );
   },
 };
 

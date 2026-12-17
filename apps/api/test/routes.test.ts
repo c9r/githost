@@ -147,6 +147,13 @@ function runnerWorld(): FakeWorld {
   });
 }
 
+/** A container start's login calls, with stand-ins: a digest that is no real one, a box that is no seal. */
+const LOGIN_BOOT = "11111111-1111-4111-8111-111111111111";
+const LOGIN_SEED = { seed: "a".repeat(64), box: "stand-in-box", expiresAt: 1 };
+const LOGIN_ASK = { seed: LOGIN_SEED, boot: LOGIN_BOOT };
+const LOGIN_RENEW = { seed: LOGIN_SEED, boot: LOGIN_BOOT, generation: 1 };
+const LOGIN_PUT = { ...LOGIN_RENEW, box: "stand-in-box-2", expiresAt: 2 };
+
 /** Each runner protocol route, a path that reaches it, its body, and whether the case is its worst. */
 const RUNNER_CALLS: readonly (readonly [
   string,
@@ -2418,6 +2425,84 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "GET",
+    route: "/api/admin/backup",
+    name: "a site administrator not yet verified reads the scheduled backup",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 200,
+          body: { running: false, last: null, report: null },
+        }),
+      });
+      await call(w, "GET", "/api/admin/backup", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/backup",
+    name: "a site administrator not yet verified starts the scheduled backup",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({ status: 200, body: { started: true, sha: "abc" } }),
+      });
+      await call(w, "POST", "/api/admin/backup?force=1", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/admin/instance",
+    name: "a site administrator not yet verified reads the instance's line",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 200,
+          body: {
+            version: null,
+            deployed_at: null,
+            backup: null,
+            backup_running: false,
+            deploy: null,
+          },
+        }),
+      });
+      await call(w, "GET", "/api/admin/instance", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/instance/deploy",
+    name: "a site administrator not yet verified records a deploy",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 201,
+          body: { version: "abc", outcome: "held", why: null, at: 1 },
+        }),
+      });
+      const raw = '{"version":"abc","outcome":"held","why":null}';
+      await call(w, "POST", "/api/admin/instance/deploy", {
+        auth: "Bearer " + w.accounts.admin.token,
+        raw,
+        headers: { "content-length": String(raw.length) },
+      });
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/api/admin/pitr",
     name: "a site administrator not yet verified recovers a repository",
@@ -2733,6 +2818,40 @@ const CASES: readonly Case[] = [
       await call(w, "GET", "/api/admin/accounts/mona%2Fscout", {
         auth: "Bearer " + w.accounts.admin.token,
       });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/v3/admin/accounts/:login/refused",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const res = await call(w, "GET", "/api/v3/admin/accounts/mona/refused", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      expect(res.status).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/v3/admin/accounts/:login/refused/replay",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const res = await call(
+        w,
+        "POST",
+        "/api/v3/admin/accounts/mona/refused/replay",
+        {
+          auth: "Bearer " + w.accounts.admin.token,
+          body: { stream: { kind: "account", id: 9 }, seq: 3 },
+        },
+      );
+      expect(res.status).toBe(200);
       return w;
     },
   },
@@ -3246,13 +3365,19 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
-  ...[
-    "/api/runner/claude",
-    "/api/runner/claude/used",
-    "/api/runner/ended",
-    "/api/runner/ran",
-  ].map((path): Case => ({
-    method: "POST",
+  ...(
+    [
+      ["POST", "/api/runner/claude"],
+      ["POST", "/api/runner/claude/used"],
+      ["POST", "/api/runner/ended"],
+      ["POST", "/api/runner/ran"],
+      ["POST", "/api/runner/claude-login", LOGIN_ASK],
+      ["PUT", "/api/runner/claude-login", LOGIN_PUT],
+      ["POST", "/api/runner/claude-login/lease", LOGIN_RENEW],
+      ["DELETE", "/api/runner/claude-login/lease", { boot: LOGIN_BOOT }],
+    ] as const
+  ).map(([method, path, body]: readonly [string, string, object?]): Case => ({
+    method,
     route: path,
     name: "a container's claim that doesn't verify",
     exact: true,
@@ -3260,10 +3385,10 @@ const CASES: readonly Case[] = [
       const w = fakeWorld({
         account: () => ({ status: 401, body: { message: "no" } }),
       });
-      await call(w, "POST", path, {
+      await call(w, method, path, {
         auth: "Bearer v2.forged.signature",
         headers: { "x-githost-owner": "9" },
-        body: { agent: 9 },
+        body: body ?? { agent: 9 },
       });
       return w;
     },
@@ -4533,6 +4658,10 @@ describe("each route's subrequest bound", () => {
       "POST /api/orgs": 7,
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
+      "GET /api/admin/backup": 5,
+      "POST /api/admin/backup": 5,
+      "GET /api/admin/instance": 5,
+      "POST /api/admin/instance/deploy": 5,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/admin/signin": 5,
@@ -4583,6 +4712,10 @@ describe("each route's subrequest bound", () => {
       "GET /api/runner": 4,
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
+      "POST /api/runner/claude-login": 2,
+      "PUT /api/runner/claude-login": 2,
+      "POST /api/runner/claude-login/lease": 2,
+      "DELETE /api/runner/claude-login/lease": 2,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,

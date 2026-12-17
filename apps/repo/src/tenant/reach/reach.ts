@@ -215,7 +215,13 @@ interface AgentKeyRepo {
    * owner's, whose Tenant wasn't asked.
    */
   readonly mayTakeAway: boolean | null;
-  readonly keys: readonly Keys.Given[];
+  readonly keys: readonly AgentKey[];
+}
+
+/** A key an agent was given, with who gave it by name. */
+interface AgentKey extends Keys.Given {
+  /** A person's login or an agent's `owner/name`; null for one the directory doesn't have now. */
+  readonly givenByLogin: string | null;
 }
 
 /**
@@ -351,21 +357,14 @@ interface TeamsExpandAnswer {
   readonly next: number | null;
 }
 
-/** `POST /reach/together`: two accounts. */
-interface TogetherBody {
-  readonly accounts: readonly [number, number];
-}
-
-interface TogetherAnswer {
-  /** One repository here gave each of them a role. */
-  readonly together: boolean;
-  /** The other Tenants each stands in, in the body's order; empty for one not homed here. */
-  readonly elsewhere: readonly [readonly number[], readonly number[]];
-}
-
 interface WhichAnswer {
   readonly members: readonly number[];
   readonly owners: readonly number[];
+  /**
+   * How the principal asking stands here, as the Tenant judged it inside (an agent through its
+   * grant and its owner, #64): null for a service caller. An outsider is answered 404 before this.
+   */
+  readonly caller: "owner" | "member" | null;
 }
 
 interface MemberPut {
@@ -740,6 +739,7 @@ const countedAs = (
 ): number => countsAs?.accountId ?? accountId;
 
 export type {
+  AgentKey,
   AgentKeyUses,
   AgentKeyRepo,
   KeyGrant,
@@ -779,8 +779,6 @@ export type {
   GrantAnswer,
   RoleGrant,
   WhichBody,
-  TogetherAnswer,
-  TogetherBody,
   WhichAnswer,
   TeamsWhichBody,
   TeamsWhichAnswer,

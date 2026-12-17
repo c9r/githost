@@ -156,6 +156,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     agent: { agent: "mona/scout" },
     set_goal: { agent: "scout", goal: null },
     stop_agent: { agent: "scout" },
+    suspend_agent: { agent: "scout", why: "looping" },
+    lift_suspension: { agent: "scout" },
     remove_folder: { agent: "scout", path: "program/.git" },
     set_grant: {
       agent: "scout",
@@ -164,6 +166,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     renew_agent: { agent: "scout" },
     retire_agent: { agent: "scout" },
     reassign: { agent: "scout", to: "mona/lookout" },
+    adopt: { agent: "scout" },
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
@@ -580,6 +583,15 @@ function accountAnswer(s: Sent): Answer {
   if (s.path === "/whoami") return { status: 200, body: WHO };
   if (s.path.endsWith("/reassign"))
     return { status: 202, body: { agent: SCOUT, to: SCOUT + 1 } };
+  if (s.path === "/creator")
+    return {
+      status: 200,
+      body: {
+        accountId: SCOUT,
+        creatorId: SCOUT + 1,
+        chain: [SCOUT + 1],
+      } satisfies Agents.Adopted,
+    };
   if (s.path.startsWith("/agents?"))
     return {
       status: 200,
@@ -601,6 +613,8 @@ function accountAnswer(s: Sent): Answer {
     return { status: 204, body: null };
   if (s.path === "/remove" && s.method === "POST")
     return { status: 202, body: { job: "j1" } };
+  if (s.path === "/stop" && s.method === "DELETE")
+    return { status: 204, body: null };
   if (s.path === "/stop" && s.method === "PUT")
     return {
       status: 200,
@@ -624,6 +638,7 @@ function accountAnswer(s: Sent): Answer {
               grant: null,
               version: 2,
               covers: null,
+              chosen: null,
             } satisfies Agents.GrantAnswer),
     };
   if (s.path === "/session" || s.path === "/session/goal")
@@ -1253,6 +1268,7 @@ function repoAnswer(s: Sent): Answer {
         head: textOr(at(s.body, "expectedHead"), HEAD),
         group: null,
         checks: null,
+        waitingAhead: false,
       } satisfies MergeQueue.EntryVal,
     };
   if (
@@ -1504,6 +1520,14 @@ const SINCE: Tenant.Status.Since = {
       title: "Carriers drop on retry",
       head: null,
     },
+    {
+      at: Date.UTC(2026, 11, 3, 3),
+      repoId: 501,
+      kind: "releases.published",
+      subject: { kind: "release", id: "12" },
+      title: null,
+      head: null,
+    },
   ],
   more: false,
   retainedSince: 0,
@@ -1524,6 +1548,7 @@ const SCOUT_FAILED: Tenant.Feed.AgentStats = {
     why: "start",
     until: null,
     detail: "git clone: could not read from remote repository",
+    by: null,
     at: Date.UTC(2026, 11, 16, 9),
   },
 };
@@ -4139,6 +4164,7 @@ describe("the supervisor tools", () => {
                 next: null,
                 retainedSince: 0,
                 unheard: null,
+                latest: null,
               } satisfies Tenant.Timeline.Page,
             }
           : tenantAnswer(s),
@@ -4275,6 +4301,7 @@ describe("the supervisor tools", () => {
       next: "1.1.1.1",
       retainedSince: 0,
       unheard: null,
+      latest: null,
     };
     // With a kind newer than this tool among them: off Timeline.Event on purpose, as a newer Tenant
     // would send it.
@@ -4413,6 +4440,7 @@ describe("the supervisor tools", () => {
                 },
                 version: 7,
                 covers: null,
+                chosen: null,
               } satisfies Agents.GrantAnswer,
             }
           : accountAnswer(s),
@@ -4992,6 +5020,50 @@ describe("send", () => {
     });
     expect(at(many.body, "result", "isError")).toBe(true);
   });
+
+  it("says when a message went through though the agent's other acts are refused, and keeps a grant on its way home to one recipient's refusal", async () => {
+    const held: Inbox.Held = {
+      state: "grant-not-home",
+      why: "its grant hasn't reached its home, so it may do nothing else",
+    };
+    const w = fakeWorld({
+      inbox: (s) =>
+        s.name === "i102"
+          ? {
+              status: 503,
+              body: {
+                type: "grant-pending",
+                message:
+                  "This agent's grant version 4 hasn't reached its home yet",
+              },
+            }
+          : {
+              status: 201,
+              body: { messageId: "m-1", held } satisfies Inbox.MessageAnswer,
+            },
+    });
+    const r = await callTool(w, w.accounts.agent.token, "send", {
+      to: ["mona/scout", "hubot"],
+      text: "stuck: please save my grant again",
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      sent: [{ to: "mona/scout", id: "m-1", held }],
+      refused: [
+        {
+          to: "hubot",
+          status: 503,
+          error: "This agent's grant version 4 hasn't reached its home yet",
+        },
+      ],
+    });
+    // The pending one is asked again once, after its wait (ctx.call), and the others never.
+    expect(
+      w.repoCalls().map((s) => (s.path === "/messages" ? s.name : "")),
+    ).toEqual(["", "i" + String(SCOUT), "i102", "i102"]);
+    expect(JSON.stringify(r.body)).toContain(
+      "you may message only your person and the agents above you",
+    );
+  });
 });
 
 describe("receipts", () => {
@@ -5397,6 +5469,12 @@ describe("status_since", () => {
           kind: "issues.opened",
           number: 9,
           title: "Carriers drop on retry",
+        },
+        // A release's id isn't a number anyone names it by: the plugin would call it "issue #12".
+        {
+          at: "2026-12-03T03:00:00.000Z",
+          repo: "mona/kiosk",
+          kind: "releases.published",
         },
       ],
       more: false,

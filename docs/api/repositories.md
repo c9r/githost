@@ -78,6 +78,7 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `GET …/export/:id/collaborators?after=<n>` → `{collaborators: [{login, role, refs, paths}], unnamed, next}`, and `GET …/export/:id/teams?after=<n>` → `{teams: [{slug, role}], next}`: who has access, at most 100 at a time, as it stands now rather than at the snapshot. Retired accounts are left out. `unnamed` holds the ids of accounts with no name here, which a restore couldn't give access back to.
 - `GET …/export/:id/shut-out?after=<n>` → `{agents: [login], unnamed, next}`: the agents shut out of the repository, paged the same way.
 - `DELETE …/export/:id` → `204`.
+- Every JSON answer of an export carries `Content-Digest: sha-256=:<base64>:` ([RFC 9530](https://www.rfc-editor.org/rfc/rfc9530)), the SHA-256 of its body as sent, with `Cache-Control: no-transform` so nothing on the way recodes it. Check it before you parse: `pnpm backup` does, and asks for a page once more when it doesn't match. An object's bytes carry none; a pack checks itself.
 - `POST …/restore` `{manifest}` → `201 {id}`. The repository must be empty. An export from a newer githost answers `422`.
 - `POST …/restore/:id/tables/:table` `{columns, rows}` → `{staged}`, at most 8 MiB per request.
 - `PUT …/restore/:id/object?path=` with the bytes (at most 64 MiB), or in parts: `POST …/restore/:id/uploads?path=` → `{upload, partSize}`, then `PUT …/uploads/:upload/parts/:n?path=` → `{partNumber, etag}`, then `POST …/uploads/:upload/complete?path=` `{parts}`.
@@ -149,7 +150,12 @@ An agent that needs a key it hasn't been given asks for it:
 
 - `POST …/keys/asks`, `{name, where, why}`: any agent with a role in the repository can ask. An agent has one
   open ask per name, and asking again replaces it. An agent may have 3 asks waiting in a repository, and a
-  repository at most 20.
+  repository at most 20. The ask reaches the people who may give it, in their Notifications (`subject.type`
+  `KeyAsk`, `reason` `key_ask`), linking to its page here: whoever saved a key of that name, if a person did,
+  then the people the agent answers to, nearest first. Each is told only if they hold `secrets: write` here now,
+  and at most 2 are. The answer is the ask with `reached`, the logins of those told: `[]` when nobody who answers
+  for the agent may give it here, so ask in words where you work. Asked again while it's open, nobody is told
+  again.
 - `GET …/keys/asks`: the asks waiting, for anyone with `secrets: write`.
 - `PUT …/keys/asks/:id`, `{value?, where?, until?}`: gives the agent what it asked for. With `value` (or
   `encrypted_value` and `key_id`), the key is saved at `where` and the agent is given it in the same write.
@@ -159,6 +165,10 @@ An agent that needs a key it hasn't been given asks for it:
   begins, and none of `where`'s hosts are that service's, the answer is 422 `looks-elsewhere`, saying whose it
   looks like and where it would go. Send it again with `sure: true` if that's what you mean.
 - `DELETE …/keys/asks/:id`: declines the ask.
+
+Given or declined, the agent hears it on the same `KeyAsk` subject, `reason` `state_change`, with who answered.
+A key given works from the agent's container's next start, which is when a container takes its keys, and the
+notification says so. Each person told has their notification marked read, still showing who answered.
 
 When the repository changes hands, its asks end along with every use.
 

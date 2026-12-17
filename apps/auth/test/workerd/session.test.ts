@@ -1248,7 +1248,7 @@ describe("starting", () => {
 });
 
 describe("stopping", () => {
-  it("bumps the grant version, then queues the runner's stop; a runner with nothing to stop ends it", async () => {
+  it("ends the session alone, the agent unsuspended: it queues the runner's stop; a runner with nothing to stop ends it", async () => {
     await world();
     const id = await started();
     await move(moveOf(id, 1, "running"));
@@ -1263,7 +1263,11 @@ describe("stopping", () => {
       null,
     );
     expect(stop.status).toBe(204);
-    expect(await version()).toBe((before ?? 0) + 1);
+    // Not suspended: its grant, and every token it holds elsewhere, are as they were.
+    expect(await version()).toBe(before);
+    expect(
+      await inAccount(AGENT, (c) => StopSql.selectMark(c.sql, AGENT)),
+    ).toBeUndefined();
     expect(await newest()).toMatchObject({
       state: "stopping",
       endedBy: ACCOUNTS.person,
@@ -1287,7 +1291,7 @@ describe("stopping", () => {
       { spec: { kind: "stop", session: id } },
       { spec: { kind: "stop", session: id } },
     ]);
-    expect(await version()).toBe((before ?? 0) + 1);
+    expect(await version()).toBe(before);
     // A refusal that doesn't say it's gone leaves it stopping.
     await nextEnqueue({ refuse: "jobs-full" });
     expect(
@@ -1804,9 +1808,10 @@ describe("a stopped agent", () => {
   const stoppedIn = async (): Promise<unknown> =>
     field((await as("person", "GET", "/tree")).body, "stopped");
 
-  it("records its stop and the start that lifts it in its audit log, and copies both to its home", async () => {
+  it("records its suspension and the lift in its audit log, and copies both to its home", async () => {
     await world();
     expect((await as("person", "PUT", "/stop")).status).toBe(200);
+    expect((await as("person", "DELETE", "/stop")).status).toBe(204);
     const id = await started();
     await move(moveOf(id, 1, "running"));
     // Who did it, by id, as what; never a login or the why. (Its making and grant come first.)
@@ -1845,12 +1850,12 @@ describe("a stopped agent", () => {
       "a" + String(AGENT),
     ]);
     const sent = field(copies[0]?.body, "copies");
-    // Its making and first grant, then the stop and the start that lifted it.
+    // Its making and first grant, then the suspension and its lift.
     expect(Array.isArray(sent) ? sent.length : 0).toBe(4);
     expect(await inAccount(AGENT, (c) => AuditSql.drained(c.sql))).toBe(true);
   });
 
-  it("is stopped by every token of its own, and works again with the same ones once it's started", async () => {
+  it("is suspended for every token of its own, isn't started so, and works again with the same ones once lifted", async () => {
     await world();
     const own = await rawToken("agent", "personal", "agent");
     expect(await sealedStop(own)).toBeUndefined();
@@ -1882,7 +1887,14 @@ describe("a stopped agent", () => {
     // Its session gone, it's still stopped.
     await move(moveOf(id, 2, "ended", { why: "stopped" }));
     expect(await sealedStop(own)).toEqual(by);
-
+    // A start doesn't lift it: that's its own act, and says who suspended it.
+    const refused = await start({ resume: true });
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      type: "suspended",
+      message: matching(/^Suspended by mona at .*: lift it first/),
+    });
+    expect((await as("person", "DELETE", "/stop")).status).toBe(204);
     const again = await started({ resume: true });
     expect(field((await jobs()).at(-1), "spec", "kind")).toBe("resume");
     expect(await sealedStop(own)).toBeUndefined();
@@ -1906,18 +1918,13 @@ describe("a stopped agent", () => {
     expect((await as("person", "DELETE", "/stop")).status).toBe(204);
   });
 
-  it("stays stopped when the start that would lift it is refused, or another stop comes meanwhile", async () => {
+  it("stays suspended when a start is asked, and a lift sees another suspension that came meanwhile", async () => {
     await world();
     const own = await rawToken("agent", "personal", "agent");
     await as("person", "PUT", "/stop");
     const first = await sealedStop(own);
-    // Its runner refuses the start from the queue: the start fails, and the stop it lifted stands again.
-    await nextEnqueue({ refuse: "revoked" });
-    expect((await start()).status).toBe(202);
-    expect(await newest()).toMatchObject({
-      state: "ended",
-      endedWhy: matching(/^failed: /),
-    });
+    expect((await start()).status).toBe(409);
+    expect(await jobs()).toEqual([]);
     expect(await sealedStop(own)).toEqual(first);
     await inAccount(AGENT, (c) => {
       const before = StopOps.markOf(c);
@@ -1987,24 +1994,23 @@ describe("a stopped agent", () => {
     });
   });
 
-  it("of an organization: an owner's stop waits for an owner, and a maker who left can neither stop nor start it", async () => {
+  it("of an organization: an owner's suspension waits for an owner, and a maker who left can neither suspend nor start it", async () => {
     await world();
     expect((await construct("stranger")).status).toBe(201);
     // Headed by someone other than the account that owns it, as an organization's is.
     await setChain("agent", ["stranger"]);
     await setMembers("person", ["admin"], ["admin", "stranger"]);
     expect((await as("admin", "PUT", "/stop")).status).toBe(200);
-    for (const [method, path, body] of [
-      ["POST", "/session", startBody()],
-      ["DELETE", "/stop", null],
-    ] as const) {
-      const refused = await as("stranger", method, path, body);
-      expect(refused.status, path).toBe(403);
-      expect(refused.body).toMatchObject({
-        type: "stopped",
-        message: matching(/an owner of its organization/),
-      });
-    }
+    // Its maker can't lift it, and a start is refused while it stands.
+    const refused = await as("stranger", "DELETE", "/stop");
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({
+      type: "stopped",
+      message: matching(/an owner of its organization/),
+    });
+    expect((await as("stranger", "POST", "/session", startBody())).status).toBe(
+      409,
+    );
     expect((await as("admin", "DELETE", "/stop")).status).toBe(204);
     // An owner outside its chain reads its sessions, as it reads and funds its budget.
     expect((await as("admin", "GET", "/session/list")).status).toBe(200);
@@ -2161,12 +2167,14 @@ describe("goal and role", () => {
     await world();
     const first = await started({ role: role("lead") });
     expect(await guideText()).toBe("Lead it.");
+    // Read from the agent's queue for its starter by id: a person has no owner to send (an
+    // agent starter's is where the Repo finds its grant, canStill).
     expect(
       await runInDurableObject(
         env.RepoDomain.getByName("r" + String(PROGRAM)),
         (_i, state) => state.storage.get("guideFor"),
       ),
-    ).toEqual({ owner: null, armed: null });
+    ).toEqual({ owner: null });
     await move(moveOf(first, 1, "running"));
     await program({ lead: "Lead it well." });
     const renewed = await start({ fresh: true, goal: null });
@@ -3337,7 +3345,7 @@ describe("a session's moments, for its supervisors", () => {
 });
 
 describe("the wake check", () => {
-  it("wakes an asleep session for its tree; asks once about anyone else; a teammate is trusted", async () => {
+  it("wakes an asleep session for its tree and for anyone's message, its own included; asks once about anyone else; a teammate is trusted", async () => {
     await world();
     expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
     const id = await started();
@@ -3382,7 +3390,7 @@ describe("the wake check", () => {
       wokenBy: stranger,
       wokenAt: expect.any(Number) as unknown,
     });
-    // A message from under the same root.
+    // A message from anyone.
     expect(
       await wakeCheck({
         authors: [stranger],
@@ -3391,7 +3399,8 @@ describe("the wake check", () => {
       }),
     ).toMatchObject({ wake: true, ask: null });
     // An agent of the same owner, whatever its chain (an organization's agents made by different
-    // members): a message wakes it, anything else doesn't; another owner's agent wakes nothing.
+    // members): a message wakes it, anything else doesn't. Another owner's agent's message wakes it
+    // too (githost#105: anyone may message anyone), and its mention doesn't.
     const peer = {
       id: stranger,
       chain: [ACCOUNTS.admin],
@@ -3411,13 +3420,29 @@ describe("the wake check", () => {
         asked: peer,
       }),
     ).toEqual({ wake: false, why: "not-trusted" });
+    const outsider = { ...peer, chain: [ACCOUNTS.org], ownerId: ACCOUNTS.org };
     expect(
       await wakeCheck({
         authors: [stranger],
         reasons: ["message"],
-        asked: { ...peer, ownerId: ACCOUNTS.org },
+        asked: outsider,
+      }),
+    ).toMatchObject({ wake: true, ask: null });
+    expect(
+      await wakeCheck({
+        authors: [stranger],
+        reasons: ["mention"],
+        asked: outsider,
       }),
     ).toEqual({ wake: false, why: "not-trusted" });
+    // A stranger's message wakes it without asking about them first.
+    expect(
+      await wakeCheck({ authors: [stranger], reasons: ["message"] }),
+    ).toMatchObject({ wake: true, ask: null });
+    // Its own message, a handover from its earlier session to its next, wakes it.
+    expect(
+      await wakeCheck({ authors: [AGENT], reasons: ["message"] }),
+    ).toMatchObject({ wake: true, ask: null });
     // A teammate the producer judged: trusted, in one call.
     expect(
       await wakeCheck({ authors: [stranger], writer: stranger }),
@@ -3816,7 +3841,7 @@ describe("a session's token", () => {
     expect((await verify()).status).toBe(401);
   });
 
-  it("from the stop, only reads, reports its usage and saves its work; one verified just before is stale", async () => {
+  it("from the suspension, only reads, reports its usage and saves its work; one verified just before is stale", async () => {
     await world();
     const id = await started();
     await move(moveOf(id, 1, "running"));
@@ -3842,9 +3867,8 @@ describe("a session's token", () => {
     const before = await verified();
     expect((await principalIn(before)).stopped).toBeUndefined();
     expect(
-      (await call(AGENT, await seal("person"), "DELETE", "/session", null))
-        .status,
-    ).toBe(204);
+      (await call(AGENT, await seal("person"), "PUT", "/stop", null)).status,
+    ).toBe(200);
 
     const after = await verified();
     expect((await principalIn(after)).stopped).toEqual({
@@ -4775,8 +4799,8 @@ describe("each route's calls, within its row", () => {
         },
         // The goal's repository and the role's program: each its id from the directory (not a
         // Domain's call), then its Repo (the program's only asked whether the guide may be read).
-        // It's stopped (below), so its home hears the start; its runner hears from its queue.
-        [home, self, "r" + String(SITE), "r" + String(PROGRAM), owner, home],
+        // Its runner hears from its queue.
+        [home, self, "r" + String(SITE), "r" + String(PROGRAM), owner],
       ],
       [
         "PUT /session/goal",
@@ -4808,12 +4832,13 @@ describe("each route's calls, within its row", () => {
       ],
       [
         "DELETE /session",
+        (a) => SessionOps.endSession(a, Date.now()),
+        [home, self, home, runner],
+      ],
+      [
+        "PUT /stop",
         async (a) => {
-          await SessionOps.stopAgent(a, {
-            now: Date.now(),
-            sessionOnly: true,
-            why: "",
-          });
+          await SessionOps.stopAgent(a, { now: Date.now(), why: "" });
         },
         [home, self, home, runner],
       ],
@@ -4822,27 +4847,7 @@ describe("each route's calls, within its row", () => {
         (a) => SessionOps.liftStop(a, Date.now()),
         [home, self, home],
       ],
-      [
-        "PUT /stop",
-        async (a) => {
-          await SessionOps.stopAgent(a, {
-            now: Date.now(),
-            sessionOnly: false,
-            why: "",
-          });
-        },
-        [home, self, home, runner],
-      ],
     ];
-    const stop = await counted(admin, async (a) => {
-      await SessionOps.stopAgent(a, {
-        now: Date.now(),
-        sessionOnly: false,
-        why: "",
-      });
-    });
-    // No session yet, so no runner to tell.
-    expect(stop).toEqual([home, self, home]);
     for (const [key, run, expected] of runs) {
       if (key === "PUT /session/goal") await move(moveOf(id, 1, "asleep"));
       const calls = await counted(admin, run);

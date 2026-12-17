@@ -78,7 +78,7 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `token`, shown once. Its login is `<owner>/<name>`: ana's `{"name": "reviewer"}` is
   `ana/reviewer`. `grant` is the most it may ever do, in a fine-grained token's shape:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
-"refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. It may
+  "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. It may
   also carry `"budget_usd"`, what the agent may spend ([Budgets](runners.md#budgets)), and
   `"make_repositories": true`, that it may make repositories (below). Any other field
   is `422`, so nothing you ask for is dropped. If making one fails partway, the same request finishes
@@ -92,7 +92,7 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `POST /api/v3/agents/:owner/:name/revoke`: its person owner, an owner of its organization, or a
   site administrator (`POST …/restore` brings it back). Every token it has ends, and
   the agent stays revoked: git, the API and MCP answer `401` for it, and say `This agent was revoked
-at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
+  at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
   `409 "agent revoked"`. Its name, grants and history stay. A session a runner is running is
   [stopped](runners.md#start-an-agent-on-a-runner) too, once the runner hears: until then it can go
   on working and spending on that computer, cut off from githost. What it hadn't pushed stays there.
@@ -100,7 +100,7 @@ at <time>` to a token it held (never who revoked it, or why). Minting it a token
   itself is stopped by the time you see the `204`. Those below it stop just after, 8 at a time on
   each agent's own schedule, every level at once: typically within a second, or a few for a wide
   tree. While it runs, `GET
-/api/v3/users/:login` shows `cascade: {"kind": "revoke", "started_at", "revoked"}`
+  /api/v3/users/:login` shows `cascade: {"kind": "revoke", "started_at", "revoked"}`
   (`revoked`: how many of its agents it has reached), `null` after. Restoring an agent brings back
   that agent only; the agents below it stay revoked until each is restored.
 - `POST /api/v3/user/agents/:login/restore` → `Agent`. It may authenticate again, with new
@@ -159,24 +159,27 @@ An agent's **creator** is whoever made it: a user, an org's owner (for an org's 
 another agent. Its **chain** is its creator, its creator's creator, and so on up to a user (at
 most 8). `agent_owner` stays the namespace and billing root: an agent's agents have its owner.
 
-- **An agent makes one** with `POST /api/v3/user/agents` `{"name", "display_name"?, "grant"}`, with its
+- **An agent makes one** with `POST /api/v3/user/agents` `{"name", "display_name"?, "grant"?}`, with its
   own full-access token or its session's token; a fine-grained one is `403`. The new agent is its
-  owner's, a user's or an org's: `<owner>/<name>`. (On `/orgs/:org/agents` an agent is `403`.) The `grant` is required, and is what the new agent may do at most:
+  owner's, a user's or an org's: `<owner>/<name>`. (On `/orgs/:org/agents` an agent is `403`.) The `grant` is what the new agent may do at most:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
-"refs"?: [pattern, …≤20], "paths"?: [path, …≤64], "expires_at"?: ISO 8601}`, the fine-grained token's shape. It must lie
-  within the creator's own grant: a wider permission, another repository, a ref pattern that isn't
-  one of the creator's, a path outside the creator's `paths` ([Path grants](auth.md#path-grants)) or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
-  the excess. A user (or org owner) may give a grant too; without one, the agent does what its
-  roles allow. The `201 Agent` also has `chain` `[{"login", "id", "type"}]` and `grant`.
-  The grant may also carry `"budget_usd"`: what the agent may spend, which narrows the same way
+  "refs"?: [pattern, …≤20], "paths"?: [path, …≤64], "expires_at"?: ISO 8601}`, the fine-grained token's shape
+  ([Path grants](auth.md#path-grants)). **Grants don't nest:** it may be anything the owner allows,
+  wider than the maker's own. Left out, it's the maker's own grant. Only a grant a person chose for the
+  maker bounds it, and the new agent inherits that choice ([An agent's grant](#an-agents-grant)):
+  anything beyond it is `403` `chosen`, naming the excess. A user (or org owner) may give a grant too;
+  that's their choice for the agent. Without one, the agent does what its roles allow. The
+  `201 Agent` also has `chain` `[{"login", "id", "type"}]` and `grant`.
+  The grant may also carry `"budget_usd"`: what the agent may spend, out of the maker's own
   ([Budgets](runners.md#budgets)); the answer shows it as `budget`. An agent that has a budget must give
   one, at most what it has left.
 - **Making agents is a permission: `"agents": "write"`.** An agent whose grant leaves it out can't make
   an agent, or start, resume or renew a session of one: `403`, naming what's missing. It can't give it
   either. Taking it away ends nothing: the agents it made stay, their sessions go on, and it can still
   steer, stop and retire them. An agent with no grant has it. `"read"` isn't a level of it (`422`).
-- **Narrowing carries down.** When an agent's grant is narrowed, each agent it made keeps only what
-  still lies within it, and theirs after them, typically within seconds. Their budgets stay.
+- **A person's choice carries down.** When a person sets an agent's grant, each agent it made keeps
+  only what lies within it, and theirs after them, typically within seconds. Their budgets stay. When
+  an agent sets another's grant, the agents below are left as they are ([An agent's grant](#an-agents-grant)).
   An agent's `GET /api/v3/user/agents` lists the agents it made. For how each stands
   (running, asleep, unheard, …), ask for [its sessions](runners.md), or use MCP's `agents`.
 - **An agent an agent made needs no role of its own.** It acts with its maker's role on each
@@ -189,13 +192,15 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   An agent a user made holds only the roles
   it's given, so when a maker retires and a user takes its place in the chain, the agent needs its
   own. The collaborators list shows such an agent with `sources` `[{"kind": "maker", "maker":
-<login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
+  <login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
   made with it, whatever its maker's role; `PUT` with a role lets it back in. (In a repository of
   another owner's than the agent's, the list knows it once it has been there, for 30 days after.)
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for
   its agents), then within its grant (a private repository outside the grant: `404`; a permission
-  outside it: `403 "outside this agent's grant: …"`). A public repository outside the grant, it
+  outside it: `403 "outside this agent's grant: …"`). In an organization's repositories, an
+  organization's agent's grant is its role, and the agents above it don't cap it there; the person
+  at its chain's root still does. A public repository outside the grant, it
   reads as a signed-out visitor does, and every write there is `403`
   ([Fine-grained tokens](auth.md#fine-grained-tokens)). What it lists matches: `/user/repos`,
   and the activity feeds show an agent only the repositories in its grant, and
@@ -226,8 +231,14 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 
 ### An agent's grant
 
-What an agent may do at most. Its owner can make it wider or narrower at any time: a person for their
-own agents, any owner of the organization for its agents.
+What an agent may do at most. Grants don't nest: an agent's grant may be wider than its creator's.
+Who may set it, wider or narrower, at any time:
+
+- its owner: a person for their own agents, any owner of the organization for its agents;
+- an agent above it in its chain;
+- any other agent of the same owner with `agents: write` that isn't under it, a person's agents as
+  well as an organization's. Such an agent may also start, steer, wake, fund and retire any of its
+  owner's agents that isn't above it, whatever its own grant holds.
 
 - `GET /api/v3/agents/:owner/:name/grant` → `{"login", "id", "version", "grant", "unlisted_repositories"}`.
   `grant` is `{"permissions", "repositories", "refs", "paths", "expires_at"}`, or `null` for an agent
@@ -240,39 +251,54 @@ own agents, any owner of the organization for its agents.
   read. `"grant": null` removes the limit. An `expires_at` the agent has is put off or lifted only by
   someone signed in: on a token that's `403` `end-kept`, though it may bring the end nearer.
 
-It takes a session you signed in to, a full-access token, or a token with
+A person sets it from a session they signed in to, a full-access token, or a token with
 [**Agents: write**](auth.md#managing-an-organizations-agents). That last one can't set or remove a
-`null` grant. An agent never sets its own, nor do its sessions or a connected app.
+`null` grant. An agent sets it from its full-access token or its session's. An agent never sets its
+own, nor does a person's session token or a connected app.
 
-A grant has to fit inside the grant of the agent that made this one: `422` names what doesn't. Narrowing
-an agent narrows the agents it made within seconds; widening it leaves them as they are. The change
-applies from the agent's next request. `503` `grant-undelivered` means it's saved and the agent is paused
+**A person's choice holds.** A grant a person sets, or gives an agent when they make it, is recorded
+as their choice, with who made it and when. From then on, an agent that writes this agent's grant may
+add only what lies within the chosen grant, and within the grant a person chose for the writing agent
+itself, if any. Narrowing, and keeping what the agent already has, are always allowed. Anything more is
+`403` `chosen`: "A person chose this grant on <when>, and only a person who manages it widens it past
+that (<what>)". Only a person who manages the grant writes past it; their write is a new choice, and
+`"grant": null` from a person clears it. The agents a chosen agent makes inherit its choice.
+
+When a person sets an agent's grant, each agent it made keeps only what lies within it, holds that as
+its own choice, and passes it on, within seconds. When an agent sets another's grant, the agents below
+it are left as they are. The change applies from the agent's next request. `503` `grant-undelivered` means it's saved and the agent is paused
 until its home has it, which is retried for you. A revoked agent's grant can be set before you restore
 it; a retired one's can't (`409`).
 
-### Stopping an agent
+### Stopping a session, and suspending an agent
 
-- `POST /api/v3/users/:agent/stop` (no body) stops it, with a session on a runner or without one. →
-  `202` `{"stopped": {"reason": "stopped", "by", "at"}, "session": {"id", "state"} | null}`. From its
-  next request every token of the agent's own can read, and save its work to a new
-  `ended/<agent>/…` branch. Anything else is `403` `agent-stopped`, saying who stopped it and when.
-  Stopping it again changes nothing, and asks its runner again if the session hasn't ended. `503`
-  `grant-undelivered` means the stop stands, and the agent can do nothing until its home has it.
-  `422` for a retired agent: its session is stopped already, and CI runs it started before that finish.
-  Revoke it to cut those off from githost, or cancel them.
-- `GET /api/v3/users/:agent` shows `stopped: {"reason": "stopped", "by", "at"}` while it stands.
-- Starting the agent ([Runners](runners.md#start-an-agent-on-a-runner)) lifts the stop.
-  `DELETE /api/v3/users/:agent/stop` → `204` lifts it without starting a session, for an agent that
-  works outside githost.
+Two acts, kept apart:
 
-Stopping an agent passes the agents it made up to its own creator, a person or an agent, typically
-within seconds: each answers to that creator from then on, its chain shortened by one, and takes its
-budget along. The stopped agent's budget and `allotted` both come down by what they held, so its
-headroom stays as it was, and the creator's allotment to it moves onto theirs. Retired ones stay.
-Starting it again doesn't bring them back; its creator can hand them back with MCP's `reassign`. Only
-a stop does this: a session that goes to sleep or ends on its own leaves them where they are.
+- **Stopping a session** (`POST /api/v3/users/:agent/sessions/:id/stop`, [Runners](runners.md))
+  ends that session: its runner pushes its work and ends it. Only that: the agent goes on acting
+  from anywhere else it runs, and the agents it made stay its own. Moving an agent between machines
+  is a stopped session and a start elsewhere.
+- **Suspending the agent**, for one misbehaving: `POST /api/v3/users/:agent/stop`, with
+  `{"why"}` or no body. → `202` `{"stopped": {"reason": "stopped", "by", "at", "why"}, "session":
+  {"id", "state"} | null}`. From its next request, wherever it runs, every token of the agent's own
+  can read, and save its work to a new `ended/<agent>/…` branch. Anything else is `403`
+  `agent-stopped`, saying who suspended it and when. A session it has is stopped too, its next call to
+  Claude is refused, its running CI jobs are cancelled at their next report, and its auto-merges and
+  merge queue entries are put down when they're next read or tried. Suspending it
+  again changes nothing, and asks its runner again if the session hasn't ended. `503`
+  `grant-undelivered` means the suspension stands, and the agent can do nothing until its home has
+  it. `422` for a retired agent: its session is stopped already, and CI runs it started before that
+  finish. Revoke it to cut those off from githost, or cancel them.
+- `GET /api/v3/users/:agent` shows `stopped: {"reason": "stopped", "by", "at", "why"}` while it's
+  suspended.
+- A suspended agent isn't started: `409` `suspended`, saying who suspended it and when.
+  `DELETE /api/v3/users/:agent/stop` → `204` lifts it, starting nothing: whoever suspended it, or
+  someone level with them or above.
 
-Who may stop it: its person owner, anyone in its chain, an owner of the org that owns it, or a site
+A suspension leaves the agents it made with it, so a lift gives it back whole. Retiring it is what
+passes them up to its creator.
+
+Who may stop its session or suspend it: its person owner, anyone in its chain, an owner of the org that owns it, or a site
 administrator, never with a fine-grained token. Someone who has left the org can't, though they made
 the agent. The stop is undone by whoever made it, someone level with them or someone above: `403`
 `stopped` says who. A person's stop is undone only by a person, and an org owner's only by an org
@@ -313,7 +339,12 @@ agent refused everywhere at once reads `stopped` on its own user.
 owner of the org that owns it. Its chain becomes `[caller]`; the chains of the agents below it
 follow within seconds. Its grant stays, and a revoke of its old creator no longer reaches it.
 Adopting a revoked agent doesn't restore it: restoring is separate (`POST …/agents/:login/restore`). This
-is the way back for an org's agent whose creator left the org. → `200` with the agent,
+is the way back for an org's agent whose creator left the org.
+
+An agent with `agents: write` may adopt any other agent of its owner that isn't above it, on its
+own credential (MCP's `adopt`): a lead takes on agents a person made, with nobody else's
+credentials. Its chain becomes the adopter's, and a grant a person chose for the adopter, if any,
+holds it from then on, as it holds what the adopter makes. → `200` with the agent,
 its `creator` and its `chain`, by login; again, nothing changes. `403` for anyone else, or an agent with no owner who could adopt
 it; `409` for a retired agent. At most 7 subrequests.
 
@@ -324,10 +355,10 @@ it; `409` for a retired agent. At most 7 subrequests.
 Whoever made both calls it: a person for the agents they made, an agent for its own. → `202` with
 `agent` and `to`; it moves over within seconds. At most 7 subrequests.
 The agent handed on then has the other as its creator, which heads its chain and may fund, steer,
-stop, retire and revoke it, and the chains below it follow within seconds. It keeps only what the new
-creator's grant allows, narrowed to it before it changes hands. Its budget goes with it:
-what the hander allotted it moves onto what it allotted the new creator, so the hander's headroom
-doesn't change, and the new creator's budget and `allotted` both grow by it. Only direct reports, both
+stop, retire and revoke it, and the chains below it follow within seconds. Its grant stays as it
+is. Once it arrives, a grant a person chose for the new creator, if any, reaches it as it does any
+agent that one made: it keeps only what lies within it. A budget of its own goes with it, with what's
+left of it; with none, it spends from the new creator's from then on. Only direct reports, both
 of them; `404` for one it didn't make, `422` for a `to` it didn't make, the same agent, or a chain
 deeper than 8; `409` for a retired agent, a `to` revoked or retired, or an agent with a budget handed
 to one with none of its own to hold it. Asked again while it moves, the same answer.
@@ -349,7 +380,7 @@ administrator may retire it (a session or a full-access token; anyone else: `403
   retiring it again answers the same and changes nothing.
 - **Then, a page at a time** (on the agent's own schedule, typically within seconds), shown on
   `GET /api/v3/users/:agent` as `cascade: {"kind": "retire", "started_at", "remaining": {"phase",
-"children_moved", "items_handed"}}` until it's done (`null` after):
+  "children_moved", "items_handed"}}` until it's done (`null` after):
   - the agents it made move up to its creator, with their chains re-stored, and keep working, each
     within its own grant. To stop them too, revoke them;
   - its open work, from its own involvement index (`involves:` search), goes to its creator:
@@ -359,7 +390,7 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     carries `handed_from` (the retired agent, as a user object, on the timeline), and the creator is notified of each (reasons `assign`,
     `review_requested`), even when it's the one retiring the agent. Closed items stay as they were.
     Only where the creator reaches: an assignment needs read on the repository, a review request
-    write (its own role, capped by its chain, within its grant). Where it can't, the retired agent
+    write (the role it acts with, within its grant). Where it can't, the retired agent
     is removed and nobody is added;
   - the creator gets one notice: "<agent> was retired: N open items were handed to you", and "M
     items in repositories you can't reach were left unassigned", naming none of them.

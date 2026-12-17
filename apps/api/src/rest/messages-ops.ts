@@ -1,5 +1,5 @@
 // A message to another account over REST (docs/api/mcp.md, "Messages"; the gateway's
-// POST /users/:login/messages): your words to one of your own or to someone you share a repository with,
+// POST /users/:login/messages): your words to anyone,
 // delivered whole to their Inbox as a line with reason `message`.
 //
 //   POST /api/v3/users/:login/messages {text} → 201 {id, from, to, at, retired?}
@@ -8,8 +8,8 @@
 // The recipient by login from the directory (a person's, or an agent's `owner/name`), then the
 // Inbox's POST /messages at the recipient on the caller's seal, as the web's notification page sends
 // one (apps/web/src/lib/inbox/read.ts message): the Inbox decides who may message whom, and anyone
-// it refuses reads as no such account. api checks main's shape first: text of 1 to 16,384 bytes,
-// and never to yourself.
+// it refuses reads as no such account. api checks main's shape first: text of 1 to 16,384 bytes.
+// To yourself, it's a handover to your own next session.
 //
 // Subrequests, past the caller's (CALLER_CALLS): the recipient (1), the Inbox (1).
 import { accountByLogin, agentsByLogins, reads } from "@githost/directory/read";
@@ -67,8 +67,6 @@ async function postMessage(call: RestCall, login: string): Promise<Response> {
         a === undefined || a.type === "Organization" ? undefined : a,
       );
   if (to === undefined) throw fail(404, "Not Found");
-  if (to.id === caller.principal.id)
-    throw fail(422, "a message goes to someone else");
   const sent = await InboxClient.message(
     { InboxDomain: call.env.InboxDomain, token: caller.seal },
     { accountId: to.id },
@@ -81,6 +79,8 @@ async function postMessage(call: RestCall, login: string): Promise<Response> {
       from: caller.principal.login,
       to: sent.to?.login ?? to.login,
       ...(sent.to === undefined ? {} : { retired: to.login }),
+      // Sent though the caller's other acts are refused (githost#77): what, and why.
+      ...(sent.held === undefined ? {} : { held: sent.held }),
       at: new Date(caller.now).toISOString(),
     },
     201,

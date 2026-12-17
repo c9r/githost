@@ -806,6 +806,27 @@ const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
     f: ClaudeF.remove,
     call: (sent) => CALLS["DELETE /claude-key"](ClaudeF.remove, sent),
   },
+  loginHolding: {
+    f: ClaudeF.loginHolding,
+    call: (sent) => CALLS["GET /claude-login"](ClaudeF.loginHolding, sent),
+  },
+  loginAsk: {
+    f: ClaudeF.loginAsk,
+    call: (sent) => CALLS["POST /claude-login"](ClaudeF.loginAsk, sent),
+  },
+  loginPut: {
+    f: ClaudeF.loginPut,
+    call: (sent) => CALLS["PUT /claude-login"](ClaudeF.loginPut, sent),
+  },
+  loginRenew: {
+    f: ClaudeF.loginRenew,
+    call: (sent) => CALLS["POST /claude-login/lease"](ClaudeF.loginRenew, sent),
+  },
+  loginRelease: {
+    f: ClaudeF.loginRelease,
+    call: (sent) =>
+      CALLS["DELETE /claude-login/lease"](ClaudeF.loginRelease, sent),
+  },
   spend: {
     f: ClaudeF.spend,
     call: (sent) => CALLS["POST /claude/spend"](ClaudeF.spend, sent),

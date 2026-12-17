@@ -26,7 +26,6 @@ import * as CheckOps from "./check-ops.ts";
 import * as CoverOps from "./cover-ops.ts";
 import * as CollectOps from "./collect-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
-import * as MovedOps from "./moved-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import * as RemovalOps from "./removal-ops.ts";
 import * as CommitsOps from "../search/commits-ops.ts";
@@ -62,7 +61,6 @@ type PacksMessage =
   | CoverOps.CoverMessage
   | CoverOps.CoverSwapMessage
   | CoverOps.CoverReachMessage
-  | MovedOps.MovedReachMessage
   | RemovalOps.RemovalMessage
   | Mirror.MirrorMessage
   | CollectOps.CollectMessage
@@ -197,8 +195,6 @@ async function receivePacksMessage(
       return;
     case "packs/cover-reach":
       return CoverOps.reach(access.context, message);
-    case "packs/moved-reach":
-      return MovedOps.reach(access.context, message);
     case "packs/removal":
       return RemovalOps.look(access.context, message);
     case "packs/mirror":
@@ -408,11 +404,6 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     why: "A suspended rest's reach check, after a clone ref moved away from a tip it holds: lost, the rest stays suspended, never served, and full clones wait on it and then have the engine build theirs. At most MAX_REACH (8) engine reach calls, one per tip that moved away; an error drops the rest, never thrown.",
     cost: 8,
   },
-  "packs/moved-reach": {
-    kind: "must-not-be-lost",
-    why: "A check of the tips packs are marked `moved:` for, after a deletion or forced update: lost, the marks wait for reclaim's scan, and whole clones are built by the engine meanwhile. At most MAX_MOVED_REACH (8) engine reach calls, one per tip; an error leaves the marks, never thrown.",
-    cost: 8,
-  },
   "packs/check": {
     kind: "must-not-be-lost",
     why: "An administrator's connectivity check, recorded as the running pack job: lost, its job holds the repository's one job slot until its deadline swap refuses it. Two calls: the roots object's put, then the Container job's start; a failed start ends the job refused, never thrown.",
@@ -425,7 +416,7 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   },
   "packs/commits": {
     kind: "may-be-dropped",
-    why: "A step of commit search's walk, marked by a push to HEAD's branch, by the step before, or by a query that found the index behind. Lost, its mark stays set, and the next push, or a query once it's overdue, sends it again; only the index's freshness waits. Its one call is the engine's log page; a failure is logged and marked again, never thrown.",
+    why: "A step of commit search's walk, marked by a push to HEAD's branch, by the step before, or by a query that found the index behind. Lost, its mark stays set, and the next push, or a query once it's overdue, sends it again; only the index's freshness waits. Its one call is the engine's log page; a failure is logged and put off (1 h, 6 h, then 24 h in a row), never thrown.",
     cost: 1,
   },
   "packs/collect": {

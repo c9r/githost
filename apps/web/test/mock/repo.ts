@@ -2545,6 +2545,7 @@ export class RepoDomain {
             head: oid(0xa2),
             group: null,
             checks: null,
+            waitingAhead: false,
           },
         ],
       });
@@ -4000,6 +4001,9 @@ const TENANTS: Record<
       { accountId: 103, role: "member", state: "pending" },
       { accountId: SCOUT, role: "member", state: "active" },
     ];
+    // Who the viewer (ada, the owner) is to the org, for the Projects tab's New project.
+    if (method === "GET" && url.pathname === "/projects/standing")
+      return json({ standing: "owner" });
     if (method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown[] =
         typeof body === "object" &&
@@ -4009,6 +4013,8 @@ const TENANTS: Record<
           ? body.ids
           : [];
       const active = members.filter((m) => m.state === "active");
+      // How the viewer (web asks with its own id first) stands, as the Tenant says it.
+      const me = active.find((m) => m.accountId === ids[0]);
       return json({
         members: active
           .filter((m) => ids.includes(m.accountId))
@@ -4016,6 +4022,7 @@ const TENANTS: Record<
         owners: active
           .filter((m) => m.role === "owner" && ids.includes(m.accountId))
           .map((m) => m.accountId),
+        caller: me === undefined ? null : me.role,
       });
     }
     // The org's issue types: Task and Bug (Bug disabled). A create named "Task" is refused, as the
@@ -4550,7 +4557,16 @@ const TENANTS: Record<
         detail,
         by: null,
       });
+      // Its newest status: where it stands now, the "On" card's, and in the page too.
+      const newest = status(
+        "st2",
+        15,
+        "Making a note\u2019s link open the file it names, at its line",
+        { repoId: 7, number: 3 },
+        [],
+      );
       return json({
+        latest: newest.status,
         events: [
           message(
             "m3",
@@ -4561,16 +4577,7 @@ const TENANTS: Record<
           ),
           message("m2", 30, false, "The index loads in 4 s now.", false),
           message("m1", 20, true, "Is the index still slow to load?", true),
-          status(
-            "st2",
-            15,
-            "Making a note\u2019s link open the file it names, at its line",
-            { repoId: 7, number: 3 },
-            [
-              "A note links to one file, never a folder",
-              "Old notes keep working: their links have no line",
-            ],
-          ),
+          newest,
           moment("se3", 12, "s2", "resumed", null, null, null),
           moment(
             "se2",

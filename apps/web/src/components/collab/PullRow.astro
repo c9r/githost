@@ -50,7 +50,7 @@ const reviewers = requested.map((u) => u.login).join(", ");
   <Fragment slot="labels"><slot name="labels" />{open && review === "approved" && <StateLabel state="approved" size="sm" />}{open && review === "rejected" && <StateLabel state="rejected" label="changes requested" size="sm" />}{open && conflict && <StateLabel state="conflict" label="conflicts" size="sm" />}</Fragment>
   <Fragment slot="meta">
     {repo !== undefined && <><a class="pr-repo" href={repoPath(repo)}>{repo}</a><span class="sep" aria-hidden="true">·</span></>}
-    <span>#{number}</span><span class="sep" aria-hidden="true">·</span><Who name={author} kind={authorKind} size={16} forWhom={forWhom} /><span class="sep" aria-hidden="true">·</span>
+    <span>#{number}</span><span class="sep" aria-hidden="true">·</span><Who name={author} kind={authorKind} size={16} forWhom={forWhom} where={repo !== undefined && repo.includes("/") ? repo : undefined} /><span class="sep" aria-hidden="true">·</span>
     <span>{when.verb} <Time at={when.at} /></span><span class="sep" aria-hidden="true">·</span>
     <span>into <Ref name={base} /></span>
     {revision > 1 && <><span class="sep" aria-hidden="true">·</span><span>revision {revision}</span></>}

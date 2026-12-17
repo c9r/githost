@@ -12,6 +12,7 @@
 import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
 import NoteBox from "../../components/agents/NoteBox.astro";
+import OnCard from "../../components/agents/OnCard.astro";
 import Stream from "../../components/agents/Stream.astro";
 import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
@@ -39,7 +40,7 @@ import { expiresSoon } from "../../lib/tokens";
 import { ON_GITHOST, START_ON_COOKIE, claudeKeyState, startPost, type StartOutcome } from "../../lib/account/start";
 import { readOrg } from "../../lib/account/orgs";
 import StartForm from "../../components/sessions/StartForm.astro";
-import { accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
+import { accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab, type StreamEntry, type StreamStatus } from "../../lib/account/profile";
 
 const name = loginParam(Astro.params.name);
 const s = Astro.locals.services;
@@ -108,22 +109,32 @@ if (Astro.request.method === "POST") {
       return backTo({ fund: "1", failed: `That didn't work: ${e.message}.` });
     }
   }
-  // Stop does it, with nothing to confirm: Start it again undoes it. The page it lands on says what it did.
+  // Stop ends its session, and only that, with nothing to confirm: it can be started again anywhere.
   if (action === "stop") {
     try {
-      await agentAct(s, name, { kind: "stop" });
-      return Astro.redirect(here, 303);
+      await agentAct(s, name, { kind: "end" });
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: `Its session is ending: its computer pushes what it hadn't, then stops it. ${name.slice(name.indexOf("/") + 1)} isn't suspended.` })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: `It wasn't stopped: ${e.message}.` })}`, 303);
     }
   }
-  // Start it again: resume the conversation the stop ended, with its goal; or, for an agent githost
-  // didn't start, let it work again. Either lifts the stop.
+  // Suspend, confirmed with why: it can change nothing anywhere until it's lifted.
+  if (action === "suspend") {
+    try {
+      await agentAct(s, name, { kind: "suspend", why: field("why").trim() || null });
+      return Astro.redirect(here, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "suspend", failed: `It wasn't suspended: ${e.message}.` })}#suspend`, 303);
+    }
+  }
+  // Lift the suspension: then, where a session ended at it, go on with that conversation and goal.
   if (action === "again") {
     const goal = parseGoal(field("goal"));
     try {
       if (field("how") === "resume" && goal !== undefined) {
+        await agentAct(s, name, { kind: "lift" });
         await agentAct(s, name, { kind: "start", runner: null, goal, message: field("message") || null });
         return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name.slice(name.indexOf("/") + 1)} goes on from where it was, once its computer takes the work.` })}`, 303);
       }
@@ -131,7 +142,7 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name.slice(name.indexOf("/") + 1)} can change things on githost again.` })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "again", failed: `It wasn't started: ${e.message}.` })}#again`, 303);
+      return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "again", failed: `It wasn't lifted: ${e.message}.` })}#again`, 303);
     }
   }
   // Start (components/sessions/StartForm.astro): a refusal renders the form again below, with what
@@ -314,6 +325,16 @@ const agentPerson = a === null ? null : (a.chain.at(-1) ?? a.creator ?? null);
 const who = short;
 // Someone stopped it: the stop panel, at the top of every tab, with its computer's last call.
 const halt = a?.halt ?? null;
+// The "On" card (OnCard): its newest status, and the notes sent since its status before that, with
+// that status in gray under them; the stream after it leaves out what the card shows.
+const on = a === null || a.stream === null ? null : (() => {
+  const stream = a.stream;
+  const before = stream.latest === null ? null : (stream.entries.find((e): e is StreamStatus => e.kind === "status") ?? null);
+  const since = before?.at ?? stream.latest?.at ?? Infinity;
+  const notes = stream.entries.filter((e): e is Extract<StreamEntry, { kind: "note" }> => e.kind === "note" && e.at > since);
+  const shown = new Set([...notes.map((n) => n.id), ...(notes.length > 0 && before !== null ? [before.id] : [])]);
+  return { latest: stream.latest, notes, before: notes.length > 0 ? before : null, rest: { ...stream, entries: stream.entries.filter((e) => !shown.has(e.id)) } };
+})();
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -349,7 +370,7 @@ const haltRunner = live === undefined ? null : (() => {
     <div class="profile-flash halt-at">
       <StopPanel short={short} halt={halt} state={compact.state} hadSession={sessions.length > 0} runner={haltRunner} viewer={me.name} canAct={canAct} here={here} asking={confirm === "again" && compact.state === "none"} />
       {canAct && confirm === "again" && compact.state === "none" && (halt.resumes !== null ? (
-        <Confirm id="again" level={3} neutral title={`Start ${short} again`} action={here} value="again" confirm={`Start ${short}`} cancel={here}>
+        <Confirm id="again" level={3} neutral title={`Lift ${short}'s suspension and start it again`} action={here} value="again" confirm={`Lift it and start ${short}`} cancel={here}>
           <Fragment slot="fields">
             <input type="hidden" name="how" value="resume" />
             <input type="hidden" name="goal" value={goalText(halt.resumes.goal)} />
@@ -359,13 +380,27 @@ const haltRunner = live === undefined ? null : (() => {
               <span class="hint" id="again-message-hint">It reads this before it goes on. You can leave it empty.</span>
             </div>
           </Fragment>
-          {halt.by === me.name ? "You" : halt.by} stopped it <Time at={halt.at} />. It still has its files and its conversation.
+          {halt.by === me.name ? "You" : halt.by} suspended it <Time at={halt.at} />. It still has its files and its conversation.
         </Confirm>
       ) : (
-        <Confirm id="again" level={3} neutral title={`Let ${short} work again`} action={here} value="again" confirm="Let it work again" cancel={here}>
-          {halt.by === me.name ? "You" : halt.by} stopped it <Time at={halt.at} />. {sessions.length > 0 ? `It has no conversation to go on from, so this lets it change things on githost again, and Start a session starts it afresh.` : "githost didn't start it, so this lets it change things on githost again; nothing starts."}
+        <Confirm id="again" level={3} neutral title={`Lift ${short}'s suspension`} action={here} value="again" confirm="Lift it" cancel={here}>
+          {halt.by === me.name ? "You" : halt.by} suspended it <Time at={halt.at} />. {sessions.length > 0 ? `It has no conversation to go on from, so this lets it change things on githost again, and Start a session starts it afresh.` : "githost didn't start it, so this lets it change things on githost again; nothing starts."}
         </Confirm>
       ))}
+    </div>
+  )}
+  {retired === null && halt === null && canAct && confirm === "suspend" && (
+    <div class="profile-flash">
+      <Confirm id="suspend" level={3} title={`Suspend ${short}`} action={here} value="suspend" confirm={`Suspend ${short}`} cancel={here}>
+        <Fragment slot="fields">
+          <div class="field">
+            <label for="suspend-why">Why?</label>
+            <textarea id="suspend-why" name="why" rows="2" maxlength="500" aria-describedby="suspend-why-hint"></textarea>
+            <span class="hint" id="suspend-why-hint">Kept with the suspension, for whoever finds it suspended.</span>
+          </div>
+        </Fragment>
+        From now on it can change nothing on githost, wherever it runs, and it isn't started, until it's lifted. A session it has stops, its work saved first. The agents it started keep working. To move it to another computer, stop its session instead.
+      </Confirm>
     </div>
   )}
   {retired === null && a !== null && a.pausedSince !== null && (
@@ -389,14 +424,17 @@ const haltRunner = live === undefined ? null : (() => {
 
   {tab === "overview" && (
     <div class="pf">
-      {a !== null && canAct && !revoked && (
-        <>
-          {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
-          <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />
-        </>
+      {a !== null && canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
+      {a !== null && on !== null && (
+        <OnCard status={on.latest} login={login} short={short} compact={compact} newest={sessions[0]} budget={budget} gone={retired !== null ? "Retired" : revoked ? "Revoked" : null} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
+          {canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} inCard />}
+        </OnCard>
       )}
-      {a !== null && a.stream !== null && a.stream.entries.length > 0 && <Stream stream={a.stream} login={login} short={short} viewer={me.name} />}
-      <section aria-labelledby="work-h" class="pf-sec">
+      {a !== null && on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
+      {a !== null && on !== null && on.rest.entries.length > 0 && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
+      {/* A person's profile leads with what they did, not a count of it: one tally ("10 pushes") said
+          nothing the feed below doesn't say better. */}
+      {a !== null && <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {who}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
         {counts.size === 0 ? (
           <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
@@ -405,7 +443,8 @@ const haltRunner = live === undefined ? null : (() => {
             <ul class="pf-stats" style={`--n: ${counts.size}; --n-phone: ${counts.size === 4 ? 2 : Math.min(counts.size, 3)}`}>{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
           </>
         )}
-      </section>
+      </section>}
+      {a === null && events.length === 0 && <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>}
       {a && a.narrowed.length > 0 && (
         <section aria-labelledby="narrow-h" class="pf-sec">
           <div class="pf-head"><h2 id="narrow-h">Limited permissions</h2></div>

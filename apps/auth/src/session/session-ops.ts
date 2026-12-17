@@ -60,14 +60,26 @@ import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
-import * as TreeOps from "../tree/tree-ops.ts";
-import * as UsageSql from "../usage/usage-sql.ts";
+import * as UsageOps from "../usage/usage-ops.ts";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
 import * as SessionSql from "./session-sql.ts";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+
+/** A suspended agent's start: lifting the suspension is its own act. */
+const suspended = (mark: Stop.Mark): HttpError =>
+  new HttpError({
+    status: 409,
+    type: "suspended",
+    message:
+      "Suspended by " +
+      mark.by.login +
+      " at " +
+      new Date(mark.at).toISOString() +
+      ": lift it first, then start it",
+  });
 
 const noSession = (): HttpError =>
   new HttpError({
@@ -350,8 +362,7 @@ function chainOf(context: Account.Context): readonly number[] {
 
 /**
  * mayRun: the principal acting when it is this agent's person owner, an account in its chain, an
- * agent of its organization outside the chain whose grant covers this one's (DeputyOps, 2; 403 when
- * it doesn't), or a site administrator (one call to its own Account, only when nothing nearer
+ * agent of its owner outside the chain with agents: write (DeputyOps, 2), or a site administrator (one call to its own Account, only when nothing nearer
  * settles it). 404 otherwise, as if there were no such agent. `what` is said in a refusal.
  */
 async function requireMayRun(
@@ -371,10 +382,7 @@ async function requireMayRun(
   if (await AccountOps.isChainMember(access, chainOf(context)))
     return principal;
   const deputy = await DeputyOps.deputyOf(access, now);
-  if (deputy !== undefined) {
-    DeputyOps.requireWithin(deputy, DeputyOps.grantHere(context), what);
-    return principal;
-  }
+  if (deputy !== undefined) return principal;
   if (await AccountOps.isSiteAdmin(access)) return principal;
   throw notFound();
 }
@@ -861,6 +869,19 @@ const guideUnseen = (role: SessionRoleAsk): HttpError =>
   });
 
 /**
+ * The starter's owner, an agent's, where the Repo finds its grant to judge the guide read made for it
+ * by id from its queue; null for a person, or a starter that isn't the caller (the caller is the
+ * starter wherever a guide is asked for).
+ */
+function ownerOfStarter(
+  access: Account.ContextAccess,
+  starter: number,
+): number | null {
+  const p = AccountOps.principalOf(access);
+  return p === undefined || p.id !== starter ? null : p.owner;
+}
+
+/**
  * A guide's read or check refused, as the starter hears it: 422 no-role when the role isn't there
  * for them (they can't read its program, or it names no such role), saying which: an agent never
  * starts without the instructions it was given. 503 when the repository doesn't answer.
@@ -920,6 +941,8 @@ async function readGuide(
   rid: string,
   acting: Acting,
   role: SessionRoleAsk,
+  /** The starter's owner when it's an agent, as the Repo judges the read by (RecordClient.readGuide). */
+  owner: number | null,
 ): Promise<SessionGuideKit> {
   const repo = await guideRepo(context, rid, acting, role);
   try {
@@ -927,7 +950,7 @@ async function readGuide(
       repo.access,
       repo.repoId,
       role.role,
-      starter,
+      owner,
     );
     return { ...read, kit: read.kit ?? null, program: role.program };
   } catch (error) {
@@ -990,9 +1013,9 @@ function resumable(
  * The same start asked again by the same caller while its session is live answers that session
  * (200), so a client that lost the answer can ask again; another start is busy (409).
  *
- * A stopped agent is started by whoever may undo its stop (StopOps.requireMayLift), which lifts it
- * for every token of its own; its home hears before its runner does (1). A stop that comes while
- * this waits isn't undone by it.
+ * A suspended agent isn't started (409 `suspended`, naming who suspended it and when): its
+ * suspension is lifted first (DELETE /stop), as its own act. A suspension that comes while this
+ * waits refuses it too.
  */
 async function startSession(
   access: Account.ContextAccess,
@@ -1002,7 +1025,7 @@ async function startSession(
   const { context } = access;
   const mark = StopOps.markOf(context);
   const by = await StopOps.standingOf(access, "start", now);
-  if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
+  if (mark !== undefined) throw suspended(mark);
   if (body.remoteControl !== undefined)
     requireMaySetRemoteControl(access, by, body.remoteControl);
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
@@ -1272,6 +1295,7 @@ async function startAs(
       session: ref.id,
       byId: by.id,
       byLogin: by.login,
+      byOwner: ownerOfStarter(access, by.id),
       role:
         role === null ? undefined : { program: role.program, role: role.role },
       job: JSON.stringify(job),
@@ -1357,7 +1381,7 @@ async function tellPrepare(
         access.rid,
         { for: p.byId },
         p.role,
-        { owner: p.byOwner, armed: p.byVersion },
+        p.byOwner,
       );
       // After the await: a recast asked meanwhile is read next; this one is let go.
       const now = Date.now();
@@ -1880,7 +1904,7 @@ async function pickRunner(
  * asked again, since the first may never have reached the runner. A runner with nothing
  * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that
  * failed is queued, and said (503) after the job is queued. A retired agent is refused (422). The
- * agents it made pass up to its creator, from its queue (TreeOps.startPass).
+ * agents it made stay its own: a lift gives it back whole (retiring is what passes them up).
  */
 async function stopAgent(
   access: Account.ContextAccess,
@@ -1900,7 +1924,6 @@ async function stopAgent(
         "This agent is retired, so there's nothing to stop. CI runs it started before that finish; to cut them off from githost, revoke it, and to end one, cancel it",
     });
   const open = SessionSql.selectOpen(context.sql, agent.accountId);
-  if (open === undefined && params.sessionOnly) throw noSession();
   // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
   const overdue = open !== undefined && isOverdue(open, now);
   const changed = AuditActs.byCaller(access, now, () => {
@@ -1909,9 +1932,6 @@ async function stopAgent(
     if (stopping)
       SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
     if (stopped || stopping) AgentsOps.bumpGrantVersion(context, now);
-    // Its agents answer to whoever answers for it now, from its queue; starting it again doesn't
-    // bring them back.
-    TreeOps.startPass(context, by.id, now);
     if (overdue) endOverdue(context, open, now);
     recompact(context);
     return stopped || stopping;
@@ -1968,12 +1988,42 @@ function endGrant(context: Account.Context, now: number): void {
     StreamOps.scheduleDelivery(context, now, 0);
 }
 
-/** PUT /stop and DELETE /session: whether a session is what's to stop (404 `no-session` without one). */
+/** PUT /stop's: when, and why in the suspender's words. */
 interface SessionStopParams {
   readonly now: number;
-  readonly sessionOnly: boolean;
   /** In the stopper's words: '' when they gave none. */
   readonly why: string;
+}
+
+/**
+ * DELETE /session: end the agent's open session, and only that (404 `no-session` without one). Its
+ * runner pushes what's unpushed and ends it (the stop job, 1), as a suspension's does; past its hour
+ * it's ended here. The agent isn't suspended: its other tokens, wherever it runs, go on as before,
+ * and the agents it made stay its own. Whoever may suspend it may (StopOps.standingOf). A retired
+ * agent is refused (422), as a suspension is.
+ */
+async function endSession(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<void> {
+  const by = await StopOps.standingOf(access, "stop", now);
+  const { context } = access;
+  const agent = refreshAgent(context);
+  requireNotRetired(agent);
+  const open = SessionSql.selectOpen(context.sql, agent.accountId);
+  if (open === undefined) throw noSession();
+  const overdue = isOverdue(open, now);
+  const changed = AuditActs.byCaller(access, now, () => {
+    const stopping = open.state !== "stopping";
+    if (stopping)
+      SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
+    if (overdue) endOverdue(context, open, now);
+    recompact(context);
+    return stopping || overdue;
+  });
+  // Its owner's list hears the session's state (1); a failure stays queued, and the end stands.
+  if (changed) await StreamOps.deliverNow(context, access.rid);
+  if (!overdue) await queueStop(access, open, by.login);
 }
 
 /** PUT /stop's body: none, or `{why}` (a string of at most Stop.MAX_WHY characters, or null). */
@@ -2353,6 +2403,7 @@ async function setRole(
         session: live.id,
         byId: by.id,
         byLogin: by.login,
+        byOwner: ownerOfStarter(access, by.id),
         role: { program: role.program, role: role.role },
         job: p?.job,
         recast: { at: now, was: p?.recast?.was ?? live.guide?.role ?? "" },
@@ -3450,22 +3501,10 @@ function trustedAuthors(
 ): Set<number> {
   const trusted = new Set<number>([...chain, agent.ownerId]);
   if (body.writer !== null) trusted.add(body.writer);
+  // Below the agent: its chain names the agent.
   const asked = body.asked;
-  if (asked !== null) {
-    // Below the agent: its chain names the agent. A message (reasons) wakes it from anyone under the
-    // same root: its owner, an agent of the same owner (an organization's agents, whatever member
-    // made each: the gateway's wake consumer), or an author whose chain reaches the owner or the
-    // agent's root.
-    const below = asked.chain.includes(agent.accountId);
-    const root = chain.at(-1);
-    const sameRoot =
-      body.reasons.includes("message") &&
-      (asked.id === agent.ownerId ||
-        asked.ownerId === agent.ownerId ||
-        asked.chain.includes(agent.ownerId) ||
-        (root !== undefined && asked.chain.at(-1) === root));
-    if (below || sameRoot) trusted.add(asked.id);
-  }
+  if (asked !== null && asked.chain.includes(agent.accountId))
+    trusted.add(asked.id);
   return trusted;
 }
 
@@ -3473,8 +3512,9 @@ function trustedAuthors(
  * POST /session/wake-check (the wake consumer, auth `inbox/wake` for this agent): may these authors
  * wake it, and where does its session run? Only a running or asleep session, an agent with budget
  * left, and an author (not the agent) inside its tree (V7): its chain, its owner, a teammate the
- * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent
- * (or, for a message, under its root or its owner's). An author not judged here comes back as `ask`, once.
+ * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent.
+ * A message wakes it from anyone, itself included (#105). An author not judged here comes back as
+ * `ask`, once.
  * An answer to a watch of its own (`watch_done`) needs no author's trust while it has a budget.
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
@@ -3524,7 +3564,10 @@ async function wakeCheck(
     ownerId: agent.ownerId,
     agent: jobAgentOf(context, agent),
   };
-  if (!asked && !others.some((a) => trusted.has(a))) {
+  // A message wakes it whoever sent it, itself included (a handover from its own earlier session):
+  // anyone may message anyone (githost#105).
+  const messaged = body.reasons.includes("message");
+  if (!asked && !messaged && !others.some((a) => trusted.has(a))) {
     const unknown = others.find((a) => !trusted.has(a));
     return unknown !== undefined && body.asked === null
       ? { ...go, ask: unknown }
@@ -3540,8 +3583,12 @@ async function wakeCheck(
     return { wake: false, why: "running" };
   }
   // The consumer queues this wake: the session says who it was for ("Woken by …"), the first
-  // author trusted to wake it, or itself: it asked for an answer a stranger's act gave.
-  const by = others.find((a) => trusted.has(a)) ?? agent.accountId;
+  // author trusted to wake it, else whoever messaged it, or itself: it asked for an answer a
+  // stranger's act gave, or handed over to its next session.
+  const by =
+    others.find((a) => trusted.has(a)) ??
+    (messaged ? others[0] : undefined) ??
+    agent.accountId;
   context.storage.transactionSync(() => {
     SessionSql.markWoken(context.sql, live, by, now);
   });
@@ -3772,6 +3819,7 @@ export {
   setRole,
   startSession,
   liftStop,
+  endSession,
   stopAgent,
   reclaimFolder,
   stopEnded,
