@@ -755,6 +755,65 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     expect(asked.refs).toHaveLength(2);
   });
 
+  /** repo's 401 for a seal whose key a deploy has since dropped. */
+  const badSeal = () =>
+    new HttpError({
+      status: 401,
+      type: "claims-invalid",
+      message: "The seal's signature doesn't verify",
+    });
+
+  it("a cached seal repo refuses in itself is dropped, verified afresh once, and serves", async () => {
+    const { deps, asked } = world({
+      refs: (c, n) => {
+        // The first request's seal works; the next, cached, is refused once.
+        if (n === 2 && c === "fetch:seal-1") throw badSeal();
+        return OK_REFS;
+      },
+    });
+    expect((await serveGit(req(), deps, "r")).status).toBe(200);
+    const res = await serveGit(req(), deps, "r");
+    expect(res.status).toBe(200);
+    expect(asked.charged).toEqual(["seal-1"]);
+    expect(asked.verify).toEqual(["gha_agent", "gha_agent"]);
+    expect(asked.claims).toEqual([
+      "fetch:seal-1",
+      "fetch:seal-1",
+      "fetch:seal-2",
+    ]);
+    // The fresh seal is the one cached from here.
+    expect(await deps.cachedSeal("gha_agent")).toBe("seal-2");
+  });
+
+  it("a seal auth just made that repo refuses isn't verified again: git hears repo's words", async () => {
+    const { deps, asked } = world({
+      refs: () => {
+        throw badSeal();
+      },
+    });
+    // Thrown to index.ts, whose failedResponse makes it git's challenge with repo's words.
+    const thrown = await serveGit(req(), deps, "r").catch((e: unknown) => e);
+    const res = failedResponse(thrown);
+    expect(res.status).toBe(401);
+    expect(await res.text()).toBe("The seal's signature doesn't verify\n");
+    expect(asked.verify).toEqual(["gha_agent"]);
+    expect(asked.refs).toHaveLength(1);
+  });
+
+  it("a fresh seal refused too after the one retry is a challenge, with no third call", async () => {
+    const { deps, asked } = world({
+      refs: (_c, n) => {
+        if (n === 1) return OK_REFS;
+        throw badSeal();
+      },
+    });
+    await serveGit(req(), deps, "r");
+    const thrown = await serveGit(req(), deps, "r").catch((e: unknown) => e);
+    expect(failedResponse(thrown).status).toBe(401);
+    expect(asked.verify).toHaveLength(2);
+    expect(asked.refs).toHaveLength(3);
+  });
+
   it("grant-pending waits out Retry-After and asks again with the same seal, without verifying", async () => {
     const { deps, asked } = world({
       refs: (_c, n) => (n === 1 ? PENDING : OK_REFS),

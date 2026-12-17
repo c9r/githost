@@ -1,0 +1,352 @@
+// The codespaces aspect's operations, in the keys object of one level (codespaces.ts). Who may is decided
+// before a call arrives (Repo for a repository's, auth for an account's), on the claim the route accepts;
+// what's checked here is GitHub's: names, caps, sizes, and a sealed value opened only with this level's key.
+//
+// - A value arrives in clear over HTTPS, or sealed to this level's public key as `gh secret set --app
+//   codespaces` seals one (libsodium's sealed box, ci-secrets-ops.ts). It's opened here and at once sealed to
+//   the engine's keys ring, bound to this level, its id and the secret's name, in the same call. Only the box
+//   is kept; the clear value is never stored, logged or answered.
+// - The public key's private half is sealed under DATA_KEYS for this level and id alone (its own HKDF use), so
+//   a value sealed to one level's key never opens at another.
+import { HttpError } from "@githost/lib/http-error";
+import * as KeyPlace from "@githost/lib/key-place";
+import { canSeal, sealBox } from "@githost/lib/sealed-box";
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
+import nacl from "tweetnacl";
+import { b64, sealOpen, unb64 } from "../ci/ci-secrets-ops.ts";
+import type { Env } from "../cloudflare.ts";
+import { openSecret, sealSecret } from "../webhooks/webhooks-seal.ts";
+import * as Codespaces from "./codespaces.ts";
+import * as CodespacesSql from "./codespaces-sql.ts";
+
+interface Context {
+  readonly env: Pick<Env, "DATA_KEYS" | "KEYS_PUBLIC_KEYS">;
+  readonly storage: Pick<DurableObjectStorage, "transactionSync">;
+  readonly sql: SqlStorage;
+  readonly scope: Codespaces.Scope;
+}
+
+const encoder = new TextEncoder();
+
+const invalid = (message: string): never => {
+  throw new HttpError({ status: 422, type: "validation", message });
+};
+const notFound = (what: string): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: what + " not found",
+  });
+};
+const unavailable = (message: string): never => {
+  throw new HttpError({ status: 503, type: "unavailable", message });
+};
+
+/** A name as GitHub takes it: letters, digits and underscores, not a digit first nor GITHUB_; upper-cased. */
+function nameOf(raw: string): string {
+  const n = raw.toUpperCase();
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255)
+    invalid(
+      "secret names are letters, digits and underscores, not starting with a digit",
+    );
+  if (n.startsWith("GITHUB_"))
+    invalid("secret names must not start with GITHUB_");
+  // What githostd sets or reads itself in a machine: a secret of that name would replace its runner's or
+  // its tools' own settings (rev-auth).
+  if (
+    n.startsWith("GITHOST_") ||
+    n.startsWith("GITHOSTD_") ||
+    n === "CLAUDE_ENV_FILE"
+  )
+    invalid(
+      "secret names must not start with GITHOST_ or GITHOSTD_, or be CLAUDE_ENV_FILE: githost sets those in a machine itself",
+    );
+  return n;
+}
+
+/** This level's own use of DATA_KEYS: an account's key never opens as a repository's, nor one id's as another's. */
+const keyUse = (scope: Codespaces.Scope): string =>
+  "githost codespaces key v1 " + scope.kind;
+const scopeId = (scope: Codespaces.Scope): number =>
+  scope.kind === "repository" ? scope.repoId : scope.accountId;
+
+/**
+ * GET public-key: this level's libsodium public key, made on first use. A kept pair whose private half no
+ * longer opens (DATA_KEYS rotated past it) is replaced, so a value sealed to the old one is refused by its key_id.
+ */
+async function publicKey(context: Context): Promise<Codespaces.PublicKey> {
+  const { sql, env, scope } = context;
+  if (env.DATA_KEYS === "")
+    unavailable("this instance has no DATA_KEYS, so it can't keep secrets");
+  const had = CodespacesSql.selectKey(sql);
+  if (
+    had !== undefined &&
+    (await openSecret(
+      env.DATA_KEYS,
+      scopeId(scope),
+      had.privateKey,
+      keyUse(scope),
+    )) !== null
+  )
+    return { keyId: had.keyId, key: had.publicKey };
+  const pair = nacl.box.keyPair();
+  const privateKey = await sealSecret(
+    env.DATA_KEYS,
+    scopeId(scope),
+    b64(pair.secretKey),
+    keyUse(scope),
+  );
+  const keyId = String(
+    crypto
+      .getRandomValues(new Uint32Array(2))
+      .reduce((a, x) => a * 2 ** 32 + x, 0) % 1e16,
+  ).padStart(16, "1");
+  return context.storage.transactionSync(() => {
+    // Another call made one meanwhile: that one stands.
+    const now = CodespacesSql.selectKey(sql);
+    if (now !== undefined && now.privateKey !== had?.privateKey)
+      return { keyId: now.keyId, key: now.publicKey };
+    CodespacesSql.putKey(sql, {
+      keyId,
+      publicKey: b64(pair.publicKey),
+      privateKey,
+    });
+    return { keyId, key: b64(pair.publicKey) };
+  });
+}
+
+/** The clear value a PUT carries, opened with this level's private key when it came sealed. Never repeated in an error. */
+async function clearOf(
+  context: Context,
+  value: Codespaces.ValueIn,
+): Promise<string> {
+  if ("value" in value) return value.value;
+  const { sql, env, scope } = context;
+  const pair = CodespacesSql.selectKey(sql);
+  if (pair === undefined || pair.keyId !== value.keyId)
+    return invalid(
+      "key_id is not this level's current public key; fetch codespaces/secrets/public-key",
+    );
+  const sk = await openSecret(
+    env.DATA_KEYS,
+    scopeId(scope),
+    pair.privateKey,
+    keyUse(scope),
+  );
+  const skBytes = sk === null ? undefined : unb64(sk);
+  if (skBytes === undefined)
+    return unavailable("this level's secrets key doesn't open with DATA_KEYS");
+  const c = unb64(value.encrypted);
+  const pk = unb64(pair.publicKey);
+  const m =
+    c !== undefined && pk !== undefined ? sealOpen(c, pk, skBytes) : undefined;
+  if (m === undefined)
+    return invalid(
+      "encrypted_value is not a sealed box for this level's public key",
+    );
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+      m,
+    );
+  } catch {
+    return invalid("the decrypted secret is not UTF-8");
+  }
+}
+
+/** PUT secrets/:name: the value sealed to the engine and kept, with its visibility, selection and place. */
+async function putSecret(
+  context: Context,
+  rawName: string,
+  body: Codespaces.PutBody,
+  now: number,
+): Promise<Codespaces.PutAnswer> {
+  const { sql, env, scope } = context;
+  const name = nameOf(rawName);
+  let box: string | undefined;
+  if (body.value !== undefined) {
+    const clear = await clearOf(context, body.value);
+    if (encoder.encode(clear).length > Codespaces.MAX_SECRET_BYTES)
+      invalid(
+        "a secret is at most " + String(Codespaces.MAX_SECRET_BYTES) + " bytes",
+      );
+    if (!canSeal(env.KEYS_PUBLIC_KEYS))
+      unavailable(
+        "this instance has no KEYS_PUBLIC_KEYS, so it can't keep codespace secrets",
+      );
+    box = await sealBox(
+      env.KEYS_PUBLIC_KEYS,
+      Codespaces.boxContext(scope, name),
+      clear,
+    );
+  }
+  if (
+    body.selected !== undefined &&
+    body.selected.length > Codespaces.MAX_SELECTED
+  )
+    invalid(
+      "a secret is selected for at most " +
+        String(Codespaces.MAX_SELECTED) +
+        " repositories",
+    );
+  return context.storage.transactionSync(() => {
+    const had = CodespacesSql.selectSecret(sql, name);
+    if (had === undefined && box === undefined) notFound("secret");
+    if (
+      had === undefined &&
+      CodespacesSql.countSecrets(sql) >= Codespaces.MAX_SECRETS
+    )
+      invalid(
+        "at most " + String(Codespaces.MAX_SECRETS) + " secrets at one level",
+      );
+    const visibility: Codespaces.Visibility =
+      scope.kind === "repository"
+        ? "all"
+        : (body.visibility ??
+          (body.selected !== undefined ? "selected" : had?.visibility) ??
+          "all");
+    CodespacesSql.putSecret(sql, {
+      name,
+      box,
+      place: body.place === undefined ? (had?.place ?? null) : body.place,
+      visibility,
+      now,
+      by: body.by,
+    });
+    if (scope.kind === "account" && body.selected !== undefined)
+      CodespacesSql.setSelected(sql, name, body.selected);
+    const secret = CodespacesSql.selectSecret(sql, name);
+    if (secret === undefined) throw new Error("codespaces: a put kept nothing");
+    return { created: had === undefined, secret };
+  });
+}
+
+function getSecret(context: Context, rawName: string): Codespaces.SecretVal {
+  return (
+    CodespacesSql.selectSecret(context.sql, nameOf(rawName)) ??
+    notFound("secret")
+  );
+}
+
+function listSecrets(
+  context: Context,
+  limit: number,
+  offset: number,
+): Codespaces.Secrets {
+  return {
+    totalCount: CodespacesSql.countSecrets(context.sql),
+    secrets: CodespacesSql.selectSecrets(context.sql, limit, offset),
+  };
+}
+
+function deleteSecret(context: Context, rawName: string): void {
+  const name = nameOf(rawName);
+  const gone = context.storage.transactionSync(() =>
+    CodespacesSql.deleteSecret(context.sql, name),
+  );
+  if (!gone) notFound("secret");
+}
+
+/** An account-level secret's own name, or 404: selection is an account level's only. */
+function accountSecret(context: Context, rawName: string): string {
+  if (context.scope.kind !== "account") notFound("secret");
+  const name = nameOf(rawName);
+  if (CodespacesSql.selectSecret(context.sql, name) === undefined)
+    notFound("secret");
+  return name;
+}
+
+function listSelected(
+  context: Context,
+  rawName: string,
+  limit: number,
+  offset: number,
+): Codespaces.Selected {
+  const name = accountSecret(context, rawName);
+  return {
+    totalCount: CodespacesSql.countSelected(context.sql, name),
+    repoIds: CodespacesSql.selectSelected(context.sql, name, limit, offset),
+  };
+}
+
+/** PUT …/repositories: exactly these. Only a "selected" secret's list counts, as on GitHub, but any may be set. */
+function setSelected(
+  context: Context,
+  rawName: string,
+  repoIds: readonly number[],
+): void {
+  if (repoIds.length > Codespaces.MAX_SELECTED)
+    invalid(
+      "a secret is selected for at most " +
+        String(Codespaces.MAX_SELECTED) +
+        " repositories",
+    );
+  const name = accountSecret(context, rawName);
+  context.storage.transactionSync(() =>
+    CodespacesSql.setSelected(context.sql, name, repoIds),
+  );
+}
+
+function addSelected(context: Context, rawName: string, repoId: number): void {
+  const name = accountSecret(context, rawName);
+  context.storage.transactionSync(() => {
+    if (
+      CodespacesSql.countSelected(context.sql, name) >= Codespaces.MAX_SELECTED
+    )
+      invalid(
+        "a secret is selected for at most " +
+          String(Codespaces.MAX_SELECTED) +
+          " repositories",
+      );
+    CodespacesSql.addSelected(context.sql, name, repoId);
+  });
+}
+
+function removeSelected(
+  context: Context,
+  rawName: string,
+  repoId: number,
+): void {
+  const name = accountSecret(context, rawName);
+  CodespacesSql.removeSelected(context.sql, name, repoId);
+}
+
+/** What applies to a start in the query's repository: boxes, or for a secret with a place, none. */
+function forStart(
+  context: Context,
+  query: Codespaces.StartQuery,
+): Codespaces.StartAnswer {
+  return {
+    secrets: CodespacesSql.selectForStart(
+      context.sql,
+      query.repoId,
+      query.private,
+      Codespaces.MAX_SECRETS,
+    ),
+  };
+}
+
+/** A place as a body gives it: absent, null to clear, or one lib's KeyPlace reads. 422 otherwise. */
+function placeIn(raw: unknown): KeyPlace.Place | null | undefined {
+  if (raw === undefined || raw === null) return raw;
+  const place = KeyPlace.readPlace(raw);
+  return typeof place === "string" ? invalid("where: " + place) : place;
+}
+
+export type { Context };
+export {
+  addSelected,
+  deleteSecret,
+  forStart,
+  getSecret,
+  listSecrets,
+  listSelected,
+  nameOf,
+  placeIn,
+  publicKey,
+  putSecret,
+  removeSelected,
+  setSelected,
+};

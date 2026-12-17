@@ -215,6 +215,11 @@ function refusalWithin(
             type: "not-found",
             message: "Not Found",
           });
+  // Metadata read comes with reaching a repository, whatever the scopes name, as repo's can()
+  // (actions.ts, `token: []`) and GitHub hold it. Org-wide (`repoId` null) that means lists of
+  // "all", the only ones the check above lets by: a grant that reaches every repository reads
+  // every repository's metadata, so its agent is inside as isInside says (#64).
+  if (permission === "metadata" && level === "read") return null;
   for (const scope of scopes) {
     const has = scope[permission];
     if (has === undefined || (level === "write" && has !== "write"))

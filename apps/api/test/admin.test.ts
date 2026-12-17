@@ -1179,6 +1179,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
           expires_at: "2099-01-01T00:00:00.000Z",
           make_repositories: false,
         },
+        chosen: null,
       },
     ]);
     expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
@@ -1201,12 +1202,141 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
         makesRepos: false,
       },
       version: null,
+      chosen: null,
     });
     expect(await claimAt(set, "auth")).toEqual({
       iss: "api",
       purpose: "admin",
       acting: "for",
     });
+  });
+
+  /** What the Account was sent as `chosen`, and what the answer said of it. */
+  const restoreChosen = async (agent: string, chosen: unknown) => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "PUT",
+      "/api/admin/accounts/" + encodeURIComponent(agent) + "/grant",
+      {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { grant: { permissions: {}, repositories: "all" }, chosen },
+      },
+    );
+    const set = w.sent.find((s) => s.to === "account" && s.method === "PUT");
+    return {
+      status: r.status,
+      answered: field(r.body, "chosen"),
+      sent: set === undefined ? undefined : field(set.body, "chosen"),
+      directory: w.sent.filter((s) => s.to === "directory").length,
+      trees: w.sent.filter((s) => s.path === "/tree").length,
+    };
+  };
+  const KEPT = {
+    permissions: { contents: "read" },
+    repositories: ["acceptance/pin"],
+    // A kept choice's end may have passed since.
+    expires_at: "2001-01-01T00:00:00.000Z",
+  };
+  const KEPT_AUTH = {
+    scopes: { contents: "read" },
+    repos: [501],
+    refs: null,
+    paths: null,
+    expiresAt: Date.parse("2001-01-01T00:00:00.000Z"),
+    makesRepos: false,
+  };
+  const AT = "2026-12-01T00:00:00.000Z";
+
+  it("puts back a person's choice with it: by its chooser, a person in its chain, by id; its repositories resolved", async () => {
+    expect(
+      await restoreChosen("acceptance-agents/w", {
+        by: "Mona",
+        at: AT,
+        grant: KEPT,
+      }),
+    ).toEqual({
+      status: 200,
+      answered: { by: "mona", at: AT },
+      sent: { by: 101, at: Date.parse(AT), grant: KEPT_AUTH },
+      // The chooser with the agent, the repositories in one batch, and its chain once.
+      directory: 2,
+      trees: 1,
+    });
+  });
+
+  it("gives a choice whose chooser is gone to the agent's owner if a person, else the administrator restoring it", async () => {
+    // A null `by` (gone before the backup) on a person's agent: the owner.
+    expect(
+      await restoreChosen("acceptance-agents/w", {
+        by: null,
+        at: AT,
+        grant: KEPT,
+      }),
+    ).toMatchObject({
+      status: 200,
+      answered: { by: "acceptance-agents", at: AT },
+      sent: { by: 2 },
+    });
+    // A login that's no person here (an organization) on an organization's agent: the administrator.
+    expect(
+      await restoreChosen("acceptance/deployer", {
+        by: "octo-org",
+        at: AT,
+        grant: KEPT,
+      }),
+    ).toMatchObject({
+      status: 200,
+      answered: { by: "mona" },
+      sent: { by: 101 },
+    });
+    // A person by that login who is neither its owner nor in its chain (another instance's, or a name
+    // taken again) has no standing over it: the administrator, for an organization's agent.
+    expect(
+      await restoreChosen("acceptance/deployer", {
+        by: "acceptance-agents",
+        at: AT,
+        grant: KEPT,
+      }),
+    ).toMatchObject({
+      status: 200,
+      answered: { by: "mona" },
+      sent: { by: 101 },
+      trees: 1,
+    });
+    // A login that's no account at all: the owner, never no ceiling, and no chain to read.
+    expect(
+      await restoreChosen("acceptance-agents/w", {
+        by: "nobody",
+        at: AT,
+        grant: KEPT,
+      }),
+    ).toMatchObject({
+      status: 200,
+      sent: { by: 2, grant: KEPT_AUTH },
+      trees: 0,
+    });
+  });
+
+  it("refuses a malformed choice (422) and sends the Account nothing", async () => {
+    for (const chosen of [
+      "mona",
+      { by: "mona", at: AT },
+      { by: "mona", at: "2999-01-01T00:00:00.000Z", grant: KEPT },
+      { by: "mona", at: "yesterday", grant: KEPT },
+      { by: "acceptance-agents/w", at: AT, grant: KEPT },
+      { by: 101, at: AT, grant: KEPT },
+      { by: "mona", at: AT, grant: KEPT, why: "x" },
+      {
+        by: "mona",
+        at: AT,
+        grant: { ...KEPT, repositories: ["acceptance/gone"] },
+      },
+    ])
+      expect(
+        await restoreChosen("acceptance-agents/w", chosen),
+        JSON.stringify(chosen),
+      ).toMatchObject({ status: 422, sent: undefined });
   });
 
   it("takes repositories all with no repository lookup", async () => {
@@ -1338,19 +1468,23 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
         },
       },
     });
-    // What the export carries, its restore takes as it is.
-    const { grant } = r.body as { grant: unknown };
+    // What the export carries, its restore takes as it is, the choice with it.
+    const { grant, chosen } = r.body as { grant: unknown; chosen: unknown };
     const back = await call(
       w,
       "PUT",
       "/api/admin/accounts/" +
         encodeURIComponent("acceptance-agents/w") +
         "/grant",
-      { auth: "Bearer " + w.accounts.admin.token, body: { grant } },
+      { auth: "Bearer " + w.accounts.admin.token, body: { grant, chosen } },
     );
     expect([back.status, back.body]).toEqual([
       200,
-      { login: "acceptance-agents/w", grant },
+      {
+        login: "acceptance-agents/w",
+        grant,
+        chosen: { by: "mona", at: "2026-12-16T09:00:00.000Z" },
+      },
     ]);
   });
 

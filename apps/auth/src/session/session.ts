@@ -209,6 +209,21 @@ function refusalOf(why: string): Omit<SessionFailed, "at"> {
     : { why: "wake-refused", detail: wordsOf(text) };
 }
 
+/**
+ * Whether a live session is asleep only for want of budget: its last turn, or a wake, was refused
+ * because the budget was spent (claude-ops' SPENT, as a container's turn fails on it). Funding it, or
+ * starting it again once funded, wakes it where it stopped (githost#126).
+ */
+function waitsOnBudget(
+  session: Pick<SessionView, "state" | "wakeRefused">,
+): boolean {
+  return (
+    session.state === "asleep" &&
+    session.wakeRefused !== null &&
+    /budget is spent/i.test(session.wakeRefused)
+  );
+}
+
 /** What a session can't get past by itself, while that lasts (SessionView.failed). */
 function failedOf(
   session: Pick<
@@ -1176,7 +1191,7 @@ export type {
 };
 
 export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };
-export { MAX_FAILED_DETAIL, failedOf, refusalOf, wordsOf };
+export { MAX_FAILED_DETAIL, failedOf, refusalOf, waitsOnBudget, wordsOf };
 export {
   NO_SESSION,
   compactOfRow,

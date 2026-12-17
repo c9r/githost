@@ -20,6 +20,7 @@ import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
+import { routeCodespaces } from "../codespaces/codespaces-repo-http.ts";
 import { routeKeys } from "../keys/keys-http.ts";
 import { routeMirror } from "../mirror/mirror-http.ts";
 import * as MirrorSql from "../mirror/mirror-sql.ts";
@@ -195,6 +196,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   code: routeCode,
   ci: routeCi,
   keys: routeKeys,
+  codespaces: routeCodespaces,
   mirror: routeMirror,
   packs: routePacks,
   protection: routeProtection,

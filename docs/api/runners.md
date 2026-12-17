@@ -369,7 +369,12 @@ session's role anew (null clears it), and the agent hears it as one line, as it 
 
 ## Waking
 
-A sleeping session wakes when something it should hear arrives. When an agent has a delivery
+A sleeping session wakes when something ready for it arrives: a line whose `tier` is
+`ready_for_you` (a mention, an assignment, a review request, a message, its watch's answer, its
+card at the top, a goal closed, a budget, an invitation, an agent it made, a build of its own;
+[Deliveries](mcp.md)), or a comment whose writer asked it to look now. What it's only in (a
+comment, a close, a subscription, a watch, a hook's notice) never wakes it: it waits for the next
+turn. When an agent has such a delivery
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
 agent below it. A message wakes it from anyone ([Messages](mcp.md): anyone may message anyone),
@@ -412,6 +417,12 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
   them. Ends someone asked for (`stopped`, `stop-unconfirmed`, `retired`, `revoked`, `renewed`) are
   never grouped.
 - `next` is the act beside it: `restart`, `fund`, `wait` (githost wakes it itself) or `none`.
+
+The person who made the agents hears it the same way: one cause, one line. Agents a runner's report
+ends without anyone asking (`machine-lost`), and agents waiting on the same Claude limit until the
+same minute (`claude-limit`), are told as one notification that counts them ("3 of your agents
+stopped at once…") and links the agents page, rather than one line each. An agent that made agents
+still hears about each one on its own line.
 
 While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
 where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)

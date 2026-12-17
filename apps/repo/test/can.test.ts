@@ -379,6 +379,19 @@ const refused = (status: number, type: string): Outcome => ({
   type,
 });
 
+describe("can: a person's push", () => {
+  it("isn't taken as stopped when the role answer carries no stop at all (a person, or an answer from before stops were carried)", async () => {
+    expect(
+      await decide({
+        action: "contents:write",
+        claims: person(PERSON),
+        params: push("refs/heads/main"),
+        reach: { role: "write", stopped: undefined },
+      }),
+    ).toEqual({ ok: true, role: "write", bypass: null });
+  });
+});
+
 describe("can: branch rules are an admin's", () => {
   it("refuses maintain branch protection and rulesets, as GitHub does, while it keeps the repository's settings", async () => {
     const at = (role: "maintain" | "admin", action: Action) =>
