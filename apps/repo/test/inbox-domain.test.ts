@@ -4583,7 +4583,7 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
         const seal = await agentSeal(s.state);
         for (const to of ["i" + String(A.person), leadInbox]) {
           const res = await send(to, seal);
-          const body = (await res.json()) as Inbox.MessageAnswer;
+          const body = await res.json<Inbox.MessageAnswer>();
           expect(res.status, to + " " + JSON.stringify(body)).toBe(201);
           expect(body.held?.state).toBe(s.state);
           expect(body.held?.why).toContain(s.why);
