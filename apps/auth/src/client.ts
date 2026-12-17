@@ -3,9 +3,13 @@
 // function in an `<aspect>-client.ts` is one subrequest. A non-2xx answer is thrown as the
 // HttpError it carries. The calls go through lib's structural fetchDomain, so a client compiles
 // under Workers' types, Node's or the DOM's; the one call whose body is bytes (a transcript part)
-// goes through lib's server-side fetchDomainStream, and its caller passes a stub typed for that.
+// goes through lib's server-side fetchDomainStream, and its caller passes a stub typed for that, as
+// does the one whose answer is (a whole transcript, callAccountStream).
 
-import type { RequestInit } from "@cloudflare/workers-types";
+import type {
+  RequestInit,
+  Response as WorkersResponse,
+} from "@cloudflare/workers-types";
 import {
   fetchDomain,
   formatAuthorization,
@@ -121,6 +125,25 @@ async function callAccountBytes(
   return response;
 }
 
+/** One GET of the Account at `ref` whose answer is read as a stream, never held whole. */
+async function callAccountStream(
+  access: ClientAccountStreamAccess,
+  ref: Account.Ref,
+  path: string,
+): Promise<WorkersResponse> {
+  const stub = access.AccountDomain.getByName(Account.objectName(ref));
+  const response = await fetchDomainStream(
+    stub,
+    "https://account.local" + path,
+    {
+      method: "GET",
+      headers: formatAuthorization(access.token),
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
 /** One call to auth's service scope. */
 async function callService(
   access: ClientServiceAccess,
@@ -145,4 +168,11 @@ export type {
   ClientBody as Body,
   ClientQueryValue as QueryValue,
 };
-export { callAccount, callAccountBytes, callService, query, segment };
+export {
+  callAccountStream,
+  callAccount,
+  callAccountBytes,
+  callService,
+  query,
+  segment,
+};

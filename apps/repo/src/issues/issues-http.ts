@@ -231,7 +231,12 @@ async function routeFile(
     case "GET /issues/:number(\\d+)":
       return json(await RecordNumbers.read(access, f));
     case "GET /issues/:number(\\d+)/page":
-      return json(await RecordNumbers.page(access, f, pageParams(url)));
+      return json(
+        IssuesSql.withMentionedPage(
+          access.context.sql,
+          await RecordNumbers.page(access, f, pageParams(url)),
+        ),
+      );
     case "PATCH /issues/:number(\\d+)": {
       const { patch } = Parse.parseIssuePatch(await readBody(request));
       return json(await RecordNumbers.edit(access, f, patch, now));
@@ -481,14 +486,17 @@ async function routeIssues(
       );
       await IssuesTypes.pickerTypes(access, now);
       return json(
-        IssuesOps.withholdPage(
-          access,
-          answer.withheld,
-          PullsOps.readIssuePage(
+        IssuesSql.withMentionedPage(
+          sql,
+          IssuesOps.withholdPage(
             access,
-            readerOf(access, answer),
-            number(),
-            pageParams(url),
+            answer.withheld,
+            PullsOps.readIssuePage(
+              access,
+              readerOf(access, answer),
+              number(),
+              pageParams(url),
+            ),
           ),
         ),
       );

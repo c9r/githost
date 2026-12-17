@@ -400,8 +400,15 @@ function roles(
     );
   const out: RolesAnswer["roles"][number][] = [];
   const write = ReachSql.rankOf("write");
+  // A retired agent is never assigned, asked a review or a decision: as heard here, from its own
+  // Account's stream.
+  const retired =
+    only.people || assignable
+      ? DirectorySql.selectRetired(context.sql, [...new Set(accounts)])
+      : new Set<number>();
   for (const repoId of new Set(repos))
     for (const accountId of new Set(accounts)) {
+      if (retired.has(accountId)) continue;
       const rank = MadeOps.rankOn(
         context,
         repoId,
