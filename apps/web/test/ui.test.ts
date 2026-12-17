@@ -518,22 +518,15 @@ void describe("server rendering", () => {
     assert.match(stream, /Waiting for its Claude usage limit to reset/);
     assert.doesNotMatch(stream, /Making the index load faster/);
     assert.match(stream, /Started a session/);
-    assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
-    // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
-    assert.match(
-      page,
-      /class="profile-owner"[^>]*>for <a href="\/ada"[^>]*>ada<\/a>/,
-    );
+    // The header (j3-agent): its name, its state in one line; it's ada's own, so no "for ada".
+    assert.match(page, /<h1 class="ah-name"[^>]*>Builder/);
+    assert.match(page, /class="ah-line"[\s\S]*?Running/);
     assert.doesNotMatch(page, /Made by/);
-    // Its repositories, both of which ada reads: her notes, and atlas by the org's grant.
-    assert.match(page, /Repositories<\/dt><dd[^>]*>2</);
-    // Credentials: each live token with its date; managing them is Settings' (one at a time), and
-    // revoking the agent stays one click from here, behind a confirmation.
-    const creds = page.slice(page.indexOf('id="cred-h"'));
-    // One line per token: its name, then when it expires.
-    assert.match(creds, /deploy<\/span> · expires <time/);
-    assert.match(creds, /href="\/settings\/tokens\?for=ada%2Fbuilder-1"/);
-    assert.match(creds, /Revoke builder-1…/);
+    assert.ok(page.indexOf('class="ah-name"') < page.indexOf('id="on-h"'));
+    // Its tokens and Revoke are under More, not a block on the overview; Revoke asks first.
+    assert.doesNotMatch(page, /id="cred-h"/);
+    assert.match(page, /href="\/settings\/tokens\?for=ada%2Fbuilder-1"/);
+    assert.match(page, /href="\/agents\/ada\/builder-1\?confirm=revoke#revoke"/);
     assert.doesNotMatch(page, /name="action" value="(rotate|revoke)"/);
     // The confirm names the agents revoking it revokes too, and the way back.
     const confirm = await (
@@ -597,7 +590,7 @@ void describe("server rendering", () => {
       await get("/agents/ada/builder-1", AGENT_SESSION)
     ).text();
     assert.match(own, /href="\/settings\/tokens"/);
-    assert.doesNotMatch(own, /Revoke builder-1…/);
+    assert.doesNotMatch(own, /confirm=revoke/);
     // A person's login here is their profile at /<login>; there, their own tokens and repositories.
     const moved = await get("/agents/ada?tab=activity");
     assert.equal(moved.status, 301);
@@ -679,10 +672,10 @@ void describe("server rendering", () => {
     };
     // Stop (its session alone) is one press beside its session; Suspend… asks why first.
     const before = await page();
-    assert.match(before.html, /name="action" value="stop"[^>]*>Stop</);
+    assert.match(before.html, /name="action" value="stop"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Stop its session</);
     assert.match(
       before.html,
-      /href="\/agents\/ada\/builder-1\?confirm=suspend#suspend"[^>]*>Suspend…</,
+      /href="\/agents\/ada\/builder-1\?confirm=suspend#suspend"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Suspend…</,
     );
     assert.doesNotMatch(before.html, /id="halt-h"/);
     t.after(async () => {

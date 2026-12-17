@@ -51,8 +51,10 @@ interface Props {
   tokens: string | null;
   /** The viewer may revoke it (its person or chain, not itself). */
   mayRevoke: boolean;
+  /** Revoked: where it's restored (its owner's Settings › Agents), for those who may. */
+  restore?: string | null | undefined;
 }
-const { login, short, name = null, state, viewer, creator, person, org, budget, live, runner = null, labels = [], canAct, canFund, halted, revoked, retired, tokens, mayRevoke } = Astro.props;
+const { login, short, name = null, state, viewer, creator, person, org, budget, live, runner = null, labels = [], canAct, canFund, halted, revoked, retired, tokens, mayRevoke, restore = null } = Astro.props;
 const here = agentPath(login);
 const who = (l: string) => (l === viewer ? "you" : l);
 const whoHref = (l: string) => (l.includes("/") ? agentPath(l) : profilePath(l));
@@ -86,6 +88,9 @@ const remote = live !== undefined && live.remoteControl;
           {runner !== null && <>Runs on {live !== undefined ? <a href={sessionPath(login, live.id)}>{runner}</a> : runner}.</>}
           {remote && <> Holds {person === viewer ? "your" : person !== null ? `${person}'s` : "its person's"} Claude login for Remote Control.</>}
         </p>
+      )}
+      {revoked && !retired && (
+        <p class="ah-uses ink-links">It's revoked, so it can't start a session. {restore !== null ? <>Restore it in <a href={restore}>Settings › Agents</a>.</> : "Its owner can restore it."}</p>
       )}
     </div>
     {budget !== null && (budget.spent > 0 || limited) && (
