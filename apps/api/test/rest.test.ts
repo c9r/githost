@@ -1058,6 +1058,9 @@ describe("a pull request as text", () => {
     expect(String(field(big.body, "message"))).toContain(
       "maximum number of files (300)",
     );
+    expect(field(big.body, "errors")).toEqual([
+      { resource: "PullRequest", field: "diff", code: "too_large" },
+    ]);
     // JSON stays JSON.
     const json = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/5", {
       auth,
