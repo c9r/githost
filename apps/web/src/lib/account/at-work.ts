@@ -19,7 +19,7 @@ import { peopleAndNames } from "../repo/collab";
 import { readReviews, reviewIds } from "../reviews/read";
 import type { Services } from "../services/request";
 import { onTenant } from "../standing/agents";
-import { isReady } from "../standing/read";
+import { newestFirst, readyFor } from "../reviews/ready";
 import { readTitles, type IssueNow } from "../standing/issue-titles";
 import { assumedIn } from "../standing/standing";
 import type { AgentsOwner } from "./agents";
@@ -140,14 +140,17 @@ export async function agentsAtWork(
         q: null,
         cursor: null,
         limit: PULLS_READ,
-        sort: "waiting",
+        sort: "updated",
       }),
       recent,
       also === null ? null : newestWords(s, also, null),
       also === null ? null : ownerAgents(s, also),
     ]);
   const alsoRows = alsoAgents?.agents?.rows ?? [];
-  const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
+  // Whose agents they are is known once the people are read; this keeps whatever could be ready.
+  const pulls = reviews.reviews
+    .filter((e) => readyFor(e, s.viewerId, () => true) !== null)
+    .toSorted(newestFirst);
   const cards = asked.decisions.flatMap((entry) => {
     const card = cardOf(entry);
     return card === null ? [] : [{ entry, card }];
@@ -188,6 +191,14 @@ export async function agentsAtWork(
     ]),
   ]);
 
+  // The viewer answers for an agent of the page's owner, or of the org they own that joins it.
+  const answerFor = new Set(
+    [owner.login, opts.also?.login ?? ""]
+      .filter((l) => l !== "")
+      .map((l) => l.toLowerCase()),
+  );
+  const answers = (login: string): boolean =>
+    login.includes("/") && answerFor.has(login.split("/")[0]!.toLowerCase());
   const mine = (login: string): boolean =>
     !opts.ofOwnerOnly ||
     login.toLowerCase().startsWith(`${owner.login.toLowerCase()}/`);
@@ -217,16 +228,17 @@ export async function agentsAtWork(
     ...pulls.flatMap((e) => {
       const repo = repos.get(e.repoId);
       const agent = who(e.authorId).login;
-      // Asked for, still: an open pull request by an agent that's still here.
+      // Ready for them by the one rule (lib/reviews/ready.ts), by an agent that's still here.
+      const why = readyFor(e, s.viewerId, (id) => answers(who(id).login));
       return repo === undefined ||
-        e.state !== "open" ||
+        why === null ||
         !live(e.authorId) ||
         !mine(agent)
         ? []
         : [
             {
               agent,
-              kind: "review" as const,
+              kind: why === "merge" ? ("merge" as const) : ("review" as const),
               title: e.title,
               href: pullPath(repo, e.number),
               at: e.createdAt,
