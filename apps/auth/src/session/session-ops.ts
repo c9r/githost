@@ -1743,7 +1743,11 @@ async function assignStart(
     fresh: false,
     resume: true,
   };
-  return await startAs(access, by, body, undefined, cause, now, undefined);
+  const was = {
+    mark: StopOps.markOf(access.context),
+    budget: await BudgetSpendOps.standing(access.context, access.rid),
+  };
+  return await startAs(access, by, body, was, cause, now, undefined);
 }
 
 /**
@@ -3301,7 +3305,7 @@ async function tellAbout(
   title: string,
   kind: string,
   now: number,
-  fold?: Fold | undefined,
+  fold?: Fold,
   /** Where it links: the agent's page unless said. */
   url: string = agentPage(agent.login),
 ): Promise<void> {
