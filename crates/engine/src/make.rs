@@ -420,7 +420,7 @@ mod tests {
             Err(Fail::Broken(e)) => panic!("broken: {e}"),
         };
         if !c.fresh.is_empty() {
-            run(&r.0, &["index-pack", "--stdin", "--strict"], &githost_commit::pack(&c.fresh).unwrap());
+            run(&r.0, &["index-pack", "--stdin", "--strict"], &githost_commit::pack(&c.fresh).unwrap().0);
         }
         c.id.to_string()
     }

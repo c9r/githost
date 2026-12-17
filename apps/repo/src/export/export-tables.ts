@@ -66,6 +66,10 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   reactions: { account_id: "account" },
   issue_events: { actor_id: "account", actor_owner_id: "account" },
   issues_versions: { actor: "account" },
+  // Issues imported from issue files: who imported each, and how each part was credited (by the
+  // commit it came from; `part` names a comment or event by its id here, which the restore keeps).
+  issue_imports: { by_id: "account" },
+  issue_import_credits: {},
 
   // Pulls: the pull part, revisions, requested reviewers, reviews, line comments and threads, drafts,
   // sessions and the review id sequences.
@@ -209,6 +213,10 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "memberships in this instance's Projects (project-items): the Projects aren't exported",
   folder_projects:
     "which of this instance's Projects are a folder's board here: the Projects aren't exported, and a target's Project links its folder again",
+  // Spend: what each agent spent on each issue here, told by auth (program #389). Read only through
+  // the budget-read filter (rev-auth): a copy would hand it to whoever reads the export.
+  costs:
+    "what each agent spent here, on each issue and for each rule that started it (githost#114): shown only to whoever may read that agent's budget, so never copied out",
   // The export's own: a snapshot in progress.
   exports: "an export in progress: the snapshot itself",
   export_pins: "an export in progress: the packs it keeps from collection",

@@ -35,6 +35,7 @@ import * as RecordEvent from "../events/record.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
+import * as IssuesImportSql from "../issues/issues-import-sql.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -644,9 +645,10 @@ function put(
   now: number,
 ): void {
   RecordSql.putFile(sql, table, rowOf(sql, table, f, builtFrom, who));
+  // A path whose file was imported keeps its row (kind 'issue'): it's never numbered again.
   if (
     f.kind === "issue" &&
-    IssuesSql.selectFileNumber(sql, f.path) === undefined
+    IssuesImportSql.selectPathNumber(sql, f.path) === undefined
   )
     IssuesSql.allocateNumber(sql, "file", f.path, now);
   else if (f.kind === "comment") RecordSql.commentId(sql, f.path);
@@ -986,6 +988,11 @@ interface FileTells {
   readonly own: ReadonlyMap<Repo.AccountId, NotifyState.Change>;
   /** The actor was among them: never told, but it saw what it did, so its thread moves past it. */
   readonly look: boolean;
+  /**
+   * The agents each of its comments told of a mention, by the comment file's path: kept on the
+   * comment, by this event's seq, until their Inboxes say they heard it (program#379).
+   */
+  readonly mentioned: ReadonlyMap<string, readonly Repo.AccountId[]>;
 }
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
@@ -1026,6 +1033,8 @@ function tellsOf(
     readonly waiting: Set<number>;
     comments: number;
     change: NotifyState.Change;
+    /** The agents a comment of it told of a mention, by the comment's path. */
+    readonly mentioned: Map<string, Repo.AccountId[]>;
   }
   const out = new Map<string, Entry>();
   const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
@@ -1039,6 +1048,7 @@ function tellsOf(
       waiting: new Set(),
       comments: 0,
       change: NotifyState.UNCHANGED,
+      mentioned: new Map(),
     };
     out.set(path, entry);
     return entry;
@@ -1100,7 +1110,14 @@ function tellsOf(
     };
     const was = prior(f.path);
     const before = new Set(mentionsOf(was?.body ?? ""));
-    tell(accounts(mentionsOf(f.body).filter((n) => !before.has(n))), "mention");
+    const named = accounts(mentionsOf(f.body).filter((n) => !before.has(n)));
+    tell(named, "mention");
+    if (f.kind === "comment") {
+      const agents = named.filter(
+        (id) => isAgentId(id) && entry.tell.get(id) === "mention",
+      );
+      if (agents.length > 0) entry.mentioned.set(f.path, agents);
+    }
     const issueRow = f.kind === "issue" ? was : live(subject);
     const issueFront = f.kind === "issue" ? f.front : frontOf(issueRow?.front);
     const filer = parseWho(issueRow?.added_by ?? null)?.accountId ?? null;
@@ -1197,6 +1214,7 @@ function tellsOf(
         change: e.change,
         own: e.own,
         look,
+        mentioned: e.mentioned,
       });
   }
   return result;
@@ -1246,6 +1264,7 @@ function nextTells(
       change: NotifyState.UNCHANGED,
       own: new Map(),
       look: false,
+      mentioned: new Map(),
     };
     const own = new Map(e.own);
     // A card that led one column and leads another now led all along.
@@ -1388,7 +1407,7 @@ function applyIssues(
               ),
             );
       const told = new Set(t.tell.map((x) => x.accountId));
-      RecordEvent.event(
+      const seq = RecordEvent.event(
         context,
         {
           type: "record.file_changed",
@@ -1420,6 +1439,17 @@ function applyIssues(
         now,
         { act: Acts.NOBODY },
       );
+      // Its comments' agents, each not heard yet until its Inbox says it heard this event.
+      for (const [comment, agents] of t.mentioned) {
+        const id = RecordSql.selectListed(sql, comment)?.comment_id ?? null;
+        if (id !== null)
+          IssuesSql.insertMentioned(
+            sql,
+            { kind: "issue-comment", id: String(id) },
+            agents,
+            seq,
+          );
+      }
     }
     RecordEvents.queue(sql, happened(), now);
     RecordSql.clearNoted(

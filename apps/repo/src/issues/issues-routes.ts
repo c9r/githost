@@ -150,6 +150,16 @@ const ISSUES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "issues",
+    method: "POST",
+    path: "/issues/import",
+    accepts: [principal, COLLAB],
+    // can() 1, the file's history 1, its comments' 1, its text when added 1, the people it names 2.
+    subrequests: 6,
+    summary:
+      "{path, partial}: the issue file at `path` made a numbered issue (a repository admin), keeping its number; `partial: true` is required until an issue's later edits are carried (422 without), as issues-import.ts says: its text when added, its comments and its front matter's history as events, each credited by its commit's verified pusher or to ghost. 201 with Issues.Val; 200 with the issue when it was imported already. 413 past 100 commits or comments.",
+  },
+  {
+    aspect: "issues",
     method: "PUT",
     path: "/issues/:number(\\d+)/lock",
     accepts: write,

@@ -4,6 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import type * as Issues from "../issues/issues.ts";
 import * as Projects from "./projects.ts";
+import * as ProjectsGrid from "./projects-grid.ts";
 import * as ProjectsSql from "./projects-sql.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 
@@ -21,7 +22,7 @@ interface ProjectPorts {
     repoId: number,
     number: number,
     m: { readonly projectId: number; readonly itemId: number },
-  ) => Promise<Issues.Val>;
+  ) => Promise<Projects.JoinAnswer>;
   /** A repository told the Project is its folder `path`'s board (PUT /project-items/folders/:id). */
   readonly folder: (
     repoId: number,
@@ -594,6 +595,7 @@ async function factsOf(
   ctx: ProjectContext,
   add: Projects.ItemAdd,
   issue: Issues.Val,
+  extras: Projects.ContentExtras,
 ): Promise<Projects.ContentFacts> {
   const ids = [
     ...issue.assignees,
@@ -634,6 +636,8 @@ async function factsOf(
             state: issue.milestone.state,
           },
     parent: issue.parent,
+    parentTitle: extras.parentTitle,
+    draft: extras.draft,
     subIssues: issue.subIssues,
     createdAt: issue.createdAt,
     updatedAt: issue.updatedAt,
@@ -665,11 +669,11 @@ async function addItem(
   roomForItem(ctx.sql);
   // Its id first, so its Repo records which item it is.
   const itemId = ProjectsSql.takeItemId(ctx.sql);
-  const issue = await ctx.ports.join(add.repoId, add.number, {
+  const { issue, extras } = await ctx.ports.join(add.repoId, add.number, {
     projectId: project.id,
     itemId,
   });
-  const facts = await factsOf(ctx, add, issue);
+  const facts = await factsOf(ctx, add, issue, extras);
   // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
   const raced = ProjectsSql.itemOfContent(ctx.sql, add.repoId, add.number);
   if (raced !== undefined) return withItem(ctx, raced);
@@ -717,6 +721,7 @@ async function contentChanged(
       number: told.issue.number,
     },
     told.issue,
+    told.extras,
   );
   // As it is after the read: deleted meanwhile, it's gone.
   const now = find() ?? notFound();
@@ -1369,6 +1374,107 @@ async function deleteView(
   return { ...framed(ctx), view: had };
 }
 
+/**
+ * A board's or a table's one read (projects-grid.ts): the view, the caller's unsaved overrides, its
+ * items filtered, grouped, sorted and paged in this object. The Tenant (1), whatever the items.
+ */
+async function grid(
+  ctx: ProjectContext,
+  number: number,
+  query: Projects.GridQuery,
+): Promise<Projects.Grid> {
+  const { project, role } = await allowed(ctx, "read");
+  const views = ProjectsSql.selectViews(ctx.sql);
+  const view = views.find((v) => v.number === number) ?? notFound();
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  // Overrides are checked as a saved view's would be: a field here, groupable, one at most.
+  checkView(fields, {
+    ...view,
+    sortBy: query.sortBy ?? view.sortBy,
+    groupBy: query.groupBy ?? view.groupBy,
+    verticalGroupBy: query.verticalGroupBy ?? view.verticalGroupBy,
+  });
+  return ProjectsGrid.grid({
+    project,
+    fields,
+    view,
+    query,
+    items: ProjectsSql.selectLiveItems(ctx.sql),
+    callerLogin: ctx.caller?.login,
+    now: ctx.now,
+    role,
+    views,
+  });
+}
+
+/**
+ * A roadmap's one read (projects-grid.ts roadmap): the grid's, one column, with bars, spans, marker
+ * dates, iterations and milestones. The Tenant (1), whatever the items.
+ */
+async function roadmap(
+  ctx: ProjectContext,
+  number: number,
+  query: Projects.RoadmapQuery,
+): Promise<Projects.Roadmap> {
+  const { project, role } = await allowed(ctx, "read");
+  const views = ProjectsSql.selectViews(ctx.sql);
+  const view = views.find((v) => v.number === number) ?? notFound();
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  // Overrides are checked as a saved view's would be: start and target date or iteration fields.
+  checkView(fields, {
+    ...view,
+    sortBy: query.sortBy ?? view.sortBy,
+    groupBy: query.groupBy ?? view.groupBy,
+    verticalGroupBy: [],
+    roadmap: {
+      ...view.roadmap,
+      startField: query.startField ?? view.roadmap.startField,
+      targetField: query.targetField ?? view.roadmap.targetField,
+    },
+  });
+  return ProjectsGrid.roadmap({
+    project,
+    fields,
+    view,
+    query,
+    items: ProjectsSql.selectLiveItems(ctx.sql),
+    callerLogin: ctx.caller?.login,
+    now: ctx.now,
+    role,
+    views,
+  });
+}
+
+/** GitHub's view items (GET …/views/{n}/items): the view's filter, in its order, a page. */
+async function viewItems(
+  ctx: ProjectContext,
+  number: number,
+  q: Projects.ViewItemsQuery,
+): Promise<Projects.FramedItems> {
+  const { project, role } = await allowed(ctx, "read");
+  const views = ProjectsSql.selectViews(ctx.sql);
+  const view = views.find((v) => v.number === number) ?? notFound();
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const got = ProjectsGrid.viewItems(
+    {
+      project,
+      fields,
+      view,
+      items: ProjectsSql.selectLiveItems(ctx.sql),
+      callerLogin: ctx.caller?.login,
+      now: ctx.now,
+      role,
+      views,
+    },
+    q,
+  );
+  return {
+    project,
+    fields,
+    page: { rows: got.items, total: got.total, after: got.after },
+  };
+}
+
 export type {
   ProjectCaller,
   ProjectContext,
@@ -1377,6 +1483,9 @@ export type {
   WithItem,
 };
 export {
+  grid,
+  roadmap,
+  viewItems,
   createView,
   deleteView,
   patchView,

@@ -23,6 +23,11 @@ interface EngineEnv {
   /** Its upload's version: the tag is the commit a deploy uploaded from (config/workers.ts `version`); absent in tests. */
   readonly VERSION?: WorkerVersionMetadata | undefined;
   /**
+   * The commit a deploy uploaded from, as a plain variable: what a version made by a secret's change
+   * keeps when it loses VERSION's tag (backup-start.ts). Absent before a deploy sets it.
+   */
+  readonly GITHOST_COMMIT?: string | undefined;
+  /**
    * The backup bucket, as the backup Container reaches it (scripts/backup-upload.ts targetFromEnv): its S3
    * endpoint, its name, and a token for that bucket alone. Unset: no scheduled backup starts.
    */

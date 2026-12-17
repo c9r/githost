@@ -250,6 +250,33 @@ const PROJECTS_ROUTES: readonly Route[] = [
     summary:
       "deleteProjectV2View (a writer's) → Projects.FramedView as it was; 422 for a Project's last view. The Tenant (1).",
   },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/grid",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Grid: a board's or a table's one read (projects-grid.ts). The view, with the query's unsaved overrides (filter, sortBy, groupBy, verticalGroupBy), its items filtered, grouped by columns and paged per cell, \"No <field>\" first; or one cell's next page. The Tenant (1), whatever the items, groups or cells.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/roadmap",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Roadmap: a roadmap's one read (projects-grid.ts roadmap). The grid's groups (one column), each with its span over the whole group and a page of rows with their start, target, marker dates and milestone; the iterations and milestones its markers draw. startField/targetField override the saved ones; from/to bound the milestones. The Tenant (1), whatever the items or groups.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/items",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedItems: GitHub's view items, the view's filter applied, in its order, a page (first, after). The Tenant (1).",
+  },
 ];
 
 export { CONSTRUCT, PROJECTS_ROUTES };

@@ -874,6 +874,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "POST",
+    path: "/session/disk",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 2,
+    summary:
+      "The agent's container's disk dropped past a mark (githost-session-moved's runner/disk): the agent is told (1), and whoever made it (1).",
+  },
+  {
+    aspect: "session",
+    method: "POST",
     path: "/session/wake-check",
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,

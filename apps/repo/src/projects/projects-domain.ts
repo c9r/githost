@@ -361,6 +361,30 @@ class ProjectDomain extends DurableObject<Env> {
         );
       case "DELETE /views/:viewNumber(\\d+)":
         return json(await ProjectsOps.deleteView(ctx, viewNumber));
+      case "GET /views/:viewNumber(\\d+)/grid":
+        return json(
+          await ProjectsOps.grid(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseGridQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/roadmap":
+        return json(
+          await ProjectsOps.roadmap(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseRoadmapQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/items":
+        return json(
+          await ProjectsOps.viewItems(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewItemsQuery(url),
+          ),
+        );
       case "PUT /items/facts":
         return json(
           await ProjectsOps.contentChanged(

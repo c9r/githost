@@ -36,7 +36,7 @@ pub struct Repo {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Job {
     pub id: String,
-    /// start, wake, fresh, stop, retire.
+    /// start, resume, wake, fresh, stop, retire, remove.
     pub kind: String,
     pub agent: Agent,
     /// The session the job is about (for `fresh`, the new one).
@@ -70,6 +70,9 @@ pub struct Job {
     /// What its role's program gives its agents (kit.rs): with a start, a renew or a resume.
     #[serde(default)]
     pub kit: Option<crate::kit::Kit>,
+    /// For `remove`: the folder to take out of the agent's folder, relative to it.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 #[derive(Deserialize)]
