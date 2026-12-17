@@ -1040,13 +1040,14 @@ function applyReceive(
 
 /**
  * What a push that took commits back (a forced update or a deletion) tells the pusher, who may have
- * done it to remove a secret: clones and fetches by SHA still carry them, until when, and where an administrator
- * ends that now. One line however many refs. Pure.
+ * done it to remove a secret: until when githost keeps them, that anyone who reads the repository can
+ * still get them meanwhile, where they're listed, and, if they held a secret, to change it first
+ * and then remove them for good (rev-auth's line). Two lines however many refs. Pure.
  */
 function keptLinks(
   applied: readonly Refs.Command[],
   now: number,
-): { text: string; path: string }[] {
+): { text: string; path: string; root?: true }[] {
   const [first, ...more] = applied.filter(RefsSql.keeps);
   if (first === undefined) return [];
   const until = new Date(now + RESTORE_WINDOW_MS).toLocaleDateString("en-US", {
@@ -1058,12 +1059,17 @@ function keptLinks(
   return [
     {
       text:
-        "New clones, and anyone with a SHA, can still get the old commits until " +
+        "githost keeps the replaced commits until " +
         until +
-        ". An administrator can remove them now",
+        ", and anyone who can read this repository can still get them",
       path:
         "/log" +
         (more.length === 0 ? "?ref=" + encodeURIComponent(first.name) : ""),
+    },
+    {
+      text: "If they held a secret, change it first, then remove them for good",
+      path: "/docs/api/archived-refs#removing-one-for-good",
+      root: true,
     },
   ];
 }
