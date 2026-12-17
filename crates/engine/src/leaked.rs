@@ -132,7 +132,7 @@ pub struct TokensFound {
 
 impl std::fmt::Display for TokensFound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "this push holds githost credentials ({}{} found)", self.found.len(), if self.more { "+" } else { "" })
+        write!(f, "this write holds githost credentials ({}{} found)", self.found.len(), if self.more { "+" } else { "" })
     }
 }
 
