@@ -33,6 +33,8 @@ import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as name
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
+import OnIt from "../../../../components/collab/OnIt.astro";
+import { onIt } from "../../../../lib/repo/on-it";
 import { commitPath, issuePath, newIssuePath, plural, pullPath, repoParam, repoPath } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
@@ -71,9 +73,13 @@ const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER))
 // (…/issues/:n/page, 1); each menu narrowed by what was typed in its filter (…/issues/:n/lists, 1
 // each, only then); then, in parallel, the people it names (1), its bodies as HTML (at most 3), and
 // which other repositories its cross-references come from the viewer reads (1, only when there
-// are any). At most 10.
+// are any). Beside the conversation, what agents said they were on that named this issue (1), so
+// the reader meets who is on it in their own words, one step from a status to its issue. At most 11.
 const data = await load(Astro, async () => {
-  const page = await onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter }));
+  const [page, said] = await Promise.all([
+    onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter })),
+    onIt(s, found.repoId, { number: num }),
+  ]);
   if (page.issue.isPull) return pullPath(name, num);
   // An issue file's number: the file's page, drawn here at its number, as a numbered issue's is.
   if (page.issue.file !== undefined) return { file: page.issue.file.path };
@@ -83,7 +89,7 @@ const data = await load(Astro, async () => {
   const byMilestone = menuQ.milestones === menuQ.labels ? byLabel : byOther;
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
   const [who, html, readable] = await Promise.all([
-    named(s, [...issueIds(page.issue), ...timelineIds(page.timeline)]),
+    named(s, [...issueIds(page.issue), ...timelineIds(page.timeline), ...said.map((x) => x.agentId)]),
     bodies(s, place, [page.issue.body, ...comments.map((c) => c.body)]),
     readableNames(s, sourceRepoIds(page.timeline, found.repoId)),
   ]);
@@ -95,6 +101,7 @@ const data = await load(Astro, async () => {
     readable,
     html: new Map(comments.map((c, i): [number, string | undefined] => [c.commentId, html[i + 1]])),
     issueHtml: html[0],
+    said,
   };
 });
 if (data instanceof Response) return data;
@@ -186,17 +193,14 @@ const open = issue.state === "open";
             <NextBand tone="progress" icon="git-pull-request">
               <span>Linked pull request: <a href={pullPath(name, moving[0].src.number)}>{moving[0].src.title} <span class="muted">#{moving[0].src.number}</span></a> by {moving[0].by}.{alsoMoving !== undefined ? <> Also mentioned in #{alsoMoving.src.number} by {alsoMoving.by}.</> : moving.length > 2 ? <> {moving.length - 1} more pull requests mention it.</> : null}</span>
             </NextBand>
-          ) : assigned.length ? (
-            <NextBand tone="author" icon="person"><span>Assigned to {names(issue.assignees.map(said))}.</span></NextBand>
-          ) : (
-            <NextBand tone="idle" icon="issue-opened"><span>No one assigned.</span></NextBand>
-          ))}
+          ) : null)}
           <div class="btn-group item-head-acts">
             {can.can_edit.ok && <Button size="sm" href={`${here}?edit=1`}>Edit</Button>}
             {me !== null && <Button size="sm" href={newIssuePath(name)}>New issue</Button>}
           </div>
         </div>
       )}
+      <OnIt said={data.said} who={data.who} />
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     </header>
 
@@ -223,7 +227,11 @@ const open = issue.state === "open";
             <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
             <Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} />
           </div>
-        ) : <Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} />)}
+        ) : (
+          // Signed out, "Sign in to comment" keeps the gutter too, so the rail ends at the last
+          // comment rather than running through it.
+          <div class="gutter-item"><span class="gutter-mark" aria-hidden="true"></span><Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} /></div>
+        ))}
       </div>
       <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
         <SideLinked repo={name} pulls={pulls} owners={owners} />
