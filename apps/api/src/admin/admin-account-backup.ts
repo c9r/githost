@@ -215,7 +215,6 @@ async function getAdminAccount(
       g.expiresAt === null ? null : new Date(g.expiresAt).toISOString(),
     make_repositories: g.makesRepos,
   });
-  const chooser = chosen === null ? null : loginOf(chosen.by);
   return json({
     ...base,
     owner: loginOf(tree.ownerId),
@@ -223,12 +222,13 @@ async function getAdminAccount(
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     grant: grant.grant === null ? null : named(grant.grant),
     // The ceiling a person chose for it (#105), which its restore sets again as it was: who chose
-    // it, when, and the grant. A chooser gone since leaves none, as a restore couldn't name them.
+    // it, when, and the grant. A chooser gone since is null, never the ceiling dropped: dropping it
+    // would let a restore widen what a person narrowed (rev-auth).
     chosen:
-      chosen === null || chooser === null
+      chosen === null
         ? null
         : {
-            by: chooser,
+            by: loginOf(chosen.by),
             at: new Date(chosen.at).toISOString(),
             grant: named(chosen.grant),
           },

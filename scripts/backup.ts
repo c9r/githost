@@ -105,7 +105,7 @@ interface Account {
   owner?: string | null;
   creator?: string | null;
   grant?: unknown;
-  /** The ceiling a person chose for an agent (#105): {by: login, at: ISO, grant}, in the grant's names. */
+  /** The ceiling a person chose for an agent (#105): {by: login, or null for one gone since; at: ISO; grant}, in the grant's names. */
   chosen?: unknown;
   plan?: { plan: string } | null;
   members?: Member[];
