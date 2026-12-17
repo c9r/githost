@@ -2158,13 +2158,20 @@ struct ReceiveReq {
 /// Most refs a receive's done line names; past it, how many more.
 const REFS_SAID: usize = 8;
 
+/// Most characters of one ref name the done line keeps (rev-auth): a hostile name can't bloat the log.
+const REF_SAID_CHARS: usize = 100;
+
 /// A push's refs as its done line names them: `refs/heads/main, refs/tags/v1` and "+N more" past
-/// REFS_SAID, or "none" for a push that names none.
+/// REFS_SAID, or "none" for a push that names none. A name past REF_SAID_CHARS ends in "…".
 fn refs_said(commands: &[githost_wire::Command]) -> String {
     if commands.is_empty() {
         return "none".to_owned();
     }
-    let mut said = commands.iter().take(REFS_SAID).map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+    let name = |n: &str| match n.char_indices().nth(REF_SAID_CHARS) {
+        Some((cut, _)) => format!("{}…", &n[..cut]),
+        None => n.to_owned(),
+    };
+    let mut said = commands.iter().take(REFS_SAID).map(|c| name(&c.name)).collect::<Vec<_>>().join(", ");
     if commands.len() > REFS_SAID {
         said.push_str(&format!(" +{} more", commands.len() - REFS_SAID));
     }
@@ -6410,6 +6417,8 @@ mod merge_fetch_tests {
         let many: Vec<_> = (0..REFS_SAID + 3).map(|i| c(&format!("refs/heads/q{i}"))).collect();
         let said = refs_said(&many);
         assert!(said.ends_with("refs/heads/q7 +3 more"), "{said}");
+        let long = format!("refs/heads/{}", "x".repeat(500));
+        assert_eq!(refs_said(&[c(&long)]), format!("{}…", &long[..REF_SAID_CHARS]));
     }
 
     /// Only a whole clone with no restricted reader shares a flight: anything that narrows or thins
