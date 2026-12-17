@@ -1,6 +1,7 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
 import * as Ending from "@githost/auth/ending";
+import type * as Session from "@githost/auth/session";
 import { ApiError, type Api } from "./api";
 import type { LedgerEntry, LedgerState } from "./ledger.ts";
 import { issuePath } from "./format";
@@ -37,6 +38,9 @@ export type CompactState =
   | "stopping"
   | "none";
 
+/** What started a session when no one asked by hand (the API's `started_because`). */
+export type StartedBecause = Session.StartedBecause;
+
 export interface AgentSession {
   id: string;
   agent: string;
@@ -46,6 +50,8 @@ export interface AgentSession {
   since: number;
   startedAt: number;
   startedBy: string;
+  /** What started it when no one asked by hand: an assignment or a rule; null for a start by hand. */
+  startedBecause: StartedBecause | null;
   goal: Goal | null;
   message: string | null;
   goalSetAt: number | null;
@@ -319,6 +325,43 @@ export function goalOf(v: unknown): Goal | null {
   return null;
 }
 
+function startedBecauseOf(v: unknown): StartedBecause | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Json;
+  if (typeof o.repo !== "string") return null;
+  if (
+    o.kind === "assignment" &&
+    typeof o.number === "number" &&
+    typeof o.by === "string"
+  )
+    return {
+      kind: "assignment",
+      repo: o.repo,
+      number: o.number,
+      pull: o.pull === true,
+      by: o.by,
+    };
+  if (o.kind === "rule" && typeof o.rule === "string")
+    return { kind: "rule", repo: o.repo, rule: o.rule };
+  return null;
+}
+
+/**
+ * How a session started, in design-head's words, the one phrasing every page uses (program#393 J3):
+ * "Started by mona", "mona assigned it githost/program#393", "Started by staleStatus, a rule in
+ * githost/program". A lead that started it is just whoever started it. Where there's room, a page
+ * links the issue by its title in place of repo#n.
+ */
+export function startedWords(
+  s: Pick<AgentSession, "startedBy" | "startedBecause">,
+): string {
+  const c = s.startedBecause;
+  if (c === null) return "Started by " + s.startedBy;
+  if (c.kind === "assignment")
+    return c.by + " assigned it " + c.repo + "#" + String(c.number);
+  return "Started by " + c.rule + ", a rule in " + c.repo;
+}
+
 export function sessionOf(s: Json): AgentSession {
   return {
     id: txt(s.id),
@@ -329,6 +372,7 @@ export function sessionOf(s: Json): AgentSession {
     since: time(s.since) ?? 0,
     startedAt: time(s.started_at) ?? 0,
     startedBy: txt(s.started_by, ""),
+    startedBecause: startedBecauseOf(s.started_because),
     goal: goalOf(s.goal),
     message: str(s.message),
     goalSetAt: time(s.goal_set_at),

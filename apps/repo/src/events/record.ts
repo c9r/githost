@@ -5,6 +5,7 @@
 // synchronous, and delivery is queued.
 import { isAgentId } from "@githost/directory/read";
 import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
+import * as IssuesAssignStart from "../issues/issues-assign-start.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
@@ -63,6 +64,8 @@ function recordEvent(
   WebhooksOps.recorded(context, seq, event, now);
   // register.ts's hooks: a reaction queued for each of GitHub's events it is that one reacts to.
   PushHooksOps.recorded(context.sql, seq, event, by, now);
+  // Assigning is handing over: an agent assigned by a writer is started, as them (program#393 J4).
+  IssuesAssignStart.recorded(context.sql, seq, event, standing, now);
   // Watches that answer once: whoever waits on what this finished is told (watches/done).
   WatchesOnceArm.eventRecorded(
     context.sql,

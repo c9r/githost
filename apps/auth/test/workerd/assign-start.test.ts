@@ -1,0 +1,206 @@
+// Assigning an issue to an agent starts it (program#393 journey 4): auth's half. The consumer asks
+// the agent's Account (POST /session/assign), which starts it as the assigner with the issue as its
+// goal, leaves a running one as it is, or tells the assigner why not, once per key.
+import type * as Inbound from "@githost/lib/inbound";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import { AccountDomain } from "../../src/account/account-domain.ts";
+import * as BudgetSql from "../../src/budget/budget-sql.ts";
+import * as ModStartQueue from "../../src/session/mod-start-queue.ts";
+import { SESSION_FIXTURES } from "../fixtures/session.ts";
+import { ACCOUNTS } from "../fixtures/fixture.ts";
+import { makeWorld, principalSeal, sentTo, storeRunner } from "./replay.ts";
+
+const AGENT = ACCOUNTS.agent;
+const REPO = 978;
+
+async function world(): Promise<void> {
+  await makeWorld(SESSION_FIXTURES.start);
+  await storeRunner("person", false);
+  for (const name of [
+    "rr1",
+    "i" + String(ACCOUNTS.person),
+    "i" + String(ACCOUNTS.stranger),
+  ])
+    await runInDurableObject(
+      name === "rr1"
+        ? env.RunnerQueueDomain.getByName(name)
+        : env.InboxDomain.getByName(name),
+      async (_instance, state) => {
+        await state.storage.deleteAll();
+      },
+    );
+}
+
+/** The agent's budget: $20, all of it spent when `spent`. */
+async function budget(spent: boolean): Promise<void> {
+  await runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+    async (instance) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      const now = Date.now();
+      BudgetSql.writeBudget(
+        context.sql,
+        AGENT,
+        {
+          budget: 20_000_000,
+          spent: spent ? 20_000_000 : 0,
+          allotted: 0,
+          unpriced: [],
+          exhaustedAt: spent ? now : null,
+        },
+        { kind: "spend", amount: 1, by: null, other: null, session: null },
+        now,
+      );
+    },
+  );
+}
+
+const message = (
+  over: Partial<Inbound.AssignStartMessage> = {},
+): Inbound.AssignStartMessage => ({
+  kind: "assign-start",
+  key: "a" + String(REPO) + ".12",
+  agentId: AGENT,
+  repo: { repoId: REPO, tenantId: ACCOUNTS.person, name: "mona/site" },
+  issue: 7,
+  pull: false,
+  by: { id: ACCOUNTS.person, kind: "user", login: "mona" },
+  at: Date.now(),
+  ...over,
+});
+
+/** The jobs r1's queue was sent, once the agent's own queue has queued what it had. */
+async function jobs(): Promise<unknown[]> {
+  await runDurableObjectAlarm(env.AccountDomain.getByName("a" + String(AGENT)));
+  return (await sentTo(env.RunnerQueueDomain, "rr1"))
+    .filter((s) => s.method === "POST" && s.path === "/jobs")
+    .map((s) => s.body);
+}
+
+/** What `id` has been told, by title and link. */
+async function told(id: number): Promise<unknown[]> {
+  return (await sentTo(env.InboxDomain, "i" + String(id)))
+    .filter((s) => s.path === "/deliver")
+    .map((s) => {
+      const subject = Object(Reflect.get(Object(s.body), "subject"));
+      return {
+        title: Reflect.get(subject, "title"),
+        url: Reflect.get(subject, "url"),
+      };
+    });
+}
+
+async function newest(): Promise<unknown> {
+  const response = await env.AccountDomain.getByName(
+    Account.objectName({ accountId: AGENT }),
+  ).fetch("https://auth/session", {
+    headers: {
+      Authorization: "Bearer " + (await principalSeal("person", "session")),
+    },
+  });
+  expect(response.status).toBe(200);
+  return await response.json();
+}
+
+describe("an assignment's start", () => {
+  it("starts the agent as the assigner, with the issue as its goal and the assignment as its cause; once per key", async () => {
+    await world();
+    await budget(false);
+    await ModStartQueue.assignStartOne(env, message());
+    const [job] = await jobs();
+    expect(job).toMatchObject({
+      spec: {
+        kind: "start",
+        by: "mona",
+        goal: { repo: "mona/site", number: 7 },
+        message:
+          "mona assigned you mona/site#7, and githost started you with it as your goal.",
+      },
+      agentId: AGENT,
+    });
+    expect(await newest()).toMatchObject({
+      startedBy: ACCOUNTS.person,
+      cause: {
+        kind: "assignment",
+        repo: { repoId: REPO, name: "mona/site" },
+        issue: 7,
+        by: { accountId: ACCOUNTS.person, login: "mona" },
+      },
+    });
+    // The same message again (a retry): nothing more started, and no one told anything.
+    await ModStartQueue.assignStartOne(env, message());
+    expect(await jobs()).toHaveLength(1);
+    expect(await told(ACCOUNTS.person)).toEqual([]);
+  });
+
+  it("leaves an agent that's already running as it is: it hears the assignment, and its goal stays", async () => {
+    await world();
+    await budget(false);
+    await ModStartQueue.assignStartOne(env, message());
+    await ModStartQueue.assignStartOne(
+      env,
+      message({ key: "a978.13", issue: 9, pull: true }),
+    );
+    expect(await jobs()).toHaveLength(1);
+    expect(await newest()).toMatchObject({
+      goal: { repo: "mona/site", number: 7 },
+    });
+    expect(await told(ACCOUNTS.person)).toEqual([]);
+  });
+
+  it("tells an assigner who couldn't start it by hand why, linking the issue, and starts nothing", async () => {
+    await world();
+    await budget(false);
+    await ModStartQueue.assignStartOne(
+      env,
+      message({ by: { id: ACCOUNTS.stranger, kind: "user", login: "octo" } }),
+    );
+    // A site administrator borrows no administration here either.
+    await ModStartQueue.assignStartOne(
+      env,
+      message({
+        key: "a978.13",
+        pull: true,
+        by: { id: ACCOUNTS.admin, kind: "user", login: "admin" },
+      }),
+    );
+    expect(await jobs()).toEqual([]);
+    expect(await told(ACCOUNTS.stranger)).toEqual([
+      {
+        title:
+          "mona/scout wasn't started on mona/site#7: octo can't start mona/scout: only its owner, an owner of its organization, or someone in its chain can",
+        url: "/mona/site/issues/7",
+      },
+    ]);
+    expect(await told(ACCOUNTS.admin)).toEqual([
+      {
+        title:
+          "mona/scout wasn't started on mona/site#7: admin can't start mona/scout: only its owner, an owner of its organization, or someone in its chain can",
+        url: "/mona/site/pull/7",
+      },
+    ]);
+  });
+
+  it("tells the assigner when the agent has nothing left of its budget", async () => {
+    await world();
+    await budget(true);
+    await ModStartQueue.assignStartOne(env, message());
+    expect(await jobs()).toEqual([]);
+    expect(await told(ACCOUNTS.person)).toEqual([
+      {
+        title:
+          "mona/scout wasn't started on mona/site#7: mona/scout has nothing left of its $20.00 budget: fund it first",
+        url: "/mona/site/issues/7",
+      },
+    ]);
+  });
+});

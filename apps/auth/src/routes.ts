@@ -909,13 +909,14 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/mod",
     accepts: [service(["auth"], "mod-start")],
-    // Whether the organization's people may (1), the lander's grant (≤ 1), the goal's repository's
-    // keeping (2), the owner's runner pick (1) and the runner's queue (1). With no budget of its own,
-    // the one it spends from (1, and 1 more when it's passed on). An agent that picked it
-    // (start: {assignee}), its chain (1).
-    subrequests: 9,
+    path: "/session/assign",
+    accepts: [service(["auth"], "assign-start")],
+    // Whether the organization's people may (1), the assigner's grant (1), the budget above it (≤ 7),
+    // the goal's repository's keeping (2), a resumed role's guide check (2), the owner's runner pick
+    // (1) and the runner's queue (1); or, refused, the assigner told (1).
+    subrequests: 15,
     summary:
-      "A repository's mod asked to start this agent (githost-mod-start): started as whoever landed its register.ts, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
+      "Someone assigned this agent an issue or a pull request (githost-mod-start's assign-start, program#393 J4): started as the assigner with it as its goal, if they could start it by hand and it isn't suspended or out of budget; left as it is while it runs or sleeps; else the assigner is told why. Answered once per key: {key, session, why}.",
   },
   {
     aspect: "session",
