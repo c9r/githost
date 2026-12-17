@@ -138,7 +138,7 @@ describe("followPack", () => {
 
   it("relays a slow client's pack for as long as it takes: FOLLOW_CAP_MS bounds only the build", async () => {
     const f = await stored(34);
-    // The client takes 6 minutes over each chunk; the build was done before the first.
+    // The client takes 25 minutes over each chunk; the build was done before the first.
     let t = 0;
     const reader = followPack({
       bucket: env.packs,
@@ -160,15 +160,15 @@ describe("followPack", () => {
       const r = await reader.read();
       if (r.done) break;
       chunks.push(r.value);
-      t += 6 * 60_000;
+      t += 25 * 60_000;
     }
     expect(t).toBeGreaterThan(FOLLOW_CAP_MS);
     expect(Uint8Array.from(chunks.flatMap((c) => [...c]))).toEqual(f.pack);
   });
 
-  it("ends when the build itself keeps it waiting past FOLLOW_CAP_MS", async () => {
+  it("ends when the build itself keeps it waiting past FOLLOW_CAP_MS, though it keeps moving", async () => {
     const f = await stored(34);
-    // A minute each time the clock is read: the engine's `{}`s come, but no part is ever stored.
+    // A minute each time the clock is read: the build says it moved each time, but stores nothing.
     let t = 0;
     await expect(
       read(
@@ -179,10 +179,83 @@ describe("followPack", () => {
           plan: f.plan,
           sleep: soon,
           now: () => (t += 60_000),
-          open: async () => events(Array.from({ length: 40 }, () => ({}))),
+          open: async () =>
+            events(
+              Array.from({ length: 80 }, (_, i) => ({
+                progress: { counted: 9, written: i + 1 },
+              })),
+            ),
         }),
       ),
-    ).rejects.toThrow(/longer than 10 minutes to build/);
+    ).rejects.toThrow(/longer than 60 minutes to build/);
+  });
+
+  it("ends when the build says nothing new for FOLLOW_STALL_MS: `{}`s alone aren't progress", async () => {
+    const f = await stored(34);
+    let t = 0;
+    await expect(
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
+          plan: f.plan,
+          sleep: soon,
+          now: () => (t += 60_000),
+          open: async () =>
+            events([
+              { progress: { filling: { packs: 0, of: 1, bytes: 0 } } },
+              ...Array.from({ length: 40 }, () => ({})),
+            ]),
+        }),
+      ),
+    ).rejects.toThrow(/said nothing new for 150 s/);
+  });
+
+  it("keeps a long fill and admission going, and tells git the fill as it moves", async () => {
+    const f = await stored(34);
+    const framing = {
+      progress: (text: string) => encoder.encode(`P:${text}`),
+      pack: encoder.encode("PACK:"),
+    };
+    // Two minutes a read: past FOLLOW_STALL_MS between any two `{}`s, never between two moves.
+    let t = 0;
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
+          plan: f.plan,
+          sleep: soon,
+          now: () => (t += 120_000),
+          open: async () =>
+            events([
+              { progress: { filling: { packs: 0, of: 1, bytes: 0 } } },
+              {
+                progress: { filling: { packs: 0, of: 1, bytes: 3 * 2 ** 20 } },
+              },
+              {
+                progress: { filling: { packs: 1, of: 1, bytes: 6 * 2 ** 20 } },
+              },
+              { progress: { admitted: true } },
+              { stored: 0 },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    expect(text).toContain(
+      "P:githost: filling the cache: 0 of 1 packs, 3.00 MiB\r",
+    );
+    expect(text).toContain(
+      "P:githost: filling the cache: 1 of 1 packs, 6.00 MiB\r",
+    );
+    expect(out.slice(text.indexOf("PACK:") + "PACK:".length)).toEqual(f.pack);
   });
 
   it("opens a cut follow again from the first part not seen stored", async () => {

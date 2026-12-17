@@ -9,6 +9,7 @@ import type {
   DurableObjectState,
   DurableObjectStub,
 } from "@cloudflare/workers-types";
+import { sealExpiry } from "@githost/lib/claims";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   type ConcatRequest,
@@ -601,6 +602,7 @@ describe("RepoService POST /git/fetch", () => {
     for (const [n, part] of parts.entries())
       await env.packs.put(keys[n] ?? "", part);
     const follows: number[] = [];
+    const followGrants: string[] = [];
     const { engine, calls } = fakeEngine();
     const flying: EnginePort = {
       ...engine,
@@ -623,6 +625,7 @@ describe("RepoService POST /git/fetch", () => {
           expect(head.follow).toBe(true);
           expect(req.hash).toBe(hash);
           follows.push(req.from);
+          followGrants.push(head.grant);
           const lines = [
             { stored: 0 },
             { stored: 1 },
@@ -648,6 +651,14 @@ describe("RepoService POST /git/fetch", () => {
     ]);
     expect(calls.uploadPack[0]?.head.follow).toBe(true);
     expect(follows).toEqual([0]);
+    // The follow opens under its own grant, past the call's 10 minutes (cover-flight.md, "A follow
+    // past ten minutes"), not the upload-pack's.
+    const [followGrant] = followGrants;
+    expect(followGrant).toBeDefined();
+    expect(followGrant).not.toBe(calls.uploadPack[0]?.head.grant);
+    expect(sealExpiry(followGrant ?? "") ?? 0).toBeGreaterThan(
+      Date.now() + 10 * 60_000,
+    );
   });
 
   it("tries a head cut on the way again with the same request, and says one that keeps failing as an error line", async () => {

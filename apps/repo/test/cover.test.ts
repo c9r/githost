@@ -486,7 +486,8 @@ describe("a clone's cover", () => {
     const old = await (
       await fetchPlan(951, cloneHead(951), false)
     ).json<object>();
-    expect(Object.keys(old)).toEqual(["engine", "affinity"]);
+    // With its follow grant: a reader nothing is judged for, its flight's follow past ten minutes.
+    expect(Object.keys(old)).toEqual(["engine", "follow", "affinity"]);
     expect(
       await inRepo(
         951,
