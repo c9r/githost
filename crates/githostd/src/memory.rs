@@ -32,6 +32,12 @@ type Res<T> = Result<T, String>;
 /// A pack's size before compression, about. A larger file spans several.
 const PACK: usize = 16 << 20;
 const MANIFEST: &str = "manifest";
+/// Packs fetched at once by a restore: about 16 MiB each, so 4 hold ~128 MiB in memory at most,
+/// compressed and not.
+const RESTORE_FETCHES: usize = 4;
+
+/// A pack's files: where each goes, at what offset, and which part of the pack it is.
+type Wanted<'a> = Vec<(PathBuf, u64, &'a Part)>;
 const VERSION: u32 = 1;
 
 /// Where the memory is kept, by name.
@@ -520,19 +526,50 @@ impl Memory {
                 }
             }
         }
-        for (pack, files) in wants {
-            let (bytes, _) = read_unpacked(self.store.as_ref(), pack)?
-                .ok_or_else(|| format!("the saved memory's {pack} is missing"))?;
-            for (p, off, part) in files {
-                let b = bytes
-                    .get(part.at as usize..(part.at + part.len) as usize)
-                    .ok_or_else(|| format!("{pack} is short for {}", p.display()))?;
-                fs::File::options()
-                    .write(true)
-                    .open(&p)
-                    .and_then(|f| f.write_all_at(b, off))
-                    .map_err(|e| at(&p, e))?;
-            }
+        // Several packs at a time: each is a round trip to the store, and one after another they
+        // were most of a cold start (liveness.md). Each pack's files are its own, so writes don't
+        // overlap.
+        let queue: std::sync::Mutex<Vec<(&str, Wanted)>> =
+            std::sync::Mutex::new(wants.into_iter().collect());
+        let store = self.store.as_ref();
+        let failed: Vec<String> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..RESTORE_FETCHES)
+                .map(|_| {
+                    scope.spawn(|| -> Res<()> {
+                        loop {
+                            let next = queue.lock().unwrap_or_else(|e| e.into_inner()).pop();
+                            let Some((pack, files)) = next else {
+                                return Ok(());
+                            };
+                            let (bytes, _) = read_unpacked(store, pack)?
+                                .ok_or_else(|| format!("the saved memory's {pack} is missing"))?;
+                            for (p, off, part) in files {
+                                let b = bytes
+                                    .get(part.at as usize..(part.at + part.len) as usize)
+                                    .ok_or_else(|| {
+                                        format!("{pack} is short for {}", p.display())
+                                    })?;
+                                fs::File::options()
+                                    .write(true)
+                                    .open(&p)
+                                    .and_then(|f| f.write_all_at(b, off))
+                                    .map_err(|e| at(&p, e))?;
+                            }
+                        }
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .filter_map(|w| match w.join() {
+                    Ok(Ok(())) => None,
+                    Ok(Err(e)) => Some(e),
+                    Err(_) => Some("a restore's fetch panicked".to_string()),
+                })
+                .collect()
+        });
+        if let Some(e) = failed.into_iter().next() {
+            return Err(e);
         }
         // Times and modes last, the deepest first, so a folder closes after what it holds.
         for (rel, e) in m.entries.iter_mut().rev() {
