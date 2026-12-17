@@ -822,9 +822,10 @@ fn store(cfg: &Cfg, repo: &str, o: &Value, write: impl FnOnce(&mut dyn std::io::
     let bytes = std::fs::metadata(&path)?.len();
     // What was made, looked through whole before any of it is stored, as receive does a push, for
     // githost's own tokens.
-    super::look_made(&tmp.join(format!("look-{}", key.replace('/', "_"))), &path)?;
-    super::upload(cfg, key, &path)?;
-    let indexed = super::index_into(cfg, repo, &mut std::io::BufReader::new(std::fs::File::open(&path)?))?;
+    // Clean, it's uploaded, then moved into the repository's cache as the same pass indexed it.
+    let look = tmp.join(format!("look-{}", key.replace('/', "_")));
+    let into = super::objects_dir(cfg, repo).join("pack");
+    let indexed = super::look_made(&look, &path, &into, || super::upload(cfg, key, &path))?;
     // Stored with its index, or not at all (the delete takes both).
     if let Some(i) = &indexed.index_path
         && let Err(e) = super::ranged::store_index(cfg, key, i)
