@@ -395,7 +395,7 @@ const haltRunner = live === undefined ? null : (() => {
   )}
   {retired === null && halt === null && canAct && confirm === "suspend" && (
     <div class="profile-flash">
-      <Confirm id="suspend" level={3} title={`Suspend ${short}`} action={here} value="suspend" confirm={`Suspend ${short}`} cancel={here}>
+      <Confirm id="suspend" level={2} title={`Suspend ${short}`} action={here} value="suspend" confirm={`Suspend ${short}`} cancel={here}>
         <Fragment slot="fields">
           <div class="field">
             <label for="suspend-why">Why?</label>
@@ -409,7 +409,7 @@ const haltRunner = live === undefined ? null : (() => {
   )}
   {retired === null && halt === null && canAct && !revoked && confirm === "release" && a?.uses.claudeLogin?.holds === true && (
     <div class="profile-flash">
-      <Confirm id="release" level={3} title={`Take ${a.agent.owner === me.name ? "your" : `${a.agent.owner}'s`} Claude login back from ${short}?`} action={here} value="stop" confirm="Stop its session" cancel={here}>
+      <Confirm id="release" level={2} title={`Take ${a.agent.owner === me.name ? "your" : `${a.agent.owner}'s`} Claude login back from ${short}?`} action={here} value="stop" confirm="Stop its session" cancel={here}>
         It holds the login while its session runs under Remote Control, and lets go of it when that session stops. Its computer pushes what it hadn't first, and {short} isn't suspended: start it again without Remote Control and it won't hold the login.
       </Confirm>
     </div>
@@ -436,7 +436,7 @@ const haltRunner = live === undefined ? null : (() => {
   {tab === "overview" && a !== null && (
     <div class="pf">
       {confirm === "revoke" && !isSelf && !gone && (
-        <Confirm id="revoke" title={revokeTitle} action={here} value="revoke" confirm={madeCount === null ? `Revoke ${short} and its agents` : madeCount === 0 ? `Revoke ${short}` : `Revoke all ${madeCount + 1}`} cancel={here}>
+        <Confirm id="revoke" level={2} title={revokeTitle} action={here} value="revoke" confirm={madeCount === null ? `Revoke ${short} and its agents` : madeCount === 0 ? `Revoke ${short}` : `Revoke all ${madeCount + 1}`} cancel={here}>
           {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
         </Confirm>
       )}

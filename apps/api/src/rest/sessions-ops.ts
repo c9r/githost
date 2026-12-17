@@ -225,14 +225,24 @@ function endingOut(
       };
 }
 
-/** What started it when nobody did by hand, as people say it: a mod's hook is a rule in its repository. */
-function causeOut(
-  c: Session.Cause | null,
-): { kind: "rule"; repo: string; hook: string } | null {
-  if (c === null) return null;
+/**
+ * What set it off when nobody started it by hand, in a workflow run's names (GitHub's `event` and
+ * `triggering_actor`), with the rule that started it as a run names its workflow. Null fields for a
+ * start by hand. docs/api/runners.md, "What started it".
+ */
+function causeOut(c: Session.Cause | null): {
+  event: string | null;
+  triggering_actor: string | null;
+  rule: { repository: string; name: string } | null;
+} {
+  if (c === null) return { event: null, triggering_actor: null, rule: null };
   switch (c.kind) {
     case "mod":
-      return { kind: "rule", repo: c.repo.name, hook: c.hook };
+      return {
+        event: c.event,
+        triggering_actor: c.by.login,
+        rule: { repository: c.repo.name, name: c.hook },
+      };
   }
 }
 
@@ -250,7 +260,7 @@ function sessionOut(
     since: iso(s.since),
     started_at: iso(s.startedAt),
     started_by: login(s.startedBy),
-    cause: causeOut(s.cause),
+    ...causeOut(s.cause),
     goal: s.goal,
     message: s.message,
     goal_set_at: iso(s.goalSetAt),

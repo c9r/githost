@@ -190,6 +190,7 @@ const PAGES: readonly (readonly [
   ["/search?type=issues", "Search"],
   ["/acceptance/atlas/search?q=parse", "Search atlas"],
   ["/agents/ada/builder-1?confirm=revoke", "Builder"],
+  ["/agents/ada/builder-1?confirm=release", "Builder"],
   ["/agents/ada/old-bot", "old-bot"],
   ["/agents/ada/x-sync", "x-sync"],
   ["/acceptance/atlas", "atlas"],
@@ -464,8 +465,8 @@ void describe("server rendering", () => {
     // The directory, then its Account, tree, sessions, budget, tokens, runners, repositories and
     // activity together, with what a stop put down (its home answers 404 when it isn't stopped),
     // then names and repositories, then which the viewer reads; and the shell. Its stream is read
-    // beside its activity (program#379).
-    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 18);
+    // beside its activity (program#379), and what it may use (its keys, its owner's Claude login) 2.
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 20);
     const page = await res.text();
     // First, what it's on: its newest status as it wrote it, when and on which issue, and its
     // session's state beside it, before the note box and the stream.
@@ -514,6 +515,19 @@ void describe("server rendering", () => {
     assert.match(page, /class="ah-line"[\s\S]*?Running/);
     assert.doesNotMatch(page, /Made by/);
     assert.ok(page.indexOf('class="ah-name"') < page.indexOf('id="on-h"'));
+    // How its newest session started, in the words every page shares (lib/started.ts).
+    assert.match(page, /class="ah-line"[\s\S]*?started by/);
+    // What it may use: a line in the header, then under More each key with Change (its own page),
+    // and ada's Claude login with Revoke, which asks first.
+    assert.match(page, /class="ah-uses">Uses TILE_CDN_TOKEN in acceptance\/atlas, and holds your Claude login for Remote Control\./);
+    assert.match(page, /<a class="ah-key-act" href="\/acceptance\/atlas\/settings\/keys\/2" aria-label="Change TILE_CDN_TOKEN in acceptance\/atlas">Change<\/a>/);
+    assert.match(page, /given by you<span class="ah-key-when"> · last used/);
+    assert.match(page, /href="\/agents\/ada\/builder-1\?confirm=release#release">Revoke</);
+    const release = await (
+      await get("/agents/ada/builder-1?confirm=release")
+    ).text();
+    assert.match(release, /Take your Claude login back from builder-1\?/);
+    assert.match(release, /name="action" value="stop"/);
     // Its tokens and Revoke are under More, not a block on the overview; Revoke asks first.
     assert.doesNotMatch(page, /id="cred-h"/);
     assert.match(page, /href="\/settings\/tokens\?for=ada%2Fbuilder-1"/);
@@ -676,7 +690,7 @@ void describe("server rendering", () => {
     assert.equal(stopped.headers.get("location"), "/agents/ada/builder-1");
     const after = await page();
     // The stop's own reads stay small: what it put down, and the agents it started.
-    assert.ok(after.calls <= 18, `calls ${String(after.calls)}`);
+    assert.ok(after.calls <= 20, `calls ${String(after.calls)}`);
     const panel = after.html.slice(
       after.html.indexOf('id="halt-h"'),
       after.html.indexOf("</section>", after.html.indexOf('id="halt-h"')),

@@ -12,6 +12,7 @@
  *
  * @example <Stream stream={a.stream} login="ines/builder-7" short="builder-7" viewer="ines" />
  */
+import * as Ending from "@githost/auth/ending";
 import type { AgentStream, StreamEntry } from "../../lib/account/profile";
 import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import { issueFilePath } from "../../lib/record";
@@ -69,6 +70,16 @@ const moment = (e: Session): { icon: IconName; words: string; tone: "quiet" | "a
                   : { icon: "x-circle", words: "Its session ended", tone: "quiet" };
   }
 };
+/**
+ * Why a failure or an unasked-for end happened, as a person reads it (@githost/auth/ending), where the
+ * runner said something; the runner's own words stay behind a disclosure, never as the explanation.
+ */
+const plainWhy = (e: Session): string | null => {
+  if (e.detail === null) return null;
+  if (e.moment !== "failed" && !(e.moment === "ended" && (e.why === "start" || e.why === "runner-lost" || e.why === null))) return null;
+  const end = Ending.momentEnding({ moment: e.moment, why: e.why, until: e.until, detail: e.detail, by: e.by });
+  return end === null ? null : end.why.charAt(0).toUpperCase() + end.why.slice(1);
+};
 const isAgent = (l: string) => l.includes("/");
 const name = (l: string) => (l === viewer ? "You" : l);
 const statusHref = (on: NonNullable<Status["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
@@ -87,7 +98,8 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
         <p class="sx-ev-text">
           <a href={sessionPath(login, e.session)}>{m.words}</a>{e.by !== null && <> by {e.by === viewer ? "you" : <Who name={e.by} kind={isAgent(e.by) ? "agent" : "User"} size={16} />}</>}{e.moment === "waiting" && e.until !== null && <>, until <Time at={e.until} format="moment" /></>}
           {" "}<span class="sx-when"><Time at={e.at} /></span>
-          {e.detail !== null && <span class="sx-detail">{e.detail}</span>}
+          {((why) => why !== null && <span class="sx-why">{why}.</span>)(plainWhy(e))}
+          {e.detail !== null && <details class="sx-raw"><summary>What its computer said</summary><span class="sx-detail">{e.detail}</span></details>}
         </p>
       </li>
     ))(moment(e)) : e.kind === "status" ? (
@@ -170,6 +182,9 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
   .sx-ev-text > a { font-weight: var(--fw-medium); color: var(--fg-default); }
   .sx-attention .sx-ev-icon { background: var(--bg-attention-subtle); color: var(--fg-attention); }
   .sx-danger .sx-ev-icon { background: var(--bg-danger-subtle); color: var(--fg-danger); }
+  .sx-why { display: block; margin-top: var(--space-1); color: var(--fg-default); }
+  .sx-raw { margin-top: var(--space-1); font-size: var(--text-xs); color: var(--fg-muted); }
+  .sx-raw summary { cursor: pointer; width: fit-content; }
   .sx-detail { display: block; margin-top: var(--space-1); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; color: var(--fg-default); }
 
   @media (max-width: 47.99rem) {

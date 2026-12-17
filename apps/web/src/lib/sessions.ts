@@ -309,21 +309,14 @@ const field = (f: FormData, k: string): string => {
 const time = (v: unknown): number | null =>
   typeof v === "string" ? Date.parse(v) : null;
 
-/** A session's `cause` as the API says it (docs/api/runners.md), or null for one this page can't read. */
-export function causeOf(v: unknown): StartCause | null {
-  if (typeof v !== "object" || v === null) return null;
-  const o = v as Json;
-  if (typeof o.repo !== "string") return null;
-  if (o.kind === "rule" && typeof o.hook === "string")
-    return { kind: "rule", repo: o.repo, hook: o.hook };
-  if (o.kind === "assignment" && typeof o.number === "number")
-    return {
-      kind: "assignment",
-      repo: o.repo,
-      number: o.number,
-      pull: o.pull === true,
-    };
-  return null;
+/** What started a session, from the API's `rule` (docs/api/runners.md): null for a start by hand. */
+export function causeOf(s: Json): StartCause | null {
+  const r = s.rule;
+  if (typeof r !== "object" || r === null) return null;
+  const o = r as Json;
+  return typeof o.repository === "string" && typeof o.name === "string"
+    ? { kind: "rule", repo: o.repository, hook: o.name }
+    : null;
 }
 
 export function goalOf(v: unknown): Goal | null {
@@ -349,7 +342,7 @@ export function sessionOf(s: Json): AgentSession {
     since: time(s.since) ?? 0,
     startedAt: time(s.started_at) ?? 0,
     startedBy: txt(s.started_by, ""),
-    cause: causeOf(s.cause),
+    cause: causeOf(s),
     goal: goalOf(s.goal),
     message: str(s.message),
     goalSetAt: time(s.goal_set_at),
