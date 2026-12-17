@@ -193,6 +193,21 @@ async function getEnds(
   return response.json<Session.Ends>();
 }
 
+/** `GET /session/start-of`: what an agent's container start's codespace secrets are chosen by (auth `start-secrets`). */
+async function getStartOf(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.StartOf> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/start-of",
+    null,
+  );
+  return response.json<Session.StartOf>();
+}
+
 /** `POST /session/moved`: a runner moved the session (auth `runner-queue/moved`). */
 async function sessionMoved(
   access: Client.AccountAccess,
@@ -482,6 +497,7 @@ export {
   listSessions,
   getSessionToken,
   getEnds,
+  getStartOf,
   removeFolder,
   runnerDisk,
   runnerRemoved,

@@ -146,6 +146,21 @@ async function verifyContainer(
   return response.json<Runner.Verified>();
 }
 
+/** `POST /runner/start-secrets`: what the engine's container (`access.token`) start gets codespace secrets by. */
+async function startSecrets(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Runner.StartSecrets> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/runner/start-secrets",
+    null,
+  );
+  return response.json<Runner.StartSecrets>();
+}
+
 /** `POST /runners/pick`: choose a runner for an agent's session (auth `session`). */
 async function pickRunner(
   access: Client.AccountAccess,
@@ -172,5 +187,6 @@ export {
   removeRunner,
   verifyRunner,
   verifyContainer,
+  startSecrets,
   pickRunner,
 };
