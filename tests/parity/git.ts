@@ -628,7 +628,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1646",
     check:
       "Pack object count against the engine class (objects in the repo plus the pack header's count over max_objects)",
-    system: "crates/engine/src/main.rs:2702",
+    system: "crates/engine/src/main.rs:2792",
     anchor: "if needs > max {",
     status: "same",
     how: "[G-git-53] ",
@@ -640,7 +640,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1756",
     check:
       "Every referenced object and tip must be in the pushed pack or a listed one (connectivity)",
-    system: "crates/engine/src/main.rs:2882",
+    system: "crates/engine/src/main.rs:2951",
     anchor: 'return Err(format!("missing object {id}").into());',
     status: "same",
     how: "[G-git-54] ",
@@ -762,8 +762,8 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:232",
     check:
       "Streamed packs ≤ MAX_STREAM_BYTES (32 GiB), so the stream fits the Worker's CPU limit.",
-    system: "apps/repo/src/git/git-service.ts:237",
-    anchor: "const pack = await engine.service.concat(service, plan.concat);",
+    system: "apps/repo/src/git/git-service.ts:240",
+    anchor: "const { pack } = await engine.service.concat(service, plan.concat);",
     status: "different",
     how: "[G-git-64] Moot and as strong: the system concatenates a streamed clone's packs in the engine container (EngineService concat), not in a Worker, so the Worker CPU limit main's 32 GiB bound protected doesn't apply; the plan caps (packs, duplicates, objects, redundancy) hold as on main.",
     owner: "plat-d1",
@@ -1000,7 +1000,7 @@ const IMPORTS: readonly Row[] = [
     main: "crates/engine/src/main.rs:2555",
     check:
       "A bundle may name at most 5,000 refs: the engine checks and so does the gateway.",
-    system: "crates/engine/src/main.rs:4110",
+    system: "crates/engine/src/main.rs:4298",
     anchor: "if refs.len() == MAX_REF_UPDATES {",
     status: "same",
     how: "[G-import-19] I1 fixed.",
@@ -1012,7 +1012,7 @@ const IMPORTS: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:2496",
     check: "Each bundle header line is at most 8 KiB.",
-    system: "crates/engine/src/main.rs:4015",
+    system: "crates/engine/src/main.rs:4194",
     anchor: "const MAX_BUNDLE_LINE: u64 = 8 << 10;",
     status: "same",
     how: "[G-import-20] I7 fixed.",
@@ -1024,7 +1024,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "crates/engine/src/main.rs:2523",
     check: "The engine reads only an object under its own repo's prefix.",
-    system: "crates/engine/src/main.rs:4069",
+    system: "crates/engine/src/main.rs:4257",
     anchor:
       "if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {",
     status: "same",
@@ -3248,7 +3248,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:1",
     check:
       "the runner holds only a per-dispatch HMAC token (its repository and dispatch), never INTERNAL_SECRET; its own door takes a per-dispatch derived secret.",
-    system: "apps/engine/src/index.ts:87",
+    system: "apps/engine/src/index.ts:82",
     anchor: "mint: (job) => mintReportClaims(this.env.SERVICE_KEYS, job),",
     status: "same",
     how: "[G-ci-104] Stronger: the container holds nothing that opens githost. JobEgress adds a claim for that one job, good for a minute, to each of its calls on the way out; the runner's own door takes a secret derived for that job.",
