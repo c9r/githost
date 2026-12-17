@@ -34,8 +34,8 @@ export function gitIn(cwd: string): Git {
     const r = spawnSync("git", args, { cwd, encoding: "utf8" });
     return {
       code: r.status ?? 1,
-      out: (r.stdout ?? "").trim(),
-      err: (r.stderr ?? "").trim(),
+      out: r.stdout.trim(),
+      err: r.stderr.trim(),
     };
   };
 }
@@ -170,7 +170,7 @@ export interface LiveTag {
  * Why deploying `sha` would go below what's live, one line per reason: a live Worker's commit has a
  * destructive migration `sha` doesn't, and its tables are already changed. A Worker whose commit `sha`
  * contains is fine without looking further. `notes` gets what couldn't be checked: a version with no
- * commit tag (a secret's change, or older than tags).
+ * commit tag (a secret's change, or older than tags), or a commit neither this clone nor origin has.
  */
 export function liveFloorProblems(
   git: Git,
@@ -196,9 +196,11 @@ export function liveFloorProblems(
       fetched = true;
       commit = commitOf(git, tag);
     }
+    // A commit nobody has any more can't be read by anyone: refusing would stop every deploy for good,
+    // main's included, so it's said loudly and the declared floor stands alone.
     if (commit === undefined) {
-      problems.push(
-        `${workers.join(", ")} ${workers.length === 1 ? "runs" : "run"} ${tag}, which neither this clone nor origin has, so what it has applied can't be read: fetch the branch it was deployed from, and run it again.`,
+      notes(
+        `!! ${workers.join(", ")} ${workers.length === 1 ? "runs" : "run"} ${tag}, which neither this clone nor origin has: what it applied is unchecked (fetch the branch it came from to check it)`,
       );
       continue;
     }

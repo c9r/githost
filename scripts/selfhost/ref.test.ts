@@ -224,16 +224,18 @@ void describe("the floor", () => {
       [],
     );
   });
-  void it("refuses a live commit it can't read", () => {
+  void it("says loudly what it can't read, without refusing", () => {
+    const notes: string[] = [];
     const r = liveFloorProblems(
       git,
       fix,
       [{ worker: "gh-api", tag: "0123456789ab-dirty" }],
-      () => {},
+      (l) => notes.push(l),
     );
+    assert.deepEqual(r, []);
     assert.match(
-      r[0] ?? "",
-      /gh-api runs 0123456789ab, which neither this clone nor origin has/,
+      notes[0] ?? "",
+      /^!! gh-api runs 0123456789ab, which neither this clone nor origin has/,
     );
   });
 });

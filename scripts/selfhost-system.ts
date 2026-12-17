@@ -1691,8 +1691,9 @@ if (!watch.web && !watch.tenant)
 else if (orgTenants.length === 0)
   say("  no organization yet: nothing to wait for");
 else {
+  const tenantsSaid = `${orgTenants.length} organization Tenant${orgTenants.length === 1 ? "" : "s"}`;
   say(
-    `  waiting until ${watch.web && watch.tenant ? "web and " : watch.web ? "web, asked through " : ""}${orgTenants.length} organization Tenant${orgTenants.length === 1 ? "" : "s"} run ${commit} (at most 10 minutes)`,
+    `  waiting until ${watch.web && watch.tenant ? `web and ${tenantsSaid} run` : watch.web ? `web runs ${commit}, asked about ${tenantsSaid},` : `${tenantsSaid} run`}${watch.web && !watch.tenant ? "" : ` ${commit}`} (at most 10 minutes)`,
   );
   const behindNow = await waitForObjects({
     host,

@@ -2,7 +2,7 @@
 // that drops or renames a table or column, rebuilds one, or deletes rows, code from before it reads
 // tables that aren't there any more (docs/selfhost/deploy.md, "The way back stops at the newest
 // destructive migration"). `pnpm selfhost` refuses to deploy a commit that doesn't contain this one, by
-// git ancestry, whether it's main's tip, `--ref <branch|sha>` or `--resume`.
+// git ancestry, whether it's main's tip or `--ref <branch|sha>`.
 //
 // This is the floor no deploy can see for itself. Every deploy also works out a floor from what's live
 // (scripts/selfhost/ref.ts `destructiveMigrations`): each live Worker's commit, and every destructive
