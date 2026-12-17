@@ -48,6 +48,7 @@ import {
 } from "./git.ts";
 import {
   type ConcatRequest,
+  type FlightPlan,
   type Forgotten,
   READER_BUSY,
   type ReceiveAnswer,
@@ -67,7 +68,7 @@ import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
 import { SKIP_OPTION } from "../pushhooks/pushhooks.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
 import { answer, answerAfter, type Part } from "./git-answer.ts";
-import { followPack } from "./follow.ts";
+import { followAnswer } from "./follow.ts";
 import { HEAD_CALLS } from "@githost/engine/flights";
 import { Lines, LINES } from "./git-lines.ts";
 import {
@@ -162,9 +163,8 @@ async function postFetch(
         "Content-Type": "application/json",
         // No `accept: LINES` yet: a clone with no base and rest ready has the engine build it while
         // they're asked for (cover-ops.ts), rather than waiting on them. A wait that ends with a rest
-        // failed or superseded ends in an error line, and a busy repository's rests aren't measured
-        // yet; lines come back once such a wait falls back to the engine instead. The relay stays
-        // (waited).
+        // failed or superseded now falls back to the engine (waited, builtPack); lines come back once
+        // a system test has run a wait end to end and a busy repository's rests are measured.
       },
       body: JSON.stringify(head),
     },
@@ -181,7 +181,11 @@ async function postFetch(
   if (lines !== null && isWait(first))
     return answer([
       line({ stream: first.wait.stream }),
-      waited(lines, (c) => engine.service.concat(service, c)),
+      waited(
+        lines,
+        (c) => engine.service.concat(service, c),
+        (p) => builtPack(env, engine, storageKey(repoId), p, rest),
+      ),
     ]);
   if (!isPlan(first)) throw new Error("repo's fetch answer has no plan");
   const plan = first;
@@ -217,6 +221,9 @@ async function postFetch(
   });
 }
 
+const READERS_FULL =
+  "githost: githost's readers are full; try again in a minute";
+
 /**
  * The engine's answer for a plan, as the lines and bytes git's Worker relays: its protocol lines
  * then its pack, followed from R2 when the engine built it as a flight (follow.ts), else piped as
@@ -231,12 +238,7 @@ async function built(
 ): Promise<Part[]> {
   const head: UploadPackHead = { ...plan.engine, follow: true };
   const b = await build(env, engine, { ...plan, engine: head }, rest);
-  if (b === "busy")
-    return [
-      line({
-        error: "githost: githost's readers are full; try again in a minute",
-      }),
-    ];
+  if (b === "busy") return [line({ error: READERS_FULL })];
   const r = b.result;
   if (r.kind === "whole")
     return [
@@ -247,24 +249,87 @@ async function built(
   const lines = [
     line({ engine: { bytes: r.lines.byteLength, sideband: r.sideband } }),
     r.lines,
-    line({ pack: true }),
   ];
-  if (r.kind === "stream") return [...lines, r.pack];
-  const served = b.served;
+  if (r.kind === "stream") return [...lines, line({ pack: true }), r.pack];
+  return [...lines, flightPack(env, engine, repo, head, b.served, r.flight)];
+}
+
+/**
+ * A flight's pack line and pack, followed from R2, going back for the parts not there yet to
+ * whoever built it. The pack line comes from the follow, after the engine's count of what goes in it.
+ */
+function flightPack(
+  env: Env,
+  engine: EnginePort,
+  repo: string,
+  head: UploadPackHead,
+  served: string | null,
+  flight: FlightPlan,
+): ReadableStream<Uint8Array> {
   const open = (from: number) =>
     served === null
       ? engine.domain.follow({ EngineDomain: env.EngineDomain }, head, {
-          hash: r.flight.hash,
+          hash: flight.hash,
           from,
         })
       : engine.reader.follow({ EngineReader: env.EngineReader }, served, head, {
-          hash: r.flight.hash,
+          hash: flight.hash,
           from,
         });
-  return [
-    ...lines,
-    followPack({ bucket: env.packs, repo, plan: r.flight, open }),
-  ];
+  return followAnswer(
+    { bucket: env.packs, repo, plan: flight, open },
+    {
+      progress: (text) => line({ progress: text }),
+      pack: line({ pack: true }),
+    },
+  );
+}
+
+/** `first`, then `rest`; a failure in `rest` aborts the whole. */
+function prefixed(
+  first: Uint8Array,
+  rest: ReadableStream<Uint8Array>,
+): ReadableStream<Uint8Array> {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const w = writable.getWriter();
+  void w
+    .write(first)
+    .then(() => {
+      w.releaseLock();
+      return rest.pipeTo(writable);
+    })
+    .catch(() => undefined);
+  return readable;
+}
+
+/**
+ * The engine's pack for a clone that waited for a cover none could serve (the cover failed, or the
+ * repository moved on past the builds one clone waits for): its pack line and pack, since the
+ * negotiation went first, from the wait. The engine's own protocol lines are a full clone's, the
+ * same, and are dropped. A `whole` answer has them inside its body, so it can't follow a negotiation
+ * already sent: said as an error, as is a full reader pool. Subrequests: build's HEAD_CALLS, then
+ * the follow's.
+ */
+async function builtPack(
+  env: Env,
+  engine: EnginePort,
+  repo: string,
+  plan: { engine: UploadPackHead; affinity: string },
+  rest: ReadableStream<Uint8Array>,
+): Promise<ReadableStream<Uint8Array> | { error: string }> {
+  const head: UploadPackHead = { ...plan.engine, follow: true };
+  const b = await build(env, engine, { ...plan, engine: head }, rest);
+  if (b === "busy") return { error: READERS_FULL };
+  const r = b.result;
+  if (r.kind === "whole") {
+    await r.body.cancel().catch(() => undefined);
+    return {
+      error:
+        "githost: the engine answered this clone whole, after its negotiation; try again",
+    };
+  }
+  if (r.kind === "stream") return prefixed(packLine(undefined), r.pack);
+  return flightPack(env, engine, repo, head, b.served, r.flight);
 }
 
 /**
@@ -388,13 +453,16 @@ function isPlan(v: unknown): v is FetchPlan {
 
 /**
  * After a wait's negotiation: the progress lines as they come, then the cover's pack with its
- * length, or the error. A plan after a wait always streams (never the engine's, never another
- * negotiation); anything else is said as an error. A failure mid-pack aborts the answer, which git
- * tells the client on band 3.
+ * length, or the engine's pack for this clone when no cover could serve it (builtPack), or the
+ * error. Never another negotiation: anything but a pack's plan or an error is a fault, said as
+ * one. A failure mid-pack aborts the answer, which git tells the client on band 3.
  */
 function waited(
   lines: Lines,
   concat: (c: ConcatRequest) => Promise<ReadableStream<Uint8Array>>,
+  build: (
+    plan: Extract<FetchPlan, { engine: unknown }>,
+  ) => Promise<ReadableStream<Uint8Array> | { error: string }>,
 ): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   // Held until the pack is piped: a failure before then aborts through it (the writable itself
@@ -413,6 +481,19 @@ function waited(
       if (isPlan(next) && "error" in next) {
         await w.write(line({ error: next.error }));
         await w.close();
+        return;
+      }
+      if (isPlan(next) && "engine" in next) {
+        const built = await build(next);
+        if ("error" in built) {
+          await w.write(line({ error: built.error }));
+          await w.close();
+          return;
+        }
+        // Its pack line comes with it (builtPack).
+        w.releaseLock();
+        writer = null;
+        await built.pipeTo(writable);
         return;
       }
       if (!isPlan(next) || !("stream" in next) || next.concat === null)

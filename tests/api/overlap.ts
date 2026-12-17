@@ -158,7 +158,8 @@ export async function overlap(t: Helpers) {
     async () => {
       expect(!/also chang/.test(first), `first push: ${first}`);
       const line = new RegExp(
-        `remote: overlap: src/geo\\.ts also changing on pia/fix \\(pull request #${pr.number}\\)\\s*$`,
+        // Then who last pushed there and when: its own check below.
+        `remote: overlap: src/geo\\.ts also changing on pia/fix \\(pull request #${pr.number}\\)(, by \\S+)?(, pushed [^,]+)?\\s*$`,
         "m",
       );
       expect(line.test(second), `second push's output: ${second}`);
@@ -392,8 +393,7 @@ export async function overlap(t: Helpers) {
       eq(r.code, 0, `push refs/for/main: ${r.stderr}`);
       const n = Number(/Opened pull request #(\d+)/.exec(r.stderr)?.[1]);
       expect(n > 0, `opened: ${r.stderr}`);
-      // The printed line is its own check below (a gap: the refs/for receive path prints none), so
-      // that what's indexed is still tested.
+      // The printed line is its own check below, so that what's indexed is tested apart from it.
       forPushOutput = r.stderr;
       const rows = await poll(
         () =>

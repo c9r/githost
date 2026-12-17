@@ -37,6 +37,7 @@ import * as RecordEvent from "../events/record.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
+import * as IssuesImportSql from "../issues/issues-import-sql.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -726,9 +727,10 @@ function put(
   now: number,
 ): void {
   RecordSql.putFile(sql, table, rowOf(sql, table, f, builtFrom, who));
+  // A path whose file was imported keeps its row (kind 'issue'): it's never numbered again.
   if (
     f.kind === "issue" &&
-    IssuesSql.selectFileNumber(sql, f.path) === undefined
+    IssuesImportSql.selectPathNumber(sql, f.path) === undefined
   )
     IssuesSql.allocateNumber(sql, "file", f.path, now);
   else if (f.kind === "comment") RecordSql.commentId(sql, f.path);

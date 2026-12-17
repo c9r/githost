@@ -25,14 +25,35 @@ under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 | `GET`, `POST …/projectsV2/{number}/items` | A page of its items (`fields`, `per_page`, `after`); add an issue or pull request. |
 | `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}` | An item; set its field values; remove it. |
 | `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft. |
+| `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views` | Add a table, board or roadmap view. |
+| `GET …/projectsV2/{number}/views/{view_number}/items` | A page of a view's items, its filter applied, in its order. |
 
 Where githost differs:
 
 - **Adding an item** takes `owner`, `repo` and `number`. On githost an issue's `id` is its number within
   its repository, so `id` alone can't name one.
-- **`q` on items** isn't served yet: filtering comes with views. Pages go forward with `after`; `before`
-  isn't served.
+- **`q` on items** isn't served yet; a view's items are filtered by its filter. Pages go forward with
+  `after`; `before` isn't served.
+- **A view's filter** takes what a person types on GitHub:
+  - free text, matched in the title;
+  - `-` to negate, `a,b` for either, and quotes;
+  - `is:open|closed|merged|draft|issue|pr`;
+  - `assignee:` and `author:`, with `@me`;
+  - `label:`, `repo:`, `milestone:`, `type:` and `parent-issue:`;
+  - `updated:` and `created:` with `>`, `<`, `>=`, `<=`, `a..b` and `@today` (`@today-7d`);
+  - `has:` and `no:` on any field;
+  - a field by its name: an option, an iteration (`@current`, `@next`, `@previous`), a text, a number
+    or a date.
+
+  A part it can't read is left out, and the rest still applies, as on GitHub. githost's web shows
+  which part.
 - **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
+- **A view** answers with githost's own settings beside GitHub's shape: `slice_by`, `field_sums`,
+  `roadmap` (its start and target fields, zoom and markers) and `columns` (a board's column limits and
+  hidden columns). GitHub keeps these too, but its API shows none. githost's web sets them.
+- **Every project starts with "View 1"**, a table of Title, Assignees and Status, as on GitHub. A new
+  board's columns are Status unless the request names a single select or iteration field. A project
+  keeps at least one view.
 
 ## GraphQL
 
@@ -43,13 +64,17 @@ field-delete, item-add, item-create, item-edit, item-list, item-archive, item-de
 - `user(login)`, `organization(login)` and `viewer` each have `projectV2(number)` and `projectsV2`.
   So does `repository` (its linked projects). `node(id)` takes a project's id or one of its parts'.
   `resource(url)` takes an issue's or a pull request's URL.
-- `ProjectV2` has `fields`, `field(name)` and `items`. An item has its `content` (`Issue`,
-  `PullRequest` or `DraftIssue`), `fieldValues` and `fieldValueByName`.
+- `ProjectV2` has `fields`, `field(name)`, `items`, `views` and `view(number)`. A view has its
+  `layout`, `filter`, `fields` (the visible ones), `groupByFields`, `verticalGroupByFields`,
+  `sortByFields` and `configuration`.
+- An item has its `content` (`Issue`, `PullRequest` or `DraftIssue`), `fieldValues` and
+  `fieldValueByName`.
 - The mutations are `createProjectV2`, `updateProjectV2` and `deleteProjectV2`; `createProjectV2Field`,
   `updateProjectV2Field` and `deleteProjectV2Field`; `addProjectV2ItemById`, `addProjectV2DraftIssue`
   and `updateProjectV2DraftIssue`; `updateProjectV2ItemFieldValue`, `clearProjectV2ItemFieldValue` and
   `updateProjectV2ItemPosition`; `archiveProjectV2Item`, `unarchiveProjectV2Item` and
-  `deleteProjectV2Item`; and `linkProjectV2ToRepository` and `unlinkProjectV2FromRepository`.
+  `deleteProjectV2Item`; `createProjectV2View`, `updateProjectV2View` and `deleteProjectV2View`;
+  and `linkProjectV2ToRepository` and `unlinkProjectV2FromRepository`.
 
 What a request costs doesn't grow with the projects, items or fields it reads:
 
@@ -59,8 +84,10 @@ What a request costs doesn't grow with the projects, items or fields it reads:
   fields too.
 - A page of items is one more call. Each item's issue or pull request is answered from the facts the
   item keeps: title, body, state, people, labels, milestone, repository.
-- A field that needs more of a project (its fields, a page of its items) isn't served on every project
-  of a list. Ask for one project at a time, as gh does.
+- A project's views are one call, every view with the project's fields. `views` and `view(number)`
+  share it.
+- A field that needs more of a project (its fields, its views, a page of its items) isn't served on
+  every project of a list. Ask for one project at a time, as gh does.
 
 Where githost differs:
 

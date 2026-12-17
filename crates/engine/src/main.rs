@@ -949,23 +949,23 @@ fn adopt_staged(cfg: &Cfg, repo: &str, key: &str) -> Res<bool> {
         return Ok(false);
     }
     let pack_dir = objects_dir(cfg, repo).join("pack");
-    std::fs::create_dir_all(&pack_dir)?;
+    std::fs::create_dir_all(&pack_dir).at(&pack_dir)?;
     let _files = pack_files();
     let mut adopted = marker(cfg, repo, key).exists();
     if !adopted {
         let mut name = None;
         // .pack before .idx, so a reader never sees an index without its pack.
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).at(&dir)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
         files.sort_by_key(|p| p.extension().is_some_and(|e| e == "idx"));
         for f in files {
             if f.extension().is_some_and(|e| e == "pack") {
                 name = f.file_stem().map(|s| s.to_string_lossy().trim_start_matches("pack-").to_owned());
             }
-            std::fs::rename(&f, pack_dir.join(f.file_name().ok_or("bad name")?))?;
+            std::fs::rename(&f, pack_dir.join(f.file_name().ok_or("bad name")?)).at(&f)?;
         }
         if let Some(n) = name {
             let m = marker(cfg, repo, key);
-            std::fs::create_dir_all(m.parent().unwrap())?;
+            std::fs::create_dir_all(m.parent().unwrap()).at(&m)?;
             write_marker(cfg, repo, &m, &n)?;
             adopted = true;
         }
@@ -1424,8 +1424,8 @@ fn record(cfg: &Cfg, repo: &str, key: &str, o: &gix_pack::bundle::write::Outcome
 pub(crate) fn write_marker(cfg: &Cfg, repo: &str, m: &Path, name: &str) -> Res<()> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = RemoveOnDrop(cfg.data.join(repo).join(format!("marker-{}-{}.tmp", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed))));
-    std::fs::write(&tmp.0, name)?;
-    std::fs::rename(&tmp.0, m)?;
+    std::fs::write(&tmp.0, name).at(&tmp.0)?;
+    std::fs::rename(&tmp.0, m).at(m)?;
     Ok(())
 }
 
@@ -1691,7 +1691,7 @@ fn listed_name(cfg: &Cfg, repo: &str, key: &str) -> Res<String> {
             let file = m.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
             let map = in_use().lock().unwrap_or_else(|e| e.into_inner());
             let found = map.get(&cfg.data.join(repo)).and_then(|u| u.unmarked.iter().rev().find(|(_, f, _)| *f == file).map(|(_, _, n)| n.clone()));
-            found.ok_or(e)?
+            found.ok_or(e).at(&m)?
         }
     })
 }
@@ -1837,7 +1837,9 @@ fn fill_one(cfg: &Cfg, repo: &str, k: &str, until: std::time::Instant) -> Res<Fi
         let m = marker(cfg, repo, k);
         if let Ok(n) = std::fs::read_to_string(&m) {
             eprintln!("cache {repo}: {k} named pack-{} whose files are gone: filled again", n.trim());
-            std::fs::remove_file(&m).ok();
+            // Through unmark: a request that listed the key reads the name it had, not a bare
+            // "No such file or directory" for the marker.
+            unmark(cfg, repo, &m, n.trim());
         }
         if valid_key(k, repo) && adopt_staged(cfg, repo, k)? {
             return Ok(filled);
@@ -1988,6 +1990,19 @@ fn is_zero(n: &usize) -> bool {
 /// Read the command list that opens a receive-pack body, pkt-line by pkt-line, so nothing past
 /// it is consumed.
 /// An error with its causes, for messages that name the underlying failure.
+/// A filesystem call's error with the path it was about. A bare `std::io::Error` says "No such file
+/// or directory (os error 2)" and nothing else: a push refused with only that (githost.ai,
+/// 2026-12-16 21:38) couldn't say which file had gone.
+pub(crate) trait Located<T> {
+    fn at(self, path: &Path) -> Res<T>;
+}
+
+impl<T> Located<T> for std::io::Result<T> {
+    fn at(self, path: &Path) -> Res<T> {
+        self.map_err(|e| format!("{}: {e}", path.display()).into())
+    }
+}
+
 fn chain(e: &(dyn std::error::Error + 'static)) -> String {
     let mut s = e.to_string();
     let mut cur = e.source();
@@ -2323,7 +2338,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         // Indexed straight from the request: indexing keeps up with the upload, so the pack is
         // written once and hashed once, while it arrives.
         let stage = staging(cfg, repo, &r.key);
-        std::fs::create_dir_all(stage.join("objects/pack"))?;
+        std::fs::create_dir_all(stage.join("objects/pack")).at(&stage)?;
         let ti = std::time::Instant::now();
         // The pack's length, when the body declares one: then its bytes go to R2 as they arrive,
         // while they are indexed (one put, so at most PART), and the upload is done by the time
@@ -2383,7 +2398,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let (cfg2, key) = (cfg.clone(), key.clone());
             *put = Some(std::thread::spawn(move || {
                 upload(&cfg2, &key, &data)?;
-                Ok(std::fs::metadata(&data)?.len())
+                Ok(std::fs::metadata(&data).at(&data)?.len())
             }));
         }
     let mut duplicates = 0u32;
@@ -2588,7 +2603,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     // put that failed is retried once from the staged file.
     let uploaded = |key: &str, o: &gix_pack::bundle::write::Outcome, put: Option<std::thread::JoinHandle<Res<u64>>>| -> Res<()> {
         let joined = put.map(|h| h.join().unwrap_or_else(|_| Err("upload thread panicked".into())));
-        let staged = std::fs::metadata(o.data_path.as_ref().ok_or("no pack path")?)?.len();
+        let staged = { let p = o.data_path.as_ref().ok_or("no pack path")?; std::fs::metadata(p).at(p)?.len() };
         match joined {
             // R2 holds exactly the staged pack's bytes only if as many went up as gix staged: the
             // streamed bytes are the request's, the staged file is what gix wrote (the same pack
@@ -2614,7 +2629,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             // New objects: stored in R2; the pack stays staged until a later request's live pack
             // list names it (ensure_packs adopts it), or it ages out (sweep_staging).
             let data = o.data_path.as_ref().ok_or("no pack path")?;
-            res.bytes = std::fs::metadata(data)?.len();
+            res.bytes = std::fs::metadata(data).at(data)?.len();
             let t = std::time::Instant::now();
             // A stored pack is already in R2 and isn't this call's to delete (the Repo garbages one
             // no ref takes): without its index the receive fails, and its retry writes it again.
@@ -2809,6 +2824,30 @@ fn peel_to_commit(db: &gix::odb::Handle, mut id: ObjectId, buf: &mut Vec<u8>) ->
     }
 }
 
+/// Most commits a shallow client's held history is walked for (`shallow_history`): an agent's
+/// depth-50 clone fetched for weeks holds its boundary and everything since. Past it the walk
+/// stops, and only what it found counts as held: every commit in it the client does hold, so the
+/// pack over-sends rather than misses (rev-eng).
+const SHALLOW_HISTORY_MAX: usize = 200_000;
+
+/// The commits a shallow client has: `haves` and their ancestors, down to its `shallow` commits,
+/// whose parents it doesn't have. Commits only, a set of ids; at most SHALLOW_HISTORY_MAX of them.
+fn shallow_history(db: &gix::odb::Handle, haves: &[ObjectId], shallow: &HashSet<ObjectId>, buf: &mut Vec<u8>) -> Res<HashSet<ObjectId>> {
+    let mut has = HashSet::new();
+    let mut queue: Vec<ObjectId> = haves.to_vec();
+    while let Some(id) = queue.pop() {
+        if !has.insert(id) || shallow.contains(&id) {
+            continue;
+        }
+        if has.len() >= SHALLOW_HISTORY_MAX {
+            eprintln!("upload-pack: a shallow client's history passed {SHALLOW_HISTORY_MAX} commits; what's past it is sent");
+            break;
+        }
+        queue.extend(commit_parents(db, &id, buf)?);
+    }
+    Ok(has)
+}
+
 fn commit_parents(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Vec<ObjectId>> {
     let c = db.find(id, buf)?.decode()?.into_commit().ok_or("not a commit")?;
     Ok(c.parents().collect())
@@ -2973,6 +3012,23 @@ fn count(
     Ok(counts)
 }
 
+struct CountStep(gix::progress::StepShared);
+
+impl gix::Count for CountStep {
+    fn set(&self, step: gix::progress::Step) {
+        self.0.store(step, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn step(&self) -> gix::progress::Step {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn inc_by(&self, step: gix::progress::Step) {
+        self.0.fetch_add(step, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn counter(&self) -> gix::progress::StepShared {
+        self.0.clone()
+    }
+}
+
 /// What `commits` (new to the client, with parents) add: each commit, and the trees and blobs its
 /// tree holds that none of its parents' trees holds at the same path. A root commit adds its whole
 /// tree. gix's TreeAdditionsComparedToAncestor takes the union over the parents instead, so a
@@ -3123,8 +3179,35 @@ pub(crate) fn write_pack_with(
                 .copied()
                 .collect();
             let mut commits = Vec::new();
-            for info in gix::traverse::commit::Simple::new(commit_tips, db.clone()).hide(hidden)? {
-                commits.push(info?.id);
+            // A shallow client has its haves' history only down to its shallow commits: their
+            // parents it lacks (git's upload-pack grafts them away, shallow.c). Hiding every
+            // ancestor of a have would leave out a want below the client's boundary that it never
+            // had (an old commit a rewritten branch now reaches: githost/program, 2026-12-16).
+            let has = if spec.client_shallow.is_empty() { None } else { Some(shallow_history(db, &hidden, &spec.client_shallow, &mut buf)?) };
+            match has {
+                None => {
+                    for info in gix::traverse::commit::Simple::new(commit_tips, db.clone()).hide(hidden)? {
+                        commits.push(info?.id);
+                    }
+                }
+                Some(has) => {
+                    let tips = commit_tips.clone();
+                    let mut queue: std::collections::VecDeque<ObjectId> = commit_tips.into_iter().collect();
+                    let mut seen = HashSet::new();
+                    while let Some(id) = queue.pop_front() {
+                        if has.contains(&id) || !seen.insert(id) {
+                            continue;
+                        }
+                        commits.push(id);
+                        queue.extend(commit_parents(db, &id, &mut buf)?);
+                    }
+                    // The guard: a wanted commit is sent, or the client's own bounded history
+                    // holds it. Never a pack git can't complete, whatever this walk becomes.
+                    let sent: HashSet<ObjectId> = commits.iter().copied().collect();
+                    if let Some(w) = tips.iter().find(|&w| !sent.contains(w) && !has.contains(w)) {
+                        return Err(format!("the pack would leave out the wanted {w}, which the shallow client lacks").into());
+                    }
+                }
             }
             (Vec::new(), commits)
         }
@@ -3681,34 +3764,54 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     Ok(serde_json::json!({"key": r.key, "objects": o.index.num_objects, "bytes": bytes}))
 }
 
-/// Write the pack of `counts` into the cache, store it in R2 under `key`, and mark it cached:
-/// a repack's output and a rewritten pack (reclaim.rs) alike.
-/// The pack is written once, into the cache, and its index from the entries as they were written
-/// (write_idx): every object came from an indexed pack or was encoded here from its id, so
-/// decoding the pack again to index it, which took about half a repack's time, would find nothing
-/// new. Writing it needs room for it once (engine-size.ts sizes each class's disk by that). The
-/// pack is in place before its index, so a request that lists the index finds the pack. Stored
-/// before its marker (drop_merged's invariant); when the upload fails, the files are removed
-/// unless another key's marker names the same pack. → the index outcome and the pack's bytes.
+/// Write the pack of `counts`, store it in R2 under `key`, and put it in the cache, marked: a
+/// repack's output and a rewritten pack (reclaim.rs) alike.
+/// The pack is written once, and its index from the entries as they were written (write_idx):
+/// every object came from an indexed pack or was encoded here from its id, so decoding the pack
+/// again to index it, which took about half a repack's time, would find nothing new. Writing it
+/// needs room for it once (engine-size.ts sizes each class's disk by that).
+///
+/// It's built and stored out of the cache's sight (`data/tmp`, the same disk), and only then moved
+/// into objects/pack and marked, under `pack_files`, pack before index. Built in objects/pack, a
+/// failed upload deleted its files from under any request that had opened the directory meanwhile
+/// (a receive's object database lists every index there): the push failed "unpack failed: No such
+/// file or directory" (githost.ai, 2026-12-16 21:38). Now a failed store never touches the cache.
+/// → the index outcome and the pack's bytes.
 fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>) -> Res<(gix_pack::bundle::write::Outcome, u64, Stored)> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let pack_dir = objects_dir(cfg, repo).join("pack");
-    std::fs::create_dir_all(&pack_dir)?;
+    std::fs::create_dir_all(&pack_dir).at(&pack_dir)?;
+    let building = cfg.data.join("tmp");
+    std::fs::create_dir_all(&building).at(&building)?;
     let at = std::time::Instant::now();
     let mut entries = Written::default();
-    let tmp = |ext: &str| pack_dir.join(format!("tmp-{}-{}.{ext}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let tmp = |ext: &str| building.join(format!("store-{}-{}.{ext}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let (tmp_pack, tmp_idx) = (RemoveOnDrop(tmp("pack")), RemoveOnDrop(tmp("idx")));
     let mut index = Vec::with_capacity(counts.len());
-    let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp_pack.0)?);
+    let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp_pack.0).at(&tmp_pack.0)?);
     let data_hash = write_counts(db, counts, &mut file, &mut entries, Some(&mut index))?;
+    file.flush().at(&tmp_pack.0)?;
     drop(file);
-    let mut file = std::io::BufWriter::new(std::fs::File::create(&tmp_idx.0)?);
+    let mut file = std::io::BufWriter::new(std::fs::File::create(&tmp_idx.0).at(&tmp_idx.0)?);
     let index_hash = write_idx(&mut file, &mut index, &data_hash)?;
+    file.flush().at(&tmp_idx.0)?;
     drop(file);
+    let written = at.elapsed();
+    let at = std::time::Instant::now();
+    let bytes = std::fs::metadata(&tmp_pack.0).at(&tmp_pack.0)?.len();
+    // Stored with its index, or not at all: a failed index takes the pack back (the delete takes both).
+    upload(cfg, key, &tmp_pack.0).and_then(|()| ranged::store_index(cfg, key, &tmp_idx.0).inspect_err(|_| delete_object(cfg, key)))?;
     let name = data_hash.to_string();
     let (data_path, index_path) = (pack_dir.join(format!("pack-{name}.pack")), pack_dir.join(format!("pack-{name}.idx")));
-    std::fs::rename(&tmp_pack.0, &data_path)?;
-    std::fs::rename(&tmp_idx.0, &index_path)?;
+    {
+        let _files = pack_files();
+        // The same bytes under another key's marker are already there (a pack's name is its
+        // checksum): left as they are, under any request that has them open.
+        if !(data_path.exists() && index_path.exists()) {
+            std::fs::rename(&tmp_pack.0, &data_path).at(&data_path)?;
+            std::fs::rename(&tmp_idx.0, &index_path).at(&index_path)?;
+        }
+    }
     let o = gix_pack::bundle::write::Outcome {
         index: gix_pack::index::write::Outcome {
             index_version: gix_pack::index::Version::V2,
@@ -3722,22 +3825,6 @@ fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts:
         data_path: Some(data_path),
         keep_path: None,
     };
-    let written = at.elapsed();
-    let at = std::time::Instant::now();
-    let name = o.index.data_hash.to_string();
-    let pack = pack_dir.join(format!("pack-{name}.pack"));
-    let bytes = std::fs::metadata(&pack)?.len();
-    // Stored with its index, or not at all: a failed index takes the pack back (the delete takes both).
-    let idx = pack_dir.join(format!("pack-{name}.idx"));
-    let stored = upload(cfg, key, &pack).and_then(|()| ranged::store_index(cfg, key, &idx).inspect_err(|_| delete_object(cfg, key)));
-    if let Err(e) = stored {
-        let named = std::fs::read_dir(cfg.data.join(repo).join("keys")).into_iter().flatten().flatten().any(|m| std::fs::read_to_string(m.path()).is_ok_and(|n| n.trim() == name));
-        if !named {
-            std::fs::remove_file(&idx).ok();
-            std::fs::remove_file(&pack).ok();
-        }
-        return Err(e);
-    }
     record(cfg, repo, key, &o)?;
     Ok((o, bytes, Stored { written, uploaded: at.elapsed(), entries }))
 }
@@ -3799,8 +3886,14 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 /// The client's shallow commits that are here. upload-pack.c's receive_needs skips a shallow line
 /// for an object it doesn't have, never an error: a clone made before a rewrite whose old commits
 /// this request's packs don't list (the hidden ones, unless a want or a shallow may need them).
+/// The ones skipped are logged: the have walk can't stop at a boundary it can't see, so it walks
+/// on below it (bounded by SHALLOW_HISTORY_MAX) and may send what the client already holds.
 fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId> {
-    parse_oids(lines).into_iter().filter(|id| db.exists(id)).collect()
+    let (here, gone): (Vec<ObjectId>, Vec<ObjectId>) = parse_oids(lines).into_iter().partition(|id| db.exists(id));
+    if let Some(first) = gone.first() {
+        eprintln!("upload-pack: {} of the client's shallow commits aren't in this view, skipped (first {first})", gone.len());
+    }
+    here.into_iter().collect()
 }
 
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
@@ -4264,7 +4357,6 @@ pub(crate) fn unique_id() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     format!("{t:x}-{:x}-{:x}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
-
 
 #[cfg(test)]
 mod read_commands_tests {
@@ -4820,6 +4912,61 @@ mod drop_merged_tests {
         let blob = odb.find_blob(&gix::ObjectId::from_hex(x.as_bytes()).unwrap(), &mut buf).unwrap();
         assert_eq!(blob.data, b"the retired pack's object\n");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A repack whose upload fails never touches the cache: its pack is built and stored out of
+    /// sight, so a receive that opened objects/pack while it ran lists nothing that then goes. Built
+    /// in objects/pack, the failed upload deleted the files under such a receive, which failed
+    /// "unpack failed: No such file or directory" (githost.ai, 2026-12-16 21:38).
+    #[test]
+    fn a_repack_whose_store_fails_leaves_the_cache_as_it_found_it() {
+        use gix_pack::data::output::count::objects::ObjectExpansion::AsIs;
+        let data = std::env::temp_dir().join(format!("store-fails-{}", std::process::id()));
+        std::fs::remove_dir_all(&data).ok();
+        // A gateway that holds the upload until told, then refuses it.
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (arrived, uploading) = std::sync::mpsc::channel::<()>();
+        thread::spawn(move || {
+            let mut first = true;
+            for req in server.incoming_requests() {
+                if first {
+                    first = false;
+                    arrived.send(()).ok();
+                    held.recv().ok();
+                }
+                req.respond(tiny_http::Response::empty(403)).ok();
+            }
+        });
+        let cfg = Cfg { data: data.clone(), gateway: url, inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put_real(&cfg, r, &k("a"), "one\n");
+        put_real(&cfg, r, &k("b"), "two\n");
+        let pack_dir = objects_dir(&cfg, r).join("pack");
+        let listed = || {
+            let mut l: Vec<String> = std::fs::read_dir(&pack_dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            l.sort();
+            l
+        };
+        let before = listed();
+        let db = odb(&cfg, r).unwrap();
+        let id = |t: &str| gix::objs::compute_hash(gix::hash::Kind::Sha1, Kind::Blob, t.as_bytes()).unwrap();
+        let counts = count(&db, vec![id("one\n"), id("two\n")], AsIs).unwrap();
+        let storing = thread::spawn({
+            let cfg = cfg.clone();
+            move || store_counts(&cfg, "r", "r/merged.pack", &db, counts).map(|_| ()).map_err(|e| e.to_string())
+        });
+        uploading.recv().unwrap();
+        // Mid-upload, as a receive opening the repository's objects would see it.
+        assert_eq!(listed(), before, "nothing in objects/pack until it's stored");
+        release.send(()).unwrap();
+        assert!(storing.join().unwrap().is_err());
+        assert_eq!(listed(), before, "a failed store leaves objects/pack as it was");
+        assert!(!marker(&cfg, r, "r/merged.pack").exists());
+        let left: Vec<_> = std::fs::read_dir(data.join("tmp")).map(|d| d.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
+        assert!(left.is_empty(), "its private files go too: {left:?}");
+        std::fs::remove_dir_all(&data).ok();
     }
 
     /// A real pack of one blob in the repository's cache under `key` (git writes it) → its name.
@@ -5489,6 +5636,51 @@ mod merge_fetch_tests {
         // Holding only main's side: the side's commit, its trees and the large file come too.
         let (objects, bytes) = pack(&[a]);
         assert!(objects >= 5 && bytes > 20_000, "{objects} objects, {bytes} bytes");
+    }
+
+    /// A shallow client's haves hold their history only down to its shallow commits (plat-git's
+    /// failing fetch of githost/program, 2026-12-16). A want that's an old ancestor of a have,
+    /// below the client's boundary, is sent, where hiding the have's whole history left it out and
+    /// git said "bad object"; a commit on top of the client's shallow commit comes with only its
+    /// additions; and the client's own git finds both complete. A client that isn't shallow has
+    /// the old want, and gets nothing.
+    #[test]
+    fn a_shallow_client_gets_a_want_below_its_boundary() {
+        let r = crate::merge::tests::Repo::new("shallow-haves");
+        r.commit("README.md", "one\n", "one");
+        let old = r.head();
+        r.commit("README.md", "two\n", "two");
+        let have = r.head();
+        r.git(&["branch", "at-two"]);
+        r.commit("NEW.md", "three\n", "three");
+        let next = r.head();
+        let db = crate::odb_at(&r.dir.join(".git/objects")).unwrap();
+        let pack = |wants: Vec<ObjectId>, client_shallow: HashSet<ObjectId>| {
+            let spec = FetchSpec { wants, common: vec![have], client_shallow, deepen: None, filter: filter::Filter::default(), tags: Vec::new() };
+            let mut out = Vec::new();
+            write_pack(&db, &spec, None, &mut out, &mut Built::default()).unwrap();
+            out
+        };
+        let objects = |out: &[u8]| u32::from_be_bytes(out[8..12].try_into().unwrap());
+        // Not shallow: `have`'s history holds the old want, so nothing is sent.
+        assert_eq!(objects(&pack(vec![old], HashSet::new())), 0, "a full client gets nothing it has");
+        // Depth 1 at `have`: the old want and its tree and blob; `next` with only what it adds.
+        let client = r.dir.with_extension("client");
+        let _ = std::fs::remove_dir_all(&client);
+        let url = format!("file://{}", r.dir.display());
+        git(&r.dir, &["clone", "-q", "--depth", "1", "--branch", "at-two", &url, client.to_str().unwrap()], "");
+        let out = pack(vec![old, next], HashSet::from([have]));
+        assert_eq!(objects(&out), 3 + 3, "old's commit, tree, blob; next's commit, tree, NEW.md");
+        let mut child = std::process::Command::new("git")
+            .args(["index-pack", "--stdin"])
+            .current_dir(&client)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), &out).unwrap();
+        assert!(child.wait().unwrap().success(), "the client's git takes the pack");
+        git(&client, &["rev-list", "--objects", &old.to_string(), &next.to_string()], "");
     }
 
     /// A shallow clone deepened after a rewrite set its old boundary apart: the boundary isn't in the

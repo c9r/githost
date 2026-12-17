@@ -323,6 +323,82 @@ export default async function project(t: GhCtx) {
     },
   );
 
+  await check(
+    "gh api: a Project's views, GitHub's REST to make one and GraphQL to read them",
+    async () => {
+      const p = mustMade();
+      const made = JSON.parse(
+        (
+          await me.gh([
+            "api",
+            "--method",
+            "POST",
+            `users/${login}/projectsV2/${String(p.number)}/views`,
+            "-f",
+            "name=Sprint Board",
+            "-f",
+            "layout=board",
+            "-f",
+            "filter=is:open",
+          ])
+        ).stdout,
+      ) as { number: number; layout: string; vertical_group_by: number[] };
+      eq(
+        [made.layout, made.vertical_group_by.length],
+        ["board", 1],
+        `the made view ${JSON.stringify(made)}`,
+      );
+      const read = JSON.parse(
+        (
+          await me.gh([
+            "api",
+            "graphql",
+            "-f",
+            `query=query{user(login:"${login}"){projectV2(number:${String(p.number)}){views(first:10){nodes{number name layout filter verticalGroupByFields(first:1){nodes{... on ProjectV2SingleSelectField{name}}}}}}}}`,
+          ])
+        ).stdout,
+      ) as {
+        data: {
+          user: {
+            projectV2: {
+              views: {
+                nodes: {
+                  name: string;
+                  layout: string;
+                  filter: string | null;
+                  verticalGroupByFields: { nodes: { name: string }[] };
+                }[];
+              };
+            };
+          };
+        };
+      };
+      eq(
+        read.data.user.projectV2.views.nodes.map((v) => [
+          v.name,
+          v.layout,
+          v.filter,
+          v.verticalGroupByFields.nodes.map((f) => f.name),
+        ]),
+        [
+          ["View 1", "TABLE_LAYOUT", null, []],
+          ["Sprint Board", "BOARD_LAYOUT", "is:open", ["Status"]],
+        ],
+        `views ${JSON.stringify(read)}`,
+      );
+      // GitHub's view items: the view's filter applied (the open items).
+      const listed = JSON.parse(
+        (
+          await me.gh([
+            "api",
+            `users/${login}/projectsV2/${String(p.number)}/views/${String(made.number)}/items`,
+          ])
+        ).stdout,
+      ) as { id: number }[];
+      expect(Array.isArray(listed), "view items are a list");
+    },
+  );
+
   await check("gh project delete: it's gone", async () => {
     const p = mustMade();
     await me.gh(["project", "delete", String(p.number), "--owner", login]);

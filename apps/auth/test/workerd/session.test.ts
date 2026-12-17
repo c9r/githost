@@ -730,6 +730,65 @@ describe("an agent with nothing left of its budget", () => {
 });
 
 describe("starting", () => {
+  it("takes a goal in words, alone or with an issue, and passes them to the runner", async () => {
+    await world();
+    const words = "Make the login page load in under a second.";
+    const answer = await start({ goal: { text: words } });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    expect(answer.body).toMatchObject({ goal: { text: words } });
+    const [job] = await jobs();
+    expect(job).toMatchObject({
+      spec: { kind: "start", goal: { text: words } },
+    });
+    // Words alone name no repository, so the runner clones none of its own accord.
+    expect(field(job, "spec", "repos")).toBeUndefined();
+    // Set again: an issue with words.
+    const set = await call(
+      AGENT,
+      await seal("person"),
+      "PUT",
+      "/session/goal",
+      {
+        goal: { repo: "mona/site", number: 8, text: "Only the mobile half." },
+        message: null,
+      },
+    );
+    expect(set).toMatchObject({
+      status: 200,
+      body: {
+        goal: { repo: "mona/site", number: 8, text: "Only the mobile half." },
+      },
+    });
+    // Keys: what an agent's list says it's on.
+    expect(Session.goalKey({ text: "  Make it\n fast " })).toBe(
+      '"Make it fast"',
+    );
+    expect(
+      Session.goalKey({
+        repo: "mona/site",
+        number: 8,
+        text: "Only the mobile half.",
+      }),
+    ).toBe("mona/site#8");
+    // Words that are empty, or past the most, aren't a goal.
+    for (const goal of [
+      { text: "  " },
+      { text: "x".repeat(Session.MAX_GOAL_TEXT + 1) },
+    ]) {
+      const refused = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/goal",
+        {
+          goal,
+          message: null,
+        },
+      );
+      expect(refused.status).toBe(422);
+    }
+  });
+
   it("starts on the owner's pick, records it starting, and queues the start on that runner", async () => {
     await world();
     const answer = await start();
@@ -2519,6 +2578,41 @@ describe("a wake its runner refused", () => {
   });
 });
 
+describe("a container's disk filling", () => {
+  it("is told to the agent, so it can free space, and to whoever made it", async () => {
+    await world();
+    const answer = await call(
+      AGENT,
+      await serviceSeal("auth", "runner-queue/moved", { for: AGENT }),
+      "POST",
+      "/session/disk",
+      {
+        kind: "runner/disk",
+        agentId: AGENT,
+        runner: "r1",
+        free: 300_000_000,
+        total: 8_000_000_000,
+        at: Date.now(),
+      },
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBe(204);
+    const told = async (to: number): Promise<string[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(to)))
+        .filter((s) => s.path === "/deliver")
+        .map((s) => JSON.stringify(s.body));
+    expect(await told(AGENT)).toEqual([
+      expect.stringContaining(
+        "Your disk is nearly full: 0.3 GB free of 8.0 GB (3%). Free space now",
+      ),
+    ]);
+    expect(await told(ACCOUNTS.person)).toEqual([
+      expect.stringContaining(
+        "mona/scout's disk is nearly full: 0.3 GB free of 8.0 GB (3%). It has been told to free space.",
+      ),
+    ]);
+  });
+});
+
 describe("a session asleep on its owner's Claude limit", () => {
   it("isn't woken before the limit resets, is woken by githost then, and its maker hears each wait", async () => {
     await world();
@@ -2691,7 +2785,7 @@ describe("a session's moments, for its supervisors", () => {
           .one().n;
         // Delivered, as the queue would: the mark cleared, nothing left queued.
         c.sql.exec("DELETE FROM actor_queue WHERE type = 'stream/deliver'");
-        c.sql.exec("UPDATE StreamCursor SET dueAt = NULL");
+        c.sql.exec("UPDATE StreamCursor SET dueAt = NULL, acked = lastSeq");
         return n;
       });
     await queued();
@@ -2700,7 +2794,13 @@ describe("a session's moments, for its supervisors", () => {
     // A plain sleep is no moment: nothing to deliver.
     await move(moveOf(id, 2, "asleep"));
     expect(await queued()).toBe(0);
-    await move(moveOf(id, 3, "ended", { why: "stopped" }));
+    // But one kept and never delivered (as before deliveries were queued) goes at the next move.
+    await inAccount(AGENT, (c) =>
+      c.sql.exec("UPDATE StreamCursor SET acked = lastSeq - 1"),
+    );
+    await move(moveOf(id, 3, "running"));
+    expect(await queued()).toBe(1);
+    await move(moveOf(id, 4, "ended", { why: "stopped" }));
     expect(await queued()).toBe(1);
   });
 
