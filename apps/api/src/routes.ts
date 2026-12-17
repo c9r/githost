@@ -4955,11 +4955,11 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "POST",
-    path: "/api/v3/users/:agent/sessions/:session_id/stop",
+    path: "/api/v3/users/:agent/sessions/:session_id/cancel",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "Stop the live session, keeping its work, and only that: the agent isn't suspended (the agent 1, its live session 1, auth's DELETE /session 1). 202.",
+      "Cancel the live session, as GitHub cancels a run, keeping its work, and only that: the agent isn't suspended and stays reachable (the agent 1, its live session 1, auth's DELETE /session 1). 202.",
   },
   {
     aspect: "principals",
@@ -5116,21 +5116,21 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
-    method: "POST",
-    path: "/api/v3/users/:agent/stop",
+    method: "PUT",
+    path: "/api/v3/users/:agent/suspended",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Suspend the agent, with a session or without one, saying why: the agent by login (1), auth's PUT /stop (1), which decides who may. Until it's lifted it reads and saves its work, and nothing else, and isn't started. 202, with the suspension and the session it's ending.",
+      "Suspend the agent (pages say Stop), as GitHub suspends a user, with a session or without one, {reason?}: the agent by login (1), auth's PUT /stop (1), which decides who may. Until it's unsuspended it reads and saves its work, and nothing else, and isn't started. 202, with the suspension and the session it's ending.",
   },
   {
     aspect: "principals",
     method: "DELETE",
-    path: "/api/v3/users/:agent/stop",
+    path: "/api/v3/users/:agent/suspended",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Lift the agent's suspension, starting no session: the agent by login (1), auth's DELETE /stop (1), which decides who may. 204.",
+      "Unsuspend the agent (pages say Start it again), starting no session: the agent by login (1), auth's DELETE /stop (1), which lets only whoever outranks the suspender. 204.",
   },
   {
     aspect: "principals",

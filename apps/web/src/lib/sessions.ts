@@ -497,10 +497,10 @@ export const renewSession = async (
       },
     ),
   );
-export const stopSession = (api: Api, agent: string, id: string) =>
+export const cancelSession = (api: Api, agent: string, id: string) =>
   api.v3send<Json>(
     "POST",
-    `${agentBase(agent)}/${encodeURIComponent(id)}/stop`,
+    `${agentBase(agent)}/${encodeURIComponent(id)}/cancel`,
   );
 export const wakeSession = (api: Api, agent: string, id: string) =>
   api.v3send<Json>(

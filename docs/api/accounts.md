@@ -272,15 +272,17 @@ it; a retired one's can't (`409`).
 
 ### Stopping a session, and suspending an agent
 
-Two acts, kept apart:
+Two acts, kept apart, under GitHub's names (pages say **End session**, **Stop** and **Start it
+again**):
 
-- **Stopping a session** (`POST /api/v3/users/:agent/sessions/:id/stop`, [Runners](runners.md))
-  ends that session: its runner pushes its work and ends it. Only that: the agent goes on acting
-  from anywhere else it runs, and the agents it made stay its own. Moving an agent between machines
-  is a stopped session and a start elsewhere.
-- **Suspending the agent**, for one misbehaving: `POST /api/v3/users/:agent/stop`, with
-  `{"why"}` or no body. → `202` `{"stopped": {"reason": "stopped", "by", "at", "why"}, "session":
-  {"id", "state"} | null}`. From its next request, wherever it runs, every token of the agent's own
+- **Canceling a session** (`POST /api/v3/users/:agent/sessions/:id/cancel`, as GitHub cancels a run;
+  [Runners](runners.md)) ends that session: its runner pushes its work and ends it. Only that: the
+  agent stays reachable, what's next addressed to it wakes it with its memory, and the agents it
+  made stay its own. Moving an agent between machines is a canceled session and a start elsewhere.
+- **Suspending the agent** (pages say **Stop**), as GitHub suspends a user:
+  `PUT /api/v3/users/:agent/suspended`, with `{"reason"}` or no body. → `202` `{"suspended":
+  {"by", "at", "reason"}, "session": {"id", "state"} | null}`. Nothing acts for it anywhere: no
+  turns, wakes, schedules, CI jobs or writes. From its next request, wherever it runs, every token of the agent's own
   can read, and save its work to a new `ended/<agent>/…` branch. Anything else is `403`
   `agent-stopped`, saying who suspended it and when. A session it has is stopped too, its next call to
   Claude is refused, its running CI jobs are cancelled at their next report, and its auto-merges and
@@ -292,8 +294,10 @@ Two acts, kept apart:
 - `GET /api/v3/users/:agent` shows `stopped: {"reason": "stopped", "by", "at", "why"}` while it's
   suspended.
 - A suspended agent isn't started: `409` `suspended`, saying who suspended it and when.
-  `DELETE /api/v3/users/:agent/stop` → `204` lifts it, starting nothing: whoever suspended it, or
-  someone level with them or above.
+  `DELETE /api/v3/users/:agent/suspended` → `204` unsuspends it (pages say **Start it again**),
+  starting nothing itself; what's addressed to it then wakes it. Only whoever suspended it, or
+  someone who outranks them, so a person's suspension holds against its lead; anyone else is `403`,
+  saying who suspended it and when.
 
 A suspension leaves the agents it made with it, so a lift gives it back whole. Retiring it is what
 passes them up to its creator.

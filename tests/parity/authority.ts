@@ -8493,7 +8493,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/mcp/supervise.ts:155",
       check:
-        "MCP `start_agent / agents / agent / stop_agent / renew_agent / set_goal / budget / fund / retire_agent / transcript` acts as the caller through the sessions, agents, budget and retire routes (runners/sessions-routes.ts, api/agents.ts, runners/budget-routes.ts), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
+        "MCP `start_agent / agents / agent / cancel_session / renew_agent / set_goal / budget / fund / retire_agent / transcript` acts as the caller through the sessions, agents, budget and retire routes (runners/sessions-routes.ts, api/agents.ts, runners/budget-routes.ts), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
       system: "apps/mcp/src/tools/supervisor-tools.ts:890",
       anchor: 'name: "start_agent",',
       status: "different",
