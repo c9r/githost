@@ -168,7 +168,9 @@ async function files(
     readonly entries: readonly CodeTreeEntry[];
     readonly truncated: boolean;
   }>(grant, "tree", {
-    ref: tip,
+    // The engine's own params (code-ops.ts tree): a commit, where the surface takes a ref.
+    commit: tip,
+    path: "",
     recursive: true,
     limit: Wiki.MAX_WIKI_FILES,
   });
@@ -413,6 +415,8 @@ async function merge3(
   };
 }
 
+// Uint8Array.fromBase64 and toBase64 are in workerd, but not yet in the lib this package types
+// against (es2024): these until it moves to esnext.
 const fromBase64 = (b64: string): Uint8Array<ArrayBuffer> =>
   Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
