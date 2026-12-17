@@ -87,6 +87,19 @@ function enqueue(
         "Removing a folder is for an agent's container; on a computer of its owner's, they remove it there",
     });
   const ends = spec.kind === "stop" || spec.kind === "retire";
+  const opens =
+    spec.kind === "start" || spec.kind === "fresh" || spec.kind === "resume";
+  // The same session's opening asked again (an answer lost on the way, and its sender's retry): the
+  // job it queued, whatever has become of it, so a retry never trips on its own first try. Judged
+  // before the limits, which that first try counts toward.
+  if (opens) {
+    const s = SessionsSql.selectSession(sql, spec.session);
+    const opened =
+      s?.agentId === body.agentId
+        ? JobsSql.selectOpening(sql, spec.session)
+        : undefined;
+    if (opened !== undefined) return { jobId: opened };
+  }
   if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
     return full(
       r,
@@ -95,8 +108,6 @@ function enqueue(
         String(JobsSql.MAX_OPEN_JOBS) +
         " jobs waiting, its most: let it catch up, or register another runner",
     );
-  const opens =
-    spec.kind === "start" || spec.kind === "fresh" || spec.kind === "resume";
   const starts = spec.kind === "start" || spec.kind === "resume";
   if (opens) {
     // Refused here, not by the runner, so whoever asks hears it now and a renewed session goes on.

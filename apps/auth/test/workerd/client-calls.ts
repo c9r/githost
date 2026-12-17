@@ -265,6 +265,14 @@ const CALLS = {
       f.body.repository,
     );
   },
+  "POST /credential/leaked": (
+    f: Fixture<Credential.LeakedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.postLeaked(access, ref, f.body);
+  },
   "POST /tokens/made-by": (
     f: Fixture<{ readonly memberId: number }, unknown>,
     sent: Sent[],
@@ -776,6 +784,14 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "GET /budget/reader": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getReader(account(f, sent), refOf(f)),
+  "GET /budget/readers": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getReaders(
+      account(f, sent),
+      refOf(f),
+      (paramsOf(f).get("ids") ?? "").split(",").map(Number),
+    ),
   "GET /budget/spare": (f: AnyFixture, sent: Sent[]) =>
     BudgetClient.getSpare(account(f, sent), refOf(f)),
   "PUT /budget/children/:id": (
@@ -897,6 +913,13 @@ const CALLS = {
   ) => {
     const access = service(f, sent);
     return ServiceClient.chargeSeal(access, f.body);
+  },
+  "POST /service/credential/leaked": (
+    f: Fixture<Credential.LeakedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.endLeaked(access, f.body);
   },
   "POST /service/credentials/verify": (
     f: Fixture<Credential.ServiceVerifyBody, unknown>,
