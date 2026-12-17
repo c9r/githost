@@ -173,6 +173,13 @@ void test("a backup goes up with packs once and its index entry last, and comes 
     });
     const u2 = await upload(second, "git.example.com", SHA, target, whole);
     assert.deepEqual([u2.packsSent, u2.packsHeld], [1, 1]);
+    // Its log's measure: a HEAD for every file, and a write for each one sent.
+    assert.equal(
+      u2.took.calls,
+      u2.packsHeld + 2 * (u2.packsSent + u2.others),
+    );
+    assert.equal(u2.took.width, 16);
+    assert.ok(u2.took.peakRssMiB > 0);
     // Uploading the same backup again replaces its entry rather than adding one.
     await upload(second, "git.example.com", SHA, target, whole);
     const index = JSON.parse(
