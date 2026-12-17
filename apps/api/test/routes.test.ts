@@ -3745,6 +3745,12 @@ const CASES: readonly Case[] = [
       ],
       [
         "POST",
+        "/api/v3/users/:agent/remove",
+        "/api/v3/users/mona/scout/remove",
+        { path: "program/.git" },
+      ],
+      [
+        "POST",
         "/api/v3/users/:agent/adopt",
         "/api/v3/users/acceptance/w/adopt",
         undefined,

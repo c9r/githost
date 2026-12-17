@@ -23,7 +23,12 @@ import {
   packsDigest,
   type Principal,
 } from "@githost/lib/claims";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import { readPrefixes } from "../src/git/git-fetch.ts";
+import * as GitSql from "../src/git/git-sql.ts";
+import { unusedForks } from "./fixtures/forks-port.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import { readerChoices, SPILL_BYTES } from "../src/git/readers.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { HEAD_CALLS } from "@githost/engine/flights";
@@ -895,6 +900,138 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
     );
     expect(calls.reader).toEqual([]);
     expect(calls.concat).toHaveLength(1);
+  });
+});
+
+describe("a fork pull's head on its base", () => {
+  const FORK = 5555;
+  const FORK_PACK = "r5555/f1.pack";
+  const forked = (n: number): string => (0xa0 + n).toString(16).repeat(20);
+
+  /** Pulls 1..count from the fork, each at its own head; the last one's head repository deleted. */
+  async function based(
+    repoId: number,
+    count: number,
+  ): Promise<{ loans: number[] }> {
+    await repository(
+      repoId,
+      "based" + String(repoId),
+      "private",
+      [["refs/heads/main", MAIN, null]],
+      [pack(repoId, 1, { bottom: [], heads: [MAIN] })],
+    );
+    const loans: number[] = [];
+    await runInDurableObject(
+      stub(repoId),
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        ForksSql.setNetwork(sql, repoId);
+        instance.ports = {
+          ...instance.portsOf(),
+          forks: {
+            ...unusedForks,
+            lend: (head) => {
+              loans.push(head);
+              return Promise.resolve({ keys: [FORK_PACK] });
+            },
+          },
+        };
+        instance.context = undefined;
+        instance.initContext();
+        state.storage.transactionSync(() => {
+          for (let i = 1; i <= count; i++) {
+            const n = IssuesSql.allocateNumber(sql, "pull", null, 1);
+            IssuesSql.insert(sql, {
+              repoId,
+              number: n,
+              title: "From a fork",
+              body: "",
+              author: { accountId: 11, ownerId: null },
+              isPull: true,
+              authorRelation: "owner",
+              milestone: null,
+              createdAt: 1,
+            });
+            PullsSql.insert(sql, {
+              number: n,
+              head: { ref: "refs/heads/fix", oid: forked(n), repoId: FORK },
+              base: { ref: "refs/heads/main", oid: MAIN, repoId },
+              draft: false,
+              maintainerCanModify: true,
+              waitingOn: { kind: "reviewers", accounts: [] },
+              topic: null,
+              act: Acts.nobody,
+            });
+          }
+          sql.exec("UPDATE pulls SET head_gone_at = 1 WHERE number = ?", count);
+        });
+      },
+    );
+    return { loans };
+  }
+
+  it("is advertised to a fetch while its head repository lends it, and never to a push", async () => {
+    await based(931, 2);
+    const names = await runInDurableObject(
+      stub(931),
+      (_: RepoDomain, state: DurableObjectState) =>
+        [true, false].map((forks) =>
+          GitSql.selectAdvertised(
+            state.storage.sql,
+            931,
+            undefined,
+            false,
+            forks,
+          ).map((r) => r.name + " " + r.oid),
+        ),
+    );
+    expect(names).toEqual([
+      ["refs/heads/main " + MAIN, "refs/pull/1/head " + forked(1)],
+      ["refs/heads/main " + MAIN],
+    ]);
+  });
+
+  it("is fetched with its head's packs lent for the call, other wants still checked", async () => {
+    const { loans } = await based(932, 2);
+    const OTHER = "9".repeat(40);
+    const { engine, calls } = fakeEngine();
+    await postFetch(
+      await gitClaim(true),
+      fetchHead("based932", { wants: [forked(1), OTHER] }),
+      engine,
+    );
+    expect(loans).toEqual([FORK]);
+    expect(
+      calls.concat,
+      "this repository's packs lack the fork's commit",
+    ).toEqual([]);
+    const [call] = calls.uploadPack;
+    expect(call?.head.scope.keys).toEqual([pack(932, 1, null).key, FORK_PACK]);
+    expect(call?.head.readable).toEqual({
+      reach: null,
+      fresh: ANY_KEYS,
+      ids: [OTHER],
+    });
+  });
+
+  it("refuses, in git's ERR line, a fetch of more fork heads than it borrows at once", async () => {
+    const { loans } = await based(933, 10);
+    const { engine, calls } = fakeEngine();
+    const got = await postFetch(
+      await gitClaim(true),
+      fetchHead("based933", {
+        wants: Array.from({ length: 9 }, (_, i) => forked(i + 1)),
+      }),
+      engine,
+    );
+    expect(got.lines).toEqual([
+      {
+        error:
+          "githost: a fetch borrows the heads of at most 8 pull requests from forks; fetch fewer refs/pull/*/head at a time",
+      },
+    ]);
+    expect(loans).toEqual([]);
+    expect(calls.uploadPack).toEqual([]);
   });
 });
 

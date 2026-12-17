@@ -62,8 +62,13 @@ describe("REST v3 agent sessions", () => {
       auth: "Bearer " + w.accounts.person.token,
       body: { goal: { repo: "acceptance/pin", number: 3 }, message: "hi" },
     });
-    expect(r.status, JSON.stringify(r.body)).toBe(201);
-    expect(r.body).toMatchObject({ state: "starting", agent: "mona/scout" });
+    // Recorded, its runner's job still to queue.
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body).toMatchObject({
+      state: "starting",
+      agent: "mona/scout",
+      pending: ["runner"],
+    });
     expect(w.sent.find((s) => s.path === "/session")?.body).toEqual({
       runner: null,
       goal: { repo: "acceptance/pin", number: 3 },
@@ -88,6 +93,13 @@ describe("REST v3 agent sessions", () => {
     });
     expect(badImage.status).toBe(422);
     expect(toAccount(w)).toEqual([["POST", "/session"]]);
+    // The same start asked again answers the session it started.
+    const again = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { message: "same" },
+    });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ state: "starting", pending: [] });
   });
 
   it("passes a size and an image on to the start", async () => {
@@ -96,7 +108,7 @@ describe("REST v3 agent sessions", () => {
       auth: "Bearer " + w.accounts.person.token,
       body: { size: "standard-4", image: "web" },
     });
-    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
     expect(w.sent.find((s) => s.path === "/session")?.body).toMatchObject({
       size: "standard-4",
       image: "web",
@@ -131,7 +143,7 @@ describe("REST v3 agent sessions", () => {
       auth,
       body: { message: "again" },
     });
-    expect(renew.status).toBe(201);
+    expect(renew.status).toBe(202);
     const goal = await call(w, "PATCH", `${AGENT}/${SESSION}`, {
       auth,
       body: { goal: null },
