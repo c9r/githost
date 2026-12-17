@@ -5052,7 +5052,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       where(await post({ action: "remove", login: "acceptance/scout" })),
-      /done=acceptance\/scout no longer has direct access\./,
+      /done=acceptance\/scout no longer has access\./,
     );
     assert.match(
       where(await post({ action: "cancel-invite", id: "11", login: "hopper" })),

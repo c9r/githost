@@ -2568,8 +2568,12 @@ async function fakeTenant(
           } satisfies Reach.GrantPut,
         };
   }
+  // What it still reaches once its direct role is gone (a person: nothing).
   if (s.method === "DELETE" && grant !== null)
-    return { status: 204, body: null };
+    return {
+      status: 200,
+      body: { stillReaches: null } satisfies Reach.RemovedAnswer,
+    };
   // A site administrator's restored grant (S(api, admin)).
   if (s.method === "PUT" && s.path.startsWith("/reach/restore/"))
     return { status: 204, body: null };
