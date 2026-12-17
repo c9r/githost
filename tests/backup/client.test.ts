@@ -349,3 +349,57 @@ void test("an export dropped mid-run (a deploy's upgrade) is tried once more on 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+void test("a body that isn't JSON says which call answered it, and how", async () => {
+  // githost.ai 2026-12-17 03:21: an export's manifest arrived missing its start, and the error
+  // named neither the call nor the answer.
+  const s = await serve((_n, _b, res) => {
+    res
+      .writeHead(201, { "content-type": "application/json" })
+      .end('ory builds its own when a clone asks"}');
+  });
+  try {
+    await assert.rejects(
+      client(s.base, "t").json("POST", "/api/repos/o%2Fn/export"),
+      (e: Error) => {
+        assert.match(
+          e.message,
+          /^POST \/api\/repos\/o%2Fn\/export → 201, 38 characters/,
+        );
+        assert.match(e.message, /content-length (38|unset)/);
+        assert.match(e.message, /Unexpected token 'o', "ory builds"/);
+        return true;
+      },
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+void test("an answer that comes in pieces, a pause between, is read whole from its first byte", async () => {
+  // 2026-12-17 03:21: an answer arrived missing its start. The client's own part in reading a body is
+  // quiet()'s stall watch; this rules it out: a first chunk alone, a pause, then the rest.
+  const manifest = JSON.stringify({
+    id: "x",
+    skipped: "a restored repository builds its own when a clone asks",
+    pad: "y".repeat(200_000),
+  });
+  const s = await serve((_n, _b, res) => {
+    res.writeHead(201, { "content-type": "application/json" });
+    res.write(manifest.slice(0, 1));
+    setTimeout(() => {
+      res.write(manifest.slice(1, 40));
+      setTimeout(() => res.end(manifest.slice(40)), 300);
+    }, 300);
+  });
+  try {
+    const got = await client(s.base, "t").json<{ id: string; pad: string }>(
+      "POST",
+      "/api/repos/o%2Fn/export",
+    );
+    assert.equal(got.id, "x");
+    assert.equal(got.pad.length, 200_000);
+  } finally {
+    await s.close();
+  }
+});
