@@ -2,7 +2,6 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
-import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -20,6 +19,7 @@ import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
 import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
 import migration0014 from "../../migrations/refs/0014-squashed.sql";
+import migration0015 from "../../migrations/refs/0015-ref-log-new.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -63,6 +63,7 @@ const refsMigrations: readonly Migration[] = [
     sql: migration0013,
   },
   { aspect: "refs", version: 14, name: "squashed", sql: migration0014 },
+  { aspect: "refs", version: 15, name: "ref-log-new", sql: migration0015 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -454,6 +455,39 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
     page.map((r) => r.act),
   );
   return page.map((r) => fromRefLogRow(r, acts));
+}
+
+/**
+ * Which of `oids` a cover asked for at log seq `seq`, whose heads were `heads`, holds: an oid some
+ * ref was set to at or before `seq` and moved only forward from, through `seq`, to one of `heads`
+ * (rev-eng: exact, not hopeful). Forward means no update of that ref in between replaced its tip
+ * (`replaced`: a deletion, or an update the engine didn't check was a fast-forward), so the oid is
+ * an ancestor of the ref's tip at `seq`, which the cover holds. A merge queue ref never counts: its
+ * rewrites aren't marked replaced. A missing log only finds fewer. A cover's packs since bottom on
+ * the tips their pushes built on, older tips of its branches, not its heads (planStream's haves).
+ * One statement: ref_log_new, then ref_log_ref and ref_log_replaced for each match.
+ */
+function selectHeldTips(
+  sql: SqlStorage,
+  oids: readonly string[],
+  seq: number,
+  heads: readonly string[],
+): string[] {
+  if (oids.length === 0 || heads.length === 0) return [];
+  return sql
+    .exec<{ oid: string }>(
+      "SELECT DISTINCT l.new AS oid FROM ref_log l " +
+        "WHERE l.new IN (SELECT value FROM json_each(?1)) AND l.seq <= ?2 AND l.ref NOT LIKE ?3 " +
+        "AND NOT EXISTS (SELECT 1 FROM ref_log r WHERE r.ref = l.ref AND r.replaced = 1 AND r.seq > l.seq AND r.seq <= ?2) " +
+        "AND (SELECT t.new FROM ref_log t WHERE t.ref = l.ref AND t.seq <= ?2 ORDER BY t.seq DESC LIMIT 1) " +
+        "IN (SELECT value FROM json_each(?4))",
+      JSON.stringify(oids),
+      seq,
+      QUEUE_REFS + "%",
+      JSON.stringify(heads),
+    )
+    .toArray()
+    .map((r) => r.oid);
 }
 
 /** The seq of `ref`'s latest update that replaced its old tip, or 0 (ref_log_replaced). */
@@ -1110,6 +1144,7 @@ function selectLastMove(
 }
 
 export {
+  selectHeldTips,
   selectLastMove,
   selectPusherLogin,
   iterateBranches,
