@@ -570,7 +570,10 @@ const handle = async (
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
-  const rendered = await refusedPage(() => (front ? next("/-/front") : next()), next);
+  const rendered = await refusedPage(
+    () => (front ? next("/-/front") : next()),
+    next,
+  );
   // Prerendered pages (the docs, the changelog) are built in Node, hold no rendered Markdown of
   // anyone's, and have no bindings to sign with.
   // Nor a cached render: the default entry signs it as it passes it on.

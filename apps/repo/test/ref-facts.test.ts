@@ -20,7 +20,13 @@ const write = (by: number): Refs.Write => ({
 
 function push(access: Repo.ContextAccess, ref: string, w: Refs.Write): void {
   access.context.storage.transactionSync(() => {
-    const [r] = RefsOps.apply(access, [{ name: ref, old: Z, new: H1, forced: false }], w, T0 + 1, true);
+    const [r] = RefsOps.apply(
+      access,
+      [{ name: ref, old: Z, new: H1, forced: false }],
+      w,
+      T0 + 1,
+      true,
+    );
     expect(r?.ok).toBe(true);
   });
 }
@@ -35,9 +41,15 @@ describe("a repository's latest push, as listed", () => {
       push(access, "refs/landing/queue/001-someone", agent);
       push(access, "refs/heads/gh-readonly-queue/main/pr-1-abc", agent);
       push(access, "refs/reviews/1/head", agent);
-      expect(RefsSql.selectFacts(sql)).toMatchObject({ lastPushRef: "refs/heads/topic", lastPushAgent: PERSON });
+      expect(RefsSql.selectFacts(sql)).toMatchObject({
+        lastPushRef: "refs/heads/topic",
+        lastPushAgent: PERSON,
+      });
       push(access, "refs/tags/v1", agent);
-      expect(RefsSql.selectFacts(sql)).toMatchObject({ lastPushRef: "refs/tags/v1", lastPushAgent: AGENT });
+      expect(RefsSql.selectFacts(sql)).toMatchObject({
+        lastPushRef: "refs/tags/v1",
+        lastPushAgent: AGENT,
+      });
       return Promise.resolve();
     });
   });
