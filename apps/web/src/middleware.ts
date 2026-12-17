@@ -1,4 +1,6 @@
 import { defineMiddleware } from "astro:middleware";
+import { verifiable } from "@githost/auth/credential";
+import { HttpError } from "@githost/lib/http-error";
 import { count as countUnread } from "@githost/repo/inbox";
 import { BUDGET, Budget } from "./lib/budget";
 import { api } from "./lib/api";
@@ -7,6 +9,7 @@ import {
   chargeAddress,
   identify,
   tokenOf,
+  type Identity,
 } from "./lib/services/identity";
 import { services } from "./lib/services/request";
 import { pendingPage } from "./lib/pending-pages";
@@ -34,6 +37,8 @@ import {
   HOST_SESSION_COOKIE,
   SESSION_COOKIE,
   deleteSessionCookie,
+  sessionCookieCounts,
+  sessionLine,
 } from "./lib/session-cookie";
 // The sign-in pages (auth's own /signin/* endpoints redirect to them), including a new person
 // choosing a username and the first-admin claim, and the status pages a page rewrites to (a
@@ -296,21 +301,49 @@ const handle = async (
   };
   if (credential !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
-    const id = await identify(
-      {
-        cookie: credential,
-        ip,
-        method: ctx.request.method,
-        rid,
-        token: bearer !== null,
-      },
-      {
-        AccountDomain: env.AccountDomain,
-        AnonLimiter: env.AnonLimiter,
-        spend: (what) => budget.spend(what),
-        now: Date.now(),
-        over,
-      },
+    // One line per session check, accepted or not (lib/session-cookie.ts): the only record of why
+    // a page asked someone to sign in.
+    const logSession = (outcome: string, drop: boolean): void => {
+      if (bearer !== null) return;
+      console.log(
+        sessionLine({
+          cookies: sessionCookieCounts(ctx.request.headers.get("cookie")),
+          account: verifiable(credential)?.accountId ?? null,
+          outcome,
+          drop,
+          method: ctx.request.method,
+          rid,
+        }),
+      );
+    };
+    let id: Identity;
+    try {
+      id = await identify(
+        {
+          cookie: credential,
+          ip,
+          method: ctx.request.method,
+          rid,
+          token: bearer !== null,
+        },
+        {
+          AccountDomain: env.AccountDomain,
+          AnonLimiter: env.AnonLimiter,
+          spend: (what) => budget.spend(what),
+          now: Date.now(),
+          over,
+        },
+      );
+    } catch (e) {
+      logSession(
+        `threw ${e instanceof HttpError ? String(e.status) : "error"}`,
+        false,
+      );
+      throw e;
+    }
+    logSession(
+      id.kind === "limited" ? `limited by ${id.by}` : id.kind,
+      id.kind === "anonymous" && id.dropCookie && !download,
     );
     if (id.kind === "limited") {
       // The 429 page renders the header, which reads services: they exist, with no viewer.

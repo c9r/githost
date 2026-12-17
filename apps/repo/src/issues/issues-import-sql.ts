@@ -202,6 +202,115 @@ function selectCredits(
     .toArray();
 }
 
+/** An imported part's credit as stored, with the actor its own row names now (null for none). */
+interface StoredCredit {
+  readonly part: string;
+  readonly sha: string | null;
+  readonly source: string;
+  readonly credit: ImportCredit;
+  readonly mappedIn: string | null;
+  readonly accountId: number | null;
+  /** A comment's time, which finds its commit when the stored one is gone (a history push). */
+  readonly at: number | null;
+  /** An event part's event (`closed`, `labeled`, …); null for any other part. */
+  readonly event: string | null;
+}
+
+/**
+ * An imported issue's parts as credited, each with the actor its row holds: the issue's author, a
+ * comment's author, an event's actor, a walked body version's. One statement.
+ */
+function selectStoredCredits(sql: SqlStorage, number: number): StoredCredit[] {
+  return sql
+    .exec<{
+      part: string;
+      sha: string | null;
+      source: string;
+      credit: ImportCredit;
+      mappedIn: string | null;
+      accountId: number | null;
+      at: number | null;
+      event: string | null;
+    }>(
+      "SELECT c.part, c.sha, c.source, c.credit, c.mapped_in AS mappedIn, " +
+        "CASE " +
+        "WHEN c.part LIKE 'issue/%' THEN (SELECT author_id FROM issues WHERE number = c.number) " +
+        "WHEN c.part LIKE 'comment/%' THEN (SELECT author_id FROM issue_comments WHERE number = c.number AND comment_id = CAST(substr(c.part, 9) AS INTEGER)) " +
+        "WHEN c.part LIKE 'event/%' THEN (SELECT actor_id FROM issue_events WHERE number = c.number AND event_id = CAST(substr(c.part, 7) AS INTEGER)) " +
+        "ELSE (SELECT actor FROM issues_versions WHERE thing_id = 'issue/' || c.number || '/body' AND reason = 'import ' || substr(c.part, 6)) " +
+        "END AS accountId, " +
+        "CASE WHEN c.part LIKE 'comment/%' THEN (SELECT created_at FROM issue_comments WHERE number = c.number AND comment_id = CAST(substr(c.part, 9) AS INTEGER)) END AS at, " +
+        "CASE WHEN c.part LIKE 'event/%' THEN (SELECT event FROM issue_events WHERE number = c.number AND event_id = CAST(substr(c.part, 7) AS INTEGER)) END AS event " +
+        "FROM issue_import_credits c WHERE c.number = ? ORDER BY c.part",
+      number,
+    )
+    .toArray();
+}
+
+/**
+ * A part credited again: the actor its row names (an event's or a version's is none for ghost, as
+ * the import wrote them), and its credit row. The part's words, time and place are never touched.
+ */
+function recredit(
+  sql: SqlStorage,
+  number: number,
+  part: string,
+  actor: Repo.Actor,
+  c: {
+    readonly sha: string | null;
+    readonly source: string;
+    readonly credit: ImportCredit;
+    readonly mappedIn: string | null;
+  },
+): void {
+  const relation = c.credit !== "ghost" ? "contributor" : "none";
+  const someone = c.credit !== "ghost" ? actor : null;
+  const [kind = "", id = ""] = part.split("/");
+  if (kind === "issue")
+    sql.exec(
+      "UPDATE issues SET author_id = ?, author_owner_id = ?, author_relation = ? WHERE number = ?",
+      actor.accountId,
+      actor.ownerId,
+      relation,
+      number,
+    );
+  else if (kind === "comment")
+    sql.exec(
+      "UPDATE issue_comments SET author_id = ?, author_owner_id = ?, author_relation = ? WHERE number = ? AND comment_id = ?",
+      actor.accountId,
+      actor.ownerId,
+      relation,
+      number,
+      Number(id),
+    );
+  else if (kind === "event")
+    sql.exec(
+      "UPDATE issue_events SET actor_id = ?, actor_owner_id = ? WHERE number = ? AND event_id = ?",
+      someone?.accountId ?? null,
+      someone?.ownerId ?? null,
+      number,
+      Number(id),
+    );
+  else if (kind === "body")
+    sql.exec(
+      "UPDATE issues_versions SET actor = ? WHERE thing_id = ? AND reason = ?",
+      someone?.accountId ?? null,
+      "issue/" + String(number) + "/body",
+      "import " + id,
+    );
+  insertCredit(sql, part, number, c);
+}
+
+/** Who closed an imported issue, as its last imported close credits them. */
+function setClosedBy(sql: SqlStorage, number: number, by: Repo.Actor): void {
+  sql.exec(
+    "UPDATE issues SET closed_by_id = ?, closed_by_owner_id = ? WHERE number = ? AND state = 'closed'",
+    by.accountId,
+    by.ownerId,
+    number,
+  );
+}
+
 /** An import's walk: where it stands. */
 interface ImportWalk {
   readonly number: number;
@@ -294,7 +403,12 @@ function updateBody(
     .toArray();
 }
 
-export type { ImportCredit as Credit, ImportedIssue, ImportWalk as Walk };
+export type {
+  ImportCredit as Credit,
+  ImportedIssue,
+  ImportWalk as Walk,
+  StoredCredit,
+};
 export {
   allocateImported,
   claimNumber,
@@ -305,9 +419,12 @@ export {
   keepForGood,
   insertIssue,
   nextSubPosition,
+  recredit,
   selectCredits,
+  selectStoredCredits,
   selectPathNumber,
   selectWalk,
+  setClosedBy,
   updateBody,
   updateWalk,
 };
