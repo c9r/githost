@@ -1227,7 +1227,7 @@ describe("RepoService POST /git/receive", () => {
             text: expect.stringMatching(
               /^New clones, and anyone with a SHA, can still get the old commits until \w+ \d+, \d{4}\. An administrator can remove them now$/,
             ) as unknown,
-            path: "/log",
+            path: "/activity",
           },
         ],
       },

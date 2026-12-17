@@ -79,7 +79,7 @@ const loadDiff = parent === undefined || from !== undefined ? undefined : (path:
           {pusher !== null ? (
             <p class="ch-line"><span class="ch-note">As the host recorded:</span> pushed by <Who name={pusher} kind={pusherKind} link={linked} forWhom={owner} size={16} />{pushedTo !== null && <> to {pushedTo}</>}{pushedAt !== null && <> on <Time at={pushedAt} format="moment" /></>} · <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span>{sessionUrl && <> · <Session url={sessionUrl} commit={c.oid} /></>}</p>
           ) : (
-            <p class="ch-line" title="This commit arrived in the same push as a newer one; the ref log names who pushed it."><span class="ch-note">As the host recorded:</span> pushed within a push</p>
+            <p class="ch-line" title="This commit arrived in the same push as a newer one; the repository's Activity names who pushed it."><span class="ch-note">As the host recorded:</span> pushed within a push</p>
           )}
         </div>
         <dl class="ch-ids">

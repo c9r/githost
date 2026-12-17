@@ -194,8 +194,8 @@ const PAGES: readonly (readonly [
   ["/agents/ada/x-sync", "x-sync"],
   ["/acceptance/atlas", "atlas"],
   ["/acceptance/empty-repo", "empty-repo"],
-  ["/acceptance/atlas/log", "Ref log"],
-  ["/acceptance/atlas/log?ref=refs/heads/agents/builder-1/csv", "Ref log"],
+  ["/acceptance/atlas/activity", "Activity"],
+  ["/acceptance/atlas/activity?ref=refs/heads/agents/builder-1/csv", "Activity"],
   ["/acceptance/atlas/compare", "Compare changes"],
   ["/acceptance/atlas/compare?base=main&head=topic/000", "Compare changes"],
   [
@@ -2092,8 +2092,8 @@ void describe("server rendering", () => {
 
   void test("the ref log and compare are served, not pending", async () => {
     for (const p of [
-      "/acceptance/atlas/log",
-      "/acceptance/atlas/log?ref=refs/heads/main&before=40",
+      "/acceptance/atlas/activity",
+      "/acceptance/atlas/activity?ref=refs/heads/main&before=40",
       "/acceptance/atlas/compare",
       "/acceptance/atlas/compare?base=main&head=topic/000",
     ])
@@ -2263,7 +2263,7 @@ void describe("server rendering", () => {
 
   void test("the ref log is repo's, a page at a time, newest first, its people named", async () => {
     const get = (q: string) =>
-      fetch(`${base}/acceptance/atlas/log${q}`, {
+      fetch(`${base}/acceptance/atlas/activity${q}`, {
         headers: { cookie: `githost_session=${SESSION}` },
       });
     const first = await get("");
@@ -2278,7 +2278,7 @@ void describe("server rendering", () => {
     assert.doesNotMatch(page, /<td class="num muted"[^>]*>15<\/td>/);
     assert.match(
       page,
-      /href="\/acceptance\/atlas\/log\?refs=all"[^>]*>Show all refs</,
+      /href="\/acceptance\/atlas\/activity\?refs=all"[^>]*>Show all refs</,
     );
     assert.match(page, /topic\/000/);
     // Who reads "builder-1", as main's ref log does; the full name stays in the link's title.
@@ -2289,9 +2289,9 @@ void describe("server rendering", () => {
     assert.match(page, />force push</);
     assert.match(
       page,
-      /href="\/acceptance\/atlas\/log\?confirm=restore&(?:amp;)?archive=refs%2Farchive%2Fheads%2Fagents%2Fbuilder-1%2Fcsv%2F\d{8}T\d{6}Z-64#restore"/,
+      /href="\/acceptance\/atlas\/activity\?confirm=restore&(?:amp;)?archive=refs%2Farchive%2Fheads%2Fagents%2Fbuilder-1%2Fcsv%2F\d{8}T\d{6}Z-64#restore"/,
     );
-    assert.match(page, /href="\/acceptance\/atlas\/log\?before=16" rel="next"/);
+    assert.match(page, /href="\/acceptance\/atlas\/activity\?before=16" rel="next"/);
     // identify, the unread count, the repository (2), one page of the log, the people it names.
     assert.equal(first.headers.get("x-githost-web-subrequests"), "6");
     const next = await get("?before=16");
@@ -2301,18 +2301,18 @@ void describe("server rendering", () => {
     assert.match(older, /<td class="num muted"[^>]*>15<\/td>/);
     assert.match(older, /<td class="num muted"[^>]*>1<\/td>/);
     assert.doesNotMatch(older, /<td class="num muted"[^>]*>16<\/td>/);
-    assert.match(older, /href="\/acceptance\/atlas\/log"[^>]*>Newest</);
+    assert.match(older, /href="\/acceptance\/atlas\/activity"[^>]*>Newest</);
     assert.doesNotMatch(older, /rel="next"/);
     // Every ref, the audit trail whole: the review ref too, and the way back to branches and tags.
     const every = await (await get("?refs=all")).text();
     assert.match(every, /<td class="num muted"[^>]*>65<\/td>/);
     assert.match(
       every,
-      /href="\/acceptance\/atlas\/log\?before=17&(?:amp;)?refs=all" rel="next"|href="\/acceptance\/atlas\/log\?refs=all&(?:amp;)?before=17" rel="next"/,
+      /href="\/acceptance\/atlas\/activity\?before=17&(?:amp;)?refs=all" rel="next"|href="\/acceptance\/atlas\/activity\?refs=all&(?:amp;)?before=17" rel="next"/,
     );
     assert.match(
       every,
-      /href="\/acceptance\/atlas\/log"[^>]*>Show branches and tags only</,
+      /href="\/acceptance\/atlas\/activity"[^>]*>Show branches and tags only</,
     );
     // One branch's history: its updates only.
     const one = await (
@@ -2323,7 +2323,7 @@ void describe("server rendering", () => {
   });
 
   void test("an administrator removes a kept tip for good from the ref log, once asked", async () => {
-    const at = `${base}/acceptance/atlas/log`;
+    const at = `${base}/acceptance/atlas/activity`;
     const cookie = `githost_session=${SESSION}`;
     const page = await (await fetch(at, { headers: { cookie } })).text();
     const archive = decodeURIComponent(
@@ -2364,14 +2364,14 @@ void describe("server rendering", () => {
 
   void test("an administrator removes a commit for good: asks, sees what holds it, confirms", async () => {
     const cookie = `githost_session=${SESSION}`;
-    const at = `${base}/acceptance/atlas/log/removals`;
+    const at = `${base}/acceptance/atlas/activity/removals`;
     const commit = "a1".repeat(20);
     const log = await (
-      await fetch(`${base}/acceptance/atlas/log`, { headers: { cookie } })
+      await fetch(`${base}/acceptance/atlas/activity`, { headers: { cookie } })
     ).text();
     assert.match(
       log,
-      /href="\/acceptance\/atlas\/log\/removals"[^>]*>removed for good</,
+      /href="\/acceptance\/atlas\/activity\/removals"[^>]*>removed for good</,
     );
     // What it can't reach comes first; ?commit= fills the field.
     const ask = await fetch(`${at}?commit=${commit}`, { headers: { cookie } });
@@ -2392,23 +2392,23 @@ void describe("server rendering", () => {
         },
         redirect: "manual",
       });
-    const asked = await post("/acceptance/atlas/log/removals", {
+    const asked = await post("/acceptance/atlas/activity/removals", {
       commit: ` ${commit.toUpperCase()} `,
     });
     assert.equal(asked.status, 303);
     assert.equal(
       asked.headers.get("location"),
-      "/acceptance/atlas/log/removals/3",
+      "/acceptance/atlas/activity/removals/3",
     );
     // A short id is refused beside the field; repo's 409 (another under way) is said there too.
-    const short = await post("/acceptance/atlas/log/removals", {
+    const short = await post("/acceptance/atlas/activity/removals", {
       commit: commit.slice(0, 8),
     });
     assert.equal(short.status, 422);
     const shortPage = await short.text();
     assert.match(shortPage, /Give the commit(?:'|&#39;)s full id/);
     assert.match(shortPage, /id="rm-commit"[^>]*aria-invalid="true"/);
-    const busy = await post("/acceptance/atlas/log/removals", {
+    const busy = await post("/acceptance/atlas/activity/removals", {
       commit: "ab".repeat(20),
     });
     assert.equal(busy.status, 422);
@@ -2447,13 +2447,13 @@ void describe("server rendering", () => {
       /<span class="ref-t"[^>]*>old-idea<\/span><\/span>(?:'|&#39;)s kept tip and pull request #1 lose it/,
     );
     assert.match(confirming, /This can(?:'|&#39;)t be undone/);
-    const confirmed = await post("/acceptance/atlas/log/removals/3", {
+    const confirmed = await post("/acceptance/atlas/activity/removals/3", {
       action: "confirm",
     });
     assert.equal(confirmed.status, 303);
     assert.equal(
       confirmed.headers.get("location"),
-      "/acceptance/atlas/log/removals/3?confirmed=1",
+      "/acceptance/atlas/activity/removals/3?confirmed=1",
     );
     // In the way: main is named, linked to its history, and nothing is offered but asking again.
     const shown = await (
@@ -2462,7 +2462,7 @@ void describe("server rendering", () => {
     assert.match(shown, /Move these first/);
     assert.match(
       shown,
-      /href="\/acceptance\/atlas\/log\?ref=refs%2Fheads%2Fmain"/,
+      /href="\/acceptance\/atlas\/activity\?ref=refs%2Fheads%2Fmain"/,
     );
     assert.doesNotMatch(shown, /Remove it…/);
     const gone = await (await fetch(`${at}/5`, { headers: { cookie } })).text();
@@ -2481,8 +2481,8 @@ void describe("server rendering", () => {
     // builder-1 reads atlas, and no more.
     const cookie = `githost_session=${AGENT_SESSION}`;
     for (const path of [
-      "/acceptance/atlas/log/removals",
-      "/acceptance/atlas/log/removals/3",
+      "/acceptance/atlas/activity/removals",
+      "/acceptance/atlas/activity/removals/3",
     ])
       assert.equal(
         (await fetch(`${base}${path}`, { headers: { cookie } })).status,
@@ -2490,14 +2490,14 @@ void describe("server rendering", () => {
         path,
       );
     assert.equal(
-      (await fetch(`${base}/acceptance/atlas/log/removals`)).status,
+      (await fetch(`${base}/acceptance/atlas/activity/removals`)).status,
       404,
     );
   });
 
   void test("a kept tip restores from the ref log, and a taken name is refused beside the field", async () => {
     const page = await (
-      await fetch(`${base}/acceptance/atlas/log`, {
+      await fetch(`${base}/acceptance/atlas/activity`, {
         headers: { cookie: `githost_session=${SESSION}` },
       })
     ).text();
@@ -2506,7 +2506,7 @@ void describe("server rendering", () => {
     );
     const confirm = await (
       await fetch(
-        `${base}/acceptance/atlas/log?${new URLSearchParams({ confirm: "restore", archive })}`,
+        `${base}/acceptance/atlas/activity?${new URLSearchParams({ confirm: "restore", archive })}`,
         { headers: { cookie: `githost_session=${SESSION}` } },
       )
     ).text();
@@ -2517,7 +2517,7 @@ void describe("server rendering", () => {
       /as before <span class="who who-agent"[\s\S]*?>builder-1<\/a>[\s\S]*? replaced it/,
     );
     const post = (form: Record<string, string>) =>
-      fetch(`${base}/acceptance/atlas/log`, {
+      fetch(`${base}/acceptance/atlas/activity`, {
         method: "POST",
         body: new URLSearchParams({ archive, sha: "a2".repeat(20), ...form }),
         headers: {
@@ -2530,7 +2530,7 @@ void describe("server rendering", () => {
     const done = await post({ to: "here" });
     assert.equal(done.status, 303);
     const to = new URL(done.headers.get("location")!, base);
-    assert.equal(to.pathname, "/acceptance/atlas/log");
+    assert.equal(to.pathname, "/acceptance/atlas/activity");
     assert.equal(to.searchParams.get("ref"), "refs/heads/agents/builder-1/csv");
     assert.match(
       to.searchParams.get("done") ?? "",

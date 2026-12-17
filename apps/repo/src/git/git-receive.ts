@@ -1062,7 +1062,7 @@ function keptLinks(
         until +
         ". An administrator can remove them now",
       path:
-        "/log" +
+        "/activity" +
         (more.length === 0 ? "?ref=" + encodeURIComponent(first.name) : ""),
     },
   ];

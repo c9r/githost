@@ -1189,7 +1189,7 @@ jobs:
         "History of main",
       ],
     ],
-    ["/acceptance/atlas/log", ["builder"]],
+    ["/acceptance/atlas/activity", ["builder"]],
     [
       "/acceptance/atlas/settings",
       ["General", "Default branch", "Repository settings"],
@@ -2727,7 +2727,7 @@ jobs:
         ["/acceptance/blank", "git push"],
         ["/acceptance/blank/commits", "No commits yet"],
         ["/acceptance/blank/tree", "No commits yet"],
-        ["/acceptance/blank/log", "No ref updates"],
+        ["/acceptance/blank/activity", "No branch or tag updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
         // Projects lists the linked Projects: none yet, and how one is linked.
@@ -3593,7 +3593,7 @@ jobs:
         "gone's kept tip",
       );
 
-      const history = "/acceptance/keep/log?ref=refs%2Fheads%2Ftips";
+      const history = "/acceptance/keep/activity?ref=refs%2Fheads%2Ftips";
       const h = await b.get(history);
       expect(
         h.status === 200 &&
@@ -3666,7 +3666,7 @@ jobs:
       );
 
       // Remove a commit: asking only starts a look, so the repository is left as it was.
-      const removals = "/acceptance/keep/log/removals";
+      const removals = "/acceptance/keep/activity/removals";
       const form = await b.get(removals);
       expect(
         form.status === 200 && form.html.includes("First, change the secret"),
@@ -9524,7 +9524,7 @@ jobs:
       for (const path of [
         "/activity",
         "/repos",
-        "/acceptance/atlas/log",
+        "/acceptance/atlas/activity",
         "/agents/acceptance-agents/builder",
       ]) {
         const r = await b.get(path);

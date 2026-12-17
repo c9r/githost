@@ -239,7 +239,7 @@ export type CodeViewKey =
   | "releases"
   | "commits"
   | "compare"
-  | "log";
+  | "activity";
 /** `enabled: false` hides a view until its page exists. */
 export const CODE_VIEWS: readonly {
   key: CodeViewKey;
@@ -285,10 +285,10 @@ export const CODE_VIEWS: readonly {
     enabled: true,
   },
   {
-    key: "log",
-    label: "Ref log",
-    icon: "history",
-    href: (r) => `${repoPath(r)}/log`,
+    key: "activity",
+    label: "Activity",
+    icon: "pulse",
+    href: (r) => `${repoPath(r)}/activity`,
     enabled: true,
   },
 ];

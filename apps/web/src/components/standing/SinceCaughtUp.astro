@@ -14,7 +14,7 @@
  */
 import Time from "../Time.astro";
 import { issueFilePath } from "../../lib/record";
-import { agentShown, plural, refLogPath } from "../../lib/format";
+import { agentShown, plural, repoActivityPath } from "../../lib/format";
 import { people } from "../../lib/repo/collab";
 import { notNowWords, type Run } from "../../lib/standing/run";
 import { anything, branchRef } from "../../lib/standing/since";
@@ -72,7 +72,7 @@ const listed = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "")
         {!anything(since) && <p class="since-line">Nothing has landed, closed or stopped here since.</p>}
         {since.landedTotal > 0 && (
           <p class="since-line ink-links">
-            <a href={refLogPath(repo, onBranch?.ref, {})}>{since.landedMore ? `${since.landedTotal}+` : since.landedTotal} {since.landedTotal === 1 ? "landing" : "landings"}</a>
+            <a href={repoActivityPath(repo, onBranch?.ref, {})}>{since.landedMore ? `${since.landedTotal}+` : since.landedTotal} {since.landedTotal === 1 ? "landing" : "landings"}</a>
             {onBranch !== null && <> on {onBranch.name}</>}, by {named.join(", ")}{others > 0 && <>, and {plural(others, "other")}</>}.
           </p>
         )}
