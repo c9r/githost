@@ -3099,6 +3099,15 @@ jobs:
           />User</.test(una.html),
         `/una: ${una.status}, a User profile: ${/>User</.test(una.html)}`,
       );
+      // Signed out, una's profile is public all the same, with no repository of her own: as on
+      // GitHub, and as GET /api/v3/users/una answers anyone.
+      const unaOut = await browser().get("/una");
+      expect(
+        unaOut.status === 200 &&
+          />User</.test(unaOut.html) &&
+          unaOut.html.includes("No public repositories"),
+        `/una signed out: ${unaOut.status}, a User profile: ${/>User</.test(unaOut.html)}`,
+      );
       for (const [from, to] of [
         ["/agents/una", "/una"],
         ["/agents/una?tab=activity", "/una?tab=activity"],

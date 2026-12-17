@@ -1,18 +1,23 @@
 ---
-// A person's profile as a stranger sees it (signed out): their name, when they joined, and the
-// repositories of theirs anyone reads, from the reads that answer anyone: the directory, their
-// Account's public view, and their Tenant's directory (lib/account/profile.ts, 3 calls). The full
-// profile's reads (activity, what they hold) are for those signed in. pages/agents/[...name].astro
-// rewrites a stranger here, and the middleware lets a stranger through (middleware.ts profileRead).
-//
-// The not-found page for a login that isn't a person's (an agent's has nothing public to show), or
-// in which the stranger can see nothing (no public repository): its existence isn't theirs to
-// learn, as on an organization's page.
+// A profile as a stranger sees it (signed out), from the reads that answer anyone, as GET
+// /api/v3/users/<login> answers them (packages/rest/src/users.ts getUser):
+// - a person's: their name, when they joined, and their repositories anyone reads, from the
+//   directory, their Account's public view, and their Tenant's directory (lib/account/profile.ts,
+//   3 calls). A person's profile is public whatever they own, as on GitHub: with no public
+//   repository it says so.
+// - an agent's (`owner/name`, retired too): who it is, whose, and since and until when, from the
+//   directory and its Account's public view (2 calls). Its work, sessions and budget are for those
+//   signed in.
+// The full profile's reads (activity, what they hold) are for those signed in. pages/[org].astro
+// and pages/agents/[...name].astro rewrite a stranger here, and the middleware lets a stranger
+// through (middleware.ts profileRead). The not-found page is for a login that names no person and
+// no agent.
 import AccountRepos from "../../../components/AccountRepos.astro";
+import Blankslate from "../../../components/Blankslate.astro";
 import Time from "../../../components/Time.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
-import { personRead, personRepos } from "../../../lib/account/profile";
-import { loginParam } from "../../../lib/format";
+import { agentPublicRead, personRead, personRepos } from "../../../lib/account/profile";
+import { agentPath, loginParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { withParam } from "../../../lib/paging";
 
@@ -21,20 +26,37 @@ const s = Astro.locals.services;
 const asked = Astro.url.searchParams.get("after");
 const after = asked !== null && asked !== "" ? asked : null;
 const read = await load(Astro, async () => {
-  const person = login.includes("/") ? null : await personRead(s, login);
-  return person === null ? null : { person, repos: await personRepos(s, person, after) };
+  if (login.includes("/")) {
+    const agent = await agentPublicRead(s, login);
+    return agent === null ? null : { kind: "agent" as const, agent };
+  }
+  const person = await personRead(s, login);
+  return person === null ? null : { kind: "person" as const, person, repos: await personRepos(s, person, after) };
 });
 if (read instanceof Response) return read;
 if (read === null) return Astro.rewrite("/404");
-const { person, repos } = read;
-if (after === null && repos.page.items.length === 0) return Astro.rewrite("/404");
-const here = Astro.locals.profileAt ?? Astro.url.pathname;
+const here = Astro.locals.profileAt ?? (read.kind === "agent" ? agentPath(read.agent.agent.login) : Astro.url.pathname);
 const tabs = [{ label: "Overview", href: here, icon: "book" as const, current: true }];
+const signIn = `/signin?next=${encodeURIComponent(here)}`;
+// An agent: whose it is ("for <person>", or "Works with <organization>"), and whether it's retired.
+const a = read.kind === "agent" ? read.agent.agent : null;
+const agentPerson = a !== null && a.ownerType === "User" ? a.owner : null;
+const agentOrg = a !== null && a.ownerType === "Organization" && a.owner !== "acceptance" ? a.owner : null;
+const agentLabels = a === null || a.placeholder ? [] : a.retiredAt !== undefined ? [{ text: "Retired" }] : a.revoked ? [{ text: "Revoked", variant: "danger" as const }] : [];
 ---
-<ProfileLayout login={person.login} name={person.name} kind="User" owner={null} tabs={tabs}>
-  <Fragment slot="facts">
-    <dt>Since</dt><dd><Time at={person.createdAt} /></dd>
-  </Fragment>
-  {person.bio !== "" && <p class="prose">{person.bio}</p>}
-  <AccountRepos login={person.login} page={repos.page} cursor={{ newest: after !== null ? withParam(Astro.url, "after", null) : undefined, older: repos.next !== null ? withParam(Astro.url, "after", repos.next) : undefined }} />
-</ProfileLayout>
+{read.kind === "person" ? (
+  <ProfileLayout login={read.person.login} name={read.person.name} kind="User" owner={null} bio={read.person.bio !== "" ? read.person.bio : null} tabs={tabs}>
+    <Fragment slot="facts">
+      <dt>Since</dt><dd><Time at={read.person.createdAt} /></dd>
+    </Fragment>
+    <AccountRepos login={read.person.login} publicOnly page={read.repos.page} cursor={{ newest: after !== null ? withParam(Astro.url, "after", null) : undefined, older: read.repos.next !== null ? withParam(Astro.url, "after", read.repos.next) : undefined }} />
+  </ProfileLayout>
+) : a !== null && (
+  <ProfileLayout login={a.login} name={read.agent.name} kind={a.placeholder ? "unknown" : "Bot"} owner={agentOrg} person={agentPerson} bio={read.agent.bio !== "" ? read.agent.bio : null} labels={agentLabels} tabs={tabs}>
+    <Fragment slot="facts">
+      {a.createdAt !== undefined && <><dt>Since</dt><dd><Time at={a.createdAt} /></dd></>}
+      {a.retiredAt !== undefined && <><dt>Retired</dt><dd><Time at={a.retiredAt} /></dd></>}
+    </Fragment>
+    <Blankslate icon="pulse" level={2} title={`${a.name}'s work is in the repositories it works in`}><a href={signIn}>Sign in</a> to see its activity.</Blankslate>
+  </ProfileLayout>
+)}

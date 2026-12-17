@@ -432,6 +432,20 @@ export async function v3Checks(t: Helpers) {
         [alice.name, "Bot", { login: "acceptance-agents", type: "User" }],
         "bot (an acceptance agent: owned by the acceptance interface's account)",
       );
+      // A stranger reads an agent's public face, as the web's profile shows it: who and whose,
+      // without its tree.
+      const ab = (await anon.rest.users.getByUsername({ username: alice.name }))
+        .data as { login: string; type: string; agent_owner?: unknown };
+      eq(
+        [ab.login, ab.type, ab.agent_owner, "chain" in ab],
+        [
+          alice.name,
+          "Bot",
+          { login: "acceptance-agents", type: "User" },
+          false,
+        ],
+        "bot, to a stranger",
+      );
       const o = (await anon.rest.users.getByUsername({ username: org })).data;
       eq([o.login, o.type], [org, "Organization"], "org");
       eq(
