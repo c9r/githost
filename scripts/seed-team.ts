@@ -12,7 +12,7 @@
 //   suspended   keys-door, by mara, with why; budget spent: runner-pool, its session waiting
 //   ended       retired (runner-box, keys-web, profile-page) and revoked (rev-authority)
 //   spend       a spread from cents to hundreds; pack-upkeep and architect heavy, pack-upkeep with nothing pushed
-//   statuses    each agent's own words, most naming an issue, some with what they assume
+//   statuses    each agent's own words, most naming an issue, some saying what their work rests on
 //   work        PRs by agents in harbor/host: merged with sizes, one failing checks, one with changes requested
 //               twice, two with mara as requested reviewer, a comment and an issue asking mara a question
 //
@@ -165,7 +165,7 @@ interface Member {
   budget: number;
   display: string;
   /** What it says it's on, in its own words; `issue` is a key of ISSUES. */
-  status?: { text: string; issue?: string; assuming?: string[] };
+  status?: { text: string; issue?: string };
   /** Notional dollars its sessions report. */
   spend: number;
   /** Where it ends up. */
@@ -194,11 +194,8 @@ const TEAM: Member[] = [
     end: "running",
     goal: "first",
     status: {
-      text: "Putting the agents pages first: design-chief leads them, platform-head's step 3 feeds their listing row.",
+      text: "Putting the agents pages first, judged by the shot rather than the tests as the owner said this morning: design-chief leads them, and platform-head's step 3 feeds their listing row.",
       issue: "first",
-      assuming: [
-        "The owner judges the pages by the shot, not by the tests: they said so this morning.",
-      ],
     },
   },
   {
@@ -236,11 +233,8 @@ const TEAM: Member[] = [
     end: "running",
     goal: "floor",
     status: {
-      text: "Two queue tests fail on my branch: a second trigger while one is pending still writes a row. Fixing the claim.",
+      text: "Two queue tests fail on my branch: a second trigger while one is pending still writes a row. Fixing the claim in memory, which holds as long as the alarm stays the queue's only consumer.",
       issue: "floor",
-      assuming: [
-        "The alarm is the queue's only consumer, so a claim can live in memory.",
-      ],
     },
   },
   {
@@ -265,9 +259,8 @@ const TEAM: Member[] = [
     end: "running",
     goal: "listing",
     status: {
-      text: "The listing row is up for mara's review; started routes-tests to hold its reads to 110 rows a page.",
+      text: "The listing row is ready for mara's review. I started routes-tests to hold its reads to 110 rows a page, sized on the bet that nobody reads more than 100 agents at once.",
       issue: "listing",
-      assuming: ["A page of 100 agents is the most anyone reads at once."],
     },
   },
   {
@@ -318,11 +311,8 @@ const TEAM: Member[] = [
     end: "running",
     goal: "agentpage",
     status: {
-      text: "Reworking the page after design-chief's second round: spend beside what landed, not under it.",
+      text: "Reworking the page after design-chief's second round: spend sits beside what landed, not under it, reading spend since the last landing from the listing row, which should carry it by the time this merges.",
       issue: "agentpage",
-      assuming: [
-        "Spend since the last landing is in the listing row by the time this merges.",
-      ],
     },
   },
   {
@@ -390,12 +380,8 @@ const TEAM: Member[] = [
     end: "running",
     goal: "packs",
     status: {
-      text: "Retrying the full repack build: the incremental step still rebuilds every root on a busy repository.",
+      text: "Retrying the full repack build, on the bet that the engine's container has 4 GB and nothing else writes packs while upkeep runs: the incremental step still rebuilds every root on a busy repository.",
       issue: "packs",
-      assuming: [
-        "The engine's container has 4 GB for a repack.",
-        "Nothing else writes packs while upkeep runs.",
-      ],
     },
   },
   {
@@ -1283,14 +1269,10 @@ for (const m of TEAM) {
       said.issue !== undefined
         ? `${HOST}#${String(issueNumbers.get(said.issue))}`
         : undefined;
-    // A status is one text in the agent's own words: what it rests on, and the issue, said in it.
-    const assuming =
-      said.assuming !== undefined
-        ? ` I'm assuming: ${said.assuming.join(" ")}`
-        : "";
+    // A status is one text in the agent's own words, what its work rests on said in the sentence, and the issue in it.
     const on = issue !== undefined ? ` (${issue})` : "";
     await call("POST", "/api/v3/user/statuses", await asAgent(m.name), {
-      text: `${said.text}${assuming}${on}`,
+      text: `${said.text}${on}`,
     });
   });
 }
