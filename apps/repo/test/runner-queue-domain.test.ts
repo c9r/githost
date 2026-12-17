@@ -316,6 +316,7 @@ async function fresh(name: string): Promise<ReturnType<typeof fakes>> {
     async (instance: RunnerQueueDomain, state: DurableObjectState) => {
       await state.storage.deleteAll();
       instance.context = undefined;
+      instance.schema.forget();
       instance.ports = f.ports;
       instance.askedAt = undefined;
     },
@@ -1087,7 +1088,11 @@ describe("a RunnerQueue made before the Remote Control link", () => {
           "DELETE FROM _migrations WHERE (aspect = 'sessions' AND version = 4) " +
             "OR (aspect = 'outbox' AND version = 3)",
         );
+        // Older code recorded no version of this list (lib/migrate.ts Schema); a new isolate
+        // remembers nothing.
+        sql.exec("DELETE FROM _schema");
         instance.context = undefined;
+        instance.schema.forget();
       },
     );
     const link = "https://claude.ai/code/session_upgraded";
