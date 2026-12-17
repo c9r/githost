@@ -120,7 +120,7 @@ trailing `/` means everything under it (`projects/web/` is `projects/web/**`).
 **How it rings.** When another principal's push changes a matching path on the watched ref (a
 push, a server-side commit through `POST …/files` or the contents API, or a pull request merged
 into it), the watcher gets a notification: reason `watch`, subject type `Commit`, its title naming
-the paths ("AGENTS.md and 2 more changed on main") and its `subject.url` comparing the range.
+the paths ("AGENTS.md and 2 more changed on main") and its `subject.url` the API's comparison of the range (`subject.html_url` its page).
 Each watch is one thread. The first match makes it unread, once the pushes settle (about a
 minute; [Notifications settle](v3.md#notifications-apiv3notifications)). Later matches while it is unread only
 widen it (the range runs from the first unread change to the latest, and the paths are added),

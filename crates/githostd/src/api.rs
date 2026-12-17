@@ -20,6 +20,11 @@ pub struct Agent {
     /// having one.
     #[serde(default = "yes")]
     pub budget: bool,
+    /// Its owner, a person, opted it in to Remote Control: its sessions run with
+    /// `--remote-control`, so the owner can steer them from the Claude app, and in a container on
+    /// the owner's own Claude login rather than through the door (claude_login.rs).
+    #[serde(default)]
+    pub remote_control: bool,
 }
 
 fn yes() -> bool {
