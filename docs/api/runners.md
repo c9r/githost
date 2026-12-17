@@ -556,7 +556,7 @@ take a passkey (a test browser, a kiosk) their own page session:
 
 - `POST /api/v3/user/web-session` `{"next"?}` with the person's own full personal token (`ghp_…`) →
   `201 {"url", "expires_at"}`. `url` is `/signin/session?code=…` on this site, usable once, for 60
-  seconds, and `next` is as above. Every other credential is 403: a fine-grained token, a connector,
+  seconds, and `next` is as above. Every other credential is 403: a fine-grained token, an app's token,
   an agent's token or session, a web session, and anyone acting for someone else. The link signs in
   the token's own account only.
 - The code is kept only as its hash and taken atomically when used. A code whose token was revoked
