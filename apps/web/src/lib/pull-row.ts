@@ -2,6 +2,9 @@
 // a repository's pull requests and on /pulls, from whichever shape the page has.
 import type { IconName } from "../components/icons";
 import { authorMove, names, type WaitingOn } from "./collab";
+
+/** An agent in a sentence goes by its own name: "runner-cloud", never "githost/runner-cloud". */
+const bare = (login: string): string => login.slice(login.indexOf("/") + 1);
 import { ordinal } from "./collab-forms";
 
 export type WaitTone = "author" | "reviewers" | "merger" | "bad";
@@ -114,6 +117,8 @@ export function waitOf(p: WaitInput): Wait | null {
   }
   const me = p.me;
   // As the pull request page's Next band says it: named, or open to anyone who may review and didn't write it.
+  // Requested of them by name, it says so; open to anyone, it is ready for review (PRINCIPLES.md), never
+  // "requested" when nobody asked.
   if (
     w.kind === "reviewers" &&
     me !== undefined &&
@@ -121,7 +126,9 @@ export function waitOf(p: WaitInput): Wait | null {
       (w.logins.length === 0 && p.canReview && p.author !== me))
   )
     return {
-      text: "Review requested from you",
+      text: w.logins.includes(me)
+        ? "Review requested from you"
+        : "Ready for review",
       tone: "reviewers",
       icon: "eye",
       mine: true,
@@ -139,7 +146,7 @@ export function waitOf(p: WaitInput): Wait | null {
     return {
       text:
         w.logins.length > 0
-          ? `Ready for review: ${names(w.logins)}`
+          ? `Ready for ${names(w.logins.map(bare))} to review`
           : "Ready for review",
       tone: "reviewers",
       icon: "eye",
@@ -149,7 +156,7 @@ export function waitOf(p: WaitInput): Wait | null {
   return {
     text:
       w.logins.length > 0
-        ? `Ready to merge: ${names(w.logins)}`
+        ? `Ready for ${names(w.logins.map(bare))} to merge`
         : "Ready to merge",
     tone: "merger",
     icon: "git-merge",
