@@ -241,6 +241,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // public pages, only ASKS_WHO's ask.
   let seal: string | null = null;
   let viewerId: number | null = null;
+  // Whether this browser sent a session auth no longer takes: someone who was signed in and now
+  // isn't, through nothing they did. Every page they ask for then goes to sign in, saying so, and
+  // back here after (not the front page, or a private repository's "not found").
+  let ended = false;
   // The request's services (locals.services), for whoever it turned out to be: set before any
   // page renders, the 429 page included.
   const setServices = (): void => {
@@ -339,7 +343,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
         },
       });
     if (id.kind === "anonymous") {
-      if (id.dropCookie && !download) deleteSessionCookie(ctx.cookies, https);
+      if (id.dropCookie && !download) {
+        deleteSessionCookie(ctx.cookies, https);
+        ended = true;
+      }
     } else {
       seal = id.seal;
       viewerId = id.viewer.accountId;
@@ -373,6 +380,12 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     res.headers.set("x-githost-pending", ctx.routePattern);
     return res;
   }
+  // A page asked for with a session that just ended: sign in again, whatever the page.
+  const endedPage =
+    ended &&
+    !isPublic &&
+    !readerHeader &&
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD");
   // Signed out, a repository's page or a profile: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own). The
   // sign-in pages too: each reads auth's sign-in info, as main's /api/instance did under the same
@@ -380,6 +393,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   const read =
     ctx.locals.me === null &&
     !isPublic &&
+    !endedPage &&
     (repositoryRead(ctx.request.method, path) ||
       profileRead(ctx.request.method, path));
   const charged =
@@ -483,10 +497,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   if (
     ctx.locals.me === null &&
     !isPublic &&
-    !front &&
-    !read &&
-    !readerHeader &&
-    !scopedSearch
+    (endedPage || (!front && !read && !readerHeader && !scopedSearch))
   ) {
     // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
     // handles (the Activity island goes to sign in itself).
@@ -502,8 +513,11 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       return res;
     }
     const back = path + ctx.url.search;
+    const to = new URLSearchParams();
+    if (back !== "/") to.set("next", back);
+    if (ended) to.set("again", "1");
     const res = ctx.redirect(
-      `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,
+      `/signin${to.size > 0 ? `?${to}` : ""}`,
       303,
     );
     res.headers.set("x-githost-web-subrequests", String(budget.used));

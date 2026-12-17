@@ -117,7 +117,7 @@ const PAGES: readonly (readonly [
     "Welcome to",
     "joining",
   ],
-  ["/join/claim?code=not-the-code", "Claim this instance"],
+  ["/join/claim?code=not-the-code", "This instance is set up"],
   ["/join/link?for=grace", "Sign in as grace"],
   ["/connect?req=r1", "Connect"],
   ["/connect?error=invalid_client", "Can't connect this app"],
@@ -885,6 +885,33 @@ void describe("server rendering", () => {
         `/signin?next=${encodeURIComponent(path)}`,
       );
     }
+  });
+
+  void test("a session that ended goes to sign in again from any page, and back after", async () => {
+    // A cookie auth no longer takes: someone who was signed in. Home and a repository's page send
+    // them to sign in, as every other page does, never to the front page or a "not found".
+    const ended = { cookie: "githost_session=ended.session" };
+    for (const [path, to] of [
+      ["/", "/signin?again=1"],
+      ["/acceptance/atlas", "/signin?next=%2Facceptance%2Fatlas&again=1"],
+      ["/repos", "/signin?next=%2Frepos&again=1"],
+    ] as const) {
+      const res = await fetch(`${base}${path}`, {
+        headers: ended,
+        redirect: "manual",
+      });
+      assert.equal(res.status, 303, path);
+      assert.equal(res.headers.get("location"), to, path);
+      assert.match(res.headers.get("set-cookie") ?? "", /githost_session=/, path);
+    }
+    // The sign-in page says why, calmly, and where it goes back to, in words.
+    const page = await fetch(
+      `${base}/signin?next=%2Facceptance%2Fatlas%2Fissues%2F7&again=1`,
+    );
+    const html = (await page.text()).replace(/<[^>]+>/g, "");
+    assert.match(html, /Sign in again/);
+    assert.match(html, /session on .+ ended, so you(&#39;|')ve been signed out/);
+    assert.match(html, /go straight back to issue #7 in acceptance\/atlas\./);
   });
 
   void test("a repository's front pages list who is added directly, with their limits", async (t) => {
@@ -2084,7 +2111,7 @@ void describe("server rendering", () => {
     });
     assert.equal(res.status, 429);
     const page = await res.text();
-    assert.match(page, /Too many requests/);
+    assert.match(page, /Pages are paused/);
     assert.match(page, /class="[^"]*app-header|<header/);
     // The verify, and nothing after it: no sign-in info for a header's Get started.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "1");

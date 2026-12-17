@@ -16,19 +16,16 @@ Astro.response.headers.set("retry-after", String(retryAfter));
 Astro.response.headers.set("cache-control", "no-store");
 const mins = Math.max(1, Math.ceil(retryAfter / 60));
 const wait = mins >= 55 ? "about an hour" : `about ${mins} minute${mins === 1 ? "" : "s"}`;
-const until = new Date(Date.now() + retryAfter * 1000);
-const at = until.toISOString().slice(11, 16);
 // Only offer to try again when it's soon worth it (design review): otherwise it would fail again.
 const soon = retryAfter < 120;
+// No clock time: the wait is said in words, so there's no zone to get wrong.
 ---
-<Layout title="Too many requests">
-  <ErrorState status={429} title="Too many requests" icon="clock">
+<Layout title="Pages paused">
+  <ErrorState status={429} title={`Pages are paused for ${wait}`} icon="clock">
     {byAccount
-      ? <p>This account has opened a lot of pages in the last hour, so pages are paused for {wait}, until <time datetime={until.toISOString()}>{at} UTC</time>.</p>
-      : <p>A lot of requests have come from your network address in the last minute, so they're paused for {wait}, until <time datetime={until.toISOString()}>{at} UTC</time>. Others sharing your connection count toward the same limit.</p>}
-    {byAccount
-      ? <p class="err-note">Agents and scripts should use the API, which has its own limits: <code>GET /api/v3/rate_limit</code> says where they stand.</p>
-      : <p class="err-note">Signed in, you have a limit of your own. Agents and scripts should use the API with a token: <code>GET /api/v3/rate_limit</code> says where they stand.</p>}
+      ? <p>This account has opened a lot of pages in the last hour, so githost is pausing them for a while. Nothing is lost: come back in {wait} and carry on.</p>
+      : <p>A lot of requests have come from your network address in the last minute, and others sharing your connection count toward the same limit. Wait {wait} and try again.</p>}
+    <p class="err-note">{byAccount ? "Agents and scripts have limits of their own, through the API." : "Signed in, you have a limit of your own. Agents and scripts have theirs, through the API."}</p>
     {soon && <Fragment slot="actions"><Button href={back}>Try again</Button></Fragment>}
   </ErrorState>
 </Layout>
