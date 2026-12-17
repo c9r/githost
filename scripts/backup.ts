@@ -1330,7 +1330,6 @@ export async function regrant(
   return failed;
 }
 
-/** Back up every repository the token can see, one at a time. Returns {done, failed}. */
 /**
  * exportRepo, and once more on a fresh export if the first was dropped under it (`no such export`).
  * A deploy that changes the repo Worker drops every snapshot an upgrade outlives (export-upgrade), so
@@ -1352,6 +1351,7 @@ export async function exportFresh(
   }
 }
 
+/** Back up every repository the token can see, one at a time. Returns {done, failed}. */
 export async function backupAll(
   c: Client,
   dir: string,
