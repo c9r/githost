@@ -658,7 +658,7 @@ class InboxDomain extends DurableObject<Env> {
     const { held: port } = context.ports;
     if (!(await port.answersFor(principal.id, context.entity.accountId)))
       throw refusal;
-    const how = await ThreadsOps.requireMessageable(context, principal);
+    const how = await ThreadsOps.requireMessageable(context);
     // Counted before it's taken, so a send past the rate wakes no one.
     await port.take(principal.id);
     const answer = await this.message(
@@ -710,7 +710,7 @@ class InboxDomain extends DurableObject<Env> {
       }
       case "POST /forwarded/message": {
         const m = HeirOps.messageOf(body);
-        const how = await ThreadsOps.requireMessageable(context, m.sender);
+        const how = await ThreadsOps.requireMessageable(context);
         return json(
           await this.message(
             context,
@@ -868,7 +868,7 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /messages": {
         if (principal === undefined) return notFound();
         const body = ThreadsOps.messageOf(await readObject(request));
-        const how = await ThreadsOps.requireMessageable(context, principal);
+        const how = await ThreadsOps.requireMessageable(context);
         return json(
           await this.message(context, principal, body, how, null),
           201,

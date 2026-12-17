@@ -345,8 +345,8 @@ function deliverSlot(
     ? [...(stored(row.askers, idsOf) ?? [])]
     : [];
   if (
-    // A message's sender may wake the agent, unless they only share a repository with it.
-    (next === "now" || (reason === "message" && d.wakes !== false)) &&
+    // A message's sender wakes the agent, whoever they are (#105): a message is meant to be heard.
+    (next === "now" || reason === "message") &&
     d.actor !== null &&
     !askers.includes(d.actor.accountId) &&
     askers.length < 5
