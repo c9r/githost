@@ -8,6 +8,7 @@ void test("the places sign-in returns people to, in words", () => {
   const cases: [string, string | undefined][] = [
     ["/", "Home"],
     ["/new", "a new repository"],
+    ["/-/front", "the front page"],
     ["/login/device", "approving a device"],
     ["/connect?client_id=x", "connecting an app"],
     ["/notifications/12", "your notifications"],
@@ -30,5 +31,6 @@ void test("the places sign-in returns people to, in words", () => {
     ["/a%20sentence%20of%20its%20own/x", undefined],
   ];
   const reserved = new Set(["-", "orgs", "settings", "agents", "new"]);
-  for (const [path, want] of cases) assert.equal(placeOf(path, reserved), want, path);
+  for (const [path, want] of cases)
+    assert.equal(placeOf(path, reserved), want, path);
 });

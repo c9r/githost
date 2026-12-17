@@ -560,10 +560,7 @@ const handle = async (
     const to = new URLSearchParams();
     if (back !== "/") to.set("next", back);
     if (ended) to.set("again", "1");
-    const res = ctx.redirect(
-      `/signin${to.size > 0 ? `?${to}` : ""}`,
-      303,
-    );
+    const res = ctx.redirect(`/signin${to.size > 0 ? `?${to}` : ""}`, 303);
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
