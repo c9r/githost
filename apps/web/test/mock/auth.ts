@@ -729,9 +729,9 @@ async function sessionRoutes(
     if (method === "PUT") {
       // auth's body: {why: string | null}; a second suspension keeps the first.
       const body: unknown = await request.json();
-      const said =
-        typeof body === "object" && body !== null
-          ? Reflect.get(body, "why")
+      const said: unknown =
+        typeof body === "object" && body !== null && "why" in body
+          ? body.why
           : null;
       const mark = stops.get(accountId) ?? {
         at: Date.now(),
