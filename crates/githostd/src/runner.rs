@@ -1066,10 +1066,44 @@ const SHM: &str = "/dev/shm";
 /// The folder on /dev/shm for this githostd's sessions' secrets: named for its home, so two
 /// githostds (tests, a person's computer) never share one.
 fn shm_root(home: &Path) -> PathBuf {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    home.hash(&mut h);
-    Path::new(SHM).join(format!("githostd-{:016x}", h.finish()))
+    // FNV-1a over the path's bytes: stable across Rust releases, so an upgraded githostd still
+    // finds (and removes) the folders it made before.
+    use std::os::unix::ffi::OsStrExt;
+    let h = home
+        .as_os_str()
+        .as_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        });
+    Path::new(SHM).join(format!("githostd-{h:016x}"))
+}
+
+/// A fresh folder `name`, mode 0700, in `root`: `root` made 0700 if it isn't there, and trusted
+/// only if it's a real folder (never a link), ours, and 0700, since /dev/shm is anyone's to write
+/// and `root`'s name can be guessed (rev-auth on #138). `name` is made new: anything there is
+/// removed first. None when any of that doesn't hold; the caller falls back to its own folder.
+fn private_dir_in(root: &Path, name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::DirBuilder::new().mode(0o700).create(root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return None,
+    }
+    let m = std::fs::symlink_metadata(root).ok()?;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    if !m.file_type().is_dir() || m.uid() != me || m.permissions().mode() & 0o777 != 0o700 {
+        return None;
+    }
+    let d = root.join(name);
+    match std::fs::symlink_metadata(&d) {
+        Ok(m) if m.file_type().is_dir() => std::fs::remove_dir_all(&d).ok()?,
+        Ok(_) => std::fs::remove_file(&d).ok()?,
+        Err(_) => {}
+    }
+    std::fs::DirBuilder::new().mode(0o700).create(&d).ok()?;
+    Some(d)
 }
 
 /// Whether `p` is on a tmpfs: memory, never a disk.
@@ -1917,19 +1951,7 @@ impl Runner {
         if !on_tmpfs(Path::new(SHM)) {
             return tmp.to_path_buf();
         }
-        let d = shm_root(&self.home).join(key);
-        if std::fs::create_dir_all(&d).is_err() {
-            return tmp.to_path_buf();
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
-            if let Some(root) = d.parent() {
-                let _ = std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700));
-            }
-        }
-        d
+        private_dir_in(&shm_root(&self.home), key).unwrap_or_else(|| tmp.to_path_buf())
     }
 
     /// Remove a session's temporary folder, and its secrets' folder on /dev/shm.
@@ -5097,6 +5119,40 @@ mod tests {
         let again = adopt_login(&d.join("githostd"), &r.person);
         assert!(again.others && again.held.is_none());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_secrets_folder_is_made_only_in_a_root_that_is_ours() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("githostd-shm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // Made fresh, 0700, in a root it makes 0700.
+        let root = base.join("ours");
+        let d = private_dir_in(&root, "s1").unwrap();
+        assert_eq!(d, root.join("s1"));
+        for p in [&root, &d] {
+            assert_eq!(
+                std::fs::metadata(p).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        // Again: what was in it is gone.
+        std::fs::write(d.join("secrets.sh"), "x").unwrap();
+        let d = private_dir_in(&root, "s1").unwrap();
+        assert!(!d.join("secrets.sh").exists());
+        // A root someone else could write to, or a link to one: not trusted.
+        let open = base.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(private_dir_in(&open, "s1").is_none());
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(private_dir_in(&link, "s1").is_none());
+        // Its name is stable: the same home, the same root.
+        assert_eq!(shm_root(Path::new("/h")), shm_root(Path::new("/h")));
+        assert_ne!(shm_root(Path::new("/h")), shm_root(Path::new("/g")));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
