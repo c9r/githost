@@ -443,6 +443,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.machine(access, params["op"] ?? "", request);
       case "PUT /machine/file":
         return await SessionDomain.machine(access, "file", request);
+      case "POST /machine/wake":
+        return await SessionDomain.postMachineWake(access);
       case "POST /session/wake":
         return await SessionDomain.postWake(access);
       case "POST /session/undo":

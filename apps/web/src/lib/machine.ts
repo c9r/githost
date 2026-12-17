@@ -62,6 +62,19 @@ export function sameOrigin(request: Request, origin: string): boolean {
   return request.method === "GET" && request.headers.get("upgrade") === null;
 }
 
+/** Wake the agent `login`'s machine for a visit, the agent left asleep: auth's `POST /machine/wake`. */
+export async function wakeMachine(s: Services, login: string): Promise<void> {
+  const agent = await agentNamed(s, login);
+  await s.withSeal(async (on) => {
+    s.budget.spend("auth machine wake");
+    const env = await s.env();
+    await SessionClient.wakeMachine(
+      { AccountDomain: env.AccountDomain, token: on ?? undefined },
+      { accountId: agent.id },
+    );
+  });
+}
+
 /** Carry one call to the agent `login`'s Account, its answer as it comes. */
 export async function machineCall(
   s: Services,

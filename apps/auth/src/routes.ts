@@ -854,6 +854,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "POST",
+    path: "/machine/wake",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 3,
+    summary:
+      "Wake an asleep agent's machine for a visit, not the agent (program#394): by GET /machine's rule (an administrator's check never: chain membership 1), its runner's queue gets an `open` job (1), which boots its container and serves githostd's door without starting a session. 202.",
+  },
+  {
+    aspect: "session",
     method: "PUT",
     path: "/machine/file",
     accepts: [principal, service(FRONTS, "machine")],

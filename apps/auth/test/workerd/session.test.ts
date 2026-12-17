@@ -4994,4 +4994,27 @@ describe("an agent's machine (program#394)", () => {
     });
     expect((await open("person")).status).toBe(204);
   });
+
+  it("wakes an asleep agent's machine for a visit, never the agent: an open job, and nothing for one running", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const before = (await jobs()).length;
+    const wake = async (as: FixtureAccount): Promise<number> =>
+      (await call(AGENT, await seal(as), "POST", "/machine/wake", null)).status;
+    // Running: its machine is up already.
+    expect(await wake("person")).toBe(202);
+    expect(await jobs()).toHaveLength(before);
+    await move(moveOf(id, 2, "asleep"));
+    expect(await wake("stranger")).toBe(404);
+    expect(await wake("admin")).toBe(404);
+    expect(await wake("person")).toBe(202);
+    const sent = await jobs();
+    expect(sent).toHaveLength(before + 1);
+    expect(sent.at(-1)).toMatchObject({
+      spec: { kind: "open", session: id, by: "mona" },
+    });
+    // Asleep, its machine may be up for a visit: the door answers whether it is.
+    expect((await open("person")).status).toBe(204);
+  });
 });

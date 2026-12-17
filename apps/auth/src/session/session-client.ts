@@ -501,8 +501,17 @@ async function machine(
   });
 }
 
+/** `POST /machine/wake`: the agent's machine up for a visit, the agent left asleep. One subrequest. */
+async function wakeMachine(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/machine/wake", null);
+}
+
 export {
   machine,
+  wakeMachine,
   getWholeTranscript,
   linkWholeTranscript,
   getSessionById,

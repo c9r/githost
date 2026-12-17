@@ -16,6 +16,14 @@ async function machine(
   return await SessionOps.openMachine(access, op, request, Date.now());
 }
 
+/** POST /machine/wake: its machine up for a visit, the agent left asleep. */
+async function postMachineWake(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  await SessionOps.wakeMachine(access);
+  return new Response(null, { status: 202 });
+}
+
 /** POST /session: start the agent's session (or renew it). */
 async function postSession(
   access: Account.ContextAccess,
@@ -254,6 +262,7 @@ export {
   deleteSession,
   deleteStop,
   machine,
+  postMachineWake,
   getList,
   getReach,
   getSession,

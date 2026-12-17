@@ -58,6 +58,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
       service(["repo"], "dispatch"),
       service(["auth"], "session"),
       service(["auth"], "wake"),
+      service(["auth"], "machine"),
     ],
     subrequests: 1,
     summary:

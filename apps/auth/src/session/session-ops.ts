@@ -24,7 +24,7 @@ import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
-import { isAgentId, repoByName } from "@githost/directory/read";
+import { accountsByIds, isAgentId, repoByName } from "@githost/directory/read";
 import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -2540,6 +2540,98 @@ async function wakeSession(
   }
 }
 
+/**
+ * Who may reach the agent's machine: its person owner, or a person in its chain (mayRun without its deputy
+ * and site-administrator branches), on a full credential; and where it runs on someone's Claude login, only
+ * that person (Remote Control's `setBy`, as its link is shown). 404 to anyone else, as if there were no such agent.
+ */
+async function requireMachineOpener(
+  access: Account.ContextAccess,
+): Promise<{
+  readonly principal: Principal;
+  readonly agent: ReturnType<typeof refreshAgent>;
+}> {
+  const { context } = access;
+  if (context.entity.type !== "Bot") throw notFound();
+  const principal = AccountOps.principalOf(access);
+  if (principal === undefined || principal.id === context.entity.accountId)
+    throw notFound();
+  AccountOps.requireFullCredential(access);
+  // No deputy (an agent), and no site administrator, who could otherwise read any person's agent's work
+  // and use their saved keys through it (rev-auth). One who needs in can stop the agent, or impersonate,
+  // both on the record.
+  if (
+    !AccountOps.isPersonOwner(access) &&
+    !(await AccountOps.isChainMember(access, chainOf(context)))
+  )
+    throw notFound();
+  if (principal.kind !== "user")
+    throw new HttpError({
+      status: 403,
+      type: "machine-person-only",
+      message: "Only a person opens an agent's machine, from its page",
+    });
+  const agent = refreshAgent(context);
+  // On someone's Claude login, whose file a shell there can read (githost#111): only the person who turned
+  // Remote Control on, whose login it runs on.
+  const loginOf = SessionSql.selectRemoteControlBy(context.sql, agent.accountId);
+  if (loginOf !== undefined && loginOf !== principal.id) {
+    // Said with their name, as the page says it (1, only on this refusal).
+    const login = (
+      await accountsByIds(reads(context.env.directory), [loginOf]).catch(
+        () => undefined,
+      )
+    )?.get(loginOf)?.login;
+    throw new HttpError({
+      status: 403,
+      type: "machine-login-person-only",
+      message:
+        login === undefined
+          ? "It runs on someone's Claude login, so only they can open its machine"
+          : "Runs on " + login + "'s Claude login, so only " + login + " can open its machine",
+    });
+  }
+  return { principal, agent };
+}
+
+/**
+ * POST /machine/wake: wake an asleep agent's machine for a visit, not the agent (program#394, "Wake its
+ * machine"): its runner's queue gets an `open` job, which boots its container, restores its folder and
+ * serves githostd's door, and starts no session, so nothing of its budget is spent. 202; the page then
+ * asks the door until it answers. Only a container runner's: a computer of someone's is theirs to reach.
+ */
+async function wakeMachine(access: Account.ContextAccess): Promise<void> {
+  const { principal, agent } = await requireMachineOpener(access);
+  const { context } = access;
+  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  if (live === undefined || live.state === "starting" || live.state === "stopping")
+    throw new HttpError({
+      status: 409,
+      type: "no-machine",
+      message: "It has no machine to wake: start it first",
+    });
+  if (live.state === "running") return;
+  const queue = await runnerQueueAccess(access, "machine");
+  try {
+    await RunnerQueueClient.enqueue(
+      queue,
+      { runnerId: live.runner },
+      {
+        spec: {
+          kind: "open",
+          agent: jobAgentOf(context, agent),
+          session: live.id,
+          by: principal.login,
+        },
+        agentId: agent.accountId,
+        ownerId: agent.ownerId,
+      },
+    );
+  } catch (error) {
+    throw refusalOf(error);
+  }
+}
+
 /** What a machine call records on the agent's stream: arriving, a shell, a file taken out or put in. */
 function machineActOf(
   op: string,
@@ -2569,43 +2661,14 @@ async function openMachine(
   now: number,
 ): Promise<Response> {
   const { context } = access;
-  if (context.entity.type !== "Bot") throw notFound();
-  const principal = AccountOps.principalOf(access);
-  if (principal === undefined || principal.id === context.entity.accountId)
-    throw notFound();
-  AccountOps.requireFullCredential(access);
-  // mayRun's person owner and chain, and nothing wider: no deputy (an agent), and no site administrator,
-  // who could otherwise read any person's agent's work and use their saved keys through it (rev-auth). One
-  // who needs in can stop the agent, or impersonate, both on the record.
-  if (
-    !AccountOps.isPersonOwner(access) &&
-    !(await AccountOps.isChainMember(access, chainOf(context)))
-  )
-    throw notFound();
-  if (principal.kind !== "user")
-    throw new HttpError({
-      status: 403,
-      type: "machine-person-only",
-      message: "Only a person opens an agent's machine, from its page",
-    });
-  const agent = refreshAgent(context);
+  const { principal, agent } = await requireMachineOpener(access);
+  // Running, or asleep with its machine woken for a visit (wakeMachine): the container answers which.
   const live = SessionSql.selectLive(context.sql, agent.accountId);
-  if (live === undefined || live.state !== "running")
+  if (live === undefined || (live.state !== "running" && live.state !== "asleep"))
     throw new HttpError({
       status: 409,
       type: "not-running",
       message: "Its machine isn't running",
-    });
-  const act = machineActOf(op, request);
-  if (act !== null)
-    AuditActs.byCaller(access, now, () => {
-      AuditSql.entry(context.sql, {
-        what: "machine",
-        who: { kind: "account", id: principal.id },
-        on: { kind: "agent", id: agent.accountId },
-        before: null,
-        after: { op: act, session: live.id },
-      });
     });
   const { token } = await runnerQueueAccess(access, "machine");
   if (token === undefined) throw notFound();
@@ -2615,6 +2678,18 @@ async function openMachine(
     op,
     request,
   );
+  // Recorded once the machine has done it: a call it refused did nothing there.
+  const act = machineActOf(op, request);
+  if (act !== null && (res.ok || res.status === 101))
+    AuditActs.byCaller(access, now, () => {
+      AuditSql.entry(context.sql, {
+        what: "machine",
+        who: { kind: "account", id: principal.id },
+        on: { kind: "agent", id: agent.accountId },
+        before: null,
+        after: { op: act, session: live.id },
+      });
+    });
   if (op !== "shell" || res.status !== 101 || res.webSocket === null)
     return res;
   // A shell is relayed here, so its end is seen and recorded where its start was (rule 4): the visit's
@@ -3925,6 +4000,7 @@ function putListed(
 export type { SessionRenewed as Renewed, SessionRoleAsk as RoleAsk };
 export {
   openMachine,
+  wakeMachine,
   tellPrepare,
   startByMod,
   compactOf,
