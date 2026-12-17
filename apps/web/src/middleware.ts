@@ -1,6 +1,7 @@
 import { defineMiddleware } from "astro:middleware";
 import { count as countUnread } from "@githost/repo/inbox";
-import { BUDGET, Budget } from "./lib/budget";
+import { BUDGET, Budget, serverTiming } from "./lib/budget";
+import type { Env } from "./cloudflare";
 import { api } from "./lib/api";
 import {
   addressKey,
@@ -9,6 +10,7 @@ import {
   tokenOf,
 } from "./lib/services/identity";
 import { services } from "./lib/services/request";
+import { timedEnv } from "./lib/services/timed";
 import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
@@ -139,6 +141,7 @@ async function signImages(res: Response): Promise<Response> {
 const over = new Map<string, number>();
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
+  const began = Date.now();
   // An outside image from rendered Markdown (lib/image-proxy/serve.ts): no session, no page view,
   // its own few subrequests, and nothing of the viewer's goes out with it.
   if (ctx.url.pathname.startsWith(PROXY_PREFIX)) {
@@ -179,6 +182,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // and past the budget the page fails (in every mode: no UI page needs more).
   const budget = new Budget(BUDGET, true);
   budget.label = `UI ${ctx.url.pathname}`;
+  // The page's bindings, each call timed into its budget for the Server-Timing header.
+  let timedBound: Promise<Env> | undefined;
+  const pageEnv = (): Promise<Env> =>
+    (timedBound ??= boundEnv().then((e) => timedEnv(e, budget)));
   // Read-your-writes across a redirect: the browser's bookmark goes on every directory read, and a
   // render that wrote hands the new one back (lib/bookmark.ts).
   const bookmarks = new Bookmarks(
@@ -240,7 +247,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // page renders, the 429 page included.
   const setServices = (): void => {
     ctx.locals.services = services({
-      env: boundEnv,
+      env: pageEnv,
       seal,
       viewerId,
       rid,
@@ -509,6 +516,11 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       : null;
   if (flashed !== null) res.headers.append("set-cookie", flashed);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
+  // What the page waited on, to its headers: read in the viewer's own devtools.
+  res.headers.set(
+    "server-timing",
+    serverTiming(Date.now() - began, budget.took),
+  );
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   res.headers.set("x-frame-options", "DENY");

@@ -1,0 +1,50 @@
+// A page says what it waited on (Server-Timing): each Durable Object's and service's call, timed at
+// the binding by the request's env (lib/services/timed.ts), the slowest first. A page someone finds
+// slow is then read in their own browser, signed in as them (program#392 item 2).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Budget, serverTiming, TIMED } from "../src/lib/budget.ts";
+import { timedEnv } from "../src/lib/services/timed.ts";
+
+void test("names the slowest calls first, then how many more and their time", () => {
+  const took = Array.from({ length: TIMED + 2 }, (_, i) => ({
+    what: `TenantDomain /x/${String(i)}`,
+    ms: i,
+  }));
+  const header = serverTiming(900, took);
+  const entries = header.split(", ");
+  assert.equal(entries[0], "total;dur=900");
+  assert.equal(
+    entries[1],
+    `c1;desc="TenantDomain /x/${String(TIMED + 1)}";dur=${String(TIMED + 1)}`,
+  );
+  // Past TIMED: the two fastest, together.
+  assert.equal(entries.at(-1), 'more;desc="2 more";dur=1');
+  assert.equal(entries.length, 1 + TIMED + 1);
+});
+
+void test("keeps a header's quoting safe whatever a path holds", () => {
+  const header = serverTiming(5, [{ what: 'RepoDomain /a"b\\c/é', ms: 2 }]);
+  assert.equal(header, 'total;dur=5, c1;desc="RepoDomain /abc/?";dur=2');
+});
+
+void test("times each Durable Object's and service's call by binding and path, without its query", async () => {
+  const budget = new Budget();
+  const answer = (): Promise<Response> => Promise.resolve(new Response("{}"));
+  const stub = { fetch: answer };
+  const env = {
+    TenantDomain: { getByName: () => stub },
+    AuthService: stub,
+    PUBLIC_ORIGIN: "https://githost.example",
+  };
+  const timed = timedEnv(env, budget);
+  await timed.TenantDomain.getByName("7").fetch(
+    "http://tenant/statuses/since?q=1",
+  );
+  await timed.AuthService.fetch("http://auth/service/agents");
+  assert.equal(timed.PUBLIC_ORIGIN, "https://githost.example");
+  assert.deepEqual(
+    budget.took.map((t) => t.what),
+    ["TenantDomain /statuses/since", "AuthService /service/agents"],
+  );
+});
