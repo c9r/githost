@@ -432,7 +432,9 @@ const haltRunner = live === undefined ? null : (() => {
       )}
       {a !== null && on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
       {a !== null && on !== null && on.rest.entries.length > 0 && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
-      <section aria-labelledby="work-h" class="pf-sec">
+      {/* A person's profile leads with what they did, not a count of it: one tally ("10 pushes") said
+          nothing the feed below doesn't say better. */}
+      {a !== null && <section aria-labelledby="work-h" class="pf-sec">
         <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {who}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
         {counts.size === 0 ? (
           <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
@@ -441,7 +443,8 @@ const haltRunner = live === undefined ? null : (() => {
             <ul class="pf-stats" style={`--n: ${counts.size}; --n-phone: ${counts.size === 4 ? 2 : Math.min(counts.size, 3)}`}>{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
           </>
         )}
-      </section>
+      </section>}
+      {a === null && events.length === 0 && <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>}
       {a && a.narrowed.length > 0 && (
         <section aria-labelledby="narrow-h" class="pf-sec">
           <div class="pf-head"><h2 id="narrow-h">Limited permissions</h2></div>

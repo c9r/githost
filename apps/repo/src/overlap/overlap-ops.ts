@@ -11,10 +11,11 @@
 //   default branch in, and never a dropped commit's.
 // - overlap/fold folds ≤ STEP_ROWS pushes: a measured one's paths replace the ref's rows; a pull
 //   ref's push, or a measure the engine can't answer, joins them (≤ REF_PATHS), the ones set back to
-//   the default branch leaving; and each other ref that now shares paths it didn't when
-//   last told is told of, once: the agents on both sides get a notice on the outbox (people see it
-//   on the pull request page). Two refs that are one line of work (one is the other's pull
-//   request's base) are never an overlap.
+//   the default branch leaving; and each other ref that now shares paths it didn't before is
+//   recorded once, as an overlap.found row on the feed. Nobody's inbox hears of it: the pusher
+//   learns at push (pushLines), the other side at its own next push, and people on the pull request
+//   page (platform-lead, 2026-12-17: overlap notices were noise). Two refs that are one line of
+//   work (one is the other's pull request's base) are never an overlap.
 // - Once a pull request exists, its head's paths are what it changes against its base: merge/compute
 //   asks the engine for them in the call it makes anyway (+0), and `measured` replaces the rows. A
 //   push of the measured commit folded later adds nothing the measure left out.
@@ -58,8 +59,6 @@ const FORGET_PAGE = 200;
 const MAX_ATTEMPTS = 5;
 /** The pause before a failed engine read is tried again. */
 const ENGINE_RETRY_MS = 30_000;
-/** Notices one push sends at most: one to the pusher and one to the other side, per other ref. */
-const NOTICES = 2 * Overlap.NOTICE_REFS;
 
 type Context = Repo.Context;
 
@@ -492,25 +491,19 @@ function fitted(
   return cut(line);
 }
 
-/** Where a notice points: the API's overlaps for the told side's own ref (its thread, too). */
-const overlapsUrl = (repoId: number, ref: string): string =>
-  "/repos/" +
-  String(repoId) +
-  "/overlaps?ref=" +
-  encodeURIComponent(shortRef(ref)).replace(/%2F/g, "/");
-
 /**
- * Tell of each other ref (≤ NOTICE_REFS) that now shares paths with `ref` it didn't when last
- * told: one notice to each agent on either side, never a person (they see the pull request page),
- * never when one agent is on both sides. Local SQL and outbox puts.
+ * Record each other ref (≤ FOUND_REFS) that now shares paths with `ref` it didn't when last
+ * recorded: one overlap.found row on the feed, never when one agent (or person) is on both sides.
+ * Nobody's inbox hears of it: the pusher reads it in the push's lines, the other side at its own
+ * next push, and people on the pull request page and the feed. Local SQL.
  */
-function announce(
+function recordFound(
   context: Context,
   row: OverlapSql.PendingRow,
   paths: readonly string[],
   now: number,
 ): void {
-  const { sql, entity } = context;
+  const { sql } = context;
   const sameLine = lineOf(context, row.ref);
   // Each other ref's last push (its rows share it: touchRef).
   const pushed = new Map<string, number>();
@@ -519,54 +512,14 @@ function announce(
   const others = [...pushed]
     .filter(([o, at]) => !sameLine(o) && openWork(context, o, at, now))
     .map(([o]) => o)
-    .slice(0, Overlap.NOTICE_REFS);
+    .slice(0, Overlap.FOUND_REFS);
   if (others.length === 0) return;
-  const box = ReplicationOps.inboxOutbox(context, entity, now);
-  const repo: Inbox.RepoRef = {
-    repoId: entity.repoId,
-    tenantId: entity.tenantId,
-    visibility: entity.visibility,
-  };
   const pr = prOf(context, row.ref);
-  const actorRef = (
-    agentId: number | null,
-    ownerId: number | null,
-  ): Inbox.ActorRef | null =>
-    agentId === null ? null : ActorRef.actorRef(agentId, ownerId);
-  const tell = (
-    accountId: number,
-    title: string,
-    url: string,
-    actor: Inbox.ActorRef | null,
-    event: string,
-  ): void => {
-    const delivery: Inbox.Delivery = {
-      event,
-      repo,
-      subject: { type: "Commit", title, url },
-      reason: "subscribed",
-      involved: null,
-      actor,
-      retiredMentionId: null,
-      watch: null,
-      state: null,
-      look: false,
-      admin: false,
-      at: row.at,
-    };
-    box.put(Notify.inboxDest(accountId), {
-      type: "inbox/delivery",
-      at: row.at,
-      delivery,
-    });
-  };
-  let told = 0;
-  for (const [i, other] of others.entries()) {
-    if (told >= NOTICES) break;
+  for (const other of others) {
     const shared = OverlapSql.selectShared(sql, row.ref, other, SHARED_ROWS);
     const first = shared[0];
     if (first === undefined) continue;
-    // One agent's (or person's) own branches overlapping: nobody else to tell.
+    // One agent's (or person's) own branches overlapping: nobody else's work.
     if (shared.every((s) => s.agentId === row.actor)) continue;
     const [a, b] = row.ref < other ? [row.ref, other] : [other, row.ref];
     const before = OverlapSql.selectSeen(sql, a, b);
@@ -591,7 +544,7 @@ function announce(
         payload: {
           ref: row.ref,
           otherRef: other,
-          paths: shared.slice(0, Overlap.NOTICE_PATHS).map((s) => s.path),
+          paths: shared.slice(0, Overlap.FOUND_PATHS).map((s) => s.path),
           pathsTotal: shared.length,
           pull: pr,
           otherPull: prOf(context, other),
@@ -601,42 +554,6 @@ function announce(
       now,
       { act: Acts.NOBODY },
     );
-    const lead =
-      first.path +
-      (shared.length > 1 ? " and " + String(shared.length - 1) + " more" : "");
-    const event =
-      "r" + String(entity.repoId) + ".o" + String(row.seq) + "." + String(i);
-    // The pusher, if an agent, hears of the other ref, in its own ref's thread.
-    if (row.actor !== null && row.actorOwner !== null) {
-      told += 1;
-      tell(
-        row.actor,
-        lead + " also changed on " + whereOf(other, prOf(context, other)),
-        overlapsUrl(entity.repoId, row.ref),
-        actorRef(first.agentId, first.ownerId),
-        event,
-      );
-    }
-    // The other ref's agents hear of the push, in theirs.
-    const agents = new Set(
-      shared
-        .filter(
-          (s) =>
-            s.ownerId !== null && s.agentId !== null && s.agentId !== row.actor,
-        )
-        .map((s) => s.agentId),
-    );
-    for (const agentId of agents)
-      if (agentId !== null && told < NOTICES) {
-        told += 1;
-        tell(
-          agentId,
-          lead + " also changed on " + whereOf(row.ref, pr),
-          overlapsUrl(entity.repoId, other),
-          actorRef(row.actor, row.actorOwner),
-          event,
-        );
-      }
   }
 }
 
@@ -720,7 +637,7 @@ async function measure(
 }
 
 /**
- * One pending row, in its own transaction: a forget's page, or a push folded with its notices.
+ * One pending row, in its own transaction: a forget's page, or a push folded with its feed rows.
  * Returns whether the row is done: a forget with pages left isn't, and nothing after it may fold
  * yet (its next page deletes the ref's rows, a later push's with them).
  */
@@ -750,7 +667,7 @@ function foldRow(
       paths = paths.filter((p) => kept.has(p));
     }
     const held = fold(context, row, paths);
-    if (held.length > 0) announce(context, row, held, now);
+    if (held.length > 0) recordFound(context, row, held, now);
     return true;
   });
 }
