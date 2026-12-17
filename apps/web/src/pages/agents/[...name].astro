@@ -17,7 +17,7 @@ import AgentHeader from "../../components/agents/AgentHeader.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
 import StateLabel from "../../components/StateLabel.astro";
 import { agentState, fundedRecently, stateWords, type AgentState } from "../../lib/account/agent-state";
-import { workOf } from "../../lib/account/work";
+import { asksOf, workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
 import PullRows from "../../components/agents/PullRows.astro";
 import { pullsShown } from "../../lib/account/agent-pulls";
@@ -347,7 +347,11 @@ const st: AgentState = retired === null && halt !== null ? { state: "none", labe
 // them, going wrong, landed. Its work below leaves out what these say.
 const pulls = a?.pulls === null || a?.pulls === undefined ? null : pullsShown(a.pulls);
 const pullHrefs = new Set((a?.pulls ?? []).map((p) => pullPath(p.repo, p.number)));
-const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Landed" || w.kind === "Opened" || w.kind === "Closed")));
+// What it asked the viewer in its comments, from the same events: Ready for you, whole, not Its work.
+const asks = a !== null && me.kind === "user" ? asksOf(events, me.name) : [];
+const askHrefs = new Set(asks.map((q) => q.href));
+const work = workOf(events).filter((w) => !(pullHrefs.has(w.href) && (w.kind === "Landed" || w.kind === "Opened" || w.kind === "Closed")) && !(w.kind === "Said" && askHrefs.has(w.href)));
+const readyCount = asks.length + (pulls?.ready.length ?? 0);
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -434,10 +438,10 @@ const haltRunner = live === undefined ? null : (() => {
         </Confirm>
       )}
       {canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
-      {pulls !== null && pulls.ready.length > 0 && (
+      {readyCount > 0 && (
         <section aria-labelledby="ready-h" class="pf-sec">
-          <div class="pf-head"><h2 id="ready-h">Ready for you</h2><span class="pf-sub">{pulls.ready.length === 1 ? "1 pull request" : `${pulls.ready.length} pull requests`}</span></div>
-          <PullRows pulls={pulls.ready} as="ready" labelledby="ready-h" />
+          <div class="pf-head"><h2 id="ready-h">Ready for you</h2></div>
+          <PullRows pulls={pulls?.ready ?? []} asks={asks} as="ready" labelledby="ready-h" />
         </section>
       )}
       {pulls !== null && pulls.wrong.length > 0 && (

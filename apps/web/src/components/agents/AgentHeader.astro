@@ -112,6 +112,8 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
           {working !== null && <span>on {working.href !== null ? <a href={working.href}>{working.words}</a> : <q>{working.words}</q>}</span>}
           {state.at !== null && <span>{state.live ? "since " : ""}{state.by !== null && <>by {who(state.by)} · </>}<Time at={state.at} /></span>}
         </span>
+      </p>
+      <p class="ah-line ah-from">
         {newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
         {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{forWhom}</a></span>}
         {org !== null && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
@@ -191,8 +193,12 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
   .ah-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   .ah-state { display: inline-flex; align-items: center; gap: var(--space-2); }
   .ah-state-link { text-decoration: none; }
-  /* A middle dot between the line's facts, drawn so it never starts a wrapped line. */
-  .ah-sep::before { content: "·"; margin-right: var(--space-2); }
+  /* Who started it, for whom, where: a middle dot between the facts that never starts a line. Each
+     fact is pulled left over its dot, and the line clips what's pulled past its edge, so the first
+     fact of every line shows no dot. */
+  .ah-from { gap: var(--space-1) 0; overflow: hidden; padding: 2px; margin: -2px; }
+  .ah-sep { margin-left: -1.25rem; }
+  .ah-sep::before { content: "·"; display: inline-block; width: 1.25rem; text-align: center; }
   .ah-line a, .ah-uses a { color: var(--fg-default); }
   .ah-uses { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .ah-spend { text-align: right; min-width: 7rem; }

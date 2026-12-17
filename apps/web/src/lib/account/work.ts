@@ -121,3 +121,52 @@ function rowOf(e: GitEvent): WorkRow | null {
     }
   }
 }
+
+/** A question it put to the viewer: a comment of its that mentions them, whole, where it was said. */
+export interface AskRow {
+  readonly title: string;
+  readonly href: string;
+  readonly repo: string;
+  readonly number: number;
+  /** The comment whole, as it wrote it. */
+  readonly words: string;
+  readonly at: number;
+}
+
+/** How many of its asks of the viewer the overview shows. */
+export const ASKS_SHOWN = 3;
+
+/**
+ * Its comments that mention the viewer (`@login`, not inside a longer name), newest first, one per
+ * conversation: what it put in front of them, in its own words. From the events the page already
+ * read, so it's what it said lately, not whether anyone answered; the viewer's notifications (asked
+ * of you, MECHANISMS §6) replace this once they're readable by agent.
+ */
+export function asksOf(
+  events: readonly GitEvent[],
+  viewer: string,
+  limit = ASKS_SHOWN,
+): AskRow[] {
+  const mention = new RegExp(
+    `(^|[^\\w/-])@${viewer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w/-])`,
+    "i",
+  );
+  const rows = new Map<string, AskRow>();
+  for (const e of [...events].sort((a, b) => b.at - a.at)) {
+    if (e.type !== "issue_comment" && e.type !== "pull_request_review_comment")
+      continue;
+    if (e.action !== "created" || e.body === null || !mention.test(e.body))
+      continue;
+    const href = e.pull ? pullPath(e.repo, e.number) : issuePath(e.repo, e.number);
+    if (rows.has(href)) continue;
+    rows.set(href, {
+      title: e.title,
+      href,
+      repo: e.repo,
+      number: e.number,
+      words: e.body.trim(),
+      at: e.at,
+    });
+  }
+  return [...rows.values()].slice(0, limit);
+}
