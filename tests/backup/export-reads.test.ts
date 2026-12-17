@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { isExportRead } from "../../apps/api/src/admin/instance-export.ts";
 import {
+  StatusError,
   backupAll,
   type Client,
   type ReqOptions,
@@ -74,7 +75,8 @@ function answer(method: string, url: URL): Response | undefined {
     case "/api/orgs/acme/teams":
       return firstPage(url, [{ slug: "core", name: "Core" }]);
     case "/api/admin/repos":
-      return json([{ full_name: "acme/pin" }]);
+      // acme/gone was deleted after the list was read: its export's start answers 404.
+      return json([{ full_name: "acme/pin" }, { full_name: "acme/gone" }]);
     case at:
       return json({ id: EXPORT_ID });
     case `${at}/tables/refs`:
@@ -111,7 +113,7 @@ function fakeClient(): { c: Client; sent: string[] } {
     sent.push(`${method} ${url.pathname}`);
     const r = answer(method, url) ?? json({ message: "not served here" }, 404);
     if (!ok.includes(r.status))
-      throw new Error(`${method} ${path}: ${String(r.status)}`);
+      throw new StatusError(r.status, `${method} ${path}: ${String(r.status)}`);
     return r;
   };
   return {
@@ -131,7 +133,13 @@ void test("every request a whole backup makes is one the scheduled backup's seal
     const { c, sent } = fakeClient();
     const got = await backupAll(c, dir);
     // The fakes carried it the whole way: every account, the repository whole, and the version.
-    assert.deepEqual(got, { accounts: 3, done: ["acme/pin"], failed: [] });
+    // A repository deleted during the run is neither saved nor failed (selfhost-lead).
+    assert.deepEqual(got, {
+      accounts: 3,
+      done: ["acme/pin"],
+      failed: [],
+      gone: ["acme/gone"],
+    });
     const manifest = JSON.parse(
       readFileSync(join(dir, "backup.json"), "utf8"),
     ) as { version?: unknown };

@@ -257,7 +257,10 @@ export function client(
       }
       if (!ok.includes(r.status)) {
         const t = await r.text();
-        throw new Error(`${method} ${path} → ${r.status} ${t.slice(0, 500)}`);
+        throw new StatusError(
+          r.status,
+          `${method} ${path} → ${r.status} ${t.slice(0, 500)}`,
+        );
       }
       return quiet(r, stop, within(0));
     }
@@ -333,6 +336,28 @@ export function client(
 }
 
 /** A body that didn't match the digest it was sent with, kept so its caller can read what's left of it. */
+/** An answer outside what the call takes, with its status, so a caller can tell a 404 from the rest. */
+export class StatusError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "StatusError";
+    this.status = status;
+  }
+}
+
+/**
+ * A repository the run listed that was gone by the time its export started: its export's start
+ * answered 404. Counted apart from the failures, named in the report, and out of the run's N of M
+ * (selfhost-lead: "1 deleted during the run", githost/scratch-size-bar at 11:59 on 2026-12-17).
+ */
+export class RepoGone extends Error {
+  constructor(full: string) {
+    super(`${full}: deleted during the run`);
+    this.name = "RepoGone";
+  }
+}
+
 export class DigestMismatch extends Error {
   readonly bytes: Buffer;
   constructor(message: string, bytes: Buffer) {
@@ -1490,6 +1515,7 @@ async function startExport(
   try {
     return await c.json<Manifest>("POST", `${api}/export`);
   } catch (e) {
+    if (e instanceof StatusError && e.status === 404) throw new RepoGone(full);
     if (!(e instanceof DigestMismatch)) throw e;
     // Only an id read from a body that still parses: a changed byte could spell another export's id, a
     // concurrent run's, and deleting that would cost it its run (rev-wire). Otherwise it's left to expire.
@@ -1528,9 +1554,15 @@ export async function exportFresh(
 export async function backupAll(
   c: Client,
   dir: string,
-): Promise<{ accounts: number | null; done: string[]; failed: Failure[] }> {
+): Promise<{
+  accounts: number | null;
+  done: string[];
+  failed: Failure[];
+  gone: string[];
+}> {
   const done: string[] = [],
-    failed: Failure[] = [];
+    failed: Failure[] = [],
+    gone: string[] = [];
   // The version the instance runs, so the way back is to redeploy it and restore this onto it. An
   // instance too old to say has none.
   const version = await c
@@ -1576,8 +1608,14 @@ export async function backupAll(
           `${name}: ${Object.values(t.tables).reduce((a, x) => a + x.rows, 0)} rows, ${t.objects.length} objects, ${t.seconds!.toFixed(1)}s`,
         );
       } catch (e) {
-        failed.push({ repo: name, error: (e as Error).message });
-        log(`${name}: FAILED ${(e as Error).message}`);
+        rmSync(tmp, { recursive: true, force: true });
+        if (e instanceof RepoGone) {
+          gone.push(name);
+          log(`${name}: deleted during the run`);
+        } else {
+          failed.push({ repo: name, error: (e as Error).message });
+          log(`${name}: FAILED ${(e as Error).message}`);
+        }
       }
     }
     const next = /<([^>]+)>;\s*rel="next"/.exec(
@@ -1598,12 +1636,13 @@ export async function backupAll(
         accounts,
         done,
         failed,
+        gone,
       },
       null,
       2,
     ) + "\n",
   );
-  return { accounts, done, failed };
+  return { accounts, done, failed, gone };
 }
 
 /**
