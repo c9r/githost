@@ -955,6 +955,28 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "transcript",
+    method: "GET",
+    path: "/transcripts/:session/whole",
+    accepts: [
+      principal,
+      service(FRONTS, "session"),
+      service(["api"], "transcript-link"),
+    ],
+    subrequests: 3,
+    summary:
+      "A session's whole transcript, streamed from its one R2 object (1), to whoever may read its pages (1 or 2), or to the holder of a download link's `key` (none); 202 with how far it's assembled until it is, its assembly queued (transcript/whole, a window a message).",
+  },
+  {
+    aspect: "transcript",
+    method: "POST",
+    path: "/transcripts/:session/whole/link",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "A download link's key for a session's whole transcript, open WHOLE_LINK_MS, to whoever may read its pages (1 or 2); its assembly asked for too. 201.",
+  },
+  {
+    aspect: "transcript",
     method: "PUT",
     path: "/transcripts/:session",
     accepts: [runner],

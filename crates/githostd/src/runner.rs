@@ -2916,7 +2916,7 @@ impl Runner {
                 ));
             }
         }
-        let body = json!({ "sessions": sessions, "folders": folders, "disk_free": disk::free(&self.root()), "capacity": self.cfg.capacity, "warnings": warnings, "budgets": self.budget_plugin().is_ok() });
+        let body = json!({ "sessions": sessions, "folders": folders, "disk_free": disk::free(&self.root()), "disk_total": disk::total(&self.root()), "capacity": self.cfg.capacity, "warnings": warnings, "budgets": self.budget_plugin().is_ok() });
         match self.api.report(&body) {
             Ok(a) => {
                 for sid in a.stop {
