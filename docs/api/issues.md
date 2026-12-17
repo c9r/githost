@@ -503,6 +503,15 @@ history and comments together pass 100 commits is refused (413), never cut short
 
 An import is final. Once imported, the path is never numbered again, so the file can be deleted when every issue is in.
 
+Calling it again on a path whose walk is done credits the import again: each imported part is
+credited by the same rules, from the same pinned commit, with the identity mapping as it stands now.
+Only who each part is credited to can change: its author or actor, and its `imported_from`. Numbers,
+bodies, comments, events, their order, and anything written on the issue since are never touched. An
+`import` audit entry with `step: "recredited"` lists each part that changed, before and after, and
+the mapping read. When every credit is as it was, it writes nothing and answers 200 as before; when
+something changed, it also answers 200. So after a mapping fix, importing every path again brings the
+credits up to date.
+
 ### Numbers for issue files
 
 Every issue file has a number, from the same sequence as the repository's database issues and
