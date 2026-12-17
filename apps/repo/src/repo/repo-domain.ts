@@ -34,6 +34,7 @@ import * as ForksSql from "../forks/forks-sql.ts";
 import { routeExport } from "../export/export-http.ts";
 import { routeRestore } from "../export/restore-http.ts";
 import * as ExportSql from "../export/export-sql.ts";
+import * as ExportOps from "../export/export-ops.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlap } from "../overlap/overlap-http.ts";
@@ -308,7 +309,10 @@ class RepoDomain extends DurableObject<Env> {
   initContext(): Repo.Context | undefined {
     // Never constructed (or wiped): nothing to read, and nothing written (lib/migrate.ts hasTable).
     if (!hasTable(this.ctx.storage.sql, "repo")) return undefined;
-    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    // Once a wake, a deploy's migrations with no export snapshot in their way (ExportOps.migrate).
+    if (this.context === undefined)
+      ExportOps.migrate(this.ctx.storage, MIGRATIONS);
+    else applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const entity = RepoSql.select(this.ctx.storage.sql);
     if (entity === undefined) return undefined;
     if (this.context !== undefined) {
@@ -362,7 +366,7 @@ class RepoDomain extends DurableObject<Env> {
           .route,
         opened,
       );
-      return json(codeVersionOf(this.env.VERSION));
+      return json(codeVersionOf(this.env.VERSION, this.env.GITHOST_COMMIT));
     }
     if ((segment === "restore" || segment === "purge") && isPathEnd(rest))
       return this.routeDeleted(routing, opened, segment);
@@ -478,7 +482,7 @@ class RepoDomain extends DurableObject<Env> {
     const now = Date.now();
     if (routing.request.method === "POST") {
       requireService(opened, CONSTRUCT);
-      applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+      ExportOps.migrate(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
       const { def, reservationId, fork, act, makers, cause, restorer } =
         Messages.parseConstruct(body);

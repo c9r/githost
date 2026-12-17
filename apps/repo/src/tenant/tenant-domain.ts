@@ -638,7 +638,8 @@ class TenantDomain extends DurableObject<Env> {
     requireAccepted(route, opened);
     const key = route.method + " " + route.path;
     // Which code answers (serving.ts), before anything is read or migrated.
-    if (key === "GET /version") return json(codeVersionOf(this.env.VERSION));
+    if (key === "GET /version")
+      return json(codeVersionOf(this.env.VERSION, this.env.GITHOST_COMMIT));
     if (key === "POST /") return this.construct(request);
     if (key === "DELETE /") {
       await this.ctx.storage.deleteAlarm();

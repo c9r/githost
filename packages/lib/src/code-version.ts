@@ -3,6 +3,11 @@
 // from. A Durable Object can keep answering on the earlier upload for minutes after a deploy
 // reports every Worker on the new one, so the deploy asks the objects themselves (`GET /version`)
 // before it calls the instance done. Pure, so a front's entry and a Domain share it.
+//
+// A version made by a secret's change (wrangler secret put or bulk) carries the previous one's
+// bindings but not its tag, so the deploy also sets the commit as a plain variable, GITHOST_COMMIT,
+// which such a version keeps. Every reader passes both here, so /healthz/version, /api/instance, the
+// objects' GET /version and the engine's backup agree on what's deployed after a secret's change.
 
 /** The binding, as far as this reads it (the runtime's WorkerVersionMetadata satisfies it). */
 interface VersionMetadata {
@@ -19,11 +24,21 @@ interface CodeVersion {
   readonly id: string | null;
 }
 
-function codeVersionOf(binding: VersionMetadata | undefined): CodeVersion {
-  if (binding === undefined) return { tag: null, id: null };
+/**
+ * What's deployed: the version's tag, or, where a secret's change left it without one, `commit`
+ * (the Worker's GITHOST_COMMIT). The tag wins whenever there is one, so a stale variable never
+ * overrides it. The id is the version's own either way.
+ */
+function codeVersionOf(
+  binding: VersionMetadata | undefined,
+  commit: string | undefined,
+): CodeVersion {
+  const tagged =
+    binding !== undefined && binding.tag !== "" ? binding.tag : undefined;
+  const kept = commit?.trim();
   return {
-    tag: binding.tag === "" ? null : binding.tag,
-    id: binding.id === "" ? null : binding.id,
+    tag: tagged ?? (kept !== undefined && kept !== "" ? kept : null),
+    id: binding === undefined || binding.id === "" ? null : binding.id,
   };
 }
 
