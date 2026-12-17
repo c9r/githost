@@ -131,11 +131,10 @@ const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null
     )}
     {total > 0 && !everyone && (
       <p class="ag-lede">The {plural(total, "agent")} you answer for{also !== null && <>, yours and {also.org}'s</>}: {[
-        ...(grouped.ready.length > 0 ? [`${grouped.ready.length} ${grouped.ready.length === 1 ? "is" : "are"} ready for you`] : []),
         `${grouped.working.length} working`,
         ...(grouped.asleep.length > 0 ? [`${grouped.asleep.length} asleep`] : []),
         ...(grouped.idle.length > 0 ? [`${grouped.idle.length} not running`] : []),
-      ].map((part, i, all) => <>{i > 0 && (i === all.length - 1 ? (all.length > 2 ? ", and " : " and ") : ", ")}<strong>{part}</strong></>)}.</p>
+      ].map((part, i, all) => <>{i > 0 && (i === all.length - 1 ? (all.length > 2 ? ", and " : " and ") : ", ")}<strong>{part}</strong></>)}.{grouped.ready.length > 0 && <> <strong>{grouped.ready.length} {grouped.ready.length === 1 ? "is" : "are"} ready for you.</strong></>}</p>
     )}
     {total > 0 ? (
       <>
@@ -160,18 +159,24 @@ const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null
         {[
           { key: "asleep", title: "Asleep", rows: grouped.asleep, words: "finished or waiting for something" },
           { key: "idle", title: "Not running", rows: grouped.idle, words: "with no session" },
-        ].filter((f) => f.rows.length > 0).map((f) => (
-          <section aria-labelledby={`${f.key}-h`} class="ag-sec">
-            <h2 id={`${f.key}-h`} class="ag-h">{f.title}</h2>
-            {f.rows.some(standsOut) && <ul class="ag-sheet">{f.rows.filter(standsOut).map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>}
-            {f.rows.some((r) => !standsOut(r)) && (
-              <details class="ag-fold">
-                <summary><span><strong>{plural(f.rows.filter((r) => !standsOut(r)).length, f.rows.some(standsOut) ? "more agent" : "agent")}</strong> {f.words}: {namesOf(f.rows.filter((r) => !standsOut(r)))}</span> <span class="ag-show" aria-hidden="true"></span></summary>
-                <ul class="ag-sheet">{f.rows.filter((r) => !standsOut(r)).map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
-              </details>
-            )}
-          </section>
-        ))}
+        ].filter((f) => f.rows.length > 0).map((f) => {
+          // A fold of one costs as much as its row: then the row shows.
+          const quiet = f.rows.filter((r) => !standsOut(r));
+          const folded = quiet.length > 1 ? quiet : [];
+          const shownRows = f.rows.filter((r) => !folded.includes(r));
+          return (
+            <section aria-labelledby={`${f.key}-h`} class="ag-sec">
+              <h2 id={`${f.key}-h`} class="ag-h">{f.title}</h2>
+              {shownRows.length > 0 && <ul class="ag-sheet">{shownRows.map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>}
+              {folded.length > 0 && (
+                <details class="ag-fold">
+                  <summary><span><strong>{plural(folded.length, shownRows.length > 0 ? "more agent" : "agent")}</strong> {f.words}: {namesOf(folded)}</span> <span class="ag-show" aria-hidden="true"></span></summary>
+                  <ul class="ag-sheet">{folded.map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
+                </details>
+              )}
+            </section>
+          );
+        })}
         {work.moreReady && <p class="ag-foot ink-links">More is ready for you than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
         <Pagination label="Agents pages" previous={agentLinks.previous} following={agentLinks.next} />
       </>

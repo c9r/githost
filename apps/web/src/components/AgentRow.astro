@@ -96,7 +96,8 @@ const liveSession = session !== undefined && session.state !== "none" && session
   .agent-none { font-size: var(--text-sm); line-height: 24px; color: var(--fg-muted); }
   .agent-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: var(--text-meta); color: var(--fg-muted); overflow-wrap: anywhere; }
   .agent-meta:empty { display: none; }
-  .agent-meta > :global(* + *)::before { content: "·"; margin-right: var(--space-2); color: var(--fg-subtle); }
+  /* The dot ends a part, so a part that wraps starts its line clean. */
+  .agent-meta > :global(:not(:last-child))::after { content: "·"; margin-left: var(--space-2); color: var(--fg-subtle); }
   .agent-meta a { text-decoration: underline; text-decoration-color: var(--border-default); }
   .agent-meta a.agent-state { text-decoration: none; }
   .agent-open { display: flex; flex-direction: column; margin-top: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-subtle); font-size: var(--text-sm); line-height: var(--lh-normal); overflow-wrap: anywhere; }
