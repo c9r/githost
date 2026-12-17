@@ -11,7 +11,7 @@
  */
 import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
-import { blockerChecks, checksFailing, headBranch, kindOf, ms, queueAbilities, sentenceName } from "../../lib/collab";
+import { blockerChecks, checksFailing, headBranch, kindOf, ms, names, queueAbilities, sentenceName } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
 import { commitPath, pullCommitPath, jobPath, queuePath, repoSettingsPath, short, treePath } from "../../lib/format";
 import type { IconName } from "../icons";
@@ -100,6 +100,18 @@ const rowOf = (b: Blocker): Row =>
     : b.rule === "strict"
       ? { cls: "wait", icon: "alert", lead: "", names: [], tail: `Merge or rebase ${REF} into it and push, so checks run on what will land.` }
       : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
+// What holds it, named in the headline's line rather than counted ("1 requirement not met" left the
+// reader to find which): a few words per blocker, its row below saying what to do.
+const shortOf = (b: Blocker): string =>
+  b.rule === "required_check_source"
+    ? "A required check must be run by githost"
+    : b.rule === "required_status_checks"
+      ? blockerChecks(b).length > 0
+        ? `${b.reason === "checks failing" ? "Failing" : "Waiting on"} ${names(blockerChecks(b))}`
+        : b.reason === "checks failing" ? "Required checks failing" : "Required checks running"
+      : b.rule === "strict"
+        ? `Behind ${REF}`
+        : `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}`;
 const approved = reviews.filter((r) => r.state === "APPROVED");
 const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
 const conflict = pull.mergeable === false;
@@ -123,7 +135,7 @@ const why = (m: M) => {
   return c?.state === "conflict" ? `conflicts${c.conflicts?.length ? ` in ${c.conflicts.join(", ")}` : ""}` : c?.state === "unavailable" ? "too many commits to replay one by one" : c?.state === "fast-forward" && m === "rebase" ? "a fast-forward: the base moves to the head" : null;
 };
 const rebaseNote = `This conflicts with \`${pull.base.ref}\`${pull.conflicts?.length ? ` in ${pull.conflicts.join(", ")}` : ""}. Please rebase onto \`${pull.base.ref}\` and push.`;
-// The headline's tone and how many requirements are not met (rows not yet ok).
+// The headline's tone, from the rows not yet ok.
 // Reviews hold the merge only when the base's rule asks for them (a review blocker); a protected
 // branch whose rule has no reviews needs none.
 const reviewsOk = !changes.length && !reviewBlock.length;
@@ -133,10 +145,8 @@ const failing = !conflict && checksFailing(pull);
 // A draft leads: it can't merge until its author marks it ready, whatever else holds it (the Next
 // line above says the same).
 const headline = can.ok ? "Ready to merge" : pull.draft ? "This pull request is still a draft" : conflict ? `Conflicts with ${REF}` : failing ? "Required checks are failing" : changes.length ? "Changes requested" : needMore || reviewBlock.length ? "Review required" : "Merging is blocked";
-const open = reviewsOk ? 0 : 1;
-const left = open + others.length + (pull.draft ? 1 : 0) + (conflict ? 1 : 0);
 const tone = can.ok ? "ok" : pull.draft ? "wait" : conflict || failing || changes.length ? "bad" : "wait";
-const sub = can.ok ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${REF} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : left > 0 ? `${left === 1 ? "1 requirement" : `${left} requirements`} not met.` : "You can't merge this pull request.";
+const sub = can.ok ? "All requirements are met." : pull.draft ? "It can't merge until it's marked ready for review." : conflict ? `Rebase onto ${REF} to resolve them.` : failing ? "Merging waits for them to pass at this head." : changes.length ? "Merging waits for the next push." : needMore || reviewBlock.length ? "An approving review of this head is required." : others.length > 0 ? `${others.map(shortOf).join("; ")}.` : "You can't merge this pull request.";
 const branch = headBranch(pull);
 const title = `Merge pull request #${pull.number}${branch !== undefined ? ` from ${branch}` : ""}`;
 // A merge queue base (docs/api/pulls.md "Merge queue"): merging is "Merge when ready", and once queued
