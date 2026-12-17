@@ -725,6 +725,78 @@ describe("record: keeping the index", () => {
     expect(out.after).toEqual(["issues/a.md", "issues/b.md", "issues/new.md"]);
     expect(out.noted).toEqual([true, false]);
   });
+  it("keeps what githost wrote after a diff's tip when that diff lands later, and takes the next one that reaches it", async () => {
+    // The board's edit-then-delete (sys-battery, 2026-12-17): a pass that read main before githost's
+    // own edit landed must not put the comment's old blob back over the edit's, or the delete that
+    // follows names a stale base and is refused.
+    const OLD = "e".repeat(40);
+    const NEW = "9".repeat(40);
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [issue("issues/a.md", { oid: OLD })])),
+            // Read at B, answered after githost's commit moved main to C.
+            full(
+              B,
+              index(
+                B,
+                [issue("issues/a.md", { oid: OLD, body: "Older." })],
+                "diff",
+              ),
+            ),
+            // The pass that reaches C.
+            full(
+              C,
+              index(
+                C,
+                [issue("issues/a.md", { oid: NEW, body: "Newer." })],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      const { sql } = access.context;
+      const oid = () =>
+        RecordSql.selectFileRow(sql, "record_files", "issues/a.md")?.oid;
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      // githost's own commit, noted as record-writes notes one, and main moved to it.
+      RecordSql.noteWas(sql, "issues/a.md");
+      RecordOps.put(
+        sql,
+        "record_files",
+        issue("issues/a.md", { oid: NEW, body: "Newer." }) as Parameters<
+          typeof RecordOps.put
+        >[2],
+        "noted",
+        (): Record_.Who => ({ accountId: null, name: "ines" }),
+        T0 + 15,
+      );
+      push(access, B, C, T0 + 20);
+      await RecordOps.compute(access, T0 + 30);
+      const behind = {
+        oid: oid(),
+        // What the next pass compares with: the file as the behind diff read it, so its change
+        // isn't told again.
+        was: RecordSql.selectNotedWas(sql, "issues/a.md")?.body,
+      };
+      await RecordOps.compute(access, T0 + 40);
+      return {
+        behind,
+        caught: {
+          oid: oid(),
+          noted: RecordSql.selectNotedWas(sql, "issues/a.md") !== undefined,
+        },
+      };
+    });
+    expect(out.behind).toEqual({ oid: NEW, was: "Older." });
+    expect(out.caught).toEqual({ oid: NEW, noted: false });
+  });
 });
 
 describe("record: reading it", () => {
