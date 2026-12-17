@@ -137,6 +137,14 @@ fn creds_of(st: &State) -> HashMap<String, (String, String)> {
         .collect()
 }
 
+fn live_of(st: &State) -> Vec<String> {
+    st.sessions
+        .values()
+        .filter(|s| s.state == "running")
+        .map(|s| s.session.clone())
+        .collect()
+}
+
 fn running_in(st: &State) -> usize {
     st.sessions
         .values()
@@ -422,6 +430,8 @@ pub struct Runner {
     /// What a credential lookup reads, by nonce: (session, login). Replaced whole on every change
     /// to `state`, so a lookup takes no lock a job or a write holds.
     creds: RwLock<Arc<HashMap<String, (String, String)>>>,
+    /// The sessions running, for the web sign-in door, replaced as `creds` is.
+    live: RwLock<Arc<Vec<String>>>,
     /// When a helper last asked for each session's token (the wake check reads it).
     helper_at: Mutex<HashMap<String, i64>>,
     tokens: Mutex<HashMap<String, Token>>,
@@ -810,6 +820,7 @@ impl Runner {
             claude,
             exe,
             creds: RwLock::new(Arc::new(creds_of(&state))),
+            live: RwLock::new(Arc::new(live_of(&state))),
             state: Mutex::new(state),
             state_gen: AtomicU64::new(0),
             saved: Mutex::new(0),
@@ -840,6 +851,7 @@ impl Runner {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let r = f(&mut g);
             *self.creds.write().unwrap() = Arc::new(creds_of(&g));
+            *self.live.write().unwrap() = Arc::new(live_of(&g));
             let at = self.state_gen.fetch_add(1, Ordering::SeqCst) + 1;
             (r, at, serde_json::to_vec_pretty(&*g).unwrap_or_default())
         };
@@ -1084,6 +1096,60 @@ impl Runner {
         Err(last)
     }
 
+    /// Whether this runner opens the web sign-in door (web_door.rs): only in githost's container,
+    /// whose loopback is one agent's, running one session at a time. A container that could run
+    /// more than one would need a door per session, so it opens none.
+    pub fn web_door(&self) -> bool {
+        self.cfg.container.is_some() && self.cfg.capacity == 1
+    }
+
+    /// Open the web sign-in door, where `web_door` says to. Failing to is a warning: the agent
+    /// works on, signed out of githost's pages.
+    fn open_web_door(self: &Arc<Self>) {
+        if !self.web_door() {
+            return;
+        }
+        let me = self.clone();
+        let opened = crate::web_door::serve(
+            crate::web_door::PORT,
+            self.cfg.host().to_string(),
+            move |next| me.web_session(next),
+        );
+        if let Err(e) = opened {
+            let w = format!(
+                "the web sign-in door at 127.0.0.1:{}: {e}",
+                crate::web_door::PORT
+            );
+            record(&self.home, json!({ "warning": w }));
+            self.warnings.lock().unwrap().push(w);
+        }
+    }
+
+    /// A sign-in for the browser of the one session running here, landing on `next`.
+    fn web_session(&self, next: &str) -> crate::web_door::Signed {
+        let live = self.live.read().unwrap().clone();
+        let session = match live.as_slice() {
+            [s] => s.clone(),
+            [] => {
+                return Err((
+                    503,
+                    "no session is running in this container to sign in".into(),
+                ));
+            }
+            _ => {
+                return Err((
+                    409,
+                    "more than one session runs here, so the door can't tell whose browser this is"
+                        .into(),
+                ));
+            }
+        };
+        let token = self
+            .token_for(&session)
+            .map_err(|e| (502, format!("the session's credential: {e}")))?;
+        Client::new(self.cfg.host(), &token.token).web_session(&session, next)
+    }
+
     /// The environment `claude` runs in, from nothing: never CLAUDECODE, CLAUDE_CODE_* or AI_AGENT
     /// from wherever the runner was started.
     pub fn base_env(&self) -> Vec<(String, String)> {
@@ -1175,6 +1241,13 @@ impl Runner {
             ("GIT_TERMINAL_PROMPT", "0".into()),
         ] {
             env.insert(k.into(), v.into());
+        }
+        if self.web_door() {
+            // Where its browser signs in to githost's pages as the agent (web_door.rs).
+            env.insert(
+                "GITHOST_SIGNIN".into(),
+                crate::web_door::address(crate::web_door::PORT).into(),
+            );
         }
         // The platform's settings (handover §1): no worktree isolation (E28), no auto-memory (E30),
         // a sandbox writing only the agent's folder that can reach the runner's socket. Chrome is
@@ -1374,12 +1447,7 @@ impl Runner {
             )
         };
         if let Some(g) = &job.goal {
-            let repo = g["repo"].as_str().unwrap_or("");
-            if let Some(n) = g["number"].as_u64() {
-                p += &format!("\nYour goal: {repo}#{n}.");
-            } else if let Some(path) = g["path"].as_str() {
-                p += &format!("\nYour goal: {repo}, {path}.");
-            }
+            p += &goal_line(g);
         }
         // Nobody answers this session's terminal (the first run's turns ended in questions and
         // sat blocked).
@@ -3184,6 +3252,7 @@ impl Runner {
     pub fn run(self: &Arc<Self>) -> Res<()> {
         std::fs::create_dir_all(self.root()).map_err(|e| e.to_string())?;
         self.bind_helper()?;
+        self.open_web_door();
         self.adopt();
         record(
             &self.home,
@@ -3318,9 +3387,49 @@ impl Runner {
     }
 }
 
+/// The first prompt's line for a job's goal: an issue, an issue file, or words alone, and an issue's
+/// or file's words after it. Empty when it names none of these.
+fn goal_line(g: &serde_json::Value) -> String {
+    let repo = g["repo"].as_str().unwrap_or("");
+    let text = g["text"].as_str().map(str::trim).filter(|t| !t.is_empty());
+    let named = if let Some(n) = g["number"].as_u64() {
+        Some(format!("{repo}#{n}"))
+    } else {
+        g["path"].as_str().map(|path| format!("{repo}, {path}"))
+    };
+    match (named, text) {
+        (Some(named), Some(text)) => format!("\nYour goal: {named}: {text}"),
+        (Some(named), None) => format!("\nYour goal: {named}."),
+        (None, Some(text)) => format!("\nYour goal: {text}"),
+        (None, None) => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_goal_line_names_an_issue_a_file_or_words() {
+        let line = |v: serde_json::Value| goal_line(&v);
+        assert_eq!(
+            line(serde_json::json!({"repo": "o/r", "number": 4})),
+            "\nYour goal: o/r#4."
+        );
+        assert_eq!(
+            line(serde_json::json!({"repo": "o/r", "path": "issues/x.md"})),
+            "\nYour goal: o/r, issues/x.md."
+        );
+        assert_eq!(
+            line(serde_json::json!({"text": " Ship the login page. "})),
+            "\nYour goal: Ship the login page."
+        );
+        assert_eq!(
+            line(serde_json::json!({"repo": "o/r", "number": 4, "text": "the mobile half"})),
+            "\nYour goal: o/r#4: the mobile half"
+        );
+        assert_eq!(line(serde_json::json!({})), "");
+    }
 
     /// githost's storage, away for the first `away` writes.
     struct Away {

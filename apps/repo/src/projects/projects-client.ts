@@ -281,8 +281,63 @@ async function setFolder(
   ).json<Projects.ProjectVal>();
 }
 
+async function listViews(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.FramedViews> {
+  return (
+    await callProject(access, projectId, "GET", "/views")
+  ).json<Projects.FramedViews>();
+}
+
+async function getView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "GET", "/views/" + seg(number))
+  ).json<Projects.FramedView>();
+}
+
+async function createView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  c: Projects.ViewCreate,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "POST", "/views", c)
+  ).json<Projects.FramedView>();
+}
+
+async function patchView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  p: Projects.ViewPatch,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "PATCH", "/views/" + seg(number), p)
+  ).json<Projects.FramedView>();
+}
+
+async function deleteView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "DELETE", "/views/" + seg(number))
+  ).json<Projects.FramedView>();
+}
+
 export type { ItemWrite };
 export {
+  createView,
+  deleteView,
+  getView as view,
+  listViews as views,
+  patchView,
   addDraft,
   addItem,
   changed,

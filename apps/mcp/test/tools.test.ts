@@ -2107,7 +2107,7 @@ describe("each tool", () => {
       dropped,
     });
     expect(String(at(r.body, "result", "structuredContent", "ask"))).toContain(
-      "You no longer say \"Nobody calls it.\" (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know, and name it in that one's answers.",
+      'You no longer say "Nobody calls it." (status 3, belief 2). Was it confirmed, found wrong, or no longer relevant? If this status doesn\'t already say, say so in your next one, with how you know; if your status tool takes `answers`, name it there too.',
     );
     // A belief named as answered that the status doesn't drop is said back, so a typo shows.
     const answered = await callTool(w, agent, "status", {
@@ -4325,6 +4325,34 @@ describe("the supervisor tools", () => {
     expect(at(asked?.body, "names")).toEqual([
       { owner: "mona", name: "secret" },
     ]);
+  });
+
+  it("agents shows a goal in words to whoever answers for the agent, in an organization's tree too, and to no other member", async () => {
+    const words = '"Find why the carriers drop at night"';
+    const seen = async (mayStart: boolean, args: Record<string, unknown>) => {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path.startsWith("/agents?")
+            ? {
+                status: 200,
+                body: {
+                  agents: [
+                    { ...SCOUT_IN_TREE, goal: words, mayStart },
+                    { ...SCOUT_IN_TREE, goal: null, mayStart },
+                  ],
+                  next: null,
+                } satisfies Agents.TreePage,
+              }
+            : accountAnswer(s),
+        reads: answerFor,
+        tenant: tenantAnswer,
+      });
+      const r = await callTool(w, w.accounts.person.token, "agents", args);
+      return at(r.body, "result", "structuredContent", "agents", 0, "on");
+    };
+    expect(await seen(true, {})).toBe(words);
+    expect(await seen(true, { org: "acme" })).toBe(words);
+    expect(await seen(false, { org: "acme" })).toBeNull();
   });
 
   it("timeline reads the tree below the caller in one read at its home, leaving out pushes it can't read", async () => {

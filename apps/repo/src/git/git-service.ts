@@ -67,7 +67,7 @@ import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
 import { SKIP_OPTION } from "../pushhooks/pushhooks.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
 import { answer, answerAfter, type Part } from "./git-answer.ts";
-import { followPack } from "./follow.ts";
+import { followAnswer } from "./follow.ts";
 import { HEAD_CALLS } from "@githost/engine/flights";
 import { Lines, LINES } from "./git-lines.ts";
 import {
@@ -247,9 +247,8 @@ async function built(
   const lines = [
     line({ engine: { bytes: r.lines.byteLength, sideband: r.sideband } }),
     r.lines,
-    line({ pack: true }),
   ];
-  if (r.kind === "stream") return [...lines, r.pack];
+  if (r.kind === "stream") return [...lines, line({ pack: true }), r.pack];
   const served = b.served;
   const open = (from: number) =>
     served === null
@@ -261,9 +260,16 @@ async function built(
           hash: r.flight.hash,
           from,
         });
+  // The pack line comes from the follow, after the engine's count of what goes in it.
   return [
     ...lines,
-    followPack({ bucket: env.packs, repo, plan: r.flight, open }),
+    followAnswer(
+      { bucket: env.packs, repo, plan: r.flight, open },
+      {
+        progress: (text) => line({ progress: text }),
+        pack: line({ pack: true }),
+      },
+    ),
   ];
 }
 

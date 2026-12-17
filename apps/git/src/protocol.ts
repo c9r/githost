@@ -251,6 +251,9 @@ function engineMax(band: 0 | 1 | 2): number {
 /** repo's answer broke its own format: a bug to surface, never a cut to retry. */
 export class MalformedAnswer extends Error {}
 
+/** An empty band-1 packet: zero pack bytes, which git's demuxer takes as a keepalive. */
+const KEEPALIVE = new Uint8Array([0x30, 0x30, 0x30, 0x35, 0x01]);
+
 /**
  * /git/fetch's answer (NDJSON head lines, then bytes) as the client reads it. A refusal can only be
  * the first line, and index.ts reads that one before choosing a status, so here it's an error.
@@ -330,7 +333,9 @@ export function renderFetch(
             // The answer broke before its pack began (a deploy resetting the object that relays it, a
             // dropped connection). Unsaid, git reads the bare end as "bad pack header" or "early EOF".
             const why = error instanceof Error ? error.message : String(error);
-            if (sectioned && max > 0) return cutShort(c, why);
+            // Past the engine's bytes, which opened the packfile section on its sideband, as inside
+            // repo's own section: band 3, git prints why.
+            if ((sectioned || engined) && max > 0) return cutShort(c, why);
             if (sectioned || engined || error instanceof MalformedAnswer)
               throw error;
             c.enqueue(
@@ -342,7 +347,7 @@ export function renderFetch(
           }
           if (line === null) {
             // Inside the packfile section with no pack yet: the answer ended early, which no error said.
-            if (sectioned && max > 0)
+            if ((sectioned || engined) && max > 0)
               return cutShort(c, "it ended before the pack");
             return c.close();
           }
@@ -357,6 +362,13 @@ export function renderFetch(
             return c.close();
           }
           if ("progress" in line) {
+            // Inside the packfile section, an empty line, or any line to a client that asked for no
+            // progress, is git's own keepalive (upload-pack's uploadpack.keepAlive): an empty band-1
+            // packet, so a long count with nothing said isn't a response idle to every hop between.
+            // Never before the section, where git reads pkt-lines and a band byte is an error.
+            const inPack = (sectioned || engined) && max > 0;
+            if (inPack && (!progress || line.progress === ""))
+              return c.enqueue(KEEPALIVE);
             if (progress && max > 0)
               return c.enqueue(sideband(encoder.encode(line.progress), max, 2));
             continue;
