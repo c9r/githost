@@ -114,6 +114,26 @@ describe("a pull merged by a push to its base", () => {
     });
   });
 
+  it("keeps the size it merged with, not the zeros counted once the base holds it (#68)", async () => {
+    await withCollab(async (access) => {
+      const n = world(access);
+      const size = { commits: 2, files: 3, additions: 40, deletions: 5 };
+      MergeOps.recordCheck(access, n, check(H1, A), size);
+      pushMain(access, H1, T0 + 5);
+      MergeOps.recordCheck(access, n, check(H1, H1), none);
+      const { sql } = access.context;
+      const sized = () => {
+        const p = PullsSql.selectRow(sql, n);
+        return [p?.commits, p?.changedFiles, p?.additions, p?.deletions];
+      };
+      expect(PullsSql.selectRow(sql, n)?.mergedAt).toBe(T0 + 5);
+      expect(sized()).toEqual([2, 3, 40, 5]);
+      // A later compute of the merged pull counts nothing either: the size stays.
+      MergeOps.recordCheck(access, n, { ...check(H1, H1), at: T0 + 20 }, none);
+      expect(sized()).toEqual([2, 3, 40, 5]);
+    });
+  });
+
   it("is merged by whichever push came last, the base's or the head's", async () => {
     for (const headLast of [false, true])
       await withCollab(async (access) => {
