@@ -431,12 +431,13 @@ export function userSettingsNav(
       href: settingsPath("sign-in"),
       enabled: viewer.human !== false,
     },
+    // An agent signed in makes no tokens of its own, and holds no runners: a person does both for it.
     {
       key: "tokens",
       label: "Tokens",
       icon: "key",
       href: settingsPath("tokens"),
-      enabled: true,
+      enabled: viewer.human !== false,
     },
     {
       key: "connections",
@@ -457,7 +458,7 @@ export function userSettingsNav(
       label: "Where agents run",
       icon: "device-desktop",
       href: settingsPath("runners"),
-      enabled: true,
+      enabled: viewer.human !== false,
     },
     {
       key: "billing",

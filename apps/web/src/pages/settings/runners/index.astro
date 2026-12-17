@@ -16,6 +16,8 @@ import { viewerRef } from "../../../lib/account/read";
 import type { Runner } from "../../../lib/sessions";
 
 const { services, me } = Astro.locals;
+// An agent holds no runners (auth refuses it), so its own runners page is not there for it.
+if (me?.kind !== "user") return Astro.rewrite("/404");
 const here = runnersPath();
 // Your own: your account's id; the login only labels the rows' owner.
 const owner = { id: viewerRef(services).accountId, login: me?.name ?? "", type: "User" as const };
