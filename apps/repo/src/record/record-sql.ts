@@ -19,6 +19,7 @@ import migration0011 from "../../migrations/record/0011-changed-keys.sql";
 import migration0012 from "../../migrations/record/0012-workers.sql";
 import migration0013 from "../../migrations/record/0013-unfound.sql";
 import migration0014 from "../../migrations/record/0014-no-decisions.sql";
+import migration0015 from "../../migrations/record/0015-rewritten.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -41,6 +42,7 @@ const migrations: readonly Migration[] = [
   { aspect: "record", version: 12, name: "workers", sql: migration0012 },
   { aspect: "record", version: 13, name: "unfound", sql: migration0013 },
   { aspect: "record", version: 14, name: "no-decisions", sql: migration0014 },
+  { aspect: "record", version: 15, name: "rewritten", sql: migration0015 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -447,6 +449,20 @@ function selectUnfound(
       limit,
     )
     .toArray();
+}
+
+/**
+ * Every row's adding and changing commits forgotten, for the passes to seek again: the history they
+ * named was rewritten (record migration 15 did the same once).
+ */
+function forgetCommits(sql: SqlStorage): void {
+  for (const table of ["record_files", "record_files_next"] as const)
+    sql.exec(
+      "UPDATE " +
+        table +
+        " SET added_sha = NULL, added_at = NULL, added_by = NULL, " +
+        "changed_sha = NULL, changed_at = NULL, changed_by = NULL",
+    );
 }
 
 /** A file's adding commit, found later (applyFound): only where the row has none. */
@@ -1507,6 +1523,7 @@ export {
   noteWas,
   setNotedWas,
   selectNotedWas,
+  forgetCommits,
   selectUnfound,
   fillAdded,
   fillChanged,

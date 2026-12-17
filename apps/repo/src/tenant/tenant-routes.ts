@@ -309,15 +309,6 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "POST",
-    path: "/reach/together",
-    accepts: [service(["repo"], "authorize")],
-    subrequests: 0,
-    summary:
-      "{accounts: [a, b]} to whether one repository here gave each a role (its owner's, an organization's owner's, a team's or a direct grant; never public or base read), and the other Tenants each stands in when homed here (≤200): an Inbox's check of who may message whom across owners.",
-  },
-  {
-    aspect: "reach",
-    method: "POST",
     path: "/reach/roles",
     whileStopped: true,
     accepts: [

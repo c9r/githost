@@ -11,6 +11,7 @@ import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminAccounts from "./admin/admin-accounts.ts";
 import * as LegacyAccounts from "./rest/legacy-accounts-ops.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
+import * as AdminBackup from "./admin/admin-backup.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminCaps from "./admin/admin-caps.ts";
 import * as AdminRefused from "./admin/admin-refused.ts";
@@ -238,6 +239,12 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
       : notAllowed();
   if (s.length === 2 && s[0] === "export" && s[1] === "accounts")
     return get ? await AdminLists.getAccountsExport(call) : notAllowed();
+  if (s.length === 1 && s[0] === "backup")
+    return get
+      ? await AdminBackup.getBackup(call)
+      : routing.request.method === "POST"
+        ? await AdminBackup.postBackup(call)
+        : notAllowed();
   if (s.length === 1 && s[0] === "pitr")
     return routing.request.method === "POST"
       ? await AdminPitr.postPitr(call)

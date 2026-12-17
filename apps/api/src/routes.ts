@@ -130,6 +130,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "GET",
+    path: "/api/admin/backup",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The instance's scheduled backup: after the caller and auth's site-admin (1), the engine's GET /backup on S(api, backup) for them (1). 200 {running, last: {startedAt, sha, ended?: {at, ok, why}} | null, report: {at, sha, accounts, done, failed: [{what, error}], uploaded, stopped} | null}; the report names repositories.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/backup",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Start the scheduled backup now (?force=1 passes over the schedule, never over a run that's going): after the caller and auth's site-admin (1), the engine's POST /backup/run on S(api, backup) for them (1). 200 {started: true, sha} or {started: false, why}, in the cron's words; 400 for another force.",
+  },
+  {
+    aspect: "admin",
     method: "POST",
     path: "/api/admin/pitr",
     accepts: [raw],
@@ -4934,7 +4952,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{text}: a message to one of your own or someone you share a repository with, 1 to 16,384 bytes, never to yourself (422): the recipient by login (1), the Inbox's POST /messages at the recipient on the caller's seal (1), which decides who may. A retired agent's goes to who stands in for it, and the answer names them. 201.",
+      "{text}: a message to anyone (a person or an agent, or your own login, as a handover), 1 to 16,384 bytes: the recipient by login (1), the Inbox's POST /messages at the recipient on the caller's seal (1), which decides who may. A retired agent's goes to who stands in for it, and the answer names them. 201.",
   },
   {
     aspect: "principals",

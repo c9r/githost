@@ -418,17 +418,6 @@ async function tenantRoles(
   ).json<Reach.RolesAnswer>();
 }
 
-/** `POST /reach/together` (repo `authorize`). */
-async function tenantTogether(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-  body: Reach.TogetherBody,
-): Promise<Reach.TogetherAnswer> {
-  return (
-    await callTenant(access, ref, "POST", "/reach/together", body)
-  ).json<Reach.TogetherAnswer>();
-}
-
 /** `POST /reach/teams/which` (repo `teams`): slugs to the org's team ids. 422 `too-many-slugs`. */
 async function tenantTeamsWhich(
   access: Tenant.DomainAccess,
@@ -1716,7 +1705,6 @@ export {
   tenantReviews as reviews,
   tenantRole as role,
   tenantRoles as roles,
-  tenantTogether as together,
   bulkTenantAccess as bulkAccess,
   tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,

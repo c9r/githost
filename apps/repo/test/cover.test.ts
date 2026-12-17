@@ -37,9 +37,6 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
-// Tails are off on githost.ai (CoverOps.tails); their planning stays tested here.
-CoverOps.tails.on = true;
-
 const BASE = "1".repeat(40);
 const MAIN = "2".repeat(40);
 const NEXT = "3".repeat(40);
@@ -661,29 +658,6 @@ describe("a clone's cover", () => {
     );
     expect(got.tail.request.scope.keys).toContain(since.key);
     expect(got.tail.request.scope.keys).not.toContain(base.key);
-  });
-
-  it("serves no tail while tails are off: the engine builds the clone the packs since don't stream beside the cover", async () => {
-    await messy(976, []);
-    await baseAndRest(976);
-    const since = pack(976, 3, null, 1);
-    await inRepo(976, (c) => {
-      c.sql.exec(
-        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
-        NEXT,
-      );
-      listPack(c.sql, since, 2);
-    });
-    CoverOps.tails.on = false;
-    try {
-      const got = await (
-        await fetchPlan(976, cloneHead(976, [NEXT, BASE]), false)
-      ).json<Record<string, unknown>>();
-      expect(got).not.toHaveProperty("tail");
-      expect(got).not.toHaveProperty("concat");
-    } finally {
-      CoverOps.tails.on = true;
-    }
   });
 
   it("drops the base once its own ref moves away, and the rest beside it, and asks for another base", async () => {
@@ -2065,6 +2039,7 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
     const asked: TailRequest[] = [];
     const uploads: unknown[] = [];
     let refuse = false;
+    let unanswered = false;
     // As the engine's answer came: in chunks, never joined.
     const TAIL = [new Uint8Array(30), new Uint8Array(10)];
     const engine: EnginePort = {
@@ -2098,7 +2073,11 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
         concat: (_, req, tail) => {
           concats.push(req);
           tails.push(tail);
-          return Promise.resolve(streamOf("PACK the cover and its tail"));
+          return unanswered
+            ? Promise.reject(
+                new Error("no answer to a concat with a tail in 30000 ms"),
+              )
+            : Promise.resolve(streamOf("PACK the cover and its tail"));
         },
       },
     };
@@ -2125,6 +2104,16 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
     expect(await refused.rest()).toBe("PACK the engine's");
     expect(uploads).toHaveLength(1);
     expect(concats).toHaveLength(1);
+
+    // The tail had, but the concat never answering (past its deadline): the engine's build too.
+    refuse = false;
+    unanswered = true;
+    const late = answerReader(await relayed(978, engine, head));
+    expect(await late.line()).toEqual({ stream: NEGOTIATED });
+    expect(await late.line()).toEqual({ pack: true });
+    expect(await late.rest()).toBe("PACK the engine's");
+    expect(uploads).toHaveLength(2);
+    expect(concats).toHaveLength(2);
   });
 });
 

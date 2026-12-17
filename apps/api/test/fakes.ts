@@ -4846,6 +4846,8 @@ interface FakeOptions {
   readonly project?: ((s: Sent) => Answer | undefined) | undefined;
   /** A repository's keys object's answers (undefined: 404). */
   readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
+  /** The engine's EngineService (the scheduled backup's /backup); 404 unless given. */
+  readonly engine?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Tenant answers, asked before the shared ones (undefined: not this test's). */
   readonly tenant?: ((s: Sent) => Answer | undefined) | undefined;
   /** The VERSION binding a deploy gives api (undefined: none, as in the Vitest pool). */
@@ -5049,6 +5051,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         getByName: (name: string) =>
           fakeStub("keys", name, sent, (st) => options.keys?.(st) ?? NOT_FOUND),
       },
+      EngineService: fakeStub(
+        "engine",
+        "",
+        sent,
+        (st) => options.engine?.(st) ?? NOT_FOUND,
+      ),
       ProjectDomain: {
         getByName: (name: string) =>
           fakeStub(
