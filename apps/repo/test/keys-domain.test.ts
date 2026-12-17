@@ -3126,6 +3126,62 @@ describe("the mirror", () => {
     ]);
   });
 
+  it("is taken from the mirror when someone but its giver gives the key a new value", async () => {
+    const repoId = await makeRepo();
+    const key = await save(repoId, { name: "MIRROR_TOKEN", where: GITHUB });
+    const keyAt = "/keys/" + String(key.number);
+    await ok(asPerson(repoId, "PUT", keyAt + "/mirror", {}));
+    const version = async () =>
+      (await ok(asPerson<Keys.View>(repoId, "GET", keyAt))).version;
+    // Its giver's own changes, a new value among them, leave it given.
+    await ok(
+      asPerson<Keys.View>(repoId, "PUT", keyAt, {
+        version: await version(),
+        value: VALUE + "2",
+      }),
+    );
+    expect(
+      (await ok(asPerson<Keys.View>(repoId, "GET", keyAt))).mirror,
+    ).toMatchObject({ givenBy: OWNER });
+    // Another person's change that keeps the value leaves it given too.
+    const byWriter = async (body: object) =>
+      ok(
+        call<Keys.View>(
+          keysOf(repoId),
+          await testSeal({
+            iss: "repo",
+            key: TEST_KEYS.repoPrivate,
+            sub: { kind: "service", purpose: "keys", for: WRITER },
+          }),
+          "PUT",
+          keyAt,
+          {
+            tenantId: OWNER,
+            generation: 0,
+            actor: actorFor(WRITER),
+            version: await version(),
+            value: null,
+            about: null,
+            where: null,
+            sure: false,
+            admin: true,
+            ...body,
+          },
+        ),
+      );
+    expect(
+      (await byWriter({ about: "Pushes the mirror" })).mirror,
+    ).toMatchObject({ givenBy: OWNER });
+    // Another person's new value is a key its giver never gave: the mirror has it no more.
+    const changed = await byWriter({ value: VALUE + "3" });
+    expect(changed.mirror).toBeNull();
+    expect(await mirrorKey(repoId, "MIRROR_TOKEN")).toEqual({
+      key: null,
+      givenBy: null,
+    });
+    expect(await pushes(repoId, [pushOf(changed)])).toEqual([false]);
+  });
+
   it("answers the key only while it's given, and pushes with it only then", async () => {
     const repoId = await makeRepo();
     const key = await save(repoId, { name: "MIRROR_TOKEN", where: GITHUB });
