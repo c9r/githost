@@ -1486,7 +1486,7 @@ describe("handing an agent on", () => {
     });
   });
 
-  it("tells a report why it moved and who moved it, for a reassign, not for a retirement", async () => {
+  it("tells a report why it moved and who moved it, for a reassign and a pass up a stop wrote before suspending moved no one, not for a retirement", async () => {
     await world();
     const lead = madeOf(
       await send(
@@ -1504,10 +1504,20 @@ describe("handing an agent on", () => {
     const sent = await within(lead.id, (c) => {
       const pending = TreeSql.selectMove(c.sql, worker.id);
       if (pending === undefined) throw new Error("no move");
+      const passed: TreeSql.Move = {
+        ...pending,
+        toId: ACCOUNTS.person,
+        chain: [ACCOUNTS.person],
+        kind: "passed",
+        byId: ACCOUNTS.person,
+        grant: null,
+        cause: null,
+      };
       const tree = AgentsSql.selectTree(c.sql, lead.id);
       if (tree === undefined) throw new Error("no tree");
       return {
         reassigned: TreeOps.rechainBodyOf(TreeOps.pendingMove(c, pending)),
+        passed: TreeOps.rechainBodyOf(TreeOps.pendingMove(c, passed)),
         retired: TreeOps.rechainBodyOf(TreeOps.retireMove(tree, worker.id)),
       };
     });
@@ -1535,6 +1545,16 @@ describe("handing an agent on", () => {
           cause,
         },
       },
+      passed: {
+        to: ACCOUNTS.person,
+        chain: [ACCOUNTS.person],
+        move: {
+          kind: "passed",
+          byId: ACCOUNTS.person,
+          from: lead.id,
+          cause: null,
+        },
+      },
       retired: { to: ACCOUNTS.person, chain: [ACCOUNTS.person] },
     });
     expect(TreeOps.parseRechain(sent.reassigned)).toEqual(sent.reassigned);
@@ -1542,17 +1562,11 @@ describe("handing an agent on", () => {
     expect(() =>
       TreeOps.parseRechain({ ...sent.retired, move: { kind: "retired" } }),
     ).toThrow();
-    // A stop passes no one up any more (githost#71): its kind is refused.
+    expect(TreeOps.parseRechain(sent.passed)).toEqual(sent.passed);
     expect(() =>
       TreeOps.parseRechain({
-        ...sent.reassigned,
-        move: { ...sent.reassigned.move, kind: "passed" },
-      }),
-    ).toThrow();
-    expect(() =>
-      TreeOps.parseRechain({
-        ...sent.reassigned,
-        move: { ...sent.reassigned.move, allotted: -1 },
+        ...sent.passed,
+        move: { ...sent.passed.move, from: -1 },
       }),
     ).toThrow();
     // The child takes it: the move is carried out with it.
