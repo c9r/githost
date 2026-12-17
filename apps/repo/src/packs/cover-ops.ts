@@ -433,6 +433,8 @@ async function reach(
   });
   if (asked === undefined) return;
   let unreached: string | undefined;
+  let checked = 0;
+  const started = Date.now();
   try {
     const granted = {
       ...(await grantFor(context, "code", null, asked.packs)),
@@ -444,6 +446,7 @@ async function reach(
         "reach",
         { oid: row.old, tips: asked.tips },
       );
+      checked += 1;
       if (!r.ok || !r.value.known) {
         unreached = `${row.ref} ${row.how}, ${r.ok ? "its tip reached by no clone ref" : `and the engine couldn't say: ${r.message}`}`;
         break;
@@ -452,22 +455,34 @@ async function reach(
   } catch (error) {
     unreached = `and the engine couldn't say: ${error instanceof Error ? error.message : String(error)}`;
   }
-  context.storage.transactionSync(() => {
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  const outcome = context.storage.transactionSync((): string => {
     const rest = CoverSql.selectCoverByJob(sql, message.jobId);
-    if (rest?.state !== "ready" || rest.checkingSeq === null) return;
+    if (rest?.state !== "ready" || rest.checkingSeq === null)
+      return "ended meanwhile";
     const now = Date.now();
     if (unreached !== undefined) {
       drop(sql, rest, `a ref moved away from what it holds: ${unreached}`, now);
       askIn(context, now);
-      return;
+      return `dropped: ${unreached}`;
     }
     CoverSql.setCleared(sql, rest.id, asked.through);
     CoverSql.setChecking(sql, rest.id, undefined);
     // What moved away while it was checked: its turn now.
     const after = CoverSql.selectCoverByJob(sql, message.jobId);
-    if (after !== undefined && suspend(context, after, now))
+    if (after === undefined) return "served again";
+    if (suspend(context, after, now)) {
       askIn(context, now);
+      return "dropped: more moved away meanwhile";
+    }
+    return CoverSql.selectCoverByJob(sql, message.jobId)?.checkingSeq === null
+      ? "served again"
+      : "checked again for what moved meanwhile";
   });
+  // How long the checks take on a real repository: the seconds span every engine call.
+  console.info(
+    `packs: cover ${message.jobId} reach: ${String(checked)} checked in ${seconds} s, ${outcome}`,
+  );
   wake(message.jobId);
 }
 
