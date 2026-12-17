@@ -12,8 +12,9 @@ import RecentPushes from "./collab/RecentPushes.astro";
 import RepoReadme from "./repo/RepoReadme.astro";
 import RepoSide from "./repo/RepoSide.astro";
 import RepoStart from "./repo/RepoStart.astro";
+import NoDefault from "./repo/NoDefault.astro";
 import Layout from "../layouts/Layout.astro";
-import type { CodeHomeData } from "../lib/code-home";
+import { missingDefault, type CodeHomeData } from "../lib/code-home";
 import { archivePath, branchesPath, cloneUrl, refName, shortRef, tagsPath } from "../lib/format";
 import { viewerCan } from "../lib/can";
 import { recentPushes } from "../lib/propose";
@@ -26,6 +27,8 @@ interface Props extends CodeHomeData {
 }
 const { name, asked, repo, openCount, refs, capped, log, openPulls, added, tree, latestList, entryCommits, readme } = Astro.props;
 const { me } = Astro.locals;
+// Asked for no branch, and the default isn't there: say so, not another branch's files under its name.
+const missing = asked === undefined ? missingDefault(repo.defaultBranch, refs, capped) : undefined;
 const ref = asked ?? repo.defaultBranch ?? "";
 const latest = latestList?.[0] ?? null;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
@@ -40,6 +43,8 @@ const pushes = viewerCan(repo, "contents:write") ? recentPushes(me?.name, log, p
     <div class="stack-lg main">
       {!tree ? (
         <RepoStart name={name} repo={repo} url={url} />
+      ) : missing !== undefined ? (
+        <NoDefault name={name} repo={repo} missing={missing} refs={refs} />
       ) : (
         <>
           <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
