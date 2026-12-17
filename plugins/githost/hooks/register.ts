@@ -452,7 +452,7 @@ export interface Session {
   guide: Guide | undefined;
 }
 
-/** What an agent in a role works by: the role's file, githost's section, the program's CLAUDE.md. */
+/** What an agent in a role works by: the role's file, githost's section, the program's AGENTS.md. */
 export interface Guide {
   role: string;
   /** The repository it was read from, owner/name, and the commit it's pinned to. */

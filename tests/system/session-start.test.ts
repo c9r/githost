@@ -231,7 +231,7 @@ void describe("a session's start on serve:system", () => {
     await repository("program", {
       ".githost/config": "status: MARK.md\nroles: team\n",
       "team/lead.md": "You lead the survey.\n",
-      "CLAUDE.md": "# House rules\n\n@docs/style.md\n",
+      "AGENTS.md": "# House rules\n\n@docs/style.md\n",
       "docs/style.md": "Write plainly.\n",
     });
     const { id } = await started("g1", {
