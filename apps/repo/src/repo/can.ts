@@ -186,6 +186,22 @@ function refuse(
   });
 }
 
+/** GitHub's words for a write to an archived repository, over REST and git alike. */
+const ARCHIVED_MESSAGE = "Repository was archived so is read-only.";
+
+/** What an archived repository refuses: every write to its work. Its settings aren't among them. */
+const READ_ONLY_WHEN_ARCHIVED: ReadonlySet<Action> = new Set<Action>([
+  "contents:write",
+  "issues:write",
+  "issues:triage",
+  "pulls:write",
+  "pulls:triage",
+  "pulls:review",
+  "pulls:merge",
+  "checks:write",
+  "actions:write",
+]);
+
 /** `outside`: why, to a caller who holds a role here and whose credential leaves the repository out. */
 const notFound = (outside?: CanLacks): never =>
   refuse(404, "not-found", "Not Found", outside?.message, outside?.code);
@@ -1354,6 +1370,11 @@ async function canAs(
       );
     return notFound();
   }
+  // An archived repository is read-only to everyone, its admins too, as on GitHub: no push, no new
+  // issue, pull request, comment, review, label or merge, and no run. Its settings stay an admin's,
+  // so unarchiving (settings:write) lifts it. One place every write passes through, not route by route.
+  if (repo.settings.archived && READ_ONLY_WHEN_ARCHIVED.has(action))
+    refuse(403, "forbidden", ARCHIVED_MESSAGE);
   // Anonymous callers (public repositories) only read.
   if (subject.kind === "anonymous" && !action.endsWith(":read"))
     refuse(401, "unauthenticated", "authentication required");
@@ -1402,7 +1423,8 @@ async function canAs(
       f.grant?.scopes ?? null,
       arranged?.credential.scopes ?? null,
     ].every((have) => have === null || missingPermission(asked, have) === null);
-  const pushes = rank(role) >= rank(push.min) && holds(push);
+  const pushes =
+    !repo.settings.archived && rank(role) >= rank(push.min) && holds(push);
   const withheld =
     repo.visibility === "public"
       ? []

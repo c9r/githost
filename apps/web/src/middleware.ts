@@ -5,6 +5,7 @@ import { count as countUnread } from "@githost/repo/inbox";
 import { BUDGET, Budget, serverTiming, timingLine } from "./lib/budget";
 import type { Env } from "./cloudflare";
 import { api } from "./lib/api";
+import { ApiError } from "./lib/api-error";
 import {
   addressKey,
   chargeAddress,
@@ -569,7 +570,10 @@ const handle = async (
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
-  const rendered = await (front ? next("/-/front") : next());
+  const rendered = await refusedPage(
+    () => (front ? next("/-/front") : next()),
+    next,
+  );
   // Prerendered pages (the docs, the changelog) are built in Node, hold no rendered Markdown of
   // anyone's, and have no bindings to sign with.
   // Nor a cached render: the default entry signs it as it passes it on.
@@ -625,6 +629,24 @@ const handle = async (
   }
   return timedToTheEnd(res, ctx, budget);
 };
+
+/**
+ * The page, or the refusal page when building it met a 403 no page caught: a refusal said as one,
+ * never a 500 that says "Something went wrong" and prints "Forbidden". Only what's thrown before the
+ * page's headers can be caught here (the page's own reads); a component that throws mid-stream can't.
+ */
+async function refusedPage(
+  page: () => Promise<Response>,
+  next: (to: string) => Promise<Response>,
+): Promise<Response> {
+  try {
+    return await page();
+  } catch (e) {
+    if ((e instanceof HttpError || e instanceof ApiError) && e.status === 403)
+      return next("/-/refused");
+    throw e;
+  }
+}
 
 /**
  * A signed-in page's response, its timing line logged once its body has streamed (timingLine):

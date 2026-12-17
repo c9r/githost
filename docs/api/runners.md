@@ -418,6 +418,12 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
   never grouped.
 - `next` is the act beside it: `restart`, `fund`, `wait` (githost wakes it itself) or `none`.
 
+The person who made the agents hears it the same way: one cause, one line. Agents a runner's report
+ends without anyone asking (`machine-lost`), and agents waiting on the same Claude limit until the
+same minute (`claude-limit`), are told as one notification that counts them ("3 of your agents
+stopped at once…") and links the agents page, rather than one line each. An agent that made agents
+still hears about each one on its own line.
+
 While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
 where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)
 or `start` (it never got going), and `detail` is the runner's own words. A session asleep on its

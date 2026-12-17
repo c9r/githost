@@ -101,7 +101,11 @@ const largestFirst = (a: number, b: number, idA: number, idB: number): number =>
  * owner (0) is never asked about.
  */
 export function askOf(
-  rows: readonly Spend.Row[],
+  rows: readonly {
+    readonly agentId: number;
+    readonly ownerId: number;
+    readonly microUsd: number;
+  }[],
 ): ReadonlyMap<number, readonly number[]> {
   const byOwner = new Map<
     number,

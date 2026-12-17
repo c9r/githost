@@ -134,6 +134,8 @@ const ALARM_BUDGETS = {
   RunnerQueueDomain: 4,
   /** Settle 1, judge 1, and the push drain's 8 (src/inbox/inbox-domain.ts). */
   InboxDomain: 10,
+  /** A page of its audit log's copies to the owner's Tenant (projects-audit.ts). */
+  ProjectDomain: 1,
 } as const satisfies Readonly<Record<string, number>>;
 
 /** The Beacon entrypoint's own invocation, on a miss: the directory's name lookup and RepoDomain's read. */
