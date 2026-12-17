@@ -10,7 +10,9 @@
  * Read-only in this increment: no drag, no Move menu, no adding.
  *
  * On a phone the columns are side by side still, one at a time, snapping as the row scrolls, as
- * the current board does.
+ * the current board does. Lanes on a phone read down instead: each lane's head, then only its
+ * cells with items, each under its column's name, since a grid of columns times lanes can't be
+ * scanned through a 390px window.
  *
  * @example <BoardLayout project={p} view={v} read={grid} href={href} can={can} gap={undefined} />
  */
@@ -23,6 +25,7 @@ import Icon from "../Icon.astro";
 import HeadingName from "./HeadingName.astro";
 import ItemCard from "./ItemCard.astro";
 import OptionDot from "./OptionDot.astro";
+import Count from "./ColumnCount.astro";
 
 type Props = LayoutProps<Grid>;
 const { read: grid, href, gap } = Astro.props;
@@ -34,9 +37,7 @@ const hidden = grid.columns.filter((c) => c.hidden);
 const only = grid.groups[0];
 const laned = !(grid.groups.length === 1 && only !== undefined && only.key === "all");
 const cellOf = (cells: readonly GridCell[], c: GridColumn): GridCell | undefined => cells.find((x) => x.column === c.key);
-// A column's heading sits under its lane's, or directly under the page's.
-const H = laned ? "h3" : "h2";
-const over = (c: GridColumn): boolean => c.limit !== null && c.count > c.limit;
+const described = (c: GridColumn): boolean => c.description !== null && c.description !== "";
 ---
 <div class:list={["pj-board", { laned }]}>
   {!laned && shown.length > 1 && (
@@ -46,68 +47,106 @@ const over = (c: GridColumn): boolean => c.limit !== null && c.count > c.limit;
       </ul>
     </nav>
   )}
-  {grid.groups.map((g, gi) => {
-    const lane = `pj-lane-${gi}`;
-    const cols = (
-      <div class="pj-cols">
-        {shown.map((c, ci) => {
-          const cell = cellOf(g.cells, c);
-          const id = `pj-col-${gi}-${ci}`;
-          const named = laned ? `${id} ${lane}` : id;
-          const count = laned ? (cell?.count ?? 0) : c.count;
-          const rows = cell?.rows ?? [];
-          const gapAt = gap !== undefined && gap.group === g.key && gap.column === c.key ? Math.min(PER_CELL, rows.length) : -1;
-          return (
-            <section class="pj-slot" id={laned ? undefined : `pj-colbox-${ci}`} aria-labelledby={named}>
-              <div class="pj-col">
-                <H id={id} class="pj-col-h" title={c.description !== null && c.description !== "" ? c.description : undefined}>
-                  {c.color !== null && <OptionDot color={c.color} />}
-                  <span class="pj-col-name">{c.name}</span>
-                  <span class:list={["pj-count", { "pj-over": over(c) && !laned }]}>
-                    {count}
-                    {c.limit !== null && !laned && <><span aria-hidden="true"> / {c.limit}</span><span class="sr-only">, {over(c) ? "over its" : "a"} limit of {c.limit}</span></>}
-                  </span>
-                </H>
-                {c.description !== null && c.description !== "" && gi === 0 && <p class="pj-col-desc small muted">{c.description}</p>}
-                {rows.length === 0 ? (
-                  <div class="pj-none" aria-hidden="true"></div>
-                ) : (
-                  <ol class="pj-list" aria-labelledby={named}>
+  {laned ? (
+    <div class="pj-lanes" style={`--pj-cols: ${shown.length}`}>
+      <div class="pj-heads">
+        {shown.map((c, ci) => (
+          <div class="pj-head">
+            <p class="pj-col-h" id={`pj-colh-${ci}`} title={described(c) ? (c.description ?? undefined) : undefined}>
+              {c.color !== null && <OptionDot color={c.color} />}
+              <span class="pj-col-name">{c.name}</span>
+              <Count c={c} />
+            </p>
+            {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
+          </div>
+        ))}
+      </div>
+      {grid.groups.map((g, gi) => {
+        const lane = `pj-lane-${gi}`;
+        return (
+          <section class="pj-lane" aria-labelledby={lane}>
+            <h2 class="pj-lane-h" id={lane}><HeadingName heading={g} count={g.count} /></h2>
+            {shown.map((c, ci) => {
+              const cell = cellOf(g.cells, c);
+              const rows = cell?.rows ?? [];
+              if (rows.length === 0) return <div class="pj-cell pj-cell-empty"></div>;
+              const gapAt = gap !== undefined && gap.group === g.key && gap.column === c.key ? Math.min(PER_CELL, rows.length) : -1;
+              return (
+                <div class="pj-cell">
+                  <p class="pj-cell-h small" aria-hidden="true">{c.color !== null && <OptionDot color={c.color} />}{c.name} <span class="pj-count">{cell?.count ?? 0}</span></p>
+                  <ol class="pj-list" aria-labelledby={`pj-colh-${ci} ${lane}`}>
                     {rows.map((r, ri) => (
                       <>
-                        {ri === gapAt && <li class="pj-gap small muted">Earlier items in this column are on the page before. <a href={href.with({})}>Back to the first ones</a></li>}
+                        {ri === gapAt && <li class="pj-gap small muted">Earlier items here are on the page before. <a href={href.with({})}>Back to the first ones</a></li>}
                         <ItemCard row={r} fields={fields} spans={spans} omit={omit} />
                       </>
                     ))}
                   </ol>
-                )}
-                {cell !== undefined && cell.after !== null && (
-                  <p class="pj-more small">
-                    <a href={href.loadMore({ group: g.key, column: c.key, after: cell.after })}>Load more<span class="sr-only"> in {c.name}{laned ? `, ${g.name}` : ""}</span></a>
-                    <span class="muted"> · {rows.length} of {cell.count}</span>
-                  </p>
-                )}
-              </div>
-            </section>
-          );
-        })}
-        {gi === 0 && hidden.length > 0 && (
-          <div class="pj-slot pj-hidden">
-            <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}</p>
-            <ul class="small muted">
-              {hidden.map((c) => <li>{c.name} <span class="pj-count">{c.count}</span></li>)}
-            </ul>
-          </div>
-        )}
-      </div>
-    );
-    return laned ? (
-      <section class="pj-lane" aria-labelledby={lane}>
-        <h2 class="pj-lane-h" id={lane}><HeadingName heading={g} count={g.count} /></h2>
-        {cols}
-      </section>
-    ) : cols;
-  })}
+                  {cell !== undefined && cell.after !== null && (
+                    <p class="pj-more small">
+                      <a href={href.loadMore({ group: g.key, column: c.key, after: cell.after })}>Load more<span class="sr-only"> in {c.name}, {g.name}</span></a>
+                      <span class="muted"> · {rows.length} of {cell.count}</span>
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        );
+      })}
+    </div>
+  ) : (
+    <div class="pj-cols">
+      {shown.map((c, ci) => {
+        const g = grid.groups[0];
+        const cell = g === undefined ? undefined : cellOf(g.cells, c);
+        const id = `pj-col-${ci}`;
+        const rows = cell?.rows ?? [];
+        const gapAt = g !== undefined && gap !== undefined && gap.group === g.key && gap.column === c.key ? Math.min(PER_CELL, rows.length) : -1;
+        return (
+          <section class="pj-slot" id={`pj-colbox-${ci}`} aria-labelledby={id}>
+            <div class="pj-col">
+              <h2 id={id} class="pj-col-h" title={described(c) ? (c.description ?? undefined) : undefined}>
+                {c.color !== null && <OptionDot color={c.color} />}
+                <span class="pj-col-name">{c.name}</span>
+                <Count c={c} />
+              </h2>
+              {described(c) && <p class="pj-col-desc small muted">{c.description}</p>}
+              {rows.length === 0 ? (
+                <div class="pj-none" aria-hidden="true"></div>
+              ) : (
+                <ol class="pj-list" aria-labelledby={id}>
+                  {rows.map((r, ri) => (
+                    <>
+                      {ri === gapAt && <li class="pj-gap small muted">Earlier items in this column are on the page before. <a href={href.with({})}>Back to the first ones</a></li>}
+                      <ItemCard row={r} fields={fields} spans={spans} omit={omit} />
+                    </>
+                  ))}
+                </ol>
+              )}
+              {g !== undefined && cell !== undefined && cell.after !== null && (
+                <p class="pj-more small">
+                  <a href={href.loadMore({ group: g.key, column: c.key, after: cell.after })}>Load more<span class="sr-only"> in {c.name}</span></a>
+                  <span class="muted"> · {rows.length} of {cell.count}</span>
+                </p>
+              )}
+            </div>
+          </section>
+        );
+      })}
+      {hidden.length > 0 && (
+        <div class="pj-slot pj-hidden">
+          <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}</p>
+          <ul class="small muted">
+            {hidden.map((c) => <li>{c.name} <span class="pj-count">{c.count}</span></li>)}
+          </ul>
+        </div>
+      )}
+    </div>
+  )}
+  {laned && hidden.length > 0 && (
+    <p class="pj-hidden-h small muted"><Icon name="eye-closed" />{plural(hidden.length, "hidden column")}: {hidden.map((c) => `${c.name} ${c.count}`).join(", ")}</p>
+  )}
   {grid.groupsMore > 0 && <p class="small muted">{plural(grid.groupsMore, "more group")} not shown.</p>}
 </div>
 <style>
@@ -121,8 +160,6 @@ const over = (c: GridColumn): boolean => c.limit !== null && c.count > c.limit;
   .pj-col-h { align-items: center; }
   .pj-col-name { min-width: 0; }
   .pj-count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  /* Over its limit: waiting on someone, not broken, so attention, never danger. */
-  .pj-col-h .pj-over { color: var(--fg-attention); font-weight: var(--fw-semibold); }
   .pj-col-desc { margin: calc(-1 * var(--space-2)) 0 0; padding-inline: var(--head-inset); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pj-col > p.small { margin: 0; padding-inline: var(--head-inset); }
   .pj-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; align-content: start; }
@@ -131,14 +168,32 @@ const over = (c: GridColumn): boolean => c.limit !== null && c.count > c.limit;
   .pj-cols > .pj-hidden { flex: 0 0 auto; min-width: 0; padding: var(--space-2) var(--space-1); }
   .pj-hidden-h { display: flex; align-items: center; gap: var(--space-1); min-height: 32px; margin: 0; }
   .pj-hidden ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; white-space: nowrap; }
-  /* Swimlanes: a band per group, its heading, then its cells; a later lane's column heads are quiet. */
-  .pj-lane { border-top: 1px solid var(--border-muted); padding-top: var(--space-2); }
-  .pj-lane-h { display: flex; align-items: center; min-height: 32px; margin: 0 0 var(--space-2) var(--space-1); font-size: var(--text-body); font-weight: var(--fw-semibold); }
-  .laned .pj-col { min-height: 3rem; }
+  /* Swimlanes: one scroll box, so the column heads stick at its top and the lane heads at its left
+     whichever way it scrolls; the heads and each lane share the box's columns (subgrid). */
+  .pj-lanes { display: grid; grid-template-columns: repeat(var(--pj-cols), minmax(14rem, 1fr)); column-gap: var(--space-3); overflow: auto; max-height: max(24rem, calc(100dvh - var(--space-5))); overscroll-behavior-x: contain; border-radius: var(--radius-container); }
+  .pj-heads, .pj-lane { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+  .pj-heads { position: sticky; top: 0; z-index: 2; background: var(--bg-page); }
+  .pj-head { display: grid; align-content: start; gap: var(--space-1); padding: var(--space-2); background: var(--bg-subtle); border-radius: var(--radius-container) var(--radius-container) 0 0; }
+  .pj-head .pj-col-desc { margin: 0; }
+  .pj-lane-h { grid-column: 1 / -1; position: sticky; left: 0; justify-self: start; display: flex; align-items: center; min-height: 40px; margin: 0; padding: var(--space-2) var(--space-1) var(--space-1); font-size: var(--text-body); font-weight: var(--fw-semibold); }
+  .pj-lane { border-top: 1px solid var(--border-muted); }
+  .pj-lane:first-of-type { border-top: 0; }
+  .pj-cell { display: grid; gap: var(--space-2); align-content: start; padding: 0 var(--space-2) var(--space-2); background: var(--bg-subtle); }
+  .pj-cell > p.small { margin: 0; padding-inline: var(--head-inset); }
+  /* The column bands run through the lanes; the last lane's cells close them. */
+  .pj-lane:last-child .pj-cell { border-radius: 0 0 var(--radius-container) var(--radius-container); }
+  .pj-cell-h { display: none; }
+  .pj-cell-empty { min-height: 2.5rem; }
   .pj-none { min-height: 3rem; }
-  @media (min-width: 720px) {
-    .laned .pj-lane + .pj-lane .pj-col-h { min-height: 24px; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
-    .laned .pj-lane + .pj-lane .pj-col:has(.pj-none) { background: transparent; min-height: 2.5rem; }
+  @media (max-width: 719.98px) {
+    /* A phone reads lanes down: each lane's head, then its cells with items, each under its column's name. */
+    .pj-lanes { display: block; overflow: visible; max-height: none; }
+    .pj-heads { display: none; }
+    .pj-lane { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); }
+    .pj-lane-h { position: static; }
+    .pj-cell { padding: var(--space-2); border-radius: var(--radius-container) !important; }
+    .pj-cell-empty { display: none; }
+    .pj-cell-h { display: flex; align-items: center; gap: var(--space-2); min-height: 24px; font-weight: var(--fw-semibold); }
   }
   /* The column strip: a phone's way between columns. */
   .pj-jump { display: none; }
