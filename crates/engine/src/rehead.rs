@@ -66,14 +66,30 @@ impl Bits {
 /// The merge of the packs' indexes: the distinct count, and per pack which entries are dropped (a copy
 /// an earlier pack keeps) and which are kept with a later copy dropped (whose new place a later
 /// delta may need).
-struct Merged {
-    count: u32,
+pub(crate) struct Merged {
+    pub(crate) count: u32,
+    /// Ids kept with a later copy dropped: the entries [`placed`] holds.
+    pub(crate) shared: u64,
     dropped: Vec<Bits>,
-    shared: Vec<Bits>,
+    is_shared: Vec<Bits>,
 }
 
-/// The k-way merge over the sorted indexes: a heap of one cursor a pack, never a set of every id.
-fn merge(packs: &[Source<'_>]) -> Res<Merged> {
+/// What [`write`]'s map of shared ids' new places holds at most, made at its full capacity once:
+/// hashbrown's buckets for `shared` (a power of two at 7/8 load), an entry and a control byte each.
+pub(crate) fn placed_bytes(shared: u64) -> u64 {
+    let buckets = (shared.saturating_mul(8) / 7 + 1).next_power_of_two();
+    buckets.saturating_mul(std::mem::size_of::<(ObjectId, u64)>() as u64 + 1)
+}
+
+/// The most a re-head of `sum` bytes of packs writes: an OFS distance re-encoded grows by at most
+/// 9 bytes (1 to 10), and one header and trailer replace each pack's.
+pub(crate) fn bytes_bound(sum: u64, merged: &Merged) -> u64 {
+    sum.saturating_add(9 * u64::from(merged.count))
+}
+
+/// The k-way merge over the sorted indexes: a heap of one cursor a pack, never a set of every id. Run
+/// before the build is admitted, so its weight counts what [`placed_bytes`] will hold.
+pub(crate) fn merge(packs: &[Source<'_>]) -> Res<Merged> {
     let mut dropped: Vec<Bits> = packs.iter().map(|p| Bits::new(p.idx.num_objects())).collect();
     let mut shared: Vec<Bits> = packs.iter().map(|p| Bits::new(p.idx.num_objects())).collect();
     let mut heap: BinaryHeap<Reverse<(ObjectId, u32, u32)>> = BinaryHeap::with_capacity(packs.len());
@@ -82,7 +98,7 @@ fn merge(packs: &[Source<'_>]) -> Res<Merged> {
             heap.push(Reverse((s.idx.oid_at_index(0).to_owned(), u32::try_from(p)?, 0)));
         }
     }
-    let (mut count, mut total) = (0u64, 0u64);
+    let (mut count, mut total, mut shared_n) = (0u64, 0u64, 0u64);
     let mut kept: Option<(ObjectId, u32, u32)> = None;
     while let Some(Reverse((id, p, i))) = heap.pop() {
         total += 1;
@@ -98,7 +114,10 @@ fn merge(packs: &[Source<'_>]) -> Res<Merged> {
             // The heap gives equal ids lowest pack first: the first copy in stream order is kept.
             Some((k, kp, ki)) if k == id => {
                 dropped[p as usize].set(i);
-                shared[kp as usize].set(ki);
+                if !shared[kp as usize].get(ki) {
+                    shared[kp as usize].set(ki);
+                    shared_n += 1;
+                }
             }
             _ => {
                 count += 1;
@@ -107,8 +126,8 @@ fn merge(packs: &[Source<'_>]) -> Res<Merged> {
         }
     }
     let count = u32::try_from(count).map_err(|_| "more objects than a pack header holds")?;
-    eprintln!("rehead: {count} objects of {total} entries in {} packs", packs.len());
-    Ok(Merged { count, dropped, shared })
+    eprintln!("rehead: {count} objects of {total} entries in {} packs, {shared_n} shared", packs.len());
+    Ok(Merged { count, shared: shared_n, dropped, is_shared: shared })
 }
 
 /// git's offset encoding of an OFS_DELTA's distance (unpack_entry): big-endian groups of 7 bits,
@@ -199,13 +218,13 @@ pub(crate) fn table_bytes(objects: u32) -> u64 {
 
 /// Write the re-headed pack of `packs` (in stream order: oldest first) to `out`, reading them through
 /// `ranges`. → the pack's trailer and its object count.
-pub(crate) fn write(packs: &[Source<'_>], ranges: &dyn Ranges, out: &mut dyn Write) -> Res<(ObjectId, u32)> {
-    write_in(packs, ranges, out, CHUNK)
+/// `merged` is [`merge`]'s of the same `packs`.
+pub(crate) fn write(packs: &[Source<'_>], merged: &Merged, ranges: &dyn Ranges, out: &mut dyn Write) -> Res<(ObjectId, u32)> {
+    write_in(packs, merged, ranges, out, CHUNK)
 }
 
 /// [`write`], reading `chunk` bytes at a time.
-fn write_in(packs: &[Source<'_>], ranges: &dyn Ranges, out: &mut dyn Write, chunk: u64) -> Res<(ObjectId, u32)> {
-    let merged = merge(packs)?;
+fn write_in(packs: &[Source<'_>], merged: &Merged, ranges: &dyn Ranges, out: &mut dyn Write, chunk: u64) -> Res<(ObjectId, u32)> {
     let mut w = Hashed { inner: out, sha: gix::hash::hasher(gix::hash::Kind::Sha1), at: 0 };
     let mut head = b"PACK".to_vec();
     head.extend_from_slice(&2u32.to_be_bytes());
@@ -241,9 +260,10 @@ fn write_in(packs: &[Source<'_>], ranges: &dyn Ranges, out: &mut dyn Write, chun
             }
         });
         let mut chunks = Chunks { rx, cur: Vec::new(), at: 0 };
-        let mut placed: HashMap<ObjectId, u64> = HashMap::new();
+        // At its full size once, as weighed (placed_bytes): never grown, so never two tables at once.
+        let mut placed: HashMap<ObjectId, u64> = HashMap::with_capacity(usize::try_from(merged.shared)?);
         for (p, s) in packs.iter().enumerate() {
-            copy_pack(s, &merged.dropped[p], &merged.shared[p], &mut placed, &mut chunks, &mut w)?;
+            copy_pack(s, &merged.dropped[p], &merged.is_shared[p], &mut placed, &mut chunks, &mut w)?;
         }
         Ok(())
     })?;
@@ -335,7 +355,7 @@ fn copy_pack(s: &Source<'_>, dropped: &Bits, shared: &Bits, placed: &mut HashMap
 
 #[cfg(test)]
 mod tests {
-    use super::{Ranges, Source, ofs_decode, ofs_encode, write, write_in};
+    use super::{Ranges, Source, merge, ofs_decode, ofs_encode, write_in};
     use crate::Res;
     use crate::reclaim::tests::git;
     use std::collections::HashMap;
@@ -351,6 +371,16 @@ mod tests {
         }
         assert_eq!(ofs_encode(128).0[8..], [0x80, 0x00]);
         assert_eq!(ofs_encode(16512).0[7..], [0x80, 0x80, 0x00]);
+    }
+
+    /// The re-head of `sources`, merged then written, `chunk` bytes a read.
+    fn write_c(sources: &[Source<'_>], files: &Files, out: &mut Vec<u8>, chunk: u64) -> Res<(gix::ObjectId, u32)> {
+        let merged = merge(sources)?;
+        write_in(sources, &merged, files, out, chunk)
+    }
+
+    fn write(sources: &[Source<'_>], files: &Files, out: &mut Vec<u8>) -> Res<(gix::ObjectId, u32)> {
+        write_c(sources, files, out, super::CHUNK)
     }
 
     /// Packs on disk, read by range as R2 would serve them.
@@ -440,10 +470,45 @@ mod tests {
         strict(&dir.join("into2"), &out).unwrap();
         // Read a few bytes at a time, so entries, headers and offsets straddle the reads.
         let mut small = Vec::new();
-        write_in(&sources, &files, &mut small, 61).unwrap();
+        write_c(&sources, &files, &mut small, 61).unwrap();
         let mut whole = Vec::new();
         write(&sources, &files, &mut whole).unwrap();
         assert_eq!(small, whole);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every offset past 0x20 in the large-offset table (`--index-version=2,0x20`), as a pack over
+    /// 2 GiB keeps them, and the second pack's delta a REF_DELTA (no `--delta-base-offset`, as an
+    /// import's) on a base the first pack keeps: copied as it is, and git takes it strictly.
+    #[test]
+    fn large_offsets_and_a_ref_delta_on_a_dropped_base() {
+        let dir = std::env::temp_dir().join(format!("rehead-ref-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare", "."], "");
+        let text: String = (0..4000).map(|i| format!("line {i} of a file long enough to deltify\n")).collect();
+        let a = git(&src, &["hash-object", "-w", "--stdin"], &text);
+        let b = git(&src, &["hash-object", "-w", "--stdin"], &format!("{text}one more\n"));
+        let d = git(&src, &["hash-object", "-w", "--stdin"], &format!("{text}one\n"));
+        let (p1, i1) = pack_of(&src, &format!("{a}\n{b}\n"), &["--delta-base-offset", "--index-version=2,0x20"]);
+        let (p2, i2) = pack_of(&src, &format!("{b}\n{d}\n"), &["--index-version=2,0x20"]);
+        let idx1 = gix_pack::index::File::at(&i1, gix::hash::Kind::Sha1).unwrap();
+        let idx2 = gix_pack::index::File::at(&i2, gix::hash::Kind::Sha1).unwrap();
+        // The large-offset table is what's read: its file holds 8 bytes an offset past 0x20.
+        let plain = 8 + 1024 + idx1.num_objects() as u64 * (20 + 4 + 4) + 40;
+        assert!(std::fs::metadata(&i1).unwrap().len() > plain, "offsets in the 64-bit table");
+        let verify = git(&src, &["verify-pack", "-v", i2.to_str().unwrap()], "");
+        assert!(verify.lines().any(|l| l.starts_with(&d) && l.contains(&b)), "d a delta on b:\n{verify}");
+        let files = Files(HashMap::from([("r/1.pack".to_owned(), p1.clone()), ("r/2.pack".to_owned(), p2.clone())]));
+        let sources = [
+            Source { key: "r/1.pack", len: p1.len() as u64, idx: &idx1 },
+            Source { key: "r/2.pack", len: p2.len() as u64, idx: &idx2 },
+        ];
+        let mut out = Vec::new();
+        let (_, count) = write(&sources, &files, &mut out).unwrap();
+        assert_eq!(count, 3);
+        strict(&dir.join("into"), &out).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

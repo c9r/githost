@@ -369,14 +369,23 @@ fn reheaded(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_
     for (k, i) in keys.iter().zip(ranged::each(&keys, crate::rehead::AT_ONCE, |k| ranged::index(cfg, repo, k))) {
         idxs.push(i?.ok_or_else(|| format!("{k} has no index stored"))?);
     }
+    // Merged before it's admitted, so its weight counts the shared ids' map (rev-eng). A follower
+    // reads every index too, only to follow: cheap once they're cached, as they are after one.
+    let sources: Vec<crate::rehead::Source<'_>> = fl
+        .sources
+        .iter()
+        .zip(&idxs)
+        .map(|(s, idx)| crate::rehead::Source { key: &s.key, len: s.bytes, idx })
+        .collect();
+    let merged = crate::rehead::merge(&sources)?;
     let indexed = t.elapsed();
     let largest = idxs.iter().map(gix_pack::index::File::num_objects).max().unwrap_or(0);
     let start = flight::begin(flight::Plan {
         repo: repo.to_owned(),
         key: Some(fl.prefix.clone()),
         r2: true,
-        weight: crate::rehead::table_bytes(largest) + crate::rehead::READ_AHEAD,
-        bytes: fl.sources.iter().map(|s| s.bytes).sum(),
+        weight: crate::rehead::table_bytes(largest) + crate::rehead::placed_bytes(merged.shared) + crate::rehead::READ_AHEAD,
+        bytes: crate::rehead::bytes_bound(fl.sources.iter().map(|s| s.bytes).sum(), &merged),
         cap: flight::WAIT_CAP,
         fetch: false,
     })
@@ -390,16 +399,10 @@ fn reheaded(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_
         }
         Start::Alone(_, why) => return Err(format!("the cover's flight couldn't start ({why})").into()),
     }
-    let sources: Vec<crate::rehead::Source<'_>> = fl
-        .sources
-        .iter()
-        .zip(&idxs)
-        .map(|(s, idx)| crate::rehead::Source { key: &s.key, len: s.bytes, idx })
-        .collect();
     let mut made: Option<(ObjectId, u32, Vec<u8>, u64)> = None;
     start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |w| {
         let mut tee = Tee { inner: w, head: Vec::new(), total: 0 };
-        let (checksum, objects) = crate::rehead::write(&sources, &ranged::Gateway(cfg), &mut tee)?;
+        let (checksum, objects) = crate::rehead::write(&sources, &merged, &ranged::Gateway(cfg), &mut tee)?;
         made = Some((checksum, objects, tee.head, tee.total));
         Ok(())
     })?;
