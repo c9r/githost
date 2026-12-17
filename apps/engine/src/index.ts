@@ -127,6 +127,8 @@ export class ContainerEgress extends WorkerEntrypoint<
         afterwards: (work) => {
           this.ctx.waitUntil(work);
         },
+        snapshot: () =>
+          this.env.ContainerDomain.getByName(of.runnerId).snapshot(),
       });
     } catch (e) {
       return toHttpErrorResponse(e);

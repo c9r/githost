@@ -11,6 +11,11 @@
 //     503            not now: why
 //   POST /forget, the same body    the agent is retired: end it for good and delete its saved folder
 //     202            taken; the alarm does it, a page of the folder at a time
+//   snapshot()     (RPC, from ContainerEgress) githostd says its codespace's devcontainer.json is applied
+//                  up to updateContent: the running container's filesystem is snapshotted, and the
+//                  container's next start on the same image restores it instead of the image
+//                  (program projects/runner/notebooks/devcontainer.md). githostd empties the home of a
+//                  restored one before anything runs, and puts the agent's memory back as at any start.
 //
 // The container is on the internet, as its agent would be on a person's computer, and holds no
 // lasting secret: what needs one goes through ContainerEgress (agent-egress.ts).
@@ -39,7 +44,7 @@ import * as AgentKeys from "./agent-keys.ts";
 import * as AgentLogin from "./agent-login.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import { GATEWAY_HOST, agentStart, imageOf } from "./agent-start.ts";
-import { StartOnce } from "./container-start.ts";
+import { StartOnce, type StartPlan } from "./container-start.ts";
 import * as ContainerLife from "./container-life.ts";
 
 /** repo's seal on a boot, acting for the agent (routes.ts CONTAINER_ROUTES). */
@@ -58,6 +63,27 @@ const RECORD = "container";
 const SIZE = "size";
 /** The image its next start runs, as the last boot that said one asked (lib's agent-image.ts). */
 const IMAGE = "image";
+/** Its codespace's snapshot, which its next start on the same image restores. */
+const SNAPSHOT = "snapshot";
+/**
+ * How long a snapshot is restored after its last use: Cloudflare keeps one 30 days from its creation or
+ * last restore, so a day short of that.
+ */
+const SNAPSHOT_KEEP_MS = 29 * 24 * 60 * 60_000;
+
+interface Snapshot {
+  readonly id: string;
+  readonly size: number;
+  /** The image it was taken on: a snapshot restores only on that one. */
+  readonly image: string;
+  /** When it was taken or last restored, ms. */
+  readonly at: number;
+}
+
+/** What a snapshot took, or why none was taken (an RPC carries no HttpError across). */
+type Snapped =
+  | { readonly kind: "taken"; readonly size: number; readonly ms: number }
+  | { readonly kind: "refused"; readonly message: string };
 
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
@@ -101,6 +127,10 @@ function githostOf(env: EngineEnv): AgentGithost.Githost {
 
 class ContainerDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
+  /** The image this object's container was last started on, as named here. */
+  private image: string | undefined;
+  /** Whether that start restored a snapshot: one that fails doesn't again. */
+  private restoring = false;
   /** Undefined where no Container is bound (local development, tests, an instance without them). */
   private readonly life: ContainerLife.ContainerLife | undefined;
 
@@ -112,7 +142,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     const life = new ContainerLife.ContainerLife({
       container,
       start: (of, claude) =>
-        this.starts.ready(container, {
+        this.startFor(container, {
           name: "ContainerDomain",
           out: {
             hosts: [GATEWAY_HOST, AgentLogin.LOGIN_HOST],
@@ -139,16 +169,34 @@ class ContainerDomain extends DurableObject<EngineEnv> {
                   standIns,
                 }),
               );
-            return agentStart(
-              imageOf(
-                container.images,
-                kv.get<AgentImage>(IMAGE) ?? DEFAULT_AGENT_IMAGE,
-              ),
+            const image = imageOf(
+              container.images,
+              kv.get<AgentImage>(IMAGE) ?? DEFAULT_AGENT_IMAGE,
+            );
+            this.image = image;
+            const { image: _image, ...options } = agentStart(
+              image,
               env.RUNNER_GATEWAY,
               claude,
               keys.env,
               kv.get<AgentSize>(SIZE) ?? DEFAULT_AGENT_SIZE,
             );
+            const kept = kv.get<Snapshot>(SNAPSHOT);
+            if (
+              kept !== undefined &&
+              kept.image === image &&
+              Date.now() - kept.at < SNAPSHOT_KEEP_MS
+            ) {
+              this.restoring = true;
+              // Restoring it keeps it another 30 days.
+              kv.put(SNAPSHOT, { ...kept, at: Date.now() } satisfies Snapshot);
+              console.log("container start: restoring", this.ctx.id.name, kept.id);
+              return { ...options, containerSnapshot: { id: kept.id } };
+            }
+            this.restoring = false;
+            if (kept !== undefined) kv.delete(SNAPSHOT);
+            console.log("container start: from its image", this.ctx.id.name);
+            return image === undefined ? options : { ...options, image };
           },
           idleMs: ContainerLife.INACTIVE_MS,
           healthy: null,
@@ -176,6 +224,47 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     // Cloudflare stops a container shortly after its object goes idle unless told otherwise, and a
     // restarted object (a deploy, an eviction) has to say it again.
     void ctx.blockConcurrencyWhile(() => life.resume());
+  }
+
+  /** A start, and when it restored a snapshot and failed, the snapshot dropped: the next is the image's. */
+  private async startFor(
+    container: NonNullable<DurableObjectState["container"]>,
+    plan: StartPlan<Fetcher>,
+  ): Promise<void> {
+    try {
+      await this.starts.ready(container, plan);
+    } catch (error) {
+      if (this.restoring) {
+        this.ctx.storage.kv.delete(SNAPSHOT);
+        console.error("container start: its snapshot didn't restore", this.ctx.id.name, error);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The running container's filesystem, snapshotted for its next start (githostd asks, through
+   * ContainerEgress, once its codespace's devcontainer.json is applied up to updateContent). One call to
+   * Cloudflare. Refused when no container runs, or none started here on a known image.
+   */
+  async snapshot(): Promise<Snapped> {
+    const { container } = this.ctx;
+    if (container?.running !== true || this.image === undefined)
+      return {
+        kind: "refused",
+        message: "No container of this object's start is running",
+      };
+    const began = Date.now();
+    const taken = await container.snapshotContainer({ name: "codespace" });
+    const ms = Date.now() - began;
+    this.ctx.storage.kv.put(SNAPSHOT, {
+      id: taken.id,
+      size: taken.size,
+      image: this.image,
+      at: Date.now(),
+    } satisfies Snapshot);
+    console.log("container snapshot", this.ctx.id.name, taken.size, ms);
+    return { kind: "taken", size: taken.size, ms };
   }
 
   /** ContainerEgress, knowing whose container calls it. */
@@ -349,4 +438,5 @@ class ContainerDomain extends DurableObject<EngineEnv> {
   }
 }
 
+export type { Snapped };
 export { ContainerDomain, githostOf };

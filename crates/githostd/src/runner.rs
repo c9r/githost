@@ -879,6 +879,17 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     // two, where one fetched again from githost waits on githost building a pack for it, which took
     // up to 14 minutes for githost/program (clones.rs). Clones saved without their objects before
     // this are still woken (wake_clones).
+    // Started from a codespace's snapshot: the home is the image's again before the memory comes back.
+    let system = Path::new(crate::devcontainer::SYSTEM_DIR);
+    match crate::devcontainer::fresh_home(&person, system) {
+        Ok(true) => eprintln!("githostd: started from a snapshot; the home is the image's again"),
+        Ok(false) => {}
+        // A restored home that couldn't be emptied would carry another start's files: stop here.
+        Err(e) if system.join("home-skeleton.tar").is_file() => {
+            return Err(format!("emptying a restored home: {e}"));
+        }
+        Err(e) => eprintln!("githostd: the image's home wasn't kept aside: {e}"),
+    }
     let mut memory = Memory::new(&person, skip, Box::new(store));
     let from = std::time::Instant::now();
     let found = memory
@@ -2668,7 +2679,8 @@ impl Runner {
     }
 
     /// In a container, the devcontainer.json a start carries, kept for the agent's later jobs. The same
-    /// file in the same place keeps how far it got; another starts over.
+    /// file (its hash) in the same place keeps how far it got; a changed one is a rebuild, from
+    /// onCreate again, as in Codespaces.
     fn keep_devcontainer(&self, job: &Job, workdir: &Path) {
         if self.cfg.container.is_none() {
             return;
@@ -2686,9 +2698,17 @@ impl Runner {
         let workspace = workdir.join(dir);
         if let Some(cs) = self.codespace(&job.agent.login)
             && cs.config.hash == dc.hash
-            && cs.config.commit == dc.commit
             && cs.workspace == workspace
         {
+            // The same file: the same codespace, which runs only postStart now. The commit it was read
+            // at moves on with the branch.
+            self.save_codespace(
+                &job.agent.login,
+                &Codespace {
+                    config: dc.clone(),
+                    ..cs
+                },
+            );
             return;
         }
         self.save_codespace(
@@ -2756,6 +2776,8 @@ impl Runner {
             self.codespace_path(&login, "log"),
         ]);
         let boot = boot_id();
+        let system = Path::new(crate::devcontainer::SYSTEM_DIR);
+        let _ = std::fs::create_dir_all(system);
         let registry = crate::devcontainer::Registry::new();
         let cache = self.home.join("features");
         let began = Instant::now();
@@ -2772,6 +2794,13 @@ impl Runner {
             }
             if cs.phase.is_none() {
                 let mut at = |ph: crate::devcontainer::Phase, fe: &crate::devcontainer::Env| {
+                    if ph == crate::devcontainer::Phase::Created {
+                        let _ =
+                            std::fs::write(crate::devcontainer::features_marker(system, &dc), "");
+                    }
+                    if ph == crate::devcontainer::Phase::Updated {
+                        self.ask_snapshot(&dc, &log);
+                    }
                     cs.phase = Some(ph.name().into());
                     cs.at = now();
                     cs.feature_env = fe.to_vec();
@@ -2791,9 +2820,15 @@ impl Runner {
                 cs.boot = boot.clone();
             } else if cs.boot != boot && !dc.recovery {
                 crate::devcontainer::header(&dc, &log);
-                log.line("A new container: its features are installed again.");
-                cs.feature_env =
-                    crate::devcontainer::features(&dc, &place, &cache, &registry, &log)?;
+                let marker = crate::devcontainer::features_marker(system, &dc);
+                if marker.is_file() {
+                    log.line("Started from the codespace's snapshot: its features are in it.");
+                } else {
+                    log.line("A new container: its features are installed again.");
+                    cs.feature_env =
+                        crate::devcontainer::features(&dc, &place, &cache, &registry, &log)?;
+                    let _ = std::fs::write(&marker, "");
+                }
                 cs.boot = boot.clone();
             }
             self.write_shell(&dc, &place, &cs.feature_env);
@@ -2820,6 +2855,52 @@ impl Runner {
             &self.home,
             json!({ "session": s.session, "devcontainer": cs.phase, "secs": began.elapsed().as_secs() }),
         );
+    }
+
+    /// updateContent is done: the point a prebuild captures, so the engine is asked to snapshot the
+    /// container (agent-egress.ts `/codespace/snapshot`). Not while the owner's Claude sign-in is on
+    /// disk (a session under Remote Control): a snapshot keeps the whole filesystem.
+    fn ask_snapshot(&self, dc: &crate::devcontainer::Devcontainer, log: &crate::devcontainer::Log) {
+        let Some(c) = &self.cfg.container else {
+            return;
+        };
+        let person = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        if person.join(".claude/.credentials.json").exists() {
+            log.line(
+                "No snapshot of this codespace: its owner's Claude sign-in is on its disk (Remote Control).",
+            );
+            return;
+        }
+        let began = Instant::now();
+        let http: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(600)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let r = http
+            .post(&format!("{}/codespace/snapshot", c.gateway))
+            .send_json(json!({ "hash": dc.hash, "commit": dc.commit }));
+        match r {
+            Ok(mut a) if a.status().is_success() => {
+                let v: serde_json::Value = a.body_mut().read_json().unwrap_or_default();
+                log.line(&format!(
+                    "Snapshot taken: {} MB in {:.1} s.",
+                    v["size"].as_u64().unwrap_or(0) >> 20,
+                    began.elapsed().as_secs_f64()
+                ));
+            }
+            Ok(mut a) => {
+                let text = a.body_mut().read_to_string().unwrap_or_default();
+                log.line(&format!(
+                    "No snapshot: the engine answered {}: {}",
+                    a.status().as_u16(),
+                    text.chars().take(200).collect::<String>()
+                ));
+            }
+            Err(e) => log.line(&format!("No snapshot: {e}")),
+        }
     }
 
     /// What the codespace's login shells source (`devcontainer::shell_script`), from ~/.profile and

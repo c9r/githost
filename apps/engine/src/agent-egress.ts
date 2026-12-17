@@ -10,17 +10,21 @@
 //                      If-Match / If-None-Match, so a write lands only over the version its writer saw
 //   /disk/             the names saved there, a page at a time (?cursor= the last page's), so githostd
 //                      can find and delete what a save that failed left behind
+//   /codespace/snapshot  POST: the container's filesystem snapshotted for its next start, once its
+//                      devcontainer.json is applied up to updateContent (ContainerDomain.snapshot)
 //
 // Anyone in the container can call these: the agent's code can read all that githostd can. So they
 // answer whose container it is (the props, set by ContainerDomain at the start), never what a call
 // says, and do only what this one agent may. Whatever credential a call carries is dropped.
 //
-// Subrequests: the runner protocol 1, the disk 1 (R2, a page of names included), Claude 3 (may it, the call, and what it used,
+// Subrequests: the runner protocol 1, the disk 1 (R2, a page of names included), a snapshot 1 (the
+// agent's ContainerDomain, which makes the platform's one call), Claude 3 (may it, the call, and what it used,
 // told after the answer ends).
 import * as AgentLogin from "./agent-login.ts";
 import type { R2Bucket, R2Object } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as AgentGithost from "./agent-githost.ts";
+import type { Snapped } from "./container-domain.ts";
 import { GATEWAY_HOST } from "./agent-start.ts";
 import * as ClaudeUsage from "./claude-usage.ts";
 import * as Door from "./door.ts";
@@ -76,6 +80,8 @@ interface AgentEgress {
   readonly folders: R2Bucket;
   /** Work that goes on after the answer: what a call to Claude used, told to githost. */
   readonly afterwards: (work: Promise<unknown>) => void;
+  /** This container's filesystem snapshotted by its ContainerDomain: its size, and how long it took. */
+  readonly snapshot: () => Promise<Snapped>;
 }
 
 /** Where the saved folder of the agent whose container is `runnerId` is kept. */
@@ -86,7 +92,7 @@ const notServed = (): HttpError =>
     status: 404,
     type: "agent-egress",
     message:
-      "gateway.internal answers /api/runner, /claude and /disk; call githost by its public address",
+      "gateway.internal answers /api/runner, /claude, /disk and /codespace/snapshot; call githost by its public address",
   });
 
 /** The runner protocol: githostd's calls, as this container's runner. */
@@ -503,6 +509,19 @@ async function agentEgress(
       return await claude(request, url, egress);
     if (url.pathname.startsWith("/disk/"))
       return await disk(request, url, egress);
+    if (url.pathname === "/codespace/snapshot") {
+      if (request.method !== "POST")
+        throw new HttpError({ status: 405, type: "method", message: "POST" });
+      await request.body?.cancel();
+      const snapped = await egress.snapshot();
+      if (snapped.kind === "refused")
+        throw new HttpError({
+          status: 409,
+          type: "not-running",
+          message: snapped.message,
+        });
+      return Response.json({ size: snapped.size, ms: snapped.ms });
+    }
     return await runner(request, url, egress);
   } catch (error) {
     if (!request.bodyUsed) await request.body?.cancel();

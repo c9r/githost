@@ -1231,6 +1231,83 @@ fn short(sha: &str) -> &str {
     &sha[..sha.len().min(12)]
 }
 
+// ---- Snapshots
+
+/// What githostd keeps in the container's own filesystem, outside the agent's home: whatever a
+/// snapshot of it carries to the next start, and a fresh image doesn't have.
+pub const SYSTEM_DIR: &str = "/var/tmp/githost-codespace";
+
+/// The home as the image made it, kept at the first start so a restored one can be put back to it.
+const SKELETON: &str = "home-skeleton.tar";
+
+/// In a container, before the agent's memory is put back: the home folder as the image has it. A
+/// container started from a snapshot of an earlier one has that one's home in it, with what its
+/// sessions had on disk then; that's emptied and the image's home put back, so the memory (and only
+/// the memory) brings the agent's own back, as at any start. A fresh image's home is kept aside for
+/// that, before anything is in it. Says whether this start was a restored one.
+pub fn fresh_home(person: &Path, system: &Path) -> Res<bool> {
+    let skeleton = system.join(SKELETON);
+    let restored = skeleton.is_file();
+    if restored {
+        for e in std::fs::read_dir(person).map_err(|e| format!("{}: {e}", person.display()))? {
+            let p = e.map_err(|e| e.to_string())?.path();
+            let gone = if p.is_dir() && !p.is_symlink() {
+                std::fs::remove_dir_all(&p)
+            } else {
+                std::fs::remove_file(&p)
+            };
+            gone.map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+        tar(&[
+            "-xpf",
+            &skeleton.display().to_string(),
+            "-C",
+            &person.display().to_string(),
+        ])?;
+    } else {
+        ensure_dir(system)?;
+        let partial = system.join(format!("{SKELETON}.part"));
+        tar(&[
+            "-cpf",
+            &partial.display().to_string(),
+            "-C",
+            &person.display().to_string(),
+            ".",
+        ])?;
+        std::fs::rename(&partial, &skeleton).map_err(|e| e.to_string())?;
+    }
+    Ok(restored)
+}
+
+fn tar(args: &[&str]) -> Res<()> {
+    let out = Command::new("tar")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("tar: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "tar {}: {}",
+            args[0],
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+/// That this config's features are in this container's filesystem: written once they're installed,
+/// so a container restored from a snapshot taken after doesn't install them again.
+pub fn features_marker(system: &Path, dc: &Devcontainer) -> PathBuf {
+    let h: String = dc
+        .hash
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(64)
+        .collect();
+    system.join(format!("features-{h}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1456,6 +1533,28 @@ mod tests {
         let mut rec = dc.clone();
         rec.recovery = true;
         assert!(!shell_script(&rec, &p, &[]).contains("export"));
+    }
+
+    #[test]
+    fn a_restored_home_is_the_images_again() {
+        let dir = std::env::temp_dir().join(format!("home-{}", crate::util::uuid()));
+        let (home, system) = (dir.join("home"), dir.join("system"));
+        std::fs::create_dir_all(home.join(".config")).unwrap();
+        std::fs::write(home.join(".bashrc"), "image\n").unwrap();
+        assert!(!fresh_home(&home, &system).unwrap());
+        // The container works: a secret on disk, a changed file.
+        std::fs::create_dir_all(home.join(".githostd/sessions/s")).unwrap();
+        std::fs::write(home.join(".githostd/sessions/s/settings.json"), "nonce").unwrap();
+        std::fs::write(home.join(".bashrc"), "changed\n").unwrap();
+        // A snapshot of it starts: the home is the image's again.
+        assert!(fresh_home(&home, &system).unwrap());
+        assert!(!home.join(".githostd").exists());
+        assert_eq!(
+            std::fs::read_to_string(home.join(".bashrc")).unwrap(),
+            "image\n"
+        );
+        assert!(home.join(".config").is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
