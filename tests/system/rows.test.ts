@@ -1,6 +1,8 @@
 // Rows read and written per use, held (tests/system/rows.ts). Two agents on a counting serve do a
 // round of what a program's agents do all day: push, fetch, list refs, and the MCP tools they call
-// most (whoami, record, read_file, issues, issue, open_issue, comment, notifications, take_delivery).
+// most (whoami, record, read_file, issues, issue, open_issue, comment, notifications, take_delivery),
+// and a third agent's listen with nothing addressed to it, which must write nothing at all
+// (MECHANISMS.md §6, requirements.md §6: "a listen that finds nothing should cost nothing written").
 // Not yet: messages between agents (`send` needs agents a person made, which acceptance agents
 // aren't), and a runner's session reports and usage, which need a runner.
 // The round runs on a fresh repository, then again after the repository's history and its issues
@@ -38,6 +40,7 @@ import {
   summarize,
   table,
   traceNow,
+  useKey,
 } from "./rows.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
@@ -57,6 +60,9 @@ const SLACK = { fraction: 0.1, rows: 10 };
  * does as much work as has gathered, which varies between runs; half again catches a change in kind.
  */
 const MESSAGE_SLACK = { fraction: 0.5, rows: 20 };
+/** The idle listens held to 0 written, and each one's wait (s): a long-poll as the plugin makes it. */
+const LISTENS = 3;
+const LISTEN_S = 2;
 
 /** What rows.json holds: each use's rows per use, and the growth main already has, with its reasons. */
 interface Recorded {
@@ -370,6 +376,28 @@ void describe("rows read and written per use", () => {
     ok(
       grew.length === 0,
       `rows per use grew with ${String(HISTORY)} more pushes, issues and comments:\n${grew.join("\n")}`,
+    );
+  });
+
+  void it("an agent listening with nothing addressed to it writes nothing, whatever it reaches", async () => {
+    const listener = await agent("rows-listener");
+    // Its first listen ever marks its Inbox listened to (once); every one after is idle.
+    await tool(listener, "take_delivery", { wait: 0 });
+    await alarmsQuiet(base);
+    const since = await traceNow(base);
+    for (let i = 0; i < LISTENS; i++)
+      await tool(listener, "take_delivery", { wait: LISTEN_S });
+    await tool(listener, "take_delivery", { wait: 0 });
+    await alarmsQuiet(base);
+    const uses = await readRows(base, since);
+    ok(
+      uses.some((u) => useKey(u) === "InboxDomain GET /channel"),
+      "no listen reached the Inbox's channel",
+    );
+    const wrote = uses.filter((u) => u.written > 0);
+    ok(
+      wrote.length === 0,
+      `an idle listen wrote rows:\n${wrote.map((u) => `${useKey(u)}: ${String(u.written)} written; ${u.top.map((t) => t.sql).join(" | ")}`).join("\n")}`,
     );
   });
 

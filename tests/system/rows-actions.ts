@@ -26,6 +26,9 @@ import { alarmsQuiet } from "./subrequests.ts";
 
 const TOKEN = randomBytes(12).toString("hex");
 const REPEAT = Number(process.env.REPEAT ?? "3");
+/** ONLY=<regex>: just the actions whose names match. DETAIL=1: each invocation, with its costliest statements. */
+const ONLY = new RegExp(process.env.ONLY ?? "");
+const DETAIL = process.env.DETAIL === "1";
 const PERSON = "rhea";
 const BASE = `http://127.0.0.1:${String(await servePort(""))}`;
 const idp = await claimIdp(BASE, [PERSON]);
@@ -214,6 +217,7 @@ const ACTIONS: readonly [string, () => Promise<unknown>][] = [
   ],
 ];
 
+
 /** One REST call that must succeed: its JSON. */
 async function rest(
   method: string,
@@ -327,6 +331,11 @@ const LINE =
 
 /** What only running agents and their runner do. */
 const RUNNING: readonly [string, () => Promise<unknown>][] = [
+  // A running agent's listen, as its plugin loops it: what an idle agent-hour is made of.
+  [
+    "take_delivery, a running agent's 10 s long-poll, nothing arrives",
+    () => tool(workerAgent, "take_delivery", { wait: 10 }),
+  ],
   [
     "send, one agent to another",
     () => tool(leadAgent, "send", { to: worker.login, text: "a message" }),
@@ -428,6 +437,7 @@ const rows: string[] = [
   "|---|--:|--:|---|",
 ];
 for (const [name, act] of [...RUNNING, ...ACTIONS]) {
+  if (!ONLY.test(name)) continue;
   await act(); // warm: a first use's own costs (a cache's fill) aren't the action's
   await alarmsQuiet(BASE);
   const since = await traceNow(BASE);
@@ -451,6 +461,15 @@ for (const [name, act] of [...RUNNING, ...ACTIONS]) {
   console.error(
     `${name}: ${String(Math.round(read))} read, ${String(Math.round(written))} written`,
   );
+  if (DETAIL)
+    for (const u of uses) {
+      console.error(
+        `  ${useKey(u)}: ${String(u.read)} R ${String(u.written)} W ${JSON.stringify(u.parts)}`,
+      );
+      for (const t of u.top)
+        if (t.written > 0)
+          console.error(`    ${String(t.read)} R ${String(t.written)} W ${t.sql}`);
+    }
 }
 console.log(rows.join("\n"));
 rmSync(tmp, { recursive: true, force: true });

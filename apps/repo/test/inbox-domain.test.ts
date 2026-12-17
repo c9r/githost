@@ -309,9 +309,15 @@ const inboxName = (as: Account): string => "i" + String(A[as]);
 const stubOf = (name: string): DurableObjectStub =>
   env.InboxDomain.getByName(name);
 
+/**
+ * The fakes on the Inbox's instance. Set again before each call: an Inbox whose only open work is a
+ * hibernating channel may be evicted between calls (a listen writes nothing and arms no alarm), and
+ * a new instance starts with the Worker's own ports.
+ */
 async function withFakes(name: string): Promise<void> {
   await runInDurableObject(stubOf(name), (d: InboxDomain) => {
     d.ports = ports;
+    if (d.context !== undefined) d.context.ports = ports;
   });
 }
 
@@ -324,6 +330,7 @@ async function call(
   headers: Readonly<Record<string, string>> = {},
 ): Promise<Response> {
   const seal = await sealFor(caller);
+  await withFakes(object);
   return stubOf(object).fetch("https://inbox.local" + path, {
     method,
     headers: {
@@ -407,6 +414,7 @@ async function chainOf(
   });
   // Its home holds the same grant while it calls.
   fake.grantVersion = AGENT_GRANT + c.version;
+  await withFakes(name);
   const res = await stubOf(name).fetch("https://inbox.local/threads/count", {
     headers: { Authorization: "Bearer " + seal },
   });
@@ -422,6 +430,7 @@ async function tokenGet(
   repos: readonly number[] | "all",
   scopes?: Readonly<Record<string, "read" | "write">>,
 ): Promise<unknown> {
+  await withFakes(object);
   const res = await stubOf(object).fetch("https://inbox.local" + path, {
     headers: { Authorization: "Bearer " + (await tokenSeal(repos, scopes)) },
   });
@@ -431,6 +440,7 @@ async function tokenGet(
 
 /** Run the actor queue as the alarm would, until nothing is due now. */
 async function runQueue(name: string): Promise<void> {
+  await withFakes(name);
   for (let i = 0; i < 6; i++)
     await runInDurableObject(stubOf(name), (d: InboxDomain) => d.alarm());
 }
@@ -440,6 +450,7 @@ async function settle(name: string, ms = 10 * 60_000): Promise<void> {
   fake.skew += ms;
   await runQueue(name);
 }
+
 
 async function fresh(who: Account): Promise<string> {
   const name = inboxName(who);
@@ -2723,6 +2734,13 @@ async function until(check: () => boolean | Promise<boolean>): Promise<void> {
   throw new Error("timed out");
 }
 
+/** When the Inbox last handled its last channel's close (in memory), or undefined. */
+const closedAt = (name: string): Promise<number | undefined> =>
+  runInDurableObject(
+    stubOf(name),
+    (d: InboxDomain) => d.context?.channelClosedAt,
+  );
+
 const openSockets = (name: string): Promise<number> =>
   runInDurableObject(
     stubOf(name),
@@ -3896,26 +3914,12 @@ describe("who's asking", () => {
     fake.roles.set(on + String(A.agent), "write");
     const first = await openChannel(name);
     await until(() => first.frames.length >= 1);
-    const opened = await listenedAt(name);
-    // A later clock, so the close's mark is told from the open's.
-    fake.skew += 1;
     first.ws.close(1000, "bye");
-    // Gone from the list before the Inbox has handled the close: wait for its mark too, or the
-    // next settle can run first and the close's quiet minute starts after it.
-    await until(async () => (await listenedAt(name)) !== opened);
+    // Gone from the list before the Inbox has handled the close: wait for it too, or the next
+    // settle can run first and judge with a channel still listed.
+    await until(async () => (await closedAt(name)) !== undefined);
     return name;
   }
-  /** When the Inbox last marked its agent listening (wake.took_at): at a channel's open, or its close. */
-  const listenedAt = (name: string): Promise<number | null> =>
-    runInDurableObject(
-      stubOf(name),
-      (_d: InboxDomain, state: DurableObjectState) =>
-        state.storage.sql
-          .exec<{ at: number | null }>(
-            "SELECT took_at AS at FROM wake WHERE id = 1",
-          )
-          .toArray()[0]?.at ?? null,
-    );
   const member: Inbox.ActorRef = {
     accountId: A.member,
     kind: "User",
