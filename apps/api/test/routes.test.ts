@@ -3878,6 +3878,21 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "POST",
+    route: "/api/v3/user/web-session",
+    name: "a person's browser sign-in link (docs/api/runners.md)",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: sessionAccount });
+      const r = await call(w, "POST", "/api/v3/user/web-session", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
   // An agent's budget, its adoption, and a message (sessions-ops.ts, principals-ops.ts, messages-ops.ts).
   ...(
     [
