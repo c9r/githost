@@ -187,6 +187,13 @@ function refusalWithin(
             type: "not-found",
             message: "Not Found",
           });
+  // A repository's metadata read comes with reaching that repository, whatever the scopes name,
+  // as repo's can() (actions.ts, `token: []`) and GitHub hold it. Asking a scope for it refused
+  // every agent whose grant names contents or issues but not metadata: its Overview was a 404
+  // (program#392). Org-wide (`repoId` null, isInside's and reposWithin's) still asks the scope:
+  // whether such a grant puts an agent inside an org is authority's to decide, not this fix's.
+  if (permission === "metadata" && level === "read" && repoId !== null)
+    return null;
   for (const scope of scopes) {
     const has = scope[permission];
     if (has === undefined || (level === "write" && has !== "write"))

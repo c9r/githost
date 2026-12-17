@@ -801,6 +801,31 @@ describe("the one rule", () => {
     });
   });
 
+  it("lets an agent whose grant names no metadata read the people of a repository it holds a role on", async () => {
+    // Any grant that reaches a repository sees its metadata, as repo's can() and GitHub hold;
+    // AGENT_GRANT names contents and issues only. The Overview reads this list for everyone
+    // inside, so a refusal here was a 404 page (program#392).
+    await buildWorld();
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write", refs: null, paths: null },
+    );
+    const listed = await ok(
+      tenantName("person"),
+      "GET",
+      "/reach/people?affiliation=direct&repoId=" + String(REPOS.personRepo),
+      as("agent"),
+    );
+    expect(Reflect.get(Object(listed), "people")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ accountId: A.agent }),
+      ]),
+    );
+  });
+
   it("gives an org's agent its grant as its role in the org's repositories, whatever the base or a direct role says", async () => {
     await buildWorld();
     const t = tenantName("org");
