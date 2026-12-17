@@ -250,11 +250,11 @@ pub fn render_with(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>, 
     sanitize(&aligned(&raw), resolve)
 }
 
-/// Adjacent text events as one: the parser splits text at characters that might have opened
-/// something (`_`, `*`, `[`), which would cut a URL in two.
 /// Dollar amounts are prose, not math, as on GitHub: a closing `$` with a digit after it closes
 /// nothing, so `"$18.77" … "$0.84"` stays two amounts. pulldown-cmark pairs them into one inline
-/// math span; such a span goes back to its `$`s around its text, parsed as the prose it is.
+/// math span; such a span goes back to its `$`s around its text, parsed as the prose it is. That
+/// parse is the span's alone, without the document's link reference definitions: a `[ref]` link
+/// between two amounts stays text.
 fn money<'a>(events: Vec<Event<'a>>, opts: Options) -> Vec<Event<'a>> {
     let mut out: Vec<Event<'a>> = Vec::with_capacity(events.len());
     let mut it = events.into_iter().peekable();
@@ -280,6 +280,8 @@ fn money<'a>(events: Vec<Event<'a>>, opts: Options) -> Vec<Event<'a>> {
     out
 }
 
+/// Adjacent text events as one: the parser splits text at characters that might have opened
+/// something (`_`, `*`, `[`), which would cut a URL in two.
 fn merge_text<'a>(events: impl Iterator<Item = Event<'a>>) -> Vec<Event<'a>> {
     let mut out: Vec<Event<'a>> = Vec::new();
     for ev in events {
