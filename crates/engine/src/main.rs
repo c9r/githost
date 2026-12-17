@@ -4463,7 +4463,6 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     }
 }
 
-/// Why a pack isn't one a flight shares (`shares_a_flight`), in the progress line's words.
 /// What a side-band client is told of where its request's time went before the pack: the cache's
 /// fill, the gate, and the flight (`unshared`: why an unshared build is alone).
 fn engine_line(start: &flight::Start, view: &View, waited: std::time::Duration, unshared: &str) -> String {
@@ -4483,6 +4482,7 @@ fn engine_line(start: &flight::Start, view: &View, waited: std::time::Duration, 
     format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
 }
 
+/// Why a pack isn't one a flight shares (`shares_a_flight`), in the progress line's words.
 fn unshared_because(spec: &FetchSpec, restricted: bool, borrowed: bool) -> &'static str {
     if restricted {
         "a restricted reader"
