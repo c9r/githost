@@ -3,7 +3,7 @@
 // auth decides who may read: the agent's owner and those it grants; anyone else gets its 404.
 import type * as Budget from "@githost/auth/budget";
 import * as BudgetClient from "@githost/auth/budget-client";
-import type * as Session from "@githost/auth/session";
+import * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
 import {
   agentsByLogins,
@@ -178,6 +178,7 @@ export function sessionFrom(
     since: d.since,
     startedAt: d.startedAt,
     startedBy: who(d.startedBy),
+    startedBecause: Session.startedBecauseOf(d.cause),
     goal: d.goal,
     message: d.message,
     goalSetAt: d.goalSetAt,

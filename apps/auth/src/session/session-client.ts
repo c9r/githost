@@ -256,6 +256,22 @@ async function startByMod(
   return response.json<Session.ModStart>();
 }
 
+/** `POST /session/assign`: an assignment's start of the agent (auth `assign-start`). */
+async function startByAssign(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.AssignStartMessage,
+): Promise<Session.ModStart> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/assign",
+    { json: body },
+  );
+  return response.json<Session.ModStart>();
+}
+
 /** `POST /session/wake-check`: whether these authors may wake the agent (auth `inbox/wake`). */
 async function wakeCheck(
   access: Client.AccountAccess,
@@ -486,6 +502,7 @@ export {
   runnerDisk,
   runnerRemoved,
   sessionMoved,
+  startByAssign,
   startByMod,
   wakeCheck,
   sessionHeard,

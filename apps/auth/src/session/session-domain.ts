@@ -209,6 +209,23 @@ async function postMod(
   return Response.json(await SessionOps.startByMod(access, body, Date.now()));
 }
 
+/** POST /session/assign: an assignment's start, answered as {key, session, why}. */
+async function postAssign(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isAssignStartMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "An assign-start message",
+    });
+  return Response.json(
+    await SessionOps.startByAssign(access, body, Date.now()),
+  );
+}
+
 /** POST /session/wake-check. */
 async function postWakeCheck(
   access: Account.ContextAccess,
@@ -250,6 +267,7 @@ export {
   getEnds,
   getToken,
   postHeard,
+  postAssign,
   postMod,
   postDisk,
   postRemove,

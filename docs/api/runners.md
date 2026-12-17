@@ -232,6 +232,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "since": "2026-12-14T09:00:00Z",
   "started_at": "2026-12-14T09:00:00Z",
   "started_by": "maya",
+  "started_because": null,
   "goal": {"repo": "maya/field-notes", "number": 12},
   "message": "Start with the index.",
   "renews": null,
@@ -249,6 +250,13 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "goal_version": 0
 }
 ```
+
+`started_because` is null for a start by hand. A session githost started because someone assigned the
+agent an issue or a pull request says `{"kind": "assignment", "repo", "number", "pull", "by"}`, `by`
+being the assigner (also `started_by`); one a repository's rule started says `{"kind": "rule", "repo",
+"rule"}`. Assigning an issue to an agent that isn't running starts it as the assigner, with the issue
+as its goal, if they could start it by hand; otherwise they're told why in Notifications. An agent
+that's running or asleep just hears the assignment.
 
 `goal` is an issue, `{"repo", "number"}`, an issue file, `{"repo", "path"}`, or words, `{"text"}`
 (up to 2,000 characters), or an issue or file with words beside it: a person handing work over often

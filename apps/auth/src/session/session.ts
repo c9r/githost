@@ -65,10 +65,31 @@ type SessionGoal =
   | { readonly text: string };
 
 /**
- * What started a session when no one asked by hand: a mod, a repository's register.ts hook that called
- * `$.start`, as its run and what set it off. Its words are the session's message.
+ * What started a session when no one asked by hand: a mod (SessionModCause) or an assignment
+ * (SessionAssignmentCause). Every kind names its `repo`, so what each set off can be summed by
+ * (kind, repo, hook) alike (hooks-overlap's rule-started spend).
  */
-interface SessionCause {
+type SessionCause = SessionModCause | SessionAssignmentCause;
+
+/**
+ * Someone assigned the agent an issue or a pull request, and githost started it as them, with that as
+ * its goal (program#393 journey 4). `by` is the assigner: the session's startedBy too.
+ */
+interface SessionAssignmentCause {
+  readonly kind: "assignment";
+  /** The repository the issue is in, `name` as owner/name. */
+  readonly repo: { readonly repoId: number; readonly name: string };
+  readonly issue: number;
+  /** It's a pull request. Absent: an issue. */
+  readonly pull?: true;
+  readonly by: { readonly accountId: number; readonly login: string };
+}
+
+/**
+ * A mod, a repository's register.ts hook that called `$.start`, as its run and what set it off. Its
+ * words are the session's message.
+ */
+interface SessionModCause {
   readonly kind: "mod";
   /** The repository the hook ran in, `name` as owner/name. */
   readonly repo: { readonly repoId: number; readonly name: string };
@@ -963,6 +984,34 @@ function fromSessionRow(row: SessionRow): SessionVal {
 }
 
 /** The wire view of a kept session: never its row's bookkeeping. */
+/** What started a session when no one asked by hand, as the API and the pages say it, by login. */
+type SessionStartedBecause =
+  | {
+      readonly kind: "assignment";
+      readonly repo: string;
+      readonly number: number;
+      readonly pull: boolean;
+      /** The assigner, who it was started as. */
+      readonly by: string;
+    }
+  | { readonly kind: "rule"; readonly repo: string; readonly rule: string };
+
+/** A cause as the API (`started_because`) and the pages say it; null for a start by hand. Pure. */
+function startedBecauseOf(
+  cause: SessionCause | null,
+): SessionStartedBecause | null {
+  if (cause === null) return null;
+  if (cause.kind === "assignment")
+    return {
+      kind: "assignment",
+      repo: cause.repo.name,
+      number: cause.issue,
+      pull: cause.pull === true,
+      by: cause.by.login,
+    };
+  return { kind: "rule", repo: cause.repo.name, rule: cause.hook };
+}
+
 function viewOfSession(session: SessionVal): SessionView {
   return {
     id: session.id,
@@ -1126,6 +1175,8 @@ export type {
   SessionState as State,
   SessionGoal as Goal,
   SessionCause as Cause,
+  SessionModCause as ModCause,
+  SessionAssignmentCause as AssignmentCause,
   SessionModStart as ModStart,
   SessionGuide as Guide,
   SessionStopped as Stopped,
@@ -1176,7 +1227,8 @@ export type {
 };
 
 export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };
-export { MAX_FAILED_DETAIL, failedOf, refusalOf, wordsOf };
+export { MAX_FAILED_DETAIL, failedOf, refusalOf, startedBecauseOf, wordsOf };
+export type { SessionStartedBecause as StartedBecause };
 export {
   NO_SESSION,
   compactOfRow,

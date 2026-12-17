@@ -10,7 +10,7 @@
 // repo's RunnerQueue puts `SessionMovedMessage` and `RunnerDiskMessage` on `githost-session-moved`, and repo's Tenant puts
 // `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
 // repo's push hooks put `ModStartMessage` on `githost-mod-start`, and auth answers each on the
-// repository's `POST /push-hooks/start-answer`. repo's receive puts `CredentialLeakedMessage` on
+// repository's `POST /push-hooks/start-answer`; repo's issues put `AssignStartMessage` there too. repo's receive puts `CredentialLeakedMessage` on
 // `githost-credential-leaked` for the githost tokens a refused push held.
 // The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
@@ -371,6 +371,57 @@ function isModStartMessage(v: unknown): v is InboundModStartMessage {
   );
 }
 
+/**
+ * Someone assigned an issue or a pull request to an agent (program#393 journey 4: assigning is
+ * handing over), and the repository checked what it can alone: the assigner was a writer here acting
+ * as themselves, and the assignee is an agent that isn't the assigner. auth starts the agent at its
+ * Account as the assigner, as a start by hand would be checked, with the issue as its goal: an agent
+ * already running or asleep is left as it is, since it hears the assignment anyway. A refusal reaches
+ * the assigner's Notifications. Same queue as mod-start; answered once per `key`, to no one.
+ *
+ * Changing it: as InboundModStartMessage says, a changed shape is a new `kind`.
+ */
+interface InboundAssignStartMessage {
+  readonly kind: "assign-start";
+  /** `a<repoId>.<seq>`, the assignment's event: the same start however often it's sent. */
+  readonly key: string;
+  readonly agentId: number;
+  /** Where the issue is; `name` is owner/name. */
+  readonly repo: {
+    readonly repoId: number;
+    readonly tenantId: number;
+    readonly name: string;
+  };
+  /** The issue's or pull request's number: the goal. */
+  readonly issue: number;
+  /** It's a pull request. */
+  readonly pull: boolean;
+  /** Who assigned it: the start goes as them. */
+  readonly by: InboundModStartPerson;
+  /** The repository's clock when it was assigned. */
+  readonly at: number;
+}
+
+/** Is `v` an assign-start auth's `githost-mod-start` consumer accepts? */
+function isAssignStartMessage(v: unknown): v is InboundAssignStartMessage {
+  if (!isRecord(v) || v["kind"] !== "assign-start") return false;
+  const { repo } = v;
+  return (
+    typeof v["key"] === "string" &&
+    v["key"].length <= 100 &&
+    isId(v["agentId"]) &&
+    isRecord(repo) &&
+    isId(repo["repoId"]) &&
+    isId(repo["tenantId"]) &&
+    typeof repo["name"] === "string" &&
+    repo["name"].length <= 200 &&
+    isId(v["issue"]) &&
+    typeof v["pull"] === "boolean" &&
+    isPerson(v["by"]) &&
+    isTime(v["at"])
+  );
+}
+
 const isBytes = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
@@ -479,6 +530,7 @@ export type {
   InboundUsageNoticeMessage as UsageNoticeMessage,
   InboundModStartMessage as ModStartMessage,
   InboundModStartPerson as ModStartPerson,
+  InboundAssignStartMessage as AssignStartMessage,
 };
 export {
   WAKE_QUEUE,
@@ -501,4 +553,5 @@ export {
   isMemberLeftMessage,
   isUsageNoticeMessage,
   isModStartMessage,
+  isAssignStartMessage,
 };

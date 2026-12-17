@@ -300,9 +300,11 @@ interface RepoPorts {
   readonly starts?: RepoStartsPort;
 }
 
-/** A hook's start, for auth to check at the agent (githost-mod-start). */
+/** A hook's start, or an assignment's, for auth to check at the agent (githost-mod-start). */
 interface RepoStartsPort {
-  send(message: Inbound.ModStartMessage): Promise<void>;
+  send(
+    message: Inbound.ModStartMessage | Inbound.AssignStartMessage,
+  ): Promise<void>;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */

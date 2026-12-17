@@ -239,6 +239,7 @@ function sessionOut(
     since: iso(s.since),
     started_at: iso(s.startedAt),
     started_by: login(s.startedBy),
+    started_because: Session.startedBecauseOf(s.cause),
     goal: s.goal,
     message: s.message,
     goal_set_at: iso(s.goalSetAt),

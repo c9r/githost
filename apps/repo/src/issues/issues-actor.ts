@@ -4,6 +4,7 @@
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
+import * as IssuesAssignStart from "./issues-assign-start.ts";
 import * as IssuesClosing from "./issues-closing.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as IssuesXref from "./issues-xref.ts";
@@ -19,7 +20,8 @@ type IssuesMessage =
   | IssuesSweepMessage
   | IssuesClosing.ClosesMessage
   | IssuesClosing.PullClosesMessage
-  | IssuesXref.Message;
+  | IssuesXref.Message
+  | IssuesAssignStart.Message;
 
 /**
  * issues/sweep: one step. It never lets a throw out: a failed step rolls back, and the mark stays set,
@@ -69,11 +71,14 @@ function receiveIssuesMessage(
       return IssuesXref.outStep(access.context, message, Date.now());
     case "issues/xref-send":
       return IssuesXref.sendStep(access.context, message);
+    case "issues/assign-start":
+      return IssuesAssignStart.receive(access.context, message);
   }
 }
 
 const issuesPolicies: Queue.Policies<IssuesMessage> = {
   ...IssuesXref.policies,
+  ...IssuesAssignStart.policies,
   "issues/sweep": {
     kind: "must-not-be-lost",
     why: "The sweep's mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would keep every later version and tombstone past the window, counted against the payer.",
