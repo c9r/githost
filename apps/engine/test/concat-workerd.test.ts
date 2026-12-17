@@ -99,7 +99,8 @@ before(async () => {
     bundle: true,
     format: "esm",
     write: false,
-    external: ["cloudflare:*"],
+    // node:* is workerd's own under nodejs_compat (the row meter's node:async_hooks).
+    external: ["cloudflare:*", "node:*"],
   });
   mf = new Miniflare({
     workers: [
@@ -107,6 +108,7 @@ before(async () => {
         config: {
           name: "concat",
           compatibilityDate: COMPATIBILITY_DATE,
+          compatibilityFlags: ["nodejs_compat"],
           env: { PACKS: { type: "r2" } },
           manifest: {
             mainModule: "concat.js",
