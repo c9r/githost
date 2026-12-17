@@ -15,6 +15,7 @@ import migration0009 from "../../../migrations/views/0009-agents-made.sql";
 import migration0010 from "../../../migrations/views/0010-words.sql";
 import { POSTED_SQL } from "../../events/excerpt.ts";
 import migration0011 from "../../../migrations/views/0011-actor-repo.sql";
+import migration0012 from "../../../migrations/views/0012-branches-and-tags.sql";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -31,6 +32,12 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 9, name: "agents-made", sql: migration0009 },
   { aspect: "views", version: 10, name: "words", sql: migration0010 },
   { aspect: "views", version: 11, name: "actor-repo", sql: migration0011 },
+  {
+    aspect: "views",
+    version: 12,
+    name: "branches-and-tags",
+    sql: migration0012,
+  },
 ];
 
 // ---- a home's sources ----
