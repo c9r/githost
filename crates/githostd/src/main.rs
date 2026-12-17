@@ -149,6 +149,8 @@ fn read_secret(prompt: &str) -> std::io::Result<String> {
 }
 
 fn main() {
+    // Before anything else, and before any thread: no child of githostd may inherit the door's key.
+    githostd::machine_door::take_key();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut opt = |name: &str| -> Option<String> {
         let i = args.iter().position(|a| a == name)?;

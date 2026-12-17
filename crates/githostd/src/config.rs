@@ -44,6 +44,10 @@ pub struct Config {
     /// basics (PATH, HOME, USER, LOGNAME, SHELL, LANG, TMPDIR, CLAUDE_CONFIG_DIR). Anything named
     /// here reaches the agent: a credential named here works from wherever the agent sends it.
     pub pass_env: Vec<String>,
+    /// The agent's secrets, by name (codespaces): their values are in the runner's own environment,
+    /// and go to Claude Code's process, its daemon and the machine door's shell as process
+    /// environment only: never into a settings file, a record or saved memory.
+    pub secret_env: Vec<String>,
     /// Refuse to start or wake a session below this much free disk.
     pub min_free_bytes: u64,
     /// Under disk pressure, remove ended agents' folders (work already kept) idle this long.
@@ -113,6 +117,7 @@ impl Default for Config {
             strict_mcp: true,
             blank_env: Vec::new(),
             pass_env: Vec::new(),
+            secret_env: Vec::new(),
             min_free_bytes: 5 << 30,
             reclaim_grace_secs: 24 * 3600,
             transcripts: true,
@@ -204,6 +209,12 @@ impl Config {
                 .split_whitespace()
                 .map(String::from)
                 .collect(),
+            // The agent's secrets, by name: set by the engine's container start with their values.
+            secret_env: env("GITHOST_SECRET_ENV")
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(String::from)
+                .collect(),
             ..Config::default()
         })
     }
@@ -279,6 +290,11 @@ mod tests {
         assert_eq!(
             container(&[("GITHOST_PASS_ENV", " NPM_TOKEN  NODE_EXTRA_CA_CERTS ")]).pass_env,
             vec!["NPM_TOKEN".to_string(), "NODE_EXTRA_CA_CERTS".to_string()]
+        );
+        assert!(container(&[]).secret_env.is_empty());
+        assert_eq!(
+            container(&[("GITHOST_SECRET_ENV", "DB_URL  API_KEY")]).secret_env,
+            vec!["DB_URL".to_string(), "API_KEY".to_string()]
         );
     }
 }

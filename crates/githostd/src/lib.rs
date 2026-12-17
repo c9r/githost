@@ -10,6 +10,7 @@ pub mod ended;
 pub mod harness;
 pub mod helper;
 pub mod kit;
+pub mod machine_door;
 pub mod memory;
 pub mod runner;
 pub mod session_env;
