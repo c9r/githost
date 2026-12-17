@@ -24,6 +24,19 @@ Beyond that, the only check against what the instance ran before is this: before
 the plan and the deploy confirm that Cloudflare will accept each Worker's upload in turn (see
 [Durable Object classes](#durable-object-classes)). Nothing checks the data itself.
 
+## Events a home refused
+
+An account's home (its Tenant) takes what happens elsewhere as streams of events: its account's changes from auth, each repository's from the repository. An event the home can't apply (one a newer version wrote that this one doesn't know, or one that throws, such as a row a CHECK refuses) is refused, acked past and kept whole for 90 days, so the events behind it still arrive. The log says `tenant t<id>: refused <stream> seq <n> (<type>: <why>)`.
+
+What narrows someone's authority is never left undone. An agent's grant, revocation, retirement or deletion that throws denies the agent at its home: every repository refuses it (`no-grant`) until a grant applies again. An agent's chain, or a repository made private, deleted or removed, that throws stalls its stream instead, as before: the sender retries it until it applies, and `stream: delivery failed` says why.
+
+Once a deploy has fixed what refused one, apply it again, as a site administrator:
+
+- `GET /api/v3/admin/accounts/<login>/refused` lists what the person's or organization's home refused, oldest first, each event whole (`?after=<next>` for the next page).
+- `POST /api/v3/admin/accounts/<login>/refused/replay {"stream": {"kind": "account", "id": 42}, "seq": 7}` applies one again. `{"applied": true}` forgets it; `{"applied": false, "why": …}` keeps it.
+
+A replayed event applies as of now, after what its stream delivered since. A grant older than the agent's changes nothing, but a state event (a name, a description, a visibility) sets what it says over anything newer, so replay what's still meant.
+
 The rest of this page is for whoever changes githost's storage.
 
 ## How storage changes

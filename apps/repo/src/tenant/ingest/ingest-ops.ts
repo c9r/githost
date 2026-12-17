@@ -2,8 +2,10 @@
 // order and once, in one transaction. Account's stream (auth → repo) and each Repo's stream (repo)
 // deliver here with an ack in the answer: `acked` lets the sender prune, `resendFrom` says where to
 // pick up after a gap. An event the Tenant can't apply (a contract bug between versions, or one
-// that throws, such as a CHECK its row breaks) is rolled back alone,
-// recorded in `refused` and acked past, never retried.
+// that throws, such as a CHECK its row breaks) is rolled back alone, recorded in `refused` and acked
+// past, and kept whole: `POST /ingest/replay` applies it again once a deploy has fixed the cause.
+// An event that narrows someone's authority never leaves the old, wider authority standing: one that
+// throws denies its agent (fails closed) or, where it can't, stalls the stream as before (AUTHORITY).
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Audit from "@githost/lib/audit";
@@ -773,24 +775,97 @@ function applyEvent(
   }
 }
 
+/** How applying one event went: applied, or why not and, when it threw, what it threw. */
+type Applied =
+  | { readonly applied: true }
+  | {
+      readonly applied: false;
+      readonly why: string;
+      readonly thrown?: unknown;
+    };
+
 /**
- * Apply one event in a savepoint of its own (nested transactions are savepoints): undefined when it
- * applied, else why not. One that throws (a CHECK its row breaks, a bug) is rolled back alone and
- * refused, so the events behind it go on. Thrown out of the batch, one such event stalled its
- * whole stream, an agent's grant changes with it, until someone found it (githost/lead's, 2026-12-17:
- * a session's `remote-control` moment a CHECK refused held its stream half an hour).
+ * Apply one event in a savepoint of its own (nested transactions are savepoints). One that throws
+ * (a CHECK its row breaks, a bug) is rolled back alone, so the events behind it can go on. Thrown out
+ * of the batch, one such event stalled its whole stream, an agent's grant changes with it, until
+ * someone found it (githost/lead's, 2026-12-17: a session's `remote-control` moment a CHECK refused
+ * held its stream half an hour).
  */
-function applied(
-  context: Tenant.Context,
-  apply: () => boolean,
-): string | undefined {
+function applied(context: Tenant.Context, apply: () => boolean): Applied {
   try {
     return context.storage.transactionSync(apply)
-      ? undefined
-      : "not for this Tenant";
+      ? { applied: true }
+      : { applied: false, why: "not for this Tenant" };
   } catch (error) {
-    return errorText(error);
+    return { applied: false, why: errorText(error), thrown: error };
   }
+}
+
+/**
+ * The events that narrow someone's authority, and what one that throws does instead of being
+ * refused and acked past, which would leave the old, wider authority standing, silently:
+ * - `deny`: an agent's grant, revoke, retire or delete. The agent is denied here (its grant reads as
+ *   none, so every Domain refuses it no-grant) until a grant applies again: its next one, or this
+ *   event replayed. Only an agent has a grant here; a person's event stalls.
+ * - `stall`: the batch fails and its sender retries it, as every throw did before: an agent's chain
+ *   (who reads and steers it), a repository made private, deleted or removed. Loud, and nothing
+ *   narrower to fall back to here.
+ */
+const AUTHORITY: Readonly<
+  Partial<Record<StreamEvent["type"], "deny" | "stall">>
+> = {
+  "account/grant": "deny",
+  "account/revoked": "deny",
+  "account/retired": "deny",
+  "account/deleted": "deny",
+  "account/chain": "stall",
+  "repo/visibility": "stall",
+  "repo/deleted": "stall",
+  "repo/removed": "stall",
+};
+
+/**
+ * Deny an agent here: its grant row keeps its version and reads as no grant (ReachOps.putGrant's
+ * unreadable grant), and the repositories that hold its grant forget it. A grant at that version or
+ * newer replaces it. False when it has no grant here, so it's denied already (no-grant).
+ */
+function deny(context: Tenant.Context, accountId: number): boolean {
+  const held = ReachSql.selectGrant(context.sql, accountId);
+  if (held === undefined) return false;
+  ReachSql.putGrant(context.sql, accountId, {
+    version: held.version,
+    limits: JSON.stringify("unreadable"),
+    given: null,
+    stopped: held.stopped,
+    stoppedBy: held.stoppedBy,
+    resumedAt: held.resumedAt,
+    endedAt: held.endedAt,
+  });
+  ReachAskersOps.changed(context);
+  return true;
+}
+
+/**
+ * An authority event that threw: deny its agent and say so, or throw it on, stalling the batch.
+ * Whichever it is, the old, wider authority doesn't stand.
+ */
+function failClosed(
+  context: Tenant.Context,
+  event: StreamEvent,
+  thrown: unknown,
+): string {
+  const how = AUTHORITY[event.type];
+  if (
+    how === "deny" &&
+    "accountId" in event &&
+    isAgentId(event.accountId) &&
+    applied(context, () => {
+      deny(context, event.accountId);
+      return true;
+    }).applied
+  )
+    return "agent " + String(event.accountId) + " denied until it applies";
+  throw thrown;
 }
 
 /**
@@ -816,6 +891,28 @@ function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
     );
     throw error;
   }
+}
+
+/** Apply one readable event: undefined when it applied, else why it's refused (or it throws: AUTHORITY). */
+function refusal(
+  context: Tenant.Context,
+  stream: StreamRef,
+  epoch: number,
+  event: StreamEvent,
+  now: number,
+): string | undefined {
+  const done = applied(context, () => {
+    if (!applyEvent(context, stream, event)) return false;
+    // Search's facts follow what this changed (facts-ops.ts), from this Tenant's queue.
+    if (stream.kind === "repo")
+      FactsOps.changed(context, event.type, stream.id, epoch, event.seq, now);
+    else FactsOps.ownerChanged(context, event.type, stream.id, now);
+    return true;
+  });
+  if (done.applied) return undefined;
+  if (!("thrown" in done) || AUTHORITY[event.type] === undefined)
+    return done.why;
+  return done.why + "; " + failClosed(context, event, done.thrown);
 }
 
 function applyBatch(
@@ -849,27 +946,7 @@ function applyBatch(
       const why =
         event === null
           ? "unreadable"
-          : applied(context, () => {
-              if (!applyEvent(context, batch.stream, event)) return false;
-              // Search's facts follow what this changed (facts-ops.ts), from this Tenant's queue.
-              if (batch.stream.kind === "repo")
-                FactsOps.changed(
-                  context,
-                  event.type,
-                  batch.stream.id,
-                  epoch,
-                  seq,
-                  now,
-                );
-              else
-                FactsOps.ownerChanged(
-                  context,
-                  event.type,
-                  batch.stream.id,
-                  now,
-                );
-              return true;
-            });
+          : refusal(context, batch.stream, epoch, event, now);
       if (why !== undefined) {
         IngestSql.insertRejected(context.sql, batch.stream, seq, now, raw);
         RetentionOps.written(context, now);
@@ -898,4 +975,115 @@ function applyBatch(
   });
 }
 
-export { deliver, parseEvent };
+// ---- refused events, applied again ----
+
+/** The most refused events a page lists. */
+const REFUSED_PAGE = 100;
+
+/** A refused event on the wire: its stream, seq, type, when it was refused, and the event. */
+function refusedShape(row: IngestSql.RejectedRow) {
+  let event: unknown;
+  try {
+    event = JSON.parse(row.event);
+  } catch {
+    event = row.event;
+  }
+  const type = isObject(event) && isStr(event.type) ? event.type : null;
+  return {
+    stream: { kind: row.kind, id: row.id },
+    seq: row.seq,
+    type,
+    refused_at: new Date(row.at).toISOString(),
+    event,
+  };
+}
+
+/**
+ * `GET /ingest/refused?after=&limit=`: the events this Tenant refused and keeps, oldest first, each
+ * whole. `after` is the page before's `next`.
+ */
+function refused(context: Tenant.Context, url: URL) {
+  const asked = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
+  const limit = isInt(asked)
+    ? Math.min(REFUSED_PAGE, Math.max(1, asked))
+    : REFUSED_PAGE;
+  const after = cursorOf(url.searchParams.get("after"));
+  const rows = IngestSql.selectRejected(context.sql, after, limit);
+  const last = rows.at(-1);
+  return {
+    refused: rows.map(refusedShape),
+    next:
+      rows.length < limit || last === undefined
+        ? null
+        : [last.at, last.kind, last.id, last.seq].join(":"),
+  };
+}
+
+function cursorOf(v: string | null) {
+  if (v === null) return null;
+  const [at, kind, id, seq] = v.split(":");
+  const n = (x: string | undefined): number => Number.parseInt(x ?? "", 10);
+  if (
+    (kind !== "repo" && kind !== "account") ||
+    !isInt(n(at)) ||
+    !isInt(n(id)) ||
+    !isInt(n(seq))
+  )
+    throw new HttpError({
+      status: 400,
+      type: "invalid",
+      message: "after must be a page's next",
+    });
+  return { at: n(at), kind, id: n(id), seq: n(seq) };
+}
+
+/**
+ * `POST /ingest/replay {stream: {kind, id}, seq}`: apply a refused event again, once a deploy has
+ * fixed what refused it, as an event delivered now: what it narrows fails closed as on delivery
+ * (AUTHORITY), and an agent denied for it applies its grant. Applied, it's forgotten; refused
+ * again, it's kept, and the answer says why. 404 when no such event is kept.
+ *
+ * Applied out of order, after what its stream delivered since: a grant older than the agent's
+ * changes nothing (its version), and a state event (a name, a description, a visibility) sets what it
+ * says over anything newer, so read `GET /ingest/refused` first and replay what's still meant.
+ */
+function replay(context: Tenant.Context, body: unknown) {
+  const ask = isObject(body) ? body : {};
+  const stream = parseStream(ask.stream);
+  if (stream === null || !isInt(ask.seq))
+    throw new HttpError({
+      status: 400,
+      type: "invalid",
+      message: "body must be {stream: {kind, id}, seq}",
+    });
+  const seq = ask.seq;
+  const row = IngestSql.selectOneRejected(context.sql, stream, seq);
+  if (row === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-refused",
+      message: "No such refused event is kept here",
+    });
+  const event = parseEvent(JSON.parse(row.event));
+  const epoch = IngestSql.selectStream(context.sql, stream).epoch;
+  const now = Date.now();
+  const why =
+    event === null
+      ? "unreadable"
+      : (() => {
+          try {
+            return refusal(context, { ...stream, epoch }, epoch, event, now);
+          } catch (error) {
+            // An authority event that can't apply and can't deny its agent: kept, and nothing changed.
+            return errorText(error);
+          }
+        })();
+  if (why === undefined) IngestSql.deleteRejected(context.sql, stream, seq);
+  const entity = TenantSql.select(context.sql);
+  if (entity !== undefined) context.entity = entity;
+  return why === undefined
+    ? { applied: true, stream, seq }
+    : { applied: false, stream, seq, why };
+}
+
+export { deliver, parseEvent, refused, replay };

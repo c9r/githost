@@ -209,6 +209,13 @@ const repoSvc = (purpose: string): Caller => ({
   for: null,
 });
 const as = (who: Account): Caller => ({ kind: "seal", as: who });
+/** api for a site administrator. */
+const ADMIN: Caller = {
+  kind: "service",
+  iss: "api",
+  purpose: "admin",
+  for: "person",
+};
 
 /**
  * A person's first grant on a repository, the only way one comes: the person (who administers
@@ -974,6 +981,59 @@ describe("ingest", () => {
       auth("list"),
     );
     expect(list).toMatchObject({ repos: [{ name: "kiosk-3" }] });
+    // Kept whole for a site administrator, and applied again once a deploy has fixed the cause.
+    const ANY_TEXT: unknown = expect.any(String);
+    const SAYS_NO_BAD_NAMES: unknown = expect.stringContaining("no bad names");
+    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toEqual({
+      refused: [
+        {
+          stream,
+          seq: 2,
+          type: "repo/renamed",
+          refused_at: ANY_TEXT,
+          event: renamed(2, "bad"),
+        },
+      ],
+      next: null,
+    });
+    const again = await ok(t, "POST", "/ingest/replay", ADMIN, {
+      stream,
+      seq: 2,
+    });
+    expect(again).toMatchObject({
+      applied: false,
+      why: SAYS_NO_BAD_NAMES,
+    });
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_d: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("DROP TRIGGER refuse_bad");
+      },
+    );
+    expect(
+      await ok(t, "POST", "/ingest/replay", ADMIN, { stream, seq: 2 }),
+    ).toEqual({
+      applied: true,
+      stream,
+      seq: 2,
+    });
+    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toEqual({
+      refused: [],
+      next: null,
+    });
+    expect(
+      await ok(t, "GET", "/directory/repos?after=0&limit=100", auth("list")),
+    ).toMatchObject({ repos: [{ name: "bad" }] });
+    const none = await call(t, "POST", "/ingest/replay", ADMIN, {
+      stream,
+      seq: 2,
+    });
+    expect(none.status).toBe(404);
+    await none.text();
+    // Only a site administrator, through api, reads or replays them.
+    const other = await call(t, "GET", "/ingest/refused", as("person"));
+    expect(other.status).toBeGreaterThanOrEqual(400);
+    await other.text();
   });
 
   it("refuses a batch that isn't contiguous", async () => {
@@ -1780,6 +1840,103 @@ describe("agents' grants", () => {
 
   const grants = async (object: string, id: number): Promise<unknown> =>
     ok(object, "GET", "/reach/grants/" + String(id), repoSvc("authorize"));
+
+  it("denies an agent whose narrower grant throws as it applies, never leaving it the old one, and applies it replayed", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "account" as const, id: A.agent };
+    const narrower: Reach.AgentGrant = {
+      ...AGENT_GRANT,
+      repos: [REPOS.personRepo],
+    };
+    const sql = (q: string) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (_d: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(q);
+        },
+      );
+    await sql(
+      "CREATE TRIGGER refuse_v9 BEFORE UPDATE ON agent_grants WHEN NEW.version = 9 " +
+        "BEGIN SELECT RAISE(ABORT, 'no version 9'); END",
+    );
+    expect(
+      await deliver(t, stream, [grantEvent(3, A.agent, 9, narrower)]),
+    ).toEqual({
+      acked: 3,
+      refused: [3],
+    });
+    // Refused everything here (no-grant), as an unreadable grant is, never left the wider one.
+    const role = await call(
+      t,
+      "GET",
+      "/reach/role?repoId=" +
+        String(REPOS.personRepo) +
+        "&accountId=" +
+        String(A.agent) +
+        "&chain=&homeId=" +
+        String(A.person),
+      repoSvc("authorize"),
+    );
+    expect(role.status).toBe(403);
+    expect(await role.json()).toMatchObject({ type: "no-grant" });
+    // Replayed once the cause is gone, it applies, and the agent works within it.
+    await sql("DROP TRIGGER refuse_v9");
+    expect(
+      await ok(t, "POST", "/ingest/replay", ADMIN, { stream, seq: 3 }),
+    ).toEqual({
+      applied: true,
+      stream,
+      seq: 3,
+    });
+    expect(await grants(t, A.agent)).toMatchObject({
+      version: 9,
+      grant: narrower,
+    });
+  });
+
+  it("stalls the stream on an agent's chain that throws, rather than ack past it", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "account" as const, id: A.agent };
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_d: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "CREATE TRIGGER refuse_chain BEFORE UPDATE OF chain ON accounts " +
+            "BEGIN SELECT RAISE(ABORT, 'no chains'); END",
+        );
+      },
+    );
+    const chain: Ingest.StreamEvent = {
+      type: "account/chain",
+      seq: 3,
+      at: 0,
+      accountId: A.agent,
+      chain: [A.person],
+    };
+    const res = await call(
+      t,
+      "POST",
+      "/replication/deliver",
+      auth("replication"),
+      {
+        stream,
+        events: [chain],
+      },
+    );
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    await res.text();
+    // Nothing was acked: the sender sends it again, and it applies once it can.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_d: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("DROP TRIGGER refuse_chain");
+      },
+    );
+    expect(await deliver(t, stream, [chain])).toEqual({
+      acked: 3,
+      refused: [],
+    });
+  });
 
   it("keeps the newest grant an agent's home was told, never an older one", async () => {
     const t = tenantName("person");

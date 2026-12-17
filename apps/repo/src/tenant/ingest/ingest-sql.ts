@@ -47,11 +47,12 @@ function setAckedSeq(
     .one().ackedSeq;
 }
 
-export type { StreamRow };
-/** The most of a rejected event kept: enough to see what it was. */
-const REJECTED_BYTES = 4096;
+export type { RejectedRow, StreamRow };
 
-/** Keep an event ingest couldn't apply (once per stream and seq). */
+/**
+ * Keep an event ingest couldn't apply (once per stream and seq), whole, so it can be applied again
+ * (ingest-ops.ts replay). It came in a delivery's body, which bounds it.
+ */
 function insertRejected(
   sql: SqlStorage,
   stream: Ingest.StreamRef,
@@ -68,7 +69,7 @@ function insertRejected(
       stream.id,
       seq,
       at,
-      JSON.stringify(event).slice(0, REJECTED_BYTES),
+      JSON.stringify(event),
     )
     .toArray();
 }
@@ -84,6 +85,84 @@ function pruneRejected(sql: SqlStorage, cutoff: number, limit: number): number {
     .toArray().length;
 }
 
+/** A kept event: its stream, seq, when it was refused, and the event as it arrived (JSON). */
+type RejectedRow = {
+  readonly kind: "repo" | "account";
+  readonly id: number;
+  readonly seq: number;
+  readonly at: number;
+  readonly event: string;
+};
+
+const REJECTED_COLUMNS =
+  "stream_kind AS kind, stream_id AS id, seq, at, event FROM rejected";
+
+/** A page of kept events, oldest first, after `after` (when it was refused, then stream and seq). */
+function selectRejected(
+  sql: SqlStorage,
+  after: {
+    readonly at: number;
+    readonly kind: string;
+    readonly id: number;
+    readonly seq: number;
+  } | null,
+  limit: number,
+): RejectedRow[] {
+  return after === null
+    ? sql
+        .exec<RejectedRow>(
+          "SELECT " +
+            REJECTED_COLUMNS +
+            " ORDER BY at, stream_kind, stream_id, seq LIMIT ?",
+          limit,
+        )
+        .toArray()
+    : sql
+        .exec<RejectedRow>(
+          "SELECT " +
+            REJECTED_COLUMNS +
+            " WHERE (at, stream_kind, stream_id, seq) > (?, ?, ?, ?) ORDER BY at, stream_kind, stream_id, seq LIMIT ?",
+          after.at,
+          after.kind,
+          after.id,
+          after.seq,
+          limit,
+        )
+        .toArray();
+}
+
+/** One kept event, or undefined. */
+function selectOneRejected(
+  sql: SqlStorage,
+  stream: Ingest.StreamRef,
+  seq: number,
+): RejectedRow | undefined {
+  return sql
+    .exec<RejectedRow>(
+      "SELECT " +
+        REJECTED_COLUMNS +
+        " WHERE stream_kind = ? AND stream_id = ? AND seq = ?",
+      stream.kind,
+      stream.id,
+      seq,
+    )
+    .toArray()[0];
+}
+
+/** Forget a kept event: it has applied. */
+function deleteRejected(
+  sql: SqlStorage,
+  stream: Ingest.StreamRef,
+  seq: number,
+): void {
+  sql.exec(
+    "DELETE FROM rejected WHERE stream_kind = ? AND stream_id = ? AND seq = ?",
+    stream.kind,
+    stream.id,
+    seq,
+  );
+}
+
 function anyRejected(sql: SqlStorage): boolean {
   return sql.exec("SELECT 1 FROM rejected LIMIT 1").toArray().length > 0;
 }
@@ -91,8 +170,11 @@ function anyRejected(sql: SqlStorage): boolean {
 export {
   ingestMigrations as migrations,
   anyRejected,
+  deleteRejected,
   insertRejected,
   pruneRejected,
+  selectOneRejected,
+  selectRejected,
   selectStream,
   setAckedSeq,
 };
