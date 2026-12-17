@@ -275,6 +275,14 @@ const SUITES: Suite[] = [
     after: "unit",
     env: () => ({ GITHOST_BIN_CACHE: "off" }),
   },
+  // The Workers' config checks (config/check.ts, `pnpm check:workers`): what config reaches, the route tables'
+  // bounds against the subrequest limit, the bindings. Nothing ran them but land.ts --all, and main failed "config
+  // reaches only data" for hours unseen (aa6a25a3d, 2026-12-17). It reads source only: beside the build.
+  {
+    name: "config",
+    cmd: [node, "--test", "config/check.ts"],
+    build: false,
+  },
   // `pnpm selfhost` short of an account (tests/selfhost/run.ts): its refusals before the first `cf`
   // call, its modules' unit tests, and the images' tags. It needs nothing built, so it starts
   // beside the build rather than after unit, as the old dry run (which built the web UI) had to.
