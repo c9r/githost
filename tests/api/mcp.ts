@@ -99,6 +99,7 @@ const TOOLS = [
   "renew_agent",
   "retire_agent",
   "reassign",
+  "adopt",
   "transcript",
   "budget",
   "fund",
@@ -137,6 +138,7 @@ const WRITES = [
   "renew_agent",
   "retire_agent",
   "reassign",
+  "adopt",
   "fund",
   "set_budget",
 ];
