@@ -27,7 +27,7 @@ interface NotifyWatchDelete {
 
 type NotifyItem = NotifyDelivery | NotifyWatchPut | NotifyWatchDelete;
 
-/** A decision asked of one principal, or no longer (record-feed.ts), on its way to their Inbox. */
+/** A decision held by one principal, or no longer (decisions-feed.ts), on its way to their Inbox. */
 interface DecisionItem {
   readonly type: "inbox/decision";
   readonly at: number;

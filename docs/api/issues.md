@@ -390,9 +390,8 @@ keeps an index, empty, so the push that adds its first one is told of. A pass te
 50 issues and compares at most 20 columns: the rest change the index silently.
 
 The same pass sends one `githost.record` event per push to the feed, with what it did:
-`{issues: {opened, moved, closed, assigned, commented}, decisions: {asked, answered}, notes,
-paths}`. `moved` is a change of column other than closing; `notes` counts Markdown files added or
-changed outside the issue and decision folders and `.githost/` (on the default branch); `paths` names
+`{issues: {opened, moved, closed, assigned, commented}, notes, paths}`. `moved` is a change of column other than closing; `notes` counts Markdown files added or
+changed outside the issue folders and `.githost/` (on the default branch); `paths` names
 up to 5 of the files counted. It's sent only when one agent pushed since the last pass (its
 actor), and only when something counted. None of this costs a request: the pass appends the
 events in its own transaction, and they leave with the repository's next outbox flush.

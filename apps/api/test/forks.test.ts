@@ -1,5 +1,6 @@
 // REST v3's forks through api: the create's 202 on S(api, create), and the list's page.
 import { describe, expect, it } from "vitest";
+import type * as Reads from "@githost/repo/reads";
 import { fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 
@@ -70,19 +71,61 @@ describe("forks", () => {
 
   it("lists the forks as minimal repositories marked fork, each as it is now", async () => {
     // Pin's other forks as the directory has them now, each made under acceptance: a private one
-    // transferred to octo-org, and a public one transferred to mona and renamed.
+    // transferred to octo-org, a public one transferred to mona and renamed, and a public one made
+    // private since (504, still acceptance's), and a private one renamed since (505), which the
+    // parent lists to the caller as its maker. The caller reads 501 and 503 (repo's readable).
+    const reads = (
+      repoId: number,
+      ownerId: number,
+      ownerLogin: string,
+      name: string,
+    ) => ({
+      asked: ownerLogin + "/" + name,
+      repo: {
+        repoId,
+        name,
+        ownerId,
+        ownerLogin,
+        visibility: "public" as const,
+        createdAt: 1,
+        description: null,
+        defaultBranch: "main",
+        parentId: 501,
+        updatedAt: 2,
+        pushedAt: null,
+        lastPush: null,
+        refs: 1,
+        openPulls: 0,
+        role: "read" as const,
+      },
+    });
     const w = fakeWorld({
       repos: [
         { id: 502, owner_id: 3, name: "pin-private" },
         { id: 503, owner_id: 101, name: "renamed" },
+        { id: 504, owner_id: 1, name: "pin-hidden" },
+        { id: 505, owner_id: 1, name: "pin-renamed" },
       ],
+      service: (s) =>
+        s.method === "POST" && s.path === "/reads/readable"
+          ? {
+              status: 200,
+              body: {
+                found: [
+                  reads(501, 1, "acceptance", "pin"),
+                  reads(503, 101, "mona", "renamed"),
+                ],
+              } satisfies Reads.ReadableAnswer,
+            }
+          : undefined,
     });
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/forks", {
       auth: "Bearer " + w.accounts.person.token,
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     // 502 was private and made under acceptance; transferred to octo-org, neither its maker nor its
-    // old owner sees it any more. 503, public, is listed where it lives now.
+    // old owner sees it any more. 503, public, is listed where it lives now. 504's row says public,
+    // but the caller doesn't read it now: it was made private since, and isn't listed.
     expect(r.body).toMatchObject([
       { id: 501, full_name: "acceptance/pin", fork: true, private: false },
       {
@@ -91,8 +134,10 @@ describe("forks", () => {
         owner: { login: "mona", id: 101 },
         fork: true,
       },
+      // The maker, no longer reading it, sees it as it made it: not the name it has now.
+      { id: 505, full_name: "acceptance/pin-made", private: true, fork: true },
     ]);
-    expect((r.body as unknown[]).length).toBe(2);
+    expect((r.body as unknown[]).length).toBe(3);
     expect(r.headers.get("link")).toBeNull();
     expect(
       (

@@ -912,22 +912,6 @@ async function removeTenantStatusFrom(
   );
 }
 
-/** `PUT /statuses/:id/answered` (S(repo, status)): the answer a repository holds to one of its guesses. */
-async function markTenantStatusAnswered(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-  id: number,
-  from: Status.AnsweredFrom,
-): Promise<void> {
-  await callTenant(
-    access,
-    ref,
-    "PUT",
-    "/statuses/" + seg(id) + "/answered",
-    from,
-  );
-}
-
 /** `GET /statuses` (who answers for the agents asked about), at their home: newest first. */
 async function listTenantStatuses(
   access: Tenant.DomainAccess,
@@ -1682,7 +1666,6 @@ export {
   listTenantStatuses as statuses,
   removeTenantStatus as removeStatus,
   removeTenantStatusFrom as removeStatusFrom,
-  markTenantStatusAnswered as markStatusAnswered,
   latestTenantStatuses as latestStatuses,
   statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,

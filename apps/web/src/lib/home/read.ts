@@ -280,15 +280,11 @@ function askedOf(
         repo: where,
         path: entry.path,
         page: decisionHref(where, card.subject),
-        project: card.project,
         title: card.title,
-        for: [],
         asked_by:
           named === null || named.name === ""
             ? null
             : { ...named, at: asked, pushed_by: null },
-        recommend: card.recommend,
-        options: [...card.options],
         updated: new Date(card.updatedAt ?? entry.askedAt).toISOString(),
       },
     ];

@@ -301,8 +301,8 @@ function askAt(
 }
 
 /**
- * POST /decisions: ask an account to decide (a free-form ask on an issue or pull request, or a
- * merge of an open pull request). Reviews are asked by requesting a reviewer, runs by ci.
+ * POST /decisions: ask an account to decide the merge of an open pull request. Reviews are asked by
+ * requesting a reviewer, runs by ci.
  */
 function ask(
   access: Repo.ContextAccess,
@@ -323,12 +323,7 @@ function ask(
       notFound("issue or pull request " + String(input.subject) + " not found");
     const pull =
       issue.isPull !== 0 ? PullsSql.selectRow(sql, input.subject) : undefined;
-    if (input.kind === "ask" && question === "")
-      invalid("an ask needs a question");
-    if (
-      input.kind === "merge" &&
-      (pull === undefined || pull.mergedAt !== null || issue.state !== "open")
-    )
+    if (pull === undefined || pull.mergedAt !== null || issue.state !== "open")
       invalid("a merge decision is asked on an open pull request");
     const d = askAt(
       access,
@@ -341,10 +336,7 @@ function ask(
         askedBy: acting.actor,
         act: acting.act,
         askedOf: input.askedOf,
-        author:
-          input.kind === "merge"
-            ? { accountId: issue.authorId, ownerId: issue.authorOwnerId }
-            : null,
+        author: { accountId: issue.authorId, ownerId: issue.authorOwnerId },
       },
       now,
     );
@@ -627,7 +619,7 @@ function withdraw(
     sql,
     number,
     reviewer === null
-      ? { kinds: ["review", "merge", "ask"] }
+      ? { kinds: ["review", "merge"] }
       : { kinds: ["review"], holder: reviewer },
   );
   for (const d of open) {

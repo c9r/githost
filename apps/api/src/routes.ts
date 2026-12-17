@@ -1687,9 +1687,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/forks",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "?sort=newest&per_page=: the parent's direct forks the caller may see, newest first, minimal repositories with fork and created_at, Link-paged on repo's keyset: rest listForks (≤3).",
+      "?sort=newest&per_page=: the parent's direct forks the caller may see, newest first, minimal repositories with fork and created_at, Link-paged on repo's keyset: rest listForks (≤4).",
   },
   {
     aspect: "rest",
@@ -2611,9 +2611,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 6,
+    subrequests: CALLER_CALLS + 9,
     summary:
-      "A pull request with its auto-merge and place in the queue, GitHub's mergeable_state, and what blocks its merge for the caller (merge_blockers): rest getPull (≤6).",
+      "A pull request with its auto-merge and place in the queue, GitHub's mergeable_state, what blocks its merge for the caller (merge_blockers), and with Accept: …html+json its body as body_html (≤3): rest getPull (≤9).",
   },
   {
     aspect: "rest",
@@ -3988,8 +3988,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
-    summary: "An issue as the caller sees it: rest getIssue (≤3).",
+    subrequests: CALLER_CALLS + 6,
+    summary:
+      "An issue as the caller sees it, and with Accept: …html+json its body as body_html (≤3): rest getIssue (≤6).",
   },
   {
     aspect: "rest",
@@ -4005,9 +4006,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/issues/:number/comments",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "A page of an issue's or pull request's comments, oldest first: rest listComments (≤3). Link rel=next.",
+      "A page of an issue's or pull request's comments, oldest first, and with Accept: …html+json their bodies as body_html (≤3): rest listComments (≤6). Link rel=next.",
   },
   {
     aspect: "rest",

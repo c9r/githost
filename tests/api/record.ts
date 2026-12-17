@@ -155,36 +155,6 @@ interface Conversation {
   /** Where the next page of the timeline starts, null at the end. */
   next: number | null;
 }
-/** Decisions (docs/API.md "Decisions"): on the record's pages, and one by path. */
-interface Decision {
-  path: string;
-  title: string;
-  options: string[];
-  recommend: string | null;
-  for: string[];
-  decided: string | null;
-  reported: boolean;
-  known: boolean;
-  decided_by: {
-    sha: string;
-    author: Author;
-    pusher: { login: string } | null;
-  } | null;
-  asked_by: Asker | null;
-  feedback: Asker | null;
-}
-interface Asker {
-  login: string | null;
-  name: string;
-  at: string;
-  pushed_by: string | null;
-}
-interface Decisions {
-  open: Decision[];
-  open_total: number;
-  for_you: Decision[];
-  decided: Decision[];
-}
 /** GET /api/repos/:repo/record (docs/api/record.md "Record"). */
 interface Record_ {
   pending: boolean;
@@ -199,7 +169,6 @@ interface Record_ {
     exclude: string[];
     branch: string | null;
     issues: string | null;
-    decisions: string | null;
   };
   config_error: string | null;
   config_warnings: string[];
@@ -225,7 +194,6 @@ interface Record_ {
     author: Author;
     date: string;
   }[];
-  decisions: Decisions | null;
 }
 
 export async function run(t: Helpers) {
@@ -280,8 +248,8 @@ export async function run(t: Helpers) {
   const rec = (auth?: string) =>
     ok<Record_>("GET", path, auth !== undefined ? { auth } : undefined);
 
-  // The reads the API leaves to MCP (docs/api/issues.md "The board"): a board, an issue file's
-  // conversation, and one decision file. Each answers as `call` does: a status and a body.
+  // The reads the API leaves to MCP (docs/api/issues.md "The board"): a board and an issue file's
+  // conversation. Each answers as `call` does: a status and a body.
   const tokenOf = (auth?: string) => ({
     token: (auth ?? bearer(adm)).replace(/^Bearer /, ""),
   });
@@ -527,7 +495,6 @@ export async function run(t: Helpers) {
             exclude: [],
             branch: "project/{name}",
             issues: "issues",
-            decisions: "decisions",
           },
           null,
           [],
@@ -1728,11 +1695,7 @@ export async function run(t: Helpers) {
     },
   );
 
-  // Retired: "record: decisions: open ones, whom they ask, and who decided". It read decision files
-  // through MCP's `decision` tool and the record's `decisions`, which landing 1 of 2 of back-word's
-  // 34edaa379 removed with ask/decide ("The decision tools and pages go"; landing 2 takes the record's
-  // decision kind); questions are issues and mentions now. The later checks need what it set up: the
-  // config naming each project's branch, and the stranger's authorship of it.
+  // The later checks need the config naming each project's branch, and the stranger's authorship of it.
   await git(work, "checkout", "-q", "main");
   put(
     ".githost/config",

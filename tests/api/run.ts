@@ -2566,12 +2566,6 @@ async function main() {
         failures++;
         console.log(`FAIL watches setup: ${(e as Error).message}`);
       });
-    // Decisions asked of you across repositories (tests/api/decisions-feed.ts).
-    if (on("decisions"))
-      await (await import("./decisions-feed.ts")).run(t).catch((e) => {
-        failures++;
-        console.log(`FAIL decisions feed setup: ${(e as Error).message}`);
-      });
     // Mergeability and size kept current on write (tests/api/mergeable.ts).
     if (on("mergeable"))
       await (await import("./mergeable.ts")).run(t).catch((e) => {
