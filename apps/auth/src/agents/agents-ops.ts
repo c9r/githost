@@ -71,7 +71,35 @@ function parseGrantBody(body: unknown, now: number): Agents.GrantBody {
   return {
     grant: grant === null ? null : parseGrant(grant, now),
     version: version === null ? null : parseVersion(version),
+    chosen: parseChosen(body["chosen"], now),
   };
+}
+
+/**
+ * A restore's person's choice, as its backup kept it: `by` a person's id (an agent chooses none), `at`
+ * no later than now, and a grant of the stored shape (its end may have passed since).
+ */
+function parseChosen(value: unknown, now: number): Agents.Chosen | null {
+  if (value === undefined || value === null) return null;
+  if (!AccountOps.isRecord(value)) throw invalid("chosen: {by, at, grant}");
+  const { by, at } = value;
+  if (
+    typeof by !== "number" ||
+    !Number.isSafeInteger(by) ||
+    by <= 0 ||
+    isAgentId(by)
+  )
+    throw invalid("chosen.by: the person who chose it, by id");
+  if (
+    typeof at !== "number" ||
+    !Number.isSafeInteger(at) ||
+    at <= 0 ||
+    at > now
+  )
+    throw invalid("chosen.at: when, in milliseconds, not ahead");
+  const grant = Agents.readGrant(value["grant"]);
+  if (typeof grant === "string") throw invalid("chosen.grant: " + grant);
+  return { by, at, grant };
 }
 
 /** A grant's version, as a body carries it. */
@@ -420,7 +448,10 @@ async function setGrant(
   const { sql, entity } = context;
   if (entity.type !== "Bot") throw notAnAgent();
   if (isServiceClaim(access, "api", "admin"))
-    return await setRestoredGrant(access, body.grant, now);
+    return await setRestoredGrant(access, body.grant, body.chosen ?? null, now);
+  // A person's choice is made by setting the grant, never written as such: a restore puts one back.
+  if (body.chosen !== undefined && body.chosen !== null)
+    throw invalid("chosen: only a restore puts back a person's choice");
   const principal = AccountOps.principalOf(access);
   if (principal?.kind === "agent")
     return await setGrantAsAgent(access, principal.id, body, now);
@@ -587,11 +618,13 @@ function requireWithinToken(
  * PUT /grant from S(api, admin) (a site administrator, whom api asked auth about): a restored
  * agent's grant, set once (main's PUT /api/admin/accounts/:name/grant). Only while it has the
  * restore's empty grant (409 once set: after that it's its owner's). Grants don't nest (#105), so
- * its creator's doesn't bound it.
+ * its creator's doesn't bound it. With `chosen`, the choice a person made of it is put back as the
+ * backup kept it, that person's still, and reaches the agents below it as any choice does.
  */
 async function setRestoredGrant(
   access: Account.ContextAccess,
   grant: Agents.Grant | null,
+  chosen: Agents.Chosen | null,
   now: number,
 ): Promise<Agents.GrantView> {
   const { context } = access;
@@ -611,7 +644,14 @@ async function setRestoredGrant(
       type: "grant-set",
       message: "This agent's grant is set; its owner changes it",
     });
-  return await writeGrant(access, current.version, grant, now, undefined);
+  // The person's choice as the backup kept it, `by` that person still: none sets a new one here.
+  return await writeGrant(
+    access,
+    current.version,
+    grant,
+    now,
+    chosen ?? undefined,
+  );
 }
 
 /** 409 for an agent retired for good, saying so plainly of a placeholder (it was never one that acted). */
