@@ -12,7 +12,6 @@
 import * as BudgetClient from "@githost/auth/budget-client";
 import { HttpError } from "@githost/lib/http-error";
 import * as SpendClient from "@githost/repo/spend-client";
-import { onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
 import { askOf, shownOf, type SpentHere } from "./spent";
 
@@ -35,13 +34,20 @@ export async function spentHere(
   repoId: number,
 ): Promise<SpentHere> {
   if (s.viewerId === null) return NOTHING;
+  const env = await s.env();
+  // GET /spend takes only the fronts' S(web, collab) on the viewer's seal, never the seal itself
+  // (rev-auth on githost#51): unfiltered rows go to a page that filters them, and to nothing else.
   const read = await unlessRefused(
-    onRepo(s, "repo spend", (a) =>
-      SpendClient.listSpend(a, repoId, { limit: ROWS, issue: undefined }),
-    ),
+    s.withSeal(async () => {
+      s.budget.spend("repo spend");
+      return SpendClient.listSpend(
+        { RepoDomain: env.RepoDomain, token: await s.claim("repo", "collab") },
+        repoId,
+        { limit: ROWS, issue: undefined },
+      );
+    }),
   );
   if (read === null || read.rows.length === 0) return NOTHING;
-  const env = await s.env();
   const answers = await Promise.all(
     [...askOf(read.rows).entries()].map(async ([ownerId, ids]) => {
       const answer = await unlessRefused(
