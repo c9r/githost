@@ -192,21 +192,22 @@ pnpm exec cf containers images delete githost-<key>:<tag> --force
 
 ## `pnpm selfhost`'s flags
 
-| Flag                           | What                                                                                                                                                                                                                            |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--host <hostname>`            | Required. The instance's hostname, in a zone on the account.                                                                                                                                                                    |
-| `--prefix <name>`              | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …).                                                                                                                                            |
-| `--env prod`                   | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` (sign-in providers, and Stripe's secrets if billing is on) and `githost-system.<env>.env`.                    |
-| `--plan`                       | Read, build and say; create and upload nothing.                                                                                                                                                                                 |
-| `--secrets-dir <dir>`          | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                                                  |
-| `--config <file>`              | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                                                |
-| `--namespace <n>`              | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                                   |
-| `--rotate-key <ring>`          | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                                             |
-| `--acceptance`                 | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                                        |
-| `--remove`                     | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                                           |
-| `--confirm <prefix>`           | With `--remove`, the prefix again: deletes what it lists.                                                                                                                                                                       |
-| `--backup <dir>`               | A backup taken with `pnpm backup backup <dir>` in the last 24 hours, which the deploy checks and stands on ([below](#before-a-deploy-a-recent-backup)). Needed over a live instance, unless one is listed in the backup bucket. |
-| `--no-backup-check "<reason>"` | Deploys with no verified backup from the last 24 hours ([below](#before-a-deploy-a-recent-backup)), saying the reason loudly at the start and the end. For a fix that can't wait; take a backup straight after.                 |
+| Flag                       | What                                                                                                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--host <hostname>`        | Required. The instance's hostname, in a zone on the account.                                                                                                                                                 |
+| `--prefix <name>`          | Required. Names its Workers (`<prefix>-web`, …) and resources (`<prefix>-packs`, …).                                                                                                                         |
+| `--env prod`               | `prod` (the default) or `staging`: which files in the secrets folder it reads and keeps, `githost-auth.<env>.env` (sign-in providers, and Stripe's secrets if billing is on) and `githost-system.<env>.env`. |
+| `--plan`                   | Read, build and say; create and upload nothing.                                                                                                                                                              |
+| `--secrets-dir <dir>`      | The secrets folder, outside the checkout. Default `~/.config/githost/secrets`.                                                                                                                               |
+| `--config <file>`          | The settings file. Default `githost.config.jsonc` at the checkout's root (gitignored; optional).                                                                                                             |
+| `--namespace <n>`          | The first of five rate limiters' namespace ids, `n` to `n+4`. Default 3001. Two instances in one account need different ones.                                                                                |
+| `--rotate-key <ring>`      | Takes the next step of a signing key's rotation ([below](#rotating-a-signing-key)).                                                                                                                          |
+| `--acceptance`             | Also makes `ACCEPTANCE_TOKEN`, which githost's own acceptance tests use.                                                                                                                                     |
+| `--remove`                 | Lists the instance's Workers and resources; with `--confirm <prefix>`, deletes them ([above](#removing-an-instance)).                                                                                        |
+| `--confirm <prefix>`       | With `--remove`, the prefix again: deletes what it lists.                                                                                                                                                    |
+| `--backup <dir>`           | A backup taken with `pnpm backup backup <dir>` in the last 24 hours, which the deploy checks and names as its way back ([below](#before-a-deploy-a-recent-backup)).                                          |
+| `--ref <branch or commit>` | Deploys that branch or commit instead of the checkout's, from a worktree of it, by its own script ([below](#an-urgent-fix-from-its-own-branch)).                                                             |
+| `--only <worker>`          | With `--keep-live`: deploys one Worker (`repo` or `gh-repo`) and leaves the others as they are ([below](#an-urgent-fix-from-its-own-branch)).                                                                |
 
 `githost.config.jsonc` holds the settings that aren't secrets: `signin` ([Sign-in](signin.md)),
 `vars` (Worker settings by name, such as `PLANS`; each goes to the Workers that declare it), and
@@ -304,10 +305,55 @@ repository by hand.
 
 Once a release has applied a migration that drops or renames a column or table, rebuilds one, or deletes
 rows, Workers older than that release read tables that are no longer there. Going back is then only to
-versions at or after it; the way past is a restore from a backup taken before it. Before rolling back by
-hand, find the newest such migration between the target and what's live, and don't go behind it. On
-2026-12-17, main d89f05bf2 dropped the decisions tables, which made 549d5b5ae unusable as a way back even
-though it was the documented target. deploy-guard's rollback doesn't check this yet.
+versions at or after it; the way past is a restore from a backup taken before it. On 2026-12-17, main
+d89f05bf2 dropped the decisions tables, which made 549d5b5ae unusable as a way back even though it was the
+documented target.
+
+So every deploy, `--ref` included, refuses a commit below the floor, before it uploads
+anything:
+
+- **What's live shows most of it.** Each live Worker's version carries the commit it came from. The
+  commit being deployed must contain every destructive migration (a migration whose SQL drops or renames
+  a table or column, or deletes rows) that any of those commits has. A live commit that neither the
+  checkout nor origin has is said loudly and left unchecked. A fix cherry-picked onto what's live counts
+  by path, so main is refused until the change that carries its migration lands there too. A migration
+  the pattern matches but earlier code reads as before (a rebuild with the same columns) can be listed in
+  `config/rollback-floor.ts`'s `readable`, with why.
+- **The rest is declared,** in `config/rollback-floor.ts`: a commit every deploy must contain. It covers
+  what no live Worker shows: a destructive migration that was applied and then rolled back. Whoever
+  deploys a destructive migration to githost.ai moves the floor to that commit once it has held, in a
+  commit of its own on main. Another instance's floor is its own: one that deploys only main never goes
+  below it.
+
+deploy-guard's own rollback goes back only to what was live just before, which is never below either.
+Before rolling back by hand, find the newest destructive migration between the target and what's live,
+and don't go behind it.
+
+### An urgent fix from its own branch
+
+A fix that can't wait for main to be deployable goes out from its own branch, Worker by Worker, while it
+lands on main as usual. Make the branch from what's live (the commit `/api/instance` names), cherry-pick
+the fix onto it, push it, and deploy only the Workers its change reaches:
+
+```sh
+pnpm selfhost --host githost.ai --prefix gh --keep-live --keep-images \
+  --ref proposal/you/fix-on-live --only repo [--account ID --zone-id ID]
+```
+
+- **`--ref`** fetches the branch from origin (or takes a commit), checks it holds the rollback floor and
+  that its own `pnpm selfhost` takes `--ref`, then runs the same command from a worktree of it,
+  `.cloudflare/selfhost-ref/<commit>`, kept so the same command again (or `--resume`) reuses it. The
+  commit's own script, Workers and resources deploy it, as from a checkout of it. The deploy record's
+  version names the ref: `<commit>_only-repo_ref-proposal-you-fix-on-live`.
+- **`--only`** deploys that Worker and nothing else: its resources, its databases' migrations, its
+  images (`--new-images` only names its own, so only the engine has any), its upload, the guard and its
+  rollback, the serving check, and the wait for busy objects (web's for `web`, the Tenants' for `repo`,
+  none for the rest). The upload is still checked against every live Worker's Durable Object classes.
+  It needs `--keep-live`: the Worker's config comes from what's live, never from a plan.
+- **Afterwards the Workers are on different commits,** which they must be able to read across, as in any
+  changeover. The next deploy of main takes them all onto one again; nothing needs undoing first.
+- **Which Worker:** the one whose code the fix changes (`apps/<role>`). A change to `packages/` reaches
+  every Worker that imports it; deploy each, one run at a time, or all of them without `--only`.
 
 ## What runs
 

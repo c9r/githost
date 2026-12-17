@@ -139,3 +139,96 @@ void test("an act follows the last line at or before it: a push in a tool follow
   };
   assert.deepEqual([...anchor(rows, [act]).keys()], [3]);
 });
+
+void test("the conversation: the brief without the runner's instructions, deliveries by who sent them, no machinery", () => {
+  const brief =
+    "Begin. You are ada/scout on githost (https://h.example).\nYour goal: acme/atlas#3: Fold.\nNo one watches this terminal.\n\nFrom ines, who started you:\nPlease **fold** it.\n\ngithostd is cloning these for you now:\n- acme/atlas";
+  const delivery =
+    'githost delivery 0a1b: a message for you, and 1 subject settled since you last looked.\n- Message from ana (your person):\n  > First line.\n  >\n  > - a list\n- acme/atlas#3 "Fold": you\'re mentioned; ana commented. Read: https://h.example/acme/atlas/issues/3';
+  const text =
+    [
+      line({
+        type: "user",
+        timestamp: iso(0),
+        message: { role: "user", content: brief },
+      }),
+      line({
+        type: "attachment",
+        timestamp: iso(1),
+        attachment: { type: "queued_command", prompt: delivery },
+      }),
+      line({
+        type: "user",
+        timestamp: iso(2),
+        message: { role: "user", content: delivery },
+      }),
+      line({
+        type: "user",
+        timestamp: iso(3),
+        message: {
+          role: "user",
+          content: "<system-reminder>\nUse the tools.\n</system-reminder>",
+        },
+      }),
+      line({
+        type: "attachment",
+        timestamp: iso(3),
+        attachment: { type: "environment" },
+      }),
+      line({ type: "queue-operation", timestamp: iso(3), content: delivery }),
+      line({
+        type: "user",
+        timestamp: iso(4),
+        message: {
+          role: "user",
+          content:
+            "githost goal s1#1: your goal is now acme/atlas#4, set by ines. Read: https://h.example/acme/atlas/issues/4",
+        },
+      }),
+    ].join("\n") + "\n";
+  const { rows } = parse(text);
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ["brief", "delivery", "goal"],
+  );
+  const [b, d] = rows;
+  assert.ok(b?.kind === "brief");
+  assert.equal(b.by, "ines");
+  assert.equal(b.text, "Please **fold** it.");
+  assert.ok(d?.kind === "delivery");
+  assert.deepEqual(d.parts, [
+    {
+      kind: "message",
+      from: "ana",
+      who: "your person",
+      text: "First line.\n\n- a list",
+    },
+    {
+      kind: "subject",
+      text: 'acme/atlas#3 "Fold": you\'re mentioned; ana commented.',
+      href: "https://h.example/acme/atlas/issues/3",
+    },
+  ]);
+});
+
+void test("a tool's answer on a later page comes back as an answer, for the page that has the tool", () => {
+  const second = parse(
+    line({
+      type: "user",
+      timestamp: iso(4),
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "t9",
+            content: "done",
+            is_error: true,
+          },
+        ],
+      },
+    }) + "\n",
+  );
+  assert.deepEqual(second.answers, [
+    { id: "t9", result: "done", error: true, at: T0 + 4 * 60_000 },
+  ]);
+});

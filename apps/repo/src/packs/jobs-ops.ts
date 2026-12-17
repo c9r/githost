@@ -407,6 +407,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
               : [result.value.kept.key]),
           ],
           now,
+          "rewrite",
         );
         noteInsert(sql, now);
       }
@@ -527,7 +528,13 @@ function swapRepack(
     );
   else PacksSql.insertGarbage(sql, value.key, "repack stored nothing", now);
   // A cover built from every merged pack is built from the output now: it holds what they did.
-  CoverOps.replaced(sql, job.inputs, value.objects > 0 ? [value.key] : [], now);
+  CoverOps.replaced(
+    sql,
+    job.inputs,
+    value.objects > 0 ? [value.key] : [],
+    now,
+    "merge",
+  );
   PacksSql.endJob(sql, job.jobId, "swapped", null);
   noteInsert(sql, now);
 }

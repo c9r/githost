@@ -16,7 +16,9 @@ export function actOf(
     // A deletion; or a commit since taken back, which the reader isn't told.
     if (e.new === null || /^0+$/.test(e.new)) return null;
     const r = refWords(e.ref);
-    if (r.kind === "pull") return null;
+    // A pull request's head, and refs that are the machine talking to itself (land.ts's
+    // refs/land/*): only branches and tags are work a person reads (program#393).
+    if (r.kind === "pull" || r.kind === "ref") return null;
     const s = sessionOf(e) ?? null;
     return {
       key,

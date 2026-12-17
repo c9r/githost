@@ -67,6 +67,61 @@ export function dockerfileInputs(dockerfile: string, context = root): string[] {
   return [...inputs].sort();
 }
 
+/** A .dockerignore pattern as a regular expression over a context-relative path, as Docker reads it. */
+function ignorePattern(glob: string): RegExp {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob.charAt(i);
+    if (ch === "*" && glob.charAt(i + 1) === "*") {
+      // `**/` is any number of directories, none included; a bare `**` is anything.
+      if (glob.charAt(i + 2) === "/") {
+        re += "(?:.*/)?";
+        i += 2;
+      } else {
+        re += ".*";
+        i += 1;
+      }
+    } else if (ch === "*") re += "[^/]*";
+    else if (ch === "?") re += "[^/]";
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/**
+ * The COPY sources of a Dockerfile that the context's .dockerignore leaves out, so a build would
+ * fail with "not found". Docker's rules: patterns in order, the last that matches a path or one of
+ * its parent directories decides, and `!` lets a path back in. The Dockerfile and .dockerignore
+ * themselves always reach the build.
+ */
+export function ignoredInputs(dockerfile: string, context = root): string[] {
+  const file = join(context, ".dockerignore");
+  if (!existsSync(file)) return [];
+  const rules = readFileSync(file, "utf8")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && !l.startsWith("#"))
+    .map((l) => {
+      const keep = l.startsWith("!");
+      const glob = (keep ? l.slice(1) : l)
+        .trim()
+        .replace(/^\/+/, "")
+        .replace(/\/+$/, "");
+      return { keep, re: ignorePattern(glob) };
+    });
+  const ignored = (path: string): boolean => {
+    const parts = path.split("/");
+    const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+    let out = false;
+    for (const { keep, re } of rules)
+      if (prefixes.some((p) => re.test(p))) out = !keep;
+    return out;
+  };
+  return dockerfileInputs(dockerfile, context).filter(
+    (p) => p !== dockerfile && !ALWAYS.includes(p) && ignored(p),
+  );
+}
+
 const git = (args: string[], cwd = root): string =>
   execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
 
