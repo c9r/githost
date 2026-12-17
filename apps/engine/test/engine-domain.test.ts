@@ -732,6 +732,15 @@ void describe("engine clients", () => {
       }
       throw new Error(`no report for ${id}`);
     };
+    // tip2 is the push test's commit, earlier in this describe. Run alone (--test-name-pattern),
+    // it's empty: the roots below are then a bare newline, withRoots refuses it mid-stream, and the
+    // engine reports only the body cut short ("EOF while parsing a list"), which read for a day as
+    // Miniflare streaming R2 into the engine one chunk at a time.
+    assert.notEqual(
+      tip2,
+      "",
+      "run the whole describe: tip2 comes from the push test",
+    );
     const bucket = await mf.getR2Bucket("packs", "githost-engine");
     // The Repo puts a job's roots beside its packs, one oid a line; EngineDomain streams them in.
     const rootsKey = `${REPO}/1700000000003-scan.roots`;
@@ -946,7 +955,7 @@ void describe("engine clients", () => {
     const reReport = record((await report("cover-rehead")).result);
     assert.equal(reReport.ok, true, JSON.stringify(reReport));
     const rv = record(reReport.value);
-    assert.equal(rv.reheaded, true);
+    assert.equal(rv.reheaded, true, JSON.stringify(rv));
     assert.equal(rv.objects, cv.objects, "the counted whole cover's objects");
     const parted = record(rv.parted);
     const reScope: GrantScope = {

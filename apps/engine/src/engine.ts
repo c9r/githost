@@ -1737,6 +1737,8 @@ export interface CoverResult {
   bytes: number;
   /** A cover built as a flight: its parts, `<prefix>/<n>` for n below `parts`, `total` bytes. */
   parted?: PartedPack;
+  /** Re-headed from its sources (rehead.rs), nothing counted; absent for a counted cover. */
+  reheaded?: true;
   /** The engine's account of its time, in ms: filling packs, waiting for the gate, building. */
   ms?: CoverTimes;
 }
