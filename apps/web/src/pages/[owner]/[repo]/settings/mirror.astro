@@ -24,9 +24,16 @@ const { services } = Astro.locals;
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
 const name = found.detail.name;
-const shut = !viewerCan(found.detail, "members:admin");
-if (shut) Astro.response.status = 403;
+const role = !viewerCan(found.detail, "members:admin");
+/** Repo's 403: a role that may, held through a grant or sign-in that may not (an agent without secrets, say). */
+const refusedBy = (e: unknown): boolean => e instanceof HttpError && e.status === 403;
+let refused = false;
+let shut = role;
 const here = repoSettingsPath(name, "mirror");
+const refusedWords =
+  Astro.locals.me?.kind === "agent"
+    ? `You can manage ${name}, but you weren’t given its secrets, and its mirror pushes with one. Whoever made you can start you with a grant that includes them.`
+    : `This sign-in can’t manage ${name}’s secrets, and its mirror pushes with one. A token made in Settings › Tokens with secrets can, or sign in yourself.`;
 const isPublic = found.detail.visibility === "public";
 
 let remote = "";
@@ -44,14 +51,21 @@ if (Astro.request.method === "POST" && !shut) {
   if (action === "remove") {
     try {
       await removeMirror(services, found);
+      return Astro.redirect(`${here}?did=removed`, 303);
     } catch (e) {
-      if (!(e instanceof HttpError) || e.status !== 404) throw e;
+      if (refusedBy(e)) refused = true;
+      else if (!(e instanceof HttpError) || e.status !== 404) throw e;
+      else return Astro.redirect(`${here}?did=removed`, 303);
     }
-    return Astro.redirect(`${here}?did=removed`, 303);
   }
   if (action === "push") {
-    await pushMirror(services, found);
-    return Astro.redirect(`${here}?did=pushing`, 303);
+    try {
+      await pushMirror(services, found);
+      return Astro.redirect(`${here}?did=pushing`, 303);
+    } catch (e) {
+      if (!refusedBy(e)) throw e;
+      refused = true;
+    }
   }
   if (action === "set") {
     remote = formText(form, "remote").trim().replace(/^https:\/\//, "").replace(/\.git$/, "");
@@ -69,6 +83,7 @@ if (Astro.request.method === "POST" && !shut) {
           : e.type === "validation" && /^key/.test(e.message) ? { key: sentence(e.message) }
           : e.type === "validation" && /^remote/.test(e.message) ? { remote: "Give it as host/owner/name, like github.com/octo/repo." }
           : e.type === "validation" ? { remote: sentence(e.message) }
+          : e.status === 403 && e.type !== "sign-in-needed" ? { form: refusedWords }
           : e.type === "sign-in-needed" ? { form: "This token can’t set up a mirror: it wasn’t made by you while signed in. Sign in yourself." }
           : { form: sentence(e.message) };
       }
@@ -77,9 +92,19 @@ if (Astro.request.method === "POST" && !shut) {
   }
 }
 
-const mirror = shut ? null : await readMirror(services, found);
+const mirror = shut || refused ? null : await readMirror(services, found).catch((e: unknown) => {
+  if (!refusedBy(e)) throw e;
+  refused = true;
+  return null;
+});
 // Choosing a key: this repository's saved keys given to the mirror (Repo takes only one the setter gave it).
-const saved = !shut && mirror === null && isPublic ? (await keysList(services, found)).keys : [];
+const saved = !refused && !shut && mirror === null && isPublic ? await keysList(services, found).then((l) => l.keys, (e: unknown) => {
+  if (!refusedBy(e)) throw e;
+  refused = true;
+  return [];
+}) : [];
+shut = shut || refused;
+if (shut) Astro.response.status = 403;
 const keys = saved.filter((k) => k.mirror);
 const did = Astro.request.method === "POST" ? null : Astro.url.searchParams.get("did");
 const removing = Astro.url.searchParams.get("confirm") === "remove";
@@ -100,7 +125,7 @@ const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/
 {shut ? (
   <Layout title={`Mirror · ${name}`} repo={{ name, tab: "settings", detail: found.detail, openPulls: found.openPulls }}>
     <ErrorState status={403} title="Not yours to see" icon="repo">
-      <p>Only {name}’s administrators can see its mirror.</p>
+      <p>{role ? `Only ${name}’s administrators can see its mirror.` : refusedWords}</p>
       <Button slot="actions" href={repoPath(name)}>Back to {name}</Button>
     </ErrorState>
   </Layout>

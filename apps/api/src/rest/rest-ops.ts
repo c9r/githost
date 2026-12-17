@@ -7,6 +7,7 @@
 // Subrequests: the caller (CALLER_CALLS: the limiter, auth's verify on a miss), then the rest
 // function's own bound (its BOUNDS), each route's sum in routes.ts.
 import { credentialed, jobRefused } from "@githost/rest/names";
+import { codeVersionOf } from "@githost/lib/code-version";
 import { HttpError, acceptedPermissions } from "@githost/lib/http-error";
 import { recordCredential } from "./credential-http.ts";
 import { isSeal, type Principal } from "@githost/lib/claims";
@@ -613,6 +614,25 @@ async function getRoot(call: RestCall): Promise<Response> {
   });
 }
 
+/**
+ * @route GET /api/v3/meta
+ * The instance's meta, in GitHub's shape: `verifiable_password_authentication` false, since githost
+ * takes no password over git or the API, and githost's own `githost_version`, the commit this
+ * instance was deployed from (its version's tag; null where no deploy tagged it). Not GHES's
+ * `installed_version`: clients read that as a GHES release to decide what the server supports, and
+ * a commit, or any version made up for it, would turn their features off (rev-wire). GitHub.com's
+ * lists of its own address ranges and SSH keys have no githost counterpart and aren't answered. It
+ * authenticates and charges as any read does; the version needs no call.
+ */
+async function getMeta(call: RestCall): Promise<Response> {
+  await callerOf(call, READ_METER);
+  return json({
+    verifiable_password_authentication: false,
+    githost_version: codeVersionOf(call.env.VERSION, call.env.GITHOST_COMMIT)
+      .tag,
+  });
+}
+
 /** @route GET /api/v3/repositories/:id */
 async function getRepoById(call: RestCall, id: string): Promise<Response> {
   const n = Number(id);
@@ -636,6 +656,7 @@ export {
   callerOf,
   depsFor,
   depsOf,
+  getMeta,
   originOf,
   refuseNarrowCreate,
   getOrg,

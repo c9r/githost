@@ -48,7 +48,10 @@ permissions:
 jobs:
   image:
     if: github.server_url != 'https://github.com' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    # On githost, the largest machine (4 vCPU, 12 GiB): the agent images compile githostd in release
+    # while npm installs Claude Code beside it, which on the default's 1 vCPU and 6 GiB took 10–19
+    # minutes and may have run out of memory (runs 880, 890). GitHub's copy keeps its own runner.
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || fromJSON('["githost", "standard-4"]') }}
     timeout-minutes: 90
     # One build of each image at a time, and the newest push's waiting in line (an older one waiting
     # is replaced: tags are content-addressed, so the newer builds a superset). Per image, not per

@@ -227,7 +227,15 @@ export async function openStoredPull(
     if (fork === undefined)
       throw invalid("head: no repository " + at.owner + "/" + at.repo);
     if (fork.id !== d.id) {
-      const oid = await branchTip(deps.collab, fork.id, at.ref);
+      // A fork the caller can't read is one they can't open from: 422, as one that doesn't exist,
+      // so the answer says no more than that (docs/api/pulls.md).
+      const oid = await branchTip(deps.collab, fork.id, at.ref).catch(
+        (error: unknown) => {
+          if (error instanceof HttpError && error.status === 404)
+            throw invalid("head: no repository " + at.owner + "/" + at.repo);
+          throw error;
+        },
+      );
       if (oid === undefined)
         throw invalid(
           "head: no branch " + at.ref + " in " + at.owner + "/" + at.repo,
