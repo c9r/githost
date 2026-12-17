@@ -249,7 +249,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                           </a>
                         ) : (
                           <>
-                            <a href={url} role={url === undefined ? "button" : undefined} tabindex="0"
+                            <a href={url} role={url === undefined ? "button" : undefined} tabindex="0" draggable="false"
                               class:list={["rm-bar", stateClass(r), { "rm-one": b.has !== "both", "rm-day": b.s === b.e, "rm-cut-s": b.clipStart, "rm-cut-e": b.clipEnd, "rm-outside": !inside(r, b), "rm-landed": marked === r.itemId }]}
                               style={`--s:${b.left / w.px};--n:${b.width / w.px}`}
                               aria-label={words(row)} data-bar data-item={r.itemId} data-has={b.has} data-s={b.s - w.start} data-e={b.e - w.start} data-title={r.title} data-edit={edit && b.has === "both" && r.start !== null && "date" in r.start && r.target !== null && "date" in r.target ? "" : undefined} data-pop={pop(r)}>

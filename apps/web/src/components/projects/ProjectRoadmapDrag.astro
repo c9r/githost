@@ -93,6 +93,8 @@
       if (pop !== null) pop.showPopover();
     };
 
+    // A bar is a link: the browser's own link drag would take the pointer (pointercancel) before ours.
+    rm.addEventListener("dragstart", (ev) => { if (ev.target instanceof Element && ev.target.closest("[data-bar]") !== null) ev.preventDefault(); });
     // Pointer: lift after 4px (touch: after a 350ms hold), then follow in whole days.
     rm.addEventListener("pointerdown", (ev) => {
       const target = ev.target instanceof Element ? ev.target : null;
