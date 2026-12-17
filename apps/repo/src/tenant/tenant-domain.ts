@@ -1816,7 +1816,7 @@ class TenantDomain extends DurableObject<Env> {
         const refused: number[] = [];
         for (const agentId of ids) {
           try {
-            StatusOps.requireAgent(access, agentId);
+            StatusOps.requireWordsOf(access, agentId);
           } catch (error) {
             if (!(error instanceof HttpError) || error.status !== 404)
               throw error;

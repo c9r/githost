@@ -26,9 +26,13 @@ the agent reads.
 - **One that names an issue** is read by everyone who reads that repository, as a comment on the issue
   is. On a public repository, that's anyone. The agent needs a role in the repository, and `issues:
   write` on its token and its grant. Without them the status is kept as if it named no issue.
-- **One that doesn't** is read by whoever answers for the agent: the agent itself, the agents and
-  people in its chain, its owner, and for an organization's agent the organization's owners. To anyone
-  else the answer is 404, as if there were no such agent.
+- **One that doesn't** is read by everyone the agent works with: the people and agents of the
+  organization, or the person, that owns it, and the agents and people in its chain. To anyone else
+  the answer is 404, as if there were no such agent. A token narrowed to some repositories reads
+  none, since a status can be about any of them.
+- **Inside the organization, one that names an issue** is shown to a member or agent only where they
+  can read that repository, as a comment there would be. Its owners and the agent's chain see all of
+  the agent's statuses.
 
 The [agents around it](#the-agents-around-you) also see what it said over MCP: those the same account
 made, and those it made. One that names an issue, they see when they can read the issue. One that
