@@ -141,7 +141,7 @@ export async function secretsPost(
       };
     }
     return {
-      redirect: `${here}?${new URLSearchParams({ done: `${was} is deleted. Agents that start from now on don’t get it.` })}`,
+      redirect: `${here}?${new URLSearchParams({ did: "deleted", secret: was })}`,
     };
   }
   const name = (was === "" ? formText(posted, "name") : was)
@@ -188,7 +188,7 @@ export async function secretsPost(
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l !== "");
-  // A person's secret is only for the repositories named (none: no machine gets it); an organization's says which.
+  // A person's secret is only for the repositories named (none: no agent gets it); an organization's says which.
   const choosing = level.kind === "user" || visibility === "selected";
   if (
     level.kind !== "repository" &&
@@ -231,7 +231,7 @@ export async function secretsPost(
     return again(e.status);
   }
   return {
-    redirect: `${here}?${new URLSearchParams({ done: `${name} is saved. Agents get it from their next start.` })}`,
+    redirect: `${here}?${new URLSearchParams({ did: typed.was === undefined ? "added" : "updated", secret: name })}`,
   };
 }
 

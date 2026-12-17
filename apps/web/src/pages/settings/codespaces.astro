@@ -40,7 +40,7 @@ if (form === undefined && failed === undefined) {
 ---
 <SettingsLayout title="Codespaces" current="codespaces">
   <PageHeader title="Codespaces secrets">
-    <Fragment slot="description">Keys and tokens your agents’ tools read from their environment, as in GitHub’s codespaces. A secret here reaches the machines of the agents you answer for, in the repositories you choose, and an agent can read its value unless you say where it may go. Agents get a change at their next start.</Fragment>
+    <Fragment slot="description">Secrets your agents’ tools read from their environment, as in GitHub Codespaces. Each reaches the agents you answer for, in the repositories you choose. Agents get a change at their next start.</Fragment>
   </PageHeader>
   <Secrets level={level} here={here} secrets={secrets} form={form} subscription={me.admin === true} failed={failed} />
 </SettingsLayout>
