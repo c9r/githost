@@ -57,6 +57,12 @@ interface AccountValFields {
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly retiredAt: number | null;
+  /**
+   * An agent made as a placeholder for an identity from before githost (POST /agents/placeholders):
+   * retired from the start, and never revived or empowered. Its `createdAt` is the identity's, shown
+   * only; when it was really made is its audit log's. False for everyone else.
+   */
+  readonly placeholder: boolean;
 }
 
 /** The whole account: what the account itself, its person owner and an administrator see. */
@@ -77,6 +83,8 @@ interface AccountPublicView {
   readonly revokedAt: number | null;
   /** A site administrator: shown to anyone, as GitHub's `site_admin` is. A display copy, never authority. */
   readonly siteAdmin: boolean;
+  /** An imported identity's placeholder (AccountValFields), so it reads as what it is. */
+  readonly placeholder: boolean;
 }
 
 /**
@@ -120,7 +128,19 @@ type AccountCreateBody =
       readonly chain: readonly number[];
       /** The budget it starts with, in micro-dollars; null or absent: none. */
       readonly budget?: number | null | undefined;
+      /** The budget it spends from without one of its own: its maker's, when an agent made it. */
+      readonly budgetId?: number | undefined;
+      /** A placeholder's (its owner's POST /agents/placeholders): no grant, no budget, retired at once. */
+      readonly placeholder?: AccountPlaceholder | undefined;
     };
+
+/** How a placeholder is made: the identity's own time, shown, and who really made it, recorded. */
+interface AccountPlaceholder {
+  /** The identity's creation, shown as the account's: never after it was really made. */
+  readonly createdAt: number;
+  /** Who made it: an owner of its organization, or one of its agents with agents: write. */
+  readonly by: number;
+}
 
 /** PATCH /: the fields a profile change may name; an absent one is unchanged. */
 interface AccountProfileChange {
@@ -186,6 +206,7 @@ type AccountRow = {
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly retiredAt: number | null;
+  readonly placeholder: number;
 };
 
 function fromAccountRow(row: AccountRow): AccountVal {
@@ -198,6 +219,7 @@ function fromAccountRow(row: AccountRow): AccountVal {
     createdAt: row.createdAt,
     revokedAt: row.revokedAt,
     retiredAt: row.retiredAt,
+    placeholder: row.placeholder !== 0,
   };
   // The table's CHECK ties ownerId to Bot; a row that breaks it is a bug, not a kind.
   if (row.type === "Bot" && row.ownerId !== null)
@@ -231,6 +253,7 @@ export type {
   AccountVal as Val,
   AccountPublicView as PublicView,
   AccountCreateBody as CreateBody,
+  AccountPlaceholder as Placeholder,
   AccountProfileChange as ProfileChange,
   AccountView as View,
   AccountWhoAmI as WhoAmI,

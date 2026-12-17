@@ -5,13 +5,14 @@
  * **round** for a person, a **slab** for an agent (shared decision 1), so the shape tells them apart
  * without color. An organization is its first letter on a soft square in a hue from its name.
  * A name that's no account's (`unknown`: an assignee only a file names) is its letter on a plain
- * outlined disc: a creature would say whose it is. Decorative: the name always sits beside it (see Who), so it is hidden from assistive tech.
+ * outlined disc: a creature would say whose it is. So is an imported identity's (`imported`: a
+ * placeholder for someone who wrote before githost), never drawn as an agent that worked here. Decorative: the name always sits beside it (see Who), so it is hidden from assistive tech.
  *
  * @example <IdentityMark name="builder-7" kind="agent" size={20} />
  */
 import { critter, critterId } from "../lib/critters";
 import { identityHue } from "../lib/format";
-export type MarkKind = "agent" | "user" | "admin" | "User" | "Bot" | "Organization" | "unknown" | null | undefined;
+export type MarkKind = "agent" | "user" | "admin" | "User" | "Bot" | "Organization" | "unknown" | "imported" | null | undefined;
 interface Props {
   name: string;
   kind?: MarkKind;
@@ -21,7 +22,7 @@ interface Props {
 }
 const { name, kind, size = 20, class: cls } = Astro.props;
 const person = kind === "user" || kind === "User";
-const shape = person ? "round" : kind === "Organization" ? "org" : kind === "unknown" ? "nobody" : "square";
+const shape = person ? "round" : kind === "Organization" ? "org" : kind === "unknown" || kind === "imported" ? "nobody" : "square";
 // Both moods are drawn; CSS shows the page's. The letter stays, unseen, as the mark's baseline, so a
 // mark in a line sits as a lettered mark does: its middle on the name's capitals (docs/contributing/ui.md, Baselines).
 const c = shape === "org" || shape === "nobody" ? null : critter(name, person, size, critterId());
