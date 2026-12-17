@@ -7,9 +7,9 @@
  *
  * - Mouse and pen: press a card and move 4px to lift it, so a click still opens it.
  * - Touch: hold a card for 350ms (moving under 8px) to lift it; a swipe still scrolls.
- * - Keyboard: Space on a card's title lifts it; ↑ and ↓ move it within its list (and past its end
- *   into the same column of the lane beside, where lanes take drops), ← and → to the column beside;
- *   Space or Enter drops it; Escape puts it back.
+ * - Keyboard: Space on a card's title lifts it, raised over its slot as a pointer's copy is; ↑ and
+ *   ↓ move it within its list (and past its end into the same column of the lane beside, where
+ *   lanes take drops), ← and → to the column beside; Space or Enter drops it; Escape puts it back.
  *
  * While a sort applies (`data-manual="0"`) a card can't be reordered: within its own list it stays
  * put, and into another it goes to the top, where the sort will place it once drawn.
@@ -84,9 +84,8 @@
     const r = item.getBoundingClientRect();
     drag = { item, board, from: { list, next: item.nextElementSibling }, ghost: null, dx: x - r.left, dy: y - r.top, keyboard };
     item.classList.add("is-lifted");
-    if (keyboard) item.classList.add("is-key");
     document.documentElement.classList.add("pj-dragging");
-    if (!keyboard) {
+    {
       const ghost = item.cloneNode(true) as HTMLElement;
       ghost.classList.remove("is-lifted");
       ghost.removeAttribute("data-pj-item");
@@ -114,10 +113,20 @@
       lifted.style.height = `${r.height}px`;
       document.body.append(lifted);
       drag.ghost = lifted;
-      follow(x, y);
+      if (keyboard) place();
+      else follow(x, y);
     }
     say(`Picked up “${item.dataset.title}”, ${where(item)}.${keyboard ? " Arrow keys move it, Space drops it, Escape puts it back." : ""}`);
   }
+
+  /** Lifted by the keyboard: the copy sits raised over its slot, wherever the slot goes. */
+  function place() {
+    if (drag?.ghost == null || !drag.keyboard) return;
+    const r = drag.item.getBoundingClientRect();
+    drag.ghost.style.transform = `translate(${r.left + 4}px, ${r.top - 6}px)`;
+  }
+  addEventListener("scroll", () => place(), { capture: true, passive: true });
+  addEventListener("resize", () => place());
 
   function follow(x: number, y: number) {
     if (drag?.ghost == null) return;
@@ -126,7 +135,7 @@
 
   function end() {
     if (drag === null) return;
-    drag.item.classList.remove("is-lifted", "is-key");
+    drag.item.classList.remove("is-lifted");
     drag.ghost?.remove();
     document.documentElement.classList.remove("pj-dragging");
     document.querySelectorAll(".is-over").forEach((e) => e.classList.remove("is-over"));
@@ -240,6 +249,7 @@
       else into(to, true);
     }
     refocus(item);
+    place();
     item.scrollIntoView({ block: "nearest", inline: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     say(where(item));
   }
@@ -409,7 +419,8 @@
         return say("Couldn't reach githost, so nothing was saved. Reload to see the view as it stands.");
       }
       const flash = doc.querySelector("[data-pj-flash] .flash");
-      const kept = flash !== null && !flash.classList.contains("flash-success");
+      // A conflict or refusal swaps at once, so the card visibly goes back.
+      const kept = flash !== null && (flash.classList.contains("flash-attention") || flash.classList.contains("flash-danger"));
       if (kept && drag !== null) cancel();
       if (kept || (pending === 0 && drag === null)) swap(doc, url, then.focus);
       else deferred = { doc, url };
@@ -468,10 +479,28 @@
     }
     commit(body, { item: op === "move" ? item : null, focus });
   });
-  // A cell's select posts as it changes (its Set button is for a page without JavaScript).
+  // A cell's select posts as it changes (its Set button is for a page without JavaScript), its dot
+  // turning to the chosen option's color at once.
   document.addEventListener("change", (e) => {
     const select = e.target instanceof HTMLSelectElement ? e.target : null;
-    select?.closest<HTMLFormElement>("form[data-pj-op='set']")?.requestSubmit();
+    const form = select?.closest<HTMLFormElement>("form[data-pj-op='set']") ?? null;
+    if (select === null || form === null) return;
+    const holder = form.querySelector<HTMLElement>("[data-pj-dot]");
+    const dot = holder?.querySelector<HTMLElement>(".pj-dot");
+    const color = select.selectedOptions[0]?.dataset.color;
+    if (holder != null && dot != null) {
+      holder.hidden = color === undefined;
+      if (color !== undefined) dot.className = [...dot.classList].filter((c) => !c.startsWith("pj-c-")).concat(color).join(" ");
+    }
+    form.requestSubmit();
+  });
+  // Escape closes an open Add item, back to its button.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !(e.target instanceof HTMLInputElement)) return;
+    const d = e.target.closest<HTMLDetailsElement>("details[data-pj-add]");
+    if (d === null || !d.open) return;
+    d.open = false;
+    d.querySelector<HTMLElement>("summary")?.focus();
   });
 </script>
 <style is:global>
@@ -479,12 +508,11 @@
   html.pj-dragging, html.pj-dragging * { user-select: none; -webkit-user-select: none; cursor: grabbing; }
   [data-pj-board] [data-pj-item] a { -webkit-touch-callout: none; }
   @media (pointer: fine) { html [data-pj-board] [data-pj-item] { cursor: grab; } }
-  /* The card where it will land: a slot its own height, drawn as a dashed outline in the accent. */
-  html [data-pj-board] [data-pj-item].is-lifted { background: color-mix(in srgb, var(--fg-accent) 7%, var(--bg-subtle)); outline: 1px dashed var(--fg-accent); outline-offset: -1px; border-color: transparent; box-shadow: none; }
-  html [data-pj-board] [data-pj-item].is-lifted > * { visibility: hidden; }
-  /* Lifted by the keyboard there's no copy to follow: the card itself shows, raised, in the accent. */
-  html.pj-dragging [data-pj-board] [data-pj-item].is-lifted.is-key { outline: 2px solid var(--fg-accent); background: var(--bg-canvas); box-shadow: 0 10px 28px rgb(0 0 0 / 0.18); }
-  html.pj-dragging [data-pj-board] [data-pj-item].is-lifted.is-key > * { visibility: visible; }
+  /* The card where it will land: a slot its own height, drawn as a dashed outline in the accent (its
+     content kept, transparent, so a keyboard lift's focus stays on its title), and no focus ring:
+     the raised copy over it is what's moving. */
+  html.pj-dragging body [data-pj-board] [data-pj-item][data-item].is-lifted { background: color-mix(in srgb, var(--fg-accent) 7%, var(--bg-subtle)); outline: 1px dashed var(--fg-accent); outline-offset: -1px; border-color: transparent; box-shadow: none; }
+  html [data-pj-board] [data-pj-item].is-lifted > * { opacity: 0; }
   html body > .pj-ghost.pj-ghost { position: fixed; top: 0; left: 0; z-index: 1000; margin: 0; list-style: none; pointer-events: none; border-color: var(--border-control); background: var(--bg-canvas); box-shadow: 0 14px 36px rgb(0 0 0 / 0.22), 0 2px 6px rgb(0 0 0 / 0.08); rotate: 1.5deg; will-change: transform; }
   @media (prefers-reduced-motion: reduce) { html body > .pj-ghost.pj-ghost { rotate: none; } }
   html body > .pj-ghost .pj-move { display: none; }

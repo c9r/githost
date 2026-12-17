@@ -2,8 +2,9 @@
 /**
  * "Add item" at the end of a column, a lane's cell or a table's group (VIEWS.md AddItem): a
  * disclosure holding one field, the new draft's title, in a form posting `op=add` to the view,
- * preset to the column and lane it's in. It works with no JavaScript; ProjectDrag posts it in place
- * and opens it again for the next one.
+ * preset to the column and lane it's in. Open, the field takes the button's place, the button
+ * shrunk to its + turned ✕ beside it. It works with no JavaScript; ProjectDrag posts it in place,
+ * opens it again for the next one, and closes it on Escape.
  *
  * Drafts only for now. The seam for the rest: an issue or pull request picked by `#`, or a pasted
  * URL, is another `what` in lib/projects/moves.ts AddForm, made by ProjectsClient.addItem; this
@@ -32,7 +33,7 @@ const { action, where, presets, field, slot, row = false } = Astro.props;
 const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
 ---
 <details class:list={["pj-add", { "pj-add-row": row }]} data-pj-add={slot}>
-  <summary class="pj-add-s"><Icon name="plus" />Add item{where !== undefined && <span class="sr-only"> to {where}</span>}</summary>
+  <summary class="pj-add-s"><Icon name="plus" /><span class="pj-add-l">Add item{where !== undefined && <span class="sr-only"> to {where}</span>}</span><span class="pj-add-x sr-only">Close Add item</span></summary>
   <form method="post" action={action} class="pj-add-f" data-pj-op="add">
     <input type="hidden" name="op" value="add" />
     {field !== undefined && <input type="hidden" name="field" value={field} />}
@@ -49,8 +50,15 @@ const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
   .pj-add-s::-webkit-details-marker { display: none; }
   .pj-add-s::before { content: none; display: none; }
   .pj-add-s:hover { background: var(--bg-hover); color: var(--fg-default); }
-  .pj-add[open] > .pj-add-s { color: var(--fg-default); }
-  .pj-add-f { display: flex; gap: var(--space-2); margin: var(--space-1) 0 0; min-width: 0; }
+  .pj-add-s > :global(.octicon) { transition: rotate 0.12s ease-out; }
+  /* Open: the field in the button's place, the button its + turned ✕ at the start of the line. */
+  .pj-add[open] { display: flex; align-items: center; gap: var(--space-1); }
+  .pj-add[open] > .pj-add-s { flex: none; justify-content: center; min-width: 32px; padding-inline: var(--space-1); color: var(--fg-default); }
+  .pj-add[open] > .pj-add-s > :global(.octicon) { rotate: 45deg; }
+  .pj-add[open] .pj-add-l { display: none; }
+  .pj-add:not([open]) .pj-add-x { display: none; }
+  .pj-add-f { display: flex; flex: 1; gap: var(--space-2); margin: 0; min-width: 0; }
+  @media (prefers-reduced-motion: reduce) { .pj-add-s > :global(.octicon) { transition: none; } }
   .pj-add-i { flex: 1; min-width: 0; }
   .pj-add-row .pj-add-s { padding-inline: 0; }
   .pj-add-row .pj-add-f { max-width: 36rem; }

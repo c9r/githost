@@ -12,7 +12,8 @@
  *
  * For someone who may write (lib/projects/steer.ts): a first column with each row's Move menu;
  * a single select's cell as a native `<select>` in a form posting `op=set` (on change, with
- * JavaScript; by its Set button without); an Add item row ending each group. In a table view (one
+ * JavaScript; by its Set button without), its option's dot beside it (ProjectDrag keeps it with the
+ * selection); an Add item row ending each group. In a table view (one
  * column), rows drag by pointer, touch and keys (ProjectDrag): within their group while no sort
  * applies, and to another group when a write can set the groups' field. A board view shown as a
  * table moves by the Move menu only. A reader sees none of it.
@@ -22,7 +23,7 @@
 import type { FieldVal, Grid, GridRow } from "@githost/repo/projects";
 import { movesOf, steerOf } from "../../lib/projects/steer";
 import type { LayoutProps } from "../../lib/projects/layout";
-import { fieldsById, rowHref, rowRef, spansRepos } from "../../lib/projects/rows";
+import { colorClass, fieldsById, rowHref, rowRef, spansRepos } from "../../lib/projects/rows";
 import { PER_CELL } from "../../lib/projects/view-href";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
@@ -32,6 +33,7 @@ import HeadingName from "./HeadingName.astro";
 import ItemState from "./ItemState.astro";
 import AddItem from "./AddItem.astro";
 import MoveMenu from "./MoveMenu.astro";
+import OptionDot from "./OptionDot.astro";
 
 type Props = LayoutProps<Grid>;
 const { view, read: grid, href, gap, can, marked } = Astro.props;
@@ -134,9 +136,10 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                                 <input type="hidden" name="op" value="set" />
                                 <input type="hidden" name="item" value={r.itemId} />
                                 <input type="hidden" name="expect" value={r.itemUpdatedAt} />
+                                <span class="pj-set-dot" hidden={now === "none"} data-pj-dot><OptionDot color={f.options.find((o) => o.id === now)?.color ?? "GRAY"} /></span>
                                 <select name={`value:${f.fieldId}`} class="pj-set-s" aria-label={`${f.name} of “${r.title}”`}>
                                   <option value="" selected={now === "none"}>No {f.name}</option>
-                                  {f.options.map((o) => <option value={o.id} selected={now === o.id}>{o.name}</option>)}
+                                  {f.options.map((o) => <option value={o.id} selected={now === o.id} data-color={colorClass(o.color)}>{o.name}</option>)}
                                 </select>
                                 <button type="submit" class="btn btn-sm pj-set-go">Set<span class="sr-only"> {f.name}</span></button>
                               </form>
@@ -197,6 +200,9 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
   .pj-table .pj-t-move { width: 1%; padding-inline: var(--space-1) 0; }
   .pj-t-set { padding-block: var(--space-1) !important; }
   .pj-set { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
+  .pj-set-dot { display: inline-flex; padding-inline-start: var(--space-1); }
+  /* No option: its room kept, so every row's value starts at the same edge. */
+  .pj-set-dot[hidden] { display: inline-flex; visibility: hidden; }
   /* Quiet as the cell's text it stands for, its chevron always there; its edge shows on hover and focus. */
   .pj-set-s { width: auto; min-width: 9rem; max-width: 14rem; min-height: 28px; padding-block: 0; padding-inline-start: var(--space-2); border-color: transparent; background-color: transparent; }
   .pj-row:hover .pj-set-s, .pj-set-s:hover { border-color: var(--border-control); background-color: var(--bg-canvas); }

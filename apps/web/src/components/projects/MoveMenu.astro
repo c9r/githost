@@ -55,6 +55,8 @@ const laneName = m.lane?.name ?? "";
   .pj-move-note { margin: var(--space-1) var(--space-2) var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border-muted); max-width: 15rem; }
   /* It's about a mouse and a keyboard: on touch there may be neither. */
   @media (pointer: coarse) { .pj-move-note { display: none; } }
+  /* Muted at rest, always there; ink while its card or row is hovered or holds focus. */
   :global(.pj-move-b) { padding-inline: var(--space-1); color: var(--fg-muted); min-width: 24px; min-height: 24px; }
+  :global(:is(.pj-card, .pj-row):is(:hover, :focus-within) .pj-move-b) { color: var(--fg-default); }
   @media (pointer: coarse) { :global(.pj-move-b) { min-width: 44px; min-height: 44px; } }
 </style>
