@@ -3421,7 +3421,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:143",
     check:
       "A token's tail must name a login an account could have, refused with no DO call.",
-    system: "apps/auth/src/credential/credential-ops.ts:76",
+    system: "apps/auth/src/credential/credential-ops.ts:80",
     anchor: "parsed.accountId !== context.entity.accountId ||",
     status: "same",
     how: "[G-rest-7] SYSTEM parses the accountId tail and checks it against the Account. Note: pre-phase-2 login-tailed tokens fail `verifiable` (TOKEN_VERSION), so old tokens -> 401 unless migrated (apps/auth/src/credential/credential.ts:41).",
@@ -3432,7 +3432,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:1318",
     check: "Organization accounts hold no credential.",
-    system: "apps/auth/src/credential/credential-ops.ts:90",
+    system: "apps/auth/src/credential/credential-ops.ts:94",
     anchor: "entity.revokedAt !== null ||",
     status: "same",
     how: "[G-rest-8] ",
