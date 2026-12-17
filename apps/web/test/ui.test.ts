@@ -862,7 +862,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       notice,
-      /is made\.[\s\S]*?Its base role is still Read; change it in <a href="\/orgs\/acceptance\/settings">settings<\/a>/,
+      /is made\.[\s\S]*?Its base role is still Read; change it in <a href="\/orgs\/acceptance\/settings"[^>]*>settings<\/a>/,
     );
   });
 
