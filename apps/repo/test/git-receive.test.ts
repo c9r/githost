@@ -1230,7 +1230,7 @@ describe("RepoService POST /git/receive", () => {
             path: "/log",
           },
           {
-            text: "If they held a secret, change it first, then remove them for good",
+            text: "If they held a secret, change it first, then have an administrator remove them for good",
             path: "/docs/api/archived-refs#removing-one-for-good",
             root: true,
           },
