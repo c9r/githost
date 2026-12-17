@@ -24,6 +24,7 @@ import { startWorkers } from "../../../scripts/workers.ts";
 import {
   AGENT_SESSION,
   LIMITED_SESSION,
+  CHANGEOVER_SESSION,
   SESSION,
   TOKEN,
   TOKEN_SESSION,
@@ -2076,6 +2077,17 @@ void describe("server rendering", () => {
     );
     assert.equal(file.status, 303);
     assert.match(file.headers.get("location") ?? "", /\/blob\?/);
+  });
+
+  void test("mid-deploy, a page waits once, then says githost is updating and reloads itself", async () => {
+    const res = await fetch(`${base}/acceptance/atlas`, {
+      headers: { cookie: `githost_session=${CHANGEOVER_SESSION}` },
+    });
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("refresh"), "15");
+    const page = await res.text();
+    assert.match(page, /githost is updating/);
+    assert.doesNotMatch(page, /Something went wrong|retry shortly|claims-/);
   });
 
   void test("a session past its limit gets the 429 page, its header drawn, asking auth nothing more", async () => {

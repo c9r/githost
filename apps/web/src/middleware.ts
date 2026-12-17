@@ -19,6 +19,7 @@ import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
+import { isChangeover } from "./lib/changeover";
 import { imageProxy } from "./lib/image-proxy/serve";
 import {
   RENDER_HEADER,
@@ -323,6 +324,15 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
         `threw ${e instanceof HttpError ? String(e.status) : "error"}`,
         false,
       );
+      // The error page renders the header, which reads services: they exist, with no viewer.
+      setServices();
+      // Mid-deploy, still: githost is updating, said calmly (pages/500.astro), never as an error.
+      if (isChangeover(e)) {
+        ctx.locals.changeover = true;
+        // A route named /500 answers 500 whatever it sets; this one is a 503 with its wait.
+        const page = await status("/500");
+        return new Response(page.body, { status: 503, headers: page.headers });
+      }
       throw e;
     }
     logSession(

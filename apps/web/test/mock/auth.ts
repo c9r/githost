@@ -49,6 +49,19 @@ export class AccountDomain {
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     // builder-1's Account verifies as the agent; every other, as ada.
+    // a105 is met mid-deploy: lib's changeover answer (claims.ts `changeover`).
+    if (request.method === "POST" && path === "/verify" && this.name === "a105")
+      return new Response(
+        JSON.stringify({
+          type: "claims-invalid",
+          message:
+            "The seal's payload has a key this Worker doesn't know; retry shortly",
+        }),
+        {
+          status: 503,
+          headers: { "content-type": "application/json", "retry-after": "5" },
+        },
+      );
     if (request.method === "POST" && path === "/verify")
       return json(
         this.name === `a${2 ** 40 + 1}`
