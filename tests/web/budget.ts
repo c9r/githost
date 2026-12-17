@@ -101,6 +101,7 @@ export const CEILINGS: Record<string, number> = {
   // any read (6); refused, the page after the make (+1). The
   // board's old posts and view keys here redirect (307, 301) to /projects/board before any read.
   "[owner]/[repo]/projects/index.astro": 9,
+  "[owner]/[repo]/standing/caught-up.ts": 3, // "I'm caught up": the viewer's one marker moved (1), plus the shell's fixed calls
   "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), the last few days' comments, for what the viewer asked their agents (only when signed in and some agent has said something here), plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, below), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
