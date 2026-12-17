@@ -1710,8 +1710,18 @@ async function assignStart(
           ? ": it isn't in " + entity.login + "'s chain"
           : ": only its owner, an owner of its organization, or someone in its chain can"),
     );
+  // An assignment never lifts a stop, even from someone who may: lifting one is a deliberate start,
+  // and an assignment is a side effect (rev-auth on githost#137).
   const mark = StopOps.markOf(context);
-  if (mark !== undefined) throw suspended(mark);
+  if (mark !== undefined)
+    throw refusedByAssign(
+      entity.login +
+        " was stopped by " +
+        mark.by.login +
+        " at " +
+        new Date(mark.at).toISOString() +
+        "; start it again first",
+    );
   if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
   const cause: Session.AssignmentCause = {
     kind: "assignment",
@@ -1728,7 +1738,7 @@ async function assignStart(
     fresh: false,
     resume: true,
   };
-  return await startAs(access, by, body, mark, cause, now, undefined);
+  return await startAs(access, by, body, undefined, cause, now, undefined);
 }
 
 /**

@@ -9,11 +9,10 @@ import {
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
-import { AccountDomain } from "../../src/account/account-domain.ts";
-import * as BudgetSql from "../../src/budget/budget-sql.ts";
 import * as ModStartQueue from "../../src/session/mod-start-queue.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
+import * as Money from "./money.ts";
 import { makeWorld, principalSeal, sentTo, storeRunner } from "./replay.ts";
 
 const AGENT = ACCOUNTS.agent;
@@ -39,29 +38,10 @@ async function world(): Promise<void> {
 
 /** The agent's budget: $20, all of it spent when `spent`. */
 async function budget(spent: boolean): Promise<void> {
-  await runInDurableObject(
-    env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
-    async (instance) => {
-      if (!(instance instanceof AccountDomain))
-        throw new Error("not an Account");
-      const context = instance.initContext();
-      if (context === undefined) throw new Error("not constructed");
-      const now = Date.now();
-      BudgetSql.writeBudget(
-        context.sql,
-        AGENT,
-        {
-          budget: 20_000_000,
-          spent: spent ? 20_000_000 : 0,
-          allotted: 0,
-          unpriced: [],
-          exhaustedAt: spent ? now : null,
-        },
-        { kind: "spend", amount: 1, by: null, other: null, session: null },
-        now,
-      );
-    },
-  );
+  await Money.inAccount(AGENT, (context) => {
+    Money.given(context, 20_000_000);
+    if (spent) Money.spent(context, 20_000_000);
+  });
 }
 
 const message = (
@@ -200,6 +180,28 @@ describe("an assignment's start", () => {
         },
       },
     ]);
+  });
+
+  it("never lifts a stop, even for the one who set it: the agent stays stopped, and they're told why", async () => {
+    await world();
+    await budget(false);
+    const stopped = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: AGENT }),
+    ).fetch("https://auth/stop", {
+      method: "PUT",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+      },
+    });
+    expect(stopped.status).toBe(200);
+    await ModStartQueue.assignStartOne(env, message());
+    expect(await jobs()).toEqual([]);
+    const said = await told(ACCOUNTS.person);
+    expect(said).toHaveLength(1);
+    // One notice, linking the issue, in the words a stop is said in.
+    expect(JSON.stringify(said)).toMatch(
+      /"title":"mona\/scout wasn't started on mona\/site#7: mona\/scout was stopped by mona at [0-9T:.Z-]+; start it again first","url":"\/mona\/site\/issues\/7"/,
+    );
   });
 
   it("tells the assigner when the agent has nothing left of its budget", async () => {
