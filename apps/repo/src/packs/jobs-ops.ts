@@ -38,7 +38,6 @@ import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import * as CoverOps from "./cover-ops.ts";
-import * as CoverSql from "./cover-sql.ts";
 import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import * as MirrorOps from "../mirror/mirror-ops.ts";
@@ -78,13 +77,8 @@ const mergeable = (
 ): PacksSql.Val[] => ownPacks(sql, packs).filter((p) => !p.hidden);
 
 /**
- * The packs no repack may merge now, oldest first among them as listed, none without either:
- * - a rewrite under way (reclaim's collect): its pick and every pack before it in `packs`, which
- *   is all its stored output depends on (ReclaimOps staleOf);
- * - a clone's cover, ready or being built (cover-ops.ts): the exact packs it was built from. A
- *   merge of any of them drops the cover, so a busy repository would build it again on every
- *   repack; held, the packs listed since merge only among themselves, and cover + since stays
- *   within what a clone streams.
+ * The packs no repack may merge now: a rewrite under way (reclaim's collect) holds its pick and
+ * every pack before it in `packs`, which is all its stored output depends on (ReclaimOps staleOf).
  * Held packs count as frozen in the plan (repackPlan), so they also shrink the others' share.
  */
 function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
@@ -95,27 +89,45 @@ function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
     for (const k of collect.older ?? []) out.add(k);
     for (const p of packs.slice(0, at + 1)) out.add(p.key);
   }
-  // A ready base needs none of its packs: what it holds is its own, and its ref keeps it.
-  for (const cover of [
-    CoverSql.selectCoverReady(sql, "rest"),
-    CoverSql.selectCoverBuilding(sql, "rest"),
-    CoverSql.selectCoverBuilding(sql, "base"),
-  ])
-    for (const k of cover?.packs ?? []) out.add(k);
   return out;
 }
 
-/** The merge due now among `own` (mergeable's), the held packs left out: indexes into `own`. */
+/**
+ * The merge due now among `own` (mergeable's), the held packs left out: indexes into `own`.
+ *
+ * A clone's cover, ready or being built, was built from the packs live when it was asked (its
+ * `packs`), and a merge keeps it only if it takes none of them or only them (CoverOps.repacked); one
+ * spanning the two drops the cover. So each set of packs alike to every cover (built from by the
+ * same covers) is planned on its own, the largest first, the rest frozen; only when none is due is
+ * the plan made over all of them, a merge that drops a cover. Holding a cover's packs outright, as
+ * this once did, left a busy repository with nothing to merge at all: a rest was asked every minute
+ * or two, each of all the packs then live (githost/githost, 2026-12-17: 1,926 packs, one repack in
+ * three hours).
+ */
 function planned(
   sql: SqlStorage,
   own: readonly PacksSql.Val[],
 ): number[] | null {
   const keep = held(sql, own);
-  return repackPlan(
-    own.map((p) => (keep.has(p.key) ? { ...p, bytes: Infinity } : p)),
-    MAX_STREAM_PACKS,
-    REPACK_MAX_BYTES,
-  );
+  const plan = (frozen: (p: PacksSql.Val) => boolean): number[] | null =>
+    repackPlan(
+      own.map((p) =>
+        keep.has(p.key) || frozen(p) ? { ...p, bytes: Infinity } : p,
+      ),
+      MAX_STREAM_PACKS,
+      REPACK_MAX_BYTES,
+    );
+  const builts = CoverOps.bound(sql).map((c) => new Set(c.packs));
+  if (builts.length === 0) return plan(() => false);
+  const classOf = (p: PacksSql.Val): string =>
+    builts.map((b) => (b.has(p.key) ? "1" : "0")).join("");
+  const sizes = new Map<string, number>();
+  for (const p of own) sizes.set(classOf(p), (sizes.get(classOf(p)) ?? 0) + 1);
+  for (const [alike] of [...sizes].sort((a, b) => b[1] - a[1])) {
+    const within = plan((p) => classOf(p) !== alike);
+    if (within !== null) return within;
+  }
+  return plan(() => false);
 }
 
 /**
@@ -425,6 +437,13 @@ function swapRepack(
       now,
     );
   else PacksSql.insertGarbage(sql, value.key, "repack stored nothing", now);
+  // A cover built from every merged pack is built from the output now: it holds what they did.
+  CoverOps.repacked(
+    sql,
+    job.inputs,
+    value.objects > 0 ? value.key : undefined,
+    now,
+  );
   PacksSql.endJob(sql, job.jobId, "swapped", null);
   noteInsert(sql, now);
 }
