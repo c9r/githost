@@ -303,6 +303,9 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       return Response.json({
         accepted: (await this.ctx.storage.get<boolean>("refuseSpend")) !== true,
       });
+    // An agent's spend in a rule's sessions there (POST /spend/rule): kept.
+    if (request.method === "POST" && url.pathname === "/spend/rule")
+      return new Response(null, { status: 204 });
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);

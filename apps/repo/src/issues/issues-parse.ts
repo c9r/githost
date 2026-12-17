@@ -334,6 +334,25 @@ function parseCrossReference(body: unknown): CrossRefsPort.Source {
       b["said"] === undefined || b["said"] === null
         ? undefined
         : parseSaid(b["said"]),
+    // Only beside a public source's words (CrossRefsPort.Source.by).
+    ...(b["by"] === undefined ||
+    b["by"] === null ||
+    b["said"] === undefined ||
+    b["said"] === null
+      ? {}
+      : { by: parseBy(b["by"]) }),
+  };
+}
+
+/** A public cross-reference's writer: the account, and an agent's owner. */
+function parseBy(v: unknown): { accountId: number; ownerId: number | null } {
+  const b = record(v);
+  return {
+    accountId: id(b["accountId"], "by.accountId"),
+    ownerId:
+      b["ownerId"] === null || b["ownerId"] === undefined
+        ? null
+        : id(b["ownerId"], "by.ownerId"),
   };
 }
 

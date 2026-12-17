@@ -271,6 +271,8 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx-said-there { margin: 2px 0 0; color: var(--fg-muted); overflow-wrap: anywhere; }
   .tx-subjects { margin: var(--space-1) 0 0; padding-left: 1.1em; color: var(--fg-muted); overflow-wrap: anywhere; }
   .tx-subjects li + li { margin-top: 2px; }
+  .tx-quote { margin: var(--space-1) 0 var(--space-2); padding-left: var(--space-3); border-left: 3px solid var(--border-default); color: var(--fg-default); }
+  .tx-quote .tx-md { max-width: 68ch; }
   /* What it did between its words: one quiet line, its steps under it when opened. */
   .tx-steps { padding-left: calc(1.75rem + var(--space-3)); font-size: var(--text-sm); color: var(--fg-muted); }
   .tx-steps > details > summary { cursor: pointer; width: fit-content; max-width: 100%; }
