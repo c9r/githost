@@ -691,6 +691,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "The engine's claim for one agent's container, signed for this call, to runner claims for its RunnerQueue.",
   },
   {
+    aspect: "codespaces",
+    method: "POST",
+    path: "/codespaces/claim",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "{write, name?}: may the caller read or change this account's Codespaces secrets: the person itself or an org owner, on a full credential (whichMembers, 1); CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator (their Account, 1), the second only at a person's account. {token, by}: auth's `codespaces` claim for this account, for its keys object.",
+  },
+  {
     aspect: "claude",
     method: "PUT",
     path: "/claude-key",

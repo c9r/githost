@@ -6824,6 +6824,23 @@ describe("the feed and reviews, as a reader sees them", () => {
       why: "stopped",
       by: A.person,
     });
+    // Under Remote Control: its runner said a link. The moment is taken, and nothing behind it in the
+    // stream waits (githost.ai, 17 Dec: a home that refused it held the agent's grant behind it).
+    expect(
+      await deliver(home, agentStream, [
+        moment(n(12), 0, "s-rc", "started", null),
+        moment(n(13), 0, "s-rc", "remote-control", null),
+      ]),
+    ).toEqual({ acked: n(13), refused: [] });
+    const rc = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&kinds=session",
+      as("person"),
+    )) as Timeline.Page;
+    expect(
+      rc.events.slice(0, 2).map((e) => (e.kind === "session" ? e.moment : "")),
+    ).toEqual(["remote-control", "started"]);
   });
 
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {
