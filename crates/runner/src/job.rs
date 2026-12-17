@@ -85,6 +85,8 @@ struct Reports {
 
 struct Last {
     at: Instant,
+    /// The runner's own last report, not one said again for it: how long its work has been stuck.
+    own: Instant,
     /// What to say again; none before the first report, or once there's nothing more to say.
     status: Option<JobStatus>,
     /// How long the job may take, and once it's canceled, what's left of it.
@@ -93,9 +95,55 @@ struct Last {
     over: bool,
 }
 
+/// How long the runner's own work may go without a report of its own before the job is taken as stuck.
+/// A running step reports every heartbeat; this is for a call that never returns. Long enough for a
+/// large checkout or cache, which report nothing while they run.
+const STUCK: Duration = Duration::from_secs(20 * 60);
+
+/// The last report a stuck job sends: failed, its running step with it, and why, naming the step.
+fn stuck(last: Option<&JobStatus>, quiet: Duration, at: String) -> JobStatus {
+    let mut s = last.cloned().unwrap_or(JobStatus {
+        status: String::new(),
+        conclusion: None,
+        started_at: None,
+        completed_at: None,
+        steps: Vec::new(),
+        annotations: Vec::new(),
+        annotations_dropped: 0,
+        outputs: None,
+    });
+    let mut during = String::new();
+    for step in s.steps.iter_mut().filter(|x| x.status == "in_progress") {
+        during = format!(" during step {} ({})", step.number, step.name);
+        step.status = "completed".into();
+        step.conclusion = Some("failure".into());
+        step.completed_at = Some(at.clone());
+    }
+    s.status = "completed".into();
+    s.conclusion = Some("failure".into());
+    s.completed_at = Some(at);
+    s.annotations = vec![Annotation {
+        path: ".github".into(),
+        start_line: 1,
+        end_line: 1,
+        start_column: None,
+        end_column: None,
+        annotation_level: "failure".into(),
+        title: Some("The runner got stuck".into()),
+        message: format!(
+            "The runner's own work made no progress for {} minutes{during}, so the job ended failed. \
+             Re-run it to try again.",
+            quiet.as_secs() / 60
+        ),
+    }];
+    s.annotations_dropped = 0;
+    s.outputs = None;
+    s
+}
+
 impl Reports {
     fn start(gw: Arc<Gateway>, every: Duration, cancel: Arc<AtomicBool>) -> Reports {
-        let r = Reports { gw, cancel, last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), status: None, until: Instant::now() + Duration::from_secs_f64(MAX_TIMEOUT_MINUTES * 60.0), canceled: false, over: false })) };
+        let r = Reports { gw, cancel, last: Arc::new(std::sync::Mutex::new(Last { at: Instant::now(), own: Instant::now(), status: None, until: Instant::now() + Duration::from_secs_f64(MAX_TIMEOUT_MINUTES * 60.0), canceled: false, over: false })) };
         let (gw, cancel, last) = (r.gw.clone(), r.cancel.clone(), r.last.clone());
         std::thread::spawn(move || {
             loop {
@@ -108,6 +156,19 @@ impl Reports {
                 if !l.canceled && cancel.load(Ordering::Relaxed) {
                     l.canceled = true;
                     l.until = l.until.min(Instant::now() + CANCEL_GRACE);
+                }
+                // Said again for this long, the runner's own work isn't busy but stuck (a call that never
+                // returns): the job ends failed here, saying so, rather than looking alive to githost
+                // until its time is up (job 2054, silent 51 minutes while this kept saying it ran).
+                if l.own.elapsed() >= STUCK && Instant::now() <= l.until {
+                    let s = stuck(l.status.as_ref(), l.own.elapsed(), now());
+                    if let Err(e) = gw.job_status(&s) {
+                        eprintln!("runner: a stuck job's end: {e}");
+                    }
+                    eprintln!("runner: {}", s.annotations[0].message);
+                    cancel.store(true, Ordering::Relaxed);
+                    l.over = true;
+                    return;
                 }
                 if l.at.elapsed() < every * 2 || Instant::now() > l.until {
                     continue;
@@ -140,6 +201,7 @@ impl Reports {
         l.status = Some(JobStatus { annotations: Vec::new(), annotations_dropped: 0, outputs: None, ..s.clone() });
         let r = self.gw.job_status(s);
         l.at = Instant::now();
+        l.own = l.at;
         if r?.cancel {
             self.cancel.store(true, Ordering::Relaxed);
         }
@@ -1818,6 +1880,43 @@ fn names_the_runs_commit(g: &Value, r: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stuck_job_ends_failed_naming_the_step_it_was_on() {
+        let step = |n: u32, status: &str| StepStatus {
+            number: n,
+            name: format!("step {n}"),
+            status: status.into(),
+            conclusion: (status == "completed").then(|| "success".into()),
+            started_at: Some("t0".into()),
+            completed_at: (status == "completed").then(|| "t1".into()),
+        };
+        let last = JobStatus {
+            status: "in_progress".into(),
+            conclusion: None,
+            started_at: Some("t0".into()),
+            completed_at: None,
+            steps: vec![step(1, "completed"), step(2, "in_progress"), step(3, "queued")],
+            annotations: Vec::new(),
+            annotations_dropped: 0,
+            outputs: None,
+        };
+        let s = stuck(Some(&last), STUCK, "t9".into());
+        assert_eq!((s.status.as_str(), s.conclusion.as_deref()), ("completed", Some("failure")));
+        assert_eq!(s.completed_at.as_deref(), Some("t9"));
+        assert_eq!(s.steps[0], step(1, "completed"));
+        assert_eq!((s.steps[1].status.as_str(), s.steps[1].conclusion.as_deref()), ("completed", Some("failure")));
+        assert_eq!(s.steps[2].status, "queued");
+        assert_eq!(
+            s.annotations[0].message,
+            "The runner's own work made no progress for 20 minutes during step 2 (step 2), so the job ended \
+             failed. Re-run it to try again."
+        );
+        // Stuck before its first report: still an end, still why.
+        let s = stuck(None, STUCK, "t9".into());
+        assert_eq!((s.status.as_str(), s.steps.len()), ("completed", 0));
+        assert!(s.annotations[0].message.starts_with("The runner's own work made no progress for 20 minutes, so"));
+    }
 
     #[test]
     fn steps_get_what_githost_names_and_has_nothing_else() {
