@@ -543,6 +543,24 @@ describe("refs", () => {
     ).json<RefPage>();
     expect(second.items.map((r) => r.name)).toEqual(["refs/heads/topic2"]);
     expect(second.next).toBeNull();
+    // Descending, as GitHub's tags list: the page's lowest name continues it.
+    const down = await (
+      await open.fetch(
+        "https://repo/refs?prefix=refs/heads/&limit=2&order=desc",
+      )
+    ).json<RefPage>();
+    expect(down.items.map((r) => r.name)).toEqual([
+      "refs/heads/topic2",
+      "refs/heads/topic",
+    ]);
+    const rest = await (
+      await open.fetch(
+        "https://repo/refs?prefix=refs/heads/&limit=2&order=desc&after=" +
+          String(down.next),
+      )
+    ).json<RefPage>();
+    expect(rest.items.map((r) => r.name)).toEqual(["refs/heads/main"]);
+    expect(rest.next).toBeNull();
     const tags = await (
       await open.fetch("https://repo/refs?prefix=refs/tags/")
     ).json<RefPage>();
