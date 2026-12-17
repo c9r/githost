@@ -4886,11 +4886,28 @@ impl flight::Parts for GatewayParts<'_> {
         Ok(())
     }
 
+    fn end(&self, repo: &str, hash: &str, f: &flight::Finish) -> Res<()> {
+        // A cover's clones take its end from its report (RepoDomain), never from R2.
+        if self.1.is_some() {
+            return Ok(());
+        }
+        let body = serde_json::json!({"total": f.total, "trailer": f.trailer, "parts": f.parts}).to_string();
+        let put = || -> Res<()> {
+            let r = gateway_http().put(self.url(repo, hash, "end")).header("x-githost-egress", &self.0.egress);
+            r.header("x-githost-flight-total", &f.total.to_string()).header("x-githost-flight-trailer", &f.trailer).send(body.as_bytes())?;
+            Ok(())
+        };
+        put().or_else(|_| {
+            thread::sleep(std::time::Duration::from_secs(1));
+            put()
+        })
+    }
+
     fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
         if self.1.is_some() {
             return Ok(());
         }
-        for name in (0..parts).map(|n| n.to_string()).chain(std::iter::once("failed".to_owned())) {
+        for name in (0..parts).map(|n| n.to_string()).chain(["failed".to_owned(), "end".to_owned()]) {
             match gateway_http().delete(self.url(repo, hash, &name)).header("x-githost-egress", &self.0.egress).call() {
                 Ok(_) | Err(ureq::Error::StatusCode(404)) => {}
                 Err(e) => return Err(e.into()),
@@ -6714,9 +6731,12 @@ mod fill_tests {
         assert_eq!(filled.fetched, n, "{filled}");
         // Every pack at once, its index beside its first range: up to 2n. Four packs at a time,
         // index then range, was 4. The ranges share the process's FILL_STREAMS with whatever else
-        // runs, so only the indexes are sure to be in flight together.
+        // runs, so only the indexes are sure to be in flight together, and not all n of them: on
+        // CI's one loaded core the packs' threads start more than a round trip apart (12 of 16,
+        // run 674). Half of them is still twice what the waves allowed.
         let most = peak.1.load(std::sync::atomic::Ordering::SeqCst);
-        assert!(most >= n, "{most} gets in flight at once for {n} packs");
+        assert!(n / 2 > 4, "too few packs for half of them to tell a wide fill from waves of 4");
+        assert!(most >= n / 2, "{most} gets in flight at once for {n} packs");
         std::fs::remove_dir_all(&root).ok();
     }
 
