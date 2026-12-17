@@ -78,6 +78,7 @@ import * as ThreadsOps from "./threads/threads-ops.ts";
 import * as ThreadsSql from "./threads/threads-sql.ts";
 import * as WakeOps from "./wake/wake-ops.ts";
 import * as InboxTimelineSql from "./timeline/timeline-sql.ts";
+import * as InboxMentionsSql from "./mentions/mentions-sql.ts";
 import * as WakeSql from "./wake/wake-sql.ts";
 import * as WatchesSql from "./watches/watches-sql.ts";
 
@@ -97,6 +98,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...StreamSql.migrations,
   ...ChainSql.migrations,
   ...InboxTimelineSql.migrations,
+  ...InboxMentionsSql.migrations,
 ];
 
 /** A page of a list. */
