@@ -355,10 +355,17 @@ async function storedPack(
     plan.bytes === undefined
       ? undefined
       : plan.bytes + tailBytes(tail.reduce((n, c) => n + c.byteLength, 0));
-  return prefixed(
-    packLine(bytes),
-    await engine.service.concat(service, plan.concat, tail),
-  );
+  let pack: ReadableStream<Uint8Array>;
+  try {
+    pack = await engine.service.concat(service, plan.concat, tail);
+  } catch (e) {
+    // Nothing of the pack has gone yet: the engine's build serves the clone instead.
+    console.log(
+      `fetch ${repo}: the cover and its tail weren't concatenated (${e instanceof Error ? e.message : String(e)}); the engine builds the clone`,
+    );
+    return await builtPack(env, engine, repo, plan.tail.fallback, rest);
+  }
+  return prefixed(packLine(bytes), pack);
 }
 
 /** A plan for the engine's build, with the follow grant its flight's follow opens with, if any. */

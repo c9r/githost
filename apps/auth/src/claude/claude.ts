@@ -90,6 +90,15 @@ type ClaudeLoginHeld =
   | { readonly kind: "lost" }
   | { readonly kind: "refused" };
 
+/**
+ * GET /claude-login's answer, for the account's own people: whether the sign-in is kept here, and which agent
+ * holds its lease now, until when. Never anything of the pair.
+ */
+interface ClaudeLoginHolding {
+  readonly kept: boolean;
+  readonly holder: { readonly agentId: number; readonly until: number } | null;
+}
+
 /** ClaudeLogin's row (a type, so it's a SQL row). */
 type ClaudeLoginRow = {
   readonly accountId: number;
@@ -271,6 +280,7 @@ export type {
   ClaudeLoginAsk as LoginAsk,
   ClaudeLoginGiven as LoginGiven,
   ClaudeLoginHeld as LoginHeld,
+  ClaudeLoginHolding as LoginHolding,
   ClaudeLoginPut as LoginPut,
   ClaudeLoginRenew as LoginRenew,
   ClaudeLoginRow as LoginRow,

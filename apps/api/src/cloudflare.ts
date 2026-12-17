@@ -1,6 +1,6 @@
 // The api Worker's environment, named so it can't collide with another Worker's (backend-domain,
 // "Worker entrypoint files"). Its bindings are config/workers.ts's edges for api (auth with
-// AccountDomain, repo with its four Domains, web) and apps/api/resources.ts: the directory and facts
+// AccountDomain, repo with its four Domains, engine's service, web) and apps/api/resources.ts: the directory and facts
 // D1 read bindings, the two limiters, its secrets and vars. The binding check builds the config from
 // the same two sources.
 import type {
@@ -28,6 +28,8 @@ interface ApiEnv {
   readonly KeysDomain: DurableObjectNamespace;
   /** A Project, GitHub's (repo's src/projects): REST and GraphQL call it on the caller's seal. */
   readonly ProjectDomain: DurableObjectNamespace;
+  /** engine (api → engine): the scheduled backup's state and start, for a site administrator. */
+  readonly EngineService: Fetcher;
   /** D1, read only: names and listings (repo writes them). */
   readonly directory: D1Database;
   readonly facts: D1Database;
@@ -87,6 +89,8 @@ interface ApiBindings {
   readonly KeysDomain: { getByName(name: string): DomainStub };
   /** A Project (projects-ops.ts). */
   readonly ProjectDomain: { getByName(name: string): DomainStub };
+  /** The engine's service: the scheduled backup (admin/admin-backup.ts). */
+  readonly EngineService: DomainStub;
   /** The directory's D1, read only (a D1Database satisfies D1Like). */
   readonly directory: D1Like;
   readonly AnonLimiter: ApiLimiter;

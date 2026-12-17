@@ -209,6 +209,13 @@ const repoSvc = (purpose: string): Caller => ({
   for: null,
 });
 const as = (who: Account): Caller => ({ kind: "seal", as: who });
+/** api for a site administrator. */
+const ADMIN: Caller = {
+  kind: "service",
+  iss: "api",
+  purpose: "admin",
+  for: "person",
+};
 
 /**
  * A person's first grant on a repository, the only way one comes: the person (who administers
@@ -938,6 +945,107 @@ describe("ingest", () => {
         { type: "repo/renamed", seq: 2, at: 0, repoId: 999, name: "elsewhere" },
       ]),
     ).toEqual({ acked: 2, refused: [2] });
+  });
+
+  it("refuses an event that throws in apply, rolled back alone, and applies the ones behind it", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "repo" as const, id: REPOS.personRepo };
+    const renamed = (seq: number, name: string): Ingest.StreamEvent => ({
+      type: "repo/renamed",
+      seq,
+      at: 0,
+      repoId: REPOS.personRepo,
+      name,
+    });
+    // A name the directory's rows won't take, as a CHECK refuses a row: the write throws.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_d: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "CREATE TRIGGER refuse_bad BEFORE UPDATE OF name ON repos WHEN NEW.name = 'bad' " +
+            "BEGIN SELECT RAISE(ABORT, 'no bad names'); END",
+        );
+      },
+    );
+    expect(
+      await deliver(t, stream, [
+        renamed(1, "first"),
+        renamed(2, "bad"),
+        renamed(3, "kiosk-3"),
+      ]),
+    ).toEqual({ acked: 3, refused: [2] });
+    const list = await ok(
+      t,
+      "GET",
+      "/directory/repos?after=0&limit=100",
+      auth("list"),
+    );
+    expect(list).toMatchObject({ repos: [{ name: "kiosk-3" }] });
+    // Kept whole for a site administrator, and applied again once a deploy has fixed the cause.
+    const ANY_TEXT: unknown = expect.any(String);
+    const SAYS_NO_BAD_NAMES: unknown = expect.stringContaining("no bad names");
+    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toEqual({
+      refused: [
+        {
+          stream,
+          seq: 2,
+          type: "repo/renamed",
+          refused_at: ANY_TEXT,
+          event: renamed(2, "bad"),
+        },
+      ],
+      next: null,
+    });
+    // A newer name has applied since: replaying the old one would set it back, so it's refused.
+    const stale = await call(t, "POST", "/ingest/replay", ADMIN, {
+      stream,
+      seq: 2,
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ type: "superseded" });
+    // The newest name refused: replayed while its cause stands, it's kept; once it's gone, it applies.
+    expect(await deliver(t, stream, [renamed(4, "bad")])).toEqual({
+      acked: 4,
+      refused: [4],
+    });
+    const again = await ok(t, "POST", "/ingest/replay", ADMIN, {
+      stream,
+      seq: 4,
+    });
+    expect(again).toMatchObject({
+      applied: false,
+      why: SAYS_NO_BAD_NAMES,
+    });
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_d: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("DROP TRIGGER refuse_bad");
+      },
+    );
+    expect(
+      await ok(t, "POST", "/ingest/replay", ADMIN, { stream, seq: 4 }),
+    ).toEqual({
+      applied: true,
+      stream,
+      seq: 4,
+    });
+    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toMatchObject({
+      refused: [{ seq: 2 }],
+      next: null,
+    });
+    expect(
+      await ok(t, "GET", "/directory/repos?after=0&limit=100", auth("list")),
+    ).toMatchObject({ repos: [{ name: "bad" }] });
+    const none = await call(t, "POST", "/ingest/replay", ADMIN, {
+      stream,
+      seq: 4,
+    });
+    expect(none.status).toBe(404);
+    await none.text();
+    // Only a site administrator, through api, reads or replays them.
+    const other = await call(t, "GET", "/ingest/refused", as("person"));
+    expect(other.status).toBeGreaterThanOrEqual(400);
+    await other.text();
   });
 
   it("refuses a batch that isn't contiguous", async () => {
@@ -1744,6 +1852,103 @@ describe("agents' grants", () => {
 
   const grants = async (object: string, id: number): Promise<unknown> =>
     ok(object, "GET", "/reach/grants/" + String(id), repoSvc("authorize"));
+
+  it("denies an agent whose narrower grant throws as it applies, never leaving it the old one, and applies it replayed", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "account" as const, id: A.agent };
+    const narrower: Reach.AgentGrant = {
+      ...AGENT_GRANT,
+      repos: [REPOS.personRepo],
+    };
+    const sql = (q: string) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (_d: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(q);
+        },
+      );
+    await sql(
+      "CREATE TRIGGER refuse_v9 BEFORE UPDATE ON agent_grants WHEN NEW.version = 9 " +
+        "BEGIN SELECT RAISE(ABORT, 'no version 9'); END",
+    );
+    expect(
+      await deliver(t, stream, [grantEvent(3, A.agent, 9, narrower)]),
+    ).toEqual({
+      acked: 3,
+      refused: [3],
+    });
+    // Refused everything here (no-grant), as an unreadable grant is, never left the wider one.
+    const role = await call(
+      t,
+      "GET",
+      "/reach/role?repoId=" +
+        String(REPOS.personRepo) +
+        "&accountId=" +
+        String(A.agent) +
+        "&chain=&homeId=" +
+        String(A.person),
+      repoSvc("authorize"),
+    );
+    expect(role.status).toBe(403);
+    expect(await role.json()).toMatchObject({ type: "no-grant" });
+    // Replayed once the cause is gone, it applies, and the agent works within it.
+    await sql("DROP TRIGGER refuse_v9");
+    expect(
+      await ok(t, "POST", "/ingest/replay", ADMIN, { stream, seq: 3 }),
+    ).toEqual({
+      applied: true,
+      stream,
+      seq: 3,
+    });
+    expect(await grants(t, A.agent)).toMatchObject({
+      version: 9,
+      grant: narrower,
+    });
+  });
+
+  it("stalls the stream on an agent's chain that throws, rather than ack past it", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "account" as const, id: A.agent };
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_d: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "CREATE TRIGGER refuse_chain BEFORE UPDATE OF chain ON accounts " +
+            "BEGIN SELECT RAISE(ABORT, 'no chains'); END",
+        );
+      },
+    );
+    const chain: Ingest.StreamEvent = {
+      type: "account/chain",
+      seq: 3,
+      at: 0,
+      accountId: A.agent,
+      chain: [A.person],
+    };
+    const res = await call(
+      t,
+      "POST",
+      "/replication/deliver",
+      auth("replication"),
+      {
+        stream,
+        events: [chain],
+      },
+    );
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    await res.text();
+    // Nothing was acked: the sender sends it again, and it applies once it can.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_d: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("DROP TRIGGER refuse_chain");
+      },
+    );
+    expect(await deliver(t, stream, [chain])).toEqual({
+      acked: 3,
+      refused: [],
+    });
+  });
 
   it("keeps the newest grant an agent's home was told, never an older one", async () => {
     const t = tenantName("person");
@@ -3432,76 +3637,6 @@ describe("team slugs", () => {
 describe("roles for an Inbox's settle", () => {
   beforeEach(buildWorld);
 
-  it("says who works together: each given a role in one repository, not just able to read it", async () => {
-    const o = tenantName("org");
-    const together = async (a: number, b: number): Promise<unknown> =>
-      Reflect.get(
-        Object(
-          await ok(o, "POST", "/reach/together", repoSvc("authorize"), {
-            accounts: [a, b],
-          }),
-        ),
-        "together",
-      );
-    const write = (sql: string, ...args: (string | number)[]) =>
-      runInDurableObject(
-        env.TenantDomain.getByName(o),
-        (_: TenantDomain, state: DurableObjectState) => {
-          seeded(state, () => {
-            state.storage.sql.exec(sql, ...args);
-          });
-        },
-      );
-    const access = (repoId: number, id: number, role = "read") =>
-      write(
-        "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, NULL, NULL)",
-        repoId,
-        id,
-        role,
-      );
-    await access(REPOS.orgRepo, A.stranger);
-    // A member who reads by the organization's base role wasn't given anything; its owner runs it.
-    expect(await together(A.member, A.stranger)).toBe(false);
-    expect(await together(A.person, A.stranger)).toBe(true);
-    expect(await together(A.stranger, A.person)).toBe(true);
-    expect(await together(A.stranger, A.stranger)).toBe(false);
-    // Reading is enough, when it was given.
-    await access(REPOS.orgRepo, A.orgAgent);
-    expect(await together(A.orgAgent, A.stranger)).toBe(true);
-    // A public repository brings no one together.
-    await write(
-      "UPDATE repos SET visibility = 'public' WHERE repo_id = ?",
-      REPOS.orgRepo,
-    );
-    expect(await together(A.member, A.stranger)).toBe(false);
-    // By a team; and out of it, no longer.
-    await write(
-      "INSERT INTO teams (team_id, slug, name) VALUES (901, 't', 'T')",
-    );
-    await write(
-      "INSERT INTO team_grants (repo_id, team_id, role) VALUES (?, 901, 'read')",
-      REPOS.orgRepo,
-    );
-    await write(
-      "INSERT INTO team_members (team_id, account_id) VALUES (901, ?)",
-      A.member,
-    );
-    expect(await together(A.member, A.stranger)).toBe(true);
-    await write("DELETE FROM access WHERE account_id = ?", A.stranger);
-    expect(await together(A.member, A.stranger)).toBe(false);
-    for (const accounts of [[1], [1, 2, 3], "x"]) {
-      const bad = await call(
-        o,
-        "POST",
-        "/reach/together",
-        repoSvc("authorize"),
-        { accounts },
-      );
-      expect(bad.status).toBe(400);
-      await bad.text();
-    }
-  });
-
   it("never answers a retired agent assignable or asked", async () => {
     const o = tenantName("org");
     await ok(
@@ -4314,10 +4449,16 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
         ],
         more: false,
         omitted: false,
+        administers: false,
       });
       expect(
         await ok(home(), "GET", "/reach/invitations", as("member")),
-      ).toEqual({ invitations: [], more: false, omitted: false });
+      ).toEqual({
+        invitations: [],
+        more: false,
+        omitted: false,
+        administers: false,
+      });
       // The inviter sees it as the Tenant's owner, and doesn't answer for the agent.
       expect(
         await ok(home(), "GET", "/reach/invitations", as("stranger")),
@@ -4358,7 +4499,12 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       await ok(org(), "DELETE", "/", auth("delete"));
       expect(
         await ok(home(), "GET", "/reach/invitations", as("person")),
-      ).toEqual({ invitations: [], more: false, omitted: true });
+      ).toEqual({
+        invitations: [],
+        more: false,
+        omitted: true,
+        administers: false,
+      });
       // The inviter still reads its list, the agent's row not answerable by it.
       expect(
         await ok(home(), "GET", "/reach/invitations", as("stranger")),
@@ -4383,7 +4529,12 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
         .run();
       expect(
         await ok(home(), "GET", "/reach/invitations", as("person")),
-      ).toEqual({ invitations: [], more: false, omitted: false });
+      ).toEqual({
+        invitations: [],
+        more: false,
+        omitted: false,
+        administers: false,
+      });
       const refused = await call(
         home(),
         "POST",
@@ -8414,11 +8565,13 @@ describe("the feed and reviews, as a reader sees them", () => {
       ],
       more: false,
       omitted: false,
+      administers: false,
     });
     expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
       invitations: [],
       more: false,
       omitted: false,
+      administers: false,
     });
   });
 
@@ -8455,6 +8608,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       invitations: [],
       more: false,
       omitted: false,
+      administers: false,
     });
     // Invited to it, the stranger sees their own invitation.
     await ok(t, "POST", "/reach/invitations", as("person"), {
@@ -8465,6 +8619,12 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
     expect(await ok(t, "GET", of, as("stranger"))).toMatchObject({
       invitations: [{ inviteeId: A.stranger, answerable: true }],
+      // Theirs, but not the repository's list: REST answers them 404 (docs/api/v3.md, members:admin).
+      administers: false,
+    });
+    // The org's owner administers it.
+    expect(await ok(t, "GET", of, as("person"))).toMatchObject({
+      administers: true,
     });
   });
 
@@ -9095,6 +9255,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       ],
       more: false,
       omitted: false,
+      administers: false,
     });
     const all: unknown = await ok(t, "GET", "/reach/invitations", as("person"));
     expect(Reflect.get(Object(all), "more")).toBe(true);

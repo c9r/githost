@@ -126,6 +126,8 @@ describe("a backup's token on api", () => {
       ["GET", "/api/v3/repos/acme/pin"],
       ["PUT", "/api/v3/user/starred/acme/pin"],
       ["POST", "/api/admin/pitr"],
+      ["GET", "/api/admin/backup"],
+      ["POST", "/api/admin/backup"],
       ["POST", "/api/repos/acme%2Fpin/restore"],
       ["POST", "/api/admin/signin/links"],
       // The owner form of a repository isn't one a backup sends.
