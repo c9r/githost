@@ -363,7 +363,6 @@ async function factsOf(
         access,
         subject.ownerId,
         subject.accountId,
-        read ? null : grantedId(repo),
       );
       return {
         ...base,
@@ -1318,6 +1317,9 @@ async function canAs(
     !(repo.state === "deleted" && params.deleted === true)
   )
     return notFound();
+  // A wiki whose repository has its wiki turned off (has_wiki, told by wiki/sync) is gone from view,
+  // as on GitHub, until it's turned on again.
+  if (repo.wikiOf !== null && !repo.settings.hasWiki) return notFound();
   const f = await factsOf(
     access,
     subject,

@@ -699,6 +699,7 @@ describe("Repo shell", () => {
     const f = fakes();
     const told: { wikiId: number; visibility: string; state: string }[] = [];
     const archivedTold: boolean[] = [];
+    const hasWikiTold: boolean[] = [];
     let up = true;
     const withWiki = async (
       visibility: Repo.Visibility,
@@ -718,6 +719,7 @@ describe("Repo shell", () => {
                 if (!up) throw new Error("the wiki is unreachable");
                 told.push({ wikiId, visibility: s.visibility, state: s.state });
                 archivedTold.push(s.archived);
+                hasWikiTold.push(s.hasWiki);
               },
             },
           };
@@ -784,6 +786,10 @@ describe("Repo shell", () => {
     expect((await patch(c, { settings: { archived: true } })).status).toBe(200);
     await drain(c);
     expect(archivedTold.at(-1)).toBe(true);
+    // Its wiki turned off (has_wiki): told before the answer, as GitHub hides it at once.
+    const heard = hasWikiTold.length;
+    expect((await patch(c, { settings: { hasWiki: false } })).status).toBe(200);
+    expect(hasWikiTold.slice(heard)).toEqual([false]);
   });
 
   it("retries a refused purge, and stops once the beacon's max-age has done its work", async () => {

@@ -120,6 +120,11 @@ interface WikiSync {
   readonly state: Repo.State;
   /** The parent's `settings.archived`: an archived repository's wiki is read-only too (can()). */
   readonly archived: boolean;
+  /**
+   * The parent's `has_wiki`: off, its wiki is gone from view as on GitHub (can() answers not found
+   * to every reader and writer), and back, with its pages, when it's turned on again.
+   */
+  readonly hasWiki: boolean;
 }
 
 /** What the wiki aspect calls in other repositories' objects (wiki-port.ts has the Worker's). Here, with

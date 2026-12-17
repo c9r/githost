@@ -57,7 +57,8 @@ function constructBody(
     name,
     visibility: parent.visibility,
     wikiOf: parent.repoId,
-    settings: { hasIssues: false, hasProjects: false, hasWiki: false },
+    // In a wiki, hasWiki is its parent's has_wiki as last told (wiki/sync): on, since it's made.
+    settings: { hasIssues: false, hasProjects: false, hasWiki: true },
   };
 }
 
@@ -71,6 +72,12 @@ async function make(access: Repo.ContextAccess): Promise<Wiki.Made> {
   const parent = context.entity;
   if (parent.wikiOf !== null)
     return refuse(422, "validation", "a wiki has no wiki of its own");
+  if (!parent.settings.hasWiki)
+    return refuse(
+      403,
+      "forbidden",
+      "this repository's wiki is turned off (has_wiki): an admin can turn it on",
+    );
   const name = Wiki.wikiName(parent.name);
   if (parent.wikiId !== null)
     return { wikiId: parent.wikiId, name, created: false };

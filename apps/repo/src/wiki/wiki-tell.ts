@@ -22,6 +22,7 @@ async function tell(context: Repo.Context): Promise<void> {
     visibility: row.visibility,
     state: row.state,
     archived: row.settings.archived,
+    hasWiki: row.settings.hasWiki,
   });
 }
 

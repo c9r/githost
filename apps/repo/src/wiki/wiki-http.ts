@@ -58,6 +58,7 @@ function parseSync(body: unknown): Wiki.Sync {
     visibility,
     state,
     archived,
+    hasWiki,
   } = b;
   if (
     !isId(parentId) ||
@@ -68,10 +69,11 @@ function parseSync(body: unknown): Wiki.Sync {
     !isId(tenantId) ||
     !isVisibility(visibility) ||
     !isState(state) ||
-    typeof archived !== "boolean"
+    typeof archived !== "boolean" ||
+    typeof hasWiki !== "boolean"
   )
     return invalid(
-      "a sync is {parentId, version, name, ownerId, tenantId, visibility, state, archived}",
+      "a sync is {parentId, version, name, ownerId, tenantId, visibility, state, archived, hasWiki}",
     );
   return {
     parentId,
@@ -82,6 +84,7 @@ function parseSync(body: unknown): Wiki.Sync {
     visibility,
     state,
     archived,
+    hasWiki,
   };
 }
 

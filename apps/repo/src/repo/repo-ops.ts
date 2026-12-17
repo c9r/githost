@@ -290,6 +290,7 @@ async function editRepo(
       );
   }
   const before = context.entity.visibility;
+  const hadWiki = context.entity.settings.hasWiki;
   const edited = AuditActs.byCaller(access, { now }, () => {
     const current = liveRow(context);
     if (hooks !== null) PushHooksWrite.commitSwitch(access, hooks, act, now);
@@ -325,8 +326,12 @@ async function editRepo(
     context.entity = after;
     return after;
   });
-  // Fewer readers now (made private or internal): its wiki hears before the answer (1).
-  if (narrows(before, edited.visibility))
+  // Fewer readers now (made private or internal, or its wiki turned off): its wiki hears before
+  // the answer (1).
+  if (
+    narrows(before, edited.visibility) ||
+    (hadWiki && !edited.settings.hasWiki)
+  )
     await WikiTell.tellBeforeAnswer(context);
   return edited;
 }

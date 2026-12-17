@@ -2061,4 +2061,27 @@ describe("can: a wiki (program#395)", () => {
     expect(r.outcome).toMatchObject({ ok: true, role: "read" });
     expect(asked).toEqual([]);
   });
+
+  it("is gone from view, to its writers too, while its parent has its wiki turned off (has_wiki)", async () => {
+    const off = (sql: SqlStorage): Claims => {
+      sql.exec(
+        "UPDATE repo SET settings = json_set(settings, '$.hasWiki', json('false'))",
+      );
+      return person(PERSON);
+    };
+    for (const action of ["contents:read", "contents:write"] as const) {
+      const r = await decideCounted(
+        {
+          claims: person(PERSON),
+          action,
+          reach: writer,
+          wikiOf: 1,
+          seed: off,
+        },
+        "can",
+        "public",
+      );
+      expect(r.outcome).toMatchObject({ ok: false, status: 404 });
+    }
+  });
 });
