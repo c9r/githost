@@ -82,7 +82,11 @@ export function askedBy(
   const seen = new Set<number>();
   return [...comments]
     .filter((c) => c.author.accountId === viewerId)
-    .sort((a, b) => b.createdAt - a.createdAt || b.commentId - a.commentId)
+    .sort((a, b) =>
+      b.createdAt !== a.createdAt
+        ? b.createdAt - a.createdAt
+        : b.commentId - a.commentId,
+    )
     .flatMap((c) => {
       const named = (c.mentioned ?? []).flatMap((m) => {
         const a = known.get(m.accountId);

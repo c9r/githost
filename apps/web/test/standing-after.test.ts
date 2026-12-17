@@ -25,7 +25,7 @@ const comment = (
   mentioned: rest.mentioned ?? [{ accountId: 21, heard: null }],
 });
 
-test("the quote is the first line with words past the mentions, cut short", () => {
+void test("the quote is the first line with words past the mentions, cut short", () => {
   assert.equal(firstWords("\n\n  Not so.  \nMore."), "Not so.");
   assert.equal(
     firstWords("@ines/router, @ines/tiler: v1 has callers"),
@@ -37,7 +37,7 @@ test("the quote is the first line with words past the mentions, cut short", () =
   assert.equal(long.endsWith("…"), true);
 });
 
-test("the viewer's comments that mention an agent, newest first, each agent under its newest", () => {
+void test("the viewer's comments that mention an agent, newest first, each agent under its newest", () => {
   const asked = askedBy(
     INES,
     [
@@ -91,7 +91,7 @@ test("the viewer's comments that mention an agent, newest first, each agent unde
   ]);
 });
 
-test("an agent that said something before the comment hasn't said anything since", () => {
+void test("an agent that said something before the comment hasn't said anything since", () => {
   const [asked] = askedBy(
     INES,
     [comment(6, { createdAt: 3_000, mentioned: [{ accountId: 21, heard }] })],
@@ -102,7 +102,7 @@ test("an agent that said something before the comment hasn't said anything since
   ]);
 });
 
-test("nothing asked is nothing shown", () => {
+void test("nothing asked is nothing shown", () => {
   assert.deepEqual(askedBy(INES, [], [router]), []);
   assert.deepEqual(askedBy(INES, [comment(7)], []), []);
   assert.deepEqual(

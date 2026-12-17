@@ -124,7 +124,7 @@ void test("its own session's word is newer than an older one's elsewhere", () =>
   );
 });
 
-test('what happened to it, after its name or as "It"', () => {
+void test('what happened to it, after its name or as "It"', () => {
   const failed = {
     kind: "over",
     words: "its last turn failed",
