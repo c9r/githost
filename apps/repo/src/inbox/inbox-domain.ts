@@ -59,7 +59,8 @@ import * as HeirOps from "./heir/heir-ops.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
-import { decisionEntryOf, deliveryOf, REASONS } from "./inbox-json.ts";
+import { REASON_NAMES, isReason } from "@githost/github-shapes/notifications";
+import { decisionEntryOf, deliveryOf } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES, STATS_PURPOSE } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
@@ -229,10 +230,9 @@ function placeParam(url: URL): Inbox.ThreadPlace | undefined {
 function reasonParam(url: URL): Inbox.Reason | undefined {
   const v = url.searchParams.get("reason");
   if (v === null || v === "") return undefined;
-  return (
-    REASONS.find((r) => r === v) ??
-    contract("reason is one of " + REASONS.join(", "))
-  );
+  return isReason(v)
+    ? v
+    : contract("reason is one of " + REASON_NAMES.join(", "));
 }
 
 /** `?name=` as an integer, or null when absent. */

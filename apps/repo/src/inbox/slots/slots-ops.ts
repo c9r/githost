@@ -27,7 +27,7 @@
 // each slot is fired from its row as re-read in the second transaction.
 import * as MentionsOps from "../mentions/mentions-ops.ts";
 import type * as Queue from "@githost/lib/queue";
-import { ADDRESSED } from "../inbox-addressed.ts";
+import { addressed } from "../inbox-addressed.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import type * as Ctx from "../inbox-context.ts";
 import {
@@ -51,7 +51,12 @@ import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as PushOps from "../push/push-ops.ts";
 import * as PushSql from "../push/push-sql.ts";
 import * as ThreadsSql from "../threads/threads-sql.ts";
-import { doneWords } from "@githost/github-shapes/notifications";
+import {
+  doneWords,
+  priorityOf,
+  reasonOf as reasonProps,
+  type SettleKind,
+} from "@githost/github-shapes/notifications";
 import { isAgentId } from "@githost/directory/read";
 import type { Role } from "../../repo/actions.ts";
 import * as Reach from "../../tenant/reach/reach.ts";
@@ -82,7 +87,6 @@ const settlePolicy: Queue.TypePolicy = {
   cost: 1,
 };
 
-type SettleKind = "ask" | "comment" | "file" | "board";
 
 /**
  * How long each kind waits for more, and its class on the settle mark (never SUCCESSOR's). What's
@@ -116,33 +120,9 @@ const HOLD_MS = 7 * 86_400_000;
 const MAX_HELD = 200;
 const MAX_HELD_REPO = 20;
 
+/** How long a reason's line settles: github-shapes' one reasons table says. */
 function kindOf(reason: string): SettleKind {
-  if (
-    reason === "assign" ||
-    reason === "review_requested" ||
-    reason === "delegated" ||
-    reason === "goal" ||
-    reason === "message" ||
-    reason === "watch_done" ||
-    // An agent stopped or goes on by it.
-    reason === "budget" ||
-    // Theirs to accept or decline: nothing else comes with it.
-    reason === "invitation" ||
-    // An agent waits on it: theirs to give or decline.
-    reason === "key_ask"
-  )
-    return "ask";
-  if (
-    reason === "comment" ||
-    reason === "mention" ||
-    reason === "team_mention" ||
-    reason === "hook" ||
-    // An overlap, or the repository's guidance changed: the work under way may be wrong already.
-    reason === "subscribed"
-  )
-    return "comment";
-  if (reason === "next" || reason === "watch") return "board";
-  return "file";
+  return reasonProps(reason)?.settle ?? "file";
 }
 
 /** The subjects an invitation is about, which its invitee hears of before they can read the repository. */
@@ -197,29 +177,9 @@ function forgetWords(seen: Held, now: Held): void {
 
 /**
  * Which reason names a thread when several facets changed, and whether an unread thread rings again:
- * a request above what's said to you, so a request never folds silently under a comment.
+ * the reasons table's order, a request above what's said to you.
  */
-const PRIORITY: readonly string[] = [
-  "goal",
-  "message",
-  "watch_done",
-  "delegated",
-  "review_requested",
-  "assign",
-  "goal_closed",
-  "next",
-  "mention",
-  "team_mention",
-  "comment",
-  "hook",
-  "watch",
-  "state_change",
-  "author",
-];
-const rank = (r: string): number => {
-  const i = PRIORITY.indexOf(r);
-  return i < 0 ? PRIORITY.length : i;
-};
+const rank = (r: string): number => priorityOf(r);
 
 /** The paths a watch's line names at most. */
 const NAMED_PATHS = 5;
@@ -901,7 +861,7 @@ function heldUntil(r: SlotsSql.DueRow, t: number): number | null {
   const { reason } = r;
   const firstAt = r.firstAt ?? 0;
   const last = firstAt + HOLD_MS;
-  return isReason(reason) && ADDRESSED[reason] && t < last
+  return isReason(reason) && addressed(reason) && t < last
     ? Math.min(t + Math.max(RETRY_MS, t - firstAt), last)
     : null;
 }
