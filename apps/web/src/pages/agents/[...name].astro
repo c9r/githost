@@ -106,7 +106,11 @@ if (Astro.request.method === "POST") {
     if (raw === "" || !Number.isFinite(amount) || amount <= 0) return backTo({ fund: "1", failed: "An amount is a number of dollars above zero, as 5 or 12.50." });
     try {
       const r = await agentAct(s, name, { kind: "fund", dollars: Math.round(amount * 100) / 100 });
-      return backTo({ done: `Funded ${usd(amount)}.${r.resumed ? ` ${name} had run out: it goes on in the same session, with its memory.` : ""}` });
+      // A resumed fund reads Starting until its session reports in (agent-state.ts, `fundedAt`).
+      return backTo({
+        done: `Funded ${usd(amount)}.${r.resumed ? ` ${name} had run out: it's starting again in the same session, with its memory.` : ""}`,
+        ...(r.resumed ? { funded: String(Date.now()) } : {}),
+      });
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return backTo({ fund: "1", failed: `That didn't work: ${e.message}.` });
@@ -334,7 +338,8 @@ const on = a === null || a.stream === null ? null : (() => {
   return { latest: stream.latest, notes, before: notes.length > 0 ? before : null, rest: { ...stream, unheard: 0, entries: stream.entries.filter((e) => !shown.has(e.id)) } };
 })();
 // Its state, said once in the header; the "On" card says why it isn't working (lib/account/agent-state.ts).
-const st = agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null });
+const fundedParam = Number(Astro.url.searchParams.get("funded") ?? "");
+const st = agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null, fundedAt: Number.isFinite(fundedParam) && fundedParam > 0 ? fundedParam : null, now: Date.now() });
 // Its work in people's terms, from the events the page read (lib/account/work.ts).
 const work = workOf(events);
 const haltRunner = live === undefined ? null : (() => {
@@ -649,7 +654,7 @@ const haltRunner = live === undefined ? null : (() => {
         <Blankslate icon="history" title="No sessions yet" level={3}>A session is one conversation {name} has, on a runner. {canAct ? "Start one to have githost run it." : ""}</Blankslate>
       ) : (
         <ul class="sheet sheet-rows sess-list" aria-labelledby="sess-h">
-          {sessions.map((x) => <SessionItem s={x} runner={runnerName(x.runner)} renewedBy={sess?.renewedBy.get(x.id) ?? null} budget={budget} viewer={me.name} />)}
+          {sessions.map((x) => <SessionItem s={x} runner={runnerName(x.runner)} renewedBy={sess?.renewedBy.get(x.id) ?? null} budget={budget} viewer={me.name} starting={st.state === "starting" && x.id === st.session} />)}
         </ul>
       )}
     </section>

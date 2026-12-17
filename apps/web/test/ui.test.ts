@@ -4376,6 +4376,24 @@ void describe("server rendering", () => {
         );
       }
     }
+    // Just funded and resumed (the Fund form's redirect says when), scout reads Starting, in its
+    // header and its session's row, never Out of budget or Asleep beside a Wake; an old one doesn't.
+    const stateOf = (html: string): string =>
+      html.split('class="ah-state"')[1]?.split("</span></span>")[0] ?? "";
+    const funded = await (
+      await get(
+        `/agents/acceptance/scout?tab=sessions&funded=${String(Date.now())}`,
+      )
+    ).text();
+    assert.match(stateOf(funded), />Starting</);
+    assert.doesNotMatch(funded, />Out of budget</);
+    assert.doesNotMatch(funded, /value="wake"/);
+    const stale = await (
+      await get(
+        `/agents/acceptance/scout?funded=${String(Date.now() - 10 * 60_000)}`,
+      )
+    ).text();
+    assert.match(stateOf(stale), />Out of budget</);
     // The tail: a chunk of the transcript, and the session's state with the agent's acts.
     const chunk = (await (
       await get("/-/read/transcript?agent=ada/builder-1&session=s2&from=0")

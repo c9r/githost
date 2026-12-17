@@ -31,7 +31,17 @@ export interface AgentStateFacts {
   readonly budget: Budget | null;
   /** Retired or revoked: what it is now, whatever its last session was. */
   readonly gone: "Retired" | "Revoked" | null;
+  /**
+   * When the viewer just funded it and auth answered `resumed` (the page's own redirect says so),
+   * if that was under FUNDED_STARTING_MS ago: its session is being woken, so it reads Starting
+   * until it reports in, never Asleep beside a Wake that invites a second press (journey 6).
+   */
+  readonly fundedAt?: number | null;
+  readonly now?: number;
 }
+
+/** How long a resumed fund reads as Starting before the session's own state is believed again. */
+export const FUNDED_STARTING_MS = 2 * 60_000;
 
 const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -46,6 +56,23 @@ export function agentState(f: AgentStateFacts): AgentState {
   if (f.gone !== null)
     return { ...none, state: "none", label: f.gone, next: "none" };
   const { compact, budget, newest } = f;
+  const funded = f.fundedAt ?? null;
+  if (
+    funded !== null &&
+    compact.state !== "none" &&
+    (compact.state === "asleep" || budget?.exhausted === true) &&
+    (f.now ?? Date.now()) - funded < FUNDED_STARTING_MS
+  )
+    return {
+      state: "starting",
+      label: undefined,
+      at: funded,
+      live: true,
+      by: null,
+      why: null,
+      session: compact.session,
+      next: "none",
+    };
   if (compact.state !== "none") {
     // Out of budget is seen through its live session, as the session card says it.
     const out = budget?.exhausted === true && compact.state !== "stopping";

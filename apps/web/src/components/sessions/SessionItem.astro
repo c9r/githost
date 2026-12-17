@@ -25,9 +25,11 @@ interface Props {
   budget?: Budget | null | undefined;
   /** Who's reading, so their own start reads "started by you". */
   viewer?: string | undefined;
+  /** The viewer just funded it and it's being woken: it reads Starting (agent-state.ts, `fundedAt`). */
+  starting?: boolean | undefined;
 }
-const { s, runner, renewedBy = null, budget = null, viewer } = Astro.props;
-const state = shownState(s, budget);
+const { s, runner, renewedBy = null, budget = null, viewer, starting = false } = Astro.props;
+const state = starting ? "starting" : shownState(s, budget);
 const look = lookOf(state, "session");
 const tone = look.v === "default" ? "" : `tone-${look.v}`;
 const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "No goal");
