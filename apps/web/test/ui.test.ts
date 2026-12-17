@@ -4412,13 +4412,14 @@ void describe("server rendering", () => {
       rowOf(page, "/agents/ada/builder-1"),
       /agent-reach|epositor/,
     );
-    assert.match(rowOf(page, "/agents/ada/old-bot"), />Revoked</);
-    // acceptance's scout, granted one of her repositories, by its short name for its owner, with what
-    // it may do there; and the revoked one after it.
+    // A revoked agent isn't a row (no ghosts, lead on #393); the page counts it.
+    assert.doesNotMatch(page, /href="\/agents\/ada\/old-bot"/);
+    assert.match(page, /1 revoked agent isn(&#39;|')t listed/);
+    // acceptance's scout, granted one of her repositories, by its short name for its owner; no
+    // grants on the rows (design-head's j3-agents).
     const scout = rowOf(page, "/agents/acceptance/scout");
     assert.match(scout, /for <a href="\/acceptance"[^>]*>acceptance<\/a>/);
-    assert.match(scout, /agent-reach[^>]*>(?:Administers|Writes|Reads)/);
-    assert.ok(page.indexOf(">scout</a>") < page.indexOf(">old-bot</a>"));
+    assert.doesNotMatch(scout, /agent-reach/);
     // People have pages of their own.
     assert.doesNotMatch(page, /id="people-h"|>grace</);
     assert.doesNotMatch(page, /1970/);
@@ -4448,13 +4449,8 @@ void describe("server rendering", () => {
     );
     const builder = rowOf(agentsList, "/agents/ada/builder-1");
     assert.doesNotMatch(builder, /No token works/);
-    // How many repositories each reaches, as its home last counted (the directory's copy), as
-    // main's account_reach: none until counted.
-    assert.match(builder, /In 2 repositories/);
-    assert.doesNotMatch(
-      agentsList.slice(0, agentsList.indexOf('href="/agents/ada/builder-1"')),
-      /In \d+ repositor/,
-    );
+    // No grants on the rows, an administrator's too (design-head's j3-agents).
+    assert.doesNotMatch(agentsList, /In \d+ repositor/);
     // A page at a time by owner/name; a key that isn't one reads from the start.
     const after = await getAs(
       "/agents?everyone=1&aafter=acceptance/scout",

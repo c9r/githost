@@ -4,7 +4,7 @@ import type { Principal } from "../api.ts";
 
 /** One thing an agent has open for the viewer. `kind` is a decision card's, or a pull request to review. */
 export interface OpenItem {
-  readonly kind: "review" | "merge" | "run";
+  readonly kind: "review" | "required" | "merge" | "run";
   readonly title: string;
   readonly href: string;
   /** When it was asked, or opened. */
@@ -14,6 +14,7 @@ export interface OpenItem {
 /** What each kind is, said above its title. */
 export const OPEN_WORDS: Readonly<Record<OpenItem["kind"], string>> = {
   review: "Review requested",
+  required: "Review required",
   merge: "Ready to merge",
   run: "Run to approve",
 };

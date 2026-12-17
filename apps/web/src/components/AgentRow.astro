@@ -1,109 +1,115 @@
 ---
 /**
- * An agent on /agents: its newest words and when it said them, what it has open for you, then one
- * quiet line of what it's on and what it did since. Another owner's agent has what it may touch
- * beside it. Only what githost knows: nothing here says "idle".
+ * An agent on /agents (program projects/design/journeys, j3-agents): its name, then its newest
+ * words as it wrote them, in ink, then its state, the issue it's on and their age in gray, with
+ * what it has spent on the right. What it has open for you is a line under them. Out of budget, it
+ * says so first, with Fund… beside it. What it may touch is on its own page. Only what githost knows.
  *
  * @example <AgentRow row={row} owner="ines" act={{ text: "pushed to main", repo: "geo/orbit", at }} />
  */
-import { accountPath, agentShown, profilePath, relative, repoPath, sessionPath, sessionsPath } from "../lib/format";
-import { OPEN_WORDS, reachWords } from "../lib/account/open-items";
+import { accountPath, agentShown, profilePath, repoPath, sessionPath, sessionsPath } from "../lib/format";
+import { OPEN_WORDS } from "../lib/account/open-items";
+import { usdRow } from "../lib/money";
 import type { ShownCompact } from "../lib/account/people-index";
 import type { WorkRow } from "../lib/account/at-work";
+import Button from "./Button.astro";
 import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 import StateLabel from "./StateLabel.astro";
 import Time from "./Time.astro";
-import Belief from "./standing/Belief.astro";
 interface Props {
   row: WorkRow;
-  /** Whose agents the page lists: an agent of theirs goes by its own name alone. */
-  owner: string;
+  /** Whose agents the page lists, as its lede says: an agent of theirs goes by its own name alone. */
+  owners: readonly string[];
   /** What it did last; shown when it has said nothing since. */
   act?: { text: string; repo: string; at: number } | undefined;
   /** Its session here, where it has one. */
   session?: ShownCompact | undefined;
-  /** Every row in its list has the same reach, said once above it: the row leaves it out. */
-  sameReach?: boolean;
+  /** The state its group's heading already says ("running" under Working): the row leaves it out. */
+  groupState?: string | undefined;
 }
-const { row, owner, act, session } = Astro.props;
+const { row, owners, act, session, groupState } = Astro.props;
 const { agent, said, open } = row;
 const [first, ...others] = open;
 const since = act !== undefined && (said === null || act.at > said.at) ? act : undefined;
 const whose = agent.name.slice(0, agent.name.indexOf("/"));
-const own = whose.toLowerCase() === owner.toLowerCase();
-// The list says it once above when every row's is the same (pages/agents/index.astro).
-const reach = Astro.props.sameReach === true ? null : reachWords(agent);
+const own = owners.some((o) => o.toLowerCase() === whose.toLowerCase());
+/** What's ready for the person, as one line leads with it, in GitHub's words (PRINCIPLES.md: compatible with GitHub). */
+const READY_WORDS: Readonly<Record<keyof typeof OPEN_WORDS, string>> = {
+  review: "Review requested",
+  required: "Review required",
+  merge: "Ready to merge",
+  run: "Approval required",
+};
 const called = agentShown(agent.name, whose);
-// Said only when it reads as older than the words above it.
-const guessedAt = said === null || said.assumedAt === null || relative(said.assumedAt) === relative(said.at) ? null : said.assumedAt;
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+/** Spent: cents under $10, where they still say something; whole dollars from there, at a glance. */
+const spentWords = (n: number): string => (n >= 10 ? `$${Math.round(n).toLocaleString("en-US")}` : usdRow(n));
+/** A budget as it was set: whole dollars, or cents where it has them. */
+const budgetWords = (n: number): string => (Number.isInteger(n) ? `$${n.toLocaleString("en-US")}` : usdRow(n));
+const spend = session?.spend;
+const spent = spend === undefined ? null : spend.budget === null ? spentWords(spend.spent) : `${spentWords(spend.spent)} of ${budgetWords(spend.budget)}`;
+const out = session?.state === "exhausted";
+const liveSession = session !== undefined && session.state !== "none" && session.state !== "exhausted" && session.state !== groupState ? session : undefined;
 ---
-<li class:list={["agent", { revoked: agent.revoked }]}>
-  <IdentityMark name={agent.name} kind="agent" size={32} />
-  <div class="agent-main">
-    <p class="agent-who">
+<li class:list={["agent", { revoked: agent.revoked, out }]}>
+  <p class="agent-who">
+    <IdentityMark name={agent.name} kind="agent" size={24} />
+    <span class="agent-names">
       <a class="agent-name" href={accountPath(agent.name, "agent")} title={agent.name}>{called}</a><span class="sr-only"> (agent)</span>
-      {!own && <span>for <a href={profilePath(whose)}>{whose}</a></span>}
-      {agent.revoked && <Label size="sm">Revoked</Label>}
-      {session !== undefined && session.state !== "none" && <a class="agent-state" href={session.session ? sessionPath(agent.name, session.session) : sessionsPath(agent.name)}><StateLabel kind="session" state={session.state} size="sm" /></a>}
+      {!own && <span class="agent-for">for <a href={profilePath(whose)}>{whose}</a></span>}
+      {agent.revoked === true && <Label size="sm">Revoked</Label>}
+    </span>
+  </p>
+  <div class="agent-main">
+    {out && <p class="agent-out">Out of budget{spent !== null && <>: it spent {spent}</>}.</p>}
+    {said !== null && (out ? <p class="agent-quote">“{said.text}”</p> : <p class="agent-words">{said.text}</p>)}
+    {said === null && !out && <p class="agent-none">{row.silent ? "Hasn't said what it's on yet." : "Hasn't said anything you can read."}</p>}
+    <p class="agent-meta">
+      {agent.revoked === true && <span>No token works until it's restored</span>}
+      {liveSession !== undefined && <a class="agent-state" href={liveSession.session !== null ? sessionPath(agent.name, liveSession.session) : sessionsPath(agent.name)}><StateLabel kind="session" state={liveSession.state} size="sm" /></a>}
+      {said !== null && said.issue !== null && <span><a href={said.issue.href}>{said.issue.text}</a>{said.issue.closed && ", closed"}</span>}
       {said !== null && <Time at={said.at} />}
+      {since !== undefined && <span>{said === null ? capital(since.text) : since.text} in <a href={repoPath(since.repo)}>{since.repo}</a> <Time at={since.at} /></span>}
     </p>
-    {said !== null && <p class="agent-words">{said.text}</p>}
-    {said === null && row.silent && agent.revoked !== true && <p class="agent-none">Hasn't said anything yet.</p>}
-    {said !== null && said.guesses.map((g, i) => (
-      <p class="agent-belief">Assuming{guessedAt !== null && <>, <Time at={guessedAt} /></>}: <Belief text={g.text} />{said.moreGuesses > 0 && i === said.guesses.length - 1 && <> <span>{said.standing === null ? `and ${said.moreGuesses} more` : <a href={said.standing}>and {said.moreGuesses} more</a>}</span></>}</p>
-    ))}
     {first !== undefined && (
-      <div class="agent-open">
-        <span>{OPEN_WORDS[first.kind]}</span>
-        <a href={first.href}>{first.title}</a>
-        {others.length > 0 && (
-          <details>
-            <summary>and {others.length} more</summary>
-            <ul>{others.map((o) => <li><a href={o.href}>{o.title}</a> <span>{OPEN_WORDS[o.kind]}</span></li>)}</ul>
-          </details>
-        )}
-      </div>
-    )}
-    {((said !== null && said.issue !== null) || since !== undefined) && (
-      <p class="agent-meta">
-        {said !== null && said.issue !== null && <>On <a href={said.issue.href}>{said.issue.text}</a> in {said.issue.where}{said.issue.closed && ", which is closed"}</>}
-        {said !== null && said.issue !== null && since !== undefined && " · "}
-        {since !== undefined && <>{said === null || said.issue === null ? capital(since.text) : since.text} in <a href={repoPath(since.repo)}>{since.repo}</a> <Time at={since.at} /></>}
-      </p>
+      <p class="agent-open">{READY_WORDS[first.kind]}: <a href={first.href}>{first.title}</a>{others.length > 0 && <>, and {others.map((o, i) => <>{i > 0 && ", "}<a href={o.href}>{o.title}</a></>)}</>}</p>
     )}
   </div>
-  {(agent.revoked === true || reach !== null) && <p class="agent-reach">{agent.revoked ? "No token works until it's restored" : reach}</p>}
+  <div class="agent-side">
+    {out ? <Button size="sm" variant="primary" href={`${sessionsPath(agent.name, { fund: "1" })}#fund`}>Fund…</Button> : spent !== null && <p class="agent-spent">{spent}</p>}
+  </div>
 </li>
 <style>
-  .agent { display: grid; grid-template-columns: 2rem minmax(0, 1fr) 9rem; gap: var(--space-1) var(--space-3); align-items: start; padding: var(--space-4) var(--card-pad); }
+  .agent { display: grid; grid-template-columns: 11rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-4); align-items: start; padding: var(--space-4) var(--card-pad); }
   .agent + :global(.agent) { border-top: 1px solid var(--border-muted); }
   .agent p { margin: 0; }
-  .agent-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .agent-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: var(--text-meta); color: var(--fg-muted); }
+  .agent-who { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+  .agent-names { display: flex; flex-direction: column; min-width: 0; }
   /* A standalone link: a 24px line, the least target (WCAG 2.5.8). */
-  .agent-name { display: inline-block; line-height: 24px; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
+  .agent-name { display: inline-block; line-height: 24px; font-size: var(--text-body); font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
   .agent-name:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
-  .agent-who span a, .agent-meta a { color: inherit; }
-  .agent-state { text-decoration: none; }
-  .agent-words { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
-  .agent-none { font-size: var(--text-sm); color: var(--fg-muted); }
-  .agent-belief { font-size: var(--text-sm); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
-  .agent-belief > span:last-child:not(.belief), .agent-belief a { color: var(--fg-muted); }
-  .agent-open { display: flex; flex-direction: column; margin-block: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-subtle); font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; }
-  .agent-open a { font-weight: var(--fw-medium); }
-  .agent-open span, .agent-open summary { font-size: var(--text-meta); color: var(--fg-muted); }
-  .agent-open summary { min-height: 24px; width: fit-content; cursor: pointer; }
-  .agent-open ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-  .agent-meta { font-size: var(--text-meta); color: var(--fg-muted); overflow-wrap: anywhere; }
-  .agent-reach { font-size: var(--text-meta); line-height: 1.4; text-align: right; color: var(--fg-muted); padding-top: 3px; }
+  .agent-for { font-size: var(--text-meta); color: var(--fg-muted); }
+  .agent-for a, .agent-meta a { color: inherit; }
+  .agent-main { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .agent-words, .agent-out { font-size: var(--text-body); line-height: var(--lh-normal); color: var(--fg-default); overflow-wrap: anywhere; text-wrap: pretty; }
+  .agent-quote { font-size: var(--text-sm); line-height: var(--lh-normal); color: var(--fg-muted); overflow-wrap: anywhere; text-wrap: pretty; }
+  .agent-none { font-size: var(--text-sm); line-height: 24px; color: var(--fg-muted); }
+  .agent-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: var(--text-meta); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .agent-meta:empty { display: none; }
+  /* The dot ends a part, so a part that wraps starts its line clean. */
+  .agent-meta > :global(:not(:last-child))::after { content: "·"; margin-left: var(--space-2); color: var(--fg-subtle); }
+  .agent-meta a { text-decoration: underline; text-decoration-color: var(--border-default); }
+  .agent-meta a.agent-state { text-decoration: none; }
+  .agent-open { font-size: var(--text-sm); line-height: var(--lh-normal); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .agent-open a { color: var(--fg-default); font-weight: var(--fw-medium); }
+  .agent-side { display: flex; justify-content: flex-end; }
+  .agent-spent { font-size: var(--text-meta); line-height: 24px; color: var(--fg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .revoked :global(.mark) { opacity: 0.55; }
   .revoked .agent-name { color: var(--fg-muted); }
   @media (max-width: 40rem) {
-    .agent { grid-template-columns: 2rem minmax(0, 1fr); }
-    /* Beside both lines, so a short row's second line sits right under its name. */
-    .agent > :global(.mark) { grid-row: span 2; }
-    .agent-reach { grid-column: 2; text-align: left; padding-top: 0; }
+    .agent { grid-template-columns: minmax(0, 1fr) auto; padding: var(--space-3) var(--space-4); }
+    .agent-side { grid-column: 2; grid-row: 1; }
+    .agent-main { grid-column: 1 / -1; }
   }
 </style>
