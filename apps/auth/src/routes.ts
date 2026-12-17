@@ -877,7 +877,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "machine")],
     subrequests: 4,
     summary:
-      "The agent's machine as GitHub's codespace shows it (program#394), by GET /machine's rule (chain membership 1; whose login, only on a refusal, 1): its size, whose login, its repository and its session; an asleep agent's container asked whether it runs, through its runner's queue (1). 404 with no machine.",
+      "?internal=1 adds its tunnel tokens (tunnel-token.ts, signed, not stored). The agent's machine as GitHub's codespace shows it (program#394), by GET /machine's rule (chain membership 1; whose login, only on a refusal, 1): its size, whose login, its repository and its session; an asleep agent's container asked whether it runs, through its runner's queue (1). 404 with no machine.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/codespace/tunnel",
+    accepts: [service(["api"], "tunnel")],
+    subrequests: 2,
+    summary:
+      "{token}: a codespace's Dev Tunnels management call (api's /tunnels/{id}, program#394), the token its only credential: a `ports` tunnel token for this agent (tunnel-token.ts, no calls), then the machine rule asked now for the person it names (their organization standing 1; whose login, only on a refusal, 1). {agentId, by}; 404 for anything wrong.",
   },
   {
     aspect: "session",

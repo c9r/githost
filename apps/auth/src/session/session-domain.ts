@@ -25,8 +25,31 @@ async function postMachineWake(
 }
 
 /** GET /codespace: the agent's machine as GitHub's codespace shows it, for one who may open it. */
-async function getCodespace(access: Account.ContextAccess): Promise<Response> {
-  return AccountOps.json(await SessionOps.codespaceOf(access));
+async function getCodespace(
+  access: Account.ContextAccess,
+  url: URL,
+): Promise<Response> {
+  return AccountOps.json(
+    await SessionOps.codespaceOf(
+      access,
+      url.searchParams.get("internal") === "1",
+    ),
+  );
+}
+
+/** POST /codespace/tunnel {token}: a `ports` tunnel token's tunnel, for api's management routes. */
+async function postCodespaceTunnel(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body: unknown = await request.json().catch(() => null);
+  const token: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "token")
+      : undefined;
+  if (typeof token !== "string" || token.length > 1024)
+    throw new HttpError({ status: 422, type: "invalid", message: "token: a tunnel token" });
+  return AccountOps.json(await SessionOps.tunnelOf(access, token));
 }
 
 /** POST /codespace/start: its machine woken, the agent left asleep; then its codespace. */
@@ -288,6 +311,7 @@ export {
   machine,
   postMachineWake,
   getCodespace,
+  postCodespaceTunnel,
   getCodespaces,
   postCodespaceStart,
   postCodespaceStop,

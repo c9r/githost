@@ -41,6 +41,7 @@ import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type * as RunnerQueue from "@githost/repo/runner-queue";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as TunnelToken from "./tunnel-token.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
 import * as AgentsClient from "../agents/agents-client.ts";
@@ -2604,33 +2605,74 @@ async function requireMachineOpener(access: Account.ContextAccess): Promise<{
       message: "Only a person opens an agent's machine, from its page",
     });
   const agent = refreshAgent(context);
-  // On someone's Claude login, whose file a shell there can read (githost#111): only the person who turned
-  // Remote Control on, whose login it runs on.
+  await requireLoginPerson(access, agent, principal.id);
+  return { principal, agent };
+}
+
+/**
+ * The machine rule for person `personId` named by something other than the caller's own seal: a
+ * codespace's tunnel token (tunnel-token.ts), which says whom it was minted for. The same rule as
+ * requireMachineOpener, asked now, so a person no longer in the chain, or a machine since put on someone
+ * else's Claude login, is refused within the token's life: its person owner, or a person in its chain
+ * who is still a member of its organization; never an agent or a site administrator. 404 otherwise.
+ * The person stands for this check alone, never as a principal anything else is done or signed as.
+ */
+async function requireMachineOpenerFor(
+  access: Account.ContextAccess,
+  personId: number,
+): Promise<ReturnType<typeof refreshAgent>> {
+  const { context } = access;
+  const entity = context.entity;
+  if (
+    entity.type !== "Bot" ||
+    personId === entity.accountId ||
+    isAgentId(personId)
+  )
+    throw notFound();
+  const owner = personId === entity.ownerId;
+  const inChain =
+    !owner &&
+    chainOf(context).includes(personId) &&
+    (await AccountOps.orgStandingOf(access, entity.ownerId, personId)).member;
+  if (!owner && !inChain) throw notFound();
+  const agent = refreshAgent(context);
+  await requireLoginPerson(access, agent, personId);
+  return agent;
+}
+
+/**
+ * On someone's Claude login, whose file a shell there can read (githost#111): only the person who turned
+ * Remote Control on, whose login it runs on, opens the machine. 403 for anyone else, with their name.
+ */
+async function requireLoginPerson(
+  access: Account.ContextAccess,
+  agent: ReturnType<typeof refreshAgent>,
+  personId: number,
+): Promise<void> {
+  const { context } = access;
   const loginOf = SessionSql.selectRemoteControlBy(
     context.sql,
     agent.accountId,
   );
-  if (loginOf !== undefined && loginOf !== principal.id) {
-    // Said with their name, as the page says it (1, only on this refusal).
-    const login = (
-      await accountsByIds(reads(context.env.directory), [loginOf]).catch(
-        () => undefined,
-      )
-    )?.get(loginOf)?.login;
-    throw new HttpError({
-      status: 403,
-      type: "machine-login-person-only",
-      message:
-        login === undefined
-          ? "It runs on someone's Claude login, so only they can open its machine"
-          : "Runs on " +
-            login +
-            "'s Claude login, so only " +
-            login +
-            " can open its machine",
-    });
-  }
-  return { principal, agent };
+  if (loginOf === undefined || loginOf === personId) return;
+  // Said with their name, as the page says it (1, only on this refusal).
+  const login = (
+    await accountsByIds(reads(context.env.directory), [loginOf]).catch(
+      () => undefined,
+    )
+  )?.get(loginOf)?.login;
+  throw new HttpError({
+    status: 403,
+    type: "machine-login-person-only",
+    message:
+      login === undefined
+        ? "It runs on someone's Claude login, so only they can open its machine"
+        : "Runs on " +
+          login +
+          "'s Claude login, so only " +
+          login +
+          " can open its machine",
+  });
 }
 
 /**
@@ -2791,8 +2833,9 @@ function machineListed(
  */
 async function codespaceOf(
   access: Account.ContextAccess,
+  internal = false,
 ): Promise<Session.Codespace> {
-  const { agent } = await requireMachineOpener(access);
+  const { agent, principal } = await requireMachineOpener(access);
   const { context } = access;
   const { sql } = context;
   const live = SessionSql.selectLive(sql, agent.accountId);
@@ -2811,7 +2854,54 @@ async function codespaceOf(
     machine,
     running,
     wokenAt: SessionSql.selectMachine(sql, agent.accountId).wokenAt,
+    tunnel: internal ? await tunnelTokens(context, agent.accountId, principal.id) : null,
   };
+}
+
+/**
+ * A codespace's tunnel tokens for `by`, who has just passed the machine rule (gh's `?internal=true`):
+ * one to open the relay, one for the Dev Tunnels management routes (tunnel-token.ts). Signed, not stored.
+ */
+async function tunnelTokens(
+  context: Account.Context,
+  agentId: number,
+  by: number,
+): Promise<Session.CodespaceTunnel> {
+  const now = Date.now();
+  const keys = context.env.SERVICE_KEYS;
+  const connect = await TunnelToken.mintTunnelToken(
+    keys,
+    { purpose: "connect", agentId, by },
+    now,
+  );
+  const ports = await TunnelToken.mintTunnelToken(
+    keys,
+    { purpose: "ports", agentId, by },
+    now,
+  );
+  return { connect: connect.token, ports: ports.token, expiresAt: connect.exp };
+}
+
+/**
+ * The agent's tunnel, for the Dev Tunnels management routes (api's `/tunnels/{id}`, program#394): `token`
+ * must be a `ports` tunnel token for this agent (tunnel-token.ts), and the person it names must pass the
+ * machine rule now (requireMachineOpenerFor). 404 otherwise, whatever was wrong. Answers the agent and
+ * the person, for the management call to go on.
+ */
+async function tunnelOf(
+  access: Account.ContextAccess,
+  token: string,
+): Promise<{ readonly agentId: number; readonly by: number }> {
+  const { context } = access;
+  const opened = await TunnelToken.verifyTunnelToken(
+    context.env.SERVICE_KEYS,
+    token,
+    { purpose: "ports", agentId: context.entity.accountId },
+    Date.now(),
+  );
+  if (opened === undefined) throw notFound();
+  const agent = await requireMachineOpenerFor(access, opened.by);
+  return { agentId: agent.accountId, by: opened.by };
 }
 
 /** Whether the asleep agent's container runs, as it answers its runner's `state` (1); null: no answer. */
@@ -4256,6 +4346,8 @@ export {
   wakeMachine,
   codespaceOf,
   listCodespaces,
+  requireMachineOpenerFor,
+  tunnelOf,
   startCodespace,
   stopCodespace,
   tellPrepare,

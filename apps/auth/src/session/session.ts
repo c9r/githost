@@ -555,6 +555,15 @@ interface SessionCodespace {
   readonly running: boolean | null;
   /** When someone last woke its machine for a visit, the agent left asleep; null: never. */
   readonly wokenAt: number | null;
+  /** Its tunnel tokens, asked for (`?internal=1`, gh's connect) by one who may open it; else null. */
+  readonly tunnel?: SessionCodespaceTunnel | null;
+}
+
+/** A codespace's tunnel tokens (tunnel-token.ts): for the relay, and for the management routes. */
+interface SessionCodespaceTunnel {
+  readonly connect: string;
+  readonly ports: string;
+  readonly expiresAt: number;
 }
 
 /** An agent as its owner's list keeps it (SessionListed): its compact state, usage, budget and goal. */
@@ -1211,6 +1220,7 @@ export type {
   SessionCodespaceListed as CodespaceListed,
   SessionCodespacesPage as CodespacesPage,
   SessionCodespace as Codespace,
+  SessionCodespaceTunnel as CodespaceTunnel,
   SessionJobAgent as JobAgent,
   SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,

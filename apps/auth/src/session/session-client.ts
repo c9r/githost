@@ -521,15 +521,32 @@ async function wakeMachine(
 async function getCodespace(
   access: Client.AccountAccess,
   ref: Account.Ref,
+  internal = false,
 ): Promise<Session.Codespace> {
   const response = await Client.callAccount(
     access,
     ref,
     "GET",
-    "/codespace",
+    "/codespace" + (internal ? "?internal=1" : ""),
     null,
   );
   return response.json<Session.Codespace>();
+}
+
+/** `POST /codespace/tunnel`: whose tunnel a `ports` tunnel token opens, now. One subrequest. */
+async function codespaceTunnel(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  token: string,
+): Promise<{ readonly agentId: number; readonly by: number }> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/codespace/tunnel",
+    { json: { token } },
+  );
+  return response.json<{ readonly agentId: number; readonly by: number }>();
 }
 
 /** `POST /codespace/start` or `/stop`: GitHub's start or stop, and the codespace after. One subrequest. */
@@ -570,6 +587,7 @@ async function listCodespaces(
 
 export {
   getCodespace,
+  codespaceTunnel,
   codespaceAct,
   listCodespaces,
   machine,
