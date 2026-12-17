@@ -4,19 +4,18 @@
  * committed, consecutive runs only: each one's subject in ink, and under
  * it who pushed it (verified), for whom, when, and the session behind it (CommitWho); its checks
  * and id at the right. The claimed author is written only when it differs from the pusher.
- * In a list that leaves merges out, a commit a merge joined says so ("landed in …"), and where
- * it has no checks of its own it shows its landing's, linked to them there: where work lands by
- * merging, the checks ran on the merge.
+ * In a list that leaves merges out, a commit a merge landed names it as GitHub's commit view does:
+ * its pull request ("#123"), or "merged in <merge>" where no pull request merged as it. Where it has
+ * no checks of its own it shows the merge's, linked to them there: the checks ran on the merge.
  *
  * @example <CommitTable repo={name} commits={commits} caption="Commits on main, newest first" />
  */
 import type { Commit, CommitCheckState } from "../lib/api";
-import { commitPath, dayOf as dayFrom, subject } from "../lib/format";
+import { commitPath, dayOf as dayFrom, pullPath, short, subject } from "../lib/format";
 import CommitWho from "./CommitWho.astro";
 import Icon from "./Icon.astro";
 import { lookOf } from "./states";
 import Oid from "./Oid.astro";
-import { short } from "../lib/format";
 interface Props {
   repo: string;
   commits: Commit[];
@@ -56,8 +55,10 @@ for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.
                 <CommitWho commit={c} />
               </div>
               <div class="ct-side">
-                {landing !== undefined && <a class="ct-landed" href={commitPath(repo, landing)} title={`Landed in merge ${short(landing)}`}>landed in {short(landing)}</a>}
-                {st && <a class:list={["check-mark", `label-${look(st).v}`]} href={`${commitPath(repo, marked)}#checks`} title={marked === c.oid ? word(st) : `${word(st)}, on its landing ${short(landing ?? c.oid)}`}><Icon name={look(st).icon} /><span class="sr-only">{marked === c.oid ? word(st) : `${word(st)}, on its landing`}</span></a>}
+                {landing !== undefined && (c.landedPull !== undefined
+                  ? <a class="ct-landed" href={pullPath(repo, c.landedPull)} title={`Merged in pull request #${c.landedPull}`}>#{c.landedPull}</a>
+                  : <a class="ct-landed ct-sha" href={commitPath(repo, landing)} title={`Merged in ${short(landing)}`}>merged in {short(landing)}</a>)}
+                {st && <a class:list={["check-mark", `label-${look(st).v}`]} href={`${commitPath(repo, marked)}#checks`} title={marked === c.oid ? word(st) : `${word(st)}, on the merge ${short(landing ?? c.oid)}`}><Icon name={look(st).icon} /><span class="sr-only">{marked === c.oid ? word(st) : `${word(st)}, on the merge`}</span></a>}
                 <Oid oid={c.oid} href={commitPath(repo, c.oid)} />
               </div>
             </li>
@@ -86,8 +87,8 @@ for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.
   }
   .ct-side { display: flex; align-items: baseline; gap: var(--space-2); flex: none; }
   .ct-landed { font-size: var(--text-xs); color: var(--fg-muted); white-space: nowrap; }
-  /* On a phone the mark, linked to the landing, says it; the words would crowd the id. */
-  @media (max-width: 33.99rem) { .ct-landed { display: none; } }
+  /* On a phone a merge's id would crowd the commit's; the mark, linked to the merge, says it. */
+  @media (max-width: 33.99rem) { .ct-sha { display: none; } }
   .ct-side > :global(.check-mark) { align-self: center; } /* a box among words: centered on them */
   /* The id is a tool, not a headline: quiet mono, ink on hover. */
   .ct-side :global(a.oid) { color: var(--fg-muted); text-decoration: none; font-size: var(--text-meta); padding: 2px var(--space-2); border-radius: var(--radius-control); }

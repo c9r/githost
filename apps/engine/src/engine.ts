@@ -528,13 +528,17 @@ export interface CodeEngineCommit {
   committer: CodeSignature;
   message: string;
   sessions?: string[];
-  /** In a log that leaves merges out: the newest left-out merge that joined this commit. */
+  /** In a log that leaves merges out: the left-out merge that landed this commit on the line. */
   landedIn?: string | undefined;
 }
 
 /** A commit on the /code path: the Repo DO drops `tree` and `sessions` and joins who pushed it. */
 /** A commit in a list (log, history): with its tree, which REST's commit.tree names. */
-export type CodeListedCommit = CodeCommit & { tree: string };
+export type CodeListedCommit = CodeCommit & {
+  tree: string;
+  /** With `landedIn`: the pull request that merged as that merge, if one did. */
+  landedPull?: number | undefined;
+};
 
 export interface CodeCommit extends Omit<
   CodeEngineCommit,

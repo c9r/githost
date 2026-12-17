@@ -780,7 +780,19 @@ async function log(call: CodeCall, p: Params): Answer<"log"> {
     after: optString(p, "after") ?? null,
     ...(p["noMerges"] === true ? { noMerges: true } : {}),
   });
-  return joinCommits(call, commits);
+  // Each landing merge's pull request, as GitHub's commit view names it: one local read.
+  const landings = [
+    ...new Set(commits.flatMap((c) => (c.landedIn === undefined ? [] : [c.landedIn]))),
+  ];
+  const pulls = new Map(
+    landings.length === 0
+      ? []
+      : PullsSql.selectMergedAs(call.context.sql, landings).map((m) => [m.mergedOid, m.number]),
+  );
+  return joinCommits(call, commits).map((c) => {
+    const n = c.landedIn === undefined ? undefined : pulls.get(c.landedIn);
+    return n === undefined ? c : { ...c, landedPull: n };
+  });
 }
 
 /** A path's history, a page at a time; `next` is the engine's cursor. */

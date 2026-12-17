@@ -310,6 +310,8 @@ export interface Commit {
   parents: string[];
   /** In a list that leaves merges out: the newest left-out merge that joined it (its landing). */
   landedIn?: string | undefined;
+  /** With `landedIn`: the pull request that merged as it. */
+  landedPull?: number | undefined;
   author: Signature;
   committer: Signature;
   message: string;

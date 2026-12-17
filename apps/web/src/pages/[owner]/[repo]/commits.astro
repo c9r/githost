@@ -19,8 +19,8 @@ const after = Astro.url.searchParams.get("after") ?? undefined;
 // History of a file or directory: pages follow the API's cursor (bounded walks).
 const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "") || undefined;
 const cursor = Astro.url.searchParams.get("cursor") ?? undefined;
-// Merge commits are left out unless asked for: where work lands by merging (land.ts merges main
-// into a branch, then fast-forwards main to it), they were most of the list and all "Merge main".
+// Merge commits are left out unless asked for (git log --no-merges): where branches are merged
+// often, "Merge main" was most of the list. Each commit a merge landed names its pull request.
 const merges = Astro.url.searchParams.get("merges") === "1" ? "1" : undefined;
 const PAGE = 50;
 // An empty repository has no default branch to list: show the empty state, not a 404.
@@ -44,7 +44,7 @@ const [{ refs, capped }, page] = data;
 const repo = found.detail;
 const commits = page.commits;
 // Each commit's checks, rolled up (one call for the page's commits; none shown if it fails).
-// With merges left out, each landing merge too, whose checks stand for the commits it joined.
+// With merges left out, each landing merge too, whose checks stand for the commits it landed.
 const marked = [...new Set([...commits.map((c) => c.oid), ...commits.flatMap((c) => (c.landedIn !== undefined ? [c.landedIn] : []))])];
 const checks = await commitMarks(Astro.locals.services, found.repoId, marked).catch(() => null);
 // The ref the history shows: the one asked for, else the default branch (so the picker marks it).
