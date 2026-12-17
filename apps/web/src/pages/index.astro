@@ -62,10 +62,10 @@ const reviewable = open
 const toMerge = mergeable.slice(0, READY_SHOWN);
 const toReview = reviewable.slice(0, Math.max(0, READY_SHOWN - toMerge.length));
 const readyMore = mergeable.length + reviewable.length - toMerge.length - toReview.length;
-// A review asked of you on a pull request that isn't ready (a draft, a conflict, a failing required
-// check, in the queue) waits on its author, not you: the same test as the pull requests' above, so
-// the ask and the pull request never disagree (readyFor's rule).
-const notReady = new Set(rows.filter((r) => !open.includes(r)).map((r) => pullPath(r.repo, r.id)));
+// An ask on a pull request that's its author's to fix (a draft, a conflict, a failing required check)
+// waits on its author, not you: readyFor's test, so the ask and the pull request never disagree. One
+// already in the merge queue keeps its ask: what was asked there is still the asker's question.
+const notReady = new Set(rows.filter((r) => r.draft || r.mergeable === "conflict" || failingRequired(r).length > 0).map((r) => pullPath(r.repo, r.id)));
 const askedItems = home.asked.items.filter((d) => !notReady.has(d.page));
 const asked: AskedDecisions = { items: askedItems, total: home.asked.total - (home.asked.items.length - askedItems.length) };
 // An agent you answer for that has stopped and won't go on by itself: one line per cause, its agents

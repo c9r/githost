@@ -452,10 +452,9 @@ void describe("server rendering", () => {
       section("ready-h"),
       /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields<[\s\S]*?>Open<span class="sr-only"[^>]*> Merge Parse quoted fields</,
     );
-    assert.match(
-      section("ready-h"),
-      /href="\/acceptance\/atlas\/pull\/4"[^>]*>Review Stream large files</,
-    );
+    // A review asked on a pull request that conflicts is its author's to fix first (readyFor's rule):
+    // the ask waits with it.
+    assert.doesNotMatch(section("ready-h"), /Review Stream large files/);
     assert.match(
       section("ready-h"),
       /href="\/acceptance\/atlas\/actions\/runs\/11"[^>]*>Approve the CI run on stream</,
