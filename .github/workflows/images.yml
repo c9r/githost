@@ -35,12 +35,21 @@ on:
       - "scripts/backup.Dockerfile"
       - "scripts/backup*.ts"
       - "scripts/env.ts"
+  # The devcontainer images follow their bases: a base that moved since its image was built is built
+  # again, under a tag naming the new base (the Tag step). Nothing else is rebuilt by a schedule: its
+  # tag is already in the registry.
+  schedule:
+    - cron: "41 5 * * *"
   workflow_dispatch:
     inputs:
       build:
         description: Build even without the registry's secrets, and push nothing (to check the Dockerfiles, or time them)
         type: boolean
         default: false
+      only:
+        description: Only this image (its key, e.g. dc-rust); empty, all of them
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -77,6 +86,29 @@ jobs:
           # The scheduled backup's Container (the engine Worker's BackupDomain): Node and four scripts.
           - key: backup
             dockerfile: scripts/backup.Dockerfile
+          # githost's layer on Microsoft's devcontainer bases (the Dockerfile's `devcontainer` stage), for
+          # a codespace whose devcontainer.json names one (program projects/runner/notebooks/
+          # devcontainer.md). Each is built on its base's current amd64 digest, and the tag names it.
+          - key: dc-base
+            dockerfile: crates/githostd/Dockerfile
+            target: devcontainer
+            base: devcontainers/base
+          - key: dc-typescript-node
+            dockerfile: crates/githostd/Dockerfile
+            target: devcontainer
+            base: devcontainers/typescript-node
+          - key: dc-python
+            dockerfile: crates/githostd/Dockerfile
+            target: devcontainer
+            base: devcontainers/python
+          - key: dc-rust
+            dockerfile: crates/githostd/Dockerfile
+            target: devcontainer
+            base: devcontainers/rust
+          - key: dc-go
+            dockerfile: crates/githostd/Dockerfile
+            target: devcontainer
+            base: devcontainers/go
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_IMAGES_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -91,6 +123,10 @@ jobs:
             echo "::notice::CLOUDFLARE_IMAGES_TOKEN or CLOUDFLARE_ACCOUNT_ID isn't set: nothing pushed."
             echo "push=false" >> "$GITHUB_OUTPUT"
             echo "yes=${{ inputs.build == true }}" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "${{ inputs.only }}" ] && [ "${{ inputs.only }}" != "${{ matrix.key }}" ]; then
+            echo "Not asked for: only ${{ inputs.only }}."
+            echo "yes=false" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/checkout@v7
@@ -108,6 +144,17 @@ jobs:
         run: |
           [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || echo "::add-mask::$CLOUDFLARE_ACCOUNT_ID"
           src="$(node scripts/selfhost/images.ts tag ${{ matrix.dockerfile }} ${{ matrix.target }})"
+          # A devcontainer image: its base's amd64 image by digest, from MCR (no sign-in), which the
+          # build is given and the tag names, so a base that moved is a new tag and a new build.
+          if [ -n "${{ matrix.base }}" ]; then
+            accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
+            digest="$(curl -fsSL -H "Accept: $accept" "https://mcr.microsoft.com/v2/${{ matrix.base }}/manifests/latest" \
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s).manifests.find(x=>x.platform?.architecture==="amd64"&&x.platform?.os==="linux");if(m===undefined)process.exit(1);process.stdout.write(m.digest)})')"
+            echo "base=mcr.microsoft.com/${{ matrix.base }}@${digest}" >> "$GITHUB_OUTPUT"
+            src="${src}-${digest#sha256:}"
+            src="${src:0:41}"
+            echo "Base: mcr.microsoft.com/${{ matrix.base }}@${digest}"
+          fi
           CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-unpushed}" # a build by hand pushes nothing
           echo "image=registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID}/githost-${{ matrix.key }}:${src}" >> "$GITHUB_OUTPUT"
 
@@ -168,6 +215,7 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
+          build-args: ${{ steps.tag.outputs.base != '' && format('BASE={0}', steps.tag.outputs.base) || '' }}
           platforms: linux/amd64
           # githost's daemon has no bridge (its microVM is the job's own): RUN steps use the host's network.
           network: ${{ github.server_url == 'https://github.com' && 'default' || 'host' }}
@@ -189,6 +237,7 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
+          build-args: ${{ steps.tag.outputs.base != '' && format('BASE={0}', steps.tag.outputs.base) || '' }}
           platforms: linux/amd64
           # githost's daemon has no bridge (its microVM is the job's own): RUN steps use the host's network.
           network: ${{ github.server_url == 'https://github.com' && 'default' || 'host' }}
@@ -205,4 +254,10 @@ jobs:
 
       - name: Disk
         if: always() && steps.configured.outputs.yes == 'true' && github.server_url != 'https://github.com'
-        run: df -h / | tail -1
+        run: |
+          df -h / | tail -1
+          # The image's size, compressed as pulled, for the cold start it costs (devcontainer.md).
+          if [ "${{ steps.existing.outputs.found }}" = false ] && [ "${{ steps.configured.outputs.push }}" = true ]; then
+            docker buildx imagetools inspect --raw "${{ steps.tag.outputs.image }}" \
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s);const b=(m.layers??[]).reduce((a,l)=>a+l.size,0);console.log("Image: "+(b/1e6).toFixed(0)+" MB compressed, "+(m.layers??[]).length+" layers")})' || true
+          fi

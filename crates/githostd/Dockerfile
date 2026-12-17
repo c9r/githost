@@ -11,9 +11,17 @@
 # likes, `sudo apt-get install` included. Nothing of lasting value is in here. The runner's
 # credential and the person's Claude key are added outside, by whatever answers GITHOST_GATEWAY.
 # What's under the agent's home is kept when the container sleeps; the rest is this image again.
+# The devcontainer base the `devcontainer` stage adds githost's layer to (below); images.yml builds one
+# of these per common base, with BASE pinned by digest.
+ARG BASE=mcr.microsoft.com/devcontainers/base:latest
+# Claude Code's version, pinned, so an image is one version of it; it never updates itself in here.
+ARG CLAUDE_CODE=2.1.348
+
 FROM rust:1.98-slim-trixie AS rust
 
-FROM rust AS build
+# githostd is built on bookworm's glibc (2.36), older than any devcontainer base's, so the one binary
+# runs on this image and on each of theirs.
+FROM rust:1.98-slim-bookworm AS build
 WORKDIR /src
 # Only what the binary is built from, so its image's tag (scripts/selfhost/images.ts hashes what's
 # copied here) moves when, and only when, one of those changes: its crate and the workspace crates it
@@ -63,8 +71,8 @@ RUN mkdir -p /opt/githost/browsers && cd /opt/githost/browsers \
  && node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
  && rm -rf /var/lib/apt/lists/* && npm cache clean --force
 COPY crates/githostd/browsers/browsers.ts /opt/githost/browsers/browsers.ts
-# Pinned, so an image is one version of Claude Code; it never updates itself in here.
-RUN npm install -g @anthropic-ai/claude-code@2.1.348 && npm cache clean --force && claude --version
+ARG CLAUDE_CODE
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE} && npm cache clean --force && claude --version
 # The agent is an ordinary user, as on a person's machine, who may become root.
 RUN userdel -r node && useradd -m -u 1000 -s /bin/bash agent \
  && echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent && chmod 0440 /etc/sudoers.d/agent
@@ -106,6 +114,42 @@ USER root
 RUN cd /opt/githost/browsers && node node_modules/playwright-core/cli.js install --with-deps webkit \
  && rm -rf /var/lib/apt/lists/*
 USER agent
+
+# Claude Code alone, for the devcontainer images: npm installs its native binary, which needs no Node
+# to run, so a base without Node gets it too.
+FROM node:24-trixie-slim AS claude
+ARG CLAUDE_CODE
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE} && npm cache clean --force
+
+# A devcontainer base (Microsoft's `mcr.microsoft.com/devcontainers/{base,typescript-node,python,rust,
+# go}`) with githost's layer: githostd, Claude Code, githost's plugin, gh and its wrapper, tini and
+# the trust script. A codespace whose devcontainer.json names one of these bases starts on it
+# (program projects/runner/notebooks/devcontainer.md). The base's own `vscode` user (uid 1000, sudo)
+# is the agent, as its `remoteUser`. No browsers: they're our own image's, too large for every base.
+FROM ${BASE} AS devcontainer
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends bubblewrap ca-certificates curl git socat sudo tini \
+ && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+      -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list \
+ && apt-get update && apt-get install -y --no-install-recommends gh \
+ && rm -rf /var/lib/apt/lists/* && gh --version \
+ && id vscode
+COPY --chmod=0755 crates/githostd/gh.sh /usr/local/bin/gh
+COPY --from=claude /usr/local/lib/node_modules/@anthropic-ai/claude-code /opt/githost/claude-code
+RUN ln -sf /opt/githost/claude-code/bin/claude.exe /usr/local/bin/claude && claude --version
+COPY --from=build /src/target/release/githostd /usr/local/bin/githostd
+COPY plugins/githost /opt/githost/plugin
+COPY --chmod=0755 crates/githostd/trust-intercept.sh /usr/local/bin/githost-trust-intercept
+# githostd's glibc is the base's: a symbol it lacks fails the build here, not the codespace's start.
+RUN ! ldd /usr/local/bin/githostd 2>&1 | grep 'not found'
+USER vscode
+ENV HOME=/home/vscode USER=vscode LOGNAME=vscode SHELL=/bin/bash LANG=C.UTF-8 GITHOSTD_PLUGIN_DIR=/opt/githost/plugin
+WORKDIR /home/vscode
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githostd", "container"]
+CMD []
 
 # What's built without a target is everyone's.
 FROM agent
