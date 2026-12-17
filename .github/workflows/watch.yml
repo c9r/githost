@@ -1,0 +1,77 @@
+# The watch: whether githost.ai is serving, checked from GitHub every five minutes, by scripts/watch/watch.ts.
+# It runs only on GitHub, in githost's public mirror (github.com/c9r/githost), because GitHub shares nothing with
+# the instance's Cloudflare account. On githost it does nothing: an instance can't watch itself.
+#
+# An outage is an issue labeled `outage` on the mirror: opened when it stops serving, closed with the window when it
+# serves again. Anyone can see it without signing in. What it tells, and whom, is docs/selfhost/watch.md.
+#
+# Turning it off: set the repository variable WATCH_OFF to 1 (every run is skipped from then on), or disable the
+# workflow (`gh workflow disable watch -R c9r/githost`). Its settings are repository variables and secrets, so none
+# of them needs a commit:
+#   vars.WATCH_HOST          the instance (default https://githost.ai)
+#   vars.WATCH_REPO          a public repository on it, read by two checks (default githost/githost)
+#   vars.WATCH_FAIL          1: the run that opens an outage fails, so GitHub mails it (off: that mail is the owner's)
+#   vars.WATCH_MENTIONS      who the instance's issue mentions (default the operators)
+#   vars.WATCH_NOTIFY_REPO   where on the instance it's told (default githost/program)
+#   secrets.GITHOST_WATCH_TOKEN    a githost token with issues: write on WATCH_NOTIFY_REPO; without it, only GitHub is told
+#   secrets.WATCH_WEBHOOK, secrets.WATCH_WEBHOOK_SECRET    a URL POSTed each change, signed as GitHub signs webhooks
+#
+# The drill: run it by hand with `drill` checked (`gh workflow run watch -R c9r/githost -f drill=true`). It checks a
+# URL that fails (`base`, default the instance's /watch-drill), so everything an outage does happens under the label
+# `outage-drill`, then checks the real instance and closes what it opened.
+name: watch
+
+on:
+  schedule:
+    # GitHub runs a schedule when it can: usually within minutes, later when it's busy. Off the hour's top, which is
+    # when GitHub is busiest.
+    - cron: "2/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: Check a failing URL instead, under the label outage-drill, then the real instance.
+        type: boolean
+        default: false
+      base:
+        description: The failing URL a drill checks (default the instance's /watch-drill).
+        required: false
+      mentions:
+        description: Who the drill's issue on the instance mentions (default vars.WATCH_MENTIONS).
+        required: false
+
+permissions:
+  contents: read
+  issues: write
+
+# One at a time, never cancelled: a run that's opening or closing an outage finishes.
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    if: github.server_url == 'https://github.com' && vars.WATCH_OFF != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/watch
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Watch
+        run: node scripts/watch/watch.ts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WATCH_HOST: ${{ vars.WATCH_HOST }}
+          WATCH_REPO: ${{ vars.WATCH_REPO }}
+          WATCH_FAIL: ${{ vars.WATCH_FAIL }}
+          WATCH_NOTIFY_REPO: ${{ vars.WATCH_NOTIFY_REPO }}
+          WATCH_MENTIONS: ${{ inputs.mentions || vars.WATCH_MENTIONS }}
+          WATCH_DRILL: ${{ inputs.drill && '1' || '0' }}
+          WATCH_BASE: ${{ inputs.base }}
+          GITHOST_WATCH_TOKEN: ${{ secrets.GITHOST_WATCH_TOKEN }}
+          WATCH_WEBHOOK: ${{ secrets.WATCH_WEBHOOK }}
+          WATCH_WEBHOOK_SECRET: ${{ secrets.WATCH_WEBHOOK_SECRET }}
