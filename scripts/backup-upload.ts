@@ -27,6 +27,7 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  rmSync,
 } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -433,6 +434,85 @@ export function weekOf(at: string): string {
     ),
   );
   return monday.toISOString().slice(0, 10);
+}
+
+/** What reading a backup back from its bucket found: counts, and each repository's problems. */
+export interface ReadBack {
+  repositories: number;
+  verified: number;
+  files: number;
+  bytes: number;
+  /** By repository (owner/name), what didn't verify or didn't come back. Never logged: it names them. */
+  problems: Record<string, string[]>;
+}
+
+/**
+ * Read the backup in `prefix` back out of `target` and verify every repository against its own
+ * checksums, one repository at a time in `scratch` (emptied after each), so the disk it takes is one
+ * repository's. The round trip proves the copy in the bucket reads back whole, not only that the
+ * files sent were: run after upload, with the same key.
+ */
+export async function readBack(
+  host: string,
+  prefix: string,
+  target: Target,
+  verify: (dir: string) => Promise<string[]>,
+  scratch: string,
+): Promise<ReadBack> {
+  const list = await target.getJson<FileList>(`${host}/${prefix}/files.json`);
+  if (list === null)
+    throw new Error(
+      `${host}/${prefix} has no files.json, so it can't be read back`,
+    );
+  const repos = new Map<string, FileList["files"]>();
+  for (const f of list.files) {
+    const m = /^([^/]+\/[^/]+)\/contents\.json$/.exec(f.path);
+    if (m !== null) repos.set(m[1]!, []);
+  }
+  const others: FileList["files"] = [];
+  for (const f of list.files) {
+    const repo = /^([^/]+\/[^/]+)\//.exec(f.path)?.[1];
+    const held = repo === undefined ? undefined : repos.get(repo);
+    if (held === undefined) others.push(f);
+    else held.push(f);
+  }
+  const out: ReadBack = {
+    repositories: repos.size,
+    verified: 0,
+    files: 0,
+    bytes: 0,
+    problems: {},
+  };
+  const fetch = async (fs: FileList["files"]): Promise<void> => {
+    await pool(fs, 8, async (f) => {
+      out.bytes += await target.download(
+        f.key,
+        join(scratch, ...f.path.split("/")),
+        f.size,
+      );
+      out.files++;
+    });
+  };
+  for (const [repo, fs] of repos) {
+    rmSync(scratch, { recursive: true, force: true });
+    try {
+      await fetch(fs);
+      const p = await verify(join(scratch, ...repo.split("/")));
+      if (p.length > 0) out.problems[repo] = p;
+      else out.verified++;
+    } catch (e) {
+      out.problems[repo] = [(e as Error).message];
+    }
+  }
+  // The accounts and the backup's own record: each comes back at its size (download checks it).
+  rmSync(scratch, { recursive: true, force: true });
+  try {
+    await fetch(others);
+  } catch (e) {
+    out.problems["(other files)"] = [(e as Error).message];
+  }
+  rmSync(scratch, { recursive: true, force: true });
+  return out;
 }
 
 /** Run `each` over `items`, `width` at a time. */

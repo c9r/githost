@@ -265,9 +265,16 @@ async function main(): Promise<string[]> {
           BACKUP_DIR: join(work, "scratch"),
           BACKUP_BUCKET_URL: `${way.url}/bucket`,
         },
-        stdio: ["ignore", "inherit", "inherit"],
+        stdio: ["ignore", "pipe", "pipe"],
       },
     );
+    // Its output is what Cloudflare's logs would publish: kept here, passed on, and checked below.
+    const lines: string[] = [];
+    for (const s of [run.stdout, run.stderr])
+      createInterface({ input: s }).on("line", (l) => {
+        lines.push(l);
+        process.stderr.write(`${l}\n`);
+      });
     const code = await new Promise<number | null>((r) =>
       run.on("exit", (c) => r(c)),
     );
@@ -321,6 +328,41 @@ async function main(): Promise<string[]> {
     log(`the copy holds ${String(accounts)} accounts`);
     if (accounts < PEOPLE.length + 1)
       failures.push(`only ${String(accounts)} accounts in the copy`);
+
+    // The run read its own copy back from the bucket, every repository verifying, and said so.
+    const readLine = lines.find((l) => l.includes("read back "));
+    if (readLine === undefined)
+      failures.push("the run printed no read-back line");
+    else if (
+      !readLine.includes(
+        `${String(d.repositories.length)} of ${String(d.repositories.length)} repositories verify`,
+      )
+    )
+      failures.push(`read back short: ${readLine}`);
+    const index = await bindingTarget(`${way.url}/bucket`).getJson<{
+      backups: { dir: string }[];
+    }>(`${HOST}/index.json`);
+    const last = index?.backups.at(-1)?.dir;
+    const readback =
+      last === undefined
+        ? null
+        : await bindingTarget(`${way.url}/bucket`).getJson<{
+            verified: number;
+            problems: Record<string, string[]>;
+          }>(`${HOST}/${last}/readback.json`);
+    if (readback === null) failures.push("no readback.json beside the backup");
+    else if (Object.keys(readback.problems).length > 0)
+      failures.push(
+        `readback.json names problems: ${JSON.stringify(readback.problems).slice(0, 300)}`,
+      );
+
+    // And its output names no repository: private repositories' names are their owners' business.
+    for (const name of seen.map((r) => r.full_name))
+      for (const form of [name, encodeURIComponent(name)]) {
+        const at = lines.find((l) => l.includes(form));
+        if (at !== undefined)
+          failures.push(`the run's output names ${name}: ${at.slice(0, 200)}`);
+      }
   } finally {
     await way.close();
   }

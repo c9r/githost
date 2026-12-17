@@ -151,7 +151,30 @@ export interface AccountsRestored {
   grants: AgentGrant[];
 }
 
-const log = (s: string) => process.stderr.write(`${s}\n`);
+/**
+ * Repository names that mustn't reach a published log, each with what stands in for it. A
+ * Container's output is Cloudflare's logs whatever the logging setting says, so the scheduled run
+ * treats its log as published (runner-cloud, 2026-12-17): a private repository's name is its owner's
+ * business. Its lines carry counts and stand-ins; the names stay in backup.json, in the bucket.
+ */
+const unnamed = new Map<string, string>();
+let published = false;
+
+/** From here on this process's log is published: repository names are replaced as they're met. */
+export function logPublished(): void {
+  published = true;
+}
+
+/** `s` with every repository name met so far (and its URL form) replaced by its stand-in. */
+export function redact(s: string): string {
+  let out = s;
+  for (const [name, as] of unnamed)
+    out = out.replaceAll(encodeURIComponent(name), as).replaceAll(name, as);
+  return out;
+}
+
+const log = (s: string) =>
+  process.stderr.write(`${published ? redact(s) : s}\n`);
 const die: (s: string) => never = (s) => {
   log(`backup: ${s}`);
   process.exit(1);
@@ -1371,6 +1394,8 @@ export async function backupAll(
     const repos = (await r.json()) as { full_name?: string; name: string }[];
     for (const repo of repos) {
       const name = repo.full_name ?? repo.name;
+      if (published && !unnamed.has(name))
+        unnamed.set(name, `repository ${String(unnamed.size + 1)}`);
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {

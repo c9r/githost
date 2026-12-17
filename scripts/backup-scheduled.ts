@@ -41,10 +41,12 @@ import {
   client,
   dropExportsOnSignal,
   dropOpenExports,
+  logPublished,
+  redact,
   verifyExport,
   type Failure,
 } from "./backup.ts";
-import { targetFromEnv, upload } from "./backup-upload.ts";
+import { readBack, targetFromEnv, upload } from "./backup-upload.ts";
 import { env } from "./env.ts";
 
 const log = (s: string) => process.stderr.write(`[scheduled-backup] ${s}\n`);
@@ -140,6 +142,7 @@ watch.unref();
 // A stopped Container (a deploy, the run's time limit) gets SIGTERM before it's killed: the export
 // open then is dropped, so its snapshot doesn't hold the repository's writes (backup.ts).
 dropExportsOnSignal();
+logPublished();
 const t0 = Date.now();
 // No token: the egress adds the instance-export seal to each request (BackupEgress).
 const b = await backupAll(client(url, ""), dir);
@@ -157,8 +160,10 @@ const exported = {
   done: b.done,
   failed: b.failed.map(failureOf),
 };
+let uploaded: string;
 try {
   const u = await upload(dir, host, sha, target, verifyExport);
+  uploaded = u.entry.dir;
   log(
     `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all`,
   );
@@ -175,4 +180,30 @@ try {
 }
 // The scratch folder holds a whole copy of the instance: it goes with the run.
 rmSync(dir, { recursive: true, force: true });
-process.exit(b.failed.length === 0 ? 0 : 1);
+
+// The round trip: the copy is read back out of the bucket the way it went in and every repository
+// verified against its own checksums, one at a time, so the disk it takes is one repository's. What
+// didn't verify is written beside the backup (readback.json, which names repositories); the log
+// says only how many.
+const t1 = Date.now();
+let readOk = false;
+try {
+  const r = await readBack(
+    host,
+    uploaded,
+    target,
+    verifyExport,
+    `${dir}-readback`,
+  );
+  const bad = Object.keys(r.problems).length;
+  readOk = bad === 0;
+  log(
+    `read back ${host}/${uploaded}: ${r.verified} of ${r.repositories} repositories verify from the bucket, ${r.files} files, ${Math.round(r.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t1) / 1000)} s${bad > 0 ? `; ${bad} didn't (readback.json says which)` : ""}`,
+  );
+  const report = `${host}/${uploaded}/readback.json`;
+  if ((await target.head(report)) === null)
+    await target.putJson(report, { at: new Date().toISOString(), ...r });
+} catch (e) {
+  log(`not read back: ${redact((e as Error).message)}`);
+}
+process.exit(b.failed.length === 0 && readOk ? 0 : 1);

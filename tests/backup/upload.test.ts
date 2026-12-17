@@ -24,6 +24,7 @@ import { Readable } from "node:stream";
 import {
   download,
   PART_BYTES,
+  readBack,
   s3Target,
   targetFromEnv,
   upload,
@@ -458,5 +459,81 @@ void test("through BackupEgress's binding: the Container's upload and download, 
     rmSync(root, { recursive: true, force: true });
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+void test("a backup reads back from its bucket, one repository at a time, and a damaged object is named", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-readback-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const folder = backupFolder(root, "2026-12-17T02:17:00.000Z", {
+      "acme/web": "1-a.pack",
+      "acme/api": "1-b.pack",
+    });
+    const u = await upload(folder, "git.example.com", SHA, target, whole);
+    // verify as backup.ts's does it, against what went up: the repository's files, byte for byte.
+    const scratch = join(root, "scratch");
+    const seen: string[] = [];
+    const same = async (dir: string): Promise<string[]> => {
+      const repo = relative(scratch, dir).split("\\").join("/");
+      seen.push(repo);
+      // One repository at a time: nothing of another is in the scratch folder.
+      assert.deepEqual(readdirSync(scratch), [repo.split("/")[0]!]);
+      assert.deepEqual(readdirSync(join(scratch, repo.split("/")[0]!)), [
+        repo.split("/")[1]!,
+      ]);
+      return JSON.stringify(tree(dir)) ===
+        JSON.stringify(tree(join(folder, repo)))
+        ? []
+        : ["differs from what went up"];
+    };
+    const r = await readBack(
+      "git.example.com",
+      u.entry.dir,
+      target,
+      same,
+      scratch,
+    );
+    assert.deepEqual(
+      [r.repositories, r.verified, Object.keys(r.problems)],
+      [2, 2, []],
+    );
+    assert.equal(r.files, 8);
+    assert.deepEqual(seen.sort(), ["acme/api", "acme/web"]);
+    assert.deepEqual(readdirSync(root).includes("scratch"), false);
+
+    // A pack damaged in the bucket, at its size: verify catches it, and names that repository only.
+    const key = "git.example.com/packs/2026-12-14/acme/web/1-a.pack";
+    b.objects.set(key, Buffer.from("X".repeat(b.objects.get(key)!.length)));
+    const bad = await readBack(
+      "git.example.com",
+      u.entry.dir,
+      target,
+      same,
+      scratch,
+    );
+    assert.deepEqual(
+      [bad.verified, Object.keys(bad.problems)],
+      [1, ["acme/web"]],
+    );
+    // One cut short: its download says so.
+    b.objects.set(key, Buffer.from("short"));
+    const cut = await readBack(
+      "git.example.com",
+      u.entry.dir,
+      target,
+      same,
+      scratch,
+    );
+    assert.match(cut.problems["acme/web"]![0]!, /5 bytes, expected/);
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
