@@ -444,6 +444,7 @@ export function commitStateOf(c: Ci.CommitState): CommitCheckState | null {
     state: c.state === "error" ? "failure" : c.state,
     total: c.total,
     failing: c.failing,
+    canceled: c.canceled,
     pending: c.pending,
   };
 }

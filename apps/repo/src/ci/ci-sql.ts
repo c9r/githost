@@ -821,7 +821,8 @@ function selectChecksByState(
 
 /**
  * Each of `oids`' rolled-up state (at most MAX_COMBINED commits) and its counts by rank, over its
- * newest check runs and statuses: two index ranges per commit (the `_rank` indexes lead with it).
+ * newest check runs and statuses: two index ranges per commit (the `_rank` indexes lead with it),
+ * and a third over the failing check runs, for how many of them were canceled.
  */
 function commitStates(
   sql: SqlStorage,
@@ -842,6 +843,16 @@ function commitStates(
         .map((r) => [r.rank, r.n] as const),
     );
     const failing = byRank.get(0) ?? 0;
+    const canceled =
+      failing === 0
+        ? 0
+        : sql
+            .exec<{ n: number }>(
+              "SELECT COUNT(*) AS n FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+                "WHERE l.head_oid = ?1 AND l.rank = 0 AND c.conclusion = 'cancelled'",
+              ProvenanceSql.codeOf(sql, oid),
+            )
+            .one().n;
     const pending = byRank.get(1) ?? 0;
     const total = failing + pending + (byRank.get(2) ?? 0);
     const state: Ci.StatusState | null =
@@ -852,7 +863,7 @@ function commitStates(
           : pending > 0
             ? "pending"
             : "success";
-    return { oid, state, total, failing, pending };
+    return { oid, state, total, failing, canceled, pending };
   });
 }
 
