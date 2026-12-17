@@ -230,9 +230,14 @@ function withAssuming(text: string, assuming: unknown): string {
   if (!Array.isArray(assuming)) return text;
   const items: readonly unknown[] = assuming;
   const said = items
-    .flatMap((b) => (typeof b === "string" && b.trim() !== "" ? [b.trim()] : []))
+    .flatMap((b) =>
+      typeof b === "string" && b.trim() !== "" ? [b.trim()] : [],
+    )
     .map((b) => (/[.!?]$/.test(b) ? b : b + "."));
-  return said.length === 0 ? text : text + " Assuming: " + said.join(" ");
+  if (said.length === 0) return text;
+  return (
+    text + (/[.!?]$/.test(text) ? "" : ".") + " Assuming: " + said.join(" ")
+  );
 }
 
 /** An issue as it's written. */
