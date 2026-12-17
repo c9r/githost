@@ -145,7 +145,7 @@ pub fn render_with(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>, 
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_GFM
         | Options::ENABLE_MATH;
-    let events = merge_text(Parser::new_ext(src, opts));
+    let events = merge_text(money(Parser::new_ext(src, opts).collect(), opts).into_iter());
     // Heading ids: collect each heading's text and give it a unique slug.
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<Event> = Vec::with_capacity(events.len());
@@ -248,6 +248,36 @@ pub fn render_with(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>, 
     let mut raw = String::with_capacity(src.len() * 3 / 2);
     html::push_html(&mut raw, done.into_iter());
     sanitize(&aligned(&raw), resolve)
+}
+
+/// Dollar amounts are prose, not math, as on GitHub: a closing `$` with a digit after it closes
+/// nothing, so `"$18.77" … "$0.84"` stays two amounts. pulldown-cmark pairs them into one inline
+/// math span; such a span goes back to its `$`s around its text, parsed as the prose it is. That
+/// parse is the span's alone, without the document's link reference definitions: a `[ref]` link
+/// between two amounts stays text.
+fn money<'a>(events: Vec<Event<'a>>, opts: Options) -> Vec<Event<'a>> {
+    let mut out: Vec<Event<'a>> = Vec::with_capacity(events.len());
+    let mut it = events.into_iter().peekable();
+    while let Some(ev) = it.next() {
+        let Event::InlineMath(tex) = &ev else {
+            out.push(ev);
+            continue;
+        };
+        let digit_after = matches!(it.peek(), Some(Event::Text(t)) if t.starts_with(|c: char| c.is_ascii_digit()));
+        if !digit_after {
+            out.push(ev);
+            continue;
+        }
+        out.push(Event::Text("$".into()));
+        // The span's text as inline prose: a paragraph's contents, else the text as it stands.
+        let inner: Vec<Event<'static>> = Parser::new_ext(tex, opts - Options::ENABLE_MATH).map(Event::into_static).collect();
+        match inner.as_slice() {
+            [Event::Start(Tag::Paragraph), body @ .., Event::End(TagEnd::Paragraph)] => out.extend(body.iter().cloned()),
+            _ => out.push(Event::Text(tex.clone().into_string().into())),
+        }
+        out.push(Event::Text("$".into()));
+    }
+    out
 }
 
 /// Adjacent text events as one: the parser splits text at characters that might have opened
@@ -931,6 +961,19 @@ mod tests {
         assert_eq!(html.matches("https://y.org").count(), 2, "a link's text isn't linked again: {html}");
         assert!(html.contains(r#"href="http://localhost:3000/x?y=1""#), "{html}");
         assert!(autolinks("www. and a@b and http:// and x@y_.z-").is_empty(), "{:?}", autolinks("www. and a@b and http:// and x@y_.z-"));
+    }
+
+    #[test]
+    fn dollar_amounts_are_prose_not_math() {
+        let html = render(r#"It reads "$18.77" on the heading line and "$0.84" at 390."#, &res);
+        assert!(!html.contains("<math"), "{html}");
+        assert!(html.contains("$18.77") && html.contains("$0.84"), "{html}");
+        // What lies between stays Markdown.
+        let html = render(r#""$5 for **all** of it" or "$10""#, &res);
+        assert!(!html.contains("<math") && html.contains("<strong>all</strong>") && html.contains("$5") && html.contains("$10"), "{html}");
+        // Math is still math.
+        let html = render("where $x^2$ grows", &res);
+        assert!(html.contains("<math"), "{html}");
     }
 
     #[test]
