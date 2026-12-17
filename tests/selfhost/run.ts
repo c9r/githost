@@ -35,6 +35,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { RESOURCES } from "../../config/all-resources.ts";
+import { ROLLBACK_FLOOR } from "../../config/rollback-floor.ts";
 import { WORKERS } from "../../config/workers.ts";
 import {
   dockerfileInputs,
@@ -244,6 +245,64 @@ await check(
       /has STRIPE_SECRET_KEY but not STRIPE_WEBHOOK_SECRET/,
       ["sk_live_selfhost_test", "ghsecret-selfhost-test"],
     );
+  },
+);
+
+await check(
+  "--only: an unknown Worker, one without --keep-live, or --new-images of another Worker's are refused before cf runs",
+  () => {
+    const s = secretsFolder("only", { "githost-auth.prod.env": GITHUB });
+    const deploy = base(s).filter((a) => a !== "--plan");
+    refused(
+      selfhost([...deploy, "--only", "gh-nope"]),
+      /--only gh-nope: one Worker/,
+    );
+    refused(selfhost([...deploy, "--only", "repo"]), /goes with --keep-live/);
+    refused(
+      selfhost([
+        ...deploy,
+        "--keep-live",
+        "--keep-images",
+        "--only",
+        "gh-repo",
+        "--new-images",
+        "runner",
+      ]),
+      /--new-images runner: not gh-repo's images \(it runs none\)/,
+    );
+  },
+);
+
+await check(
+  "--ref: a commit below the rollback floor, or one whose script predates --ref, is refused before cf runs",
+  () => {
+    const s = secretsFolder("ref", { "githost-auth.prod.env": GITHUB });
+    const at = (rev: string): string | undefined => {
+      const r = spawnSync(
+        "git",
+        ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`],
+        {
+          cwd: root,
+          encoding: "utf8",
+        },
+      );
+      return r.status === 0 ? r.stdout.trim() : undefined;
+    };
+    // The floor's first parent is below it; the floor itself holds it, from before --ref existed.
+    const floor = at(ROLLBACK_FLOOR.commit);
+    const below = at(`${ROLLBACK_FLOOR.commit}^1`);
+    if (floor === undefined || below === undefined) {
+      console.log(
+        "     (a shallow clone: the floor's history isn't here, so not checked)",
+      );
+      return;
+    }
+    refused(
+      selfhost([...base(s), "--ref", below]),
+      /is below the rollback floor/,
+    );
+    refused(selfhost([...base(s), "--ref", floor]), /predates --ref/);
+    refused(selfhost([...base(s), "--ref", floor, "--remove"]), /no --ref/);
   },
 );
 

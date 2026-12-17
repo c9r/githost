@@ -204,6 +204,7 @@ async function world(): Promise<World> {
                 cappedBy: null,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
+                stopped: null,
                 teams: [],
               })
             : Promise.reject(new Error("no role reads here")),

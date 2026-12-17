@@ -415,6 +415,8 @@ class AccountDomain extends DurableObject<Env> {
         return await ClaudeDomain.deleteKey(access);
       case "POST /claude/spend":
         return await ClaudeDomain.postSpend(access, request);
+      case "GET /claude-login":
+        return await ClaudeDomain.getLogin(access);
       case "POST /claude-login":
         return await ClaudeDomain.postLogin(access, request);
       case "PUT /claude-login":

@@ -168,8 +168,8 @@ export async function declineReceivedInvitation(
 
 /**
  * `GET /repos/:owner/:repo/invitations`: the repository's open invitations, oldest first (the
- * Tenant's first 100), for its admins (the Tenant answers others with only their own, or none; a
- * repository the caller can't see is 404). Calls: directory repoByName (1), the owner's Tenant's
+ * Tenant's first 100), for its admins; anyone else, an invitee too, is answered 404, as for a
+ * repository that isn't (the Tenant says whether the caller `administers` it). Calls: directory repoByName (1), the owner's Tenant's
  * GET /reach/invitations (1), the people's names (1).
  */
 export async function repoInvitations(
@@ -185,6 +185,9 @@ export async function repoInvitations(
     { tenantId: d.ownerId },
     { kind: "repo", repoId: d.id },
   );
+  // The repository's list is its admins' (docs/api/v3.md, `members:admin`): to anyone else, an
+  // invitee too (theirs is at /user/repository_invitations), it isn't there, as a name that isn't.
+  if (!answer.administers) throw notFound();
   const open = answer.invitations.filter((i) => i.repoId === d.id);
   const names = await namesOf(
     deps,

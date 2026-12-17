@@ -145,7 +145,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 0,
     summary:
-      "{session, next?}: a one-time code (60 s) for the agent's own running session to sign its container's browser in with (docs/api/runners.md). Only the agent itself on that session's token (credential `session`). {code, expiresAt}; 403 anyone else, 409 a session that isn't running, 422 a `next` that isn't a path on this site.",
+      "{session, next?}: a one-time code (60 s) for the agent's own running session to sign its container's browser in with (docs/api/runners.md). Only the agent itself on that session's token (credential `session`). {code, expiresAt}; 403 anyone else, 409 a session that isn't running, 422 a `next` that isn't a path on this site. With no session: a person's own web sign-in link, made with their full personal token on their own bare seal and nothing else (403), bound to that token; `next` as for an agent: a path on this site, \"/\" when absent, else 422. Its making is in the audit log.",
   },
   {
     aspect: "credential",
@@ -510,7 +510,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 3,
     summary:
-      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2). Its grant stays; once it arrives, `to`'s choice, if a person made one, reaches it. Its allotment goes with it: this account's totals and headroom stay as they are. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
+      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2). Its grant stays; once it arrives, `to`'s choice, if a person made one, reaches it. A budget of its own goes with it; without one, it spends from `to`'s from then on. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
   },
   {
     aspect: "tree",
@@ -725,6 +725,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Read at the agent (GET /session/ends, 1). With a message call in the body ({call}), the agent asks the budget it spends from instead (POST /budget/ask, 1): `ended` once it was stopped or retired, `budget` when nothing is left, else `budgetId`, the budget that takes what the call costs (POST /usage/claude).",
+  },
+  {
+    aspect: "claude",
+    method: "GET",
+    path: "/claude-login",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Whether the owner's claude.ai sign-in is kept at this account, and which agent holds its lease now, until when ({kept, holder: {agentId, until} | null}), as an agent's page shows it. Never anything of the pair. The person itself, or an organization's member (whichMembers, 1); 403 for an agent or a connector.",
   },
   {
     aspect: "claude",
@@ -1517,7 +1526,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     subrequests: 2,
     redirects: ["/signin"],
     summary:
-      "The agent's browser sign-in, from that page only (Origin): the code traded at the agent's Account (POST /browser/sessions, 1) for a browser session, the session cookie set (its credential `browser`, pages only, while the session runs, at most 12 hours), and the browser on to the code's `next`. A used, expired or stopped code goes to /signin?error=agent_code; a post from elsewhere, /signin?error=cross_site.",
+      "A browser sign-in, from that page only (Origin): the code traded at its Account (POST /browser/sessions, 1) for a session (a person's: a web session opened by the token that made the link, ending with it), the session cookie set (its credential `browser`, pages only, while the session runs, at most 12 hours), and the browser on to the code's `next`. A used, expired or stopped code goes to /signin?error=agent_code; a post from elsewhere, /signin?error=cross_site.",
   },
   {
     method: "GET",

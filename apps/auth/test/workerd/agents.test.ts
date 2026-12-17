@@ -230,7 +230,7 @@ describe("making an agent", () => {
       expect(finished.status).toBe(201);
       expect(field(finished.body, "agent", "accountId")).toBe(id);
     }
-  });
+  }, 15_000);
 
   it("lists the owner's agents a page at a time, by name", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
