@@ -890,6 +890,13 @@ jobs:
         repos.status === 303 && repos.location === "/signin?next=%2Frepos",
         `/repos: got ${repos.status} ${repos.location}`,
       );
+      // An agent's page asks a stranger to sign in, as /agents does, rather than saying it isn't there.
+      const agent = await b.get("/agents/ada/somebody");
+      expect(
+        agent.status === 303 &&
+          agent.location === "/signin?next=%2Fagents%2Fada%2Fsomebody",
+        `an agent's page signed out: got ${agent.status} ${agent.location}`,
+      );
     },
   );
 

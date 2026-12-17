@@ -47,8 +47,11 @@ const s = Astro.locals.services;
 const { me } = Astro.locals;
 const served = Astro.locals.profileAt;
 // Signed out: the profile as a stranger sees it (pages/-/profile), from the reads that answer anyone.
-if (me === null) return Astro.rewrite(`/-/profile/${name}${Astro.url.search}`);
 const isAgent = name.includes("/");
+// An agent's page needs someone signed in, as /agents does: send them to sign in rather than say it
+// doesn't exist. A person's profile reads to anyone.
+if (me === null && isAgent) return Astro.redirect(`/signin?${new URLSearchParams({ next: `${Astro.url.pathname}${Astro.url.search}` })}`, 303);
+if (me === null) return Astro.rewrite(`/-/profile/${name}${Astro.url.search}`);
 // A person's login asked for here: their profile is at /<login>.
 if (!isAgent && served === undefined) {
   const tab = Astro.url.searchParams.get("tab");
