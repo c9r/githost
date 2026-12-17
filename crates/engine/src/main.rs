@@ -4905,7 +4905,7 @@ mod drop_merged_tests {
     #[test]
     fn a_lent_pack_serves_the_head_it_was_lent_for_and_nothing_else_by_its_id() {
         let data = std::env::temp_dir().join(format!("lent-{}", std::process::id()));
-        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let r = "r";
         let id = |text: &str| gix::objs::compute_hash(gix::hash::Kind::Sha1, Kind::Blob, text.as_bytes()).unwrap();
         put_real(&cfg, r, "r/own.pack", "the base's\n");
@@ -4921,14 +4921,14 @@ mod drop_merged_tests {
             asked(&body.clone(), move |req| {
                 let view = View::of(&cfg, "r", &keys).unwrap();
                 let judge = (readable::Judge::of(&cfg, "r", &view, &readable).unwrap(), ids);
-                upload_pack(&view, "r", body.as_bytes(), false, "", None, Some(&judge), req)
+                upload_pack(&cfg, &view, "r", body.as_bytes(), false, "", None, Some(&judge), false, req)
             })
         };
-        // The head alone: vouched for by the pull, so nothing to judge, and served: the pack's bytes,
-        // which don't read as text, and no refusal, which would.
+        // The head alone: vouched for by the pull, so nothing to judge, and served: a pack, and no
+        // refusal.
         let (status, read) = fetch(&[head], Vec::new());
         assert_eq!(status, 200);
-        assert!(read.as_ref().is_err_and(|e| e.contains("UTF-8")), "{read:?}");
+        assert!(read.as_ref().is_ok_and(|t| t.contains("PACK") && !t.contains("ERR")), "{read:?}");
         // Beside it, another of the fork's: in a lent pack, but not the base's to serve.
         let (_, read) = fetch(&[head, other], vec![other.to_string()]);
         assert!(read.unwrap().contains(&format!("not our ref {other}")));
