@@ -53,7 +53,7 @@ export const BOUNDS = {
   createMilestone: 3,
   listIssues: 3,
   listRepoComments: 3,
-  getComment: 3,
+  getComment: 3 + RENDER_CALLS,
   editComment: 3,
   deleteComment: 2,
   listReactions: 3,
@@ -557,21 +557,24 @@ export async function listRepoComments(
   };
 }
 
-/** `GET /repos/:owner/:repo/issues/comments/:id`. 3 calls. */
+/** `GET /repos/:owner/:repo/issues/comments/:id`. 3 calls, and ≤3 more for `body_html`. */
 export async function getComment(
   deps: Deps,
   owner: string,
   name: string,
   commentId: number,
+  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
+  html = false,
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const c = await IssuesClient.getComment(collab(deps), repo.id, commentId);
-  return commentFor(
+  const shaped = commentFor(
     deps,
     await shaping(deps, repo, [...commentIds(c), ...viewerIds(deps, [c])]),
     c,
   );
+  return await withOneBodyHtml(deps, repo, shaped, c.body, html);
 }
 
 /** `PATCH /repos/:owner/:repo/issues/comments/:id {body}`: its author or triage. 3 calls. */
