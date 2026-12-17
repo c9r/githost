@@ -579,12 +579,19 @@ async function reactOnLine(
   repoId: number,
   commentId: number,
   content: Issues.Reaction,
-): Promise<Issues.ReactionVal> {
-  return (
-    await callRepo(access, repoId, "POST", linePath(commentId) + "/reactions", {
-      content,
-    })
-  ).json<Issues.ReactionVal>();
+): Promise<Issues.ReactionMade> {
+  const res = await callRepo(
+    access,
+    repoId,
+    "POST",
+    linePath(commentId) + "/reactions",
+    { content },
+  );
+  // 201 a new one, 200 one the caller had already made (as GitHub answers).
+  return {
+    ...(await res.json<Issues.ReactionVal>()),
+    created: res.status === 201,
+  };
 }
 
 /** `DELETE /pulls/comments/:id/reactions/:content`. */
