@@ -70,6 +70,12 @@ export interface ContainerResource {
   /** A registry reference by digest; absent, the image is built from `dockerfile`. */
   readonly image?: string | undefined;
   /**
+   * The moving base CI builds this stage on (`devcontainers/rust`: MCR's
+   * `mcr.microsoft.com/devcontainers/rust`). Its tag is `images.ts`'s and the base's digest, so a deploy
+   * takes the newest CI pushed (images.ts `newestBuilt`), and never builds it.
+   */
+  readonly base?: string | undefined;
+  /**
    * Its Container's stdout and stderr go to Workers Logs. Only for an image whose output never holds
    * a secret: the engine's does not (lines of repository names, counts and timings), while an
    * agent's session or a CI job prints whatever it runs.

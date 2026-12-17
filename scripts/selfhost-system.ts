@@ -161,7 +161,7 @@ import {
   type LiveTag,
 } from "./selfhost/ref.ts";
 import { ROLLBACK_FLOOR } from "../config/rollback-floor.ts";
-import { imageTag, registry, root } from "./selfhost/images.ts";
+import { imageTag, newestBuilt, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
 import {
@@ -947,6 +947,24 @@ if (newImages.size > 0 && !keepImages)
       const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
       const tag = imageTag(dockerfile, root, c.target);
       const repo = `${accountId}/githost-${c.key}`;
+      // A stage on a moving base (a devcontainer image): CI's newest build of this commit's layer,
+      // never built here, since its base is CI's to follow.
+      if (c.base !== undefined) {
+        const built = await newestBuilt(reg, repo, tag);
+        if (built === undefined) {
+          const why = `${c.key}: the registry has no ${repo}:${tag}-<base> (CI's images.yml builds it on ${c.base} on main); deploy once CI has pushed it`;
+          if (plan) {
+            images[c.key] = `${REG}/${repo}@sha256:${"0".repeat(64)}`;
+            planStops.push(why);
+            say(`  ${c.key} ${tag}-…: not in the registry`);
+            continue;
+          }
+          fail(why);
+        }
+        images[c.key] = `${REG}/${repo}@${built.digest}`;
+        say(`  ${c.key}: ${built.tag} @${built.digest.slice(0, 19)}…`);
+        continue;
+      }
       let m = await reg.manifest(repo, tag);
       if (m === null && keepImages)
         fail(
