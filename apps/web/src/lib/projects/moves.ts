@@ -76,11 +76,13 @@ export function keyName(field: FieldVal | undefined, key: string): string {
   return /^[tnd]:/.test(key) ? key.slice(2) : key;
 }
 
-/** An item's title: its issue's or pull request's, or a draft's own. */
+/** An item's title: its issue's or pull request's, or a draft's own; a redacted item says it's one. */
 export const itemTitle = (item: ItemVal): string =>
   item.content.type === "DraftIssue"
     ? item.content.draft.title
-    : item.content.facts.title;
+    : item.content.type === "Redacted"
+      ? "Redacted item"
+      : item.content.facts.title;
 
 // ---- A posted form.
 
