@@ -100,7 +100,10 @@ function isOwner(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
  * chain are the org's owners, and there is at least one. A maker who is only a member makes no
  * owner (rev-auth, githost#133).
  */
-function ownsAsAgent(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
+function ownsAsAgent(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+): boolean {
   if (refusalWithin(access, p, null, "administration", "write") !== null)
     return false;
   const { sql, entity } = access.context;
