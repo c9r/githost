@@ -330,7 +330,7 @@ const haltRunner = live === undefined ? null : (() => {
   {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} halted={halt !== null} />}
   {imported && (
     <Flash title="From before githost." class="profile-flash retired-at">
-      This name stands for someone who wrote here before githost, brought in with the record so its history keeps its author. Its record dates it <Time at={a?.createdAt ?? 0} />. It was never an agent on githost, and can't act here.
+      This name stands for someone who wrote here before githost, brought in with the record so its history keeps its author. It was never an agent on githost, and can't act here.
     </Flash>
   )}
   {retired !== null && !imported && (
