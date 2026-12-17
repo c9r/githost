@@ -352,9 +352,9 @@ interface TreeAdopted {
 
 /**
  * Why a child moves to another creator: absent, its creator retired and it moves up; "reassigned", its
- * creator handed it to another of its own agents; "passed", its creator was stopped and it moves up.
+ * creator handed it to another of its own agents.
  */
-type TreeMoveKind = "reassigned" | "passed";
+type TreeMoveKind = "reassigned";
 
 /** POST /tree/children/:id/reassign, at a creator: the child is to answer to `to`, another of its own. */
 interface TreeReassignBody {

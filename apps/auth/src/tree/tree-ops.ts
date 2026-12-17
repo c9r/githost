@@ -8,9 +8,9 @@
 // repositories it owns go to its owner, a Tenant page at a time (design/account.md, Q3).
 //
 // A reassign (POST /tree/children/:id/reassign) hands one of this account's agents to another of
-// them, and a stop (SessionOps.stopAgent) passes a stopped agent's children up to its creator, a page
-// at a time: each is a move of the child's creator, as a retirement's, written first as a TreeMove
-// with what the child takes along, then carried out from the same saga (movePage).
+// them: a move of the child's creator, as a retirement's, written first as a TreeMove with what the
+// child takes along, then carried out from the same saga (movePage). A suspension moves no one
+// (githost#71): only a retirement passes children up.
 //
 // A revoke ends the account's credentials at once (AccountOps.endAccount) and, for an agent, its
 // grant version goes up and reaches its home Tenant (1) before the answer. What it owes the rest is
@@ -76,7 +76,7 @@ const WORK_PAGE = 7;
 const WORK_GIVE_UP_AFTER = 12;
 /**
  * What one tree/step may call: the listing and a retired agent's Inbox (2) and one page of work, whichever runs: a revoke's
- * children (CASCADE_PAGE), pending moves (4 × MOVE_PAGE; a stop's page of them is written locally first), a retirement's
+ * children (CASCADE_PAGE), pending moves (4 × MOVE_PAGE), a retirement's
  * return and children (1 + 3 × MOVE_PAGE), its repositories (1 + HAND_PAGE) or its work (1 + WORK_PAGE), or children
  * told a new chain or a narrower grant (RECHAIN_PAGE).
  */
@@ -449,7 +449,12 @@ async function retire(
     await AgentsOps.deliverGrantChange(access, "The agent is retired");
 }
 
-/** A move's audit entry at the child (@githost/lib/audit), under the act in force: its creator, by id. */
+/**
+ * A move's audit entries at the child (@githost/lib/audit), under the act in force: its creator, and
+ * the allotment it brings, held by its new creator now instead of its old one. Ids and micro-dollars
+ * only. What moves is whose ledger row holds it: before, what its old creator held for it; after, what
+ * its new one took on.
+ */
 function auditMove(
   context: Account.Context,
   move: Agents.RechainMove,
@@ -465,18 +470,12 @@ function auditMove(
   });
 }
 
-/** Why a move followed, as the child's audit log says it: its creator's reassign, or its stop. */
-const moveWhy = (move: Agents.RechainMove): Audit.Why =>
-  move.kind === "reassigned" ? "reassigned" : "supervisor-stopped";
-
 /**
- * POST /tree/rechain, at a child: its creator (auth acting for it) retired, handed it on or was
- * stopped (`move`), and the child moves to `to` with `chain`. Applied only while its creator is still
+ * POST /tree/rechain, at a child: its creator (auth acting for it) retired, or handed it on
+ * (`move`), and the child moves to `to` with `chain`. Applied only while its creator is still
  * the caller; a repeat, once it's moved, changes nothing. Its owner's list learns the new creator from
  * the child's own saga. A `move` is written to its audit log in the same transaction, as part of the
- * act that moved it (the reassign's or the stop's, begun at its creator, which sent it). Moving up
- * to a person, it first asks whether the budget it spends from has a limit (1 call, and 1 for each
- * it's passed on to), since it never goes on without one for having moved.
+ * act that moved it (the reassign's, begun at its creator, which sent it).
  */
 async function rechain(
   access: Account.ContextAccess,
@@ -540,7 +539,7 @@ async function rechain(
   };
   // A retirement's move writes nothing here: the retirement's own entries are at the retired agent.
   if (move === undefined) context.storage.transactionSync(change);
-  else AuditActs.following(context, now, moveWhy(move), change, move.cause);
+  else AuditActs.following(context, now, "reassigned", change, move.cause);
 }
 
 /** PUT /creator's body: the adopter's id, which must be the caller's. */
@@ -738,8 +737,7 @@ function samePending(
   pending: TreeSql.Move,
   answer: Agents.Reassigned,
 ): Agents.Reassigned {
-  if (pending.kind === "reassigned" && pending.toId === answer.to)
-    return answer;
+  if (pending.toId === answer.to) return answer;
   throw conflict(
     "moving",
     "That agent is moving to another creator already; ask again once it has",
@@ -835,12 +833,12 @@ function parseRechain(body: unknown): Agents.RechainBody {
   const byId = AccountOps.isRecord(move) ? move["byId"] : undefined;
   const from = AccountOps.isRecord(move) ? move["from"] : undefined;
   if (
-    (kind !== "reassigned" && kind !== "passed") ||
+    kind !== "reassigned" ||
     !(byId === null || isId(byId)) ||
     !isId(from)
   )
     throw invalid(
-      'move: {kind: "reassigned" or "passed", byId: an id or null, from: an id, cause}, or absent',
+      'move: {kind: "reassigned", byId: an id or null, from: an id, allotted: micro-dollars, held: micro-dollars or absent, cause}, or absent',
     );
   const cause = AccountOps.isRecord(move)
     ? Audit.parseCause(move["cause"])
@@ -901,24 +899,13 @@ function recordChild(
 }
 
 /**
- * A child here follows what this account already did: retired, it moves on up; revoked, it's revoked;
- * stopped, it passes up too.
+ * A child here follows what this account already did: retired, it moves on up; revoked, it's revoked.
  */
 function followChild(
   context: Account.Context,
   childId: number,
   now: number,
 ): void {
-  const { entity } = context;
-  if (
-    entity.type === "Bot" &&
-    entity.retiredAt === null &&
-    entity.revokedAt === null &&
-    StopOps.markOf(context) !== undefined
-  ) {
-    TreeSql.rewindPass(context.sql, childId);
-    queueStep(context, now);
-  }
   if (context.entity.retiredAt !== null) {
     TreeSql.rewindRetire(context.sql, childId);
     queueStep(context, now);
@@ -947,7 +934,29 @@ function parseChild(body: unknown): Agents.ChildBody {
     throw invalid("grantVersion: a grant's version, or absent");
   if (arrived !== undefined && arrived !== true)
     throw invalid("arrived: true, or absent");
-  return { childId, tokenId, grantVersion, arrived };
+  if (moved === undefined) return { childId, tokenId, grantVersion, arrived };
+  if (
+    !AccountOps.isRecord(moved) ||
+    !isId(moved.from) ||
+    !isCount(moved.allotted)
+  )
+    throw invalid("moved: {from: an account id, allotted: micro-dollars}");
+  if (moved.back !== undefined && !isCount(moved.back))
+    throw invalid("moved.back: micro-dollars, or absent");
+  const { kind } = moved;
+  if (kind !== undefined && kind !== "reassigned")
+    throw invalid('moved.kind: "reassigned", or absent');
+  return {
+    childId,
+    tokenId,
+    grantVersion,
+    moved: {
+      from: moved.from,
+      allotted: moved.allotted,
+      back: moved.back ?? 0,
+      ...(kind === undefined ? {} : { kind }),
+    },
+  };
 }
 
 /** POST /tree/making's body. */
@@ -1260,7 +1269,7 @@ const pendingMove = (context: Account.Context, m: TreeSql.Move): ChildMove => ({
  * person's role limits as it limits the child. This account, its creator still, tells it that on
  * this account's own grant's version, which the child takes as the newest it has heard from it.
  * Recorded once done, so a step tried again after the rechain, which the child would refuse then,
- * doesn't ask again. A pass up needs none: the new creator's grant covers its own. "failed" to try
+ * doesn't ask again. "failed" to try
  * again; "refused" for good.
  */
 async function narrowAhead(
@@ -1268,8 +1277,7 @@ async function narrowAhead(
   move: TreeSql.Move,
   rid: string,
 ): Promise<"held" | "failed" | "refused"> {
-  if (move.kind !== "reassigned" || move.grant === null || move.narrowed)
-    return "held";
+  if (move.grant === null || move.narrowed) return "held";
   const { sql, env, entity } = context;
   try {
     const token = await claimFor(
@@ -1340,70 +1348,6 @@ async function movePage(
       }
   });
   return done.includes(false);
-}
-
-/**
- * The agent was stopped by `by` (SessionOps.stopAgent, in its transaction and under its act, which the
- * moves are part of): its children pass up to its creator, from its queue (passPage). Nothing for one
- * retired or revoked, whose saga has them, nor for one with no children. Resuming it doesn't bring
- * them back.
- */
-function startPass(context: Account.Context, by: number, now: number): void {
-  const { entity, sql } = context;
-  if (
-    entity.type !== "Bot" ||
-    entity.retiredAt !== null ||
-    entity.revokedAt !== null
-  )
-    return;
-  if (TreeSql.pageChildren(sql, 0, 1).length === 0) return;
-  TreeSql.startPass(sql, by, AuditSql.currentCause(sql));
-  queueStep(context, now);
-}
-
-/**
- * A page of a stopped agent's children (up to MOVE_PAGE) passed up to its creator, in one transaction
- * and with no calls: each one's budget row comes off this agent's (BudgetOps.passOn) and its TreeMove
- * is written, which movePage then carries out. A retired child stays (its own saga ran, and its row
- * here holds what its children have); one moving already keeps that move. A retirement or a revoke
- * meanwhile ends it: its saga has the rest.
- */
-function passPage(context: Account.Context, now: number): void {
-  const { sql } = context;
-  context.storage.transactionSync(() => {
-    const { entity } = context;
-    const self = entity.accountId;
-    const { passAfter, passBy, passCause } = TreeSql.selectState(sql);
-    if (passAfter === null) return;
-    const tree = AgentsSql.selectTree(sql, self);
-    if (
-      tree === undefined ||
-      entity.retiredAt !== null ||
-      entity.revokedAt !== null
-    ) {
-      TreeSql.advancePass(sql, passAfter, true);
-      return;
-    }
-    const children = TreeSql.pageChildren(sql, passAfter, MOVE_PAGE);
-    for (const childId of children) {
-      if (TreeSql.selectMove(sql, childId) !== undefined) continue;
-      const row = BudgetOps.passOn(context, childId, passBy, now);
-      TreeSql.insertMove(sql, {
-        childId,
-        toId: tree.creatorId,
-        chain: tree.chain,
-        allotted: row?.allotted ?? 0,
-        back: row?.back ?? 0,
-        kind: "passed",
-        byId: passBy,
-        at: now,
-        // Its creator's grant covers its own already.
-        grant: null,
-        cause: passCause,
-      });
-    }
-    TreeSql.advancePass(sql, children.at(-1) ?? passAfter, false);
-  });
 }
 
 /**
@@ -1780,7 +1724,7 @@ async function narrowPage(
 /**
  * The tree/step message (must not be lost; never throws): the listing if it's owed (1), then one
  * page of work, its cursor stopping before the first that failed: a revoke's cascade (CASCADE_PAGE)
- * first, else a narrowing, else pending moves (a stop's page of them written first), else a
+ * first, else a narrowing, else pending moves, else a
  * retirement's hand-back (retirePage), else a new chain. What's left queues the next step: at once
  * after progress, with backoff after a failure.
  */
@@ -1814,9 +1758,8 @@ async function step(context: Account.Context): Promise<void> {
   } else if (!failed && state.narrowAfter !== null)
     // Before a retirement's page: its children keep no more than it held when they move up.
     failed = await narrowPage(context, state.narrowAfter, state.narrowGen, rid);
-  else if (!failed && (state.passAfter !== null || TreeSql.hasMoves(sql))) {
+  else if (!failed && TreeSql.hasMoves(sql)) {
     // Before a retirement's page, which waits for them, and so never finds a child that's moving.
-    passPage(context, Date.now());
     failed = await movePage(context, rid);
   } else if (!failed && (state.retirePhase !== null || state.workPending))
     failed = await retirePage(context, rid);
@@ -1837,7 +1780,6 @@ async function step(context: Account.Context): Promise<void> {
       next.workPending ||
       next.rechainAfter !== null ||
       next.narrowAfter !== null ||
-      next.passAfter !== null ||
       TreeSql.hasMoves(sql);
     const attempt = failed ? next.attempt + 1 : 0;
     TreeSql.setQueued(sql, owed, attempt);
@@ -1876,7 +1818,6 @@ export {
   rechainBodyOf,
   pendingMove,
   retireMove,
-  startPass,
   recordChild,
   restore,
   retire,
