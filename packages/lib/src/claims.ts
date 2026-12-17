@@ -1035,6 +1035,7 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set<string>([
   ...PAYLOAD_KEYS,
   // A credential's and a chain link's (parseCredential, parseChain).
   "app",
+  "via",
   "expiresAt",
   "at",
   "by",
