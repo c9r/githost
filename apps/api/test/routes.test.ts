@@ -3701,6 +3701,43 @@ const CASES: readonly Case[] = [
   },
   {
     method: "POST",
+    route: "/api/v3/orgs/:org/agents/placeholders",
+    name: "a placeholder for an identity from before githost",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/agents/placeholders"
+            ? {
+                status: 201,
+                body: {
+                  agent: {
+                    accountId: 2 ** 40 + 7,
+                    ownerId: 3,
+                    name: "sweep-account",
+                    login: "octo-org/sweep-account",
+                    revoked: false,
+                  },
+                  created: true,
+                },
+              }
+            : undefined,
+      });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/orgs/octo-org/agents/placeholders",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { name: "sweep-account" },
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/v3/user/sessions/:session_id/web-session",
     name: "a session's browser sign-in link (docs/api/runners.md)",
     // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.

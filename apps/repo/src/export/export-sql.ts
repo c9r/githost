@@ -221,16 +221,30 @@ function snapshot(sql: SqlStorage): {
       );
       installTriggers(sql, t.name, top, columnsOf(sql, t.name));
     }
-    // Who the rows name, as they are now: the moment. Not the ghost (GHOST_ID, 0), whom an earlier
-    // restore made of a login it didn't have: it's no account, has no login to carry, and comes back
-    // the ghost anyway (restore maps an id that isn't in people to it). Counted, it was one row the
-    // pages, which start after 0, never served: "people: N-1 rows read, the snapshot has N".
-    for (const [column, kind] of Object.entries(ids))
-      if (kind === "account")
-        sql.exec(
-          `INSERT OR IGNORE INTO export_people (account_id) SELECT DISTINCT ${q(column)} FROM ${q(t.name)} WHERE ${q(column)} IS NOT NULL AND ${q(column)} <> ?`,
+    // Who the rows name, as they are now: the moment. Only ids above 0, the ones an account can
+    // have: not the ghost (GHOST_ID, 0), whom an earlier restore made of a login it didn't have,
+    // nor anything below it. Counted, either was a row the pages, which start after 0, never served:
+    // "people: N-1 rows read, the snapshot has N" (githost/plain-actions, 2026-12-17: 2 of 3). An
+    // id at or below 0 restores to the ghost anyway (restore maps an id that isn't in people to it).
+    for (const [column, kind] of Object.entries(ids)) {
+      if (kind !== "account") continue;
+      sql.exec(
+        `INSERT OR IGNORE INTO export_people (account_id) SELECT DISTINCT ${q(column)} FROM ${q(t.name)} WHERE ${q(column)} > ?`,
+        GHOST_ID,
+      );
+      // Which table writes such an id: nothing should but a restore's ghost, so say so.
+      const odd = sql
+        .exec<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM ${q(t.name)} WHERE ${q(column)} IS NOT NULL AND ${q(column)} <> ? AND NOT (${q(column)} > ?)`,
           GHOST_ID,
+          GHOST_ID,
+        )
+        .one().n;
+      if (odd > 0)
+        console.warn(
+          `export: ${t.name}.${column} has ${String(odd)} rows naming no account (an id at or below 0); people leaves them out`,
         );
+    }
     tables.push({ name: t.name, columns: columnsOf(sql, t.name), rows, ids });
   }
   // AUTOINCREMENT counters: a restored repository mustn't reuse an id the export had used.
