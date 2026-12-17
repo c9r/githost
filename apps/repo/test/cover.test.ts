@@ -269,6 +269,19 @@ async function baseAndRest(
   return { base, rest };
 }
 
+/** The cover `jobId` as if started an hour ago. */
+function aged(c: Repo.Context, jobId: string): void {
+  c.sql.exec(
+    "UPDATE pack_covers SET started_at = started_at - 3600000 WHERE job_id = ?",
+    jobId,
+  );
+}
+
+/** The base `jobId` as if built when main was behind where it is now (a fast-forward since). */
+function mainMoved(c: Repo.Context, jobId: string): void {
+  c.sql.exec("UPDATE pack_covers SET tip = ? WHERE job_id = ?", BASE, jobId);
+}
+
 /** The ref_log row of a forced update of `ref`. */
 function forced(c: Repo.Context, ref: string): void {
   c.sql.exec(
@@ -517,10 +530,39 @@ describe("a clone's cover", () => {
     });
   });
 
-  it("asks for a new base once a rest grows past a tenth of it, and the rest beside the old one goes once it's ready", async () => {
+  it("builds no new base while main is where the base was, however big the rest", async () => {
+    // githost/program, 2026-12-16: a rest of other heads' history outgrew the base; each rest asked a
+    // base, the same base dropped it, and the next clone asked the same rest, every few minutes.
+    await messy(964, []);
+    const base = await built(964, (await asked(964)).jobId, 20, 2000);
+    await inRepo(964, (c) => aged(c, base.jobId));
+    await built(964, (await asked(964)).jobId, 8, 400);
+    await inRepo(964, (c) => {
+      expect(CoverSql.selectCoverBuilding(c.sql, "base")).toBeUndefined();
+    });
+  });
+
+  it("builds no new base sooner than half an hour after the last, though main has moved", async () => {
+    await messy(965, []);
+    const base = await built(965, (await asked(965)).jobId, 20, 2000);
+    await inRepo(965, (c) => {
+      mainMoved(c, base.jobId);
+    });
+    await built(965, (await asked(965)).jobId, 8, 400);
+    await inRepo(965, (c) => {
+      expect(CoverSql.selectCoverBuilding(c.sql, "base")).toBeUndefined();
+      expect(CoverSql.selectCoverByJob(c.sql, base.jobId)?.state).toBe("ready");
+    });
+  });
+
+  it("asks for a new base once main has moved and a rest grows past a tenth of it, and the rest beside the old one goes once it's ready", async () => {
     await messy(960, []);
     const b = await asked(960);
     const base = await built(960, b.jobId, 20, 2000);
+    await inRepo(960, (c) => {
+      aged(c, base.jobId);
+      mainMoved(c, base.jobId);
+    });
     const r = await asked(960);
     const rest = await built(960, r.jobId, 8, 400);
     const rebase = await inRepo(960, (c) =>
