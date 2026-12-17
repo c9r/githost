@@ -6007,7 +6007,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1148",
       check:
         "Converting a pull to a draft turns its auto-merge off, so it needs re-enabling after it is ready again.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1279",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1407",
       anchor: '"the pull request was converted to a draft",',
       status: "same",
       how: "",
@@ -6054,7 +6054,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:280",
       check:
         "Enqueue refuses a merged/closed pull (422), a moved head vs expected_head_sha (409), and a base without a merge queue (422).",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:317",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:358",
       anchor: 'fail(422, "validation", "this pull request is already merged");',
       status: "same",
       how: "",
@@ -6066,7 +6066,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:296",
       check:
         "Jumping the queue is allowed only to someone who may bypass the base's rule (admin where admins aren't enforced, bypass user or team), else 403.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:341",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:382",
       anchor: "if (jump && !by.bypass)",
       status: "same",
       how: "",
@@ -6078,7 +6078,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:308",
       check:
         "Enqueue refuses (422) while any gate blocker other than merge_queue and strict stands for the enqueuer, including failing or pending required status checks at the head.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:352",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:393",
       anchor:
         "const blockers = gate.blockers.filter((b) => !QUEUE_DECIDES.has(b.rule));",
       status: "same",
@@ -6090,7 +6090,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/pulls/queue.ts:319",
       check: "A base's merge queue holds at most 100 entries (422 past it).",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:360",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:401",
       anchor:
         "if (MergeQueueSql.countBase(sql, pull.baseRef) >= MergeQueueSql.MAX_ENTRIES)",
       status: "same",
@@ -6149,7 +6149,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:1150",
       check:
         "At landing, the gate for the enqueuer (minus merge_queue, strict, required checks, check source, conflict) must pass, else the entry is removed.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1018",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1150",
       anchor: ").blockers.filter((b) => !LANDING_SKIPS.has(b.rule));",
       status: "same",
       how: "",
