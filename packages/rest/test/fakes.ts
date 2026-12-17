@@ -1233,6 +1233,8 @@ function collabHandler(calls: CollabCall[]): Handler {
       search: url.search,
       body,
     });
+    // SECRET is a repository the caller can't read: its object answers not-found, as the Repo does.
+    if (object === "r" + String(SECRET)) throw SECRET_ERROR;
     const asked = (body ?? {}) as Record<string, unknown>;
     // The repository itself: an edit answers the row as edited; a delete, nothing.
     if (url.pathname === "/" && method === "PATCH")

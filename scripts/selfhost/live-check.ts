@@ -123,7 +123,8 @@ export function whoamiCommit(text: string): string | undefined {
 export async function checkWhoami(
   host: string,
   token: string,
-  commit: string,
+  /** The commit mcp should name; undefined when this deploy didn't change mcp (`--only` another). */
+  commit: string | undefined,
 ): Promise<Checked> {
   const name = "MCP whoami";
   const a = await callTool(host, token, "whoami", {});
@@ -131,6 +132,8 @@ export async function checkWhoami(
   const runs = whoamiCommit(a.text);
   if (runs === undefined)
     return { name, ok: false, detail: "no githost.commit in its answer" };
+  if (commit === undefined)
+    return { name, ok: true, detail: `answers, on ${runs} (mcp not deployed)` };
   // Either may be the shorter form of the other.
   const same = runs.startsWith(commit) || commit.startsWith(runs);
   return {

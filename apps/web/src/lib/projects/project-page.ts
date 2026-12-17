@@ -1,9 +1,11 @@
 // A Project view's page, read (program projects/design/projects-ux/VIEWS.md, "One read per page"):
-// the Project's number named in the directory, then, at once, the view's Grid with the address's
-// overrides, which carries the view tabs and the caller's role too.
+// the Project's number named in the directory, then, at once, the view's page with the address's
+// overrides (GET /views/:n/page: the Grid or the roadmap, by the layout applied), which carries the
+// view tabs and the caller's role too.
 //
-// Bounds, in subrequests: projectPage 2 (directory 1, the Grid 1), 3 with a cell's Load more (its
-// page, beside the first); firstViewPath 2 (directory 1, the views 1).
+// Bounds, in subrequests: projectPage 2 (directory 1, the page 1), 3 with a cell's Load more or a
+// group's Show more (its page, beside it), whatever the layout; firstViewPath 2 (directory 1, the
+// views 1).
 
 import { HttpError } from "@githost/lib/http-error";
 import { projectByNumber } from "@githost/directory/project-reads";
@@ -11,6 +13,8 @@ import * as ProjectsClient from "@githost/repo/projects-client";
 import type {
   Grid,
   GridGroup,
+  Roadmap,
+  RoadmapGroup,
   ProjectRole,
   ProjectVal,
   ViewTab,
@@ -20,6 +24,7 @@ import type { DirectoryProject } from "@githost/directory/project-reads";
 import type { Services } from "../services/request";
 import { onProject } from "./on-project";
 import { viewHref, type DrawnLayout, type ViewHref } from "./view-href";
+import { dayOf, isoOf, windowOf } from "../roadmap";
 import { outcomeOf, type Outcome } from "./moves";
 
 /** Whose Projects a route is under: an organization's (`/orgs/:org`) or a person's (`/users/:user`). */
@@ -50,16 +55,68 @@ export interface ProjectPage {
   readonly view: ViewVal;
   /** Every view, in order: the tabs. */
   readonly views: readonly ViewTab[];
-  readonly grid: Grid;
+  /** What every layout's read answers alike: the filter applied, its errors, the count, the fields. */
+  readonly frame: Frame;
+  /** The Grid, for a board or a table; undefined for a roadmap. */
+  readonly grid: Grid | undefined;
   readonly role: ProjectRole;
   readonly can: ProjectCan;
   /** The address, with overrides that equal the saved view dropped. */
   readonly href: ViewHref;
-  /** The layout drawn: the address's, else the view's (a roadmap draws as a table until RoadmapLayout). */
+  /** The layout drawn: the address's, else the view's. */
   readonly layout: DrawnLayout;
   readonly gap: CellGap | undefined;
+  /** A roadmap's read, when the layout drawn is a roadmap. */
+  readonly roadmap: Roadmap | undefined;
+  /** Today (YYYY-MM-DD, UTC): where a roadmap opens. */
+  readonly today: string;
   /** What the viewer's last write did, from its redirect's address (lib/projects/project-write.ts). */
   readonly outcome: Outcome | undefined;
+}
+
+/** The parts of a Grid that a roadmap's read answers too. */
+export type Frame = Pick<
+  Grid,
+  | "project"
+  | "view"
+  | "views"
+  | "role"
+  | "applied"
+  | "filterErrors"
+  | "manualOrder"
+  | "fields"
+  | "total"
+>;
+
+/** A page from its read. */
+function framed(
+  frame: Frame,
+  href: ViewHref,
+  layout: DrawnLayout,
+  grid: Grid | undefined,
+  roadmap: Roadmap | undefined,
+  gap: CellGap | undefined,
+  today: string,
+  outcome: Outcome | undefined,
+): ProjectPage {
+  return {
+    project: frame.project,
+    view: frame.view,
+    views: frame.views,
+    frame,
+    grid,
+    role: frame.role,
+    can: {
+      write: frame.role === "write" || frame.role === "admin",
+      admin: frame.role === "admin",
+    },
+    href,
+    layout,
+    gap,
+    roadmap,
+    today,
+    outcome,
+  };
 }
 
 const NUMBER = /^[1-9]\d{0,9}$/;
@@ -129,6 +186,18 @@ function appended(grid: Grid, page: Grid): Grid {
   return { ...grid, groups };
 }
 
+/** The group `more` asked for, its page appended to its first. */
+function appendedRoadmap(first: Roadmap, page: Roadmap): Roadmap {
+  const more = page.groups[0];
+  if (more === undefined) return first;
+  const groups = first.groups.map((g): RoadmapGroup =>
+    g.key !== more.key
+      ? g
+      : { ...g, rows: [...g.rows, ...more.rows], after: more.after },
+  );
+  return { ...first, groups };
+}
+
 /**
  * A view's page: undefined when the route names no Project, or no view of it, or one the viewer
  * can't see (the Project answers 404).
@@ -144,21 +213,48 @@ export async function projectPage(
   if (found === undefined) return undefined;
   const n = Number(viewNumber);
   const asked = viewHref(url);
-  const moreQuery = asked.moreQuery();
+  const today = new Date().toISOString().slice(0, 10);
   try {
-    const [grid, more] = await Promise.all([
-      onProject(s, "project grid", (a) =>
-        ProjectsClient.grid(a, found.id, n, asked.query()),
+    // One read, the view's page: the Grid or the roadmap, by the layout applied (the address's, else
+    // the saved one). A cell's Load more or a group's Show more is the same read for that one cell,
+    // beside it. A roadmap lists its milestones for the window its zoom draws around `at`; before the
+    // saved zoom is known, that's Year's, which holds the others'.
+    const w = windowOf(
+      asked.overrides.zoom ?? "year",
+      dayOf(asked.overrides.at ?? today),
+    );
+    const window = { from: isoOf(w.start), to: isoOf(w.end - 1) };
+    const moreQuery = asked.roadmapMoreQuery(window);
+    const [read, more] = await Promise.all([
+      onProject(s, "project view page", (a) =>
+        ProjectsClient.page(a, found.id, n, asked.roadmapQuery(window)),
       ),
       moreQuery === undefined
         ? Promise.resolve(undefined)
-        : onProject(s, "project grid cell", (a) =>
-            ProjectsClient.grid(a, found.id, n, moreQuery),
+        : onProject(s, "project view page cell", (a) =>
+            ProjectsClient.page(a, found.id, n, moreQuery),
           ),
     ]);
-    const views = grid.views;
-    const role = grid.role;
-    const href = asked.settled(grid.view);
+    if (read.kind === "roadmap") {
+      const roadmap =
+        more?.kind === "roadmap"
+          ? appendedRoadmap(read.roadmap, more.roadmap)
+          : read.roadmap;
+      return framed(
+        roadmap,
+        asked.settled(roadmap.view),
+        "roadmap",
+        undefined,
+        roadmap,
+        undefined,
+        today,
+        outcomeOf(url.searchParams),
+      );
+    }
+    const grid = read.grid;
+    const layout: DrawnLayout =
+      asked.overrides.layout ??
+      (grid.view.layout === "board" ? "board" : "table");
     // A later page right after the first: the pages between are left out (the cursor is opaque).
     const first =
       asked.more === undefined
@@ -172,23 +268,17 @@ export async function projectPage(
       first.after !== asked.more.after
         ? { group: asked.more.group, column: asked.more.column }
         : undefined;
-    return {
-      project: grid.project,
-      view: grid.view,
-      views,
-      grid: more === undefined ? grid : appended(grid, more),
-      role,
-      can: {
-        write: role === "write" || role === "admin",
-        admin: role === "admin",
-      },
-      href,
-      layout:
-        href.overrides.layout ??
-        (grid.view.layout === "board" ? "board" : "table"),
+    const whole = more?.kind === "grid" ? appended(grid, more.grid) : grid;
+    return framed(
+      whole,
+      asked.settled(grid.view),
+      layout,
+      whole,
+      undefined,
       gap,
-      outcome: outcomeOf(url.searchParams),
-    };
+      today,
+      outcomeOf(url.searchParams),
+    );
   } catch (e) {
     if (is404(e)) return undefined;
     throw e;
