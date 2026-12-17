@@ -2977,20 +2977,8 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         (await deletedBy(fy(6))) !== null,
         "head_ref_deleted once v3 found it",
       );
-      const pg = await ok<{ pull: { status: number; body: Pull } }>(
-        "GET",
-        api(`/pulls/${fy(7)}/page`),
-        { auth: bearer(walt) },
-      );
-      eq(
-        [pg.pull.status, pg.pull.body.head.repo, pg.pull.body.head.ref],
-        [200, null, "fy7"],
-        `the page bundle finds the fork gone too ${JSON.stringify(pg.pull.body.head)}`,
-      );
-      expect(
-        (await deletedBy(fy(7))) !== null,
-        "head_ref_deleted once the page found it",
-      );
+      // (The gateway's `…/pulls/:n/page` bundle was a public route; on the system it's the web's
+      // own read inside apps/repo, not an API, so it isn't checked here: the reads above cover it.)
       await git(
         bw,
         "fetch",
