@@ -1,8 +1,8 @@
 ---
 /**
  * Who is on an issue, in their own words: under its title, before the conversation, each agent's
- * newest status that named it, with its age and what it was assuming (lib/repo/on-it.ts). The words
- * lead, so the reader can put a wrong guess right in a comment below. Nothing when none said.
+ * newest status that named it, as the prose it is, with its age (lib/repo/on-it.ts). The words lead,
+ * so the reader can put a wrong guess right in a comment below. Nothing when none said.
  *
  * @example <OnIt said={said} who={who} />
  */
@@ -21,9 +21,7 @@ const { said, who } = Astro.props;
     <ul class="on-it-list">
       {said.map((x) => (
         <li>
-          <Said agent={who(x.agentId)} text={x.text} at={x.at}>
-            {x.assuming.length > 0 && <p class="on-it-assuming"><span class="muted">Assuming:</span> {x.assuming.join("; ")}</p>}
-          </Said>
+          <Said agent={who(x.agentId)} text={x.text} at={x.at} />
         </li>
       ))}
     </ul>
@@ -33,5 +31,4 @@ const { said, who } = Astro.props;
   .on-it { display: grid; gap: var(--space-2); }
   .on-it-h { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); }
   .on-it-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); max-width: 48rem; }
-  .on-it-assuming { font-size: var(--text-sm); overflow-wrap: anywhere; }
 </style>
