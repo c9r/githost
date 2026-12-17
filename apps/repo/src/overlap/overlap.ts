@@ -7,10 +7,10 @@ import type * as Repo from "../repo/repo.ts";
 const REF_PATHS = 1000;
 /** Rows one read gives at most (GET /overlaps, the pull page). */
 const API_ROWS = 50;
-/** Paths a notice names at most. */
-const NOTICE_PATHS = 20;
-/** Other refs one push's fold tells of at most. */
-const NOTICE_REFS = 50;
+/** Paths an overlap.found row names at most. */
+const FOUND_PATHS = 20;
+/** Other refs one push's fold records overlaps with, at most. */
+const FOUND_REFS = 50;
 /** A branch with no push this long is stale, not active work: its rows go. */
 const STALE_MS = 30 * 86_400_000;
 /**
@@ -82,8 +82,8 @@ export type {
 export {
   REF_PATHS,
   API_ROWS,
-  NOTICE_PATHS,
-  NOTICE_REFS,
+  FOUND_PATHS,
+  FOUND_REFS,
   STALE_MS,
   OPEN_MS,
   WATCHED,
