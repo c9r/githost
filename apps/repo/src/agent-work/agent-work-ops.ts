@@ -41,8 +41,8 @@ function held(access: Repo.ContextAccess, agentId: number): AgentWork.Answer {
 /**
  * POST /hand-back: a retired agent's work here goes to `to`, who answers for it now (its creator), in
  * one transaction, at most MAX_HANDED of each kind. Its assignments become `to`'s, its review
- * requests ask `to` instead (or just end, on `to`'s own pull request), and `to` is assigned its open
- * pull requests. Each event names the agent it came from (handedFrom), done as `to` with the role the
+ * requests ask `to` instead (or just end, on `to`'s own pull request), `to` is assigned its open
+ * pull requests, and the reviews it asked for on them end. Each event names the agent it came from (handedFrom), done as `to` with the role the
  * Tenant gives it here now (1), never one assumed from the agent's: an agent's own pull request needs
  * no role, and `to`'s may have ended since. Where `to` may not be assigned here, the agent is only
  * taken off its assignments and review requests, by githost itself, and those are unreached. What's
@@ -185,13 +185,33 @@ async function handBack(
         () => undefined,
       );
     }
+    // What it asked of others on its own pull requests: nobody is asking any more, so the request
+    // ends (by githost itself) and stops reaching whoever it was asked of. `to`, now assigned the pull
+    // request, asks again if it wants the review (program#393 journey 5).
+    const asked = PullsSql.selectOpenRequestsOn(sql, agentId, limit);
+    for (const { number, reviewerId } of asked)
+      each(
+        number,
+        () =>
+          PullsOps.swapReviewer(
+            access,
+            null,
+            number,
+            reviewerId,
+            null,
+            now,
+            handedFrom,
+          ),
+        () => PullsSql.deleteReviewer(sql, number, "account", reviewerId),
+      );
     return {
       handed,
       unreached,
       more:
         assigned.length === limit ||
         requests.length === limit ||
-        authored.length === limit,
+        authored.length === limit ||
+        asked.length === limit,
     };
   });
 }
