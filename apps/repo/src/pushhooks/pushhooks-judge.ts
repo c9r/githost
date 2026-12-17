@@ -358,8 +358,10 @@ const reasonOf = (refuse: string): string => {
       .split("\n")
       .find((l) => l.trim() !== "")
       ?.trim() ?? "";
-  return first.length > REASON_MAX
-    ? `${first.slice(0, REASON_MAX - 1)}…`
+  // By code point, so a cut never splits a surrogate pair into U+FFFD.
+  const points = Array.from(first);
+  return points.length > REASON_MAX
+    ? `${points.slice(0, REASON_MAX - 1).join("")}…`
     : first;
 };
 
