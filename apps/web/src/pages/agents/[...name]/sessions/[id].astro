@@ -91,7 +91,9 @@ const asleep = state === "asleep";
 // Its title is what it was for: its goal, else that it had none (the brief is the conversation's first entry).
 const title = issueTitle ?? (s.goal !== null ? goalWords(s.goal) : "A session with no goal");
 const goalRef = issueTitle !== null && s.goal !== null ? goalWords(s.goal) : null;
-const goalText = s.goal !== null && "repo" in s.goal ? (s.goal.text ?? null) : s.goal !== null ? s.goal.text : null;
+// A goal in words is the title itself, quoted as said; an issue's words, if its setter gave any, go under it.
+const inWords = s.goal !== null && !("repo" in s.goal) ? s.goal.text : null;
+const goalText = s.goal !== null && "repo" in s.goal ? (s.goal.text ?? null) : null;
 const tabs = [
   ...PROFILE_TABS.map((t) => ({ label: t.label, href: t.key === "overview" ? agentPath(name) : `${agentPath(name)}?tab=${t.key}`, icon: t.icon, current: false, count: null })),
   { label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: true, count: null },
@@ -109,7 +111,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
     <header class="ss-head">
       <p class="ss-up"><a href={sessionsPath(name)}>Sessions</a></p>
       <div class="ss-title-row">
-        <h1 class="ss-title">{goalLink !== null ? <a href={goalLink}>{title}</a> : title}{goalRef !== null && <span class="ss-ref"> {goalRef}</span>}</h1>
+        <h1 class="ss-title">{inWords !== null ? <q>{inWords}</q> : goalLink !== null ? <a href={goalLink}>{title}</a> : title}{goalRef !== null && <span class="ss-ref"> {goalRef}</span>}</h1>
         {canAct && (
           <div class="ss-actions">
             {state === "exhausted" && <Button variant="primary" size="sm" href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
