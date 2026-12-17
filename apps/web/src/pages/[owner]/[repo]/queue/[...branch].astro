@@ -26,7 +26,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
 // /queue with no branch is the default branch's queue, as on GitHub; never a 500 for a missing name.
-if (branch === "") return repo.default_branch === null ? Astro.rewrite("/404") : Astro.redirect(queuePath(name, repo.default_branch), 302);
+if (branch === "") return repo.defaultBranch === null ? Astro.rewrite("/404") : Astro.redirect(queuePath(name, repo.defaultBranch), 302);
 const s = Astro.locals.services;
 const data = await load(Astro, async () => {
   const queue = await onRepo(s, "repo merge queue", (a) => MergeQueueClient.readQueue(a, found.repoId, branch));
