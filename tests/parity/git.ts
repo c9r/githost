@@ -2989,7 +2989,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:409",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:413",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3024,7 +3024,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2728",
+    system: "apps/auth/src/session/session-ops.ts:2783",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3166,7 +3166,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:345",
+    system: "apps/auth/src/session/session-ops.ts:355",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, an",
     status: "different",

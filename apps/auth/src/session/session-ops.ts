@@ -137,6 +137,7 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { runner, goal, message, role, fresh, resume, size, image } = body;
+  const remoteControl = body.remoteControl;
   const repos = Session.parseRepos(body.repos);
   if (typeof repos === "string") throw invalid(repos);
   if (
@@ -152,6 +153,12 @@ function parseStartBody(body: unknown): Session.StartBody {
     throw invalid("size: one of " + agentSizesSaid() + ", or left out");
   if (image !== undefined && image !== null && !isAgentImage(image))
     throw invalid("image: one of " + agentImagesSaid() + ", or left out");
+  if (
+    remoteControl !== undefined &&
+    remoteControl !== null &&
+    typeof remoteControl !== "boolean"
+  )
+    throw invalid("remoteControl: true, false, or left out");
   return {
     runner,
     goal: parseGoal(goal),
@@ -162,6 +169,7 @@ function parseStartBody(body: unknown): Session.StartBody {
     resume,
     ...(size === undefined || size === null ? {} : { size }),
     ...(image === undefined || image === null ? {} : { image }),
+    ...(typeof remoteControl === "boolean" ? { remoteControl } : {}),
   };
 }
 
@@ -420,6 +428,10 @@ function newSessionId(): string {
 function jobAgentOf(
   context: Account.Context,
   agent: Account.Val,
+  remoteControl: boolean = SessionSql.selectRemoteControl(
+    context.sql,
+    agent.accountId,
+  ),
 ): Session.JobAgent {
   const chain = AgentsSql.selectTree(context.sql, agent.accountId)?.chain ?? [];
   return {
@@ -427,6 +439,7 @@ function jobAgentOf(
     ...gitIdentity(agent.login, agent.accountId, context.env.PUBLIC_ORIGIN),
     budget:
       LedgerSql.booksOf(context).limited || chain.some((id) => isAgentId(id)),
+    ...(remoteControl ? { remote_control: true as const } : {}),
   };
 }
 
@@ -435,6 +448,30 @@ function loginPersonOf(context: Account.Context): number | undefined {
   return context.entity.type === "Bot"
     ? EndingOps.personOf(context, context.entity)
     : undefined;
+}
+
+/**
+ * Whether this caller may turn the agent's Remote Control on or off. On, its sessions run on the
+ * Claude login of the person it answers to (EndingOps.personOf), so only that person turns it on, by
+ * their own hand, never an agent, a connector or another owner. Off spends nothing, so any person who
+ * may start the agent turns it off.
+ */
+function requireMaySetRemoteControl(
+  access: Account.ContextAccess,
+  by: Stop.Standing,
+  on: boolean,
+): void {
+  const principal = AccountOps.principalOf(access);
+  const person = principal?.kind === "user" && by.rank !== "agent";
+  const theirs = by.id === loginPersonOf(access.context);
+  if (person && (!on || theirs)) return;
+  throw new HttpError({
+    status: 403,
+    type: "remote-control-login-person-only",
+    message: on
+      ? "Only the person whose Claude login it would run on turns an agent's Remote Control on"
+      : "Only a person turns an agent's Remote Control off",
+  });
 }
 
 /**
@@ -965,6 +1002,8 @@ async function startSession(
   const mark = StopOps.markOf(context);
   const by = await StopOps.standingOf(access, "start", now);
   if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
+  if (body.remoteControl !== undefined)
+    requireMaySetRemoteControl(access, by, body.remoteControl);
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
   if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
   const key = await startKey(by, body);
@@ -993,6 +1032,7 @@ async function startKey(
     body.resume,
     body.size ?? null,
     body.image ?? null,
+    body.remoteControl ?? null,
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -1165,7 +1205,11 @@ async function startAs(
           : resumes !== undefined
             ? "resume"
             : "start",
-      agent: jobAgentOf(context, agent),
+      agent: jobAgentOf(
+        context,
+        agent,
+        body.remoteControl ?? SessionSql.selectRemoteControl(sql, accountId),
+      ),
       session: ref.id,
       by: by.login,
       ends: renewed?.id,
@@ -1193,6 +1237,12 @@ async function startAs(
     StopOps.requireSameStop(context, was.mark);
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
+    if (body.remoteControl !== undefined)
+      SessionSql.setRemoteControl(
+        sql,
+        accountId,
+        body.remoteControl ? { by: by.id, at: now } : undefined,
+      );
     SessionSql.insert(
       sql,
       {
@@ -2672,7 +2722,9 @@ async function sessionToken(
  * engine asks of a container's agent each minute and ends the container itself, since nothing inside
  * one can be relied on to stop. Its own rows: a revoke reaches each agent below at its own object.
  * Also auth's own, for its owner (`budget`), which asks before every call a container makes to Claude.
- * Spent: its own budget, or the one above it that it spends from.
+ * Spent: the budget it spends from, its own or one above it (1 call, and 1 for each it's passed on to),
+ * asked only when nothing else ends it: a stop holds whether or not that can be reached. And who turned its Remote Control
+ * on, for the Claude login store's check on every call.
  */
 async function endsOf(access: Account.ContextAccess): Promise<Session.Ends> {
   const { context } = access;
@@ -2718,6 +2770,15 @@ function endedOf(
     retiredAt: agent.retiredAt,
     stoppedAt: StopSql.selectMark(context.sql, agent.accountId)?.at ?? null,
   };
+}
+
+/** Whether the agent runs under Remote Control, and who turned it on, as /session/ends says them. */
+function remoteControlOf(
+  sql: SqlStorage,
+  accountId: number,
+): Pick<Session.Ends, "remoteControl" | "remoteControlBy"> {
+  const by = SessionSql.selectRemoteControlBy(sql, accountId) ?? null;
+  return { remoteControl: by !== null, remoteControlBy: by };
 }
 
 /**

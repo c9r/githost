@@ -23,13 +23,10 @@ import {
   updateAsset as updateAssetAt,
   updateRelease as updateReleaseAt,
 } from "@githost/repo/releases-client";
-import type { CodeActions } from "@githost/engine/contract";
-import { codeClient } from "@githost/repo/code-client";
-import { linkFacts } from "@githost/repo/issues-client";
 import type * as Releases from "@githost/repo/releases";
-import { BOUNDS as BODIES, bodiesHtml } from "./bodies.ts";
+import { BOUNDS as BODIES } from "./bodies.ts";
+import { withBodyHtml } from "./rendered.ts";
 import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
-import { answered } from "./code.ts";
 import type { Deps } from "./deps.ts";
 import { namesOf, notFound, credentialed, type Names } from "./names.ts";
 import {
@@ -124,7 +121,7 @@ const peopleOf = (r: Releases.Val): number[] => [
 
 /** A release, with its notes as HTML when they were asked for and one render could answer them. */
 type Release = ReturnType<typeof releaseShape> & {
-  readonly body_html?: string;
+  readonly body_html?: string | undefined;
 };
 
 /**
@@ -138,28 +135,13 @@ async function withNotes(
   shaped: readonly ReturnType<typeof releaseShape>[],
   html: boolean,
 ): Promise<Release[]> {
-  if (!html) return [...shaped];
-  const full = d.owner + "/" + d.name;
-  const notes = await bodiesHtml(
-    {
-      directory: deps.directory,
-      linkFacts: (numbers) => linkFacts(deps.collab, d.id, numbers),
-      markdown: async (params) =>
-        answered<CodeActions["markdown"]["answer"]>(
-          await codeClient.read(await deps.code(), {
-            repo: { owner: d.owner, name: d.name },
-            action: "markdown",
-            params,
-          }),
-        ),
-    },
-    { full },
+  return await withBodyHtml(
+    deps,
+    d,
+    shaped,
     releases.map((r) => r.body),
+    html,
   );
-  return shaped.map((r, i) => {
-    const body_html = notes[i];
-    return body_html === undefined ? r : { ...r, body_html };
-  });
 }
 
 async function shapeOne(deps: Deps, d: DirectoryRepo, r: Releases.Val) {

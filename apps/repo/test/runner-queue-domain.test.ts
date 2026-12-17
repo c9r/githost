@@ -475,6 +475,44 @@ describe("jobs", () => {
     );
   });
 
+  it("carries an agent's Remote Control on its job, only when it's true", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const ann = start("a-1", 901, "ann");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...ann,
+      spec: { ...ann.spec, agent: { ...ann.spec.agent, remote_control: true } },
+    });
+    const bob = start("b-1", 902, "bob");
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...bob,
+      spec: {
+        ...bob.spec,
+        agent: { ...bob.spec.agent, remote_control: "yes" },
+      },
+    });
+    const agentOf = async (): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          Reflect.get(
+            Object(await ok(RN1, "POST", "/jobs/take", runnerSeal)),
+            "job",
+          ),
+        ),
+        "agent",
+      );
+    expect(await agentOf()).toMatchObject({
+      login: "ann",
+      remote_control: true,
+    });
+    expect(await agentOf()).toEqual({
+      login: "bob",
+      name: "bob",
+      email: "bob@x.test",
+      budget: false,
+    });
+  });
+
   it("queues a wake asked for many times once", async () => {
     await buildWorld();
     const wake = {
