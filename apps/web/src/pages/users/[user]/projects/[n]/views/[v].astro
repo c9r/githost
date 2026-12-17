@@ -1,0 +1,11 @@
+---
+// A view of a person's Project (target URL `/users/<user>/projects/<n>/views/<v>`), GitHub's:
+// its board or table, with the address's unsaved changes (lib/projects/project-page.ts).
+import ProjectView from "../../../../../../components/projects/ProjectView.astro";
+import { projectPage } from "../../../../../../lib/projects/project-page";
+
+const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
+const page = await projectPage(Astro.locals.services, route, Astro.params.v ?? "", Astro.url);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<ProjectView page={page} base={`/users/${encodeURIComponent(page.project.ownerLogin)}/projects/${page.project.number}`} />

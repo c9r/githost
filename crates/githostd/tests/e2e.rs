@@ -1430,6 +1430,26 @@ fn a_remove_job_frees_a_folder_inside_the_agents_and_nothing_outside() {
     let a = push("rm6", "gone");
     assert_eq!(a["ok"], true, "{a}");
     assert_eq!(a["reclaimed"]["bytes"], 0);
+
+    // Another agent's folder beside this one, through a link: refused, untouched.
+    let sibling = r.home.join("agents/joe");
+    std::fs::create_dir_all(sibling.join("work")).unwrap();
+    std::fs::write(sibling.join("work/mine.txt"), "joe's\n").unwrap();
+    std::os::unix::fs::symlink("../joe", folder.join("joe")).unwrap();
+    for (id, path) in [("rm7", "joe/work"), ("rm8", "joe/work/mine.txt")] {
+        let a = push(id, path);
+        assert_eq!(a["ok"], false, "{path}: {a}");
+    }
+    assert!(sibling.join("work/mine.txt").exists());
+    // A link inside the folder is no way through either: nothing is removed through a link.
+    std::fs::create_dir_all(folder.join("real/sub")).unwrap();
+    std::os::unix::fs::symlink("real", folder.join("alias")).unwrap();
+    let a = push("rm9", "alias/sub");
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(folder.join("real/sub").is_dir());
+    let a = push("rm10", "real/sub");
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(!folder.join("real/sub").exists() && folder.join("real").is_dir());
 }
 
 #[test]

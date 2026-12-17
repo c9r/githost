@@ -1115,6 +1115,19 @@ describe("a view's grid", () => {
       ],
     );
     expect(h.groups[0]?.cells).toHaveLength(3);
+    // An unsaved layout: View 1, a saved table, drawn as a board gets Status's columns.
+    const asBoard = await ok(
+      call<Projects.Grid>(
+        projectOf(p.id),
+        owner,
+        "GET",
+        "/views/1/grid?layout=board",
+      ),
+    );
+    expect([
+      asBoard.applied.layout,
+      asBoard.columns.map((c) => c.name),
+    ]).toEqual(["board", ["No Status", "Todo", "In Progress", "Done"]]);
     // GitHub's view items: the saved filter, in order.
     await ok(
       call(projectOf(p.id), owner, "PATCH", "/views/" + n, { filter: "ship" }),
@@ -1132,5 +1145,243 @@ describe("a view's grid", () => {
       items.page.rows.length,
       items.page.after !== null,
     ]).toEqual([2, 1, true]);
+  });
+
+  it("draws a roadmap in one read: bars from date and iteration fields, spans over a whole group, markers' dates", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4802", OWNER, "Roadmap");
+    const P = projectOf(p.id);
+    const draft = async (title: string) =>
+      (
+        await ok(
+          call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }),
+        )
+      ).item.itemId;
+    const a = await draft("Alpha");
+    const b = await draft("Beta");
+    const c = await draft("Gamma");
+    const field = async (body: object) =>
+      (await ok(call<Projects.FramedField>(P, owner, "POST", "/fields", body)))
+        .field;
+    const start = await field({ name: "Start", dataType: "DATE" });
+    const launch = await field({ name: "Launch", dataType: "DATE" });
+    const sprint = await field({
+      name: "Sprint",
+      dataType: "ITERATION",
+      iteration: { startDate: "2026-12-14", duration: 14, iterations: [] },
+    });
+    const [s1, s2] = sprint.iteration?.iterations ?? [];
+    const set = (item: number, values: object[]) =>
+      ok(call(P, owner, "PATCH", "/items/" + String(item), { values }));
+    await set(a, [
+      { fieldId: start.fieldId, value: { date: "2026-12-10" } },
+      { fieldId: sprint.fieldId, value: { iterationId: s1?.id } },
+      { fieldId: launch.fieldId, value: { date: "2026-12-20" } },
+    ]);
+    await set(b, [
+      { fieldId: start.fieldId, value: { date: "2026-12-16" } },
+      { fieldId: sprint.fieldId, value: { iterationId: s2?.id } },
+    ]);
+    const v = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Plan",
+        layout: "roadmap",
+      }),
+    );
+    const n = String(v.view.number);
+    await ok(
+      call(P, owner, "PATCH", "/views/" + n, {
+        roadmap: {
+          startField: start.fieldId,
+          targetField: sprint.fieldId,
+          zoom: "month",
+          markers: [
+            { kind: "iteration", fieldId: sprint.fieldId },
+            { kind: "date", fieldId: launch.fieldId },
+            { kind: "milestone" },
+          ],
+        },
+      }),
+    );
+    const read = (query: string) =>
+      ok(
+        call<Projects.Roadmap>(
+          P,
+          owner,
+          "GET",
+          "/views/" + n + "/roadmap" + query,
+        ),
+      );
+    const r = await read("?perCell=2");
+    expect([r.role, r.views.map((x) => x.layout)]).toEqual([
+      "admin",
+      ["table", "roadmap"],
+    ]);
+    expect(r.applied.targetField).toBe(sprint.fieldId);
+    expect(r.groups).toHaveLength(1);
+    const g = r.groups[0];
+    // The span runs from the earliest start to the last day of the latest sprint, over all three.
+    expect([g?.count, g?.span]).toEqual([
+      3,
+      { start: "2026-12-10", target: "2027-01-10" },
+    ]);
+    expect(g?.rows.map((x) => [x.title, x.start, x.target])).toEqual([
+      ["Alpha", { date: "2026-12-10" }, { iteration: s1 }],
+      ["Beta", { date: "2026-12-16" }, { iteration: s2 }],
+    ]);
+    expect(g?.rows[0]?.dates).toEqual({
+      [String(launch.fieldId)]: "2026-12-20",
+    });
+    expect(r.iterations.map((x) => [x.fieldId, x.iterations.length])).toEqual([
+      [sprint.fieldId, 3],
+    ]);
+    // The group's next page: its one cell, "all".
+    const more = await read(
+      "?perCell=2&group=all&column=all&after=" +
+        encodeURIComponent(g?.after ?? ""),
+    );
+    expect(more.groups[0]?.rows.map((x) => [x.itemId, x.start])).toEqual([
+      [c, null],
+    ]);
+    // Unsaved markers: a milestone line only, so no iterations and no marker dates.
+    const m = await read("?markers=milestone");
+    expect([
+      m.applied.markers,
+      m.iterations.length,
+      m.groups[0]?.rows[0]?.dates,
+    ]).toEqual([[{ kind: "milestone" }], 1, {}]);
+    const bad = await call(
+      P,
+      owner,
+      "GET",
+      "/views/" + n + "/roadmap?markers=date:" + String(sprint.fieldId),
+    );
+    expect(bad.status).toBe(422);
+    // An unsaved target field, and one that can't be a bar's end.
+    const o = await read("?targetField=" + String(launch.fieldId));
+    expect(o.groups[0]?.span).toEqual({
+      start: "2026-12-10",
+      target: "2026-12-20",
+    });
+    const title = (
+      await ok(call<Projects.Framed>(P, owner, "GET", "/fields"))
+    ).fields.find((f) => f.name === "Title");
+    const refused = await call(
+      P,
+      owner,
+      "GET",
+      "/views/" + n + "/roadmap?targetField=" + String(title?.fieldId),
+    );
+    expect(refused.status).toBe(422);
+    // A view page: the roadmap for a saved roadmap, a grid when the query draws it as a table.
+    const page = (query: string) =>
+      ok(
+        call<Projects.ViewPage>(
+          P,
+          owner,
+          "GET",
+          "/views/" + n + "/page" + query,
+        ),
+      );
+    const asSaved = await page("?perCell=2");
+    expect([
+      asSaved.kind,
+      asSaved.kind === "roadmap" ? asSaved.roadmap.groups[0]?.span : undefined,
+    ]).toEqual(["roadmap", { start: "2026-12-10", target: "2027-01-10" }]);
+    const asTable = await page("?layout=table&from=2026-12-01&to=2026-12-31");
+    expect([
+      asTable.kind,
+      asTable.kind === "grid" ? asTable.grid.applied.layout : undefined,
+    ]).toEqual(["grid", "table"]);
+  });
+
+  it("slices a view by a field, counting each value under the filter, and sums its number fields per column, group and cell", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4803", OWNER, "Slices");
+    const P = projectOf(p.id);
+    const draft = async (title: string) =>
+      (
+        await ok(
+          call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }),
+        )
+      ).item.itemId;
+    const a = await draft("Alpha");
+    const b = await draft("Beta");
+    await draft("Gamma");
+    const field = async (body: object) =>
+      (await ok(call<Projects.FramedField>(P, owner, "POST", "/fields", body)))
+        .field;
+    const points = await field({ name: "Points", dataType: "NUMBER" });
+    const sprint = await field({
+      name: "Sprint",
+      dataType: "ITERATION",
+      iteration: { startDate: "2026-12-14", duration: 14, iterations: [] },
+    });
+    const [s1] = sprint.iteration?.iterations ?? [];
+    const set = (item: number, values: object[]) =>
+      ok(call(P, owner, "PATCH", "/items/" + String(item), { values }));
+    await set(a, [
+      { fieldId: points.fieldId, value: { number: 3 } },
+      { fieldId: sprint.fieldId, value: { iterationId: s1?.id } },
+    ]);
+    await set(b, [
+      { fieldId: points.fieldId, value: { number: 5 } },
+      { fieldId: sprint.fieldId, value: { iterationId: s1?.id } },
+    ]);
+    const v = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Sprint board",
+        layout: "board",
+      }),
+    );
+    const n = String(v.view.number);
+    const grid = (query: string) =>
+      ok(call<Projects.Grid>(P, owner, "GET", "/views/" + n + "/grid" + query));
+    // No slice and no sums until the view asks.
+    const plain = await grid("");
+    expect([
+      plain.slice,
+      plain.groups[0]?.sums,
+      plain.columns[0]?.sums,
+    ]).toEqual([null, null, null]);
+    await ok(
+      call(P, owner, "PATCH", "/views/" + n, {
+        sliceBy: sprint.fieldId,
+        fieldSums: { fields: [points.fieldId], count: true },
+      }),
+    );
+    const all = await grid("");
+    expect(
+      all.slice?.values.map((x) => [
+        x.key === "none" ? "none" : x.name,
+        x.count,
+      ]),
+    ).toEqual([
+      ["none", 1],
+      [s1?.title, 2],
+      [sprint.iteration?.iterations[1]?.title, 0],
+      [sprint.iteration?.iterations[2]?.title, 0],
+    ]);
+    expect([all.slice?.applied, all.total]).toEqual([null, 3]);
+    const pts = String(points.fieldId);
+    expect(all.groups[0]?.sums).toEqual({ count: 3, fields: { [pts]: 8 } });
+    // Every item is in "No Status": its column and cell sum the same.
+    expect(all.columns[0]?.sums).toEqual({ count: 3, fields: { [pts]: 8 } });
+    expect(all.groups[0]?.cells[0]?.sums).toEqual({
+      count: 3,
+      fields: { [pts]: 8 },
+    });
+    // The slice picks a value: counts stay the filter's, totals and sums are the slice's.
+    const one = await grid("?slice=" + encodeURIComponent(s1?.id ?? ""));
+    expect([
+      one.slice?.applied,
+      one.total,
+      one.slice?.values[1]?.count,
+    ]).toEqual([s1?.id, 2, 2]);
+    expect(one.groups[0]?.sums).toEqual({ count: 2, fields: { [pts]: 8 } });
+    const none = await grid(
+      "?slice=none&filter=" + encodeURIComponent("-title:Gamma"),
+    );
+    expect([none.total, none.slice?.values[0]?.count]).toEqual([0, 0]);
   });
 });

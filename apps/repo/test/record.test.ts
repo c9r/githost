@@ -13,6 +13,7 @@ import type {
   Granted,
 } from "@githost/engine/contract";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import { AGENT_IDS } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
 import { describe, expect, it, vi } from "vitest";
@@ -840,6 +841,8 @@ describe("record: whom a diff tells", () => {
     erin: 14,
     // The owner's agent named bob: a bare @bob in the owner's repository is this agent.
     "acme/bob": 90,
+    // An agent by its id's range (directory isAgentId): its mentions are kept, and heard.
+    "acme/scout": AGENT_IDS + 5,
   };
   const directory = (_owner: number, names: readonly string[]) =>
     Promise.resolve({
@@ -1538,6 +1541,90 @@ describe("record: whom a diff tells", () => {
       "mention",
       "File",
       "issues/wrap.md",
+    ]);
+  });
+  it("keeps on an issue file's comment the agents it mentions, heard when they hear the push's tell (program#379)", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  issue("issues/wrap.md", {
+                    front: { state: "open" },
+                    body: "Wrap it up.",
+                    added_by: commit(B, SECOND),
+                    changed_by: commit(B, SECOND),
+                  }),
+                ],
+                "diff",
+              ),
+            ),
+            full(
+              C,
+              index(
+                C,
+                [
+                  {
+                    path: "issues/wrap/2026-12-17-carol.md",
+                    project: "",
+                    kind: "comment",
+                    issue: "issues/wrap.md",
+                    title: "",
+                    front: {},
+                    body: "@acme/scout and @erin, can you take it?",
+                    body_truncated: false,
+                    oid: C,
+                    added_by: commit(C, SECOND, "12+carol@noreply.127.0.0.1"),
+                    changed_by: commit(C, SECOND, "12+carol@noreply.127.0.0.1"),
+                  },
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
+      const sql = access.context.sql;
+      const commentId =
+        RecordSql.selectListed(sql, "issues/wrap/2026-12-17-carol.md")
+          ?.comment_id ?? null;
+      const told = sql
+        .exec<{ seq: number }>(
+          "SELECT seq FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq DESC LIMIT 1",
+        )
+        .one().seq;
+      const before = IssuesSql.selectMentionsHeard(
+        sql,
+        commentId === null ? [] : [commentId],
+      );
+      const kept = IssuesSql.insertMentionsHeard(sql, [
+        { seq: told, accountId: AGENT_IDS + 5, at: T0 + 9, session: "s-9" },
+      ]);
+      const after = IssuesSql.selectMentionsHeard(
+        sql,
+        commentId === null ? [] : [commentId],
+      );
+      return { commentId, before, kept, after };
+    });
+    expect(out.commentId).not.toBeNull();
+    const id = out.commentId ?? 0;
+    // The agent only: erin, a person, reads the thread.
+    expect(out.before.get(id)).toEqual([
+      { accountId: AGENT_IDS + 5, heard: null },
+    ]);
+    expect(out.kept).toBe(1);
+    expect(out.after.get(id)).toEqual([
+      { accountId: AGENT_IDS + 5, heard: { at: T0 + 9, session: "s-9" } },
     ]);
   });
 });
@@ -5327,6 +5414,32 @@ describe("how sessions' transcripts are kept (GET /record/transcripts)", () => {
 });
 
 describe("a role's guide (GET /record/guide)", () => {
+  it("is checked without the engine, as a start asks before it's recorded: a role's name, a branch with commits (GET /record/guide/check)", async () => {
+    const said = (f: () => void): string => {
+      try {
+        f();
+        return "ok";
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    };
+    const out = await withCollab((access) => {
+      // collab-world's engine answers nothing: a check that read a file would fail otherwise.
+      const empty = said(() => RecordGuide.checkGuide(access, "lead"));
+      push(access, ZERO, A, T0);
+      return {
+        empty,
+        named: said(() => RecordGuide.checkGuide(access, "lead")),
+        bad: said(() => RecordGuide.checkGuide(access, "../lead")),
+      };
+    });
+    expect(out).toEqual({
+      empty: "its repository has no commits yet",
+      named: "ok",
+      bad: "role: a file's name in the roles folder",
+    });
+  });
+
   it("reads roles: as a plain relative folder, else the convention's", () => {
     const folder = (roles: unknown): string | null =>
       RecordConfig.rolesOf({ keys: { roles }, warnings: [] });

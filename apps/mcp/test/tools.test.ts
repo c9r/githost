@@ -160,6 +160,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     agent: { agent: "mona/scout" },
     set_goal: { agent: "scout", goal: null },
     stop_agent: { agent: "scout" },
+    remove_folder: { agent: "scout", path: "program/.git" },
     set_grant: {
       agent: "scout",
       grant: { permissions: { issues: "write" }, repositories: "all" },
@@ -629,6 +630,8 @@ function accountAnswer(s: Sent): Answer {
     };
   if (s.path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
+  if (s.path === "/remove" && s.method === "POST")
+    return { status: 202, body: { job: "j1" } };
   if (s.path === "/stop" && s.method === "PUT")
     return {
       status: 200,
@@ -2975,6 +2978,60 @@ describe("the issue tools", () => {
     ]);
   });
 
+  it("issue says when the agents a comment mentioned heard it: to a reader who isn't its author, only their own (program#379)", async () => {
+    const w = fakeWorld({
+      repo: (s) => {
+        const answer = repoAnswer(s);
+        if (!s.path.startsWith("/issues/7/page")) return answer;
+        const page = issuePage(s.path);
+        const mentioned: Issues.CommentVal = {
+          ...COMMENT,
+          mentioned: [
+            {
+              accountId: SCOUT,
+              heard: { at: Date.UTC(2026, 11, 3), session: "s-1" },
+            },
+            { accountId: 2 ** 40 + 9, heard: null },
+          ],
+        };
+        return {
+          ...answer,
+          body: {
+            ...page,
+            timeline: {
+              ...page.timeline,
+              head: [{ kind: "comment", comment: mentioned }],
+            },
+          },
+        };
+      },
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const items = at(
+      r.body,
+      "result",
+      "structuredContent",
+      "timeline",
+      "items",
+    );
+    // Mona didn't write it (102 did): she sees her own agent, heard, and not someone else's.
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: 9,
+        mentioned: [
+          {
+            login: "mona/scout",
+            heard_at: "2026-12-03T00:00:00.000Z",
+            heard_in: "s-1",
+          },
+        ],
+      }),
+    ]);
+  });
+
   it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
     const file = {
       path: "issues/flaky.md",
@@ -4559,9 +4616,75 @@ describe("the supervisor tools", () => {
         { id: SCOUT_SESSION.id, started_by: "mona", goal_set_by: "mona" },
       ],
     });
-    const list = w.repoCalls().find((c) => c.to === "account");
+    // No grant: it reaches what its roles do, and the version set_grant takes.
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      grant: null,
+      grant_version: 2,
+    });
+    const list = w
+      .repoCalls()
+      .find((c) => c.to === "account" && c.path.startsWith("/session/list"));
     expect(list?.name).toBe("a" + String(SCOUT));
     expect(list?.path).toBe("/session/list?limit=5");
+
+    // A grant comes back as set_grant takes it, its repositories by name; one gone is counted.
+    const granted = fakeWorld({
+      account: (s) =>
+        s.path === "/grant"
+          ? {
+              status: 200,
+              body: {
+                grant: {
+                  scopes: { contents: "write", issues: "read" },
+                  repos: [501, 999],
+                  refs: null,
+                  paths: null,
+                  expiresAt: null,
+                  makesRepos: false,
+                },
+                version: 7,
+                covers: null,
+              } satisfies Agents.GrantAnswer,
+            }
+          : accountAnswer(s),
+    });
+    const read = await callTool(
+      granted,
+      granted.accounts.person.token,
+      "agent",
+      { agent: "scout" },
+    );
+    expect(at(read.body, "result", "structuredContent")).toMatchObject({
+      grant_version: 7,
+      grant: {
+        permissions: { contents: "write", issues: "read" },
+        repositories: ["mona/kiosk"],
+        repositories_not_found: 1,
+        refs: null,
+        paths: null,
+        expires_at: null,
+        make_repositories: false,
+      },
+    });
+
+    // One the caller may not read leaves the grant out, and answers the rest.
+    const hidden = fakeWorld({
+      account: (s) =>
+        s.path === "/grant"
+          ? { status: 403, body: { type: "forbidden", message: "no" } }
+          : accountAnswer(s),
+    });
+    const shown = at(
+      (
+        await callTool(hidden, hidden.accounts.person.token, "agent", {
+          agent: "scout",
+        })
+      ).body,
+      "result",
+      "structuredContent",
+    );
+    expect(shown).toMatchObject({ agent: "mona/scout", state: "running" });
+    expect(shown).not.toHaveProperty("grant");
 
     const none = fakeWorld({ account: accountAnswer });
     const missing = await callTool(none, none.accounts.person.token, "agent", {
@@ -4936,6 +5059,44 @@ describe("the supervisor tools", () => {
       "/session/list?limit=1",
       "/transcripts/" + SCOUT_SESSION.id + "?from=0&limit=40000",
     ]);
+  });
+
+  it("transcript with save answers a download link and the command to save it, never its text (program#390)", async () => {
+    const until = Date.UTC(2026, 11, 17, 3, 0);
+    const w = fakeWorld({
+      account: (s) =>
+        s.path === "/transcripts/" + SCOUT_SESSION.id + "/whole/link"
+          ? {
+              status: 201,
+              body: {
+                key: "k_1",
+                until,
+                state: { ready: false, done: 0, of: 20, failed: null },
+              },
+            }
+          : accountAnswer(s),
+    });
+    const r = await callTool(w, w.accounts.person.token, "transcript", {
+      agent: "scout",
+      save: true,
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect(out).toMatchObject({
+      session: SCOUT_SESSION.id,
+      file: SCOUT_SESSION.id + ".jsonl",
+      expires_at: "2026-12-17T03:00:00.000Z",
+    });
+    expect(String(at(out, "url"))).toMatch(
+      new RegExp(
+        "/api/v3/users/mona/scout/sessions/" +
+          SCOUT_SESSION.id +
+          "/transcript\\.jsonl\\?key=k_1$",
+      ),
+    );
+    expect(String(at(out, "command"))).toContain(
+      "curl -sS -o " + SCOUT_SESSION.id + ".jsonl",
+    );
+    expect(out).not.toHaveProperty("text");
   });
 
   it("budget names the ledger's people; fund adds dollars as micro-dollars", async () => {

@@ -41,6 +41,67 @@ struct CoverReq {
     /// A rest's: its base's key, whose index lists what isn't written again.
     #[serde(default)]
     exclude: Option<String>,
+    /// A whole cover built as a flight (program cover-flight.md): written in parts at
+    /// `<prefix>/<n>` as it's made, so the clones waiting for it follow it then; `key` is unused.
+    #[serde(default)]
+    flight: Option<CoverFlight>,
+}
+
+/// Where a cover built as a flight goes, as RepoDomain planned it at the ask, and so where the clones
+/// waiting for it were told to follow: `prefix` (`<repo>/cover-<ms>-<uuid>`), its parts 1.. `size`
+/// bytes. Its flight's hash is sha256 of `<prefix>\nr2`, the key flight::begin gives an R2 flight.
+#[derive(Deserialize)]
+struct CoverFlight {
+    prefix: String,
+    size: u64,
+}
+
+/// Whether `prefix` names a cover's parts of `repo`: `<repo>/cover-<name>`, the name URL- and
+/// path-safe, as RepoDomain makes them.
+fn valid_cover_prefix(prefix: &str, repo: &str) -> bool {
+    prefix
+        .strip_prefix(repo)
+        .and_then(|p| p.strip_prefix("/cover-"))
+        .is_some_and(|n| {
+            !n.is_empty() && n.len() <= 80 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+/// What a flight's build passed on: its bytes, and the first PART0 + 1 of them, so a cover small
+/// enough that the flight kept it inline is still stored, as its one part.
+struct Tee<'a> {
+    inner: &'a mut dyn Write,
+    head: Vec<u8>,
+    total: u64,
+}
+
+impl Write for Tee<'_> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(b)?;
+        let keep = usize::try_from(crate::flight::PART0).unwrap_or(usize::MAX) + 1;
+        if self.head.len() < keep {
+            let take = n.min(keep - self.head.len());
+            self.head.extend_from_slice(&b[..take]);
+        }
+        self.total += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// How many parts a flight stores of a pack of `total` bytes, `size` its plan's (flight.rs
+/// store_parts: each part `part_len`, the last of PARTS_MAX taking the rest).
+fn parts_of(size: u64, total: u64) -> u32 {
+    use crate::flight::{PARTS_MAX, part_len};
+    let (mut n, mut at) = (0u32, 0u64);
+    while at < total {
+        at = at.saturating_add(if n + 1 == PARTS_MAX { u64::MAX } else { part_len(size, n) });
+        n += 1;
+    }
+    n
 }
 
 /// What a writer passed on, and the pack header's object count once 12 bytes have gone by.
@@ -103,6 +164,18 @@ fn spec_of(wants: Vec<ObjectId>, haves: Vec<ObjectId>) -> FetchSpec {
 /// its time filling packs, waiting for the gate and building.
 pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let r: CoverReq = serde_json::from_slice(body)?;
+    if let Some(fl) = &r.flight {
+        // A failure before its flight is known is said to whoever waits to follow it (main.rs
+        // awaited_flight), at once rather than when their wait runs out: they fall back.
+        let out = flown(cfg, repo, &r, fl);
+        if let Err(e) = &out {
+            let hash = crate::flight::sha256_hex(&format!("{}\nr2", fl.prefix));
+            if crate::flight::find(repo, &hash).is_none() {
+                crate::flight::note_unflown(repo, &hash, &e.to_string());
+            }
+        }
+        return out;
+    }
     if !valid_cover_key(&r.key, repo) {
         return Err(format!("{} isn't a cover's key", r.key).into());
     }
@@ -131,12 +204,9 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
     // The gate (flight.rs), once the fill has given its permit back: a cover is a whole clone's
     // pack, weighed as one. A job, so it waits as long as it takes.
     let filled = t.elapsed();
-    let _permit = crate::flight::builds().admit(
-        crate::flight::build_weight(crate::flight::objects_in(
-            &crate::objects_dir(cfg, repo).join("pack"),
-        )),
-        crate::flight::JOB_WAIT_CAP,
-    )?;
+    let _permit = crate::flight::builds().admit_job(crate::flight::build_weight(crate::flight::objects_in(
+        &crate::objects_dir(cfg, repo).join("pack"),
+    )))?;
     let admitted = t.elapsed();
     let up = Upload::new(
         cfg,
@@ -182,6 +252,98 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
         "key": r.key, "objects": objects, "bytes": bytes,
         "ms": {"fill": ms(filled), "wait": ms(admitted - filled), "build": ms(t.elapsed() - admitted)},
     }))
+}
+
+/// A whole cover built as a flight: led under its prefix's flight, its parts stored as it's written
+/// (flight.rs `fly`, through the gateway at `/internal/packs/<prefix>/<n>`), so a clone waiting for
+/// it reads the parts stored and asks the engine for the rest. The gate's permit as any cover's,
+/// waited for as a job's. → `{key: prefix, parted: {prefix, parts, total}, objects, bytes, ms}`.
+///
+/// No index is stored: a whole cover is never a base (a rest is never built on it) and only concat
+/// reads it, in the Worker.
+fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_json::Value> {
+    use crate::flight::{self, Start};
+    if !valid_cover_prefix(&fl.prefix, repo) {
+        return Err(format!("{} isn't a cover's prefix", fl.prefix).into());
+    }
+    if r.exclude.is_some() || r.index || !r.haves.is_empty() {
+        return Err("only a whole cover is built as a flight".into());
+    }
+    if fl.size == 0 || fl.size > flight::PART_MAX {
+        return Err(format!("a cover's parts are 1 to {} bytes", flight::PART_MAX).into());
+    }
+    let wants = oids(&r.roots, "a root")?;
+    if wants.is_empty() {
+        return Err("a cover of nothing".into());
+    }
+    let t = std::time::Instant::now();
+    let _using = ensure_packs(cfg, repo, &r.packs)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
+    let db = odb(cfg, repo)?;
+    let filled = t.elapsed();
+    let pack_dir = crate::objects_dir(cfg, repo).join("pack");
+    let start = flight::begin(flight::Plan {
+        repo: repo.to_owned(),
+        key: Some(fl.prefix.clone()),
+        r2: true,
+        weight: flight::build_weight(flight::objects_in(&pack_dir)),
+        bytes: flight::pack_bytes(&pack_dir),
+        // The clone it builds for, admitted as one: a job's longer cap would hold every clone of
+        // every repository behind it at the front of the builds queue (rev-eng). Busy fails it, and
+        // its followers fall back to the engine.
+        cap: flight::WAIT_CAP,
+        fetch: false,
+    })
+    .map_err(|b| b.to_string())?;
+    let admitted = t.elapsed();
+    match &start {
+        Start::Lead(..) => {}
+        Start::Follow(_) => {
+            start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |_| Ok(()))?;
+            return Err(format!("{} is being built already", fl.prefix).into());
+        }
+        Start::Alone(_, why) => return Err(format!("the cover's flight couldn't start ({why})").into()),
+    }
+    let mut built = crate::Built::default();
+    let mut made: Option<(ObjectId, Vec<u8>, u64)> = None;
+    let spec = spec_of(wants.clone(), Vec::new());
+    start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |w| {
+        let mut tee = Tee { inner: w, head: Vec::new(), total: 0 };
+        let checksum = write_pack_with(&db, &spec, None, None, None, &mut tee, &mut built)?;
+        made = Some((checksum, tee.head, tee.total));
+        Ok(())
+    })?;
+    let (checksum, head, total) = made.ok_or("the cover's build didn't run")?;
+    let objects = match head.get(..12) {
+        Some(h) if &h[..4] == b"PACK" => u32::from_be_bytes([h[8], h[9], h[10], h[11]]),
+        _ => return Err("the cover's pack has no header".into()),
+    };
+    let parts = if total <= flight::PART0 {
+        // The flight kept it inline, storing nothing: stored here, as its one part.
+        store_part(cfg, &fl.prefix, &head, total, &checksum)?;
+        1
+    } else {
+        parts_of(fl.size, total)
+    };
+    eprintln!("cover {repo}: {objects} objects, {total} bytes in {parts} parts at {}, from {} roots in {:?}", fl.prefix, wants.len(), t.elapsed());
+    let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    Ok(serde_json::json!({
+        "key": fl.prefix, "parted": {"prefix": fl.prefix, "parts": parts, "total": total},
+        "objects": objects, "bytes": total,
+        "ms": {"fill": ms(filled), "wait": ms(admitted - filled), "build": ms(t.elapsed() - admitted)},
+    }))
+}
+
+/// A small cover's one part, `<prefix>/0`, with the pack's total and trailer as a flight's last
+/// part carries them.
+fn store_part(cfg: &Cfg, prefix: &str, bytes: &[u8], total: u64, checksum: &ObjectId) -> Res<()> {
+    crate::gateway_http()
+        .put(format!("{}/internal/packs/{prefix}/0", cfg.gateway))
+        .header("x-githost-egress", &cfg.egress)
+        .header("x-githost-flight-total", &total.to_string())
+        .header("x-githost-flight-trailer", &checksum.to_string())
+        .send(bytes)?;
+    Ok(())
 }
 
 /// A cover's index, stored beside it at `<repo>/cover-<name>.idx`: required, since a rest can't be

@@ -676,6 +676,24 @@ const RELEASE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { bytes: "x" },
   ],
   [
+    "POST",
+    R_ + "/releases/:release_id/assets/uploads",
+    PIN_ + "/releases/1/assets/uploads?name=big.bin",
+    { size: 9 },
+  ],
+  [
+    "PUT",
+    R_ + "/releases/assets/:asset_id/parts/:n",
+    PIN_ + "/releases/assets/1/parts/1",
+    { bytes: "x" },
+  ],
+  [
+    "POST",
+    R_ + "/releases/assets/:asset_id/complete",
+    PIN_ + "/releases/assets/1/complete",
+    { parts: [{ part_number: 1, etag: "e1" }] },
+  ],
+  [
     "GET",
     R_ + "/releases/assets/:asset_id",
     PIN_ + "/releases/assets/1",
@@ -3388,6 +3406,13 @@ const CASES: readonly Case[] = [
         "person",
       ],
       [
+        "GET",
+        "/:session_id/transcript.jsonl",
+        "/" + SESSION + "/transcript.jsonl",
+        undefined,
+        "person",
+      ],
+      [
         "POST",
         "/:session_id/usage",
         "/" + SESSION + "/usage",
@@ -3736,6 +3761,12 @@ const CASES: readonly Case[] = [
         "/api/v3/users/:agent/stop",
         "/api/v3/users/mona/scout/stop",
         undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/remove",
+        "/api/v3/users/mona/scout/remove",
+        { path: "program/.git" },
       ],
       [
         "POST",
@@ -4103,7 +4134,7 @@ describe("each route's subrequest bound", () => {
         ]),
       ),
     ).toEqual({
-      "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id/logs": 3 + 4,
       "GET /actions/jobs/:job_id/summary": 3 + 2,
       "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
       "GET /actions/workflows": 3 + Actions.BOUNDS.listWorkflows,
@@ -4218,6 +4249,12 @@ describe("each route's subrequest bound", () => {
       "DELETE /releases/:release_id": 3 + Releases.BOUNDS.deleteRelease,
       "GET /releases/:release_id/assets": 3 + Releases.BOUNDS.listAssets,
       "POST /releases/:release_id/assets": 3 + Releases.BOUNDS.uploadAsset,
+      "POST /releases/:release_id/assets/uploads":
+        3 + Releases.BOUNDS.beginAssetUpload,
+      "PUT /releases/assets/:asset_id/parts/:n":
+        3 + Releases.BOUNDS.uploadAssetPart,
+      "POST /releases/assets/:asset_id/complete":
+        3 + Releases.BOUNDS.completeAssetUpload,
       "GET /releases/assets/:asset_id": 3 + Releases.BOUNDS.getAsset,
       "PATCH /releases/assets/:asset_id": 3 + Releases.BOUNDS.updateAsset,
       "DELETE /releases/assets/:asset_id": 3 + Releases.BOUNDS.deleteAsset,

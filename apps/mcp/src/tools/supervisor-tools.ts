@@ -28,6 +28,7 @@ import {
   accountsByLogins,
   agentsByLogins,
   namedByIds,
+  reposByIds,
   type Named,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -717,23 +718,28 @@ const agent: Tool = {
   name: "agent",
   title: "One report",
   description:
-    "How one of your reports stands: its state and live session, and its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work).",
+    "How one of your reports stands: its state and live session, its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "One report", ...READ },
   purpose: "session",
-  // The directory read, its sessions, their people's names.
-  bound: 3,
+  // Its grant is auth's `agents` route, as set_grant reads it.
+  otherPurposes: ["agents"],
+  // The directory read, its sessions, their people's names, its grant, its repositories' names.
+  bound: 5,
   write: false,
   async handler(a, ctx) {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
-    const list = await ctx.call("auth", (token) =>
-      SessionClient.listSessions(
-        at(ctx, token),
-        { accountId: report.id },
-        { before: null, limit: SESSIONS_SHOWN },
+    const [list, held] = await Promise.all([
+      ctx.call("auth", (token) =>
+        SessionClient.listSessions(
+          at(ctx, token),
+          { accountId: report.id },
+          { before: null, limit: SESSIONS_SHOWN },
+        ),
       ),
-    );
+      grantOf(ctx, report.id),
+    ]);
     const named = await namedByIds(
       ctx.directory,
       list.sessions.flatMap(sessionIds),
@@ -747,9 +753,69 @@ const agent: Tool = {
       since: live === undefined ? null : iso(live.since),
       session: live?.id ?? null,
       sessions: list.sessions.map((s) => sessionView(s, named)),
+      ...(held === undefined
+        ? {}
+        : {
+            grant_version: held.version,
+            grant:
+              held.grant === null
+                ? null
+                : await grantView(ctx.directory, held.grant),
+          }),
     });
   },
 };
+
+/** A report's grant and its version, or undefined where the caller may not read it (403, 404). */
+async function grantOf(
+  ctx: ToolContext,
+  id: number,
+): Promise<Agents.GrantView | undefined> {
+  try {
+    return await ctx.call(
+      "auth",
+      (token) => AgentsClient.getGrant(at(ctx, token), { accountId: id }),
+      "agents",
+    );
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return undefined;
+    throw error;
+  }
+}
+
+/**
+ * A grant as set_grant's `grant` takes it, so a caller can change one part and give the rest back:
+ * repositories by name (one directory read). One gone since, or not ready, is left out of
+ * `repositories` and counted in `repositories_not_found`.
+ */
+async function grantView(
+  directory: ToolContext["directory"],
+  grant: Agents.Grant,
+): Promise<Record<string, unknown>> {
+  let repositories: readonly string[] | "all" = "all";
+  let missing = 0;
+  if (grant.repos !== "all") {
+    const found = await reposByIds(directory, grant.repos);
+    repositories = grant.repos.flatMap((id) => {
+      const r = found.get(id);
+      return r === undefined ? [] : [r.owner + "/" + r.name];
+    });
+    missing = grant.repos.length - repositories.length;
+  }
+  return {
+    permissions: grant.scopes,
+    repositories,
+    ...(missing === 0 ? {} : { repositories_not_found: missing }),
+    refs: grant.refs,
+    paths: grant.paths,
+    expires_at: grant.expiresAt === null ? null : iso(grant.expiresAt),
+    make_repositories: grant.makesRepos,
+  };
+}
 
 // ---- start, set_goal, stop, renew ----
 
@@ -831,7 +897,7 @@ const startAgent: Tool = {
       making === null ? await reportOf(ctx, a) : await makeAgent(ctx, making);
     if (!isReport(report)) return report;
     const made = making !== null;
-    let started: Session.View;
+    let started: Session.Started;
     try {
       started = await ctx.call("auth", (token) =>
         SessionClient.startSession(
@@ -877,17 +943,37 @@ const startAgent: Tool = {
         state: started.state,
         runner: started.runner,
         resumes: started.resumes,
+        pending: started.pending,
       },
-      (made ? "Made and started " : "Started ") +
-        report.login +
-        " on runner " +
-        started.runner +
+      (made ? "Made " + report.login + ". " : "") +
         (started.state === "starting"
-          ? ": it starts when its runner takes it."
-          : "."),
+          ? startingWords(report.login, started.runner, started.pending)
+          : "Started " + report.login + " on runner " + started.runner + "."),
     );
   },
 };
+
+/**
+ * A start accepted and not yet running, said so it can't be read as running: what's still to do,
+ * how to watch it, and that one that can't finish says so (agents read this answer literally).
+ */
+function startingWords(
+  login: string,
+  runner: string,
+  pending: readonly Session.Pending[],
+): string {
+  const left = pending.map((p) =>
+    p === "guide" ? "its role's guide to read" : "its job to queue",
+  );
+  return (
+    "Accepted, not yet running: " +
+    login +
+    " is starting on runner " +
+    runner +
+    (left.length > 0 ? ", with " + left.join(" and ") + "," : "") +
+    " and runs when its runner takes it. Watch it with `agent`. A start that can't finish within ten minutes ends failed, `agent` says why, and its maker is told."
+  );
+}
 
 const setGoal: Tool = {
   name: "set_goal",
@@ -983,6 +1069,52 @@ const stopAgent: Tool = {
         : session.state === "ended"
           ? "Stopped."
           : "Stopped: it can change nothing on githost. Its session ends when its runner answers.",
+    );
+  },
+};
+
+const removeFolder: Tool = {
+  name: "remove_folder",
+  title: "Remove a folder from an agent's home",
+  description:
+    "Remove a folder from a report's home, as its runner sees it: `path` relative to the agent's own folder (a clone, a build's output, a cache), never the folder itself or anything outside it. For an agent whose disk is full, or whose permissions refuse `rm`: it runs while its session runs, and a container is started for it if none is up. Whoever may stop the agent may; never the agent itself. How it went, and how much it freed, reaches you and the agent as a delivery.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      path: {
+        type: "string",
+        maxLength: 1024,
+        description:
+          "The folder, relative to the agent's own: `program/.git`, `githost/target`. No `..`, not absolute.",
+      },
+    },
+    ["agent", "path"],
+  ),
+  annotations: {
+    title: "Remove a folder from an agent's home",
+    ...DESTRUCTIVE,
+  },
+  purpose: "session",
+  // The directory read, the remove.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const path = str(a, "path");
+    if (path === undefined || path === "")
+      return badArguments("path is required: a folder inside the agent's own");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const { job } = await ctx.call("auth", (token) =>
+      SessionClient.removeFolder(
+        at(ctx, token),
+        { accountId: report.id },
+        { path },
+      ),
+    );
+    return toolResult(
+      false,
+      { agent: report.login, path, job },
+      "Asked: its runner removes it, and you and the agent hear how it went, and how much it freed.",
     );
   },
 };
@@ -1429,8 +1561,12 @@ const renewAgent: Tool = {
         session: renewed.id,
         state: renewed.state,
         renews: renewed.renews,
+        pending: renewed.pending,
       },
-      "Renewed " + report.login + " on runner " + renewed.runner + ".",
+      "Renewed " +
+        report.login +
+        ". " +
+        startingWords(report.login, renewed.runner, renewed.pending),
     );
   },
 };
@@ -1444,7 +1580,7 @@ const transcript: Tool = {
   name: "transcript",
   title: "A report's transcript",
   description:
-    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it.",
+    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a download link, open 10 minutes, and a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole).",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1456,6 +1592,11 @@ const transcript: Tool = {
         type: "integer",
         minimum: 0,
         description: "The byte to read from (a read's `next`). Default 0.",
+      },
+      save: {
+        type: "boolean",
+        description:
+          "Save the whole transcript to a file instead: answers a download link and the command to run, never the transcript itself.",
       },
     },
     ["agent"],
@@ -1495,6 +1636,50 @@ const transcript: Tool = {
         );
     }
     const id = session;
+    if (a.save === true) {
+      const link = await ctx.call("auth", (token) =>
+        SessionClient.linkWholeTranscript(
+          at(ctx, token),
+          { accountId: report.id },
+          id,
+        ),
+      );
+      const url =
+        ctx.links +
+        "/api/v3/users/" +
+        report.login +
+        "/sessions/" +
+        id +
+        "/transcript.jsonl?key=" +
+        encodeURIComponent(link.key);
+      const file = id + ".jsonl";
+      return toolResult(
+        false,
+        {
+          agent: report.login,
+          session: id,
+          url,
+          expires_at: iso(link.until),
+          file,
+          // 202 while it's put together whole: asked again every 3 s, for 3 minutes at most.
+          command:
+            "for i in $(seq 60); do c=$(curl -sS -o " +
+            file +
+            " -w '%{http_code}' '" +
+            url +
+            '\'); [ "$c" = 200 ] && break; [ "$c" = 202 ] || { echo "HTTP $c"; break; }; sleep 3; done',
+        },
+        "Run `command` to save " +
+          report.login +
+          "'s transcript of session " +
+          id +
+          " to " +
+          file +
+          ". The link opens it until " +
+          (iso(link.until) ?? "") +
+          ".",
+      );
+    }
     const page = await ctx.call("auth", (token) =>
       SessionClient.getTranscript(
         at(ctx, token),
@@ -1803,6 +1988,7 @@ export {
   setGoal,
   setGrant,
   startAgent,
+  removeFolder,
   stopAgent,
   transcript,
 };

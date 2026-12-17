@@ -445,7 +445,9 @@ function idsParam(url: URL, name: string): number[] | null {
 
 /**
  * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
- * `verticalGroupBy` override the saved view (empty: none); `perCell`; `after` pages the groups, or
+ * `verticalGroupBy` override the saved view (empty: none); `layout` draws it as another layout
+ * would; `slice` picks a slice value; `perCell`;
+ * `after` pages the groups, or
  * `group`, `column` and `after` together page one cell.
  */
 function parseGridQuery(url: URL): Projects.GridQuery {
@@ -464,7 +466,9 @@ function parseGridQuery(url: URL): Projects.GridQuery {
   const after = p.get("after");
   if ((group === null) !== (column === null))
     return contract("group and column page one cell together");
+  const layout = p.get("layout");
   return {
+    layout: layout === null ? null : layoutOf(layout),
     filter: p.get("filter"),
     sortBy:
       sort === null
@@ -482,6 +486,7 @@ function parseGridQuery(url: URL): Projects.GridQuery {
     groupBy: idsParam(url, "groupBy"),
     verticalGroupBy: idsParam(url, "verticalGroupBy"),
     perCell,
+    slice: p.get("slice"),
     page:
       group !== null && column !== null
         ? after === null
@@ -490,6 +495,57 @@ function parseGridQuery(url: URL): Projects.GridQuery {
         : { groups: { after } },
   };
 }
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * GET /views/:n/page's query: the grid's (parseGridQuery), with a roadmap's `startField` and
+ * `targetField` overrides, `markers` (`milestone,iteration:12,date:13`; empty: none) and `from`/`to` (YYYY-MM-DD, together) for its milestones' window, unused
+ * by a board or a table.
+ */
+function parseViewPageQuery(url: URL): Projects.RoadmapQuery {
+  const p = url.searchParams;
+  const field = (name: string): number | null => {
+    const v = p.get(name);
+    return v === null ? null : id(Number(v), name);
+  };
+  const from = p.get("from");
+  const to = p.get("to");
+  if ((from === null) !== (to === null))
+    return contract("from and to give the window together");
+  if (from !== null && to !== null && (!DAY_RE.test(from) || !DAY_RE.test(to)))
+    return contract("from and to are YYYY-MM-DD");
+  const m = p.get("markers");
+  return {
+    ...parseGridQuery(url),
+    markers:
+      m === null
+        ? null
+        : m === ""
+          ? []
+          : m.split(",").map((x): Projects.RoadmapMarker => {
+              if (x === "milestone") return { kind: "milestone" };
+              const [kind, f] = x.split(":");
+              if (kind === "iteration" || kind === "date")
+                return { kind, fieldId: id(Number(f), "markers") };
+              return contract(
+                "markers are milestone, iteration:<fieldId> or date:<fieldId>, comma-separated",
+              );
+            }),
+    startField: field("startField"),
+    targetField: field("targetField"),
+    window: from !== null && to !== null ? { from, to } : null,
+  };
+}
+
+/**
+ * GET /views/:n/roadmap's query: the page's, with no columns (a group's next page is `group`,
+ * `column=all` and `after`).
+ */
+const parseRoadmapQuery = (url: URL): Projects.RoadmapQuery => ({
+  ...parseViewPageQuery(url),
+  verticalGroupBy: null,
+});
 
 /** GET /views/:n/items: `first` (≤ MAX_PAGE) and `after`. */
 function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
@@ -502,6 +558,8 @@ function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
 
 export {
   parseGridQuery,
+  parseRoadmapQuery,
+  parseViewPageQuery,
   parseViewItemsQuery,
   parseViewCreate,
   parseViewPatch,

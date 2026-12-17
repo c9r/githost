@@ -12,7 +12,7 @@ import {
   listReceivedInvitations,
 } from "../src/invitations.ts";
 import { cursorOf } from "../src/page.ts";
-import { MONA, ORG, mona, stranger, within, world } from "./fakes.ts";
+import { AGENT, MONA, ORG, mona, stranger, within, world } from "./fakes.ts";
 
 const status = (n: number) => (e: unknown) =>
   e instanceof HttpError && e.status === n;
@@ -47,6 +47,16 @@ void describe("received invitations", () => {
       [[invitationId(MONA, 12), "mona/kiosk", "stranger", "mona", "read"]],
     );
     assert.equal(page.next, cursorOf("invitations", "next"));
+    within(counts, BOUNDS.listReceivedInvitations, 2);
+  });
+
+  void it("names each invitation's own invitee: a person's list holds their agents' too", async () => {
+    const { deps, counts } = world(mona);
+    const page = await listReceivedInvitations(deps, {});
+    assert.deepEqual(
+      page.items.map((i) => [i.id, i.invitee.id, i.invitee.login !== "ghost"]),
+      [[invitationId(MONA, 15), AGENT, true]],
+    );
     within(counts, BOUNDS.listReceivedInvitations, 2);
   });
 

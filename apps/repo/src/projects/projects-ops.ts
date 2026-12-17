@@ -1383,8 +1383,9 @@ async function grid(
   number: number,
   query: Projects.GridQuery,
 ): Promise<Projects.Grid> {
-  const { project } = await allowed(ctx, "read");
-  const view = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  const { project, role } = await allowed(ctx, "read");
+  const views = ProjectsSql.selectViews(ctx.sql);
+  const view = views.find((v) => v.number === number) ?? notFound();
   const fields = ProjectsSql.selectFields(ctx.sql);
   // Overrides are checked as a saved view's would be: a field here, groupable, one at most.
   checkView(fields, {
@@ -1401,7 +1402,70 @@ async function grid(
     items: ProjectsSql.selectLiveItems(ctx.sql),
     callerLogin: ctx.caller?.login,
     now: ctx.now,
+    role,
+    views,
   });
+}
+
+/**
+ * A roadmap's one read (projects-grid.ts roadmap): the grid's, one column, with bars, spans, marker
+ * dates, iterations and milestones. The Tenant (1), whatever the items.
+ */
+async function roadmap(
+  ctx: ProjectContext,
+  number: number,
+  query: Projects.RoadmapQuery,
+): Promise<Projects.Roadmap> {
+  const { project, role } = await allowed(ctx, "read");
+  const views = ProjectsSql.selectViews(ctx.sql);
+  const view = views.find((v) => v.number === number) ?? notFound();
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  // Overrides are checked as a saved view's would be: start and target date or iteration fields.
+  checkView(fields, {
+    ...view,
+    sortBy: query.sortBy ?? view.sortBy,
+    groupBy: query.groupBy ?? view.groupBy,
+    verticalGroupBy: [],
+    roadmap: {
+      ...view.roadmap,
+      startField: query.startField ?? view.roadmap.startField,
+      targetField: query.targetField ?? view.roadmap.targetField,
+      markers: query.markers ?? view.roadmap.markers,
+    },
+  });
+  return ProjectsGrid.roadmap({
+    project,
+    fields,
+    view,
+    query,
+    items: ProjectsSql.selectLiveItems(ctx.sql),
+    callerLogin: ctx.caller?.login,
+    now: ctx.now,
+    role,
+    views,
+  });
+}
+
+/**
+ * A view page's one read (roadmap-ux): the roadmap when the applied layout (the query's, else the
+ * view's) is a roadmap, else the grid, so the web needn't know the saved layout before it reads.
+ * The Tenant (1), as either.
+ */
+async function page(
+  ctx: ProjectContext,
+  number: number,
+  query: Projects.RoadmapQuery,
+): Promise<Projects.ViewPage> {
+  const view = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  return (query.layout ?? view.layout) === "roadmap"
+    ? {
+        kind: "roadmap",
+        roadmap: await roadmap(ctx, number, {
+          ...query,
+          verticalGroupBy: null,
+        }),
+      }
+    : { kind: "grid", grid: await grid(ctx, number, query) };
 }
 
 /** GitHub's view items (GET …/views/{n}/items): the view's filter, in its order, a page. */
@@ -1410,8 +1474,9 @@ async function viewItems(
   number: number,
   q: Projects.ViewItemsQuery,
 ): Promise<Projects.FramedItems> {
-  const { project } = await allowed(ctx, "read");
-  const view = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  const { project, role } = await allowed(ctx, "read");
+  const views = ProjectsSql.selectViews(ctx.sql);
+  const view = views.find((v) => v.number === number) ?? notFound();
   const fields = ProjectsSql.selectFields(ctx.sql);
   const got = ProjectsGrid.viewItems(
     {
@@ -1421,6 +1486,8 @@ async function viewItems(
       items: ProjectsSql.selectLiveItems(ctx.sql),
       callerLogin: ctx.caller?.login,
       now: ctx.now,
+      role,
+      views,
     },
     q,
   );
@@ -1440,6 +1507,8 @@ export type {
 };
 export {
   grid,
+  page,
+  roadmap,
   viewItems,
   createView,
   deleteView,

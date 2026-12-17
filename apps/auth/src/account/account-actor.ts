@@ -67,6 +67,7 @@ async function receiveAccountMessage(
     case "credential/ending":
     case "credential/ending-notice":
       return await CredentialActor.receive(access, message);
+    case "session/prepare":
     case "session/listed":
     case "session/line":
     case "session/stop":
@@ -81,6 +82,7 @@ async function receiveAccountMessage(
       return await UsageActor.receive(access, message);
     case "transcript/retention":
     case "transcript/merge":
+    case "transcript/whole":
       return await TranscriptActor.receive(access, message);
   }
 }

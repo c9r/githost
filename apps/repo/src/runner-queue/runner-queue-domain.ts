@@ -45,6 +45,7 @@ import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
 import * as UnansweredActor from "./jobs/unanswered-actor.ts";
 import * as UntakenActor from "./jobs/untaken-actor.ts";
+import * as AnswerActor from "./jobs/answer-actor.ts";
 import * as DiskOps from "./disk/disk-ops.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
 import * as OutboxSql from "./outbox/outbox-sql.ts";
@@ -73,6 +74,7 @@ type RunnerQueueMessage =
   | BootActor.Message
   | ForgetActor.Message
   | UntakenActor.Message
+  | AnswerActor.Message
   | UnansweredActor.Message;
 
 async function receive(
@@ -88,6 +90,8 @@ async function receive(
       return ForgetActor.receive(access, message);
     case "jobs/untaken":
       return UntakenActor.receive(access, message);
+    case "jobs/answer":
+      return AnswerActor.receive(access, message);
     case "jobs/unanswered":
       return UnansweredActor.receive(access, message);
     default:
@@ -102,6 +106,7 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...BootActor.policies,
   ...ForgetActor.policies,
   ...UntakenActor.policies,
+  ...AnswerActor.policies,
   ...UnansweredActor.policies,
 };
 
@@ -304,7 +309,12 @@ class RunnerQueueDomain extends DurableObject<Env> {
         if (context.entity.kind === "container")
           await BootActor.renewPlace(context, now);
         if (report.disk_free !== undefined)
-          await DiskOps.noteFree(context, report.disk_free, now);
+          await DiskOps.noteFree(
+            context,
+            report.disk_free,
+            report.disk_total,
+            now,
+          );
         return json(out.answer);
       }
       case "POST /ran": {

@@ -15,7 +15,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { answerWithin, client, tablePages } from "../../scripts/backup.ts";
+import {
+  answerWithin,
+  client,
+  exportFresh,
+  exportRepo,
+  tablePages,
+} from "../../scripts/backup.ts";
 
 /** A server that answers the nth request to it with `answer(n, body)`, and what each request carried. */
 async function serve(
@@ -194,7 +200,7 @@ void test("a backup stopped mid-export drops its export before it exits", async 
         res.writeHead(201, { "content-type": "application/json" }).end(
           JSON.stringify({
             id: "x",
-            packs: [{ key: "p.pack" }],
+            packs: [{ key: "p.pack", bytes: 1_000_000 }],
             tables: [],
             prefixes: [],
           }),
@@ -238,6 +244,105 @@ void test("a backup stopped mid-export drops its export before it exits", async 
       seen.includes("DELETE /api/repos/o%2Fn/export/x"),
       `the export was dropped: ${seen.join(", ")}`,
     );
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("a pack that comes short fails its export at once, and the export is dropped", async () => {
+  // A pack collected under its download (the snapshot's hold lapsed) ends the stream early; verify
+  // would catch it only after the whole export. The manifest says each pack's length.
+  const seen: string[] = [];
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    req.on("end", () => {
+      seen.push(`${req.method ?? ""} ${req.url ?? ""}`);
+      if (req.method === "POST")
+        res.writeHead(201, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            id: "x",
+            packs: [{ key: "p.pack", bytes: 10 }],
+            tables: [],
+            prefixes: [],
+          }),
+        );
+      else if (req.method === "DELETE") res.writeHead(204).end();
+      else res.writeHead(200).end("PACK");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const dir = mkdtempSync(join(tmpdir(), "backup-short-"));
+  try {
+    await assert.rejects(
+      exportRepo(
+        client(`http://127.0.0.1:${String(port)}`, "t"),
+        "o/n",
+        join(dir, "out"),
+      ),
+      /packs\/p\.pack: 4 bytes came, the export lists 10/,
+    );
+    assert.ok(
+      seen.includes("DELETE /api/repos/o%2Fn/export/x"),
+      seen.join(", "),
+    );
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("an export dropped mid-run (a deploy's upgrade) is tried once more on a fresh one, and only that", async () => {
+  // export-upgrade drops a snapshot a deploy outlived; its next read answers 404 "no such export".
+  // The fresh export here then fails another way (a short pack), which shows it was really tried,
+  // and that another failure isn't tried again.
+  const seen: string[] = [];
+  let posts = 0;
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    req.on("end", () => {
+      const url = req.url ?? "";
+      seen.push(`${req.method ?? ""} ${url}`);
+      if (req.method === "POST") {
+        posts++;
+        res.writeHead(201, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            id: posts === 1 ? "first" : "second",
+            packs: [{ key: "p.pack", bytes: 10 }],
+            tables: [],
+            prefixes: [],
+          }),
+        );
+      } else if (req.method === "DELETE") res.writeHead(404).end();
+      else if (url.includes("/export/first/"))
+        res.writeHead(404, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            type: "not-found",
+            message: "no such export: it may have expired",
+          }),
+        );
+      else res.writeHead(200).end("PACK");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const dir = mkdtempSync(join(tmpdir(), "backup-fresh-"));
+  const c = client(`http://127.0.0.1:${String(port)}`, "t");
+  try {
+    await assert.rejects(
+      exportFresh(c, "o/n", join(dir, "out")),
+      /4 bytes came, the export lists 10/,
+    );
+    assert.equal(posts, 2);
+    // Both exports are let go; the dropped one's DELETE answers 404, which is fine.
+    for (const id of ["first", "second"])
+      assert.ok(
+        seen.includes(`DELETE /api/repos/o%2Fn/export/${id}`),
+        seen.join(", "),
+      );
   } finally {
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));

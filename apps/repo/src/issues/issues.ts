@@ -125,9 +125,27 @@ interface IssueFile {
   readonly truncated: boolean;
 }
 
+/**
+ * Where an imported issue or comment came from (issues-import.ts): the commit, the identity it
+ * named, and how githost credited it. `push`: the commit's verified pusher is the account its author
+ * names. `mapped`: the owner's identity mapping, committed at `mappedIn`, names the account.
+ * `placeholder`: the owner's imported identity of that name. `ghost`: none of these.
+ */
+interface IssueImportedFrom {
+  /** The issue file, for the issue; absent for a comment. */
+  readonly path?: string | undefined;
+  readonly sha: string | null;
+  /** The identity as the commit wrote it: `name <email>`. */
+  readonly identity: string;
+  readonly credit: "push" | "mapped" | "placeholder" | "ghost";
+  readonly mappedIn: string | null;
+}
+
 interface IssueVal extends IssueDef, Repo.Versioned {
   /** Absent for an issue that isn't a file (record/record-numbers.ts reads one by its number). */
   readonly file?: IssueFile | undefined;
+  /** Absent for an issue that wasn't imported from a file. */
+  readonly importedFrom?: IssueImportedFrom | undefined;
   /** True for a pull request's issue part. Its pull fields come from the pulls aspect. */
   readonly isPull: boolean;
   readonly authorRelation: IssueAuthorRelation;
@@ -326,6 +344,8 @@ interface ReachMark {
 interface CommentVal extends CommentRef, CommentDef, Repo.Versioned {
   /** Absent for a comment that isn't a file. */
   readonly file?: IssueFile | undefined;
+  /** Absent for a comment that wasn't imported. */
+  readonly importedFrom?: IssueImportedFrom | undefined;
   readonly authorRelation: IssueAuthorRelation;
   readonly reactions: IssueReactionCounts;
   readonly createdAt: Repo.Millis;
@@ -884,6 +904,7 @@ export type {
   IssueRef as Ref,
   IssueDef as Def,
   IssueFile as File,
+  IssueImportedFrom as ImportedFrom,
   IssueVal as Val,
   IssueSubIssues as SubIssues,
   IssueTypeVal as TypeVal,
