@@ -4933,3 +4933,60 @@ describe("each route's calls, within its row", () => {
     expect(moved).toEqual([]);
   });
 });
+
+describe("an agent's machine (program#394)", () => {
+  const open = async (
+    as: FixtureAccount | "agent",
+    path = "/machine/ls?path=",
+  ): Promise<{ status: number; type: unknown }> => {
+    const answer = await call(AGENT, await seal(as), "GET", path, null).catch(
+      () => ({ status: 0, body: null }),
+    );
+    return { status: answer.status, type: field(answer.body, "type") };
+  };
+
+  it("opens only for a person who may steer it, only while it runs, and records each arrival", async () => {
+    await world();
+    const id = await started();
+    // Not running yet: no machine to open.
+    expect(await open("person")).toMatchObject({ status: 409, type: "not-running" });
+    await move(moveOf(id, 1, "running"));
+    // Nobody else's, and never the agent's own.
+    expect((await open("stranger")).status).toBe(404);
+    expect((await open("agent")).status).toBe(404);
+    // Its person: carried to the runner's queue (the test's stand-in answers 204), its answer as it came.
+    expect((await open("person")).status).toBe(204);
+    const acts = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 50)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "machine"),
+    );
+    expect(acts.map((e) => [e.who?.id, e.after?.["op"], e.after?.["session"]])).toEqual([
+      [ACCOUNTS.person, "open", id],
+    ]);
+    // A file read to show it isn't recorded; nor is a path, ever.
+    await open("person", "/machine/file?path=notes%2Fsecret.md");
+    const after = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 50).filter((r) => r.entry.what === "machine"),
+    );
+    expect(after).toHaveLength(1);
+    expect(JSON.stringify(after)).not.toContain("secret");
+  });
+
+  it("running on someone's Claude login, opens only for that person", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await runInDurableObject(stubOf("agent"), (_i, state) => {
+      SessionSql.setRemoteControl(state.storage.sql, AGENT, {
+        by: ACCOUNTS.person,
+        at: Date.now(),
+      });
+    });
+    expect(await open("admin")).toMatchObject({
+      status: 403,
+      type: "machine-login-person-only",
+    });
+    expect((await open("person")).status).toBe(204);
+  });
+});
