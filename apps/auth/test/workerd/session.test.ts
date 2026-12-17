@@ -1133,11 +1133,29 @@ describe("starting", () => {
     expect(renew.status).toBe(202);
     const second = text(renew.body, "id");
     // The renewal is never answered: its queue says the old one may still run, and the new one failed.
-    // The new one settles first, as the queue sends them: an agent has one live session.
+    // The queue sends the new one's end first, but a retry can put it behind: the old one's move is
+    // refused, retryably, until that end lands (an agent has one live session).
+    const early = await call(
+      AGENT,
+      await serviceSeal("auth", "runner-queue/moved", { for: AGENT }),
+      "POST",
+      "/session/moved",
+      moveOf(first, 2, "running", { why: Inbound.NOT_RENEWED }),
+    );
+    expect(early.status).toBe(503);
     await move(
       moveOf(second, 1, "ended", { why: "failed: its runner took it and never answered" }),
     );
     await move(moveOf(first, 2, "running", { why: Inbound.NOT_RENEWED }));
+    // Whoever made it hears the renewal didn't start, and that the old session goes on.
+    expect(await makerHeard()).toEqual([
+      expect.stringContaining("couldn't start"),
+      "mona/scout is back at work in its session: its renewal got no answer, so that one goes on",
+    ]);
+    expect((await startMoments()).slice(-2)).toEqual([
+      expect.objectContaining({ moment: "failed", why: "start" }),
+      { moment: "resumed", why: null, detail: null },
+    ]);
     const list = await call(AGENT, await seal("person"), "GET", "/session/list", null);
     expect(field(list.body, "sessions")).toMatchObject([
       { id: second, state: "ended" },
