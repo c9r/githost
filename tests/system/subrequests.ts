@@ -15,6 +15,13 @@
 // the largest of their bounds). An alarm is held to its Domain's alarm budget; anything a table
 // doesn't cover (a cron, a queue batch, an RPC, a Worker with no table) to its Worker's declared
 // bound, which its `limits.subrequests` is built from.
+//
+// One thing the trace gets wrong: within one Durable Object, workerd parents a call its running
+// alarm makes under a request the object took meanwhile, and nothing in the span (its ids, its
+// attributes) tells the two apart. So a request's calls that start while an alarm of its Worker runs
+// are shared: the request is held to its bound on its own calls alone, and the request and the
+// alarms beside it together to the sum of their bounds. Neither can then hide a call over its
+// bound, since whichever of them really made it, the pair's total exceeds theirs (#74).
 import { RESOURCES } from "../../config/all-resources.ts";
 import { type Role, WORKERS } from "../../config/workers.ts";
 import { COUNT_QUERY } from "../../scripts/workers.ts";
@@ -94,34 +101,11 @@ export interface Invocation {
    * start of its object's id, so two calls can be told apart (the trace doesn't name the class).
    */
   readonly calls: readonly string[];
+  /** When each of `calls` started, in the trace's ms. */
+  readonly callsAt: readonly number[];
   /** When it started, and ended (null while running), in the trace's ms. */
   readonly start: number;
   readonly end: number | null;
-}
-
-/**
- * Routes whose count may include calls the trace mis-parents, while the attribution can't yet tell
- * them apart, by route (`<role> <METHOD> <path>`). Within one Durable Object, workerd parents a call
- * its running alarm makes under a request the object took meanwhile, so a request that overlaps an
- * alarm can look over its bound with calls that aren't its own. Such a request is waived only when
- * an alarm of its Worker ran during it; otherwise it's held to its bound as any other. Each waiver
- * names its cause and owner, and goes once the count credits each call to the invocation that
- * started it.
- */
-const WAIVERS: Readonly<Record<string, { cause: string; owner: string }>> = {
-  "repo POST /pulls/:number(\\d+)/reviews": {
-    cause:
-      "the Repo's alarm delivering what opening the pull request recorded, while the review waits for its line comments' hunks; the review itself makes at most 4 calls, one after another (can(), a fork head's loan, the engine, the teams it mentions)",
-    owner: "plat-record",
-  },
-};
-
-/** A request over its bound that a waiver covers, with an alarm of its Worker running during it. */
-export interface Waived {
-  readonly invocation: Invocation;
-  readonly bound: number;
-  readonly cause: string;
-  readonly owner: string;
 }
 
 /** An invocation over its bound, or one no table covers. */
@@ -130,14 +114,14 @@ export interface Excess {
   /** What it was held to, and why. */
   readonly bound: number;
   readonly by: string;
+  /** For a request held with the alarms beside it: the calls that count, its own and theirs. */
+  readonly counted?: number | undefined;
 }
 
 /** What a count found. */
 export interface Count {
   readonly invocations: readonly Invocation[];
   readonly over: readonly Excess[];
-  /** Requests over their bound that a waiver covers (see WAIVERS), reported, not failed. */
-  readonly waived: readonly Waived[];
   /** Fetches no route of their Worker's table matched (the table is missing a route). */
   readonly unrouted: readonly Invocation[];
   /** Each Worker's routes no invocation reached, `<role> <METHOD> <path>`. */
@@ -149,7 +133,7 @@ SELECT i.span_id AS id, i.service AS worker, i.name AS name,
        json_extract(i.attributes, '$."url.full"') AS url,
        i.start_ms AS start, i.duration_ms AS duration,
        (SELECT group_concat(c.name || coalesce('@' ||
-                 substr(json_extract(c.attributes, '$.objectId'), 1, 12), ''), ' ') FROM spans c
+                 substr(json_extract(c.attributes, '$.objectId'), 1, 12), '') || '~' || c.start_ms, ' ') FROM spans c
          WHERE c.trace_id = i.trace_id AND c.parent_id = i.span_id
            AND c.name NOT LIKE 'durable_object_storage%') AS calls
 FROM spans i
@@ -204,31 +188,31 @@ export async function countSubrequests(base: string): Promise<Count> {
       `the serve's trace answered ${String(res.status)}: ${JSON.stringify(body).slice(0, 300)} (is it a counting serve, GITHOST_COUNT_SUBREQUESTS=1?)`,
     );
   const invocations: Invocation[] = rows.map((r) => {
-    const calls = r.calls === null || r.calls === "" ? [] : r.calls.split(" ");
+    // Each call is `name~start`: the name has no `~`, and its start is the trace's ms.
+    const each = r.calls === null || r.calls === "" ? [] : r.calls.split(" ");
+    const calls = each.map((c) => c.slice(0, c.lastIndexOf("~")));
+    const callsAt = each.map((c) => Number(c.slice(c.lastIndexOf("~") + 1)));
     return {
       worker: r.worker,
       name: r.name,
       url: r.url,
       subrequests: calls.length,
       calls,
+      callsAt,
       start: r.start,
       end: r.duration === null ? null : r.start + r.duration,
     };
   });
-  const alarms = invocations.filter((i) => i.name === "alarm");
-  /** Whether an alarm of `inv`'s Worker ran at some point while `inv` did. */
-  const alarmDuring = (inv: Invocation): boolean =>
-    alarms.some(
-      (a) =>
-        a !== inv &&
-        a.worker === inv.worker &&
-        a.start <= (inv.end ?? Infinity) &&
-        inv.start <= (a.end ?? Infinity),
-    );
-  const waived: Waived[] = [];
+  return holdCount(invocations);
+}
+
+/** Hold each invocation to its bound: the count's judgment, apart from reading the trace. */
+export function holdCount(invocations: readonly Invocation[]): Count {
   const over: Excess[] = [];
   const unrouted: Invocation[] = [];
   const reached = new Set<Route>();
+  /** Each counted invocation's bound, and why. */
+  const held = new Map<Invocation, { bound: number; by: string }>();
   for (const inv of invocations) {
     const role = roleOf(inv.worker);
     if (role === undefined) continue; // Miniflare's own services
@@ -250,24 +234,52 @@ export async function countSubrequests(base: string): Promise<Count> {
       bound = table.alarm;
       by = `${role}'s alarm budget`;
     }
-    if (inv.subrequests > bound) {
-      const waiver = WAIVERS[`${role} ${by}`];
-      if (waiver !== undefined && alarmDuring(inv))
-        waived.push({ invocation: inv, bound, ...waiver });
-      else over.push({ invocation: inv, bound, by });
+    held.set(inv, { bound, by });
+  }
+  const alarms = invocations.filter((i) => i.name === "alarm" && held.has(i));
+  for (const [inv, { bound, by }] of held) {
+    // An alarm's calls are its own: the trace never parents a request's under it.
+    const beside =
+      inv.name === "alarm"
+        ? []
+        : alarms.filter(
+            (a) =>
+              a.worker === inv.worker &&
+              a.start <= (inv.end ?? Infinity) &&
+              inv.start <= (a.end ?? Infinity),
+          );
+    const during = (t: number): boolean =>
+      beside.some((a) => a.start <= t && t <= (a.end ?? Infinity));
+    const own = inv.callsAt.filter((t) => !during(t)).length;
+    if (own > bound) {
+      over.push({ invocation: inv, bound, by });
+      continue;
     }
+    if (own === inv.subrequests) continue;
+    // Some of its calls may be an alarm's: together, the request and the alarms beside it.
+    const counted =
+      inv.subrequests + beside.reduce((n, a) => n + a.subrequests, 0);
+    const together =
+      bound + beside.reduce((n, a) => n + (held.get(a)?.bound ?? 0), 0);
+    if (counted > together)
+      over.push({
+        invocation: inv,
+        bound: together,
+        by: `${by}, with ${String(beside.length)} alarm(s) of ${inv.worker} running beside it`,
+        counted,
+      });
   }
   const unreached: string[] = [];
   for (const [role, table] of Object.entries(TABLES))
     for (const r of table.routes.flat())
       if (!reached.has(r)) unreached.push(`${role} ${r.method} ${r.path}`);
-  return { invocations, over, waived, unrouted, unreached };
+  return { invocations, over, unrouted, unreached };
 }
 
 /**
  * Wait until no alarm has run for half a second on the counting serve at `base`, or ten seconds. A
- * test that writes just after a push (whose CI dispatch an alarm sends) waits first, so the trace
- * doesn't count the alarm's calls against its request (see WAIVERS) and the bound stays strict.
+ * test that writes just after a push (whose CI dispatch an alarm sends) waits first, so its
+ * request's calls are all its own and are held to its bound alone, not shared with the alarm.
  */
 export async function alarmsQuiet(base: string): Promise<void> {
   const end = Date.now() + 10_000;
@@ -335,7 +347,8 @@ export function describeCount(c: Count): string {
     `${i.worker} ${i.name} ${i.url ?? ""}: ${String(i.subrequests)} (${i.calls.join(", ")})`;
   return [
     ...c.over.map(
-      (e) => `over: ${line(e.invocation)}, bound ${String(e.bound)} (${e.by})`,
+      (e) =>
+        `over: ${line(e.invocation)}${e.counted === undefined ? "" : `, ${String(e.counted)} with the alarms'`}, bound ${String(e.bound)} (${e.by})`,
     ),
     ...c.unrouted.map((i) => `in no route table: ${line(i)}`),
   ].join("\n");
@@ -350,10 +363,6 @@ export function summarizeCount(c: Count): string[] {
   }
   return [
     ...[...most].map(([k, n]) => `${k}: ${String(n)}`),
-    ...c.waived.map(
-      (w) =>
-        `waived (${w.owner}): ${w.invocation.worker} ${w.invocation.name} ${w.invocation.url ?? ""}: ${String(w.invocation.subrequests)} (${w.invocation.calls.join(", ")}), bound ${String(w.bound)}: ${w.cause}`,
-    ),
     `${String(c.unreached.length)} routes not reached`,
   ];
 }
