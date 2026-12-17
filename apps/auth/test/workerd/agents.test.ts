@@ -589,6 +589,40 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
     expect(web.status).toBe(403);
   });
 
+  it("puts back the person's choice the backup kept, theirs still; no one else writes one (#105)", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    const id = await restored("builder", "mona");
+    const kept = { by: ACCOUNTS.person, at: 1_000, grant: grant([7]).grant };
+    // An agent's id is no person's choice.
+    const byAgent = await at(id, "PUT", "/grant", {
+      ...grant([7]),
+      chosen: { ...kept, by: ACCOUNTS.agent },
+    });
+    expect(byAgent.status).toBe(422);
+    const set = await at(id, "PUT", "/grant", { ...grant([7]), chosen: kept });
+    expect(set.status).toBe(200);
+    const read = await at(
+      id,
+      "GET",
+      "/grant",
+      undefined,
+      await principalSeal("person", "session"),
+    );
+    expect(field(read.body, "chosen")).toEqual(kept);
+    // The person's own PUT /grant can't write a choice as such: setting the grant is the choice.
+    const own = await at(
+      id,
+      "PUT",
+      "/grant",
+      { ...grant([7]), version: 1, chosen: kept },
+      await principalSeal("person", "session"),
+    );
+    expect([own.status, field(own.body, "message")]).toEqual([
+      422,
+      "chosen: only a restore puts back a person's choice",
+    ]);
+  });
+
   it("refuses a retired agent, though it holds the restore's empty grant (409)", async () => {
     await makeWorld(AGENTS_FIXTURES.rebuild);
     const id = await restored("builder", "mona");
