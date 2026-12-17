@@ -340,7 +340,7 @@ const on = a === null || a.stream === null ? null : (() => {
 // One whose sessions run on a Claude login opens only for that login's person; auth decides who that is, so
 // the machine page says it when auth refuses.
 // Its machine, for a person who may steer it: open while it runs, or woken (the agent left asleep) while it sleeps.
-const openMachine = a === null || !canAct || revoked || me.kind !== "User" || live === undefined ? null : live.state === "running" ? "open" : live.state === "asleep" ? "wake" : null;
+const openMachine = a === null || !canAct || revoked || me.kind === "agent" || live === undefined ? null : live.state === "running" ? "open" : live.state === "asleep" ? "wake" : null;
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
