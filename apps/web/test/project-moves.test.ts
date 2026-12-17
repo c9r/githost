@@ -7,6 +7,7 @@ import {
   outcomeOf,
   outcomeParam,
   valueOfKey,
+  dayName,
   writeFormOf,
   type Outcome,
 } from "../src/lib/projects/moves.ts";
@@ -242,4 +243,40 @@ void test("an outcome survives its redirect's address, Undo and all", () => {
   assert.deepEqual(outcomeOf(new URLSearchParams(q.toString())), o);
   assert.equal(outcomeOf(new URLSearchParams("done=Saved")), undefined);
   assert.equal(outcomeOf(new URLSearchParams("")), undefined);
+});
+
+void test("a set names only what changed (was:<fieldId>), and a date reads as people say it", () => {
+  const set = (pairs: [string, string][]) =>
+    writeFormOf(form([["op", "set"], ["item", "4"], ...pairs]));
+  // The popover posts Start unchanged and Target moved: only Target is set.
+  assert.deepEqual(
+    set([
+      ["value:2", "2026-12-17"],
+      ["was:2", "2026-12-17"],
+      ["value:3", "2027-01-08"],
+      ["was:3", "2027-01-04"],
+    ]),
+    {
+      op: "set",
+      item: 4,
+      expect: undefined,
+      values: [{ fieldId: 3, raw: "2027-01-08" }],
+    },
+  );
+  // Nothing changed: every value stays, so the write still says what it holds.
+  assert.deepEqual(
+    set([
+      ["value:2", "2026-12-17"],
+      ["was:2", "2026-12-17"],
+    ]),
+    {
+      op: "set",
+      item: 4,
+      expect: undefined,
+      values: [{ fieldId: 2, raw: "2026-12-17" }],
+    },
+  );
+  const now = new Date("2026-12-17T12:00:00Z");
+  assert.equal(dayName("2026-12-17", now), "Dec 17");
+  assert.equal(dayName("2027-01-04", now), "Jan 4, 2027");
 });
