@@ -2158,13 +2158,20 @@ struct ReceiveReq {
 /// Most refs a receive's done line names; past it, how many more.
 const REFS_SAID: usize = 8;
 
+/// Most characters of one ref name the done line keeps (rev-auth): a hostile name can't bloat the log.
+const REF_SAID_CHARS: usize = 100;
+
 /// A push's refs as its done line names them: `refs/heads/main, refs/tags/v1` and "+N more" past
-/// REFS_SAID, or "none" for a push that names none.
+/// REFS_SAID, or "none" for a push that names none. A name past REF_SAID_CHARS ends in "…".
 fn refs_said(commands: &[githost_wire::Command]) -> String {
     if commands.is_empty() {
         return "none".to_owned();
     }
-    let mut said = commands.iter().take(REFS_SAID).map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+    let name = |n: &str| match n.char_indices().nth(REF_SAID_CHARS) {
+        Some((cut, _)) => format!("{}…", &n[..cut]),
+        None => n.to_owned(),
+    };
+    let mut said = commands.iter().take(REFS_SAID).map(|c| name(&c.name)).collect::<Vec<_>>().join(", ");
     if commands.len() > REFS_SAID {
         said.push_str(&format!(" +{} more", commands.len() - REFS_SAID));
     }
@@ -2371,6 +2378,40 @@ struct Found {
     sessions_ignored: usize,
     /// githost's own tokens in any of the pack's objects (leaked.rs): by hash, bounded.
     tokens: leaked::Seen,
+}
+
+/// A pack the engine made (a merge's, a suggestion's, the git database API's), looked through whole before any of
+/// it is stored, as receive looks through a push: githost's own tokens always (leaked.rs). Indexed into `scratch`
+/// and decoded once. Found clean, `clean` runs (the
+/// pack's upload, so the cache never holds what isn't stored), then its pack and index move into `into`, the
+/// repository's pack folder, and the outcome names them there: indexed once, not again to store it (rev-eng's
+/// note on scan-writes). Refused, or `clean` failing, they're removed with `scratch`.
+fn look_made(
+    scratch: &Path,
+    pack: &Path,
+    into: &Path,
+    clean: impl FnOnce() -> Res<()>,
+) -> Res<gix_pack::bundle::write::Outcome> {
+    struct Gone<'a>(&'a Path);
+    impl Drop for Gone<'_> {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(self.0).ok();
+        }
+    }
+    std::fs::remove_dir_all(scratch).ok();
+    let _gone = Gone(scratch);
+    let out = index_in(&scratch.join("pack"), &mut std::io::BufReader::new(std::fs::File::open(pack)?))?;
+    let (Some(idx_path), Some(data_path)) = (out.index_path.as_ref(), out.data_path.as_ref()) else {
+        return Ok(Vec::new());
+    };
+    let found = references(idx_path, data_path)?;
+    let db = gix::odb::at(scratch, gix::hash::Kind::Sha1)?;
+    let commits: Vec<ObjectId> = found.commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
+        let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
+    if !found.tokens.is_empty() {
+        return Err(Box::new(leaked::TokensFound { found: found.tokens.found(&db, &commits)?, more: found.tokens.more }));
+    }
+    Ok(Vec::new())
 }
 
 /// Decode every object of a pack once, in parallel, walking its delta trees (each base is
@@ -6410,6 +6451,8 @@ mod merge_fetch_tests {
         let many: Vec<_> = (0..REFS_SAID + 3).map(|i| c(&format!("refs/heads/q{i}"))).collect();
         let said = refs_said(&many);
         assert!(said.ends_with("refs/heads/q7 +3 more"), "{said}");
+        let long = format!("refs/heads/{}", "x".repeat(500));
+        assert_eq!(refs_said(&[c(&long)]), format!("{}…", &long[..REF_SAID_CHARS]));
     }
 
     /// Only a whole clone with no restricted reader shares a flight: anything that narrows or thins
