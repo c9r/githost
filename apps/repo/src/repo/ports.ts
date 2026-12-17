@@ -489,11 +489,12 @@ function enginePort(env: Env): Engine.Port {
         new Response(EMPTY_PACK).body,
       );
     },
-    async putPack(granted, key, pack) {
+    async putPack(granted, key, pack, index) {
       await engineService.put(
         { EngineService: env.EngineService },
         { ...granted, key },
         pack,
+        index,
       );
     },
     async putRoots(granted, key, roots, bytes) {
