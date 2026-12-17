@@ -20,6 +20,9 @@ interface GridInput {
   readonly items: readonly Projects.ItemVal[];
   readonly callerLogin: string | undefined;
   readonly now: number;
+  /** The caller's role, and every view (for its tabs). */
+  readonly role: Projects.ProjectRole;
+  readonly views: readonly Projects.ViewVal[];
 }
 
 const lc = (s: string): string => s.toLowerCase();
@@ -430,7 +433,14 @@ function matching(
   };
 }
 
-function grid(input: GridInput): Projects.Grid {
+/** A grid, and every group's items by column (group key → column key → items, in order). */
+function build(input: GridInput): {
+  readonly grid: Projects.Grid;
+  readonly cells: ReadonlyMap<
+    string,
+    ReadonlyMap<string, readonly Projects.ItemVal[]>
+  >;
+} {
   const { view, fields, query } = input;
   const applied = appliedOf(view, query);
   const { items, errors } = matching(input, applied);
@@ -515,6 +525,12 @@ function grid(input: GridInput): Projects.Grid {
   });
   const base = {
     project: input.project,
+    role: input.role,
+    views: input.views.map((v): Projects.ViewTab => ({
+      number: v.number,
+      name: v.name,
+      layout: v.layout,
+    })),
     view,
     applied,
     filterErrors: errors,
@@ -528,31 +544,189 @@ function grid(input: GridInput): Projects.Grid {
     // "Load more": one cell's next page, in the group it belongs to.
     const h = groupHeads.find((x) => x.key === page.cell.group);
     if (h === undefined || !shown.some((c) => c.key === page.cell.column))
-      return { ...base, groups: [], groupsAfter: null, groupsMore: 0 };
+      return {
+        grid: { ...base, groups: [], groupsAfter: null, groupsMore: 0 },
+        cells,
+      };
     return {
-      ...base,
-      groups: [
-        groupOf(h, [
-          cellOf(h.key, page.cell.column, offsetOf("C", page.cell.after)),
-        ]),
-      ],
-      groupsAfter: null,
-      groupsMore: 0,
+      grid: {
+        ...base,
+        groups: [
+          groupOf(h, [
+            cellOf(h.key, page.cell.column, offsetOf("C", page.cell.after)),
+          ]),
+        ],
+        groupsAfter: null,
+        groupsMore: 0,
+      },
+      cells,
     };
   }
   const from = offsetOf("G", page.groups.after);
   const heads = groupHeads.slice(from, from + Projects.MAX_GROUPS);
   const next = from + heads.length;
   return {
-    ...base,
-    groups: heads.map((h) =>
-      groupOf(
-        h,
-        shown.map((c) => cellOf(h.key, c.key, 0)),
+    grid: {
+      ...base,
+      groups: heads.map((h) =>
+        groupOf(
+          h,
+          shown.map((c) => cellOf(h.key, c.key, 0)),
+        ),
       ),
+      groupsAfter: next < groupHeads.length ? cursorOf("G", next) : null,
+      groupsMore: groupHeads.length - next,
+    },
+    cells,
+  };
+}
+
+const grid = (input: GridInput): Projects.Grid => build(input).grid;
+
+// ---- the roadmap ----
+
+const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+/** An iteration's last day, YYYY-MM-DD. */
+const lastDayOf = (it: Projects.FieldIteration): string =>
+  dayOf(Date.parse(it.startDate + "T00:00:00Z") + (it.duration - 1) * DAY);
+
+function endOf(
+  i: Projects.ItemVal,
+  f: Projects.FieldVal | undefined,
+): Projects.RoadmapEnd {
+  if (f === undefined) return null;
+  const v = valueOf(i, f.fieldId);
+  if (v?.kind === "date") return { date: v.date };
+  if (v?.kind !== "iteration") return null;
+  const it = f.iteration?.iterations.find((x) => x.id === v.iterationId);
+  return it === undefined ? null : { iteration: it };
+}
+
+/** A bar end's first or last day. */
+const dayAt = (e: Projects.RoadmapEnd, last: boolean): string | undefined =>
+  e === null
+    ? undefined
+    : "date" in e
+      ? e.date
+      : last
+        ? lastDayOf(e.iteration)
+        : e.iteration.startDate;
+
+/**
+ * A roadmap's one read: the grid's groups, one column, so a group's cell is the whole group (its
+ * span is over every item, its rows a page), each row with its bar's ends, its marker dates and its
+ * milestone; and the iterations and milestones its markers draw. Pure, like the grid.
+ */
+function roadmap(
+  input: Omit<GridInput, "query"> & { readonly query: Projects.RoadmapQuery },
+): Projects.Roadmap {
+  const { view, fields, query } = input;
+  const startId = query.startField ?? view.roadmap.startField;
+  const targetId = query.targetField ?? view.roadmap.targetField;
+  const win = query.window;
+  const { grid: g, cells } = build({
+    ...input,
+    view: { ...view, layout: "roadmap" },
+  });
+  const fieldOf = (id: number | null) =>
+    id === null ? undefined : fields.find((f) => f.fieldId === id);
+  const startField = fieldOf(startId);
+  const targetField = fieldOf(targetId);
+  const dateFields = view.roadmap.markers.flatMap((m) =>
+    m.kind === "date" ? [m.fieldId] : [],
+  );
+  const byId = new Map(input.items.map((i) => [i.itemId, i]));
+  const rowOfGrid = (r: Projects.GridRow): Projects.RoadmapRow => {
+    const i = byId.get(r.itemId);
+    const facts = i === undefined ? undefined : factsOf(i);
+    const ms = facts?.milestone ?? null;
+    const dates: Record<string, string | null> = {};
+    for (const id of dateFields) {
+      const v = i === undefined ? undefined : valueOf(i, id);
+      dates[String(id)] = v?.kind === "date" ? v.date : null;
+    }
+    return {
+      ...r,
+      start: i === undefined ? null : endOf(i, startField),
+      target: i === undefined ? null : endOf(i, targetField),
+      dates,
+      milestone:
+        ms === null
+          ? null
+          : {
+              title: ms.title,
+              dueOn: ms.dueOn === null ? null : dayOf(ms.dueOn),
+            },
+    };
+  };
+  const spanOf = (key: string): Projects.RoadmapGroup["span"] => {
+    let start: string | undefined;
+    let target: string | undefined;
+    for (const i of cells.get(key)?.get(ALL) ?? []) {
+      const s = dayAt(endOf(i, startField), false);
+      const t = dayAt(endOf(i, targetField), true);
+      if (s !== undefined && (start === undefined || s < start)) start = s;
+      if (t !== undefined && (target === undefined || t > target)) target = t;
+    }
+    return start === undefined && target === undefined
+      ? null
+      : { start: start ?? null, target: target ?? null };
+  };
+  const groups = g.groups.map((gr): Projects.RoadmapGroup => {
+    const { cells: cs, ...heading } = gr;
+    const cell = cs[0];
+    return {
+      ...heading,
+      span: spanOf(gr.key),
+      rows: (cell?.rows ?? []).map(rowOfGrid),
+      after: cell?.after ?? null,
+      sums: null,
+    };
+  });
+  // The iteration fields its bars or markers name, each with its iterations.
+  const iterIds = new Set<number>();
+  for (const f of [startField, targetField])
+    if (f?.dataType === "ITERATION") iterIds.add(f.fieldId);
+  for (const m of view.roadmap.markers)
+    if (m.kind === "iteration") iterIds.add(m.fieldId);
+  const iterations = fields.flatMap((f) =>
+    iterIds.has(f.fieldId) && f.iteration !== null
+      ? [
+          {
+            fieldId: f.fieldId,
+            name: f.name,
+            iterations: f.iteration.iterations,
+          },
+        ]
+      : [],
+  );
+  // The milestones of the items the filter keeps, with a due date, once each (repository and title).
+  const milestones = new Map<string, Projects.Roadmap["milestones"][number]>();
+  if (view.roadmap.markers.some((m) => m.kind === "milestone"))
+    for (const byCol of cells.values())
+      for (const i of byCol.get(ALL) ?? []) {
+        const f = factsOf(i);
+        const ms = f?.milestone ?? null;
+        if (f === undefined || ms === null || ms.dueOn === null) continue;
+        const due = dayOf(ms.dueOn);
+        if (win !== null && (due < win.from || due > win.to)) continue;
+        const repo = f.owner + "/" + f.repo;
+        milestones.set(repo + "\n" + ms.title, {
+          title: ms.title,
+          dueOn: due,
+          repo,
+        });
+      }
+  const { columns: _columns, groups: _groups, applied, ...rest } = g;
+  return {
+    ...rest,
+    applied: { ...applied, startField: startId, targetField: targetId },
+    groups,
+    iterations,
+    milestones: [...milestones.values()].sort((a, b) =>
+      a.dueOn < b.dueOn ? -1 : a.dueOn > b.dueOn ? 1 : 0,
     ),
-    groupsAfter: next < groupHeads.length ? cursorOf("G", next) : null,
-    groupsMore: groupHeads.length - next,
   };
 }
 
@@ -587,4 +761,4 @@ function viewItems(
 }
 
 export type { GridInput };
-export { grid, headingsOf, keysOf, sorted, viewItems };
+export { grid, headingsOf, keysOf, roadmap, sorted, viewItems };

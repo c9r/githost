@@ -1133,4 +1133,118 @@ describe("a view's grid", () => {
       items.page.after !== null,
     ]).toEqual([2, 1, true]);
   });
+
+  it("draws a roadmap in one read: bars from date and iteration fields, spans over a whole group, markers' dates", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4802", OWNER, "Roadmap");
+    const P = projectOf(p.id);
+    const draft = async (title: string) =>
+      (
+        await ok(
+          call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }),
+        )
+      ).item.itemId;
+    const a = await draft("Alpha");
+    const b = await draft("Beta");
+    const c = await draft("Gamma");
+    const field = async (body: object) =>
+      (await ok(call<Projects.FramedField>(P, owner, "POST", "/fields", body)))
+        .field;
+    const start = await field({ name: "Start", dataType: "DATE" });
+    const launch = await field({ name: "Launch", dataType: "DATE" });
+    const sprint = await field({
+      name: "Sprint",
+      dataType: "ITERATION",
+      iteration: { startDate: "2026-12-14", duration: 14, iterations: [] },
+    });
+    const [s1, s2] = sprint.iteration?.iterations ?? [];
+    const set = (item: number, values: object[]) =>
+      ok(call(P, owner, "PATCH", "/items/" + String(item), { values }));
+    await set(a, [
+      { fieldId: start.fieldId, value: { date: "2026-12-10" } },
+      { fieldId: sprint.fieldId, value: { iterationId: s1?.id } },
+      { fieldId: launch.fieldId, value: { date: "2026-12-20" } },
+    ]);
+    await set(b, [
+      { fieldId: start.fieldId, value: { date: "2026-12-16" } },
+      { fieldId: sprint.fieldId, value: { iterationId: s2?.id } },
+    ]);
+    const v = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Plan",
+        layout: "roadmap",
+      }),
+    );
+    const n = String(v.view.number);
+    await ok(
+      call(P, owner, "PATCH", "/views/" + n, {
+        roadmap: {
+          startField: start.fieldId,
+          targetField: sprint.fieldId,
+          zoom: "month",
+          markers: [
+            { kind: "iteration", fieldId: sprint.fieldId },
+            { kind: "date", fieldId: launch.fieldId },
+            { kind: "milestone" },
+          ],
+        },
+      }),
+    );
+    const read = (query: string) =>
+      ok(
+        call<Projects.Roadmap>(
+          P,
+          owner,
+          "GET",
+          "/views/" + n + "/roadmap" + query,
+        ),
+      );
+    const r = await read("?perCell=2");
+    expect([r.role, r.views.map((x) => x.layout)]).toEqual([
+      "admin",
+      ["table", "roadmap"],
+    ]);
+    expect(r.applied.targetField).toBe(sprint.fieldId);
+    expect(r.groups).toHaveLength(1);
+    const g = r.groups[0];
+    // The span runs from the earliest start to the last day of the latest sprint, over all three.
+    expect([g?.count, g?.span]).toEqual([
+      3,
+      { start: "2026-12-10", target: "2027-01-10" },
+    ]);
+    expect(g?.rows.map((x) => [x.title, x.start, x.target])).toEqual([
+      ["Alpha", { date: "2026-12-10" }, { iteration: s1 }],
+      ["Beta", { date: "2026-12-16" }, { iteration: s2 }],
+    ]);
+    expect(g?.rows[0]?.dates).toEqual({
+      [String(launch.fieldId)]: "2026-12-20",
+    });
+    expect(r.iterations.map((x) => [x.fieldId, x.iterations.length])).toEqual([
+      [sprint.fieldId, 3],
+    ]);
+    // The group's next page: its one cell, "all".
+    const more = await read(
+      "?perCell=2&group=all&column=all&after=" +
+        encodeURIComponent(g?.after ?? ""),
+    );
+    expect(more.groups[0]?.rows.map((x) => [x.itemId, x.start])).toEqual([
+      [c, null],
+    ]);
+    // An unsaved target field, and one that can't be a bar's end.
+    const o = await read("?targetField=" + String(launch.fieldId));
+    expect(o.groups[0]?.span).toEqual({
+      start: "2026-12-10",
+      target: "2026-12-20",
+    });
+    const title = (
+      await ok(call<Projects.Framed>(P, owner, "GET", "/fields"))
+    ).fields.find((f) => f.name === "Title");
+    const refused = await call(
+      P,
+      owner,
+      "GET",
+      "/views/" + n + "/roadmap?targetField=" + String(title?.fieldId),
+    );
+    expect(refused.status).toBe(422);
+  });
 });

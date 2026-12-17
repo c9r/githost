@@ -621,8 +621,19 @@ interface FilterError {
   readonly message: string;
 }
 
+/** A view's tab: every view of the Project, in order, comes with a grid. */
+interface ViewTab {
+  readonly number: number;
+  readonly name: string;
+  readonly layout: ViewLayout;
+}
+
 interface Grid {
   readonly project: ProjectVal;
+  /** The caller's role, as GET / answers it: what the page offers (drag, Add item, Save). */
+  readonly role: ProjectRole;
+  /** The view tabs (≤ MAX_VIEWS), in order. */
+  readonly views: readonly ViewTab[];
   /** The view as saved. */
   readonly view: ViewVal;
   /** What this answer used, overrides included. */
@@ -645,6 +656,76 @@ interface Grid {
   readonly groupsMore: number;
   /** Items the filter matches, each once. */
   readonly total: number;
+}
+
+/** A roadmap bar's end: a date field's date, an iteration field's iteration (its days), or unset. */
+type RoadmapEnd =
+  | { readonly date: string }
+  | { readonly iteration: FieldIteration }
+  | null;
+
+/** A roadmap row: a grid row with its bar's ends, the dates its markers name, and its milestone. */
+interface RoadmapRow extends GridRow {
+  /** The view's start field's value; null unset (or no start field). */
+  readonly start: RoadmapEnd;
+  readonly target: RoadmapEnd;
+  /** Each date marker's field value, by field id (wire keys are strings). */
+  readonly dates: Readonly<Record<string, string | null>>;
+  /** `dueOn` YYYY-MM-DD. */
+  readonly milestone: {
+    readonly title: string;
+    readonly dueOn: string | null;
+  } | null;
+}
+
+interface RoadmapGroup extends Heading {
+  /** Every item in the group, not the page. */
+  readonly count: number;
+  /** The earliest start and the latest target over the whole group (YYYY-MM-DD); null when none has either. */
+  readonly span: {
+    readonly start: string | null;
+    readonly target: string | null;
+  } | null;
+  readonly rows: readonly RoadmapRow[];
+  /** The group's next page: GridQuery's `group` with column "all". */
+  readonly after: string | null;
+  /** A place for field sums. */
+  readonly sums: null;
+}
+
+/**
+ * GET /views/:n/roadmap's query: the grid's (verticalGroupBy unused; a group's next page is its cell
+ * "all"), with unsaved start and target fields (null: the view's), and the window the milestones are
+ * listed for (null: all). Every row comes whatever the window: GitHub's roadmap lists each item.
+ */
+interface RoadmapQuery extends GridQuery {
+  readonly startField: number | null;
+  readonly targetField: number | null;
+  /** YYYY-MM-DD, inclusive. */
+  readonly window: { readonly from: string; readonly to: string } | null;
+}
+
+/**
+ * A roadmap's one read (GET /views/:n/roadmap, GridQuery's overrides and paging): the grid's groups as
+ * bars, the iterations its start, target and markers name, and its items' milestones with due dates.
+ * The window and zoom are the web's: everything here is the view's, whatever the window.
+ */
+interface Roadmap extends Omit<Grid, "columns" | "groups" | "applied"> {
+  readonly applied: Grid["applied"] & {
+    readonly startField: number | null;
+    readonly targetField: number | null;
+  };
+  readonly groups: readonly RoadmapGroup[];
+  readonly iterations: readonly {
+    readonly fieldId: number;
+    readonly name: string;
+    readonly iterations: readonly FieldIteration[];
+  }[];
+  readonly milestones: readonly {
+    readonly title: string;
+    readonly dueOn: string;
+    readonly repo: string;
+  }[];
 }
 
 /** GET /views/:n/items (GitHub's view items): the filter applied, in the view's order, a page. */
@@ -717,6 +798,12 @@ export type {
   GridGroup,
   GridPage,
   GridQuery,
+  Roadmap,
+  RoadmapEnd,
+  RoadmapGroup,
+  RoadmapQuery,
+  RoadmapRow,
+  ViewTab,
   GridRow,
   Heading,
   ViewItemsQuery,

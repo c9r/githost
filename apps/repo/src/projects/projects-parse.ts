@@ -491,6 +491,34 @@ function parseGridQuery(url: URL): Projects.GridQuery {
   };
 }
 
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * GET /views/:n/roadmap's query: the grid's (parseGridQuery; a group's next page is `group`,
+ * `column=all` and `after`), with `startField` and `targetField` overrides and `from`/`to`
+ * (YYYY-MM-DD, together) for the milestones' window.
+ */
+function parseRoadmapQuery(url: URL): Projects.RoadmapQuery {
+  const p = url.searchParams;
+  const field = (name: string): number | null => {
+    const v = p.get(name);
+    return v === null ? null : id(Number(v), name);
+  };
+  const from = p.get("from");
+  const to = p.get("to");
+  if ((from === null) !== (to === null))
+    return contract("from and to give the window together");
+  if (from !== null && to !== null && (!DAY_RE.test(from) || !DAY_RE.test(to)))
+    return contract("from and to are YYYY-MM-DD");
+  return {
+    ...parseGridQuery(url),
+    verticalGroupBy: null,
+    startField: field("startField"),
+    targetField: field("targetField"),
+    window: from !== null && to !== null ? { from, to } : null,
+  };
+}
+
 /** GET /views/:n/items: `first` (≤ MAX_PAGE) and `after`. */
 function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
   const f = url.searchParams.get("first");
@@ -502,6 +530,7 @@ function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
 
 export {
   parseGridQuery,
+  parseRoadmapQuery,
   parseViewItemsQuery,
   parseViewCreate,
   parseViewPatch,
