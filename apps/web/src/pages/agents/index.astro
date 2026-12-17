@@ -25,7 +25,6 @@ import { refWords } from "../../lib/feedrows";
 import { reachWords } from "../../lib/account/open-items";
 import { shown } from "../../lib/feed";
 import { accountPath, describeUpdate, orgPeoplePath, repoPath } from "../../lib/format";
-import { toldIn } from "../../lib/standing/told";
 
 const { services } = Astro.locals;
 // The switcher: "Yours", then one item per org the viewer belongs to (none: no switcher).
@@ -50,7 +49,7 @@ const [index, work] = await Promise.all([
   reading,
   everyone
     ? Promise.all([reading, eventsPage(services, ACTS).then((p) => p.events, () => [])]).then(([x, events]): AtWork => ({ events, ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false }))
-    : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), () => []), { ofOwnerOnly: org !== null, told: toldIn(Astro.url) }),
+    : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), () => []), { ofOwnerOnly: org !== null }),
 ]);
 const agentLinks = keyLinks(Astro.url, agentsAt, work.next, "a");
 const usersLinks = keyLinks(Astro.url, usersAt, index.users?.next ?? null, "u");

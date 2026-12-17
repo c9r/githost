@@ -55,9 +55,6 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "team_mention",
   "assign",
   "comment",
-  "decision",
-  "answer",
-  "reply",
   "state_change",
   "goal_closed",
   "next",
@@ -73,7 +70,6 @@ interface Told {
   readonly accountId: number;
   readonly reason: Inbox.Reason;
   readonly reach: Inbox.ReachChoice | null;
-  readonly mine?: boolean;
 }
 
 const reachOf = (v: unknown): Inbox.ReachChoice | null =>
@@ -110,7 +106,6 @@ function toldOf(event: Events.Val): Told[] {
         accountId,
         reason,
         reach: reachOf(Reflect.get(t, "reach")),
-        ...(Reflect.get(t, "mine") === true ? { mine: true } : {}),
       });
   }
   return out;
@@ -570,8 +565,6 @@ function deliver(
   for (const [accountId, reason] of recipients) {
     if (only !== null && reason !== only) continue;
     if (already?.has(accountId) === true) continue;
-    // Told what it says another way (IssuesOps.CommentPost.heard).
-    if (accountId === event.payload.heard) continue;
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,

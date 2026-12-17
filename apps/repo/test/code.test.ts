@@ -611,6 +611,44 @@ describe("RepoService /code", () => {
     });
   });
 
+  it("shows a squash's trailers as carried by the squash, and nobody else's", async () => {
+    await repository(3177, "squashed", "public", REFS, () => ({
+      ok: true,
+      value: [engineCommit(TAGGED, ["https://example.com/s/1"])],
+    }));
+    // A merge squashed a pull into TAGGED: its trailers are the pull's sessions.
+    await runInDurableObject(stub(3177), (_o, state) => {
+      ProvenanceSql.recordCommits(
+        state.storage.sql,
+        [TAGGED],
+        {
+          act: actOf(11, null, { login: "acme" }),
+          reason: "merge",
+          session: null,
+        },
+        7,
+        5_000,
+      );
+      ProvenanceSql.markSquashed(state.storage.sql, TAGGED);
+    });
+    const out = await codeClient.read(access(stranger, serviceEngine([])), {
+      repo: { owner: "acme", name: "squashed" },
+      action: "log",
+      params: { ref: "v1", limit: 1 },
+    });
+    expect(out).toMatchObject({
+      ok: true,
+      value: [
+        {
+          oid: TAGGED,
+          provenance: {
+            sessions: [{ url: "https://example.com/s/1", via: "squash" }],
+          },
+        },
+      ],
+    });
+  });
+
   it("fails an unknown ref, an empty log, and passes on an engine refusal whole", async () => {
     const timeout = {
       error: "the walk took too long",
