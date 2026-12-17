@@ -76,6 +76,26 @@ interface InstanceBackup {
 /** How a deploy ended, as the deploying tool tells the instance (POST /api/admin/instance/deploy). */
 type DeployOutcome = "held" | "rolled_back";
 
+/**
+ * The newest verified run after a report comes `at`: the report's run when its upload verified
+ * (`uploaded` is named only then, scripts/backup-upload.ts writing the index entry last), else the
+ * one kept before, unchanged, so a run that fails never hides the last good one. Pure, so it's
+ * tested without a Container (BackupDomain.report keeps what this answers).
+ */
+function verifiedAfter(
+  kept: InstanceBackup | null,
+  report: BackupReportBody,
+  at: number,
+): InstanceBackup | null {
+  if (report.uploaded === null) return kept;
+  return {
+    at,
+    repositories: report.done.length,
+    of: report.done.length + report.failed.length,
+    failed: report.failed.length,
+  };
+}
+
 /** A deploy as the deploying tool sends it. */
 interface InstanceDeployBody {
   /** The commit, or the tag, it deployed. */
@@ -233,4 +253,5 @@ export {
   parseDeploy,
   parseReport,
   cut as scrubError,
+  verifiedAfter,
 };

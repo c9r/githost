@@ -389,7 +389,11 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
     if (deploy) {
       const text = await req.text();
       if (text.length > DEPLOY_MAX_BYTES)
-        throw new HttpError({ status: 413, message: "Too large" });
+        throw new HttpError({
+          status: 413,
+          type: "contract",
+          message: `a deploy's record is at most ${String(DEPLOY_MAX_BYTES)} bytes`,
+        });
       let parsed: unknown;
       try {
         parsed = JSON.parse(text);

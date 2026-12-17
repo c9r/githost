@@ -36,6 +36,7 @@ import type {
   InstanceDeploy,
   InstanceDeployBody,
 } from "@githost/lib/backup-run";
+import { verifiedAfter } from "@githost/lib/backup-run";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
 import { backupStart, notDue } from "./backup-start.ts";
 import type { EngineEnv } from "./cloudflare.ts";
@@ -110,16 +111,12 @@ export class BackupDomain extends DurableObject<EngineEnv> {
   /** The running Container's report of what it did (BackupEgress POST /report): kept with its run. */
   report(body: BackupReportBody): void {
     if (this.ctx.container?.running !== true) return;
+    const { kv } = this.ctx.storage;
     const at = Date.now();
-    this.ctx.storage.kv.put(REPORT, { ...body, at } satisfies BackupReport);
-    // An upload is named only once it verified (scripts/backup-upload.ts writes the index entry last).
-    if (body.uploaded !== null)
-      this.ctx.storage.kv.put(VERIFIED, {
-        at,
-        repositories: body.done.length,
-        of: body.done.length + body.failed.length,
-        failed: body.failed.length,
-      } satisfies InstanceBackup);
+    kv.put(REPORT, { ...body, at } satisfies BackupReport);
+    const kept = kv.get<InstanceBackup>(VERIFIED) ?? null;
+    const verified = verifiedAfter(kept, body, at);
+    if (verified !== null && verified !== kept) kv.put(VERIFIED, verified);
   }
 
   /** The backup's and the deploy's part of the instance's line (api's GET /api/admin/instance), in counts only. */
