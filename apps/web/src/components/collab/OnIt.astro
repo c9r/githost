@@ -1,12 +1,16 @@
 ---
 /**
  * Who is on an issue, in their own words: under its title, before the conversation, each agent's
- * newest status that named it, as the prose it is, with its age (lib/repo/on-it.ts). The words lead,
- * so the reader can put a wrong guess right in a comment below. Nothing when none said.
+ * newest status that named it, with its age (lib/repo/on-it.ts). Each is one line (its name, its
+ * age, its words cut at the line's end) that opens to the whole of what it said, so on a phone the
+ * issue's own words are still near the top. Words in backticks read as code, as they were written.
+ * Nothing when none said.
  *
  * @example <OnIt said={said} who={who} />
  */
-import Said from "../standing/Said.astro";
+import IdentityMark from "../IdentityMark.astro";
+import Time from "../Time.astro";
+import { accountPath, agentShown } from "../../lib/format";
 import type { People } from "../../lib/repo/collab";
 import type { OnIt } from "../../lib/repo/on-it";
 interface Props {
@@ -14,21 +18,47 @@ interface Props {
   who: People;
 }
 const { said, who } = Astro.props;
+/** The words, split so that what's in backticks is code: odd parts are code. */
+const parts = (text: string): string[] => text.split(/`([^`\n]+)`/);
 ---
 {said.length > 0 && (
   <section class="on-it" aria-labelledby="on-it-h">
     <h2 id="on-it-h" class="on-it-h">What they say they're on</h2>
     <ul class="on-it-list">
-      {said.map((x) => (
-        <li>
-          <Said agent={who(x.agentId)} text={x.text} at={x.at} />
-        </li>
-      ))}
+      {said.map((x) => {
+        const agent = who(x.agentId);
+        const shown = agent.type === "Bot" ? agentShown(agent.login, agent.agent_owner?.login) : agent.login;
+        return (
+          <li>
+            <details class="on-it-one">
+              <summary>
+                <IdentityMark name={agent.login} kind={agent.type} size={16} />
+                <span class="on-it-who">{shown}</span>
+                <span class="on-it-at"><Time at={x.at} /></span>
+                <span class="on-it-words">{parts(x.text).map((p, i) => (i % 2 === 1 ? <code>{p}</code> : p))}</span>
+              </summary>
+              <p class="on-it-more"><a href={accountPath(agent.login, agent.type === "Bot" ? "agent" : "user")}>{shown}'s page</a></p>
+            </details>
+          </li>
+        );
+      })}
     </ul>
   </section>
 )}
 <style>
-  .on-it { display: grid; gap: var(--space-2); }
+  .on-it { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); --on-it-in: 1.5rem; }
   .on-it-h { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); }
-  .on-it-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); max-width: 48rem; }
+  .on-it-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; max-width: 48rem; }
+  .on-it-list > li { min-width: 0; }
+  /* One line each: the mark, the name, the age, then the words to the line's end. Open, the words
+     wrap whole under the same line's start. */
+  .on-it-one > summary { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; padding-block: var(--space-1); cursor: pointer; font-size: var(--text-meta); }
+  .on-it-one > summary :global(.identity-mark), .on-it-one > summary :global(svg), .on-it-one > summary :global(img) { align-self: center; flex: none; }
+  .on-it-who { flex: none; font-weight: var(--fw-medium); color: var(--fg-default); }
+  .on-it-at { flex: none; color: var(--fg-muted); }
+  .on-it-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-default); }
+  .on-it-one[open] > summary { flex-wrap: wrap; }
+  .on-it-one[open] .on-it-words { flex-basis: 100%; white-space: normal; overflow: visible; overflow-wrap: anywhere; font-size: var(--text-body); line-height: var(--lh-normal); padding-inline-start: var(--on-it-in); }
+  .on-it-words code { font-size: 0.9em; }
+  .on-it-more { margin: 0 0 var(--space-2); padding-inline-start: var(--on-it-in); font-size: var(--text-meta); }
 </style>
