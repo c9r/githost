@@ -1144,7 +1144,6 @@ export interface Said {
   id: number;
   text: string;
   issue: string | null;
-  assuming: string[];
   at: string;
 }
 
@@ -1185,9 +1184,6 @@ export function parseSince(x: unknown): Since | undefined {
       id: st.id,
       text: st.text,
       issue: typeof st.issue === "string" ? st.issue : null,
-      assuming: Array.isArray(st.assuming)
-        ? st.assuming.filter((a): a is string => typeof a === "string")
-        : [],
       at: st.at,
     };
   }
@@ -1258,13 +1254,12 @@ export function renderAsk(s: Since): string {
       : [
           `> ${unbroken(st.text)}`,
           ...(st.issue === null ? [] : [`  for ${st.issue}`]),
-          ...st.assuming.map((a) => `  assuming: ${unbroken(a)}`),
         ]),
     ...(shown.length === 0 ? [] : ["Since then:", ...shown.map(doneLine)]),
     ...(rest > 0 ? [`- and ${s.more ? "more" : String(rest) + " more"}`] : []),
     st === null
-      ? "Say it with `status`: a sentence, the issue when there is one, and what you're assuming."
-      : "Is this still what you're on, and are you assuming anything new? Keeping it as it is counts as an answer; `status` changes it.",
+      ? "Say it with `status`, in your own words, with the issue when there is one. If the work rests on something you haven't checked, say so there, so whoever knows better can put it right in a sentence."
+      : "Is this still what you're on? If the work now rests on something you haven't checked, say so in a new `status`, so whoever knows better can put it right in a sentence. Keeping it as it is counts as an answer.",
   ].join("\n");
 }
 

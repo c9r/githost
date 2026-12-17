@@ -106,7 +106,6 @@ interface SeenGroup {
 
 interface Near {
   readonly own: Seen;
-  readonly earlier: Val | null;
   readonly maker: Seen | null;
   readonly beside: SeenGroup;
   readonly made: SeenGroup;
@@ -172,7 +171,7 @@ async function around(ctx: ToolContext): Promise<Near | null> {
     const { maker } = a;
     const reads = await readerOf(ctx, a.readsIssues, [
       // Its own words are its own, wherever they're about; a narrowed token reads only its part.
-      ...(isNarrowed(ctx) ? [a.own, a.earlier] : []),
+      ...(isNarrowed(ctx) ? [a.own] : []),
       maker?.status ?? null,
       ...a.beside.agents.map((x) => x.status),
       ...a.made.agents.map((x) => x.status),
@@ -184,7 +183,6 @@ async function around(ctx: ToolContext): Promise<Near | null> {
     const made = group(a.made, reads);
     return {
       own: seen(p.id, a.own, readsOwn),
-      earlier: a.earlier !== null && readsOwn(a.earlier) ? a.earlier : null,
       maker: above,
       beside,
       made,
@@ -276,7 +274,7 @@ function groupView(
 function aroundView(near: Near | null, named: Named): Record<string, unknown> {
   if (near === null)
     return { around_error: "what agents said couldn't be read just now" };
-  const { earlier, maker } = near;
+  const { maker } = near;
   const own = near.own.status;
   const above = maker === null ? null : seenView(maker, named);
   const makerLogin = maker === null ? null : loginOf(named, maker.agentId);
@@ -289,15 +287,6 @@ function aroundView(near: Near | null, named: Named): Record<string, unknown> {
             text: own.text,
             issue: issueOf(own),
             at: iso(own.at),
-            assuming: own.assuming,
-            ...(earlier === null
-              ? {}
-              : {
-                  earlier: {
-                    at: iso(earlier.at),
-                    assuming: earlier.assuming,
-                  },
-                }),
           },
     ...(near.own.hidden === null
       ? {}

@@ -16,12 +16,13 @@ import type { IssuerName, Principal } from "@githost/lib/claims";
 import { BLOCK_SIZE, blockOf } from "@githost/directory/read";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
+import { applyAspectMigrations } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { POSTED_SQL } from "../src/events/excerpt.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
 import * as StatusSql from "../src/tenant/status/status-sql.ts";
-import type * as Status from "../src/tenant/status/status.ts";
+import * as Status from "../src/tenant/status/status.ts";
 import type * as Timeline from "../src/tenant/timeline/timeline.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
@@ -5489,7 +5490,6 @@ describe("the feed and reviews, as a reader sees them", () => {
     const first = await say("agent", {
       text: "  Moving the   carriers\n first ",
       issue,
-      assuming: ["One server runs it; I haven't checked.", " "],
     });
     expect(first.status).toBe(201);
     const said: unknown = await first.json();
@@ -5498,13 +5498,11 @@ describe("the feed and reviews, as a reader sees them", () => {
       session: null,
       text: "Moving the carriers first",
       issue,
-      assuming: ["One server runs it; I haven't checked."],
     });
-    // The sentence is enough.
+    // The words are enough.
     const second = await say("agent", {
       text: "Writing the guide",
       issue: null,
-      assuming: [],
     });
     expect(second.status).toBe(201);
     await second.text();
@@ -5537,9 +5535,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual({ texts: ["Moving the carriers first"], next: null });
     expect(
       await ok(home, "GET", "/statuses/" + String(id), as("person")),
-    ).toEqual({ ...Object(said), dropped: undefined, notDropped: undefined });
-    // Saying one answers what it dropped too; reading it doesn't.
-    expect(said).toMatchObject({ dropped: [], notDropped: [] });
+    ).toEqual(said);
 
     // Anyone else: as if there were no such agent, or no such status. The agent reads its own, not
     // everyone's under its owner.
@@ -5560,14 +5556,12 @@ describe("the feed and reviews, as a reader sees them", () => {
 
   it("refuses a status that isn't an agent's at its home, or is past its limits", async () => {
     const home = tenantName("person");
-    const plain = { text: "On it", issue: null, assuming: [] };
+    const plain = { text: "On it", issue: null };
     for (const [object, who, body, status] of [
       [home, "person", plain, 403],
       [tenantName("org"), "agent", plain, 404],
       [home, "agent", { ...plain, text: " " }, 422],
-      [home, "agent", { ...plain, text: "x".repeat(501) }, 422],
-      [home, "agent", { ...plain, assuming: ["x".repeat(301)] }, 422],
-      [home, "agent", { ...plain, assuming: Array(6).fill("x") }, 422],
+      [home, "agent", { ...plain, text: "x".repeat(Status.MAX_TEXT + 1) }, 422],
       [home, "agent", { ...plain, issue: { repo: "mona/kiosk" } }, 422],
       [
         home,
@@ -5605,7 +5599,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       await sealed({ ...principal("agent"), session }),
       "POST",
       "/statuses",
-      { text: "On it", issue: null, assuming: [] },
+      { text: "On it", issue: null },
     );
     expect(await said.json()).toMatchObject({ session });
     const token = {
@@ -5650,7 +5644,6 @@ describe("the feed and reviews, as a reader sees them", () => {
             await ok(home, "POST", "/statuses", as("agent"), {
               text: "The key is hunter2",
               issue: { repoId: 999_999, repo: "x/gone", number: 1 },
-              assuming: ["It works"],
             }),
           ),
           "id",
@@ -5660,7 +5653,6 @@ describe("the feed and reviews, as a reader sees them", () => {
       ok(home, "GET", "/statuses/" + String(id), as("person"));
     const gone = (by: number) => ({
       text: "",
-      assuming: [],
       agentId: A.agent,
       removed: { by, at: expect.any(Number) as unknown },
     });
@@ -5702,6 +5694,58 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await read(mine)).toMatchObject(gone(A.stranger));
   });
 
+  it("folds what a status was assuming into its words, once, and drops the list", async () => {
+    await runInDurableObject(
+      env.TenantDomain.getByName("status-assuming-in-words"),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const [last, ...before] = [...StatusSql.migrations].reverse();
+        if (last === undefined || last.version !== 6)
+          throw new Error("status's newest migration isn't its 0006");
+        applyAspectMigrations(state.storage, before.reverse());
+        const put = (
+          text: string,
+          assuming: string,
+          removedAt: number | null,
+        ) =>
+          sql.exec(
+            "INSERT INTO status (at, agent_id, text, assuming, removed_by, removed_at) VALUES (1, 7, ?, ?, ?, ?)",
+            text,
+            assuming,
+            removedAt === null ? null : 7,
+            removedAt,
+          );
+        put(
+          "Moving the carriers",
+          '["One server runs it", "It is fine."]',
+          null,
+        );
+        // A removed one's words stay gone, whatever its list held.
+        put("", '["Gone"]', 5);
+        put("Writing the guide", "[]", null);
+        applyAspectMigrations(state.storage, StatusSql.migrations);
+        expect(
+          sql
+            .exec<{ text: string }>("SELECT text FROM status ORDER BY seq")
+            .toArray()
+            .map((r) => r.text),
+        ).toEqual([
+          "Moving the carriers Assuming: One server runs it. It is fine.",
+          "",
+          "Writing the guide",
+        ]);
+        expect(
+          sql
+            .exec<{ name: string }>(
+              "SELECT name FROM pragma_table_info('status')",
+            )
+            .toArray()
+            .map((r) => r.name),
+        ).not.toContain("assuming");
+      },
+    );
+  });
+
   it("tells an agent what those around it said: its maker, those beside it, and the ones it made", async () => {
     const home = tenantName("person");
     const id = (n: number): number => 2 ** 40 + 600 + n;
@@ -5734,8 +5778,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           const s = StatusSql.insert(sql, {
             text,
             issue: { repoId: 9001, repo: "elsewhere/secret", number: 1 },
-            assuming: ["A guess."],
-            answers: [],
             at: 5,
             agentId,
             creatorId,
@@ -5764,7 +5806,6 @@ describe("the feed and reviews, as a reader sees them", () => {
     await ok(home, "POST", "/statuses", as("agent"), {
       text: "Moving the carriers",
       issue: null,
-      assuming: ["One server."],
     });
     await ok(home, "DELETE", "/statuses/" + String(gone), as("person"));
     const readsIssues = async (): Promise<unknown> =>
@@ -5797,8 +5838,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     await set("read");
     expect(await readsIssues()).toBe(true);
     expect(await around()).toMatchObject({
-      own: { text: "Moving the carriers", assuming: ["One server."] },
-      earlier: null,
+      own: { text: "Moving the carriers" },
       maker: { accountId: maker, status: { text: "Planning" } },
       beside: {
         agents: [
@@ -5880,8 +5920,6 @@ describe("the feed and reviews, as a reader sees them", () => {
         const s = StatusSql.insert(state.storage.sql, {
           text: "Moving the carriers",
           issue: null,
-          assuming: [],
-          answers: [],
           at: now - 10 * 60_000,
           agentId: A.agent,
           creatorId: A.person,
@@ -6040,7 +6078,6 @@ describe("the feed and reviews, as a reader sees them", () => {
     await ok(home, "POST", "/statuses", as("agent"), {
       text: "Moving the carriers",
       issue: null,
-      assuming: [],
     });
     await deliver(home, { kind: "repo", id: REPOS.personRepo }, [
       {
@@ -6244,7 +6281,6 @@ describe("the feed and reviews, as a reader sees them", () => {
     await ok(home, "POST", "/statuses", as("agent"), {
       text: "Moving the carriers",
       issue: null,
-      assuming: [],
     });
     const stream = async () =>
       (await ok(
@@ -6377,7 +6413,6 @@ describe("the feed and reviews, as a reader sees them", () => {
     await ok(home, "POST", "/statuses", as("agent"), {
       text: "Stopped; saving my work",
       issue: null,
-      assuming: [],
     });
     const all = (await ok(
       home,
@@ -6464,8 +6499,6 @@ describe("the feed and reviews, as a reader sees them", () => {
           StatusSql.insert(state.storage.sql, {
             text,
             issue: null,
-            assuming: [],
-            answers: [],
             at: now - minutesAgo * 60_000,
             agentId: A.agent,
             creatorId: A.person,
@@ -6633,7 +6666,6 @@ describe("the feed and reviews, as a reader sees them", () => {
     await ok(home, "POST", "/statuses", as("agent"), {
       text: "On it",
       issue: null,
-      assuming: [],
     });
     await deliver(home, { kind: "account", id: A.agent }, [
       { type: "account/retired", seq: 4, at: 5, accountId: A.agent },
@@ -6707,175 +6739,6 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await listed()).toEqual([1, 1]);
   });
 
-  it("gives with the latest what the agent was last assuming on the same issue, when it no longer says", async () => {
-    const home = tenantName("person");
-    const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 7 };
-    const say = async (
-      text: string,
-      on: unknown,
-      ...assuming: string[]
-    ): Promise<void> => {
-      await ok(home, "POST", "/statuses", as("agent"), {
-        text,
-        issue: on,
-        assuming,
-      });
-    };
-    const earlier = async (): Promise<unknown> => {
-      const page: unknown = await ok(
-        home,
-        "GET",
-        "/statuses/latest",
-        as("person"),
-      );
-      const agents: unknown = Reflect.get(Object(page), "agents");
-      const a: unknown = Array.isArray(agents)
-        ? agents.find(
-            (x: unknown) => Reflect.get(Object(x), "agentId") === A.agent,
-          )
-        : undefined;
-      const e: unknown = Reflect.get(Object(a), "earlier");
-      return e === null ? null : Reflect.get(Object(e), "text");
-    };
-    await say("Older", issue, "One server.");
-    await say("Starting", issue, "Nobody calls it.");
-    expect(await earlier()).toBeNull();
-    // Dropped in its very next status on the issue: the agent was asked how it turned out, and says so
-    // in its own words, so the guess isn't shown as still assumed (back-page's walk, 2026-12-16).
-    await say("Halfway", issue);
-    expect(await earlier()).toBeNull();
-    await say("Done", issue);
-    expect(await earlier()).toBeNull();
-    // Dropped after speaking of other work in between: never asked about, so it's still shown.
-    await say("Back again", issue, "The cache is cold.");
-    await say("A detour", { ...issue, number: 9 });
-    await say("Done here", issue);
-    expect(await earlier()).toBe("Back again");
-    // Other work, or none named: what was guessed there isn't about this.
-    await say("Next", { ...issue, number: 8 });
-    expect(await earlier()).toBeNull();
-    await say("Resting", null);
-    expect(await earlier()).toBeNull();
-    const file = {
-      repoId: issue.repoId,
-      repo: issue.repo,
-      path: "issues/x.md",
-    };
-    await say("On a file", file, "It's the only one.");
-    await say("Elsewhere", issue);
-    await say("Done there", file);
-    expect(await earlier()).toBe("On a file");
-  });
-
-  it("asks once about each belief a status drops", async () => {
-    const home = tenantName("person");
-    const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 9 };
-    const say = async (
-      on: unknown,
-      ...assuming: string[]
-    ): Promise<{ id: number; dropped: unknown }> => {
-      const said: unknown = await ok(home, "POST", "/statuses", as("agent"), {
-        text: "On it",
-        issue: on,
-        assuming,
-      });
-      return {
-        id: Number(Reflect.get(Object(said), "id")),
-        dropped: Reflect.get(Object(said), "dropped"),
-      };
-    };
-    const first = await say(issue, "One server.", "Nobody calls it.");
-    expect(first.dropped).toEqual([]);
-    // Said again in other case, it's kept; the other is dropped.
-    const second = await say(issue, "ONE SERVER.");
-    expect(second.dropped).toEqual([
-      { status: first.id, n: 2, belief: "Nobody calls it." },
-    ]);
-    // Asked once: the next status looks back at `second`, which still says the first.
-    expect((await say(issue)).dropped).toEqual([
-      { status: second.id, n: 1, belief: "ONE SERVER." },
-    ]);
-    expect((await say(issue)).dropped).toEqual([]);
-
-    // It's answered in the agent's next status: there's no route to settle it with.
-    expect(
-      (
-        await call(home, "POST", "/statuses/settled", as("agent"), {
-          settle: [{ status: first.id, n: 2, as: "wrong" }],
-        })
-      ).status,
-    ).toBe(405);
-  });
-
-  it("asks nothing about a belief a status says it answers, and says back one it names that it doesn't drop", async () => {
-    const home = tenantName("person");
-    const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 11 };
-    const say = async (
-      answers: unknown,
-      ...assuming: string[]
-    ): Promise<{ id: number; dropped: unknown; notDropped: unknown }> => {
-      const said: unknown = await ok(home, "POST", "/statuses", as("agent"), {
-        text: "On it",
-        issue,
-        assuming,
-        answers,
-      });
-      return {
-        id: Number(Reflect.get(Object(said), "id")),
-        dropped: Reflect.get(Object(said), "dropped"),
-        notDropped: Reflect.get(Object(said), "notDropped"),
-      };
-    };
-    const first = await say(undefined, "One server.", "Nobody calls it.");
-    // Reworded, and the other answered in these words: nothing to ask. One it still says, and one
-    // of its own that isn't the last's, are said back.
-    const second = await say(
-      [
-        { status: first.id, n: 2 },
-        { status: first.id, n: 1 },
-        { status: first.id, n: 2 },
-      ],
-      "One server, behind the queue.",
-    );
-    expect(second).toMatchObject({ dropped: [], notDropped: [] });
-    const third = await say(
-      [
-        { status: first.id, n: 1 },
-        { status: second.id, n: 1 },
-      ],
-      "One server, behind the queue.",
-    );
-    expect(third).toMatchObject({
-      dropped: [],
-      notDropped: [
-        { status: first.id, n: 1 },
-        { status: second.id, n: 1 },
-      ],
-    });
-    // A mistyped one names no belief of the agent's: refused, and nothing is kept.
-    for (const answers of [
-      [{ status: third.id, n: 2 }],
-      [{ status: third.id + 100, n: 1 }],
-      [{ status: third.id, n: 0 }],
-      [{ status: "x", n: 1 }],
-      Array.from({ length: 11 }, (_, i) => ({ status: first.id, n: i + 1 })),
-    ])
-      expect(
-        (
-          await call(home, "POST", "/statuses", as("agent"), {
-            text: "On it",
-            issue,
-            assuming: [],
-            answers,
-          })
-        ).status,
-      ).toBe(422);
-    // Without answers, the belief dropped is asked about, as before.
-    expect((await say(undefined)).dropped).toEqual([
-      { status: third.id, n: 1, belief: "One server, behind the queue." },
-    ]);
-  });
-
   it("reads the latest with whoever spoke last first across pages, and the silent after them", async () => {
     const home = tenantName("person");
     const made = [31, 32, 33].map((n) => 2 ** 40 + n);
@@ -6946,21 +6809,17 @@ describe("the feed and reviews, as a reader sees them", () => {
     const latest = (q: string): Promise<unknown> =>
       ok(home, "GET", "/statuses/latest" + q, as("person"));
     const quiet = {
-      agents: [
-        { agentId: A.agent, status: null, earlier: null, actedAt: null },
-      ],
+      agents: [{ agentId: A.agent, status: null, actedAt: null }],
       next: null,
     };
     expect(await latest("")).toEqual(quiet);
     await ok(home, "POST", "/statuses", as("agent"), {
       text: "Older",
       issue: null,
-      assuming: [],
     });
     await ok(home, "POST", "/statuses", as("agent"), {
       text: "Newer",
       issue: null,
-      assuming: [],
     });
     const now = Date.now();
     await deliver(home, { kind: "repo", id: REPOS.personRepo }, [
@@ -7044,12 +6903,6 @@ describe("the feed and reviews, as a reader sees them", () => {
             9,
           ),
         ).toMatch(/SEARCH status USING .*status_creator/);
-        expect(
-          plan(
-            "SELECT (" + StatusSql.EARLIER + ") FROM status s WHERE s.seq = ?",
-            1,
-          ),
-        ).toMatch(/SEARCH e USING .*status_assuming.*issue_path=\? AND seq</);
         expect(
           plan("SELECT MAX(seq) FROM status WHERE agent_id = ?", 1),
         ).toMatch(/SEARCH status USING .*status_agent/);

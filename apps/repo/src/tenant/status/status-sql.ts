@@ -7,6 +7,7 @@ import migration0002 from "../../../migrations/status/0002-removed.sql";
 import migration0003 from "../../../migrations/status/0003-assuming.sql";
 import migration0004 from "../../../migrations/status/0004-answered.sql";
 import migration0005 from "../../../migrations/status/0005-no-answered.sql";
+import migration0006 from "../../../migrations/status/0006-assuming-in-words.sql";
 import type * as Status from "./status.ts";
 
 const statusMigrations: readonly Migration[] = [
@@ -15,6 +16,12 @@ const statusMigrations: readonly Migration[] = [
   { aspect: "status", version: 3, name: "assuming", sql: migration0003 },
   { aspect: "status", version: 4, name: "answered", sql: migration0004 },
   { aspect: "status", version: 5, name: "no-answered", sql: migration0005 },
+  {
+    aspect: "status",
+    version: 6,
+    name: "assuming-in-words",
+    sql: migration0006,
+  },
 ];
 
 type StatusRow = {
@@ -27,7 +34,6 @@ type StatusRow = {
   readonly issueRepo: string | null;
   readonly issueNumber: number | null;
   readonly issuePath: string | null;
-  readonly assuming: string;
   readonly removedBy: number | null;
   readonly removedAt: number | null;
   /** JSON of its session's newest moment (SESSION_NOW), or null. */
@@ -54,7 +60,7 @@ const AGENT_NOW =
 
 const COLUMNS =
   "seq AS id, at, agent_id AS agentId, session, text, issue_repo_id AS issueRepoId, issue_repo AS issueRepo, " +
-  "issue_number AS issueNumber, issue_path AS issuePath, assuming, removed_by AS removedBy, removed_at AS removedAt, " +
+  "issue_number AS issueNumber, issue_path AS issuePath, removed_by AS removedBy, removed_at AS removedAt, " +
   SESSION_NOW +
   ", " +
   AGENT_NOW;
@@ -67,12 +73,7 @@ function issueOf(row: StatusRow): Status.Issue | null {
   return row.issuePath === null ? null : { ...repository, path: row.issuePath };
 }
 
-/** The same belief, said again: the same words, whatever their case. */
-const sameWords = (a: string, b: string): boolean =>
-  a.toLowerCase() === b.toLowerCase();
-
 function fromRow(row: StatusRow): Status.Val {
-  const assuming: unknown = JSON.parse(row.assuming);
   return {
     id: row.id,
     at: row.at,
@@ -80,9 +81,6 @@ function fromRow(row: StatusRow): Status.Val {
     session: row.session,
     text: row.text,
     issue: issueOf(row),
-    assuming: Array.isArray(assuming)
-      ? assuming.filter((a): a is string => typeof a === "string")
-      : [],
     // Written by SESSION_NOW from timeline_session's checked columns.
     sessionNow:
       row.sessionNow === null
@@ -100,91 +98,21 @@ function fromRow(row: StatusRow): Status.Val {
 }
 
 /** Who speaks, and when: what githost adds to the agent's own words. */
-interface StatusSaid extends Status.Say {
+interface StatusSaid extends Status.Def {
   readonly at: number;
   readonly agentId: number;
   readonly creatorId: number | null;
   readonly session: string | null;
 }
 
-/** What an issue is in the table; nulls for a status that named none. */
-const issueColumns = (issue: Status.Issue | null) =>
-  [
-    issue?.repoId ?? null,
-    issue !== null && "number" in issue ? issue.number : null,
-    issue !== null && "path" in issue ? issue.path : null,
-  ] as const;
-
-/** An agent's statuses on one issue (or on none) that were assuming something. */
-const ASSUMING_ON =
-  "agent_id = ? AND issue_repo_id IS ? AND issue_number IS ? AND issue_path IS ? AND assuming <> '[]'";
-
-/** The last status an agent said on an issue that was assuming something. */
-function selectLastAssuming(
-  sql: SqlStorage,
-  agentId: number,
-  issue: Status.Issue | null,
-): StatusRow | undefined {
-  return sql
-    .exec<StatusRow>(
-      "SELECT " +
-        COLUMNS +
-        " FROM status INDEXED BY status_assuming WHERE " +
-        ASSUMING_ON +
-        " ORDER BY seq DESC LIMIT 1",
-      agentId,
-      ...issueColumns(issue),
-    )
-    .toArray()[0];
-}
-
-/**
- * The beliefs of `last` that `assuming` no longer says: what the agent is asked about, once, as it
- * says the status that dropped them.
- */
-function droppedFrom(
-  last: Status.Val,
-  assuming: readonly string[],
-): Status.Dropped[] {
-  return last.assuming.flatMap((belief, i) =>
-    assuming.some((a) => sameWords(a, belief))
-      ? []
-      : [{ status: last.id, n: i + 1, belief }],
-  );
-}
-
-const sameBelief = (a: Status.Belief, b: Status.Belief): boolean =>
-  a.status === b.status && a.n === b.n;
-
-/**
- * Keep what an agent said. When its status just before was its last on this issue to assume something, the beliefs this one drops are
- * returned to be asked about: only then, so each is asked about once.
- */
-function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Said {
+/** Keep what an agent said. */
+function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
   const { issue } = said;
-  const lastRow = selectLastAssuming(sql, said.agentId, issue);
-  const last = lastRow === undefined ? undefined : fromRow(lastRow);
-  const previous = sql
-    .exec<{ seq: number | null }>(
-      "SELECT MAX(seq) AS seq FROM status INDEXED BY status_agent WHERE agent_id = ?",
-      said.agentId,
-    )
-    .one().seq;
-  const unsaid =
-    last !== undefined && last.id === previous
-      ? droppedFrom(last, said.assuming)
-      : [];
-  const dropped = unsaid.filter(
-    (d) => !said.answers.some((a) => sameBelief(a, d)),
-  );
-  const notDropped = said.answers.filter(
-    (a) => !unsaid.some((d) => sameBelief(a, d)),
-  );
-  const kept = fromRow(
+  return fromRow(
     sql
       .exec<StatusRow>(
         "INSERT INTO status (at, agent_id, creator_id, session, text, issue_repo_id, issue_repo, " +
-          "issue_number, issue_path, assuming) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+          "issue_number, issue_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
           COLUMNS,
         said.at,
         said.agentId,
@@ -195,11 +123,9 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Said {
         issue?.repo ?? null,
         issue !== null && "number" in issue ? issue.number : null,
         issue !== null && "path" in issue ? issue.path : null,
-        JSON.stringify(said.assuming),
       )
       .one(),
   );
-  return { ...kept, dropped, notDropped };
 }
 
 function selectStatus(sql: SqlStorage, id: number): Status.Val | undefined {
@@ -216,7 +142,7 @@ function removeStatus(
   removed: Status.Removed,
 ): void {
   sql.exec(
-    "UPDATE status SET text = '', assuming = '[]', removed_by = ?, removed_at = ? " +
+    "UPDATE status SET text = '', removed_by = ?, removed_at = ? " +
       "WHERE seq = ? AND removed_at IS NULL",
     removed.by,
     removed.at,
@@ -294,73 +220,12 @@ function selectLatest(
   return new Map(rows.map((row) => [row.agentId, fromRow(row)]));
 }
 
-/** The last status before `s.seq` of the same agent, on the same issue, that was assuming something. */
-const EARLIER =
-  "SELECT MAX(e.seq) FROM status e INDEXED BY status_assuming WHERE e.agent_id = s.agent_id " +
-  "AND e.issue_repo_id = s.issue_repo_id AND e.issue_number IS s.issue_number " +
-  "AND e.issue_path IS s.issue_path AND e.seq < s.seq AND e.assuming <> '[]'";
-
-/**
- * For each agent's newest status (the caller bounds them) that named an issue and no longer says what it
- * was assuming, its agent's last one there that did: one index seek each. None where its guesses
- * were asked about: insertStatus asks about a dropped belief exactly when the agent's very next status is
- * on the same issue, and the agent says how it turned out in its own words (the status after, or
- * `answers`). What's left is a guess dropped without being asked about, as when the agent spoke of
- * another issue in between: the case this exists for (one more index seek each).
- */
-function selectEarlier(
-  sql: SqlStorage,
-  latest: ReadonlyMap<number, Status.Val>,
-): Map<number, Status.Val> {
-  const rows = sql
-    .exec<StatusRow>(
-      "SELECT " +
-        COLUMNS +
-        " FROM status WHERE seq IN (SELECT (" +
-        EARLIER +
-        ") FROM json_each(?) j JOIN status s ON s.seq = j.value " +
-        "WHERE s.issue_repo_id IS NOT NULL AND s.assuming = '[]' AND s.removed_at IS NULL)",
-      JSON.stringify([...latest.values()].map((s) => s.id)),
-    )
-    .toArray();
-  return new Map(
-    rows
-      .map(fromRow)
-      .flatMap((e) => (askedAbout(sql, e) ? [] : [[e.agentId, e] as const])),
-  );
-}
-
-/** Whether `e`'s dropped beliefs were asked about: the agent's next status after it is on the same issue. */
-function askedAbout(sql: SqlStorage, e: Status.Val): boolean {
-  const next = sql
-    .exec<{
-      repoId: number | null;
-      number: number | null;
-      path: string | null;
-    }>(
-      "SELECT issue_repo_id AS repoId, issue_number AS number, issue_path AS path FROM status " +
-        "INDEXED BY status_agent WHERE agent_id = ? AND seq > ? ORDER BY seq LIMIT 1",
-      e.agentId,
-      e.id,
-    )
-    .toArray()[0];
-  const { issue } = e;
-  if (next === undefined || issue === null) return false;
-  return (
-    next.repoId === issue.repoId &&
-    next.number === ("number" in issue ? issue.number : null) &&
-    next.path === ("path" in issue ? issue.path : null)
-  );
-}
-
 export {
-  EARLIER,
   statusMigrations as migrations,
   insertStatus as insert,
   listStatuses as list,
   listStatusesOf as listOf,
   removeStatus as remove,
-  selectEarlier,
   selectLatest,
   selectStatus as select,
 };

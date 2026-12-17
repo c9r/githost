@@ -1,15 +1,11 @@
-// The status aspect's contract: an agent says, in a sentence, what it's on, with the issue it's for
-// and what it's taking for granted when it has them. Every one is kept, at the agent's home.
+// The status aspect's contract: an agent says, in its own words, what it's on, with the issue it's
+// for when there is one, and, where the work rests on something it hasn't checked, says so in the
+// same words. Every one is kept, at the agent's home.
 
 import type * as Ingest from "../ingest/ingest.ts";
 
-/** The most characters a status's sentence may be. */
-const MAX_TEXT = 500;
-/** The most beliefs one status lists, and the most characters of each. */
-const MAX_ASSUMING = 5;
-const MAX_BELIEF = 300;
-/** The most beliefs one status answers (`answers`). */
-const MAX_ANSWERS = 10;
+/** The most characters a status may be: room for a few sentences. */
+const MAX_TEXT = 2000;
 /** The most one page answers. */
 const MAX_PAGE = 100;
 /** The most agents each group of `GET /statuses/around` answers, and the most it counts. */
@@ -28,48 +24,10 @@ type StatusNamed =
  */
 type StatusIssue = StatusNamed & { readonly repoId: number };
 
-/** What an agent says. Only `text` is ever needed: the rest is null or empty when it has none. */
+/** What an agent says: its words, and the issue they're for (null for none). */
 interface StatusDef {
   readonly text: string;
   readonly issue: StatusIssue | null;
-  /** One belief each, as the agent put it. */
-  readonly assuming: readonly string[];
-}
-
-/** What an agent says, as it says it: a status, and the beliefs it answers. */
-interface StatusSay extends StatusDef {
-  /**
-   * Beliefs of the agent's earlier statuses that this one answers, or carries in other words: none
-   * is asked about as dropped. The answer is this status's own words; the list isn't kept.
-   */
-  readonly answers: readonly StatusBelief[];
-}
-
-/** One belief of a status: the status's id, and its place in `assuming`, from 1. */
-interface StatusBelief {
-  readonly status: number;
-  readonly n: number;
-}
-
-/**
- * A belief the agent's last status on the same issue said and the new one doesn't: the agent is
- * asked, once, how it turned out, and says so in its next status.
- */
-interface StatusDropped {
-  readonly status: number;
-  readonly n: number;
-  readonly belief: string;
-}
-
-/** A status just said, with the beliefs it dropped. */
-interface StatusSaid extends StatusVal {
-  readonly dropped: readonly StatusDropped[];
-  /**
-   * Beliefs named in `answers` that this status doesn't drop: it still says them in the same words,
-   * someone answered them, or they're an earlier status's, asked about before. Said back so that a
-   * mistyped one doesn't hide a real drop, which is then in `dropped`.
-   */
-  readonly notDropped: readonly StatusBelief[];
 }
 
 /** Who removed a status, and when. */
@@ -91,7 +49,7 @@ interface StatusVal extends StatusDef {
   readonly agentId: number;
   /** The session it spoke in, when its credential was that session's own; else null. */
   readonly session: string | null;
-  /** Set once it's removed: `text` and `assuming` are then empty. */
+  /** Set once it's removed: `text` is then empty. */
   readonly removed: StatusRemoved | null;
   /**
    * Where the session it was said in stands now: its newest moment, as its Account delivered it.
@@ -162,11 +120,6 @@ interface StatusLatest {
   readonly agentId: number;
   readonly status: StatusVal | null;
   /**
-   * Its last status before that on the same issue that was assuming something, when `status` says no
-   * assumptions: a status that leaves a guess out doesn't say anyone checked it. Null otherwise.
-   */
-  readonly earlier: StatusVal | null;
-  /**
    * When it last acted in the repository asked about, in the 90 days its activity is kept; null when
    * it hasn't, or when none was asked about.
    */
@@ -203,8 +156,6 @@ interface StatusAround {
   /** As in StatusBeside. */
   readonly readsIssues: boolean;
   readonly own: StatusVal | null;
-  /** As in StatusLatest, for `own`. */
-  readonly earlier: StatusVal | null;
   /** Who made it; its status when it's an agent homed here. */
   readonly maker: {
     readonly accountId: number;
@@ -270,6 +221,20 @@ function parseIssue(text: string): StatusNamed | undefined {
   return path === undefined ? undefined : { repo, path };
 }
 
+/**
+ * A status's words with an `assuming` list said in them, as sentences after the text, the way the
+ * migration said the kept ones (migrations/status/0006). For a client written before statuses were
+ * prose, which may still send one: what it says isn't lost.
+ */
+function withAssuming(text: string, assuming: unknown): string {
+  if (!Array.isArray(assuming)) return text;
+  const items: readonly unknown[] = assuming;
+  const said = items
+    .flatMap((b) => (typeof b === "string" && b.trim() !== "" ? [b.trim()] : []))
+    .map((b) => (/[.!?]$/.test(b) ? b : b + "."));
+  return said.length === 0 ? text : text + " Assuming: " + said.join(" ");
+}
+
 /** An issue as it's written. */
 function formatIssue(issue: StatusNamed): string {
   return "number" in issue
@@ -283,11 +248,7 @@ export type {
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,
-  StatusSay as Say,
   StatusRemoved as Removed,
-  StatusDropped as Dropped,
-  StatusBelief as Belief,
-  StatusSaid as Said,
   StatusRemovedFrom as RemovedFrom,
   StatusVal as Val,
   StatusOf as Of,
@@ -306,12 +267,10 @@ export {
   ISSUE_FORM,
   MAX_AROUND,
   MAX_COUNTED,
-  MAX_ASSUMING,
-  MAX_ANSWERS,
-  MAX_BELIEF,
   MAX_PAGE,
   MAX_SINCE,
   MAX_TEXT,
   formatIssue,
   parseIssue,
+  withAssuming,
 };

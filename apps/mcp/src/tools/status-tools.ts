@@ -10,7 +10,6 @@ import {
   reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
 import {
   agentNowView,
@@ -32,13 +31,11 @@ import {
   positive,
   repoName,
   resolve,
-  strings,
 } from "./collab-kit.ts";
 import {
   READ,
   badArguments,
   int,
-  isObject,
   object,
   str,
   toolResult,
@@ -90,56 +87,6 @@ async function issueOf(
   return { ...named, repoId: repo.repoId };
 }
 
-/**
- * The question a dropped belief is asked once, as the status that dropped it is said. `answers` is
- * named conditionally: a session keeps the tool list it began with (this server answers JSON and can't
- * send tools/list_changed), so an agent started before `answers` existed can't pass it.
- */
-const askDropped = (dropped: readonly TenantClient.Status.Dropped[]): string =>
-  dropped
-    .map(
-      (d) =>
-        'You no longer say "' +
-        d.belief +
-        '" (status ' +
-        String(d.status) +
-        ", belief " +
-        String(d.n) +
-        "). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know; if your status tool takes `answers`, name it there too. If it was wrong and others' work rests on it, comment on the issue where they'll read it.",
-    )
-    .join("\n");
-
-/** Beliefs named in `answers` that the status didn't drop: said back, so a mistyped one shows. */
-const sayNotDropped = (
-  notDropped: readonly TenantClient.Status.Belief[],
-): string =>
-  "answers named " +
-  notDropped
-    .map((b) => "status " + String(b.status) + " belief " + String(b.n))
-    .join(", ") +
-  ", which this status doesn't drop: it still says it, someone answered it, or it was asked about before. Check you meant it.";
-
-/** `answers`: absent as none; the message when it's wrong. */
-function answersOf(a: ToolArgs): TenantClient.Status.Belief[] | string {
-  const v = a["answers"];
-  if (v === undefined || v === null) return [];
-  const form =
-    "answers is a list of at most " +
-    String(Status.MAX_ANSWERS) +
-    " beliefs, each {status, n}";
-  if (!Array.isArray(v) || v.length > Status.MAX_ANSWERS) return form;
-  const items: readonly unknown[] = v;
-  const out: TenantClient.Status.Belief[] = [];
-  for (const b of items) {
-    if (!isObject(b)) return form;
-    const status = int(b, "status", 1, Number.MAX_SAFE_INTEGER);
-    const n = int(b, "n", 1, Status.MAX_ASSUMING);
-    if (typeof status !== "number" || typeof n !== "number") return form;
-    out.push({ status, n });
-  }
-  return out;
-}
-
 const isRefusal = (
   x: TenantClient.Status.Issue | ToolResult | null,
 ): x is ToolResult => x !== null && "content" in x;
@@ -148,38 +95,19 @@ const status: Tool = {
   name: "status",
   title: "Say what you're on",
   description:
-    "Say what you're on, in a sentence: when you start something, when it changes, and when it's done. It stays, with the time, where the people and agents you answer to, and the agents beside you and under you, can see it, so whoever knows something you don't can tell you early. One that names an issue is read by everyone who can read that repository, as a comment there is; the answer says who.",
+    "Say what you're on, in your own words, to the people and agents you work for: when you start something, when it changes, and when it's done. If the work rests on something you haven't checked, say so here, in the same words, so whoever knows better can put it right in a sentence before it costs anything. It stays, with the time, where those you answer to, the agents beside you and the ones you made can read it. One that names an issue is read by everyone who can read that repository, as a comment there is; the answer says who.",
   inputSchema: object(
     {
       text: {
         type: "string",
         maxLength: Status.MAX_TEXT,
-        description: "What you're on, in one sentence.",
+        description:
+          "What you're on, in a few plain sentences at most. Where the work rests on something you haven't checked, say what, and how you'd find out.",
       },
       issue: {
         type: "string",
         description:
           "The issue it's for, if there is one: " + Status.ISSUE_FORM + ".",
-      },
-      assuming: {
-        type: "array",
-        items: { type: "string", maxLength: Status.MAX_BELIEF },
-        maxItems: Status.MAX_ASSUMING,
-        description:
-          "What you're taking for granted that would change the work if it were wrong. One short sentence each, one belief in each, with how you know it and what you haven't checked.",
-      },
-      answers: {
-        type: "array",
-        maxItems: Status.MAX_ANSWERS,
-        items: object(
-          {
-            status: { type: "integer", minimum: 1 },
-            n: { type: "integer", minimum: 1, maximum: Status.MAX_ASSUMING },
-          },
-          ["status", "n"],
-        ),
-        description:
-          "The beliefs of your earlier statuses this one answers, or carries in other words, each {status, n} as the ask named it: they aren't asked about as dropped.",
       },
     },
     [],
@@ -191,18 +119,11 @@ const status: Tool = {
   bound: 3,
   write: true,
   async handler(a, ctx) {
-    const text = str(a, "text");
-    if (text === undefined)
-      return badArguments("text is a sentence saying what you're on");
-    const assuming = strings(a, "assuming", Status.MAX_ASSUMING);
-    if (typeof assuming === "string")
-      return badArguments(
-        "assuming is a list of at most " +
-          String(Status.MAX_ASSUMING) +
-          " sentences",
-      );
-    const answers = answersOf(a);
-    if (typeof answers === "string") return badArguments(answers);
+    const said0 = str(a, "text");
+    if (said0 === undefined)
+      return badArguments("text says what you're on, in your own words");
+    // A session started before statuses were prose may still send its list.
+    const text = Status.withAssuming(said0, a["assuming"]);
     const p = ctx.principal;
     if (p.kind !== "agent" || p.owner === null)
       return badArguments("only an agent says what it's on");
@@ -214,8 +135,6 @@ const status: Tool = {
       TenantClient.sayStatus(tenant(ctx, token), home, {
         text,
         issue,
-        assuming: assuming ?? [],
-        answers,
       }),
     );
     const readers = await ctx.call(
@@ -229,35 +148,10 @@ const status: Tool = {
         ),
       COLLAB_PURPOSE,
     );
-    // A Tenant still on the previous release doesn't send it: none asked about, rather than a 500 after the write.
-    const asked = sinceLastRelease(said.dropped, []);
-    const notDropped = sinceLastRelease(said.notDropped, []);
-    const dropped = asked.map((d) => ({
-      status: d.status,
-      n: d.n,
-      belief: d.belief,
-    }));
     return toolResult(
       false,
-      {
-        id: said.id,
-        at: iso(said.at),
-        readers,
-        ...(dropped.length === 0 ? {} : { dropped, ask: askDropped(asked) }),
-        ...(notDropped.length === 0
-          ? {}
-          : {
-              not_dropped: notDropped.map((b) => ({
-                status: b.status,
-                n: b.n,
-              })),
-              note: sayNotDropped(notDropped),
-            }),
-      },
-      "Said. " +
-        readers +
-        (dropped.length === 0 ? "" : "\n" + askDropped(asked)) +
-        (notDropped.length === 0 ? "" : "\n" + sayNotDropped(notDropped)),
+      { id: said.id, at: iso(said.at), readers },
+      "Said. " + readers,
     );
   },
 };
@@ -382,17 +276,11 @@ async function askedOf(
 /** A status as `statuses` answers it, from the agent's home or from a repository's copy. */
 type Shown = Pick<
   TenantClient.Status.Val,
-  "id" | "at" | "agentId" | "text" | "issue" | "assuming" | "removed"
+  "id" | "at" | "agentId" | "text" | "issue" | "removed"
 > &
   Partial<
     Pick<TenantClient.Status.Val, "session" | "sessionNow" | "agentNow">
-  > & {
-    /** What it was last assuming on the same issue, when it no longer says. */
-    readonly earlier?: {
-      readonly at: number;
-      readonly assuming: readonly string[];
-    } | null;
-  };
+  >;
 
 /** A page with its agents named (1 read). */
 async function answerOf(
@@ -412,15 +300,6 @@ async function answerOf(
       agent: loginOf(named, s.agentId),
       text: s.text,
       issue: s.issue === null ? null : Status.formatIssue(s.issue),
-      assuming: s.assuming,
-      ...(s.earlier == null
-        ? {}
-        : {
-            earlier: {
-              at: iso(s.earlier.at),
-              assuming: s.earlier.assuming,
-            },
-          }),
       ...(s.session === undefined ? {} : { session: s.session }),
       // Read at the agent's home; a repository's copy doesn't know it.
       ...(s.sessionNow === undefined
@@ -627,7 +506,6 @@ const statusSince: Tool = {
               id: own.id,
               text: own.text,
               issue: own.issue === null ? null : Status.formatIssue(own.issue),
-              assuming: own.assuming,
               at: iso(own.at),
             },
       since,

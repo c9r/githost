@@ -847,7 +847,7 @@ describe("restore", () => {
       // Two more homes that aren't here: both become the ghost, and both said a first status.
       for (const home of [OWNER_ID, 900_001, 900_002])
         s.exec(
-          "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number, assuming) VALUES (?, 1, ?, 1, ?, 7, '[]')",
+          "INSERT INTO said (home_id, status_id, agent_id, at, text, issue_number) VALUES (?, 1, ?, 1, ?, 7)",
           home,
           home,
           "From " + String(home),

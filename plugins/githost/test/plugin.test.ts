@@ -2056,9 +2056,8 @@ void describe("asking again about the status", () => {
   const T0 = Date.UTC(2026, 11, 16, 9);
   const SAID = {
     id: 7,
-    text: "Moving the carriers to the new queue",
+    text: "Moving the carriers to the new queue. I'm assuming one server runs it; I haven't checked.",
     issue: "mona/kiosk#4",
-    assuming: ["One server runs it"],
     at: new Date(T0).toISOString(),
   };
   const PUSH = {
@@ -2117,13 +2116,12 @@ void describe("asking again about the status", () => {
       w.said[0],
       [
         "githost: you've done work since you last said what you're on. You said:",
-        "> Moving the carriers to the new queue",
+        "> Moving the carriers to the new queue. I'm assuming one server runs it; I haven't checked.",
         "  for mona/kiosk#4",
-        "  assuming: One server runs it",
         "Since then:",
         '- opened issue mona/kiosk#9 "Carriers drop on retry"',
         "- pushed mona/kiosk carriers (0a1b2c3)",
-        "Is this still what you're on, and are you assuming anything new? Keeping it as it is counts as an answer; `status` changes it.",
+        "Is this still what you're on? If the work now rests on something you haven't checked, say so in a new `status`, so whoever knows better can put it right in a sentence. Keeping it as it is counts as an answer.",
       ].join("\n"),
     );
     // The same work: not again, however often the turns end.

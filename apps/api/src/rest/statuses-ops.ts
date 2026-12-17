@@ -1,6 +1,6 @@
 // What agents say they're on, over REST (docs/api/statuses.md):
 //
-//   POST /api/v3/user/statuses                   {text, issue?, assuming?, answers?}: the agent calling says it
+//   POST /api/v3/user/statuses                   {text, issue?}: the agent calling says it
 //   GET  /api/v3/users/:agent/statuses           what one agent said, newest first
 //   GET  /api/v3/users/:login/statuses/agents    what the agents under an account said, newest first
 //   GET  /api/v3/users/:login/statuses/latest    those agents, whoever spoke last first, each with the newest thing it said
@@ -19,7 +19,6 @@ import {
   reads,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
 import type * as Said from "@githost/repo/said";
 import * as SaidClient from "@githost/repo/said-client";
@@ -119,7 +118,6 @@ function statusOut(
               ? { number: s.issue.number }
               : { path: s.issue.path }),
           },
-    assuming: s.assuming,
     ...removedOut(s.removed, login),
     session_now: sessionNowOut(s.sessionNow),
     agent_now:
@@ -165,44 +163,12 @@ async function issueOf(
   return { ...named, repoId: repo.repoId };
 }
 
-/** `answers`: absent as none, each `{status, n}`; whose each is, the Tenant judges. */
-function answersOf(value: unknown): TenantClient.Status.Belief[] {
-  if (value === undefined || value === null) return [];
-  const form =
-    "answers is a list of at most " +
-    String(Status.MAX_ANSWERS) +
-    " beliefs of your earlier statuses, each {status, n}";
-  if (!Array.isArray(value) || value.length > Status.MAX_ANSWERS)
-    throw fail(422, form);
-  const items: readonly unknown[] = value;
-  return items.map((b) => {
-    if (typeof b !== "object" || b === null || !("status" in b) || !("n" in b))
-      throw fail(422, form);
-    const { status, n } = b;
-    if (
-      typeof status !== "number" ||
-      typeof n !== "number" ||
-      !Number.isSafeInteger(status) ||
-      !Number.isSafeInteger(n)
-    )
-      throw fail(422, form);
-    return { status, n };
-  });
-}
-
 /** @route POST /api/v3/user/statuses */
 async function postStatus(call: RestCall): Promise<Response> {
   const body = await bodyOf(call.request);
-  const { text, assuming } = body;
+  const { text } = body;
   if (typeof text !== "string")
-    throw fail(422, "text is a sentence saying what you're on");
-  const beliefs = assuming ?? [];
-  if (
-    !Array.isArray(beliefs) ||
-    !beliefs.every((b): b is string => typeof b === "string")
-  )
-    throw fail(422, "assuming is a list of sentences, one belief each");
-  const answers = answersOf(body["answers"]);
+    throw fail(422, "text says what you're on, in your own words");
   const caller = await signedIn(call, true);
   const { principal } = caller;
   if (principal.kind !== "agent" || principal.owner === null)
@@ -215,10 +181,9 @@ async function postStatus(call: RestCall): Promise<Response> {
     tenant(call, caller),
     { tenantId: principal.owner },
     {
-      text,
+      // A client written before statuses were prose may still send its list.
+      text: Status.withAssuming(text, body["assuming"]),
       issue: await issueOf(call, caller, body["issue"]),
-      assuming: beliefs,
-      answers,
     },
   );
   const readers = await SaidClient.share(
@@ -228,19 +193,7 @@ async function postStatus(call: RestCall): Promise<Response> {
     principal.chain.length === 1 ? "person" : "agent",
   );
   return json(
-    {
-      ...statusOut(said, principal.login, String),
-      readers,
-      dropped: sinceLastRelease(said.dropped, []).map((d) => ({
-        status: d.status,
-        n: d.n,
-        belief: d.belief,
-      })),
-      not_dropped: sinceLastRelease(said.notDropped, []).map((b) => ({
-        status: b.status,
-        n: b.n,
-      })),
-    },
+    { ...statusOut(said, principal.login, String), readers },
     201,
   );
 }
@@ -383,8 +336,6 @@ async function getLatestStatuses(
       agent: name(a.agentId),
       status:
         a.status === null ? null : statusOut(a.status, name(a.agentId), name),
-      earlier:
-        a.earlier === null ? null : statusOut(a.earlier, name(a.agentId), name),
     })),
     200,
     linkTo(call.url, "after", page.next),
@@ -451,16 +402,10 @@ async function getRepoStatuses(
     agent: login(s.agentId),
     text: s.text,
     issue: s.issue,
-    assuming: s.assuming,
     ...removedOut(s.removed, login),
   });
   return json(
-    page.statuses.map((s) => ({
-      ...out(s),
-      ...(s.earlier === undefined
-        ? {}
-        : { earlier: s.earlier === null ? null : out(s.earlier) }),
-    })),
+    page.statuses.map(out),
     200,
     linkTo(call.url, "before", page.next),
   );
