@@ -139,7 +139,7 @@ try {
       WAIT,
     );
   const rows = () =>
-    page.evaluate(() => document.querySelectorAll(".tx-rows > li").length);
+    page.evaluate(() => document.querySelectorAll(".tx-list > li").length);
   const atBottom = () =>
     page.waitForFunction(
       () =>
@@ -164,7 +164,7 @@ try {
   /** After an append: its rows are in (more than `before`), laid out. */
   const grown = async (before: number) => {
     await page.waitForFunction(
-      (b) => document.querySelectorAll(".tx-rows > li").length > b,
+      (b) => document.querySelectorAll(".tx-list > li").length > b,
       before,
       WAIT,
     );

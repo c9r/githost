@@ -1295,6 +1295,7 @@ describe("MergePath", () => {
         cappedBy: null,
         grantVersion: null,
         grant: null,
+        stopped: null,
         teams: [],
       };
       const { context } = w.access;
@@ -1713,6 +1714,7 @@ describe("MergePath", () => {
                   // Its grant has changed since, whatever it says now.
                   grantVersion: 4,
                   grant: null,
+                  stopped: null,
                   teams: [],
                 }),
               },
@@ -1797,6 +1799,7 @@ describe("MergePath", () => {
                     cappedBy: null,
                     grantVersion: 3,
                     grant: null,
+                    stopped: null,
                     teams: [],
                   };
                 },
