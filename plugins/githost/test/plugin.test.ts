@@ -352,6 +352,28 @@ void describe("the message", () => {
     );
   });
 
+  void test("a subject with no link (a CI run's, as GitHub sends it) says no Read:", () => {
+    const run = issue(41, "CI failed on main");
+    const d = parseDelivery({
+      delivery: {
+        id: "x",
+        lines: [
+          {
+            ...run,
+            reason: "ci_activity",
+            subject: { ...run.subject, type: "check_suite", url: null },
+            change: "",
+          } as unknown as StubLine,
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    const shown = render(d).split("\n")[1] ?? "";
+    assert.ok(!shown.includes("Read:"), shown);
+    assert.ok(shown.endsWith("."), shown);
+  });
+
   void test("an issue file is named by its path; a goal closed says so", () => {
     const d = parseDelivery({
       delivery: {

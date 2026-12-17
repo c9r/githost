@@ -4498,6 +4498,32 @@ describe("how sessions' transcripts are kept (GET /record/transcripts)", () => {
 });
 
 describe("a role's guide (GET /record/guide)", () => {
+  it("is checked without the engine, as a start asks before it's recorded: a role's name, a branch with commits (GET /record/guide/check)", async () => {
+    const said = (f: () => void): string => {
+      try {
+        f();
+        return "ok";
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    };
+    const out = await withCollab((access) => {
+      // collab-world's engine answers nothing: a check that read a file would fail otherwise.
+      const empty = said(() => RecordGuide.checkGuide(access, "lead"));
+      push(access, ZERO, A, T0);
+      return {
+        empty,
+        named: said(() => RecordGuide.checkGuide(access, "lead")),
+        bad: said(() => RecordGuide.checkGuide(access, "../lead")),
+      };
+    });
+    expect(out).toEqual({
+      empty: "its repository has no commits yet",
+      named: "ok",
+      bad: "role: a file's name in the roles folder",
+    });
+  });
+
   it("reads roles: as a plain relative folder, else the convention's", () => {
     const folder = (roles: unknown): string | null =>
       RecordConfig.rolesOf({ keys: { roles }, warnings: [] });

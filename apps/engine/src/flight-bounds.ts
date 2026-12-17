@@ -11,6 +11,12 @@
 /** Most parts a flight has: the 40th takes what's left, up to PART_MAX_BYTES. */
 export const PARTS_MAX = 40;
 
+/** Part 0's bytes, small so a pack's first bytes leave early: flight.rs PART0. */
+export const PART0_BYTES = 2 ** 20;
+
+/** Parts planned at a flight's size; past them each doubles, to PART_MAX_BYTES: flight.rs PARTS_PLANNED. */
+export const PARTS_PLANNED = 32;
+
 /** Most bytes one part holds: the engine's gateway put, PART in main.rs (64 MiB). */
 export const PART_MAX_BYTES = 64 * 2 ** 20;
 
@@ -35,6 +41,14 @@ export const FOLLOW_CAP_MS = 10 * 60_000;
  */
 export const FOLLOW_SUBREQUESTS =
   HEAD_CALLS + FOLLOW_OPENS + PARTS_MAX + PART_LOOKS;
+
+/**
+ * Subrequests a cover's follow can make before its pack's first byte (RepoService's coverFollowed,
+ * `once`): its opens, its R2 looks once the engine forgets the flight, part 0's GET and the part
+ * fetched ahead of it. A follow that ends there is planned again, and the clone's pack is the
+ * plan's (FOLLOW_SUBREQUESTS at most), so the two together stay fixed.
+ */
+export const COVER_UNFOLLOWED = FOLLOW_OPENS + PART_LOOKS + 2;
 
 /**
  * Worker invocations the follow starts, counting each call as two (RepoService's EngineDomain stub,

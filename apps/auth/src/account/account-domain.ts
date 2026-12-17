@@ -96,6 +96,15 @@ const MIGRATIONS: readonly Migration[] = [
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
+/**
+ * The subrequests one alarm's drain may make: the larger of its routes' and its messages' fixed
+ * costs, so its costliest message runs. A step of a whole transcript's assembly
+ * (Transcript.WHOLE_COST) reads more parts than any request does (program#390). Fixed either way.
+ */
+function alarmSubrequests(): number {
+  return Math.max(maxSubrequests(), QueueOps.maxCost(AccountActor.policies));
+}
+
 /** A route the port hasn't reached yet: its contract stands, its body comes. */
 const notPorted = (route: Route): HttpError =>
   new HttpError({
@@ -128,12 +137,7 @@ class AccountDomain extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
-    // The larger of its routes' and its messages' fixed costs: a step of a whole transcript's
-    // assembly (Transcript.WHOLE_COST) reads more parts than any request does (program#390).
-    let left = Math.max(
-      maxSubrequests(),
-      QueueOps.maxCost(AccountActor.policies),
-    );
+    let left = alarmSubrequests();
     try {
       await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
         entity: "account:" + context.selfName,
@@ -284,6 +288,8 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.putTokensEnding(access, request);
       case "POST /tokens/ending":
         return await CredentialDomain.postTokensEnding(access, request);
+      case "POST /credential/leaked":
+        return await CredentialDomain.postLeaked(access, request);
       case "POST /tokens/made-by":
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
@@ -317,6 +323,8 @@ class AccountDomain extends DurableObject<Env> {
         return await AgentsDomain.postAgents(access, request);
       case "POST /agents/restore":
         return await AgentsDomain.postAgentRestore(access, request);
+      case "POST /agents/placeholders":
+        return await AgentsDomain.postPlaceholders(access, request);
       case "POST /acceptance/agents":
         return await AgentsDomain.postAcceptanceAgents(access, request);
       case "GET /agents":
@@ -435,6 +443,10 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postMoved(access, request);
       case "POST /session/disk":
         return await SessionDomain.postDisk(access, request);
+      case "POST /session/removed":
+        return await SessionDomain.postRemoved(access, request);
+      case "POST /remove":
+        return await SessionDomain.postRemove(access, request);
       case "POST /session/wake-check":
         return await SessionDomain.postWakeCheck(access, request);
       case "POST /session/heard":
@@ -483,6 +495,8 @@ class AccountDomain extends DurableObject<Env> {
         return BudgetDomain.getBudget(access, url);
       case "GET /budget/reader":
         return await BudgetDomain.getReader(access);
+      case "GET /budget/readers":
+        return await BudgetDomain.getReaders(access, url);
       case "GET /budget/spare":
         return await BudgetDomain.getSpare(access);
       case "GET /budget/used":
@@ -631,13 +645,20 @@ class AccountDomain extends DurableObject<Env> {
     PlanOps.recordLimits(context, now);
     if (body.type === "Bot") {
       // Made, with its first grant, in its audit log as its creator's (known here by id: their
-      // object's call, the creator's own act).
+      // object's call, the creator's own act). A placeholder's, as whoever made it, at the time it
+      // really was: its `createdAt` is its identity's, shown only.
       const creator = body.creatorId;
+      const placeholder = body.placeholder;
       AuditActs.act(
         context,
         {
           actor: {
-            by: { kind: "account", id: creator, owner: null, chain: [] },
+            by: {
+              kind: "account",
+              id: placeholder?.by ?? creator,
+              owner: null,
+              chain: [],
+            },
             through: null,
             login: null,
           },
@@ -655,7 +676,10 @@ class AccountDomain extends DurableObject<Env> {
               creator,
               chain: body.chain,
               revokedAt: null,
-              retiredAt: null,
+              retiredAt: entity.retiredAt,
+              ...(placeholder === undefined
+                ? {}
+                : { placeholder: true, shownCreatedAt: entity.createdAt }),
             },
           });
           AgentsOps.constructGrant(context, body.grant, now);
@@ -684,6 +708,14 @@ class AccountDomain extends DurableObject<Env> {
         },
         now,
       );
+      // A placeholder is retired from the start: its home hears so, and never assigns it or asks it
+      // anything (its roles leave it out).
+      if (entity.placeholder)
+        StreamOps.record(
+          context,
+          { type: "account/retired", accountId: entity.accountId },
+          now,
+        );
     }
     // Delivered now; if the home Tenant doesn't take it, it's queued. Until it arrives, repo
     // refuses the agent (no-grant), so a late delivery fails closed.
@@ -751,4 +783,4 @@ const exists = (): HttpError =>
     message: "This account is already constructed",
   });
 
-export { AccountDomain };
+export { AccountDomain, alarmSubrequests };

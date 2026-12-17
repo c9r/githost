@@ -1115,6 +1115,19 @@ describe("a view's grid", () => {
       ],
     );
     expect(h.groups[0]?.cells).toHaveLength(3);
+    // An unsaved layout: View 1, a saved table, drawn as a board gets Status's columns.
+    const asBoard = await ok(
+      call<Projects.Grid>(
+        projectOf(p.id),
+        owner,
+        "GET",
+        "/views/1/grid?layout=board",
+      ),
+    );
+    expect([
+      asBoard.applied.layout,
+      asBoard.columns.map((c) => c.name),
+    ]).toEqual(["board", ["No Status", "Todo", "In Progress", "Done"]]);
     // GitHub's view items: the saved filter, in order.
     await ok(
       call(projectOf(p.id), owner, "PATCH", "/views/" + n, { filter: "ship" }),
@@ -1230,6 +1243,20 @@ describe("a view's grid", () => {
     expect(more.groups[0]?.rows.map((x) => [x.itemId, x.start])).toEqual([
       [c, null],
     ]);
+    // Unsaved markers: a milestone line only, so no iterations and no marker dates.
+    const m = await read("?markers=milestone");
+    expect([
+      m.applied.markers,
+      m.iterations.length,
+      m.groups[0]?.rows[0]?.dates,
+    ]).toEqual([[{ kind: "milestone" }], 1, {}]);
+    const bad = await call(
+      P,
+      owner,
+      "GET",
+      "/views/" + n + "/roadmap?markers=date:" + String(sprint.fieldId),
+    );
+    expect(bad.status).toBe(422);
     // An unsaved target field, and one that can't be a bar's end.
     const o = await read("?targetField=" + String(launch.fieldId));
     expect(o.groups[0]?.span).toEqual({
@@ -1246,6 +1273,26 @@ describe("a view's grid", () => {
       "/views/" + n + "/roadmap?targetField=" + String(title?.fieldId),
     );
     expect(refused.status).toBe(422);
+    // A view page: the roadmap for a saved roadmap, a grid when the query draws it as a table.
+    const page = (query: string) =>
+      ok(
+        call<Projects.ViewPage>(
+          P,
+          owner,
+          "GET",
+          "/views/" + n + "/page" + query,
+        ),
+      );
+    const asSaved = await page("?perCell=2");
+    expect([
+      asSaved.kind,
+      asSaved.kind === "roadmap" ? asSaved.roadmap.groups[0]?.span : undefined,
+    ]).toEqual(["roadmap", { start: "2026-12-10", target: "2027-01-10" }]);
+    const asTable = await page("?layout=table&from=2026-12-01&to=2026-12-31");
+    expect([
+      asTable.kind,
+      asTable.kind === "grid" ? asTable.grid.applied.layout : undefined,
+    ]).toEqual(["grid", "table"]);
   });
 
   it("slices a view by a field, counting each value under the filter, and sums its number fields per column, group and cell", async () => {

@@ -16,6 +16,8 @@ import { jobBase } from "./ci-path.ts";
 /** GET /ci/commits/:oid/checks' params: a page, by name (the default) or failing first. */
 interface CheckListParams extends Repo.PageParams {
   readonly order?: "name" | "state" | undefined;
+  /** Only the newest run of this name (GitHub's `check_name`). */
+  readonly name?: string | undefined;
 }
 
 /** `POST /ci/checks`: report a check run at a commit; its creator is the caller. */
@@ -155,6 +157,7 @@ async function listChecks(
     limit: q.limit ?? null,
     skip: skipOf(q),
     order: q.order === "state" ? "state" : null,
+    name: q.name ?? null,
   });
   return (
     await callRepo(

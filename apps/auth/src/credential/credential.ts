@@ -662,12 +662,26 @@ interface CredentialSessionTokenMinted {
   readonly expiresAt: number;
 }
 
+/** POST /credential/leaked's body: what to end, and where it was found, in words for its holder. */
+interface CredentialLeakedBody {
+  readonly hashes: readonly string[];
+  readonly where: string;
+}
+
+/** What ended: the ids of tokens and sessions, and how many hashes named nothing live there. */
+interface CredentialLeakedResult {
+  readonly revoked: readonly string[];
+  readonly unknown: number;
+}
+
 export type {
   CredentialBrowserVal as BrowserVal,
   CredentialBrowserCodeBody as BrowserCodeBody,
   CredentialBrowserCode as BrowserCode,
   CredentialBrowserSignInBody as BrowserSignInBody,
   CredentialBrowserOpened as BrowserOpened,
+  CredentialLeakedBody as LeakedBody,
+  CredentialLeakedResult as LeakedResult,
   CredentialSessionTokenVal as SessionTokenVal,
   CredentialSessionTokenMinted as SessionTokenMinted,
   TokenView as View,

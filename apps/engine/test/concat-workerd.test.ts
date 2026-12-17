@@ -74,7 +74,8 @@ before(async () => {
             }
             const { keys, objects } = await request.json();
             const sizes = [];
-            for (const k of keys) sizes.push((await env.PACKS.head(packKey(k))).size);
+            for (const k of keys)
+              sizes.push(typeof k === "string" ? (await env.PACKS.head(packKey(k))).size : k.total);
             const body = new Uint8Array(await new Response(concatenated(env.PACKS, keys, objects)).arrayBuffer());
             return new Response(body, { headers: { "x-expected": String(concatBytes(sizes)) } });
           },
@@ -118,13 +119,55 @@ before(async () => {
     assert.equal(put.status, 200);
   }
   objects = packs.reduce((n, p) => n + p.objects, 0);
+  // The second pack again, as a cover written as a flight leaves it: PARTS parts under a prefix,
+  // part 0 with the header, the last with the trailer, the cuts anywhere.
+  const second = packs[1]?.bytes ?? new Uint8Array();
+  const size = Math.ceil(second.length / PARTS);
+  for (let n = 0; n < PARTS; n++) {
+    const put = await mf.dispatchFetch(
+      `http://concat/put?key=${PREFIX}/${String(n)}`,
+      { method: "POST", body: second.slice(n * size, (n + 1) * size) },
+    );
+    assert.equal(put.status, 200);
+  }
+  partedTotal = second.length;
 });
+
+/** More parts than a planned flight's 16, so concat's get count is of parts, not packs. */
+const PARTS = 17;
+const PREFIX = "r1/cover-1-0b4c";
+let partedTotal = 0;
 
 after(async () => {
   await mf.dispose();
 });
 
+/** The concat of `keys`, checked as git checks it: its length, then index-pack --strict. */
+async function concatChecked(keys: readonly unknown[]): Promise<void> {
+  const res = await mf.dispatchFetch("http://concat/concat", {
+    method: "POST",
+    body: JSON.stringify({ keys, objects }),
+  });
+  const body = new Uint8Array(await res.arrayBuffer());
+  assert.equal(res.status, 200, new TextDecoder().decode(body));
+  assert.equal(body.length, Number(res.headers.get("x-expected")));
+  const file = join(
+    dir,
+    `concat-${String(keys.length)}-${String(Date.now())}.pack`,
+  );
+  writeFileSync(file, body);
+  execFileSync("git", ["-C", dir, "index-pack", "--strict", file]);
+}
+
 void describe("the concat's length, in the Workers runtime", () => {
+  void it("reads a pack stored in parts as the pack it is, beside whole ones", async () => {
+    await concatChecked([
+      "r1/p0.pack",
+      { prefix: PREFIX, parts: PARTS, total: partedTotal },
+      "r1/p2.pack",
+    ]);
+  });
+
   void it("is concatBytes of the stored sizes, and git takes the pack", async () => {
     const keys = ["r1/p0.pack", "r1/p1.pack", "r1/p2.pack"];
     const res = await mf.dispatchFetch("http://concat/concat", {

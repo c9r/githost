@@ -530,6 +530,8 @@ type GridPage =
 
 /** The read's query: overrides of the saved view (unsaved changes ride the URL), and paging. */
 interface GridQuery {
+  /** An unsaved layout (GitHub lets one draw before it's saved); null: the view's. */
+  readonly layout: ViewLayout | null;
   /** null: the view's own. */
   readonly filter: string | null;
   readonly sortBy: readonly ViewSort[] | null;
@@ -658,6 +660,8 @@ interface Grid {
   readonly view: ViewVal;
   /** What this answer used, overrides included. */
   readonly applied: {
+    /** An unsaved layout draws as it would saved: a board's columns are its own, else Status. */
+    readonly layout: ViewLayout;
     readonly filter: string | null;
     readonly sortBy: readonly ViewSort[];
     readonly groupBy: readonly number[];
@@ -723,6 +727,8 @@ interface RoadmapGroup extends Heading {
 interface RoadmapQuery extends GridQuery {
   readonly startField: number | null;
   readonly targetField: number | null;
+  /** Unsaved markers (the Markers menu); null: the view's. */
+  readonly markers: readonly RoadmapMarker[] | null;
   /** YYYY-MM-DD, inclusive. */
   readonly window: { readonly from: string; readonly to: string } | null;
 }
@@ -736,6 +742,7 @@ interface Roadmap extends Omit<Grid, "columns" | "groups" | "applied"> {
   readonly applied: Grid["applied"] & {
     readonly startField: number | null;
     readonly targetField: number | null;
+    readonly markers: readonly RoadmapMarker[];
   };
   readonly groups: readonly RoadmapGroup[];
   readonly iterations: readonly {
@@ -749,6 +756,11 @@ interface Roadmap extends Omit<Grid, "columns" | "groups" | "applied"> {
     readonly repo: string;
   }[];
 }
+
+/** A view page's one read (GET /views/:n/page): a roadmap's when the applied layout is one, else a grid. */
+type ViewPage =
+  | { readonly kind: "grid"; readonly grid: Grid }
+  | { readonly kind: "roadmap"; readonly roadmap: Roadmap };
 
 /** GET /views/:n/items (GitHub's view items): the filter applied, in the view's order, a page. */
 interface ViewItemsQuery {
@@ -827,6 +839,7 @@ export type {
   RoadmapRow,
   Slice,
   Sums,
+  ViewPage,
   ViewTab,
   GridRow,
   Heading,

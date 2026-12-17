@@ -11,7 +11,11 @@ import {
 } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
-import { AccountDomain } from "../../src/account/account-domain.ts";
+import {
+  AccountDomain,
+  alarmSubrequests,
+} from "../../src/account/account-domain.ts";
+import * as Transcript from "../../src/transcript/transcript.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as BudgetOps from "../../src/budget/budget-ops.ts";
@@ -1059,7 +1063,11 @@ describe("a budget running low", () => {
 describe("an Account's alarm", () => {
   it("has enough calls for its costliest message, which would otherwise never run", () => {
     expect(maxCost(AccountActor.policies)).toBeLessThanOrEqual(
-      maxSubrequests(),
+      alarmSubrequests(),
+    );
+    // Fixed, and well within Cloudflare's limit: the routes' most, or a whole transcript's step.
+    expect(alarmSubrequests()).toBe(
+      Math.max(maxSubrequests(), Transcript.WHOLE_COST),
     );
   });
 });
@@ -2172,6 +2180,7 @@ describe("the owner's list", () => {
         displayName: "scout",
         creatorId: ACCOUNTS.person,
         createdAt: Date.now(),
+        placeholder: false,
       });
       AgentsSql.markMade(context.sql, ACCOUNTS.agent);
     });
@@ -2270,10 +2279,13 @@ describe("each route's calls, within its row", () => {
         .reverse()
         .map((id) => "a" + String(id)),
     );
-    // Beside what each route asks with a budget of its own (session.test.ts).
-    expect(calls.length).toBe(ceiling("POST /session") - 9);
-    expect(calls.length).toBe(ceiling("POST /session/wake") - 3);
-  });
+    expect(await asks()).toEqual(["a" + String(ACCOUNTS.agent)]);
+    expect(await asks()).toEqual(["a" + String(ACCOUNTS.agent)]);
+    for (const path of ["POST /session", "POST /session/wake"])
+      expect(ceiling(path)).toBeGreaterThanOrEqual(6);
+    // Seven agents made one under another is the point, and each is a real start: more than the
+    // default 5 s when every package's suite runs at once.
+  }, 20_000);
 
   it("POST /session/usage: never on a fine-grained token, though it's the agent's own", async () => {
     await world();

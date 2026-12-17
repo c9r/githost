@@ -1049,6 +1049,98 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// A whole cover built as a flight (cover.rs `flown`): its parts stored at `<prefix>/<n>` as a
+    /// flight stores them, as many as it reports, and joined they are its pack, which git takes; a
+    /// small one the flight would keep inline is still stored, as one part.
+    #[test]
+    fn a_cover_built_as_a_flight_is_its_parts_and_git_takes_them_joined() {
+        for (name, blobs) in [("coverflight-big", 3usize), ("coverflight-small", 0)] {
+            let root = scratch(name);
+            let src = root.join("src");
+            std::fs::create_dir_all(&src).unwrap();
+            git(&src, &["init", "-q", "--bare"], b"");
+            let mut x = 11u64;
+            let mut entries = String::new();
+            for b in 0..blobs {
+                let noise: Vec<u8> = (0..600_000)
+                    .map(|_| {
+                        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        (x >> 33) as u8
+                    })
+                    .collect();
+                let id = line(&src, &["hash-object", "-w", "--stdin"], &noise);
+                entries.push_str(&format!("100644 blob {id}\tnoise{b}.bin\n"));
+            }
+            let small = line(&src, &["hash-object", "-w", "--stdin"], b"small\n");
+            entries.push_str(&format!("100644 blob {small}\tsmall.txt\n"));
+            let tree = line(&src, &["mktree"], entries.as_bytes());
+            let tip = line(&src, &["commit-tree", &tree, "-m", "c"], b"");
+            let packed = line(&src, &["pack-objects", "--revs", "-q", root.join("p").to_str().unwrap()], format!("{tip}\n").as_bytes());
+            let pack = std::fs::read(root.join(format!("p-{packed}.pack"))).unwrap();
+            let (url, _, stored) = gateway(HashMap::from([("r/p.pack".to_owned(), pack)]));
+            let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+            let prefix = format!("r/cover-1-{name}");
+            let body = serde_json::json!({
+                "packs": ["r/p.pack"], "roots": [tip], "key": "r/cover-unused.pack",
+                "flight": {"prefix": prefix, "size": 256 * 1024},
+            });
+            let got = crate::cover::cover(&cfg, "r", body.to_string().as_bytes()).unwrap();
+            let parts = u32::try_from(got["parted"]["parts"].as_u64().unwrap()).unwrap();
+            let total = got["parted"]["total"].as_u64().unwrap();
+            assert_eq!(got["key"], prefix);
+            assert_eq!(got["objects"], 3 + blobs);
+            if blobs == 0 {
+                assert_eq!(parts, 1, "a small cover is still stored");
+            } else {
+                assert!(parts >= 4, "1 MiB, then 256 KiB parts: {parts}");
+            }
+            let st = lock(&stored);
+            let mut joined = Vec::new();
+            for n in 0..parts {
+                joined.extend_from_slice(st.get(&format!("{prefix}/{n}")).unwrap_or_else(|| panic!("part {n} of {parts}")));
+            }
+            assert!(!st.contains_key(&format!("{prefix}/{parts}")), "no more parts than reported");
+            drop(st);
+            assert_eq!(joined.len() as u64, total);
+            // Its flight is followed on its repository, by the hash RepoDomain planned (`<prefix>\nr2`),
+            // and a follow that waits for it finds it at once, saying nothing first.
+            let hash = crate::flight::sha256_hex(&format!("{prefix}\nr2"));
+            assert!(crate::flight::find("r", &hash).is_some(), "the cover's flight is the repository's");
+            let mut said = Vec::new();
+            assert!(crate::awaited_flight("r", &hash, &mut said).is_some());
+            assert!(said.is_empty());
+            let into = root.join("clone");
+            git(&root, &["init", "-q", "--bare", into.to_str().unwrap()], b"");
+            git(&into, &["index-pack", "--strict", "--stdin"], &joined);
+            git(&into, &["rev-list", "--objects", &tip], b"");
+            // Asked again for the same prefix: built already, never twice into the same parts.
+            assert!(crate::cover::cover(&cfg, "r", body.to_string().as_bytes()).is_err());
+            std::fs::remove_dir_all(&root).ok();
+        }
+    }
+
+    /// A cover's follow opened before its flight is known says `{}` while it waits, and ends with
+    /// nothing more once the wait is over: the follow opens it again.
+    #[test]
+    fn a_follow_that_waits_for_an_unknown_flight_keeps_alive_then_ends() {
+        let mut said = Vec::new();
+        assert!(crate::awaited_flight("r", &"f".repeat(64), &mut said).is_none());
+        let lines = String::from_utf8(said).unwrap();
+        assert!(lines.lines().count() >= 2 && lines.lines().all(|l| l == "{}"), "{lines}");
+    }
+
+    /// A cover whose job failed before its flight began is said failed to a follow that waits for
+    /// it, at once, so its clone falls back rather than wait out its opens.
+    #[test]
+    fn a_follow_waiting_for_a_cover_that_failed_before_its_flight_hears_it() {
+        let hash = "e".repeat(64);
+        crate::flight::note_unflown("r-unflown", &hash, "busy: builds");
+        let mut said = Vec::new();
+        assert!(crate::awaited_flight("r-unflown", &hash, &mut said).is_none());
+        let line: serde_json::Value = serde_json::from_slice(said.trim_ascii_end()).unwrap();
+        assert_eq!(line, serde_json::json!({"failed": true, "reason": "busy: builds"}));
+    }
+
     /// A repack on a cold cache fetches what it merges, and of the pack it keeps only the index,
     /// leaving out what that pack holds.
     #[test]

@@ -629,15 +629,25 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     {
         let (hash, query) = rest.split_once('?').unwrap_or((rest, ""));
         let from = query.split('&').find_map(|p| p.strip_prefix("from=")).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
-        let Some(flight) = flight::find(repo, hash) else {
+        // `wait`: a cover's follow, opened as its clone is told to wait, before its job has reached
+        // this engine or begun its flight. Held open (keepalives) until the flight is known, at most
+        // COVER_FOLLOW_WAIT, then ended with nothing said, which the follow takes as a cut and opens
+        // again (follow.ts, FOLLOW_OPENS): one request whatever the wait.
+        let wait = query.split('&').any(|p| p == "wait");
+        let found = flight::find(repo, hash);
+        if found.is_none() && !wait {
             return respond_json(req, 404, &serde_json::json!({"type": "unknown-flight", "error": "this engine doesn't know that flight"}));
-        };
+        }
         drain(&mut req);
         let mut socket = writer(req);
         if write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").is_err() {
             return;
         }
         let mut out = Chunked::buffered(socket);
+        let Some(flight) = found.or_else(|| awaited_flight(repo, hash, &mut out)) else {
+            Chunked::end(out, true);
+            return;
+        };
         let followed = flight::follow_events(&flight, from, &mut out);
         Chunked::end(out, followed.is_ok());
         return;
@@ -4043,6 +4053,42 @@ fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId>
     here.into_iter().collect()
 }
 
+/// How long a cover's follow waits for its flight to be known before ending, to be opened again.
+#[cfg(not(test))]
+const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(test)]
+const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// A cover's flight once it's known, saying `{}` while it isn't (the follow's silence is a cut), or
+/// None after COVER_FOLLOW_WAIT, once the follower has gone, or once it's said the flight's job
+/// failed before it began (`{"failed"}`).
+fn awaited_flight(repo: &str, hash: &str, out: &mut dyn Write) -> Option<Arc<flight::Flight>> {
+    use std::time::Instant;
+    let t = Instant::now();
+    let mut said = Instant::now();
+    loop {
+        if let Some(f) = flight::find(repo, hash) {
+            return Some(f);
+        }
+        // Its job failed before the flight began: said as the flight's own failure would be.
+        if let Some(why) = flight::unflown_why(repo, hash) {
+            let line = serde_json::json!({"failed": true, "reason": why});
+            out.write_all(format!("{line}\n").as_bytes()).and_then(|()| out.flush()).ok();
+            return None;
+        }
+        if t.elapsed() >= COVER_FOLLOW_WAIT {
+            return None;
+        }
+        if said.elapsed() >= flight::KEEPALIVE {
+            if out.write_all(b"{}\n").and_then(|()| out.flush()).is_err() {
+                return None;
+            }
+            said = Instant::now();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 10 } else { 200 }));
+    }
+}
+
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
 /// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`;
 /// `not`, the oids the request's `deepen-not` refs name (the gateway resolves them), in order.
@@ -4496,7 +4542,7 @@ fn fly(cfg: &Cfg, start: flight::Start, head: &[u8], max: usize, size: u64, req:
     .and_then(|()| socket.flush());
     drop(socket);
     // Built whether or not the head reached its client: a retried head joins this flight.
-    let flown = start.fly(&GatewayParts(cfg), size, build);
+    let flown = start.fly(&GatewayParts(cfg, None), size, build);
     match (headed, flown) {
         (_, Err(e)) => log(&format!("flight {hash} failed: {e}")),
         (Err(e), Ok(())) => log(&format!("flight {hash} stored, its head not sent ({e})")),
@@ -4506,11 +4552,17 @@ fn fly(cfg: &Cfg, start: flight::Start, head: &[u8], max: usize, size: u64, req:
 
 /// An R2 flight's parts through the gateway's egress: `/internal/flights/<repo>/<hash>/<n>`, one put
 /// each (at most PART), streamed from the flight's file; the last says the pack's total and trailer.
-struct GatewayParts<'a>(&'a Cfg);
+/// A cover's (`cover`, its prefix `<repo>/cover-<name>`) go to `/internal/packs/<prefix>/<n>`
+/// instead, lasting: never deleted here, nor failed-marked, since its job reports how it ended and
+/// RepoDomain owns its parts (program cover-flight.md).
+pub(crate) struct GatewayParts<'a>(pub(crate) &'a Cfg, pub(crate) Option<&'a str>);
 
 impl GatewayParts<'_> {
     fn url(&self, repo: &str, hash: &str, name: &str) -> String {
-        format!("{}/internal/flights/{repo}/{hash}/{name}", self.0.gateway)
+        match self.1 {
+            Some(prefix) => format!("{}/internal/packs/{prefix}/{name}", self.0.gateway),
+            None => format!("{}/internal/flights/{repo}/{hash}/{name}", self.0.gateway),
+        }
     }
 }
 
@@ -4557,11 +4609,17 @@ impl flight::Parts for GatewayParts<'_> {
     }
 
     fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()> {
+        if self.1.is_some() {
+            return Ok(());
+        }
         gateway_http().put(self.url(repo, hash, "failed")).header("x-githost-egress", &self.0.egress).send(reason.as_bytes())?;
         Ok(())
     }
 
     fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
+        if self.1.is_some() {
+            return Ok(());
+        }
         for name in (0..parts).map(|n| n.to_string()).chain(std::iter::once("failed".to_owned())) {
             match gateway_http().delete(self.url(repo, hash, &name)).header("x-githost-egress", &self.0.egress).call() {
                 Ok(_) | Err(ureq::Error::StatusCode(404)) => {}
@@ -4920,6 +4978,43 @@ mod drop_merged_tests {
         let dirs = [before.dir().to_owned(), after.dir().to_owned()];
         drop((late, before, after, g));
         assert!(dirs.iter().all(|d| !d.exists()), "a view goes with its read");
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// A fork pull's head fetched from its base, with the fork's packs lent for the call: what the
+    /// lent packs hold is served only by what vouches for it. The head is the pull's, so it's served;
+    /// another of the fork's objects is judged by the base's own readable set, which no lent pack is
+    /// part of, and is refused.
+    #[test]
+    fn a_lent_pack_serves_the_head_it_was_lent_for_and_nothing_else_by_its_id() {
+        let data = std::env::temp_dir().join(format!("lent-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
+        let r = "r";
+        let id = |text: &str| gix::objs::compute_hash(gix::hash::Kind::Sha1, Kind::Blob, text.as_bytes()).unwrap();
+        put_real(&cfg, r, "r/own.pack", "the base's\n");
+        put_real(&cfg, r, "r/lent-head.pack", "the pull's head\n");
+        put_real(&cfg, r, "r/lent-other.pack", "another fork branch\n");
+        let (head, other) = (id("the pull's head\n"), id("another fork branch\n"));
+        let keys: Vec<String> = ["r/own.pack", "r/lent-head.pack", "r/lent-other.pack"].map(String::from).to_vec();
+        // As the Repo DO grants it: the base's packs fresh, the lent ones in the view alone.
+        let readable = readable::Readable { reach: None, fresh: vec!["r/own.pack".into()], ids: Vec::new() };
+        let fetch = |wants: &[ObjectId], ids: Vec<String>| {
+            let body = wants.iter().map(|w| format!("0032want {w}\n")).collect::<String>() + "00000009done\n";
+            let (cfg, keys, readable) = (cfg.clone(), keys.clone(), readable.clone());
+            asked(&body.clone(), move |req| {
+                let view = View::of(&cfg, "r", &keys).unwrap();
+                let judge = (readable::Judge::of(&cfg, "r", &view, &readable).unwrap(), ids);
+                upload_pack(&cfg, &view, "r", body.as_bytes(), false, "", None, Some(&judge), false, req)
+            })
+        };
+        // The head alone: vouched for by the pull, so nothing to judge, and served: a pack, and no
+        // refusal.
+        let (status, read) = fetch(&[head], Vec::new());
+        assert_eq!(status, 200);
+        assert!(read.as_ref().is_ok_and(|t| t.contains("PACK") && !t.contains("ERR")), "{read:?}");
+        // Beside it, another of the fork's: in a lent pack, but not the base's to serve.
+        let (_, read) = fetch(&[head, other], vec![other.to_string()]);
+        assert!(read.unwrap().contains(&format!("not our ref {other}")));
         std::fs::remove_dir_all(data).ok();
     }
 

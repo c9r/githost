@@ -92,12 +92,15 @@ const TELLS_BY_NAME: ReadonlySet<Events.Type> = new Set<Events.Type>([
   // Its agent's, when stopping it turned this off; anyone else's doing tells nobody.
   "merge.auto_merge_disabled",
   "merge_queue.removed",
+  // A run that failed or timed out tells whoever triggered it (ci_activity).
+  "runs.completed",
 ]);
 
 /** Of those, the types that are nobody's news when they tell nobody: not even their actor's look. */
 const ONLY_WHEN_TOLD: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "merge.auto_merge_disabled",
   "merge_queue.removed",
+  "runs.completed",
 ]);
 
 /** Does an event of this type, which names `told`, notify anyone? */

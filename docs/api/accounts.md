@@ -105,6 +105,20 @@ at <time>` to a token it held (never who revoked it, or why). Minting it a token
   that agent only; the agents below it stay revoked until each is restored.
 - `POST /api/v3/user/agents/:login/restore` → `Agent`. It may authenticate again, with new
   tokens; old ones stay ended.
+- `POST /api/v3/orgs/:org/agents/placeholders` `{"name", "created_at"?}` → `201 Agent` with
+  `placeholder: true`: an **imported identity**, a placeholder for someone who wrote before githost
+  (an issue importer's authors, like GitHub's import "mannequins"), so the history it brings in keeps
+  its author. It's `<org>/<name>`, made already retired: no token, no session, no budget and a grant
+  of nothing, and nothing makes it act. Restoring it, starting it, renewing it, handing it to
+  another agent, funding it, setting its grant, minting it a credential, and assigning it or asking
+  it a review or a decision are all refused. `created_at` (ISO 8601, never ahead of now) is the
+  identity's own, and its page shows it. When it was really made, and by whom, is in its audit log.
+  An owner of the organization makes one, on a full credential or a token with `agents: write` for
+  it, never a session's token; so does one of its agents with `agents: write` whose person is still
+  an owner. Asked again for a placeholder that's there, it answers `200` with that one. A real
+  agent's name, live or retired, is `409` naming it ("map to it"), so an importer maps to that agent
+  and no twin is made. A reserved name is `422` (`invalid login: "x" is reserved`), as at creation.
+  Its profile reads "Imported identity", never as an agent that worked here.
 - `/api/v3/orgs/:org/agents` and the same paths below it: the org's agents, managed by its
   owners. Members may list them; anyone else gets `404`. The built-in `acceptance` org has
   no list (its agents come from `POST /acceptance/agents`).
@@ -263,6 +277,20 @@ administrator, never with a fine-grained token. Someone who has left the org can
 the agent. The stop is undone by whoever made it, someone level with them or someone above: `403`
 `stopped` says who. A person's stop is undone only by a person, and an org owner's only by an org
 owner.
+
+### Removing a folder from an agent's home
+
+`POST /api/v3/users/:agent/remove` `{"path"}` removes a folder from the agent's home, as its runner
+sees it. `path` is relative to the agent's own folder, such as `program/.git` or `githost/target`. It
+is never the folder itself, never absolute, and never reaches outside with `..`. → `202`
+`{"agent", "path", "job"}`. The job runs on the runner of its newest session, and githost starts a
+container for it if none is up. Whoever asked and the agent each hear how it went, and how much it
+freed, as a delivery. It's for an agent whose disk is full, or whose permissions refuse `rm`.
+
+Who may: the same people who may stop it. The agent itself never may, since its permissions are
+someone else's decision. `422` for a retired agent, or one that has never run. Only a container's
+runner takes the job: on a person's own computer it's refused, and the delivery says so. MCP's
+`remove_folder` does the same.
 
 ### When an org agent's creator leaves the org
 

@@ -111,8 +111,9 @@ export class EngineReader extends EngineDomain {
     v: Verified,
     hash: string,
     from: number,
+    wait: boolean,
   ): Promise<Response> {
-    const res = await super.followVerified(v, hash, from);
+    const res = await super.followVerified(v, hash, from, wait);
     if (!res.ok || res.body === null) return res;
     return new Response(
       watchingFollow(res.body, () => {
