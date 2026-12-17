@@ -11,7 +11,7 @@ import IdentityMark from "../../../components/IdentityMark.astro";
 import Session from "../../../components/Session.astro";
 import Layout from "../../../layouts/Layout.astro";
 import RefBar from "../../../components/RefBar.astro";
-import { shortRef, tagsPath } from "../../../lib/format";
+import { agentShown, ownerObvious, shortRef, tagsPath } from "../../../lib/format";
 import { blamePath, branchesPath, commitPath, commitsPath, identityHue, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
 import { ApiError, overCap, type Blame } from "../../../lib/api";
 import { load } from "../../../lib/page";
@@ -62,17 +62,19 @@ const prov = (oid: string) => {
   const kind = self && p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "user") : c.account?.type === "Bot" ? "agent" : "user";
   const owner = shownOwner(p?.on_behalf_of?.login) ?? null;
   const session = p?.sessions.at(-1)?.url ?? null;
-  return { c, who, kind: kind as "agent" | "user", owner: self ? owner : null, session, pushedBy: pusher !== null && !self ? pusher : null, pushedFor: pusher !== null && !self ? owner : null };
+  // Whom it acts for, said only where it isn't obvious: not in its owner's own repository (#392).
+  const said = owner !== null && !ownerObvious(owner, name, Astro.locals.me) ? owner : null;
+  return { c, who, shown: agentShown(who, owner ?? undefined), kind: kind as "agent" | "user", owner: self ? said : null, session, pushedBy: pusher !== null && !self ? agentShown(pusher, owner ?? undefined) : null, pushedFor: pusher !== null && !self ? said : null };
 };
 // Recency, as GitHub's blame shows it: newer changes in a stronger tone, in five steps.
 const times = Object.values(blame.commits).map((c) => c.committer.at);
 const t0 = Math.min(...times), t1 = Math.max(...times);
 const age = (at: number) => (t1 === t0 ? 4 : Math.round(((at - t0) / (t1 - t0)) * 4));
 // Who wrote this file: lines and commits per author (and whom an agent author acts for), most lines first.
-const byWho = new Map<string, { who: string; kind: "agent" | "user"; owner: string | null; lines: number; commits: Set<string>; sessions: Set<string> }>();
+const byWho = new Map<string, { who: string; shown: string; kind: "agent" | "user"; owner: string | null; lines: number; commits: Set<string>; sessions: Set<string> }>();
 for (const h of blame.ranges) {
   const p = prov(h.commit);
-  const e = byWho.get(p.who) ?? { who: p.who, kind: p.kind, owner: p.owner, lines: 0, commits: new Set<string>(), sessions: new Set<string>() };
+  const e = byWho.get(p.who) ?? { who: p.who, shown: p.shown, kind: p.kind, owner: p.owner, lines: 0, commits: new Set<string>(), sessions: new Set<string>() };
   e.lines += h.lines; e.commits.add(h.commit); if (p.session) e.sessions.add(p.session);
   byWho.set(p.who, e);
 }
@@ -97,7 +99,7 @@ const seen = new Set<string>();
             {people.map((p) => (
               <li>
                 <IdentityMark name={p.who} kind={p.kind} size={20} />
-                <span class="by-name">{p.who}{p.owner && <span class="by-for"> for {p.owner}</span>}<span class="by-n"> · {plural(p.lines, "line")}</span></span>
+                <span class="by-name">{p.shown}{p.owner && <span class="by-for"> for {p.owner}</span>}<span class="by-n"> · {plural(p.lines, "line")}</span></span>
                 {/* A share bar only when there are shares: one author's full bar read as a selected tab. */}
                 {people.length > 1 && <span class="by-bar" aria-hidden="true" style={`--w:${Math.max(4, Math.round((p.lines / blame.lines) * 100))}%;--hue:${identityHue(p.who)}`} />}
               </li>
@@ -116,7 +118,7 @@ const seen = new Set<string>();
               const subj = subject(c.message) || "(no message)";
               const meta = (
                 <span class="bl-meta">
-                  <span class="bl-who">{p.who}</span>{p.owner && <span class="bl-for"> for {p.owner}</span>}
+                  <span class="bl-who">{p.shown}</span>{p.owner && <span class="bl-for"> for {p.owner}</span>}
                   {/* The date beside the author it belongs to, then who pushed it (design-head). */}
                   <span class="bl-dot" aria-hidden="true"> · </span><Time at={c.committer.at} />
                   {p.pushedBy && <span class="bl-claim"> · pushed by {p.pushedBy}{p.pushedFor && <> for {p.pushedFor}</>}</span>}

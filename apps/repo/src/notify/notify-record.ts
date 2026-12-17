@@ -183,12 +183,22 @@ function recordFile(
     admin: false,
     at: event.at,
   };
+  // What it wrote, read once for everyone told.
+  const wrote = NotifyState.fileWrote(sql, event);
   const stateOf = (
     accountId: number,
     reason: Inbox.Reason | null,
   ): Inbox.SlotState => {
     const { subject, own } = NotifyState.fileChange(event, accountId);
-    return NotifyState.stateFor(event, base.event, subject, own, reason);
+    return NotifyState.stateFor(
+      event,
+      base.event,
+      wrote === NotifyState.UNCHANGED
+        ? subject
+        : NotifyState.both(subject ?? NotifyState.UNCHANGED, wrote),
+      own,
+      reason,
+    );
   };
   // A new comment: who commented before hears it, those the tells didn't already reach.
   const actorId = event.actor?.accountId ?? null;
