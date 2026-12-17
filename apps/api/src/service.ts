@@ -984,6 +984,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => CodeOps.searchIssues(call));
   if (s.length === 2 && a === "search" && b === "repositories")
     return await get(() => CodeOps.searchRepositories(call));
+  if (s.length === 1 && a === "meta")
+    return await get(() => RestOps.getMeta(call));
   if (s.length === 1 && a === "rate_limit")
     return await get(() => RestOps.getRateLimit(call));
   if (s.length === 2 && a === "repositories" && b !== undefined)

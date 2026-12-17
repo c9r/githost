@@ -1995,7 +1995,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:443",
     check:
       "Rate limits: core meter on every call, writes count toward the secondary limit.",
-    system: "apps/api/src/rest/rest-ops.ts:57",
+    system: "apps/api/src/rest/rest-ops.ts:61",
     anchor:
       "/** What a REST call needs: the bindings, the request and its URL. */",
     status: "same",
@@ -5695,7 +5695,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1699",
+    system: "apps/api/src/service.ts:1679",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",
