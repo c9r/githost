@@ -506,9 +506,13 @@ describe("a start's pick", () => {
 
     const jobs = async (): Promise<unknown[]> => {
       await runDurableObjectAlarm(stubOf("agent"));
-      return (await sentTo(env.RunnerQueueDomain, "rr1")).map((s) =>
-        Reflect.get(Object(Reflect.get(Object(s), "body")), "spec"),
-      );
+      return (await sentTo(env.RunnerQueueDomain, "rr1")).map((s): unknown => {
+        const spec: unknown = Reflect.get(
+          Object(Reflect.get(Object(s), "body")),
+          "spec",
+        );
+        return spec;
+      });
     };
     const started = await call(
       "agent",
