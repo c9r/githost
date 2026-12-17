@@ -1100,7 +1100,9 @@ class ItemNode {
       ? "DRAFT_ISSUE"
       : t === "Issue"
         ? "ISSUE"
-        : "PULL_REQUEST";
+        : t === "PullRequest"
+          ? "PULL_REQUEST"
+          : "REDACTED";
   }
   isArchived(): boolean {
     return this.item.archivedAt !== null;
@@ -1117,11 +1119,17 @@ class ItemNode {
   project(): ProjectNode {
     return this.projectNode;
   }
-  content(): ContentNode | DraftNode {
+  /** null for a redacted item: its repository isn't the caller's to read (GitHub's REDACTED). */
+  content(): ContentNode | DraftNode | null {
     const c = this.item.content;
-    return c.type === "DraftIssue"
-      ? new DraftNode(this.ctx, this.projectNode.projectId, this.item, c.draft)
-      : new ContentNode(this.ctx, c.facts);
+    if (c.type === "DraftIssue")
+      return new DraftNode(
+        this.ctx,
+        this.projectNode.projectId,
+        this.item,
+        c.draft,
+      );
+    return c.type === "Redacted" ? null : new ContentNode(this.ctx, c.facts);
   }
   /** Each field's value it has, in the fields' order: GitHub's built-ins from its facts, then its own. */
   fieldValues(a: PageArgs) {
@@ -1143,7 +1151,7 @@ class ItemNode {
   /** One field's value on this item, in GitHub's shape for its kind; null for none. */
   valueFor(field: FieldNode, f: Projects.FieldVal): object | null {
     const c = this.item.content;
-    const facts = c.type === "DraftIssue" ? undefined : c.facts;
+    const facts = Projects.contentFacts(c);
     const common = {
       id: valueId(this.projectNode.projectId, this.item.itemId, f.fieldId),
       field,
@@ -1156,11 +1164,13 @@ class ItemNode {
         return {
           __typename: "ProjectV2ItemFieldTextValue",
           ...common,
-          text: c.type === "DraftIssue" ? c.draft.title : c.facts.title,
+          text: c.type === "DraftIssue" ? c.draft.title : (facts?.title ?? ""),
         };
       case "ASSIGNEES": {
         const people =
-          c.type === "DraftIssue" ? c.draft.assignees : c.facts.assignees;
+          c.type === "DraftIssue"
+            ? c.draft.assignees
+            : (facts?.assignees ?? []);
         if (people.length === 0) return null;
         const users = people.map((p) => new PersonNode(this.ctx, p));
         return {
