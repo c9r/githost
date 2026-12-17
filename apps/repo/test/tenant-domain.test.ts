@@ -9649,6 +9649,51 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("shows a status naming an issue only to a credential that reads the repository's issues", async () => {
+    const org = tenantName("org");
+    const res = await call(org, "POST", "/statuses", as("orgAgent"), {
+      text: "Fixing the vault",
+      issue: { repoId: REPOS.orgRepo, repo: "octo-org/vault", number: 1 },
+      assuming: [],
+    });
+    expect(res.status).toBe(201);
+    await res.text();
+    const texts = async (
+      scopes: Readonly<Record<string, "read" | "write">>,
+    ): Promise<unknown> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...principal("member"),
+          token: {
+            id: "t1",
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      });
+      const page = await env.TenantDomain.getByName(org).fetch(
+        "https://tenant.local/statuses?accountId=" +
+          String(A.orgAgent) +
+          "&limit=5",
+        { headers: { Authorization: "Bearer " + seal } },
+      );
+      const list: unknown = Reflect.get(Object(await page.json()), "statuses");
+      if (!Array.isArray(list)) throw new Error("not a statuses answer");
+      return list.map((x): unknown => Reflect.get(Object(x), "text"));
+    };
+    expect(await texts({ metadata: "read", issues: "read" })).toEqual([
+      "Fixing the vault",
+    ]);
+    // Every repository, but not their issues: the member's role there doesn't show it.
+    expect(await texts({ metadata: "read", contents: "read" })).toEqual([]);
+  });
+
   it("judges whether a reader reaches a status's repository by role()'s one rule: no person in its chain, no reach", async () => {
     const org = tenantName("org");
     await runInDurableObject(
