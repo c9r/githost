@@ -260,8 +260,7 @@ function parentAt(
       return req.from;
     }
     const at = RefsSql.select(sql, "refs/heads/" + req.from)?.oid;
-    if (at === undefined)
-      fail(404, "not-found", "from: no branch " + req.from);
+    if (at === undefined) fail(404, "not-found", "from: no branch " + req.from);
     return at;
   }
   if (tip === null) {

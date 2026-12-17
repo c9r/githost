@@ -184,7 +184,7 @@ export function followAnswer(
             if ("alive" in r.value)
               return c.enqueue(
                 framing.progress(
-                  said === undefined
+                  said === undefined && !packed
                     ? `githost: waiting for the pack to be built, ${String(Math.round((clock() - began) / 1000))} s so far\r`
                     : "",
                 ),
