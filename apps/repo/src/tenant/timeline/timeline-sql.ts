@@ -17,7 +17,12 @@ const timelineMigrations: readonly Migration[] = [
   { aspect: "timeline", version: 2, name: "sessions", sql: migration0002 },
   { aspect: "timeline", version: 3, name: "steering", sql: migration0003 },
   { aspect: "timeline", version: 4, name: "session-by", sql: migration0004 },
-  { aspect: "timeline", version: 5, name: "session-remote-control", sql: migration0005 },
+  {
+    aspect: "timeline",
+    version: 5,
+    name: "session-remote-control",
+    sql: migration0005,
+  },
 ];
 
 type MessageRow = {
