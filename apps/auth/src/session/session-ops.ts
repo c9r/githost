@@ -927,6 +927,7 @@ async function readGuide(
       repo.access,
       repo.repoId,
       role.role,
+      starter,
     );
     return { ...read, kit: read.kit ?? null, program: role.program };
   } catch (error) {
@@ -1356,6 +1357,7 @@ async function tellPrepare(
         access.rid,
         { for: p.byId },
         p.role,
+        { owner: p.byOwner, armed: p.byVersion },
       );
       // After the await: a recast asked meanwhile is read next; this one is let go.
       const now = Date.now();
