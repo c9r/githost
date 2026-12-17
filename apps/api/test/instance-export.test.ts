@@ -162,10 +162,10 @@ describe("the scheduled backup's reads", () => {
     ]) {
       const r = await call(fakeWorld(), "GET", path, { auth });
       // Past the reader: whatever the route answers, it isn't refused as outside a backup's reads.
-      expect([path, r.status === 403 ? await r.text() : "past"]).toEqual([
+      expect([
         path,
-        "past",
-      ]);
+        r.status === 403 ? JSON.stringify(r.body) : "past",
+      ]).toEqual([path, "past"]);
     }
     for (const path of [`${at}/other`, `${at}/keys/x`, `${at}`]) {
       const w = fakeWorld();
