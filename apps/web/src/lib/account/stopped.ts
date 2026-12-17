@@ -9,6 +9,7 @@
 //
 // Bounds, in subrequests: the tree 1 (again from the top for a refused cursor 1), the session
 // moments 1, which goals' repositories the viewer reads 1: 4 at most, whatever the tree's size.
+import * as Ending from "@githost/auth/ending";
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import { HttpError } from "@githost/lib/http-error";
@@ -132,31 +133,21 @@ async function sessionMoments(
   );
 }
 
-/** What a session moment says of an agent that isn't running, in a few words. */
+/**
+ * Why an agent isn't running, as a person reads it (@githost/auth/ending, the one table): "Lost
+ * contact with its machine", "Couldn't fetch its repository", "Ran out of budget".
+ */
 export function whyWords(now: SessionNow | null, row: StoppedRow): string {
   if (row.creatorLeft) return "Stopped: the person it worked for left";
-  if (row.session.state === "exhausted") return "Out of budget";
+  if (row.session.state === "exhausted") return "Ran out of budget";
   if (now === null) return "Not running";
-  if (now.moment === "failed")
-    return now.why === "start"
-      ? "Failed to start"
-      : now.why === "wake-refused"
-        ? "Its runner wouldn't wake it"
-        : "Its last turn failed";
-  if (now.moment === "ended")
-    switch (now.why) {
-      case "budget":
-        return "Ran out of budget";
-      case "runner-lost":
-        return "Its runner was lost";
-      case "renewed":
-        return "Ended for a fresh session";
-      case "retired":
-        return "Retired";
-      case "revoked":
-        return "Revoked";
-      default:
-        return "Stopped";
-    }
-  return "Not running";
+  const e = Ending.momentEnding({
+    moment: now.moment,
+    why: now.why,
+    until: now.until,
+    detail: now.detail,
+    by: null,
+  });
+  if (e === null) return "Not running";
+  return e.why.charAt(0).toUpperCase() + e.why.slice(1);
 }

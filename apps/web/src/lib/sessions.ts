@@ -728,15 +728,7 @@ export function shownState(s: AgentSession, budget?: Budget | null): string {
  * `renewedBy`: who started the session that renewed it (its newer session's started_by).
  */
 export function endedWords(s: AgentSession, renewedBy: string | null): string {
-  const e = Ending.endingOf({
-    state: "ended",
-    endedWhy: s.endedWhy,
-    wakeRefused: null,
-    waitsUntil: null,
-    exhausted: false,
-    by: renewedBy ?? s.endedBy,
-  });
-  const why = e?.why ?? "ended";
+  const why = Ending.endedOf(s.endedWhy, s.endedBy, renewedBy)?.why ?? "ended";
   return why.charAt(0).toUpperCase() + why.slice(1);
 }
 
@@ -820,14 +812,5 @@ export async function runnersPost(
 /** What its machine said of how it ended, for whoever asks; null when it said nothing more. */
 export function endedDetail(s: AgentSession): string | null {
   if (s.state !== "ended") return null;
-  return (
-    Ending.endingOf({
-      state: "ended",
-      endedWhy: s.endedWhy,
-      wakeRefused: null,
-      waitsUntil: null,
-      exhausted: false,
-      by: s.endedBy,
-    })?.detail ?? null
-  );
+  return Ending.endedOf(s.endedWhy, s.endedBy, null)?.detail ?? null;
 }

@@ -45,7 +45,7 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "session")],
     subrequests: 3,
     summary:
-      "?role=: the guide a session in that role runs with, as the caller it acts for may read it (contents:read, 1): the role's file, githost's own section, then CLAUDE.md with its imports, at the default branch's tip (the engine's blobs ≤ 2). 422 no-role when there's no such file. Record.Guide.",
+      "?role=: the guide a session in that role runs with, as the caller it acts for may read it (contents:read, 1): the role's file, githost's own section, then AGENTS.md with its imports (CLAUDE.md where there's none, or beside it), at the default branch's tip (the engine's blobs ≤ 2). 422 no-role when there's no such file. Record.Guide.",
   },
   {
     aspect: "record",

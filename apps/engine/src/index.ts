@@ -32,7 +32,12 @@ import { planRoute } from "./plan-route.ts";
 import { mintReportClaims } from "./report-claims.ts";
 import { type EgressJob, jobEgress } from "./runner-egress.ts";
 import { egressSend, keyEgress } from "./key-egress.ts";
-import { logPutRoute, packsRoute, putRoute } from "./service.ts";
+import {
+  concatTailRoute,
+  logPutRoute,
+  packsRoute,
+  putRoute,
+} from "./service.ts";
 import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
@@ -98,8 +103,12 @@ export class ContainerEgress extends WorkerEntrypoint<
 > {
   override async fetch(req: Request): Promise<Response> {
     try {
+      // Whose container this is, as its start said. A container's intercept outlives a deploy with the
+      // props it was given, so a field added here is absent for every container started before it
+      // (07:30Z 17 Dec: `boot` refused every running agent's calls until each was ended as silent):
+      // only `of` is required, and each use of a later field says what its absence means.
       const { of, boot } = this.ctx.props;
-      if (of === undefined || boot === undefined)
+      if (of === undefined)
         throw new HttpError({
           status: 403,
           message: "No container calls this",
@@ -285,6 +294,18 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
         if (req.body === null)
           throw new HttpError({ status: 400, message: "No pack" });
         return await putRoute(req.body, { packs: this.env.packs, keys });
+      }
+      // A concat with a tail is framed: the request, then the tail's bytes.
+      if (
+        route === "concat" &&
+        req.headers.get("content-type") === "application/octet-stream"
+      ) {
+        if (req.body === null)
+          throw new HttpError({ status: 400, message: "No tail" });
+        return await concatTailRoute(req.body, {
+          packs: this.env.packs,
+          keys,
+        });
       }
       return await packsRoute(route, await req.json(), {
         packs: this.env.packs,

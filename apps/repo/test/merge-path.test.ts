@@ -43,6 +43,7 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import {
   AGENT,
   OTHER,
@@ -582,6 +583,44 @@ describe("MergePath", () => {
     // Both carry: the dry run counts what the merge would bring over, so a refusal shows first.
     expect(out.calls[0]?.params).toMatchObject({ carry: true });
     expect(out.calls[1]?.params).toMatchObject({ carry: true });
+  });
+
+  it("marks the hidden packs for a merge only when a clone mayn't reach both its sides already", async () => {
+    const hiddenMark = async (fork: boolean): Promise<readonly string[]> =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged());
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...w.access.context,
+            ports: {
+              ...w.access.context.ports,
+              forks: {
+                ...unusedForks,
+                lend: () => Promise.resolve({ keys: ["r2002/h.pack"] }),
+              },
+            },
+          },
+        };
+        const { sql } = access.context;
+        if (fork) ForksSql.setNetwork(sql, 1001);
+        sql.exec(
+          "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, hidden) VALUES ('r1001/hidden.pack', 1, 1, 0, 'x', 0, 1)",
+        );
+        const n = fork ? openPull(access, A, 2002) : openPull(access);
+        const done = await MergePath.merge(access, asOwner, n, {
+          method: "merge",
+        });
+        if (!done.ok) throw new Error("not merged");
+        return (
+          PacksSql.select(sql).find((p) => p.key === "r1001/hidden.pack")
+            ?.stray ?? []
+        );
+      });
+    // Its base's tip and a head here: made from their trees alone.
+    expect(await hiddenMark(false)).toEqual([]);
+    // A fork's head is no root here, and what's carried was looked for in every listed pack.
+    expect(await hiddenMark(true)).toEqual([PacksSql.UNKNOWN_TIP]);
   });
 
   it("refuses a fork's pull past the object limit before any merge: mergeability's carry answers 422", async () => {

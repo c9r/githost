@@ -160,7 +160,7 @@ const MESSAGE = {
 const ROLE = {
   type: "string",
   description:
-    "Its role: the file roles/<role>.md in its program's repository, which it reads as its guide with the program's CLAUDE.md, at the commit it starts on.",
+    "Its role: the file roles/<role>.md in its program's repository, which it reads as its guide with the program's AGENTS.md, at the commit it starts on.",
 };
 const PROGRAM = {
   type: "string",
