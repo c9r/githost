@@ -1,11 +1,11 @@
 {
   "uses": {
     "AccountDomain GET /whoami": {
-      "read": 439,
+      "read": 438,
       "written": 0
     },
     "AccountDomain POST /rate/charge": {
-      "read": 613,
+      "read": 612,
       "written": 0
     },
     "EngineDomain POST /code/:action": {
@@ -17,166 +17,157 @@
       "written": 1
     },
     "InboxDomain alarm": {
-      "read": 47,
-      "written": 2
+      "read": 37,
+      "written": 1
     },
     "InboxDomain GET /threads": {
-      "read": 79,
+      "read": 75,
       "written": 0
     },
     "InboxDomain message slots/settle": {
-      "read": 19,
-      "written": 6
+      "read": 17,
+      "written": 5
     },
     "InboxDomain message wake/judge": {
-      "read": 10,
+      "read": 9,
       "written": 2
     },
     "InboxDomain POST /deliveries/take": {
-      "read": 91,
-      "written": 6
+      "read": 84,
+      "written": 5
     },
     "InboxDomain POST /replication/deliver": {
-      "read": 88,
+      "read": 84,
       "written": 11
     },
     "InboxDomain POST /subjects/read": {
-      "read": 82,
+      "read": 78,
       "written": 2
     },
     "RepoDomain alarm": {
-      "read": 666,
-      "written": 4
+      "read": 616,
+      "written": 1
     },
     "RepoDomain GET /issues": {
-      "read": 652,
+      "read": 630,
       "written": 0
     },
     "RepoDomain GET /issues/:number(\\d+)/page": {
-      "read": 673,
+      "read": 651,
       "written": 0
     },
     "RepoDomain GET /record": {
-      "read": 641,
+      "read": 619,
       "written": 0
     },
     "RepoDomain GET /statuses": {
-      "read": 634,
+      "read": 612,
       "written": 0
     },
     "RepoDomain message ci/dispatch": {
-      "read": 16,
+      "read": 15,
       "written": 4
     },
     "RepoDomain message ci/learn": {
-      "read": 22,
+      "read": 21,
       "written": 2
     },
     "RepoDomain message issues/closes": {
-      "read": 15,
+      "read": 14,
       "written": 3
     },
     "RepoDomain message merge/base": {
-      "read": 3,
-      "written": 1
-    },
-    "RepoDomain message packs/settle": {
       "read": 2,
       "written": 1
     },
+    "RepoDomain message packs/settle": {
+      "read": 1,
+      "written": 1
+    },
     "RepoDomain message record/compute": {
-      "read": 39,
+      "read": 37,
       "written": 7
     },
     "RepoDomain message replication/deliver": {
-      "read": 29,
+      "read": 27,
       "written": 9
     },
     "RepoDomain POST /code/:action": {
-      "read": 639,
+      "read": 617,
       "written": 0
     },
     "RepoDomain POST /git/fetch": {
-      "read": 644,
+      "read": 621,
       "written": 0
     },
     "RepoDomain POST /git/receive/commit": {
-      "read": 1435,
-      "written": 56
+      "read": 1327,
+      "written": 50
     },
     "RepoDomain POST /git/receive/start": {
-      "read": 644,
-      "written": 5
+      "read": 620,
+      "written": 4
     },
     "RepoDomain POST /git/refs": {
-      "read": 637,
+      "read": 614,
       "written": 0
     },
     "RepoDomain POST /issues": {
-      "read": 701,
-      "written": 29
+      "read": 665,
+      "written": 27
     },
     "RepoDomain POST /issues/:number(\\d+)/comments": {
-      "read": 735,
-      "written": 33
+      "read": 693,
+      "written": 30
     },
     "TenantDomain alarm": {
-      "read": 351,
-      "written": 2
+      "read": 330,
+      "written": 1
     },
     "TenantDomain GET /reach/grants/:accountId": {
-      "read": 656,
+      "read": 655,
       "written": 0
     },
     "TenantDomain GET /reach/role": {
-      "read": 686,
+      "read": 677,
       "written": 0
     },
     "TenantDomain GET /statuses/around": {
-      "read": 666,
-      "written": 0
-    },
-    "TenantDomain message facts/write": {
-      "read": 17,
-      "written": 3
-    },
-    "TenantDomain message views/deliver": {
-      "read": 14,
-      "written": 5
-    },
-    "TenantDomain POST /replication/deliver": {
-      "read": 695,
-      "written": 21
-    },
-    "TenantDomain POST /usage/ci/admit": {
       "read": 665,
       "written": 0
     },
+    "TenantDomain message facts/write": {
+      "read": 16,
+      "written": 3
+    },
+    "TenantDomain message views/deliver": {
+      "read": 11,
+      "written": 5
+    },
+    "TenantDomain POST /replication/deliver": {
+      "read": 677,
+      "written": 19
+    },
+    "TenantDomain POST /usage/ci/admit": {
+      "read": 655,
+      "written": 0
+    },
     "TenantDomain POST /usage/reserve": {
-      "read": 687,
+      "read": 678,
       "written": 3
     },
     "TenantDomain POST /usage/settle": {
-      "read": 671,
+      "read": 661,
       "written": 7
     },
     "TenantDomain POST /views/receive": {
-      "read": 658,
+      "read": 657,
       "written": 7
     }
   },
   "grows": {
-    "RepoDomain alarm": "+218 read, +0 written over 24 pushes, issues and comments; most in +92 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain GET /issues": "+258 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain GET /issues/:number(\\d+)/page": "+412 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain GET /record": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain GET /statuses": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain POST /code/:action": "+132 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain POST /git/fetch": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain POST /git/receive/commit": "+346 read, +5 written over 24 pushes, issues and comments; most in +168 UPDATE actor_queue SET scheduled = MIN(scheduled, ?), priority = MIN(priority, ?) WHERE type = ? AND payload = ? AND claimedAt IS NULL AND heldUntil IS NULL RET",
-    "RepoDomain POST /git/receive/start": "+127 read, +0 written over 24 pushes, issues and comments; most in +85 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain POST /git/refs": "+131 read, +0 written over 24 pushes, issues and comments; most in +88 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain POST /issues": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
-    "RepoDomain POST /issues/:number(\\d+)/comments": "+327 read, +0 written over 24 pushes, issues and comments; most in +168 SELECT i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state"
+    "RepoDomain GET /issues": "+127 read, +0 written over 24 pushes, issues and comments; most in +45 SELECT i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state",
+    "RepoDomain GET /issues/:number(\\d+)/page": "+281 read, +0 written over 24 pushes, issues and comments; most in +84 SELECT i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state",
+    "RepoDomain POST /issues/:number(\\d+)/comments": "+196 read, +0 written over 24 pushes, issues and comments; most in +168 SELECT i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state"
   }
 }
