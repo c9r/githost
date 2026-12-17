@@ -1,0 +1,106 @@
+---
+/**
+ * Writing a page in the browser (design w7, w8): one column and nothing else, the source in the
+ * page's own type at the reading width, Write and Preview, one line for what changed (filled with
+ * a guess to keep), and Save. A new page names itself first. Preview is the form posted with
+ * `action=preview`, so it works without JavaScript; the page shows it as it'll read and keeps the
+ * source in the form for Write. When someone else saved the same lines meanwhile, the passages are
+ * above the editor, theirs beside yours.
+ */
+import Flash from "../Flash.astro";
+import PageHeader from "../PageHeader.astro";
+import Who from "../Who.astro";
+
+export interface Passage {
+  line: number;
+  theirs: string;
+  ours: string;
+}
+interface Props {
+  isNew: boolean;
+  /** The page's title (for a new page, as typed so far). */
+  title: string;
+  content: string;
+  base: string;
+  message: string;
+  cancel: string;
+  /** The page as it'll read, when Preview was asked for. */
+  preview?: string | undefined;
+  problem?: string | undefined;
+  /** Someone else's save that overlaps this one: who, and the passages both changed. */
+  overlap?: { by: string | undefined; passages: readonly Passage[]; theirs: string } | undefined;
+}
+const { isNew, title, content, base, message, cancel, preview, problem, overlap } = Astro.props;
+const previewing = preview !== undefined;
+---
+<div class="wk-write">
+  <PageHeader title={isNew ? "New page" : `Editing ${title}`} />
+  <form method="post" class="wk-form">
+    <!-- Enter in a field saves, as the form's first submit button decides: this one, not Write. -->
+    <button class="wk-default" type="submit" name="action" value="save" tabindex="-1" aria-hidden="true">Save</button>
+    {problem !== undefined && <Flash variant="danger" title="Not saved." focus>{problem}</Flash>}
+    {overlap !== undefined && (
+      <div class="wk-moved" role="alert">
+        {overlap.by !== undefined && <Who name={overlap.by} size={20} />}
+        <div>
+          <p><span class="ink">{overlap.by ?? "Someone"} saved this page while you were writing, and changed the same {overlap.passages.length === 1 ? "lines" : "passages"} you did.</span> Nothing is saved yet. Here is each one as they left it and as you have it: make the page say what it should, then save.</p>
+          <ol class="wk-passages">
+            {overlap.passages.map((p) => (
+              <li>
+                <p class="wk-meta">Line {p.line}</p>
+                <div class="wk-pair">
+                  <div><p class="wk-who-said">Theirs</p><pre>{p.theirs}</pre></div>
+                  <div><p class="wk-who-said">Yours</p><pre>{p.ours}</pre></div>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <p><a href={overlap.theirs}>Read the page as it is now</a></p>
+        </div>
+      </div>
+    )}
+    {isNew && (
+      <div class="wk-name">
+        <label class="wk-field"><span>Name</span><input class="input" type="text" name="name" value={title} required autocomplete="off" aria-describedby="wk-name-hint" /></label>
+        <p class="wk-meta" id="wk-name-hint">The name is the page's title and its address. No slashes: the sidebar is how pages are organized.</p>
+      </div>
+    )}
+    <input type="hidden" name="base" value={base} />
+    <div class="wk-editor">
+      <div class="wk-tabs">
+        <button type="submit" name="action" value="write" aria-pressed={previewing ? "false" : "true"} formnovalidate>Write</button>
+        <button type="submit" name="action" value="preview" aria-pressed={previewing ? "true" : "false"} formnovalidate>Preview</button>
+        <span class="wk-hint">Markdown. <code>[[Page]]</code> links to a page.</span>
+      </div>
+      <label class="sr-only" for="wk-body">The page, in Markdown</label>
+      <textarea id="wk-body" class="wk-src" name="content" rows="22" spellcheck="true" hidden={previewing} placeholder={isNew ? "Write the page." : undefined}>{content}</textarea>
+      {previewing && <div class="markdown docs-prose wk-preview" set:html={preview} />}
+    </div>
+    <div class="wk-save">
+      <label class="wk-field"><span>What you changed</span><input class="input" type="text" name="message" value={message} /></label>
+      <div class="wk-acts">
+        <button class="btn btn-primary" type="submit" name="action" value="save">{isNew ? "Save page" : "Save"}</button>
+        <a class="btn" href={cancel}>Cancel</a>
+        <p class="wk-meta">Saved as an edit by you.</p>
+      </div>
+    </div>
+  </form>
+</div>
+<script>
+  // With JavaScript, Write goes back to the source without a round trip.
+  for (const form of document.querySelectorAll<HTMLFormElement>(".wk-form")) {
+    const write = form.querySelector<HTMLButtonElement>('.wk-tabs button[value="write"]');
+    const preview = form.querySelector<HTMLButtonElement>('.wk-tabs button[value="preview"]');
+    const src = form.querySelector<HTMLTextAreaElement>(".wk-src");
+    const shown = form.querySelector<HTMLElement>(".wk-preview");
+    write?.addEventListener("click", (e) => {
+      if (src === null) return;
+      e.preventDefault();
+      src.hidden = false;
+      shown?.remove();
+      write.setAttribute("aria-pressed", "true");
+      preview?.setAttribute("aria-pressed", "false");
+      src.focus();
+    });
+  }
+</script>

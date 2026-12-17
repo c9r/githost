@@ -14,6 +14,9 @@
 import Layout from "../../../../layouts/Layout.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Blankslate from "../../../../components/Blankslate.astro";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import WikiEditor, { type Passage } from "../../../../components/wiki/WikiEditor.astro";
 import Icon from "../../../../components/Icon.astro";
 import Outline from "../../../../components/Outline.astro";
 import OutlineButton from "../../../../components/OutlineButton.astro";
@@ -27,35 +30,93 @@ import { blobPath, commitsPath, repoParam, repoPath } from "../../../../lib/form
 import { readmeLinks } from "../../../../lib/code/reads";
 import { repoPage } from "../../../../lib/repo/page";
 import { readRepo } from "../../../../lib/repo/read";
-import { FOOTER, HOME, neighbors, pagesNav, routeOf, SIDEBAR, sidebarNav, titleOf, WikiIndex, wikiLinks, wikiPath, wikiRepo } from "../../../../lib/wiki";
+import { viewerCan } from "../../../../lib/can";
+import { FOOTER, HOME, nameOfTitle, neighbors, pagesNav, routeOf, SIDEBAR, sidebarNav, titleOf, WikiIndex, wikiLinks, wikiNewPath, wikiPath, wikiRepo, wikiView } from "../../../../lib/wiki";
+import { defaultMessage, nameProblem, readWikiForm, savePage } from "../../../../lib/wiki-write";
 import "../../../../styles/docs.css";
 import "../../../../styles/wiki.css";
 
 const name = repoParam(Astro.params);
 const route = routeOf(Astro.params.page);
-// Writing, history and the lists come in the next pieces; until then only reading is served.
-if (route === null || route.view !== "read") return Astro.rewrite("/404");
+// History and the lists come in the next pieces; until then a page is read, edited or started.
+if (route === null || (route.view !== "read" && route.view !== "edit" && route.view !== "new")) return Astro.rewrite("/404");
 // A page linked by its file's path (a relative link in a page) reads at its own address.
 if (route.moved === true) return Astro.redirect(wikiPath(name, route.name), 301);
-const page = route.name;
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
 if (repo.has_wiki === false) return Astro.rewrite("/404");
+const s = Astro.locals.services;
+const canWrite = viewerCan(repo, "contents:write");
+const writing = route.view === "edit" || route.view === "new";
+// Only a writer of the repository writes its wiki (plat-wiki: access is the parent's).
+if (writing && !canWrite) return Astro.redirect(wikiPath(name, route.name), 303);
 
 const notFound = (e: unknown) => (e instanceof ApiError || e instanceof HttpError) && e.status === 404;
 const wiki = wikiRepo(name);
 // No wiki repository yet, or one with nothing in it (nobody has written a page): the empty wiki.
-const made = await readRepo(Astro.locals.services, wiki).then((r) => !r.moved && r.detail.defaultBranch !== null, (e: unknown) => {
-  if (notFound(e)) return false;
+const wikiRead = await readRepo(s, wiki).then((r) => (r.moved ? undefined : r), (e: unknown) => {
+  if (notFound(e)) return undefined;
   throw e;
 });
-const code = await Astro.locals.services.code();
+const made = wikiRead !== undefined && wikiRead.detail.defaultBranch !== null;
+const code = await s.code();
 const tree = made ? await code.tree(wiki, { recursive: true }) : undefined;
 const index = new WikiIndex((tree?.entries ?? []).filter((e) => e.type === "blob").map((e) => e.path));
-const file = index.files.get(page);
-const sideFile = index.own.get(SIDEBAR);
-const footFile = index.own.get(FOOTER);
+
+// ---- Writing (w7, w8): the editor, its preview, and the save.
+const asked = Astro.url.searchParams.get("name") ?? "";
+let write: { isNew: boolean; name: string; content: string; base: string; message: string; preview?: string | undefined; problem?: string | undefined; overlap?: { by: string | undefined; passages: readonly Passage[]; theirs: string } | undefined } | undefined;
+let tooLarge = false;
+if (writing) {
+  const isNew = route.view === "new";
+  if (Astro.request.method === "POST") {
+    const form = readWikiForm(await Astro.request.formData(), isNew ? "" : route.name);
+    const pageName = isNew ? nameOfTitle(form.name) : route.name;
+    const taken = isNew ? index.find(pageName) : undefined;
+    const problem = isNew ? (nameProblem(form.name) ?? (taken !== undefined ? `There's already a page called ${titleOf(taken)}.` : undefined)) : undefined;
+    const message = form.message !== "" ? form.message : defaultMessage(pageName, isNew);
+    write = { isNew, name: isNew ? form.name : pageName, content: form.content, base: form.base, message, problem };
+    if (form.action === "preview" || form.action === "write") {
+      if (form.action === "preview") {
+        const html = await code.markdown(name, { docs: [form.content] }).then((r) => r.html[0] ?? "", () => "");
+        write.preview = wikiLinks(html, { repo: name, index });
+      }
+      write.problem = undefined;
+    } else if (problem === undefined) {
+      try {
+        const saved = await savePage(s, {
+          parentId: found.repoId,
+          wikiId: wikiRead?.repoId,
+          save: { path: index.fileOf(pageName), content: form.content, base: form.base === "" ? null : form.base, message },
+        });
+        if (saved.saved) return Astro.redirect(`${wikiPath(name, pageName)}${saved.merged ? "?merged=1" : ""}`, 303);
+        write.overlap = { by: undefined, passages: saved.passages, theirs: wikiPath(name, pageName) };
+      } catch (e) {
+        if (!(e instanceof HttpError) || (e.status !== 422 && e.status !== 403)) throw e;
+        write.problem = e.status === 403 ? "You can't write this wiki." : e.message;
+      }
+    }
+  } else if (isNew) {
+    const want = nameOfTitle(asked);
+    const there = want !== "" ? index.find(want) : undefined;
+    // Following a link to a page someone has written since: edit it, don't start a second.
+    if (there !== undefined) return Astro.redirect(wikiView(name, there, "_edit"), 303);
+    write = { isNew, name: titleOf(want), content: "", base: "", message: want !== "" ? defaultMessage(want, true) : "" };
+  } else {
+    const file = index.files.get(route.name);
+    if (file === undefined) return Astro.redirect(wikiNewPath(name, route.name), 303);
+    const blob = await code.blob(wiki, { path: file });
+    tooLarge = blob.binary || blob.content === null || blob.encoding !== "utf-8";
+    write = { isNew, name: route.name, content: blob.content ?? "", base: blob.oid, message: defaultMessage(route.name, false) };
+  }
+}
+
+// ---- Reading (w1–w3).
+const page = route.name;
+const file = writing ? undefined : index.files.get(page);
+const sideFile = writing ? undefined : index.own.get(SIDEBAR);
+const footFile = writing ? undefined : index.own.get(FOOTER);
 // A page's relative links go to the wiki's own addresses (a page by its file's path redirects to its name).
 const here = `${repoPath(name)}/wiki/{path}`;
 const links = { blob: here, tree: here, raw: readmeLinks(wiki, "HEAD").raw };
@@ -88,18 +149,33 @@ const editor = last === null ? null : (last.provenance?.pushed_by?.login ?? last
 const pusher = last?.provenance?.pushed_by ?? undefined;
 const editorKind = pusher === undefined ? undefined : pusher.kind === "agent" ? "agent" : "user";
 const wikiName = `${name} wiki`;
-if (made && rendered === null) Astro.response.status = 404;
+if (!writing && made && rendered === null) Astro.response.status = 404;
+const merged = Astro.url.searchParams.get("merged") === "1";
 ---
-<Layout title={page === HOME && rendered !== null ? wikiName : `${title} · ${wikiName}`} repo={{ name, tab: "wiki", detail: repo, openPulls: found.openPulls }}>
+<Layout title={write !== undefined ? `${write.isNew ? "New page" : `Editing ${title}`} · ${wikiName}` : page === HOME && rendered !== null ? wikiName : `${title} · ${wikiName}`} repo={{ name, tab: "wiki", detail: repo, openPulls: found.openPulls }}>
+  {write !== undefined ? (
+    tooLarge ? (
+      <div class="wk-write">
+        <PageHeader title={`Editing ${title}`} />
+        <Blankslate icon="pages" title="Too large to edit here" level={2}>
+          This page is larger than the browser's editor takes. Clone the wiki and edit it with git: <code>{`git clone ${repo.url.replace(/\.git$/, ".wiki.git")}`}</code>
+        </Blankslate>
+      </div>
+    ) : (
+      <WikiEditor isNew={write.isNew} title={write.isNew ? write.name : titleOf(write.name)} content={write.content} base={write.base} message={write.message} cancel={write.isNew ? wikiPath(name) : wikiPath(name, write.name)} preview={write.preview} problem={write.problem} overlap={write.overlap} />
+    )
+  ) : (
   <div class:list={["docs wk", { "wk-bare": !made }]}>
     {made && (
       <>
         <aside class="docs-side">
           <WikiNav groups={groups} current={page} id="side" />
+          {canWrite && <ul class="wk-sidefoot"><li><a href={wikiNewPath(name)}><Icon name="plus" size={16} />New page</a></li></ul>}
         </aside>
         <details class="docs-contents">
           <summary><Icon name="pages" />Pages</summary>
           <WikiNav groups={groups} current={page} id="phone" />
+          {canWrite && <ul class="wk-sidefoot"><li><a href={wikiNewPath(name)}><Icon name="plus" size={16} />New page</a></li></ul>}
         </details>
       </>
     )}
@@ -109,7 +185,8 @@ if (made && rendered === null) Astro.response.status = 404;
           <div class="wk-empty">
             <PageHeader title="Wiki" />
             <Blankslate icon="pages" title="Nothing here yet" level={2}>
-              This wiki has no pages. Once someone writes its Home page, it reads here.
+              {canWrite ? "This wiki has no pages. Start it with its Home page, the first thing a reader sees." : "This wiki has no pages. Once someone writes its Home page, it reads here."}
+              {canWrite && <Button slot="action" variant="primary" href={wikiNewPath(name, HOME)} icon="plus">Start Home</Button>}
             </Blankslate>
           </div>
         ) : rendered === null || body === null ? (
@@ -117,12 +194,15 @@ if (made && rendered === null) Astro.response.status = 404;
             <PageHeader title={title} />
             <Blankslate icon="pages" title="Not written yet" level={2}>
               There's no page called <strong>{title}</strong> in this wiki. <a href={wikiPath(name)}>Go to Home</a>.
+              {canWrite && <Button slot="action" variant="primary" href={wikiNewPath(name, page)} icon="plus">Start it</Button>}
             </Blankslate>
           </div>
         ) : (
           <>
+            {merged && <Flash variant="success" title="Saved." focus>Someone else saved this page while you were writing, in other lines; both edits are kept.</Flash>}
             <div class="docs-head wk-head">
               <PageHeader title={title}>
+                {canWrite && <Button slot="actions" size="sm" href={wikiView(name, page, "_edit")} icon="pencil">Edit</Button>}
                 {outlined && <OutlineButton slot="actions" for="wk-outline" words class="outline-btn-narrow" />}
               </PageHeader>
               {last !== null && editor !== null && (
@@ -156,4 +236,5 @@ if (made && rendered === null) Astro.response.status = 404;
       {outlined && <Outline id="wk-outline" heads={heads} />}
     </div></div>
   </div>
+  )}
 </Layout>
