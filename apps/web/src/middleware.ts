@@ -2,7 +2,7 @@ import { defineMiddleware } from "astro:middleware";
 import { verifiable } from "@githost/auth/credential";
 import { HttpError } from "@githost/lib/http-error";
 import { count as countUnread } from "@githost/repo/inbox";
-import { BUDGET, Budget, serverTiming } from "./lib/budget";
+import { BUDGET, Budget, serverTiming, timingLine } from "./lib/budget";
 import type { Env } from "./cloudflare";
 import { api } from "./lib/api";
 import {
@@ -210,6 +210,7 @@ const handle = async (
   // and past the budget the page fails (in every mode: no UI page needs more).
   const budget = new Budget(BUDGET, true);
   budget.label = `UI ${ctx.url.pathname}`;
+  budget.began = began;
   // The page's bindings, each call timed into its budget for the Server-Timing header.
   let timedBound: Promise<Env> | undefined;
   const pageEnv = (): Promise<Env> =>
@@ -329,21 +330,23 @@ const handle = async (
     };
     let id: Identity;
     try {
-      id = await identify(
-        {
-          cookie: credential,
-          ip,
-          method: ctx.request.method,
-          rid,
-          token: bearer !== null,
-        },
-        {
-          AccountDomain: env.AccountDomain,
-          AnonLimiter: env.AnonLimiter,
-          spend: (what) => budget.spend(what),
-          now: Date.now(),
-          over,
-        },
+      id = await budget.time("AccountDomain identify", () =>
+        identify(
+          {
+            cookie: credential,
+            ip,
+            method: ctx.request.method,
+            rid,
+            token: bearer !== null,
+          },
+          {
+            AccountDomain: env.AccountDomain,
+            AnonLimiter: env.AnonLimiter,
+            spend: (what) => budget.spend(what),
+            now: Date.now(),
+            over,
+          },
+        ),
       );
     } catch (e) {
       logSession(
@@ -388,13 +391,18 @@ const handle = async (
       };
       // Their unread count for the header's dot. A missing or failing count only means no dot.
       budget.spend("inbox unread");
-      ctx.locals.unread = await countUnread(
-        { InboxDomain: env.InboxDomain, token: seal },
-        { accountId: id.viewer.accountId },
-      ).then(
-        (c) => c.unread,
-        () => null,
-      );
+      const token = id.seal;
+      ctx.locals.unread = await budget
+        .time("InboxDomain unread", () =>
+          countUnread(
+            { InboxDomain: env.InboxDomain, token },
+            { accountId: id.viewer.accountId },
+          ),
+        )
+        .then(
+          (c) => c.unread,
+          () => null,
+        );
     }
   }
   setServices();
@@ -626,5 +634,71 @@ const handle = async (
     res.headers.set("x-githost-cache", "miss");
     res.headers.set("x-githost-web-subrequests", String(budget.used));
   }
-  return res;
+  return timedToTheEnd(res, ctx, budget);
 };
+
+/**
+ * A signed-in page's response, its timing line logged once its body has streamed (timingLine):
+ * what a component read while rendering comes after the headers, so only the end has it all.
+ * Anyone else's, or anything but a page, as it is.
+ */
+function timedToTheEnd(
+  res: Response,
+  ctx: Parameters<Parameters<typeof defineMiddleware>[0]>[0],
+  budget: Budget,
+): Response {
+  const me = ctx.locals.me;
+  if (
+    me === null ||
+    ctx.request.method !== "GET" ||
+    res.body === null ||
+    !(res.headers.get("content-type") ?? "").startsWith("text/html")
+  )
+    return res;
+  const headersMs = Date.now() - budget.began;
+  // Once: at the body's end, or when the viewer gave up on it first (the slowest pages).
+  let logged = false;
+  const log = (abandoned: boolean, failed = false): void => {
+    if (logged) return;
+    logged = true;
+    // A line that can't be made or written costs the page nothing: it's answered either way.
+    try {
+      console.log(
+        timingLine(
+          {
+            route: ctx.routePattern,
+            status: res.status,
+            viewer: { login: me.name, kind: me.kind },
+            headersMs,
+            doneMs: Date.now() - budget.began,
+            ...(abandoned ? { abandoned: true } : {}),
+            ...(failed ? { failed: true } : {}),
+          },
+          budget.took,
+        ),
+      );
+    } catch {
+      // Nothing to do: the line is only for reading later.
+    }
+  };
+  // Passed through chunk by chunk, so the end and a viewer's leaving are both seen.
+  const reader = res.body.getReader();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(out) {
+      // A page that fails while it streams is one to time too: logged, then failed as before.
+      const { done, value } = await reader.read().catch((e: unknown) => {
+        log(false, true);
+        throw e;
+      });
+      if (done) {
+        log(false);
+        out.close();
+      } else out.enqueue(value);
+    },
+    cancel(reason) {
+      log(true);
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(body, res);
+}

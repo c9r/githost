@@ -72,7 +72,7 @@ if (Astro.request.method === "POST") {
 }
 
 // Two Inbox reads: this view's page of threads, and the newest 100 for the repository filter and its
-// counts. Messages (from an agent or a person under the same root) and account notices (a plan's
+// counts. Messages (from anyone, an agent or a person) and account notices (a plan's
 // warnings, billing) are the threads with no repository, in the same list; account notices aren't
 // "participating".
 const data = await load(Astro, () =>
@@ -152,7 +152,7 @@ const KIND: Record<string, string | undefined> = {
   Discussion: "Discussion",
   RepositoryInvitation: "Invitation",
   OrganizationInvitation: "Invitation",
-  KeyAsk: "Key asked for",
+  KeyAsk: "Key",
 };
 const numberOf = Inbox.numberOf;
 /** What the subject is: a record file with no number is a file, not an issue. */
@@ -169,7 +169,7 @@ const REASON: Record<string, string> = {
   ci_activity: "CI activity",
   manual: "subscribed",
   invitation: "invited",
-  key_ask: "asks you for a key",
+  key_ask: "would like a key",
   subscribed: "watching",
   reply: "replied to your answer",
 };

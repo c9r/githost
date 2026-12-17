@@ -60,7 +60,6 @@ import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
-import * as ReachSharedOps from "./reach/reach-shared-ops.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
@@ -679,7 +678,11 @@ class TenantDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "ingest":
-        return json(IngestOps.deliver(context, await readObject(request)));
+        if (key === "GET /ingest/refused")
+          return json(IngestOps.refused(context, url));
+        return key === "POST /ingest/replay"
+          ? json(IngestOps.replay(context, await readObject(request)))
+          : json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
         if (request.method === "GET") return json(AuditRead.list(access, url));
         AuditCopies.keep(access, await readObject(request), Date.now());
@@ -1113,13 +1116,6 @@ class TenantDomain extends DurableObject<Env> {
         ReachOps.putBase(access, body.base);
         return noContent();
       }
-      case "POST /reach/together": {
-        const { accounts } = await readObject(request);
-        if (!isIds(accounts) || accounts.length !== 2)
-          return contract("accounts must be two ids");
-        const [a = 0, b = 0] = accounts;
-        return json(ReachSharedOps.together(context, a, b));
-      }
       case "POST /reach/roles": {
         const body = await readObject(request);
         if (!isIds(body.repos) || !isIds(body.accounts))
@@ -1375,7 +1371,7 @@ class TenantDomain extends DurableObject<Env> {
         const grants = bulkGrantsOf(body.grants);
         if (grants === undefined)
           return contract("grants must be a list of {id, role: write or read}");
-        ReachOps.bulkAccess(access, repoId, grants);
+        await ReachOps.bulkAccess(access, repoId, grants);
         return noContent();
       }
       case "PUT /reach/access/:repoId/:accountId": {

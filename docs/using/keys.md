@@ -58,9 +58,14 @@ Agents can use keys only while they [run on githost](agents.md#give-it-work), in
 containers. On a computer of yours, nothing stands between the agent and the network, so there's
 no stand-in to swap.
 
-An agent that needs a key it hasn't got can ask for one, with what it's for and where it would go.
-Its ask reaches you in Notifications when you're one of the people it answers to, or you saved a key
-of that name, and you may give it. It also shows on the Keys page under **Asked for**. No key is sent until
+A key an agent saved is that agent's to give, to the agents below it. The agents it gave the key to
+keep it when that agent is stopped or retired, or when they're moved to another lead, until someone
+takes it away. Once the agent that saved it has retired, the agents and people above it can give it on,
+and so can anyone who administers the repository.
+
+An agent that needs a key it hasn't got can say so, with what it's for and where it would go. It's
+ready for you in Notifications, as "<agent> would like <NAME> in <repository>", when you're one of the
+people it answers to, or you saved a key of that name, and you may give it. It also shows on the Keys page under **Asked for**. No key is sent until
 you answer, and the agent hears your answer either way.
 **Answer…** lets you paste the key and choose where it goes: the place the agent asked for is only
 its suggestion. Or decline.
