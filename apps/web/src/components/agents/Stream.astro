@@ -86,6 +86,17 @@ const isAgent = (l: string) => l.includes("/");
 const name = (l: string) => (l === viewer ? "You" : l);
 const statusHref = (on: NonNullable<Status["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
 const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
+// What changed, not every repeat: statuses one after another on the same issue are one card, the
+// newest, with the ones before it a click away.
+const issueKey = (st: Status) => (st.issue === null ? "" : statusName(st.issue));
+type Shown = { readonly e: StreamEntry; readonly earlier: readonly Status[] };
+const shownEntries: Shown[] = [];
+for (const e of stream.entries) {
+  const last = shownEntries.at(-1);
+  if (e.kind === "status" && last !== undefined && last.e.kind === "status" && issueKey(last.e) === issueKey(e)) {
+    shownEntries[shownEntries.length - 1] = { e: last.e, earlier: [...last.earlier, e] };
+  } else shownEntries.push({ e, earlier: [] });
+}
 ---
 <section aria-labelledby="stream-h" class="sx-sec">
   <div class="sx-head">
@@ -93,7 +104,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
     {stream.unheard > 0 && <span class="sx-unheard"><span class="sx-dot" aria-hidden="true"></span>{stream.unheard === 1 ? "1 note" : `${stream.unheard} notes`} not heard yet</span>}
   </div>
   <ol class="sx">
-    {stream.entries.map((e) => e.kind === "session" ? ((m) => (
+    {shownEntries.map(({ e, earlier }) => e.kind === "session" ? ((m) => (
       <li class:list={["sx-ev", `sx-${m.tone}`]}>
         <span class="sx-ev-icon"><Icon name={m.icon} /></span>
         <div class="sx-ev-text">
@@ -112,6 +123,14 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
           <p class="sx-text"><StatusText text={e.text} home={e.issue?.repo} /></p>
+          {earlier.length > 0 && (
+            <details class="sx-earlier">
+              <summary>{earlier.length === 1 ? "1 before it" : `${earlier.length} before it`}{e.issue !== null ? " on the same issue" : ""}</summary>
+              <ol class="sx-earlier-list">
+                {earlier.map((x) => <li><span class="sx-when"><Time at={x.at} /></span> <StatusText text={x.text} home={x.issue?.repo} /></li>)}
+              </ol>
+            </details>
+          )}
         </article>
       </li>
     ) : e.kind === "note" ? (
@@ -194,4 +213,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
     .sx-item, .sx-ev { grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-2); }
     .sx-mark :global(.mark) { width: 28px; height: 28px; }
   }
+  .sx-earlier { padding: 0 var(--card-pad) var(--space-3); font-size: var(--text-sm); }
+  .sx-earlier summary { cursor: pointer; color: var(--fg-muted); }
+  .sx-earlier-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 </style>
