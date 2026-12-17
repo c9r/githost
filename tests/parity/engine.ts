@@ -683,7 +683,7 @@ const ENGINE: readonly Row[] = [
     "size",
     "engine-size.ts:166",
     "The engine class is picked by objects and bytes, restarted when outgrown, and its object limit sent on every call.",
-    "apps/engine/src/engine-size.ts:166",
+    "apps/engine/src/engine-size.ts:170",
     "same",
     "",
   ),
