@@ -41,19 +41,21 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
         ) : (
           <ol class="set-rows">
             {page.items.map((r) => (
-              <li id={`entry-${r.seq}`}>
-                <div class="set-row">
-                  <div class="set-row-main">
-                    <p class="set-row-h">
-                      <a href={`?what=${encodeURIComponent(r.what)}`} class="al-what">{r.whatWords}</a> · {r.on}{r.who !== null && <span class="al-for"> for {r.who}</span>}
-                    </p>
-                    <dl class="set-facts">
-                      <div><dt>By</dt><dd>{r.by ?? "githost"}{r.admin && " (as a site administrator)"}{r.whyWords !== null && <>, <a href={`?why=${encodeURIComponent(r.why ?? "")}`}>{r.whyWords}</a></>} · <Time at={r.at} /></dd></div>
-                      <div><dt>Before</dt><dd class="al-state">{r.before ?? "none"}</dd></div>
-                      <div><dt>After</dt><dd class="al-state">{r.after ?? "none"}</dd></div>
-                    </dl>
-                  </div>
-                </div>
+              <li id={`entry-${r.seq}`} class="al-entry">
+                <p class="al-line">
+                  <span class="al-sentence">{r.sentence}{r.admin && ", as a site administrator"}{r.whyWords !== null && <>, <a href={`?why=${encodeURIComponent(r.why ?? "")}`}>{r.whyWords}</a></>}</span>
+                  <span class="al-when"><a href={`?what=${encodeURIComponent(r.what)}`} class="al-what">{r.whatWords}</a> · <Time at={r.at} /></span>
+                </p>
+                {r.changes.length > 0 && (
+                  <table class="al-changes">
+                    <caption class="sr-only">What changed</caption>
+                    <tbody>
+                      {r.changes.map((c) => (
+                        <tr><th scope="row">{c.name}</th><td>{c.before === "—" ? c.after : <><span class="al-was">{c.before}</span> → {c.after}</>}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </li>
             ))}
           </ol>
@@ -69,7 +71,15 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
   .al-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .al-h { margin: 0; font-size: var(--text-lg); }
   .al-d { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+  /* An entry: its sentence in ink, then its kind (a filter) and when, then what moved, quiet below it. */
+  .al-entry { padding: var(--space-3) var(--card-pad); }
+  .al-entry + .al-entry { border-top: 1px solid var(--border-muted); }
+  .al-line { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); }
+  .al-sentence { flex: 1 1 24rem; min-width: 0; overflow-wrap: anywhere; }
+  .al-when { font-size: var(--text-sm); color: var(--fg-muted); white-space: nowrap; }
   .al-what { color: inherit; }
-  .al-for { font-weight: var(--fw-normal); }
-  .al-state { font-family: var(--font-mono); font-size: var(--text-xs); }
+  .al-changes { margin-block-start: var(--space-2); border-collapse: collapse; font-size: var(--text-sm); }
+  .al-changes th { font-weight: var(--fw-normal); color: var(--fg-muted); text-align: start; padding: 0 var(--space-4) 0 0; vertical-align: baseline; white-space: nowrap; }
+  .al-changes td { padding: 0; overflow-wrap: anywhere; }
+  .al-was { color: var(--fg-muted); text-decoration: line-through; }
 </style>
