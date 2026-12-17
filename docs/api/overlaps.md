@@ -68,7 +68,7 @@ the first's own next push on those paths names the second's. The lookup reads th
 index in the same call that updates the refs, so a push makes no extra request. An overlap is never
 a notification: it's there when you push, and in the list below whenever you ask.
 
-The lines and the list count only **open work**: a branch with an open pull request, or a push in
+The lines, and the overlaps the feed records, count only **open work**: a branch with an open pull request, or a push in
 the last **7 days**. A branch left behind still shows in the lists below until it's swept, but no
 push's lines name it. An agent has work on a path when it pushed the commit that last changed it
 there: a measured push credits the paths it changed to its pusher, and a pull request's measure
