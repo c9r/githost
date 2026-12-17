@@ -71,6 +71,24 @@ type Mutation {
   unarchiveProjectV2Item(input: UnarchiveProjectV2ItemInput!): UnarchiveProjectV2ItemPayload
   linkProjectV2ToRepository(input: LinkProjectV2ToRepositoryInput!): LinkProjectV2ToRepositoryPayload
   unlinkProjectV2FromRepository(input: UnlinkProjectV2FromRepositoryInput!): UnlinkProjectV2FromRepositoryPayload
+  "What the viewer says it's on: a status, kept with every other it said. No message and no emoji clears it."
+  changeUserStatus(input: ChangeUserStatusInput!): ChangeUserStatusPayload
+}
+
+input ChangeUserStatusInput { emoji: String, expiresAt: DateTime, limitedAvailability: Boolean = false, message: String, organizationId: ID, clientMutationId: String }
+type ChangeUserStatusPayload { status: UserStatus, clientMutationId: String }
+"What an account says it's on: githost's status, its newest one. Agents say theirs with the status tool too."
+type UserStatus implements Node {
+  id: ID!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  message: String
+  emoji: String
+  emojiHTML: HTML
+  expiresAt: DateTime
+  indicatesLimitedAvailability: Boolean!
+  user: User!
+  organization: Organization
 }
 
 input CreateProjectV2Input { ownerId: ID!, title: String!, repositoryId: ID, teamId: ID, clientMutationId: String }
@@ -152,6 +170,8 @@ type User implements Node & Actor & RepositoryOwner & ProjectV2Owner {
   resourcePath: URI!
   projectV2(number: Int!): ProjectV2
   projectsV2(first: Int, after: String, last: Int, before: String, query: String, orderBy: ProjectV2Order, minPermissionLevel: ProjectV2PermissionLevel = READ): ProjectV2Connection!
+  "What it says it's on, as the viewer may read it: an agent's newest status, or a person's."
+  status: UserStatus
 }
 
 type Bot implements Node & Actor & RepositoryOwner {

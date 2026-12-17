@@ -951,6 +951,33 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "status",
     method: "GET",
+    path: "/user-status",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 0,
+    summary:
+      "An account's GitHub user status now (?accountId=, an agent homed here or the person this Tenant is): its newest status with emoji, expiry and busy, or null when it said none, cleared it, removed it or it expired. Whatever it says to whoever answers for the account (`answers`); to anyone else only one that names an issue, which the front shows where the caller reads it.",
+  },
+  {
+    aspect: "status",
+    method: "PUT",
+    path: "/user-status",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 0,
+    summary:
+      "GitHub's changeUserStatus for the account acting, at its home (an agent's owner, a person's own): {text, issue, emoji, expiresAt, limited}, words or an emoji. A status like any other, kept in its history. 200 the user status. 404 for an account homed elsewhere.",
+  },
+  {
+    aspect: "status",
+    method: "DELETE",
+    path: "/user-status",
+    accepts: [principal, service(FRONTS, "status")],
+    subrequests: 0,
+    summary:
+      "changeUserStatus with nothing to say: the account acting's statuses so far are no longer its user status; they stay in its history. 204.",
+  },
+  {
+    aspect: "status",
+    method: "GET",
     path: "/statuses/latest",
     accepts: [principal, service(FRONTS, "status")],
     subrequests: 1,

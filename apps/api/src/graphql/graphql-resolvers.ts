@@ -41,6 +41,7 @@ import {
 } from "./graphql-data.ts";
 import type { GraphqlPlan } from "./graphql-plan.ts";
 import * as GraphqlProjects from "./graphql-projects.ts";
+import * as UserStatus from "./graphql-user-status.ts";
 import { FORK_VIEW_FIELDS } from "./graphql-sources.ts";
 
 /** What every resolver reads: the request's data, its plan, and who is asking. */
@@ -343,6 +344,16 @@ class ActorNode {
   /** Whether the viewer may make Projects here: the Tenant decides when one is made. */
   viewerCanCreateProjects(): boolean {
     return this.ctx.viewer !== null;
+  }
+  /** What it says it's on, as the caller may read it (graphql-user-status.ts: at most 3 calls). */
+  status(): Promise<UserStatus.UserStatusNode | null> {
+    return UserStatus.userStatus(
+      this.ctx.data.deps,
+      this.ctx.viewer,
+      this.a,
+      (a) =>
+        new ActorNode(this.ctx, { id: a.id, login: a.login, type: a.type }),
+    );
   }
   /** githost, on a Bot: who it acts for, as the directory names it (0 calls). */
   agentOwner(): ActorNode | null {
@@ -2529,6 +2540,21 @@ const rootValue = {
     a: { readonly login: string },
     ctx: GraphqlContext,
   ): Promise<ActorNode> {
+    // An agent by its `owner/name`, so a GitHub client asks what it's on as it would any user's.
+    if (a.login.includes("/")) {
+      const agent = await UserStatus.agentNamed(ctx.data.deps, a.login);
+      if (agent === undefined)
+        throw new GqlFail(
+          "NOT_FOUND",
+          "Could not resolve to a User with the login of '" + a.login + "'.",
+        );
+      return new ActorNode(ctx, {
+        id: agent.id,
+        login: agent.login,
+        type: "Bot",
+        owner: { login: agent.owner, type: agent.ownerType },
+      });
+    }
     return new ActorNode(
       ctx,
       await GraphqlProjects.accountNamed(ctx, a.login, "User"),
@@ -2675,6 +2701,17 @@ const rootValue = {
       clientMutationId: mutationId(i),
       issue: new IssueNode(ctx, scope, j.value.number, j),
     };
+  },
+  changeUserStatus(
+    { input: i }: Input<UserStatus.ChangeUserStatusInput>,
+    ctx: GraphqlContext,
+  ) {
+    return UserStatus.changeUserStatus(
+      ctx.data.deps,
+      ctx.viewer,
+      i,
+      (a) => new ActorNode(ctx, { id: a.id, login: a.login, type: a.type }),
+    );
   },
   async addComment(
     { input: i }: Input<{ readonly subjectId: string; readonly body: string }>,

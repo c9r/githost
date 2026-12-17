@@ -891,6 +891,36 @@ async function sayTenantStatus(
   ).json<Status.Val>();
 }
 
+/** `GET /user-status` (on the caller's seal), at the account's home: its GitHub user status now. */
+async function userStatusAt(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+): Promise<Status.UserNow> {
+  return (
+    await callTenant(access, ref, "GET", "/user-status" + query({ accountId }))
+  ).json<Status.UserNow>();
+}
+
+/** `PUT /user-status` (the account acting), at its home: GitHub's changeUserStatus. */
+async function changeUserStatusAt(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Status.UserDef,
+): Promise<Status.UserVal> {
+  return (
+    await callTenant(access, ref, "PUT", "/user-status", body)
+  ).json<Status.UserVal>();
+}
+
+/** `DELETE /user-status` (the account acting), at its home: its user status cleared. */
+async function clearUserStatusAt(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", "/user-status");
+}
+
 /** `GET /statuses/:id` (as `GET /statuses`): one, by its id at this Tenant. */
 async function getTenantStatus(
   access: Tenant.DomainAccess,
@@ -1693,6 +1723,9 @@ export {
   tenantAgentTimeline as agentTimeline,
   tenantAgentActivity as agentActivity,
   sayTenantStatus as sayStatus,
+  userStatusAt as userStatus,
+  changeUserStatusAt as changeUserStatus,
+  clearUserStatusAt as clearUserStatus,
   getTenantStatus as status,
   listTenantStatuses as statuses,
   removeTenantStatus as removeStatus,

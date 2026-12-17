@@ -7,6 +7,8 @@ import type * as Ingest from "../ingest/ingest.ts";
 
 /** The most characters a status may be: room for a few sentences. */
 const MAX_TEXT = 2000;
+/** The most characters a user status's emoji may be: a `:shortcode:`, or a few emoji. */
+const MAX_EMOJI = 100;
 /** The most one page answers. */
 const MAX_PAGE = 100;
 /** The most agents each group of `GET /statuses/around` answers, and the most it counts. */
@@ -81,6 +83,36 @@ interface StatusSessionNow {
   /** Who stopped or retired it, by account id: an ended moment's, when someone did; null otherwise. */
   readonly by: number | null;
   readonly at: number;
+}
+
+/**
+ * What GitHub's changeUserStatus sets: the words, as any status's, with GitHub's emoji, expiry and
+ * "busy" (indicatesLimitedAvailability). Words or an emoji: with neither, it's a clear.
+ */
+interface StatusUserDef extends StatusDef {
+  readonly emoji: string | null;
+  /** When it stops being the account's user status (ms); null for never. */
+  readonly expiresAt: number | null;
+  readonly limited: boolean;
+}
+
+/** A status as its account's GitHub user status: the status, and what GitHub adds to it. */
+interface StatusUserVal {
+  readonly status: StatusVal;
+  readonly emoji: string | null;
+  readonly expiresAt: number | null;
+  readonly limited: boolean;
+}
+
+/**
+ * `GET /user-status`: an account's user status now, or null (none said, cleared, removed or expired).
+ * `answers` says whether the caller answers for the account and so reads it whatever it names. When
+ * it doesn't, the status is answered only when it names an issue, and the front shows it only to a
+ * caller that reads it there (the repository's copy, said/), as a status's other readers do.
+ */
+interface StatusUserNow {
+  readonly now: StatusUserVal | null;
+  readonly answers: boolean;
 }
 
 /** Whose statuses: one agent's, those of the agents one account made, or every agent's here. */
@@ -265,6 +297,9 @@ export type {
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,
+  StatusUserDef as UserDef,
+  StatusUserVal as UserVal,
+  StatusUserNow as UserNow,
   StatusRemoved as Removed,
   StatusRemovedFrom as RemovedFrom,
   StatusVal as Val,
@@ -283,6 +318,7 @@ export type {
 export {
   MAX_AROUND,
   MAX_COUNTED,
+  MAX_EMOJI,
   MAX_PAGE,
   MAX_SINCE,
   MAX_TEXT,

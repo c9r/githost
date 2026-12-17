@@ -1689,6 +1689,21 @@ class TenantDomain extends DurableObject<Env> {
         else await StatusOps.remove(access, id, Date.now());
         return noContent();
       }
+      case "GET /user-status":
+        return json(
+          StatusOps.userNow(
+            access,
+            requiredIntParam(url, "accountId"),
+            Date.now(),
+          ),
+        );
+      case "PUT /user-status": {
+        const def = StatusOps.parseUserBody(await readObject(request));
+        return json(StatusOps.changeUser(access, def, Date.now()));
+      }
+      case "DELETE /user-status":
+        StatusOps.clearUser(access, Date.now());
+        return noContent();
       case "GET /statuses/around":
         return json(StatusAroundOps.around(access));
       case "GET /statuses/since":

@@ -8,6 +8,7 @@ import migration0003 from "../../../migrations/status/0003-assuming.sql";
 import migration0004 from "../../../migrations/status/0004-answered.sql";
 import migration0005 from "../../../migrations/status/0005-no-answered.sql";
 import migration0006 from "../../../migrations/status/0006-assuming-in-words.sql";
+import migration0007 from "../../../migrations/status/0007-user-status.sql";
 import type * as Status from "./status.ts";
 
 const statusMigrations: readonly Migration[] = [
@@ -22,6 +23,7 @@ const statusMigrations: readonly Migration[] = [
     name: "assuming-in-words",
     sql: migration0006,
   },
+  { aspect: "status", version: 7, name: "user-status", sql: migration0007 },
 ];
 
 type StatusRow = {
@@ -103,16 +105,23 @@ interface StatusSaid extends Status.Def {
   readonly agentId: number;
   readonly creatorId: number | null;
   readonly session: string | null;
+  /** GitHub's user status's own parts, when changeUserStatus said it; absent through `status`. */
+  readonly user?: {
+    readonly emoji: string | null;
+    readonly expiresAt: number | null;
+    readonly limited: boolean;
+  };
 }
 
-/** Keep what an agent said. */
+/** Keep what an agent (or, through changeUserStatus, a person) said. */
 function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
-  const { issue } = said;
+  const { issue, user } = said;
   return fromRow(
     sql
       .exec<StatusRow>(
         "INSERT INTO status (at, agent_id, creator_id, session, text, issue_repo_id, issue_repo, " +
-          "issue_number, issue_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+          "issue_number, issue_path, emoji, expires_at, limited) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
           COLUMNS,
         said.at,
         said.agentId,
@@ -123,8 +132,65 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
         issue?.repo ?? null,
         issue !== null && "number" in issue ? issue.number : null,
         issue !== null && "path" in issue ? issue.path : null,
+        user?.emoji ?? null,
+        user?.expiresAt ?? null,
+        user?.limited === true ? 1 : 0,
       )
       .one(),
+  );
+}
+
+type UserRow = StatusRow & {
+  readonly emoji: string | null;
+  readonly expiresAt: number | null;
+  readonly limited: number;
+  /** The newest of its statuses it cleared (status_cleared), or null. */
+  readonly clearedSeq: number | null;
+};
+
+/**
+ * An account's newest status as its GitHub user status, unless it cleared it since, removed it, or it
+ * expired by `now`: one seek of the account's index range and one of status_cleared.
+ */
+function selectUser(
+  sql: SqlStorage,
+  accountId: number,
+  now: number,
+): Status.UserVal | null {
+  const row = sql
+    .exec<UserRow>(
+      "SELECT " +
+        COLUMNS +
+        ", emoji, expires_at AS expiresAt, limited, " +
+        "(SELECT c.seq FROM status_cleared c WHERE c.account_id = status.agent_id) AS clearedSeq " +
+        "FROM status INDEXED BY status_agent WHERE agent_id = ? ORDER BY seq DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  if (
+    row === undefined ||
+    row.removedAt !== null ||
+    (row.clearedSeq !== null && row.id <= row.clearedSeq) ||
+    (row.expiresAt !== null && row.expiresAt <= now)
+  )
+    return null;
+  return {
+    status: fromRow(row),
+    emoji: row.emoji,
+    expiresAt: row.expiresAt,
+    limited: row.limited === 1,
+  };
+}
+
+/** The account's statuses so far are no longer its user status: its newest is the mark. */
+function clearUser(sql: SqlStorage, accountId: number, at: number): void {
+  sql.exec(
+    "INSERT INTO status_cleared (account_id, seq, at) " +
+      "SELECT ?, COALESCE(MAX(seq), 0), ? FROM status WHERE agent_id = ? " +
+      "ON CONFLICT (account_id) DO UPDATE SET seq = excluded.seq, at = excluded.at",
+    accountId,
+    at,
+    accountId,
   );
 }
 
@@ -142,7 +208,7 @@ function removeStatus(
   removed: Status.Removed,
 ): void {
   sql.exec(
-    "UPDATE status SET text = '', removed_by = ?, removed_at = ? " +
+    "UPDATE status SET text = '', emoji = NULL, removed_by = ?, removed_at = ? " +
       "WHERE seq = ? AND removed_at IS NULL",
     removed.by,
     removed.at,
@@ -228,6 +294,8 @@ function selectNow(sql: SqlStorage, agentId: number): Status.Val | null {
 
 export {
   statusMigrations as migrations,
+  clearUser,
+  selectUser,
   insertStatus as insert,
   listStatuses as list,
   listStatusesOf as listOf,

@@ -13,6 +13,7 @@
 //
 // Only remove() makes a call (1). It can be asked again: the second time does what the first
 // didn't.
+import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as SaidClient from "../../said/said-client.ts";
@@ -106,6 +107,122 @@ function say(
   });
   DirectorySql.setSaid(sql, p.id, said.id);
   return said;
+}
+
+/**
+ * `PUT /user-status`'s body: GitHub's changeUserStatus as the front read it, the words' issue found
+ * as the account reads it. Words, an emoji, or both; with neither it's `DELETE /user-status`.
+ */
+function parseUserBody(body: Json): Status.UserDef {
+  const emoji = body.emoji ?? null;
+  const expiresAt = body.expiresAt ?? null;
+  const limited = body.limited ?? false;
+  if (emoji !== null && !(isStr(emoji) && line(emoji) !== ""))
+    throw invalid("emoji: a :shortcode: or an emoji, or null");
+  const said = emoji === null ? null : line(emoji);
+  if (said !== null && said.length > Status.MAX_EMOJI)
+    throw invalid("emoji: at most " + String(Status.MAX_EMOJI) + " characters");
+  if (expiresAt !== null && !isInt(expiresAt))
+    throw invalid("expiresAt: when it stops, in ms, or null");
+  if (typeof limited !== "boolean") throw invalid("limited: true or false");
+  const words = isStr(body.text) ? line(body.text) : "";
+  if (words === "" && said === null)
+    throw invalid("text or emoji: a status says something");
+  const def =
+    words === ""
+      ? { text: "", issue: parseIssueBody(body.issue ?? null) }
+      : parseBody(body);
+  return { ...def, emoji: said, expiresAt, limited };
+}
+
+/**
+ * Where the account acting is homed, for its user status: an agent at its owner's, a person at its
+ * own. 404 anywhere else.
+ */
+function requireHome(access: Tenant.ContextAccess): Principal {
+  const p = TenantAuth.principalOf(access);
+  if (p.kind === "connector")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "A user status is a person's or an agent's",
+    });
+  // An expired grant is 401 here, as everywhere the agent acts.
+  TenantAuth.reposWithin(access, p);
+  const home = p.kind === "agent" ? p.owner : p.id;
+  if (home !== access.context.entity.tenantId) throw notFound();
+  return p;
+}
+
+/**
+ * `PUT /user-status`: GitHub's changeUserStatus, for the account acting, agent or person: a status
+ * like any other (its history, Standing, the agent page), with GitHub's emoji, expiry and "busy".
+ */
+function changeUser(
+  access: Tenant.ContextAccess,
+  def: Status.UserDef,
+  now: number,
+): Status.UserVal {
+  const p = requireHome(access);
+  const { sql } = access.context;
+  const { emoji, expiresAt, limited } = def;
+  const said = StatusSql.insert(sql, {
+    text: def.text,
+    issue: def.issue,
+    at: now,
+    agentId: p.id,
+    creatorId:
+      p.kind === "agent"
+        ? (DirectorySql.selectChain(sql, p.id)?.[0] ?? null)
+        : null,
+    session: p.session,
+    user: { emoji, expiresAt, limited },
+  });
+  if (p.kind === "agent") DirectorySql.setSaid(sql, p.id, said.id);
+  return { status: said, emoji, expiresAt, limited };
+}
+
+/** `DELETE /user-status`: changeUserStatus with nothing to say clears it. What was said stays said. */
+function clearUser(access: Tenant.ContextAccess, now: number): void {
+  const p = requireHome(access);
+  StatusSql.clearUser(access.context.sql, p.id, now);
+}
+
+/**
+ * Whether the caller answers for the account homed here: for an agent, who reads its statuses
+ * (requireAgent); for the person this Tenant is, themselves and the agents homed here.
+ */
+function answersFor(access: Tenant.ContextAccess, accountId: number): boolean {
+  const { entity } = access.context;
+  if (accountId === entity.tenantId && entity.kind !== "Organization") {
+    const p = TenantAuth.principalOf(access);
+    return p.kind === "agent" ? p.owner === accountId : p.id === accountId;
+  }
+  try {
+    requireAgent(access, accountId);
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return false;
+    throw error;
+  }
+}
+
+/**
+ * `GET /user-status`: an account's GitHub user status now. To whoever answers for it, whatever it
+ * says; to anyone else, only one that names an issue, for the front to show where the caller reads
+ * that issue (StatusUserNow).
+ */
+function userNow(
+  access: Tenant.ContextAccess,
+  accountId: number,
+  now: number,
+): Status.UserNow {
+  const answers = answersFor(access, accountId);
+  const user = StatusSql.selectUser(access.context.sql, accountId, now);
+  return {
+    now: answers || user?.status.issue != null ? user : null,
+    answers,
+  };
 }
 
 /**
@@ -295,6 +412,10 @@ function removeFrom(
 }
 
 export {
+  changeUser,
+  clearUser,
+  parseUserBody,
+  userNow,
   get,
   latest,
   list,

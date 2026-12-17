@@ -144,6 +144,16 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   // Projects (graphql-projects.ts): each Project's object `p<id>` on the caller's seal.
   S("account", 1, "the directory's account by login"),
   S(
+    "userStatus",
+    3,
+    "an agent's home from the directory, its Tenant's GET /user-status, and the repository's copy (said/) for a caller who doesn't answer for it",
+  ),
+  S(
+    "changeUserStatus",
+    3,
+    "the repository its words name as the caller reads it, the home Tenant's PUT /user-status (or DELETE, to clear), and the repository's copy",
+  ),
+  S(
     "projectByNumber",
     2,
     "the directory's Project by owner and number, the Project's GET / (it, the caller's role, its counts and fields)",
@@ -379,6 +389,8 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Query.user", "account"],
   ["Query.organization", "account"],
   ["Query.resource", "issue"],
+  ["User.status", "userStatus"],
+  ["Mutation.changeUserStatus", "changeUserStatus"],
   ["User.projectV2", "projectByNumber"],
   ["Organization.projectV2", "projectByNumber"],
   ["User.projectsV2", "projectList"],
