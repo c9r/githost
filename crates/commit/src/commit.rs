@@ -111,11 +111,15 @@ pub struct Output {
     pub objects: usize,
     pub largest_tree: usize,
     pub pack_bytes: usize,
+    /// The pack's index, after the pack in the answer (`lib.rs` pack).
+    pub index_bytes: usize,
 }
 
 pub struct Built {
     pub out: Output,
     pub pack: Vec<u8>,
+    /// The pack's version 2 index, stored beside it.
+    pub index: Vec<u8>,
     /// New bytes of each raw directory's tree.
     pub trees_out: Vec<(String, Vec<u8>)>,
 }
@@ -309,12 +313,13 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
     let commit_id = gix_object::compute_hash(HASH, gix_object::Kind::Commit, &data).map_err(err)?;
     objects.push(Obj { kind: gix_object::Kind::Commit, data, id: commit_id });
 
-    let pack = pack(&objects)?;
+    let (pack, index) = pack(&objects)?;
     out.commit = commit_id.to_string();
     out.tree = tree.to_string();
     out.objects = objects.len();
     out.pack_bytes = pack.len();
-    Ok(Built { out, pack, trees_out })
+    out.index_bytes = index.len();
+    Ok(Built { out, pack, index, trees_out })
 }
 
 /// Load directory `d` into `dirs` if it isn't there: its rows, or nothing if it's raw or new.
@@ -386,10 +391,11 @@ pub fn run(buf: &[u8]) -> Vec<u8> {
         let mut j = serde_json::to_value(&b.out).map_err(err)?;
         j["trees_out"] = serde_json::to_value(&index).map_err(err)?;
         let json = serde_json::to_vec(&j).map_err(err)?;
-        let mut v = Vec::with_capacity(4 + json.len() + b.pack.len() + tail.len());
+        let mut v = Vec::with_capacity(4 + json.len() + b.pack.len() + b.index.len() + tail.len());
         v.extend_from_slice(&(json.len() as u32).to_le_bytes());
         v.extend_from_slice(&json);
         v.extend_from_slice(&b.pack);
+        v.extend_from_slice(&b.index);
         v.extend_from_slice(&tail);
         Ok(v)
     })();
@@ -475,6 +481,11 @@ mod tests {
             std::fs::write(&p, &b.pack).unwrap();
             let o = std::process::Command::new("git").arg("-C").arg(&self.dir).args(["index-pack", "--strict", "--stdin"]).stdin(std::fs::File::open(&p).unwrap()).output().unwrap();
             assert!(o.status.success(), "index-pack: {}", String::from_utf8_lossy(&o.stderr));
+            // The index stored beside the pack is byte for byte the one git makes of it.
+            let name = String::from_utf8(o.stdout).unwrap();
+            let name = name.trim().trim_start_matches("pack\t");
+            let git_idx = std::fs::read(self.dir.join("objects/pack").join(format!("pack-{name}.idx"))).unwrap();
+            assert_eq!(b.index, git_idx, "the index differs from git index-pack's");
         }
     }
 
