@@ -750,7 +750,7 @@ function setRemoteControl(
   }
   sql.exec(
     "INSERT INTO RemoteControl (accountId, setBy, setAt) VALUES (?, ?, ?) " +
-      "ON CONFLICT (accountId) DO NOTHING",
+      "ON CONFLICT (accountId) DO UPDATE SET setBy = excluded.setBy, setAt = excluded.setAt",
     accountId,
     on.by,
     on.at,

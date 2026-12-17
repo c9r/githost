@@ -1683,6 +1683,14 @@ describe("when an agent's run ends", () => {
       remoteControl: true,
       remoteControlBy: 7,
     });
+    // Turned on again by another person (the login re-seeded for someone else): it names them now.
+    await inAccount(AGENT, (c) => {
+      SessionSql.setRemoteControl(c.sql, ACCOUNTS.agent, { by: 9, at: 2 });
+    });
+    expect((await ask(mine)).body).toMatchObject({
+      remoteControl: true,
+      remoteControlBy: 9,
+    });
     await inAccount(AGENT, (c) => {
       SessionSql.setRemoteControl(c.sql, ACCOUNTS.agent, undefined);
     });
