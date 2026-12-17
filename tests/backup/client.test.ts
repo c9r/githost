@@ -21,6 +21,8 @@ import {
   client,
   exportFresh,
   exportRepo,
+  firstInvalidUtf8,
+  shapeOf,
   tablePages,
 } from "../../scripts/backup.ts";
 
@@ -416,7 +418,7 @@ void test("a page that doesn't match its digest is fetched once more, and the se
   // Counts only: never the page's own bytes.
   assert.match(
     said[0] ?? "",
-    /digest .{12}… sent, .{12}… arrived; fetching it again/,
+    /digest .{12}… sent, .{12}… arrived; doesn't parse.*; fetching it again/,
   );
   assert.match(
     said[1] ?? "",
@@ -440,12 +442,12 @@ void test("a page that misses its digest twice fails, and a start that misses it
   try {
     await assert.rejects(
       client(s.base, "t").json("GET", "/api/repos/o%2Fn/export/x"),
-      /digest .* sent, .* arrived$/,
+      /digest .* sent, .* arrived; parses, first NUL none, first invalid UTF-8 none$/,
     );
     assert.equal(s.seen.length, 2);
     await assert.rejects(
       client(s.base, "t").json("POST", "/api/repos/o%2Fn/export"),
-      /digest .* sent, .* arrived$/,
+      /digest .* sent, .* arrived; parses, first NUL none, first invalid UTF-8 none$/,
     );
     assert.equal(s.seen.length, 3);
   } finally {
@@ -479,5 +481,101 @@ void test("an answer that comes in pieces, a pause between, is read whole from i
     assert.equal(got.pad.length, 200_000);
   } finally {
     await s.close();
+  }
+});
+
+void test("a body that missed its digest is described by counts: where it stops parsing, its first NUL, its first byte that isn't UTF-8", () => {
+  assert.equal(
+    shapeOf(Buffer.from('{"a":"é"}')),
+    "parses, first NUL none, first invalid UTF-8 none",
+  );
+  assert.match(
+    shapeOf(
+      Buffer.concat([
+        Buffer.from("\u0000\u0000{"),
+        Buffer.from([0xff]),
+        Buffer.from('"a":1}'),
+      ]),
+    ),
+    /^doesn't parse( \(stops at char \d+\))?, first NUL at byte 0, first invalid UTF-8 at byte 3$/,
+  );
+  assert.equal(firstInvalidUtf8(Buffer.from("aé€😀")), -1);
+  assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xc3])), 1); // cut short
+  assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xe2, 0x41, 0x41])), 1); // no continuation
+  assert.equal(firstInvalidUtf8(Buffer.from([0x80])), 0); // a continuation alone
+});
+
+void test("an export whose start arrived changed drops what it started and starts once more; a second change fails it", async () => {
+  // program-history, 2026-12-17: the export's POST answered its full length with other bytes.
+  const manifest = (id: string): string =>
+    JSON.stringify({
+      id,
+      packs: [{ key: "p.pack", bytes: 10 }],
+      tables: [],
+      prefixes: [],
+    });
+  const seen: string[] = [];
+  let posts = 0;
+  let changes = 1;
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    req.on("end", () => {
+      seen.push(`${req.method ?? ""} ${req.url ?? ""}`);
+      if (req.method === "POST") {
+        posts++;
+        const good = manifest(`e${String(posts)}`);
+        // The start's id still readable in what arrived, its first byte changed.
+        const sent = posts <= changes ? "X" + good.slice(1) : good;
+        res
+          .writeHead(201, {
+            "content-type": "application/json",
+            "content-digest": digestOf(good),
+          })
+          .end(sent);
+      } else if (req.method === "DELETE") res.writeHead(204).end();
+      // A short pack ends the fresh export's run where this test sees it was really started.
+      else res.writeHead(200).end("PACK");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const dir = mkdtempSync(join(tmpdir(), "backup-start-"));
+  const c = client(`http://127.0.0.1:${String(port)}`, "t");
+  const said: string[] = [];
+  const write = mock.method(process.stderr, "write", (line: string) => {
+    said.push(line);
+    return true;
+  });
+  try {
+    await assert.rejects(
+      exportRepo(c, "o/n", join(dir, "out")),
+      /4 bytes came, the export lists 10/,
+    );
+    assert.equal(posts, 2);
+    assert.ok(
+      seen.includes("DELETE /api/repos/o%2Fn/export/e1"),
+      seen.join(", "),
+    );
+    assert.ok(
+      said.some((l) =>
+        /its export's start arrived changed \(dropped\); once more on a fresh one/.test(
+          l,
+        ),
+      ),
+      said.join(""),
+    );
+    // Twice changed: the repository fails, and no third start.
+    posts = 0;
+    changes = 2;
+    await assert.rejects(
+      exportRepo(c, "o/n", join(dir, "out2")),
+      /digest .* sent, .* arrived; doesn't parse/,
+    );
+    assert.equal(posts, 2);
+  } finally {
+    write.mock.restore();
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(dir, { recursive: true, force: true });
   }
 });

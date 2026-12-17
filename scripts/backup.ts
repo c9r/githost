@@ -280,9 +280,10 @@ export function client(
       )?.[1];
       const got = createHash("sha256").update(bytes).digest("base64");
       if (sent !== undefined && got !== sent) {
-        const said = `${how}: digest ${sent.slice(0, 12)}… sent, ${got.slice(0, 12)}… arrived`;
-        // A read only: a start or a delete isn't asked twice.
-        if (wrong !== undefined || method !== "GET") throw new Error(said);
+        const said = `${how}: digest ${sent.slice(0, 12)}… sent, ${got.slice(0, 12)}… arrived; ${shapeOf(bytes)}`;
+        // A read only: a start or a delete isn't asked twice (exportRepo starts an export once more).
+        if (wrong !== undefined || method !== "GET")
+          throw new DigestMismatch(said, bytes);
         log(`${said}; fetching it again`);
         wrong = bytes;
         continue;
@@ -316,6 +317,59 @@ export function client(
     }
   };
   return { base, req, json };
+}
+
+/** A body that didn't match the digest it was sent with, kept so its caller can read what's left of it. */
+export class DigestMismatch extends Error {
+  readonly bytes: Buffer;
+  constructor(message: string, bytes: Buffer) {
+    super(message);
+    this.name = "DigestMismatch";
+    this.bytes = bytes;
+  }
+}
+
+/** The offset of the first byte that doesn't start a whole UTF-8 sequence (its lead and continuations), or -1. */
+export function firstInvalidUtf8(b: Uint8Array): number {
+  let i = 0;
+  while (i < b.length) {
+    const c = b[i] ?? 0;
+    const n =
+      c < 0x80
+        ? 0
+        : c >= 0xc2 && c <= 0xdf
+          ? 1
+          : c >= 0xe0 && c <= 0xef
+            ? 2
+            : c >= 0xf0 && c <= 0xf4
+              ? 3
+              : -1;
+    if (n < 0 || i + n >= b.length) return i;
+    for (let k = 1; k <= n; k++)
+      if (((b[i + k] ?? 0) & 0xc0) !== 0x80) return i;
+    i += n + 1;
+  }
+  return -1;
+}
+
+/**
+ * What a body that missed its digest looks like, as counts only (selfhost-lead and port-backup-auth,
+ * 2026-12-17): whether it parses, and where V8 stopped if not (a broken start says a hop cut or prefixed
+ * it; a body that parses says it was made differently); the first NUL; the first byte that isn't UTF-8.
+ */
+export function shapeOf(bytes: Buffer): string {
+  let parse = "parses";
+  try {
+    JSON.parse(bytes.toString("utf8"));
+  } catch (e) {
+    const at = /\bposition (\d+)/.exec(
+      e instanceof Error ? e.message : "",
+    )?.[1];
+    parse = `doesn't parse${at === undefined ? "" : ` (stops at char ${at})`}`;
+  }
+  const nul = bytes.indexOf(0);
+  const bad = firstInvalidUtf8(bytes);
+  return `${parse}, first NUL ${nul < 0 ? "none" : `at byte ${String(nul)}`}, first invalid UTF-8 ${bad < 0 ? "none" : `at byte ${String(bad)}`}`;
 }
 
 const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
@@ -570,7 +624,7 @@ export async function exportRepo(
   // As restoreRepo: a bare name is the acceptance organization's.
   const { owner, name } = ownerAndName(full);
   const api = repoPath(owner + "/" + name);
-  const m = await c.json<Manifest>("POST", `${api}/export`);
+  const m = await startExport(c, api, full);
   const drop = () =>
     c.req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] });
   openExports.set(m.id, drop);
@@ -1375,6 +1429,32 @@ export async function regrant(
       })
       .catch((e: unknown) => failed.push({ team: g.slug, error: message(e) }));
   return failed;
+}
+
+/**
+ * Start an export, and once more when its manifest arrived changed (a digest that doesn't match): the export it
+ * started is dropped if what arrived still names it, and a fresh one starts. A changed manifest otherwise cost
+ * the repository the whole run (program-history, 2026-12-17). Once: a second mismatch fails the repository.
+ */
+async function startExport(
+  c: Client,
+  api: string,
+  full: string,
+): Promise<Manifest> {
+  try {
+    return await c.json<Manifest>("POST", `${api}/export`);
+  } catch (e) {
+    if (!(e instanceof DigestMismatch)) throw e;
+    const id = /"id"\s*:\s*"([A-Za-z0-9_-]+)"/.exec(
+      e.bytes.toString("utf8"),
+    )?.[1];
+    if (id !== undefined)
+      await c.req("DELETE", `${api}/export/${id}`, { ok: [204, 404] });
+    log(
+      `${full}: its export's start arrived changed (${id === undefined ? "its id unreadable, left to expire" : "dropped"}); once more on a fresh one`,
+    );
+    return await c.json<Manifest>("POST", `${api}/export`);
+  }
 }
 
 /**
