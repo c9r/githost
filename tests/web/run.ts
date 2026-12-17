@@ -10003,7 +10003,7 @@ jobs:
       r = await b.get(pressed.location ?? home);
       expect(
         r.html.includes("Its session is ending") &&
-          r.html.includes("isn't stopped") &&
+          r.html.includes("isn&#39;t stopped") &&
           !r.html.includes('id="halt-h"'),
         `${home}: the page doesn't say what Stop did`,
       );
