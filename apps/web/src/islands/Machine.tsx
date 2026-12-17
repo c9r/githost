@@ -19,7 +19,7 @@ import {
   type ReactNode,
 } from "react";
 import { ICONS, type IconName } from "../components/icons";
-import { bytes, relative } from "../lib/format";
+import { bytes, relative, sessionsPath } from "../lib/format";
 import {
   joinPath,
   live,
@@ -297,6 +297,28 @@ export default function Machine(props: Props): ReactNode {
           </div>
         </>
       )}
+      {r.kind === "no-machine" && (
+        <>
+          <h1 id="mc-refused-h">
+            {short} isn’t running, so it has no codespace
+          </h1>
+          <p>
+            Its codespace comes with a session. Start {short} from its page, or
+            try again once a session that’s starting or stopping has settled.
+          </p>
+          <div className="mc-acts">
+            <a
+              className="btn btn-primary"
+              href={sessionsPath(agent, { start: "1" })}
+            >
+              Start a session…
+            </a>
+            <a className="btn" href={back}>
+              Back to {short}
+            </a>
+          </div>
+        </>
+      )}
       {r.kind === "person-only" && (
         <>
           <h1 id="mc-refused-h">Only a person opens an agent’s codespace</h1>
@@ -371,6 +393,26 @@ export default function Machine(props: Props): ReactNode {
       )}
     </section>
   );
+}
+
+/**
+ * Markdown made safe to show: DOMPurify after marked, and only images carried in the file itself
+ * (`data:`). One pointing anywhere else would load from the viewer's browser, telling that host who
+ * is reading; it shows as its alt text instead.
+ */
+function sanitized(html: string): string {
+  const keep = (node: Element): void => {
+    if (node.tagName !== "IMG") return;
+    const src = node.getAttribute("src") ?? "";
+    if (src.startsWith("data:image/")) return;
+    node.replaceWith(document.createTextNode(node.getAttribute("alt") ?? ""));
+  };
+  DOMPurify.addHook("afterSanitizeAttributes", keep);
+  try {
+    return DOMPurify.sanitize(html);
+  } finally {
+    DOMPurify.removeHook("afterSanitizeAttributes", keep);
+  }
 }
 
 /** A refusal's body: `{message, type}`, or nothing readable. */
@@ -1101,9 +1143,7 @@ function FileView({
   const html = useMemo(
     () =>
       look === "markdown" && state.kind === "text" && !source
-        ? DOMPurify.sanitize(
-            marked.parse(state.text, { async: false, gfm: true }),
-          )
+        ? sanitized(marked.parse(state.text, { async: false, gfm: true }))
         : "",
     [look, state, source],
   );

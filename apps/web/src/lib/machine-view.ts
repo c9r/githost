@@ -32,6 +32,8 @@ export type MachineRefusal =
   /** `line` is auth's own sentence: "Runs on c9r's Claude login, so only c9r can open its machine". */
   | { readonly kind: "login"; readonly line: string }
   | { readonly kind: "person-only" }
+  /** No live session to wake from: none, or one still starting or stopping. */
+  | { readonly kind: "no-machine" }
   /** No such agent, or not one you may steer: the machine says which it is to nobody. */
   | { readonly kind: "not-yours" }
   /** Signed out since the page opened. */
@@ -44,7 +46,8 @@ export function refusalOf(
   type: string | undefined,
   message: string | undefined,
 ): MachineRefusal {
-  if (status === 409 || type === "not-running") return { kind: "asleep" };
+  if (type === "no-machine") return { kind: "no-machine" };
+  if (type === "not-running") return { kind: "asleep" };
   if (type === "machine-login-person-only")
     return {
       kind: "login",
@@ -53,6 +56,7 @@ export function refusalOf(
         "Runs on someone’s Claude login, so only they can open its codespace",
     };
   if (type === "machine-person-only") return { kind: "person-only" };
+  if (status === 409) return { kind: "no-machine" };
   if (status === 404 || status === 403) return { kind: "not-yours" };
   if (status === 401) return { kind: "signed-out" };
   return { kind: "unreachable", status };
