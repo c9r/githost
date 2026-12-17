@@ -2840,7 +2840,7 @@ describe("a session's moments, for its supervisors", () => {
           .one().n;
         // Delivered, as the queue would: the mark cleared, nothing left queued.
         c.sql.exec("DELETE FROM actor_queue WHERE type = 'stream/deliver'");
-        c.sql.exec("UPDATE StreamCursor SET dueAt = NULL");
+        c.sql.exec("UPDATE StreamCursor SET dueAt = NULL, acked = lastSeq");
         return n;
       });
     await queued();
@@ -2849,7 +2849,13 @@ describe("a session's moments, for its supervisors", () => {
     // A plain sleep is no moment: nothing to deliver.
     await move(moveOf(id, 2, "asleep"));
     expect(await queued()).toBe(0);
-    await move(moveOf(id, 3, "ended", { why: "stopped" }));
+    // But one kept and never delivered (as before deliveries were queued) goes at the next move.
+    await inAccount(AGENT, (c) =>
+      c.sql.exec("UPDATE StreamCursor SET acked = lastSeq - 1"),
+    );
+    await move(moveOf(id, 3, "running"));
+    expect(await queued()).toBe(1);
+    await move(moveOf(id, 4, "ended", { why: "stopped" }));
     expect(await queued()).toBe(1);
   });
 
