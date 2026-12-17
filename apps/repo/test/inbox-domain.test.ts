@@ -18,6 +18,7 @@ import type * as Ctx from "../src/inbox/inbox-context.ts";
 import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ChainSql from "../src/inbox/chain/chain-sql.ts";
+import * as ThreadsSql from "../src/inbox/threads/threads-sql.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -1610,6 +1611,19 @@ describe("threads: settling, counts and reads", () => {
           .join(" "),
     );
     expect(plan).toMatch(/threads_unread/);
+    // Counted to at most UNREAD_MOST, whatever the Inbox holds: the header needs "99+", no more.
+    await runInDurableObject(
+      stubOf(name),
+      (_: InboxDomain, state: DurableObjectState) => {
+        for (let i = 0; i < ThreadsSql.UNREAD_MOST + 20; i++)
+          state.storage.sql.exec(
+            "INSERT INTO threads (key, subject, reason, updated_at) VALUES (?, '{}', 'mention', ?)",
+            "0|Issue|many-" + String(i),
+            i,
+          );
+      },
+    );
+    expect(await unread(name, "stranger")).toBe(ThreadsSql.UNREAD_MOST);
     const all = await threadsOf(name, "stranger", "?all=true");
     expect(all.threads.map((t) => t.threadId)).not.toContain(second.threadId);
     expect(
