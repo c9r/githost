@@ -1008,7 +1008,7 @@ describe("merge: the one door for ref writes", () => {
     // build and commit search's walk (search/commits-ops.ts noteTip); the merge-queue ref arms
     // nothing more.
     expect(out).toEqual([
-      "replication/deliver",
+      "replication/fanout",
       "record/compute",
       "packs/index",
       "packs/commits",

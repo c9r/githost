@@ -37,6 +37,7 @@ import {
   withCollab,
 } from "./fixtures/collab-world.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -95,14 +96,12 @@ describe("watch globs", () => {
 function outbox(
   access: Repo.ContextAccess,
 ): Map<number, Record<string, unknown>[]> {
-  const rows = access.context.sql
-    .exec<{ dest: string; event: string }>(
-      "SELECT dest, event FROM replication_out WHERE dest LIKE 'inbox:%' ORDER BY dest, seq",
-    )
-    .toArray();
+  const rows = ReplicationOps.pending(access.context)
+    .filter((r) => r.dest.startsWith("inbox:"))
+    .sort((a, b) => (a.dest < b.dest ? -1 : a.dest > b.dest ? 1 : 0));
   const out = new Map<number, Record<string, unknown>[]>();
   for (const r of rows) {
-    const id = Number(r.dest.slice("inbox:".length, r.dest.indexOf("@")));
+    const id = Number(r.dest.slice("inbox:".length));
     const list = out.get(id) ?? [];
     const v: unknown = JSON.parse(r.event);
     if (typeof v === "object" && v !== null)

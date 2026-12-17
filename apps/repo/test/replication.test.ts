@@ -1,6 +1,7 @@
-// Replication, piece A of the event path: what a Repo event records for the payer's Tenant, and how
-// its delivery goes (acked, asked to resend, gone, failing). Each case borrows a fresh RepoDomain's
-// storage with the repository's row and a Tenant port that answers as the case scripts it.
+// The stream from the log (replication-ops.ts): what a Repo event stands for at the payer's Tenant
+// and each recipient's Inbox, and how the fan-out sends it (one call per destination object, held
+// and retried when one fails, dropped when it's gone). Each case borrows a fresh RepoDomain's
+// storage with the repository's row and ports that answer as the case scripts it.
 import * as ActsSql from "../src/acts/acts-sql.ts";
 import { actOf, byOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
@@ -42,7 +43,7 @@ import * as StoredSql from "../src/stored/stored-sql.ts";
 import type * as Stream from "../src/inbox/stream/stream.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
-import { isInt, isObject, isStr } from "../src/tenant/tenant-parse.ts";
+import { isObject, isStr } from "../src/tenant/tenant-parse.ts";
 import { acting, AGENT, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
@@ -186,7 +187,7 @@ async function withRepo<T>(
   );
 }
 
-const DEST = "tenant:" + String(repo.tenantId) + "@0";
+const DEST = "tenant:" + String(repo.tenantId);
 
 const created: Events.Def = {
   type: "repo.created",
@@ -195,22 +196,47 @@ const created: Events.Def = {
   payload: { name: repo.name, visibility: repo.visibility, parentId: null },
 };
 
-/** A row's type and seq, whichever kind it's for. */
-function typeAndSeq(v: unknown): string | null {
-  return isObject(v) && isStr(v.type) && isInt(v.seq)
-    ? v.type + "#" + String(v.seq)
-    : null;
+/** What's in flight for `dest`, as the fan-out would send it, parsed. */
+function inFlight(access: Repo.ContextAccess, dest = DEST): unknown[] {
+  return ReplicationOps.pending(access.context)
+    .filter((p) => p.dest === dest)
+    .map((p): unknown => JSON.parse(p.event));
 }
 
-/** The types the destination's pending rows hold, in seq order. */
+/** The types in flight for `dest`, in seq order. */
 function pending(access: Repo.ContextAccess, dest = DEST): string[] {
-  return ReplicationSql.selectPending(access.context.sql, dest, 0, typeAndSeq);
+  return inFlight(access, dest).map((v) =>
+    isObject(v) && isStr(v.type) ? v.type : "?",
+  );
+}
+
+/** The Tenant's events in flight, read as the Tenant reads them. */
+function tenantEvents(access: Repo.ContextAccess): Ingest.StreamEvent[] {
+  return inFlight(access).flatMap((v) => {
+    const e = parseEvent(v);
+    return e === null ? [] : [e];
+  });
+}
+
+/** Run the fan-out until the log is gone through: what the alarm does after each write. */
+async function flush(access: Repo.ContextAccess): Promise<void> {
+  for (let i = 0; i < 100; i++)
+    if ((await ReplicationOps.fanout(access.context)) === "done") return;
+  throw new Error("the fan-out didn't finish");
+}
+
+/** The events a Tenant was sent, in order. */
+function sentToTenant(sent: readonly Sent[]): Ingest.StreamEvent[] {
+  return sent.flatMap((s) =>
+    s.kind === "tenant" ? (s.body.events as readonly Ingest.StreamEvent[]) : [],
+  );
 }
 
 describe("replication: recording", () => {
   it("records the repository's facts, an issue's feed row and its review entry, in order", async () => {
-    const out = await withRepo((access) => {
+    const out = await withRepo(async (access, sent) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      await flush(access);
       IssuesOps.openIssue(
         access,
         acting(OWNER, "admin"),
@@ -220,6 +246,7 @@ describe("replication: recording", () => {
         },
         T0 + 1,
       );
+      await flush(access);
       // The owner's agent comments: its home (its owner's Tenant) goes with its act.
       IssuesOps.commentOn(
         access,
@@ -227,14 +254,10 @@ describe("replication: recording", () => {
         { number: 1, body: "Only on Safari @mona", mentions: [OWNER] },
         T0 + 2,
       );
-      const events = ReplicationSql.selectPending(
-        access.context.sql,
-        DEST,
-        0,
-        parseEvent,
-      );
+      await flush(access);
+      const events = sentToTenant(sent);
       return {
-        types: pending(access),
+        types: events.map((e) => e.type),
         facts: events[1],
         feed: events[2],
         review: events[3],
@@ -245,12 +268,12 @@ describe("replication: recording", () => {
       };
     });
     expect(out.types).toEqual([
-      "repo/created#1",
-      "repo/facts#2",
-      "feed/event#3",
-      "review/upsert#4",
-      "feed/event#5",
-      "review/upsert#6",
+      "repo/created",
+      "repo/facts",
+      "feed/event",
+      "review/upsert",
+      "feed/event",
+      "review/upsert",
     ]);
     expect(out.facts).toMatchObject({
       type: "repo/facts",
@@ -300,7 +323,7 @@ describe("replication: recording", () => {
   });
 
   it("sends each label once per change, and an entry its labels by id", async () => {
-    const out = await withRepo((access) => {
+    const out = await withRepo(async (access, sent) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       const admin = acting(OWNER, "admin");
       // An unknown name is created as the issue takes it: the label's own event comes first.
@@ -313,13 +336,9 @@ describe("replication: recording", () => {
         },
         T0 + 1,
       );
-      const opened = ReplicationSql.selectPending(
-        access.context.sql,
-        DEST,
-        0,
-        parseEvent,
-      );
-      const from = pending(access).length;
+      const opened = tenantEvents(access);
+      await flush(access);
+      const from = sentToTenant(sent).length;
       // A rename and a delete are one event each, whatever carries the label.
       IssuesOps.saveLabel(
         access,
@@ -327,13 +346,10 @@ describe("replication: recording", () => {
         { name: "Bug", newName: "Defect", color: "d73a4a" },
         T0 + 2,
       );
+      await flush(access);
       IssuesOps.deleteLabel(access, admin, "Defect", T0 + 3);
-      const later = ReplicationSql.selectPending(
-        access.context.sql,
-        DEST,
-        0,
-        parseEvent,
-      ).slice(from);
+      await flush(access);
+      const later = sentToTenant(sent).slice(from);
       return {
         label: opened.find((e) => isObject(e) && e.type === "repo/label"),
         review: opened.findLast(
@@ -382,16 +398,16 @@ describe("replication: recording", () => {
       return pending(access);
     });
     expect(types).toEqual([
-      "repo/renamed#1",
-      "repo/facts#2",
-      "repo/visibility#3",
-      "repo/facts#4",
-      "repo/facts#5",
+      "repo/renamed",
+      "repo/facts",
+      "repo/visibility",
+      "repo/facts",
+      "repo/facts",
     ]);
   });
 
   it("sends the facts from the ref-write door for every writer, the merge queue's too, and pushed_at only for a push", async () => {
-    const out = await withRepo((access) => {
+    const out = await withRepo(async (access, sent) => {
       const A = "a".repeat(40);
       const zero = "0".repeat(40);
       const by = (reason: Repo.RefReason): Refs.Write => ({
@@ -407,6 +423,7 @@ describe("replication: recording", () => {
         T0 + 1,
         true,
       );
+      await flush(access);
       // A refused write moves nothing, and sends nothing.
       RefsOps.apply(
         access,
@@ -422,17 +439,11 @@ describe("replication: recording", () => {
         T0 + 3,
         true,
       );
-      return {
-        types: pending(access),
-        events: ReplicationSql.selectPending(
-          access.context.sql,
-          DEST,
-          0,
-          parseEvent,
-        ),
-      };
+      await flush(access);
+      const events = sentToTenant(sent);
+      return { types: events.map((e) => e.type), events };
     });
-    expect(out.types).toEqual(["repo/facts#1", "repo/facts#2"]);
+    expect(out.types).toEqual(["repo/facts", "repo/facts"]);
     expect(out.events[0]).toMatchObject({
       refs: 1,
       lastPush: null,
@@ -471,17 +482,13 @@ describe("replication: recording", () => {
           T0,
           byOf(access.context.sql),
         );
-      return ReplicationSql.selectPending(
-        access.context.sql,
-        DEST,
-        0,
-        (v: unknown) =>
-          isObject(v) && isStr(v.type)
-            ? v.type +
-              (isObject(v.payload) && isStr(v.payload.ref)
-                ? " " + v.payload.ref
-                : "")
-            : null,
+      return inFlight(access).map((v) =>
+        isObject(v) && isStr(v.type)
+          ? v.type +
+            (isObject(v.payload) && isStr(v.payload.ref)
+              ? " " + v.payload.ref
+              : "")
+          : null,
       );
     });
     expect(out).toEqual([
@@ -583,36 +590,98 @@ describe("replication: recording", () => {
     });
   });
 
-  it("queues one delivery per destination however many events it records", async () => {
-    const types = await withRepo((access) => {
+  it("queues one fan-out however many events it records, and writes nothing per recipient", async () => {
+    const out = await withRepo((access) => {
+      const { sql } = access.context;
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
-      return access.context.sql
-        .exec<{ type: string }>("SELECT type FROM actor_queue")
-        .toArray()
-        .map((r) => r.type);
+      const count = (table: string): number =>
+        sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM " + table).one().n;
+      const rows = (): number[] => [
+        count("repo_events"),
+        count("actor_queue"),
+        count("stream_held"),
+        count("stream_behind"),
+      ];
+      const before = rows();
+      // An issue opened with three people to tell: its events, and nothing for whom they tell.
+      IssuesOps.openIssue(
+        access,
+        acting(OWNER, "admin"),
+        {
+          create: { title: "Many", labels: [], assignees: [PERSON, AGENT] },
+          mentions: [],
+        },
+        T0 + 1,
+      );
+      return {
+        types: sql
+          .exec<{ type: string }>("SELECT type FROM actor_queue ORDER BY type")
+          .toArray()
+          .map((r) => r.type),
+        before,
+        after: rows(),
+        events: count("repo_events") - (before[0] ?? 0),
+      };
     });
-    expect(types).toEqual(["replication/deliver", "retention/step"]);
+    expect(out.types).toContain("replication/fanout");
+    expect(out.types.filter((t) => t === "replication/fanout")).toHaveLength(1);
+    expect(out.types).not.toContain("replication/retry");
+    // The log grew by the opening's events; nothing else is per recipient.
+    expect(out.after).toEqual([
+      (out.before[0] ?? 0) + out.events,
+      out.after[1],
+      0,
+      0,
+    ]);
   });
 });
 
+/** The queued retry of `dest`, if one waits. */
+function retryOf(
+  access: Repo.ContextAccess,
+  dest: string,
+): { scheduled: number } | undefined {
+  return access.context.sql
+    .exec<{ scheduled: number }>(
+      "SELECT scheduled FROM actor_queue WHERE type = 'replication/retry' AND payload = ?",
+      JSON.stringify({ type: "replication/retry", dest }),
+    )
+    .toArray()[0];
+}
+
+const throwing =
+  (status: number): Answer =>
+  () => {
+    throw new HttpError({ status, type: "x", message: "x" });
+  };
+
 describe("replication: delivery", () => {
-  it("delivers in one call, then drops what was acked and is drained", async () => {
+  it("delivers in one call per destination, writes no row for it, forgets what it sent, and is drained", async () => {
     const out = await withRepo(async (access, sent) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       const before = ReplicationOps.drained(access.context);
-      const result = await ReplicationOps.deliver(access.context, DEST);
+      const result = await ReplicationOps.fanout(access.context);
       return {
         before,
         result,
         sent,
+        behind: access.context.sql
+          .exec<{ n: number }>("SELECT COUNT(*) AS n FROM stream_behind")
+          .one().n,
         left: pending(access),
+        kept: access.context.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM repo_events WHERE sends IS NOT NULL",
+          )
+          .one().n,
         drained: ReplicationOps.drained(access.context),
       };
     });
     expect(out.before).toBe(false);
     expect(out.result).toBe("done");
+    expect(out.kept).toBe(0);
     expect(out.sent).toHaveLength(1);
     expect(out.sent[0]?.to).toBe(repo.tenantId);
     expect(out.sent[0]?.body.stream).toEqual({
@@ -620,84 +689,92 @@ describe("replication: delivery", () => {
       id: repo.repoId,
       epoch: 0,
     });
-    expect(out.sent[0]?.body.events.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+    const seqs = out.sent[0]?.body.events.map((e) => e.seq) ?? [];
+    expect(seqs).toHaveLength(4);
+    expect(seqs).toEqual(seqs.toSorted((a, b) => a - b));
+    expect(new Set(seqs).size).toBe(4);
+    expect(out.behind).toBe(0);
     expect(out.left).toEqual([]);
     expect(out.drained).toBe(true);
   });
 
-  it("catches up to a Tenant that holds more, and resends what it lacks", async () => {
+  it("holds a failed destination's items, and its later ones behind them, and sends them in order once it answers", async () => {
     const out = await withRepo(async (access, sent, script) => {
-      for (let i = 0; i < 3; i += 1)
-        RecordEvent.event(
-          access.context,
-          created,
-          T0,
-          byOf(access.context.sql),
-        );
-      script.answer = () => ({ resendFrom: 5 });
-      const first = await ReplicationOps.deliver(access.context, DEST);
-      script.answer = ackAll;
-      const second = await ReplicationOps.deliver(access.context, DEST);
-      return {
-        first,
-        second,
-        seqs: sent.map((s) => s.body.events.map((e) => e.seq)),
-      };
-    });
-    expect(out.first).toBe("more");
-    expect(out.second).toBe("done");
-    // Each repo.created records the repository and its facts: six events, the last two resent.
-    expect(out.seqs).toEqual([
-      [1, 2, 3, 4, 5, 6],
-      [5, 6],
-    ]);
-  });
-
-  it("drops a destination that answers 410, and the stream is drained", async () => {
-    const out = await withRepo(async (access, _sent, script) => {
-      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      RecordEvent.event(access.context, created, T0);
       script.answer = () => {
-        throw new HttpError({
-          status: 410,
-          type: "stream-superseded",
-          message: "gone",
-        });
+        throw new Error("unreachable");
       };
-      const result = await ReplicationOps.deliver(access.context, DEST);
+      const t = Date.now();
+      await ReplicationOps.fanout(access.context);
+      const retry = retryOf(access, DEST);
+      // A later event while it's behind: held behind the first, not sent past them.
+      script.answer = ackAll;
+      RecordEvent.event(access.context, created, T0 + 1);
+      await ReplicationOps.fanout(access.context);
+      const callsWhileBehind = sent.length;
+      const held = pending(access);
+      await ReplicationOps.retryQueued(access.context, DEST);
       return {
-        result,
-        cursor: ReplicationSql.selectCursor(access.context.sql, DEST),
+        t,
+        retry,
+        callsWhileBehind,
+        held,
+        last: sent.at(-1)?.body.events.map((e) => e.type),
+        left: pending(access),
         drained: ReplicationOps.drained(access.context),
       };
     });
-    expect(out.result).toBe("done");
-    expect(out.cursor).toBeUndefined();
+    expect(out.retry?.scheduled).toBeGreaterThanOrEqual(out.t + 2_000);
+    expect(out.callsWhileBehind).toBe(1);
+    expect(out.held).toEqual([
+      "repo/created",
+      "repo/facts",
+      "repo/created",
+      "repo/facts",
+    ]);
+    expect(out.last).toEqual(out.held);
+    expect(out.left).toEqual([]);
     expect(out.drained).toBe(true);
   });
 
-  it("keeps the events through a failure and retries later, backing off", async () => {
+  it("backs off a destination that keeps failing", async () => {
     const out = await withRepo(async (access, _sent, script) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
       script.answer = () => {
         throw new Error("unreachable");
       };
-      const before = Date.now();
-      await ReplicationOps.deliverQueued(access.context, DEST, 2);
-      const queued = access.context.sql
-        .exec<{ scheduled: number; payload: string }>(
-          "SELECT scheduled, payload FROM actor_queue ORDER BY messageId DESC LIMIT 1",
-        )
-        .toArray()[0];
-      return { before, queued, left: pending(access) };
+      await ReplicationOps.fanout(access.context);
+      await ReplicationOps.retryQueued(access.context, DEST);
+      await ReplicationOps.retryQueued(access.context, DEST);
+      const t = Date.now();
+      return { t, retry: retryOf(access, DEST), left: pending(access) };
     });
-    expect(out.left).toEqual(["repo/created#1", "repo/facts#2"]);
-    expect(out.queued?.scheduled).toBeGreaterThanOrEqual(out.before + 8_000);
-    expect(out.queued?.payload).toContain('"attempt":3');
+    // Three failures in a row: the third retry waits 2 s × 2².
+    expect(out.retry?.scheduled).toBeGreaterThanOrEqual(out.t + 7_000);
+    expect(out.left).toEqual(["repo/created", "repo/facts"]);
   });
 
-  it("ends the old payer's stream with removed and starts the new one's at seq 1 on a transfer", async () => {
+  it("drops what a destination answers 410 to, and the stream is drained", async () => {
+    const out = await withRepo(async (access, _sent, script) => {
+      RecordEvent.event(access.context, created, T0);
+      script.answer = throwing(410);
+      const result = await ReplicationOps.fanout(access.context);
+      return {
+        result,
+        retry: retryOf(access, DEST),
+        drained: ReplicationOps.drained(access.context),
+      };
+    });
+    expect(out.result).toBe("done");
+    expect(out.retry).toBeUndefined();
+    expect(out.drained).toBe(true);
+  });
+
+  it("tells the old payer removed and the new one the repository, at its epoch, on a transfer", async () => {
     const out = await withRepo(async (access, sent) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      await flush(access);
+      sent.length = 0;
       const { storage, sql } = access.context;
       AuditSql.act(storage, { actor: Audit.NOBODY, now: T0 }, () => {
         sql.exec(
@@ -718,61 +795,56 @@ describe("replication: delivery", () => {
         byOf(access.context.sql),
       );
       const old = pending(access);
-      const fresh = pending(access, "tenant:77@1");
-      await ReplicationOps.deliver(access.context, "tenant:77@1");
+      const fresh = pending(access, "tenant:77");
+      await flush(access);
       return { old, fresh, sent };
     });
-    expect(out.old).toEqual([
-      "repo/created#1",
-      "repo/facts#2",
-      "repo/removed#3",
-    ]);
-    expect(out.fresh).toEqual(["repo/created#1", "repo/facts#2"]);
-    expect(out.sent[0]?.to).toBe(77);
-    expect(out.sent[0]?.body.stream.epoch).toBe(1);
-    expect(out.sent[0]?.body.events[0]).toMatchObject({
+    expect(out.old).toEqual(["repo/removed"]);
+    expect(out.fresh).toEqual(["repo/created", "repo/facts"]);
+    const toNew = out.sent.find((s) => s.to === 77);
+    const toOld = out.sent.find((s) => s.to === repo.tenantId);
+    expect(toNew?.body.stream.epoch).toBe(1);
+    expect(toNew?.body.events[0]).toMatchObject({
       type: "repo/created",
       ownerId: 77,
+    });
+    expect(toOld?.body.stream.epoch).toBe(0);
+    expect(toOld?.body.events[0]).toMatchObject({
+      type: "repo/removed",
+      why: "repository-transferred",
     });
   });
 
   it("retries a destination that isn't constructed yet, and delivers once it is", async () => {
     const out = await withRepo(async (access, sent, script) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
-      script.answer = () => {
-        throw new HttpError({
-          status: 404,
-          type: "not-found",
-          message: "Not Found",
-        });
-      };
-      const first = await ReplicationOps.deliver(access.context, DEST, 0);
+      script.answer = throwing(404);
+      await ReplicationOps.fanout(access.context);
       const kept = pending(access);
       script.answer = ackAll;
-      const second = await ReplicationOps.deliver(access.context, DEST, 1);
-      return { first, kept, second, calls: sent.length, left: pending(access) };
+      await ReplicationOps.retryQueued(access.context, DEST);
+      return {
+        kept,
+        calls: sent.length,
+        left: pending(access),
+        drained: ReplicationOps.drained(access.context),
+      };
     });
-    expect(out.first).toBe("failed");
-    expect(out.kept).toEqual(["repo/created#1", "repo/facts#2"]);
-    expect(out.second).toBe("done");
+    expect(out.kept).toEqual(["repo/created", "repo/facts"]);
     expect(out.calls).toBe(2);
     expect(out.left).toEqual([]);
+    expect(out.drained).toBe(true);
   });
 
   it("takes a 404 that lasts a day of retries as gone", async () => {
     const out = await withRepo(async (access, _sent, script) => {
       RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
-      script.answer = () => {
-        throw new HttpError({
-          status: 404,
-          type: "not-found",
-          message: "Not Found",
-        });
-      };
-      const result = await ReplicationOps.deliver(access.context, DEST, 160);
-      return { result, drained: ReplicationOps.drained(access.context) };
+      script.answer = throwing(404);
+      await ReplicationOps.fanout(access.context);
+      access.context.sql.exec("UPDATE stream_behind SET attempt = 160");
+      await ReplicationOps.retryQueued(access.context, DEST);
+      return { drained: ReplicationOps.drained(access.context) };
     });
-    expect(out.result).toBe("done");
     expect(out.drained).toBe(true);
   });
 });
@@ -798,12 +870,9 @@ describe("replication: the feed", () => {
         T0 + 1,
         byOf(access.context.sql),
       );
-      return ReplicationSql.selectPending(
-        access.context.sql,
-        DEST,
-        0,
-        parseEvent,
-      ).findLast((e) => isObject(e) && e.type === "feed/event");
+      return tenantEvents(access).findLast(
+        (e) => isObject(e) && e.type === "feed/event",
+      );
     });
     expect(out).toMatchObject({
       kind: "record.file_changed",
@@ -814,7 +883,7 @@ describe("replication: the feed", () => {
 });
 
 describe("replication: notifications", () => {
-  it("puts an issue's notifications on each recipient's Inbox stream, and delivers them there in one call", async () => {
+  it("sends an issue's notifications to each recipient's Inbox, one call each", async () => {
     const out = await withRepo(async (access, sent) => {
       IssuesOps.openIssue(
         access,
@@ -829,32 +898,32 @@ describe("replication: notifications", () => {
         },
         T0,
       );
-      const person = "inbox:" + String(PERSON) + "@0";
-      const owner = "inbox:" + String(OWNER) + "@0";
+      const person = "inbox:" + String(PERSON);
+      const owner = "inbox:" + String(OWNER);
       const queued = pending(access, person);
-      const result = await ReplicationOps.deliver(access.context, person);
+      const ownerQueued = pending(access, owner);
+      await flush(access);
       return {
         queued,
-        ownerQueued: pending(access, owner),
-        result,
-        sent,
+        ownerQueued,
+        sent: sent.filter((s) => s.kind === "inbox"),
         left: pending(access, person),
       };
     });
     // Opening with an assignee records issues.opened and issues.assigned: the assignee is told once,
     // and the opener gets a look for each.
-    expect(out.queued).toEqual(["inbox/delivery#1"]);
-    expect(out.ownerQueued).toEqual(["inbox/delivery#1", "inbox/delivery#2"]);
-    expect(out.result).toBe("done");
-    expect(out.sent).toHaveLength(1);
-    expect(out.sent[0]).toMatchObject({
+    expect(out.queued).toEqual(["inbox/delivery"]);
+    expect(out.ownerQueued).toEqual(["inbox/delivery", "inbox/delivery"]);
+    expect(out.sent.map((s) => s.to).toSorted()).toEqual(
+      [OWNER, PERSON].toSorted(),
+    );
+    expect(out.sent.find((s) => s.to === PERSON)).toMatchObject({
       kind: "inbox",
       to: PERSON,
       body: {
         stream: { kind: "repo", id: repo.repoId, epoch: 0 },
         events: [
           {
-            seq: 1,
             type: "inbox/delivery",
             delivery: {
               reason: "assign",
@@ -870,5 +939,30 @@ describe("replication: notifications", () => {
       },
     });
     expect(out.left).toEqual([]);
+  });
+
+  it("calls at most twenty destinations a step, and loses none past them", async () => {
+    const out = await withRepo(async (access, sent) => {
+      const many = Array.from({ length: 30 }, (_, i) => 900_000 + i);
+      const outbox = ReplicationOps.inboxOutbox(access.context, repo, T0);
+      access.context.storage.transactionSync(() => {
+        for (const id of many)
+          outbox.put("inbox:" + String(id), {
+            type: "inbox/watch-delete",
+            at: T0,
+            watch: { repoId: repo.repoId, watchId: "w" + String(id) },
+          });
+      });
+      const steps: number[] = [];
+      for (let i = 0; i < 10; i++) {
+        const before = sent.length;
+        const r = await ReplicationOps.fanout(access.context);
+        steps.push(sent.length - before);
+        if (r === "done") break;
+      }
+      return { steps, to: sent.map((s) => s.to).toSorted(), many };
+    });
+    expect(Math.max(...out.steps)).toBeLessThanOrEqual(20);
+    expect(out.to).toEqual(out.many.toSorted());
   });
 });

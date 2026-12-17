@@ -183,7 +183,7 @@ const TENANT_FIXTURES = {
     match: ["acked", "refused"],
   } satisfies Fixture<Ingest.DeliverBody, Ingest.DeliverAnswer>,
   aBatchThatSkipsAheadIs: {
-    name: "a batch that skips ahead is answered with where to resend from",
+    name: "a batch that skips ahead is applied: a Repo's seqs increase with gaps (its log's)",
     method: "POST",
     route: "/replication/deliver",
     path: "/replication/deliver",
@@ -202,8 +202,8 @@ const TENANT_FIXTURES = {
       ],
     },
     status: 200,
-    answer: { resendFrom: 2 },
-    match: ["resendFrom"],
+    answer: { acked: 9, refused: [] },
+    match: ["acked"],
   } satisfies Fixture<Ingest.DeliverBody, Ingest.DeliverAnswer>,
   accountListsATenantsRepositories: {
     name: "Account lists a Tenant's repositories",

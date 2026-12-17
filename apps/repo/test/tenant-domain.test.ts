@@ -936,7 +936,7 @@ describe("the one rule", () => {
 describe("ingest", () => {
   beforeEach(buildWorld);
 
-  it("acks a resend again without applying it, and asks for a gap to be resent", async () => {
+  it("acks a resend again without applying it, and applies past a gap", async () => {
     const t = tenantName("person");
     const stream = { kind: "repo" as const, id: REPOS.personRepo };
     const renamed = (seq: number, name: string): Ingest.StreamEvent => ({
@@ -952,8 +952,14 @@ describe("ingest", () => {
       acked: 2,
       refused: [],
     });
-    expect(await deliver(t, stream, [renamed(4, "too-far")])).toEqual({
-      resendFrom: 3,
+    // A Repo numbers its items by its log, so its seqs increase with gaps.
+    expect(await deliver(t, stream, [renamed(4, "kiosk-4")])).toEqual({
+      acked: 4,
+      refused: [],
+    });
+    expect(await deliver(t, stream, [renamed(3, "too-late")])).toEqual({
+      acked: 4,
+      refused: [],
     });
     const list = await ok(
       t,
@@ -961,7 +967,7 @@ describe("ingest", () => {
       "/directory/repos?after=0&limit=100",
       auth("list"),
     );
-    expect(list).toMatchObject({ repos: [{ name: "kiosk-2" }] });
+    expect(list).toMatchObject({ repos: [{ name: "kiosk-4" }] });
   });
 
   it("refuses an event that isn't its stream's, and acks past it", async () => {
@@ -1074,7 +1080,7 @@ describe("ingest", () => {
     await other.text();
   });
 
-  it("refuses a batch that isn't contiguous", async () => {
+  it("refuses a batch whose seqs don't increase", async () => {
     const res = await call(
       tenantName("person"),
       "POST",
@@ -1085,14 +1091,14 @@ describe("ingest", () => {
         events: [
           {
             type: "repo/renamed",
-            seq: 2,
+            seq: 4,
             at: 0,
             repoId: REPOS.personRepo,
             name: "a",
           },
           {
             type: "repo/renamed",
-            seq: 4,
+            seq: 2,
             at: 0,
             repoId: REPOS.personRepo,
             name: "b",

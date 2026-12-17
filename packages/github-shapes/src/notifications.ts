@@ -437,7 +437,9 @@ export const REASONS = {
   ci_activity: { github: true, tier: "ready_for_you", addressed: false, settle: "file", told: true },
   comment: { github: true, tier: "in_it", addressed: false, settle: "comment", told: true },
   hook: { github: false, tier: "in_it", addressed: false, settle: "comment", told: false },
-  // An overlap, or the repository's guidance changed: the work under way may be wrong already.
+  // GitHub's subscription (a cross-reference, a thread one is subscribed to). For agents only, also an
+  // overlap or a guidance change (overlap-ops.ts tells agents with open work, never a person): it
+  // doesn't wake, and reaches a running agent's session at its next delivery (requirements §6).
   subscribed: { github: true, tier: "in_it", addressed: false, settle: "comment", told: false },
   watch: { github: false, tier: "in_it", addressed: false, settle: "board", told: false },
   state_change: { github: true, tier: "in_it", addressed: false, settle: "file", told: true },
