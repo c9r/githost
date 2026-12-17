@@ -107,6 +107,21 @@ struct Cfg {
     fill: Arc<Fills>,
 }
 
+impl Cfg {
+    /// Whether this request's calls may store the repository's lasting objects (a pack, an index):
+    /// the `p` claim its egress token carries, which only a push, a job or a merge gets
+    /// (apps/engine/src/egress-auth.ts). A fetch's is false, and the egress refuses its writes with
+    /// 403: a fill under a fetch that tried to store an index it made paid two refused round trips
+    /// and a 400 ms pause for each pack (githost.ai, 2026-12-16: r24's cold fill of 31 packs, 16 s
+    /// summed). Read, not verified: the egress still decides, and a token this can't read (none,
+    /// outside a request or in a test) is tried as before.
+    pub(crate) fn may_store(&self) -> bool {
+        use base64::Engine as _;
+        let claims = self.egress.strip_prefix("gee_").and_then(|t| t.rsplit_once('.')).and_then(|(body, _)| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(body).ok()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+        claims.as_ref().and_then(|c| c.get("p")).and_then(serde_json::Value::as_bool).unwrap_or(true)
+    }
+}
+
 /// The fill locks by marker path (an entry no fill holds is dropped as others are added), and what
 /// receives read without filling (ranged.rs).
 #[derive(Default)]
@@ -1861,6 +1876,7 @@ fn fill_one(cfg: &Cfg, repo: &str, k: &str, until: std::time::Instant) -> Res<Fi
                         // next cold fill reads it. Only the repository's own packs: a fork's base's
                         // aren't this engine's to write. Best effort, as store_index is.
                         if k.starts_with(&format!("{repo}/"))
+                            && cfg.may_store()
                             && let Some(idx) = &o.index_path
                             && let Err(e) = ranged::store_index(cfg, k, idx)
                         {
@@ -5894,6 +5910,53 @@ mod fill_tests {
         verify_filled(&cfg, "r", &keys).unwrap();
         assert_eq!(marks(), 0);
         FILL_PART.store(16 << 20, std::sync::atomic::Ordering::Relaxed);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A fill under a call that may not store (a fetch: its token's `p` is false) indexes a pack
+    /// with no stored index and doesn't try to store what it made: the egress would refuse it,
+    /// twice, with a 400 ms pause between, in a clone's path.
+    #[test]
+    fn a_fill_under_a_fetch_doesnt_try_to_store_an_index() {
+        use base64::Engine as _;
+        let token = |claims: &str| format!("gee_{}.mac", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims));
+        let with = |egress: String| Cfg { egress, ..crate::upload_tests::cfg("") };
+        assert!(!with(token(r#"{"v":3,"w":"r","p":false,"id":"x","exp":0}"#)).may_store());
+        assert!(with(token(r#"{"v":3,"w":"r","p":true,"id":"x","exp":0}"#)).may_store());
+        assert!(with(String::new()).may_store(), "no token: tried, as before");
+        assert!(with("gee_!!.x".to_owned()).may_store(), "a token it can't read: tried");
+        let root = std::env::temp_dir().join(format!("fill-fetch-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let remote = root.join("remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let (pack, _) = packed(&src, 2);
+        std::fs::copy(pack.with_extension("pack"), remote.join("r_p.pack")).unwrap();
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), egress: token(r#"{"v":3,"w":"r","p":false,"id":"x","exp":0}"#), ..crate::upload_tests::cfg(&url) };
+        let mut filled = Filled::default();
+        drop(ensure_packs_counted(&cfg, "r", &["r/p.pack".to_owned()], &mut filled).unwrap());
+        assert_eq!((filled.fetched, filled.indexed), (1, 1), "{filled}");
+        assert!(!root.join("remote/r_p.idx").exists(), "nothing stored from a fetch");
+        // And an index refused (403) isn't tried again 400 ms later: it would be refused again.
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let refusing = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let puts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        thread::spawn({
+            let puts = puts.clone();
+            move || {
+                for req in server.incoming_requests() {
+                    puts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    req.respond(tiny_http::Response::empty(403)).ok();
+                }
+            }
+        });
+        let idx = std::fs::read_dir(objects_dir(&cfg, "r").join("pack")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "idx")).unwrap();
+        let t = std::time::Instant::now();
+        assert!(ranged::store_index(&crate::upload_tests::cfg(&refusing), "r/p.pack", &idx).is_err());
+        assert_eq!(puts.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(t.elapsed() < std::time::Duration::from_millis(400), "{:?}", t.elapsed());
         std::fs::remove_dir_all(&root).ok();
     }
 
