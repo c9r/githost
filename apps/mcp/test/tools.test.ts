@@ -156,6 +156,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     agent: { agent: "mona/scout" },
     set_goal: { agent: "scout", goal: null },
     stop_agent: { agent: "scout" },
+    suspend_agent: { agent: "scout", why: "looping" },
+    lift_suspension: { agent: "scout" },
     remove_folder: { agent: "scout", path: "program/.git" },
     set_grant: {
       agent: "scout",
@@ -428,6 +430,8 @@ const WHO: Account.WhoAmI = {
     unheardAt: null,
     wakeRefused: null,
     waitsUntil: null,
+    remoteControl: false,
+    remoteControlUrl: null,
     failed: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
@@ -483,6 +487,8 @@ const SCOUT_SESSION: Session.View = {
   unheardAt: null,
   wakeRefused: null,
   waitsUntil: null,
+  remoteControl: false,
+  remoteControlUrl: null,
   failed: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
@@ -597,6 +603,8 @@ function accountAnswer(s: Sent): Answer {
     return { status: 204, body: null };
   if (s.path === "/remove" && s.method === "POST")
     return { status: 202, body: { job: "j1" } };
+  if (s.path === "/stop" && s.method === "DELETE")
+    return { status: 204, body: null };
   if (s.path === "/stop" && s.method === "PUT")
     return {
       status: 200,
@@ -1498,6 +1506,14 @@ const SINCE: Tenant.Status.Since = {
       kind: "issues.opened",
       subject: { kind: "issue", id: "9" },
       title: "Carriers drop on retry",
+      head: null,
+    },
+    {
+      at: Date.UTC(2026, 11, 3, 3),
+      repoId: 501,
+      kind: "releases.published",
+      subject: { kind: "release", id: "12" },
+      title: null,
       head: null,
     },
   ],
@@ -2741,8 +2757,8 @@ describe("the issue tools", () => {
     ]);
   });
 
-  it("issue says when the agents a comment mentioned heard it: to a reader who isn't its author, only their own (program#379)", async () => {
-    const w = fakeWorld({
+  function mentionedWorld(): ReturnType<typeof fakeWorld> {
+    return fakeWorld({
       repo: (s) => {
         const answer = repoAnswer(s);
         if (!s.path.startsWith("/issues/7/page")) return answer;
@@ -2769,6 +2785,10 @@ describe("the issue tools", () => {
         };
       },
     });
+  }
+
+  it("issue says when the agents a comment mentioned heard it: to a reader who isn't its author, only their own (program#379)", async () => {
+    const w = mentionedWorld();
     const r = await callTool(w, w.accounts.person.token, "issue", {
       repo: "mona/kiosk",
       number: 7,
@@ -2781,6 +2801,33 @@ describe("the issue tools", () => {
       "items",
     );
     // Mona didn't write it (102 did): she sees her own agent, heard, and not someone else's.
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: 9,
+        mentioned: [
+          {
+            login: "mona/scout",
+            heard_at: "2026-12-03T00:00:00.000Z",
+            heard_in: "s-1",
+          },
+        ],
+      }),
+    ]);
+  });
+
+  it("issue shows the agent a comment mentioned its own entry, though it doesn't own itself (program#379)", async () => {
+    const w = mentionedWorld();
+    const r = await callTool(w, w.accounts.agent.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const items = at(
+      r.body,
+      "result",
+      "structuredContent",
+      "timeline",
+      "items",
+    );
     expect(items).toEqual([
       expect.objectContaining({
         id: 9,
@@ -4957,6 +5004,50 @@ describe("send", () => {
     });
     expect(at(many.body, "result", "isError")).toBe(true);
   });
+
+  it("says when a message went through though the agent's other acts are refused, and keeps a grant on its way home to one recipient's refusal", async () => {
+    const held: Inbox.Held = {
+      state: "grant-not-home",
+      why: "its grant hasn't reached its home, so it may do nothing else",
+    };
+    const w = fakeWorld({
+      inbox: (s) =>
+        s.name === "i102"
+          ? {
+              status: 503,
+              body: {
+                type: "grant-pending",
+                message:
+                  "This agent's grant version 4 hasn't reached its home yet",
+              },
+            }
+          : {
+              status: 201,
+              body: { messageId: "m-1", held } satisfies Inbox.MessageAnswer,
+            },
+    });
+    const r = await callTool(w, w.accounts.agent.token, "send", {
+      to: ["mona/scout", "hubot"],
+      text: "stuck: please save my grant again",
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      sent: [{ to: "mona/scout", id: "m-1", held }],
+      refused: [
+        {
+          to: "hubot",
+          status: 503,
+          error: "This agent's grant version 4 hasn't reached its home yet",
+        },
+      ],
+    });
+    // The pending one is asked again once, after its wait (ctx.call), and the others never.
+    expect(
+      w.repoCalls().map((s) => (s.path === "/messages" ? s.name : "")),
+    ).toEqual(["", "i" + String(SCOUT), "i102", "i102"]);
+    expect(JSON.stringify(r.body)).toContain(
+      "you may message only your person and the agents above you",
+    );
+  });
 });
 
 describe("receipts", () => {
@@ -5362,6 +5453,12 @@ describe("status_since", () => {
           kind: "issues.opened",
           number: 9,
           title: "Carriers drop on retry",
+        },
+        // A release's id isn't a number anyone names it by: the plugin would call it "issue #12".
+        {
+          at: "2026-12-03T03:00:00.000Z",
+          repo: "mona/kiosk",
+          kind: "releases.published",
         },
       ],
       more: false,

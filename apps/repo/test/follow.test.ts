@@ -497,6 +497,35 @@ describe("followAnswer", () => {
     pack: encoder.encode("PACK:"),
   };
 
+  it("says when the first pack byte left, after the count and before the pack line, when timed", async () => {
+    const f = await stored(34);
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
+          plan: f.plan,
+          sleep: soon,
+          open: async () =>
+            events([
+              { progress: { counted: 120, written: 0 } },
+              { stored: 0 },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        { ...framing, timed: true },
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const head = text.slice(0, text.indexOf("PACK:") + "PACK:".length);
+    expect(head).toMatch(
+      /^P:Counting objects: 120\rP:Counting objects: 120, done\.\nP:githost: first pack byte \d+\.\d s after the engine's answer\nPACK:$/,
+    );
+  });
+
   it("says the engine's count while it writes nothing, closes it, then the pack line and the pack", async () => {
     const f = await stored(34);
     const out = await read(
@@ -569,7 +598,7 @@ describe("followAnswer", () => {
     );
   });
 
-  it("says it's alive after KEEPALIVE_MS of nothing new, until the pack's first byte", async () => {
+  it("says how long it has waited before the engine counts, then only that it's alive, until the pack's first byte", async () => {
     const f = await stored(34);
     // A clock that moves a second each time it's read: the quiet lines are seconds apart.
     let t = 0;
@@ -585,6 +614,8 @@ describe("followAnswer", () => {
           open: async () =>
             events([
               ...Array.from({ length: 12 }, () => ({})),
+              { progress: { counted: 7, written: 0 } },
+              ...Array.from({ length: 12 }, () => ({})),
               { stored: 0 },
               // Once the pack's bytes go, they keep git's line alive themselves.
               ...Array.from({ length: 12 }, () => ({})),
@@ -598,8 +629,16 @@ describe("followAnswer", () => {
     );
     const text = new TextDecoder("latin1").decode(out);
     const head = text.slice(0, text.indexOf("PACK:"));
-    expect(head.length).toBeGreaterThan(0);
-    expect(head.replaceAll("P:", "")).toBe("");
+    const [waited = "", counted = ""] = head.split("P:Counting objects: 7\r");
+    // Before the count: how long, rewritten in place; a tick at least, none after a second's gap.
+    const ticks = waited.split("P:").filter((l) => l !== "");
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const t of ticks)
+      expect(t).toMatch(
+        /^githost: waiting for the pack to be built, \d+ s so far\r$/,
+      );
+    // After it: empty keepalives, then the count closed.
+    expect(counted.replaceAll("P:", "")).toBe("Counting objects: 7, done.\n");
     expect(out.slice(head.length + "PACK:".length)).toEqual(f.pack);
   });
 

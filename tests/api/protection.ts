@@ -1423,13 +1423,24 @@ export async function protection(t: Helpers, c: CollabRepo) {
           ev.indexOf("auto_merge_enabled") < ev.indexOf("merged"),
         `timeline ${ev.join(",")}`,
       );
-      const feed = await ok<
-        {
-          type: string;
-          actor: { login: string; id: number };
-          payload: { action: string; number: number };
-        }[]
-      >("GET", api("/events?per_page=100"), { auth: bearer(rita) });
+      type FeedEvent = {
+        type: string;
+        actor: { login: string; id: number };
+        payload: { action: string; number: number };
+      };
+      const isClosed = (e: FeedEvent) =>
+        e.type === "PullRequestEvent" &&
+        e.payload.action === "closed" &&
+        e.payload.number === pr.number;
+      // The feed is written after the merge, so the closed event can trail it a moment.
+      let feed: FeedEvent[] = [];
+      for (let i = 0; i < 40; i++) {
+        feed = await ok<FeedEvent[]>("GET", api("/events?per_page=100"), {
+          auth: bearer(rita),
+        });
+        if (feed.some(isClosed)) break;
+        await new Promise((res) => setTimeout(res, 250));
+      }
       // The feed (GET /api/events) names the enabling in its own type.
       const own = await ok<{
         events: { type: string; payload: { number: number } }[];
@@ -1448,12 +1459,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       const waltId = (
         await ok<{ id: number }>("GET", "/api/v3/user", { auth: bearer(walt) })
       ).id;
-      const closedBy = feed.find(
-        (e) =>
-          e.type === "PullRequestEvent" &&
-          e.payload.action === "closed" &&
-          e.payload.number === pr.number,
-      );
+      const closedBy = feed.find(isClosed);
       eq(
         [closedBy?.actor.login, closedBy?.actor.id],
         [walt.name, waltId],

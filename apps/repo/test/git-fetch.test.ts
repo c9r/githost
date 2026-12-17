@@ -571,7 +571,7 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: ["a".repeat(40)], moved: false },
+          { kept: true, moved: false },
           Date.now(),
         );
       },
@@ -583,7 +583,7 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: [], moved: true },
+          { kept: false, moved: true },
           Date.now(),
         );
       },
@@ -642,6 +642,11 @@ describe("RepoService POST /git/fetch", () => {
       flying,
     );
     await env.packs.delete(keys);
+    // When the first pack byte left: the engine's head can't say it, since the pack is followed.
+    const timed = got.lines.splice(3, 1);
+    expect(JSON.stringify(timed)).toMatch(
+      /^\[\{"progress":"githost: first pack byte \d+\.\d s after the engine's answer\\n"\}\]$/,
+    );
     expect(got.lines).toEqual([
       { progress: "" },
       { engine: { bytes: 13, sideband: 2 } },

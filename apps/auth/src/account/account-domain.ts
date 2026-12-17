@@ -20,7 +20,11 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
 import { errorResponse } from "../error-response.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  applyAspectMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { Env } from "../cloudflare.ts";
@@ -169,12 +173,16 @@ class AccountDomain extends DurableObject<Env> {
   /**
    * The Context if constructed, else undefined. Reads the row afresh each time, so a route that
    * awaited sees what another request wrote meanwhile. A fresh object has no tables, and reading
-   * none writes none.
+   * none writes none. A constructed one is brought up to this code's schema before its row is read:
+   * the row's columns are this code's, and an object made by older code lacks the newer ones until
+   * it's migrated.
    */
   initContext(): Account.Context | undefined {
-    const entity = AccountSql.select(this.ctx.storage.sql);
-    if (entity === undefined) return undefined;
+    const { sql } = this.ctx.storage;
+    if (!hasTable(sql, "Account")) return undefined;
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    const entity = AccountSql.select(sql);
+    if (entity === undefined) return undefined;
     if (this.context !== undefined) {
       this.context.entity = entity;
       return this.context;
@@ -407,6 +415,14 @@ class AccountDomain extends DurableObject<Env> {
         return await ClaudeDomain.deleteKey(access);
       case "POST /claude/spend":
         return await ClaudeDomain.postSpend(access, request);
+      case "POST /claude-login":
+        return await ClaudeDomain.postLogin(access, request);
+      case "PUT /claude-login":
+        return await ClaudeDomain.putLogin(access, request);
+      case "POST /claude-login/lease":
+        return await ClaudeDomain.renewLogin(access, request);
+      case "DELETE /claude-login/lease":
+        return await ClaudeDomain.releaseLogin(access, request);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":

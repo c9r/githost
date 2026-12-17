@@ -345,6 +345,7 @@ function flightPack(
     {
       progress: (text) => line({ progress: text }),
       pack: line({ pack: true }),
+      timed: true,
     },
   );
 }
@@ -385,13 +386,7 @@ async function builtPack(
   const b = await build(env, engine, { ...plan, engine: head }, rest);
   if (b === "busy") return { error: READERS_FULL };
   const r = b.result;
-  if (r.kind === "whole") {
-    await r.body.cancel().catch(() => undefined);
-    return {
-      error:
-        "githost: the engine answered this clone whole, after its negotiation; try again",
-    };
-  }
+  if (r.kind === "whole") return { error: await wholeError(r.body) };
   if (r.kind === "stream") return prefixed(packLine(undefined), r.pack);
   return flightPack(
     env,
@@ -401,6 +396,38 @@ async function builtPack(
     b.served,
     r.flight,
   );
+}
+
+/** Most of a whole answer read for its refusal: an ERR line is short. */
+const WHOLE_PEEK = 4096;
+
+/**
+ * What a clone that waited is told when the engine answered it whole: the engine's own refusal (its
+ * `ERR` line, "busy … try again in a minute" when it was busy), or, past a negotiation already
+ * sent, that its answer can't be used. Never "try again" unless the engine said so (plat-fetch's
+ * llvm clone, 2026-12-17: a busy engine read as a whole answer, told to try again for the same).
+ */
+async function wholeError(body: ReadableStream<Uint8Array>): Promise<string> {
+  const { head, rest } = await peek(body, WHOLE_PEEK);
+  await rest.cancel().catch(() => undefined);
+  const said = errLine(head);
+  return (
+    said ??
+    "githost: the engine answered this clone with a pack of its own after the negotiation, which can't be sent; this is githost's bug"
+  );
+}
+
+/** The message of the first pkt-line of `bytes` when it's an `ERR` line, else undefined. */
+function errLine(bytes: Uint8Array): string | undefined {
+  if (bytes.byteLength < 4) return undefined;
+  const size = Number.parseInt(
+    new TextDecoder().decode(bytes.subarray(0, 4)),
+    16,
+  );
+  if (!Number.isSafeInteger(size) || size <= 4 || size > bytes.byteLength)
+    return undefined;
+  const line = new TextDecoder().decode(bytes.subarray(4, size)).trimEnd();
+  return line.startsWith("ERR ") ? line.slice(4) : undefined;
 }
 
 /**
@@ -995,6 +1022,8 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     sessionsTruncated: a.sessions_truncated ?? false,
     sessionsIgnored: a.sessions_ignored ?? 0,
     githost: a.hooks?.githost?.ref ?? null,
+    tokens: a.tokens ?? [],
+    tokensMore: a.tokens_more ?? false,
   };
 }
 
@@ -1108,6 +1137,7 @@ async function readJson(request: Request): Promise<unknown> {
 }
 
 export {
+  wholeError,
   watched,
   STALLED,
   routeGitService,

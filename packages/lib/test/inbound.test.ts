@@ -28,3 +28,34 @@ void describe("the inbound queues", () => {
         );
   });
 });
+
+void describe("githost-credential-leaked", () => {
+  const hash = "a".repeat(64);
+  const ok = {
+    kind: "credential-leaked",
+    accountId: 101,
+    hashes: [hash],
+    where: "in a push to acme/atlas",
+  };
+  void it("takes hashes and where words, never a token", () => {
+    assert.equal(Inbound.isCredentialLeakedMessage(ok), true);
+    for (const bad of [
+      { ...ok, hashes: [] },
+      {
+        ...ok,
+        hashes: Array.from({ length: Inbound.LEAKED_HASHES + 1 }, () => hash),
+      },
+      { ...ok, hashes: ["ghp_" + "A".repeat(43) + ".1.101"] },
+      { ...ok, hashes: [hash.toUpperCase()] },
+      { ...ok, where: "" },
+      { ...ok, where: "x".repeat(Inbound.LEAKED_WHERE + 1) },
+      { ...ok, accountId: 0 },
+      { ...ok, kind: "usage-notice" },
+    ])
+      assert.equal(
+        Inbound.isCredentialLeakedMessage(bad),
+        false,
+        JSON.stringify(bad).slice(0, 80),
+      );
+  });
+});

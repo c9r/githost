@@ -42,7 +42,6 @@ import {
   type ReclaimMessage,
   type SwapMessage,
 } from "./jobs.ts";
-import * as MovedOps from "./moved-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import { visibleQueries } from "./readable-ops.ts";
 import type * as Packs from "./packs.ts";
@@ -202,11 +201,11 @@ const marksUnscanned = (sql: SqlStorage): boolean => {
 };
 
 /**
- * Refs moved, in the write's transaction (RefsOps.applyRefs). A deletion or forced update (`kept`, the
- * old tips) leaves the old tip reached only by its kept tip, which no clone may be given: every listed
- * pack is marked for it (PacksSql.markMoved), so clones and fetches go to the engine, which builds
- * exactly what the wants reach, until a reach check finds the refs reach the tip again (MovedOps),
- * reclaim's scan clears the mark or its rewrite splits the commits off. A read by id still may be given what they hold: a kept tip's commits may be read.
+ * Refs moved, in the write's transaction (RefsOps.applyRefs). A deletion or forced update (`kept`)
+ * leaves the old tip reached only by its kept tip: every listed pack is marked (PacksSql.markUnknown,
+ * MOVED_TIP) until reclaim's scan clears the mark or its rewrite splits the commits off. What a kept
+ * tip reaches may be read by id by any reader, so such a pack is still streamed whole to one
+ * (plan.ts holdsUnreadable), and still given to a read by id. A read by id still may be given what they hold: a kept tip's commits may be read.
  * New packs aren't marked: an ordinary fetch of a newer push still streams. Any other move to an
  * object (`moved`) may make a ref reach into a hidden pack (a restore, a branch at an old commit, a
  * merge onto one): the hidden packs are marked, so a clone isn't streamed without them. A push
@@ -215,17 +214,14 @@ const marksUnscanned = (sql: SqlStorage): boolean => {
  */
 function noteHidden(
   sql: SqlStorage,
-  marks: { readonly kept: readonly string[]; readonly moved: boolean },
+  marks: { readonly kept: boolean; readonly moved: boolean },
   now: number,
 ): void {
   const hidden = marks.moved && PacksSql.hasHidden(sql);
-  if (marks.kept.length === 0 && !hidden) return;
+  if (!marks.kept && !hidden) return;
   // Not the hidden packs: a deletion or a forced update only takes reach away, so no ref comes to
   // reach into one, and a fetch's grant leaves them out while they're unmarked (packsFor).
-  if (marks.kept.length > 0) {
-    PacksSql.markMoved(sql, marks.kept);
-    MovedOps.ask(sql, now);
-  }
+  if (marks.kept) PacksSql.markUnknown(sql, "visible", PacksSql.MOVED_TIP);
   if (hidden) PacksSql.markUnknown(sql, "hidden");
   noteMarked(sql, now);
 }
@@ -479,6 +475,17 @@ async function reclaim(context: Repo.Context): Promise<void> {
   }
   // Before the copy: a running rewrite's swap reads the roots it was started with.
   if (PacksSql.selectJobRunning(sql)) return;
+  // A repack due goes between reclaim's jobs. They share one slot, and reclaim's message is
+  // queued first after every job (afterJob), so a repository with reclaim to do never repacked:
+  // githost/githost gained 2.4 packs a minute while rewrites took one pack each (2026-12-17). The
+  // mark stays; the repack's swap, or its finding nothing to merge, sends this again. Only while
+  // its message is queued: a mark whose message is gone would wait here for a repack that never runs.
+  if (
+    PacksSql.selectWork(sql, "repack") !== undefined &&
+    QueueSql.pending(sql, "packs/repack") &&
+    PacksSql.selectLastEndedKind(sql) !== "repack"
+  )
+    return;
   // Before the copy too: a pack listed after this may hold what the copy's roots miss, so a scan's
   // set vouches only for packs up to here (selectReadable).
   const seq = PacksSql.selectMaxSeq(sql);

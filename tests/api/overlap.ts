@@ -31,7 +31,7 @@ interface Hit {
 interface Thread {
   reason: string;
   repository?: { full_name: string };
-  subject: { url?: string; title: string };
+  subject: { url: string | null; html_url: string; title: string };
 }
 interface FeedEvent {
   type: string;
@@ -136,7 +136,8 @@ export async function overlap(t: Helpers) {
     l.find(
       (x) =>
         x.repository?.full_name === `acceptance/${R}` &&
-        (x.subject.url ?? "").endsWith(`/overlaps?ref=${own}`),
+        x.subject.url === null &&
+        x.subject.html_url.endsWith(`/acceptance/${R}/overlaps?ref=${own}`),
     );
 
   // pia changes src/geo.ts on pia/fix and opens a pull request; quin changes it on quin/fix.
@@ -653,10 +654,11 @@ export async function overlap(t: Helpers) {
         work,
       );
       eq(del.code, 0, `delete bot/fix: ${del.stderr}`);
-      const later = await ok<Hit[]>(
-        "GET",
-        `${V}/overlaps?path=src/geo.ts`,
-        as(quin),
+      // A deletion is a push too: its rows go when the index runs, a moment later.
+      const later = await poll(
+        () => ok<Hit[]>("GET", `${V}/overlaps?path=src/geo.ts`, as(quin)),
+        (l) => !l.some((h) => h.branch === "bot/fix"),
+        "bot/fix's rows gone",
       );
       expect(
         !later.some((h) => h.branch === "bot/fix"),

@@ -400,6 +400,11 @@ owner's Claude usage limit says `waiting_until`: nothing wakes it before then, a
 then to carry on. Whoever made the agent hears each of these as it happens, and again when the agent
 is back at work.
 
+A session under Remote Control says `remote_control: true` once its runner has said its link, and its
+timeline has a `remote-control` moment each time the link is new (a resume that couldn't reattach
+makes one). `remote_control_url`, the `https://claude.ai/code/…` link itself, is there only for the
+person whose Claude login it runs on, the one person it opens for; it's null for everyone else.
+
 A **running** session that nothing is taking deliveries for isn't woken: its plugin has died or
 never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until
 something takes its deliveries again or the session next moves, sleeping, waking or stopping.
@@ -417,7 +422,7 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 | `POST /api/runner/jobs/take` `{"wait": s}`                                  | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                                                                                                                                                                                                                                                                           |
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                                | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `POST /api/runner/sessions/<id>/state` `{"state", "why"?, "until"?}`        | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`). Asleep with `until` (ms) and no `why`: its turn met its owner's Claude usage limit, which resets then. githost doesn't wake it before `until`, wakes it then to carry on, and tells whoever made it once.                                                                                                                                                                       |
-| `POST /api/runner/report` `{"sessions", "folders", "disk_free", "budgets"}` | `{"stop", "unknown"}`: the reconcile, below.                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `POST /api/runner/report` `{"sessions", "folders", "disk_free", "budgets"}` | `{"stop", "unknown"}`: the reconcile, below. Each session is `{"session", "agent", "state", "native_id"?, "why"?, "remote_control_url"?}`.                                                                                                                                                                                                                                                                                                                                                            |
 | `POST /api/runner/sessions/<id>/token`                                      | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens).                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes)   | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts).                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
@@ -445,7 +450,11 @@ Jobs come in order, one at a time per agent, so a stop never overtakes its start
 others. A lease that lapses offers the job again; after ten leases without an answer it fails.
 
 **Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "url"?, "ref"?,
-"sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}, "resumed"?, "why"?}`. A resume's ack says
+"sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}, "resumed"?, "why"?, "remote_control_url"?}`.
+A start, resume, fresh or wake under Remote Control says its link in `remote_control_url` when it has
+one: only `https://claude.ai/code/<id>`, `<id>` letters, digits, `_` and `-`; anything else is dropped.
+A link that comes later goes on the report's entry for the session, the same field, on every report
+while it has one: githost tells only a new one. A resume's ack says
 whether it resumed (`resumed`) and, when not, `why` (at most 500 characters). A kept entry's `url`
 is the repository's clone URL the runner pushed to; githost keeps its `owner/name` as the entry's
 `repository`, and nothing else of it. A start, resume or
@@ -521,6 +530,27 @@ agent's, through a `browser` credential. It's for pages alone: git, the API and 
 cookie. It ends when the session stops (every page checks), at a sign-out, or after 12 hours. The
 runner sends its browser to the URL itself and never shows it: whoever had it within its minute could
 sign a browser in as the agent before the agent does.
+
+## The Claude login under Remote Control
+
+Remote Control doesn't go through githost's door, so a session under it needs a real claude.ai login. An
+instance can keep one, `CLAUDE_LOGIN`: the `.credentials.json` of the person `CLAUDE_LOGIN_PERSON` names, for
+the agents of the account `CLAUDE_LOGIN_ACCOUNT` names. githost keeps it sealed, so that only the engine reads
+it, and hands it to one container at a time, while that agent's Remote Control is on and was turned on by that
+person. In githost's own containers, githostd reaches it at `GITHOST_LOGIN_DOOR`, outside the agent's sandbox.
+The sandbox is to deny the agent's own processes that host; until githostd's network block does, an instance
+keeps no `CLAUDE_LOGIN`.
+
+| Request                                               | Answer                                                                                                                                                                                                           |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /claude-login`                                   | `{"claudeAiOauth", "generation"}` and a lease for five minutes: once per container start, never again in that start. 409 `{"until"}` while another container holds the lease; 404 when this one may not have it. |
+| `PUT /claude-login` `{"claudeAiOauth", "generation"}` | A refreshed login, kept when it expires later than the one kept: 204, or 200 `{"kept": false}` when it doesn't. 409 `{"lost": true}` when this start no longer holds `generation`'s lease.                       |
+| `POST /claude-login/lease` `{"generation"}`           | The lease renewed for five minutes: 204. githostd renews it each minute. 409 lost; 404 when the agent may no longer hold it, so the login is to be dropped.                                                      |
+| `DELETE /claude-login/lease`                          | The lease let go, at the session's end: 204.                                                                                                                                                                     |
+
+Every call is checked against the agent as it stands: turning its Remote Control off, or stopping, retiring or
+revoking it, refuses its next call and frees the lease. A new `CLAUDE_LOGIN` replaces the kept one and ends the
+lease of whoever held the old.
 
 ## Transcripts
 

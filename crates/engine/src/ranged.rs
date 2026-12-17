@@ -620,6 +620,19 @@ pub(crate) fn each<K: Sync + ?Sized, T: Send>(keys: &[&K], at_once: usize, f: im
 /// their files, the rest through their indexes. A key a rewrite replaced (reclaim.rs `forget`) is
 /// never read from R2: its dropped objects must not vouch for a push.
 pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
+    opened(cfg, repo, keys, false)
+}
+
+/// open, but a key a rewrite replaced and this engine forgot before the request held the packs
+/// (its marker gone, no in-use record: a list made before the Repo DO's swap) is left out rather
+/// than failing, never read from R2. Only for a caller that accounts for it (receive): the packs
+/// may be fewer than `keys`, and each says its key. A repack or a fork's copy, which leaves out
+/// what a kept pack holds, or slices by position, uses `open`, which fails (rev-eng).
+pub(crate) fn open_listed(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
+    opened(cfg, repo, keys, true)
+}
+
+fn opened(cfg: &Cfg, repo: &str, keys: &[String], leave_forgotten: bool) -> Res<Vec<Pack>> {
     let t = std::time::Instant::now();
     sweep(cfg, repo);
     let away = |k: &str| !super::cached(cfg, repo, k) && !reclaim::tombstone(cfg, repo, k).exists();
@@ -646,14 +659,21 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
             }
         });
     }
+    // A key a rewrite replaced, forgotten here before this request held the packs (so no in-use
+    // record of its marker): the caller's list predates the Repo DO's swap. Left out when asked
+    // (open_listed), as View::of does, never read from R2.
     let packs = keys
         .iter()
-        .map(|k| match found.remove(k.as_str()) {
-            Some(i) => Ok(Pack::new(k, i, None)),
-            None => {
-                let (name, i) = listed_index(cfg, repo, k)?;
-                Ok(Pack::new(k, i, Some(objects_dir(cfg, repo).join("pack").join(format!("pack-{name}.pack")))))
-            }
+        .filter_map(|k| match found.remove(k.as_str()) {
+            Some(i) => Some(Ok(Pack::new(k, i, None))),
+            None => match listed_index(cfg, repo, k) {
+                Ok((name, i)) => Some(Ok(Pack::new(k, i, Some(objects_dir(cfg, repo).join("pack").join(format!("pack-{name}.pack")))))),
+                Err(_) if leave_forgotten && reclaim::tombstone(cfg, repo, k).exists() => {
+                    eprintln!("packs {repo}: {k} was replaced and forgotten before this request: left out");
+                    None
+                }
+                Err(e) => Some(Err(e)),
+            },
         })
         .collect();
     if !remote.is_empty() {
@@ -1117,6 +1137,30 @@ mod tests {
             assert!(crate::cover::cover(&cfg, "r", body.to_string().as_bytes()).is_err());
             std::fs::remove_dir_all(&root).ok();
         }
+    }
+
+    /// A cover's flight begins before its fill: a fill that fails (a pack R2 doesn't have) is the
+    /// flight's own failure, which its followers hear, never a flight that was never known.
+    #[test]
+    fn a_cover_flights_failed_fill_is_its_failure_to_every_follower() {
+        let root = scratch("coverflight-fill");
+        let (url, _, _) = gateway(HashMap::new());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let prefix = "rf/cover-1-fill";
+        let body = serde_json::json!({
+            "packs": ["rf/missing.pack"], "roots": ["a".repeat(40)], "key": "rf/cover-unused.pack",
+            "flight": {"prefix": prefix, "size": 256 * 1024, "objects": 10, "bytes": 1000},
+        });
+        assert!(crate::cover::cover(&cfg, "rf", body.to_string().as_bytes()).is_err());
+        // The fill is the flight's prepare (begin_after): one attached while it ran hears `failed`
+        // (flight.rs's own test); one that comes after hears it too, at once, rather than wait.
+        let hash = crate::flight::sha256_hex(&format!("{prefix}\nr2"));
+        assert!(crate::flight::find("rf", &hash).is_none(), "out of the map");
+        let mut said = Vec::new();
+        assert!(crate::awaited_flight("rf", &hash, &mut said).is_none());
+        let lines = String::from_utf8(said).unwrap();
+        assert!(lines.contains("\"failed\":true"), "{lines}");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// A cover's follow opened before its flight is known says `{}` while it waits, and ends with

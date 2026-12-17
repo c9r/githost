@@ -157,10 +157,28 @@ const valueOf = (v: string | string[]): string =>
     ? yamlValue(oneLine(v))
     : `[${v.map((x) => yamlValue(oneLine(x))).join(", ")}]`;
 
-/** A value on one line: a break in it would start lines of its own, front matter's or the text's. */
-const oneLine = (v: string): string =>
-  // eslint-disable-next-line no-control-regex
-  v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
+/** A control character (C0, DEL, C1) or a Unicode line or paragraph separator: what breaks a line. */
+const breaks = (c: number): boolean =>
+  c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029;
+
+/**
+ * A value on one line: a break in it would start lines of its own, front matter's or the text's. Each run
+ * of breaking characters becomes one space.
+ */
+function oneLine(v: string): string {
+  let out = "";
+  let gap = false;
+  for (const ch of v) {
+    if (breaks(ch.codePointAt(0) ?? 0)) {
+      if (!gap) out += " ";
+      gap = true;
+    } else {
+      out += ch;
+      gap = false;
+    }
+  }
+  return out;
+}
 
 const ensureNewline = (s: string) => (s.endsWith("\n") ? s : `${s}\n`);
 

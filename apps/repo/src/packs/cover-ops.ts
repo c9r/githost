@@ -33,6 +33,7 @@ import type { CodeActions } from "@githost/engine/contract";
 import {
   concatBytes,
   jobLost,
+  MAX_STREAM_BYTES,
   type Job,
   type FlightPlan,
   type PackJobReport,
@@ -52,11 +53,13 @@ import * as CoverSql from "./cover-sql.ts";
 import { JOB_DEADLINE_MS } from "./jobs.ts";
 import * as PacksSql from "./packs-sql.ts";
 import {
+  holdsUnreadable,
   MAX_STREAM_PACKS,
   objectsOf,
   planStream,
   reheadDeclined,
 } from "./plan.ts";
+import type { StreamPlan } from "./plan.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 
 /** packs/cover: start the cover job `jobId` that ask recorded. */
@@ -162,6 +165,30 @@ const readyOf = (c: CoverSql.Cover | undefined): Ready | undefined =>
     : { ...c, objects: c.objects, bytes: c.bytes };
 
 /**
+ * Whether a clone served `c` should also ask for the next cover, built while this one serves: once
+ * its packs since are half of what a clone streams beside it, by count or by bytes. Asked only by a
+ * clone refused, the next cover would make that clone wait for a build on a busy repository: here
+ * it's asked while the old one still serves, and swaps in when ready (rev-eng: no clone waits on a
+ * cover about to be replaced). Not after a rest that failed (reheadWhy's way): only a clone refused
+ * asks again then, as before, so a rest that keeps failing can't keep its engine building.
+ */
+function renewDue(sql: SqlStorage, c: Covered): boolean {
+  if (c.since.length === 0) return false;
+  const stored =
+    (c.base === undefined ? 0 : 1) + (c.rest === undefined ? 0 : 1);
+  const bytes = c.since.reduce((n, p) => n + p.bytes, 0);
+  if (
+    c.since.length + stored < MAX_STREAM_PACKS / 2 &&
+    bytes < MAX_STREAM_BYTES / 2
+  )
+    return false;
+  return (
+    CoverSql.selectPrevious(sql, "rest", Number.MAX_SAFE_INTEGER)?.state !==
+    "failed"
+  );
+}
+
+/**
  * The ready base, unless its ref has moved away since it was built: then it's dropped, with the rest
  * built on it. In the caller's transaction.
  */
@@ -191,7 +218,7 @@ function covered(
   const base = baseServing(sql, now);
   const withRest = restCovered(sql, base, packs, wants, now);
   if (withRest !== undefined || base === undefined) return withRest;
-  return baseAlone(base, packs, wants);
+  return baseAlone(sql, base, packs, wants);
 }
 
 /**
@@ -201,6 +228,7 @@ function covered(
  * be sent an incomplete pack. planStream honors the marks (no stray, hidden or duplicated pack).
  */
 function baseAlone(
+  sql: SqlStorage,
   base: Ready,
   packs: readonly PacksSql.Val[],
   wants: readonly string[],
@@ -209,15 +237,84 @@ function baseAlone(
   if (tip === null) return undefined;
   if (wants.every((w) => w === tip))
     return { base, rest: undefined, since: [] };
-  const built = new Set(base.packs);
-  const stream = planStream(
-    packs.filter((p) => !built.has(p.key)),
-    wants,
-    [tip],
-  );
+  const stream = streamSince(sql, base, packs, wants, [tip]);
   if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS)
     return undefined;
   return { base, rest: undefined, since: stream.packs };
+}
+
+/**
+ * The packs listed since `cover` that stream from what it holds, for `wants` (planStream): from its
+ * heads, and from the older tips of its refs that the packs since bottom on (a push builds on the
+ * tip it fetched, seldom the very one the cover was asked at), each proven held from the ref log
+ * (RefsSql.selectHeldTips), never guessed. Undefined, with why logged: none do.
+ */
+function streamSince(
+  sql: SqlStorage,
+  cover: Ready,
+  packs: readonly PacksSql.Val[],
+  wants: readonly string[],
+  heads: readonly string[],
+): StreamPlan | undefined {
+  const built = new Set(cover.packs);
+  const since = packs.filter((p) => !built.has(p.key));
+  const head = new Set(heads);
+  const bottoms = [
+    ...new Set(
+      since.flatMap((p) => p.cut?.bottom.filter((b) => !head.has(b)) ?? []),
+    ),
+  ];
+  const held = RefsSql.selectHeldTips(sql, bottoms, cover.logSeq, heads);
+  const stream = planStream(since, wants, [...heads, ...held]);
+  if (stream === undefined)
+    console.info(
+      `packs: cover ${cover.key} not served: the ${String(since.length)} packs since don't stream from it (${whyNot(since, wants, new Set([...heads, ...held]))})`,
+    );
+  return stream;
+}
+
+/**
+ * Why planStream found no stream: the first want, or bottom of a pack it chose, that no usable pack
+ * since gives and the cover doesn't hold. Bounds aside: planStream's own.
+ */
+function whyNot(
+  since: readonly PacksSql.Val[],
+  wants: readonly string[],
+  holds: ReadonlySet<string>,
+): string {
+  const byHead = new Map(
+    since.flatMap((p) => (p.cut?.heads ?? []).map((h) => [h, p] as const)),
+  );
+  const seen = new Set<string>();
+  const queue: { readonly oid: string; readonly of?: string }[] = wants
+    .filter((w) => !holds.has(w))
+    .map((oid) => ({ oid }));
+  for (let w = queue.pop(); w !== undefined; w = queue.pop()) {
+    if (seen.has(w.oid)) continue;
+    seen.add(w.oid);
+    const p = byHead.get(w.oid);
+    const what =
+      w.of === undefined ? `want ${w.oid}` : `${w.oid}, a bottom of ${w.of},`;
+    if (p === undefined)
+      return w.of === undefined
+        ? `${what} heads no pack since`
+        : `${what} is neither its head nor a tip the ref log proves it holds`;
+    const unusable = p.hidden
+      ? "is hidden"
+      : holdsUnreadable(p)
+        ? `holds what a reader mayn't be given (${p.stray?.slice(0, 3).join(", ") ?? "?"})`
+        : p.duplicates > 0
+          ? "holds duplicates"
+          : undefined;
+    if (unusable !== undefined)
+      return `${what} heads ${p.key}, which ${unusable}`;
+    queue.push(
+      ...(p.cut?.bottom ?? [])
+        .filter((b) => !holds.has(b))
+        .map((oid) => ({ oid, of: p.key })),
+    );
+  }
+  return "more than a stream's bounds";
 }
 
 /** The ready rest beside `base`, and the packs since it, when they hold every want (covered). */
@@ -262,18 +359,14 @@ function restCovered(
   const heads = CoverSql.selectCoverHeads(sql, cover.id);
   const held = new Set(heads);
   if (wants.every((w) => held.has(w))) return { base, rest: cover, since: [] };
-  const built = new Set(cover.packs);
-  const stream = planStream(
-    packs.filter((p) => !built.has(p.key)),
-    wants,
-    heads,
-  );
+  // Kept, and another built beside it when none stream: say why (streamSince), since a busy
+  // repository that does this on every clone builds a whole-history pack each time.
+  const stream = streamSince(sql, cover, packs, wants, heads);
+  if (stream === undefined) return undefined;
   const stored = base === undefined ? 1 : 2;
-  if (stream === undefined || stream.packs.length + stored > MAX_STREAM_PACKS) {
-    // Kept, and another built beside it: say why, since a busy repository that does this on every
-    // clone builds a whole-history pack each time.
+  if (stream.packs.length + stored > MAX_STREAM_PACKS) {
     console.info(
-      `packs: cover ${cover.key} not served: ${stream === undefined ? `the ${String(packs.length - built.size)} packs since don't stream from its heads` : `${String(stream.packs.length)} packs since it, more than a clone streams beside it`}`,
+      `packs: cover ${cover.key} not served: ${String(stream.packs.length)} packs since it, more than a clone streams beside it`,
     );
     return undefined;
   }
@@ -1298,6 +1391,7 @@ export type {
 };
 export {
   ask,
+  renewDue,
   bound,
   concatBytes,
   concatOf,

@@ -4,9 +4,11 @@
  * on it, what else is under way, what the agents are assuming, and what's ready for the viewer.
  * Nothing here is worked out by guessing: it's the issue files, or it's an agent's own words.
  *
- * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later.
+ * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later. Only
+ * "I'm caught up" moves the viewer's marker (standing/caught-up.ts).
  *
- * Subrequests, at most 12: the repository (2), then lib/standing/read.ts (10). What agents spent
+ * Subrequests, at most 14: the shell's two, the repository (2), then lib/standing/read.ts (10). "Since you were last
+ * caught up" is a server island too (components/standing/SinceCaughtUp.astro), for someone signed in. What agents spent
  * here comes as a server island of its own (components/standing/Spent.astro), with its own budget,
  * and only for someone signed in: a stranger sees no money.
  */
@@ -16,7 +18,9 @@ import Who from "../../../components/Who.astro";
 import Asked from "../../../components/standing/Asked.astro";
 import Belief from "../../../components/standing/Belief.astro";
 import Said from "../../../components/standing/Said.astro";
+import AssumingOf from "../../../components/standing/AssumingOf.astro";
 import Spent from "../../../components/standing/Spent.astro";
+import SinceCaughtUp from "../../../components/standing/SinceCaughtUp.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { titleOf } from "../../../lib/board-order";
 import {
@@ -35,6 +39,8 @@ import { readStanding } from "../../../lib/standing/read";
 import { runOf } from "../../../lib/standing/run";
 import {
   awayGroups,
+  byAgent,
+  isOld,
   orderWords,
   type NamedIssue,
 } from "../../../lib/standing/standing";
@@ -69,6 +75,8 @@ const {
   issueTitle,
 } = data;
 
+/** The page's one now, for what reads as an agent's last word. */
+const now = Date.now();
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
 const shown = rows.filter((r, i) => i < LISTED || r.on.length > 0);
@@ -90,7 +98,10 @@ const names = (ids: readonly number[]) =>
     ),
   ].join(", ");
 
-const folded = assuming.slice(OPEN);
+/** The beliefs by agent, so the section shows the spread of agents, not one agent's list. */
+const agentsAssuming = byAgent(assuming);
+const folded = agentsAssuming.slice(OPEN);
+const foldedBeliefs = folded.reduce((n, g) => n + g.beliefs.length, 0);
 /** Of what the viewer asked, how many show before the rest fold. */
 const ASKED = 3;
 const askedShown = (a: (typeof asked)[number]) => ({
@@ -143,6 +154,18 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   if (i === null || !mayRead(i.repoId)) return null;
   const where = i.repoId === found.repoId ? name : i.repo;
   const done = closedCard(i);
+  // A status that names "owner/repo:359" means issue #359, written as a path; shown bare it read as
+  // a stray number (design-head, live).
+  const number = "path" in i && /^\d+$/.test(i.path) ? Number(i.path) : null;
+  if (number !== null) {
+    const titled = where === name ? issueTitle(number) : undefined;
+    return {
+      href: issuePath(where, number),
+      text: titled === undefined ? `#${number}` : `#${number} ${titled}`,
+      where: where === name ? null : where,
+      closed: done !== undefined,
+    };
+  }
   return "path" in i
     ? {
         href: issueFilePath(where, i.path),
@@ -212,6 +235,24 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
       )}
     </header>
 
+    {signedIn && (
+      <SinceCaughtUp
+        server:defer
+        repoId={found.repoId}
+        repo={name}
+        branch={found.detail.defaultBranch}
+        at={data.caughtUpAt}
+        closed={data.closedRecent}
+        over={data.over.map((o) => {
+          const u = who(o.agentId);
+          return {
+            ...o,
+            name: agentShown(u.login, u.agent_owner?.login ?? name.split("/")[0]),
+          };
+        })}
+      />
+    )}
+
     {nothing && (
       <Blankslate icon="project" title="Nothing here yet">When there's a card on{" "}
         <a href={boardPath(name)}>the board</a>, or an agent says what it's on,
@@ -236,6 +277,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
                   text={o.said.text}
                   at={o.said.at}
                   run={runOf(o.said)}
+                  old={isOld(o.said.at, r.card.changedAt, now)}
                 />
               ))}
               {r.on.length > ON_CARD && (
@@ -251,6 +293,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
                         text={o.said.text}
                         at={o.said.at}
                         run={runOf(o.said)}
+                        old={isOld(o.said.at, r.card.changedAt, now)}
                       />
                     ))}
                   </div>
@@ -301,42 +344,20 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             : "What the agents are assuming"}
         </h2>
         <ul class="sheet">
-          {assuming.slice(0, OPEN).map((a) => (
-            <li
-              class="st-card"
-              id={`said-${a.agentId}-${a.said.id}-${a.index}`}
-            >
-              <Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>
-                {a.card !== null && (
-                  <p class="meta-line ink-links">
-                    For{" "}
-                    <a href={issueFilePath(name, a.card.path)}>
-                      {a.card.title}
-                    </a>
-                  </p>
-                )}
-              </Said>
-            </li>
+          {agentsAssuming.slice(0, OPEN).map((g) => (
+            <li class="st-card"><AssumingOf g={g} agent={who(g.agentId)} cardHref={g.card === null ? undefined : issueFilePath(name, g.card.path)} /></li>
           ))}
         </ul>
-        {assuming.length > OPEN && (
+        {agentsAssuming.length > OPEN && (
           <details class="st-rest">
             <summary>
-              {folded.length} more, from {names(folded.map((a) => a.agentId))}
+              {foldedBeliefs} more from{" "}
+              {plural(folded.length, "agent")}
             </summary>
+            <p class="st-rest-names">{names(folded.map((g) => g.agentId))}</p>
             <ul class="sheet">
-              {folded.map((a) => (
-                <li
-                  class="st-card"
-                  id={`said-${a.agentId}-${a.said.id}-${a.index}`}
-                >
-                  <Said
-                    agent={who(a.agentId)}
-                    text={a.text}
-                    at={a.said.at}
-                    assumed
-                  />
-                </li>
+              {folded.map((g) => (
+                <li class="st-card"><AssumingOf g={g} agent={who(g.agentId)} cardHref={g.card === null ? undefined : issueFilePath(name, g.card.path)} /></li>
               ))}
             </ul>
           </details>
@@ -346,7 +367,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
 
     {asked.length > 0 && (
       <section class="st-sec" aria-labelledby="asked-h">
-        <h2 id="asked-h">What you asked them</h2>
+        <h2 id="asked-h">What you said to them</h2>
         <ul class="sheet">
           {asked.slice(0, ASKED).map((a) => (
             <li class="st-card">
@@ -444,10 +465,10 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
         )}
         {also.length > ALSO && (
           <details class="st-rest">
-            <summary>
-              {also.length - ALSO} more, from{" "}
+            <summary>{plural(also.length - ALSO, "more agent")}</summary>
+            <p class="st-rest-names">
               {names(also.slice(ALSO).map((a) => a.agentId))}
-            </summary>
+            </p>
             <ul class="sheet">
               {also.slice(ALSO).map((a) => {
                 const to = linkOf(a.said.issue, a.card?.title);
@@ -573,6 +594,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   .st-rests { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
   .st-more, .st-quiet { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .st-rest summary { cursor: pointer; font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .st-rest-names { margin: var(--space-2) 0 0; padding-inline: var(--head-inset); font-size: var(--text-sm); color: var(--fg-muted); }
   .st-rest-in { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
   .st-rest .sheet { margin-top: var(--space-3); }
 </style>

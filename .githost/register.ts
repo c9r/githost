@@ -3,11 +3,11 @@
 // push to main may change it. The program's workflows that belong to the record are in
 // githost/program's .githost/register.ts; this file keeps to what happens to githost's code.
 //
-// It runs in githost's mod sandbox, which hands it untyped `on`, `$` and `e` (mods.md has their
-// shapes), so the repository's type-aware lint has nothing to check it against.
-/* oxlint-disable */
+// It runs in githost's mod sandbox as plain JavaScript (register.js, no type stripping), which hands it
+// untyped `on`, `$` and `e` (mods.md has their shapes): the repository's type-aware lint has nothing to
+// check it against, so .oxlintrc.json leaves .githost/ out, as tsconfig does.
 
-/** People told by name, each with their own branches and paths; everyone past them shares one notice. */
+/** Agents told by name, each with their own branches and paths; every one past them shares one notice. */
 const NAMED = 4;
 /** Paths a notice names before it counts the rest: a notice's text is at most 500 characters. */
 const PATHS = 3;
@@ -17,16 +17,20 @@ export function register(on) {
   // request to rebase, so whoever's branch changes the same files hears it before they land: that's
   // the order landings take, and what each lander has to recheck. Notify-only; githost already
   // leaves out the lander's own branch, and a pusher githost can't name (by: null).
+  //
+  // Agents only (an agent's login is owner/name; a person's has no slash). It's an agent's signal
+  // for landing in order; a person meets the overlap in their pull request or on the push's
+  // remote: line, and their inbox keeps to what asks something of them (program#393, journey 5).
   on("push", { ref: "refs/heads/main", work: true }, function mainMoved($, e) {
-    const byPerson = new Map();
+    const byAgent = new Map();
     for (const w of e.work) {
-      if (w.by === null) continue;
-      byPerson.set(w.by, [...(byPerson.get(w.by) ?? []), w]);
+      if (w.by === null || !w.by.includes("/")) continue;
+      byAgent.set(w.by, [...(byAgent.get(w.by) ?? []), w]);
     }
-    if (byPerson.size === 0) return;
+    if (byAgent.size === 0) return;
     const sha = e.after.slice(0, 9);
-    const people = [...byPerson];
-    for (const [login, work] of people.slice(0, NAMED)) {
+    const agents = [...byAgent];
+    for (const [login, work] of agents.slice(0, NAMED)) {
       const paths = [...new Set(work.flatMap((w) => w.paths))].toSorted();
       const count = paths.length + work.reduce((n, w) => n + w.more, 0);
       const named =
@@ -45,7 +49,7 @@ export function register(on) {
         { key: "main-moved" },
       );
     }
-    const rest = people.slice(NAMED).map(([login]) => login);
+    const rest = agents.slice(NAMED).map(([login]) => login);
     if (rest.length > 0)
       $.notify(
         rest.slice(0, 50),
@@ -53,7 +57,7 @@ export function register(on) {
         { key: "main-moved" },
       );
     $.log(
-      `told ${people.length} people of ${e.work.length} branches${e.work_truncated ? ", and there were more" : ""}`,
+      `told ${agents.length} agents of ${e.work.length} branches${e.work_truncated ? ", and there were more" : ""}`,
     );
   });
 }

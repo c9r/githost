@@ -385,6 +385,7 @@ fn committed(dir: &Path) -> bool {
         return false;
     };
     std::process::Command::new("git")
+        .args(crate::clones::UNTRUSTED)
         .arg("-C")
         .arg(parent)
         .args(["ls-files", "-z", "--"])
@@ -1337,6 +1338,12 @@ mod tests {
         work
     }
 
+    /// What githostd's git needs to reach these tests' origins, local paths, which it refuses in
+    /// an agent's clone (`clones::PROTOCOLS`).
+    fn local_origin() -> [(String, String); 1] {
+        [("GIT_ALLOW_PROTOCOL".into(), "file".into())]
+    }
+
     fn lean(root: &Path, base: &Path, store: &Fake) -> Memory {
         Memory::new(root, vec![], Box::new(store.clone()))
             .lean_clones(&format!("file://{}", base.display()))
@@ -1359,7 +1366,7 @@ mod tests {
         let g = home.join("work/.git");
         assert_eq!(back.waiting_clones(), vec![g.clone()]);
         assert!(
-            crate::clones::wake(&g, &[], crate::clones::FETCH_LIMIT)
+            crate::clones::wake(&g, &local_origin(), crate::clones::FETCH_LIMIT)
                 .unwrap()
                 .is_empty()
         );
@@ -1402,7 +1409,7 @@ mod tests {
         back.restore().unwrap();
         let g = home.join("work/.git");
         assert!(
-            crate::clones::wake(&g, &[], crate::clones::FETCH_LIMIT)
+            crate::clones::wake(&g, &local_origin(), crate::clones::FETCH_LIMIT)
                 .unwrap()
                 .is_empty()
         );
@@ -1443,7 +1450,7 @@ mod tests {
         let mut back = lean(&home, &base, &store);
         back.restore().unwrap();
         let g = home.join("work/.git");
-        let said = crate::clones::wake(&g, &[], crate::clones::FETCH_LIMIT).unwrap();
+        let said = crate::clones::wake(&g, &local_origin(), crate::clones::FETCH_LIMIT).unwrap();
         assert!(back.waiting_clones().is_empty());
         let note = crate::clones::lost(&g, &said);
         assert!(note.contains(&two) && note.contains(&mine), "{note}");
@@ -1488,12 +1495,7 @@ mod tests {
             };
             fs::write(g.join("config"), c.replace(from, to)).unwrap();
         };
-        let env = [
-            ("GIT_CONFIG_COUNT", "1"),
-            ("GIT_CONFIG_KEY_0", "protocol.ext.allow"),
-            ("GIT_CONFIG_VALUE_0", "always"),
-        ]
-        .map(|(k, v)| (k.to_string(), v.to_string()));
+        let env = [("GIT_ALLOW_PROTOCOL", "ext:file")].map(|(k, v)| (k.to_string(), v.to_string()));
         set_url("ext::sleep 60");
         crate::clones::wake(&g, &env, Duration::from_secs(1)).unwrap_err();
         assert_eq!(back.waiting_clones(), vec![g.clone()]);
@@ -1534,12 +1536,7 @@ mod tests {
             "ext::sleep 60",
         );
         fs::write(g.join("config"), config).unwrap();
-        let env = [
-            ("GIT_CONFIG_COUNT", "1"),
-            ("GIT_CONFIG_KEY_0", "protocol.ext.allow"),
-            ("GIT_CONFIG_VALUE_0", "always"),
-        ]
-        .map(|(k, v)| (k.to_string(), v.to_string()));
+        let env = [("GIT_ALLOW_PROTOCOL", "ext:file")].map(|(k, v)| (k.to_string(), v.to_string()));
         let began = std::time::Instant::now();
         let e = crate::clones::wake(&g, &env, Duration::from_secs(1)).unwrap_err();
         assert!(
@@ -1587,7 +1584,7 @@ mod tests {
         );
         fs::write(g.join("config"), config).unwrap();
         assert!(
-            crate::clones::wake(&g, &[], crate::clones::FETCH_LIMIT)
+            crate::clones::wake(&g, &local_origin(), crate::clones::FETCH_LIMIT)
                 .unwrap()
                 .is_empty()
         );

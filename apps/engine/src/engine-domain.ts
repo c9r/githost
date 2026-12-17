@@ -86,7 +86,6 @@ import {
   pollDelay,
 } from "./job-poll.ts";
 import {
-  PART,
   packKey,
   readWhole,
   sliced,
@@ -389,11 +388,13 @@ function jobOf(raw: unknown, v: Verified): Job {
           !coverPrefix(prefix, v.claim.repo) ||
           typeof size !== "number" ||
           !Number.isSafeInteger(size) ||
-          size < 1 ||
-          size > PART
+          size < 1
         )
+          // A part's size has no most (flight.rs part_size, cover-ops.ts coverPartSize): one past
+          // PART goes up as a multipart object (flight-bounds.ts PIECE_BYTES). Capped at PART here,
+          // every cover past 16 × 64 MiB was refused before it started (r112, 2026-12-17).
           return bad(
-            "A cover's flight is {prefix: <repo>/cover-<name>, size: 1 to PART}",
+            "A cover's flight is {prefix: <repo>/cover-<name>, size: a positive whole number}",
           );
         const sources = sourcesOf(
           typeof flight === "object" && flight !== null
@@ -661,8 +662,23 @@ function coverResult(value: unknown): CoverResult | undefined {
   const bytes: unknown = Reflect.get(value, "bytes");
   if (typeof key !== "string" || !count(objects) || !count(bytes))
     return undefined;
+  const reheaded = Reflect.get(value, "reheaded") === true;
+  // Its timings ride along when they're counts (the repository logs them); else they're left out.
+  const msRaw: unknown = Reflect.get(value, "ms");
+  const t = (k: string): unknown =>
+    typeof msRaw === "object" && msRaw !== null
+      ? Reflect.get(msRaw, k)
+      : undefined;
+  const fill = t("fill");
+  const wait = t("wait");
+  const build = t("build");
+  const ms =
+    count(fill) && count(wait) && count(build)
+      ? { ms: { fill, wait, build } }
+      : {};
   const parted: unknown = Reflect.get(value, "parted");
-  if (parted === undefined) return { key, objects, bytes };
+  const rh = reheaded ? { reheaded: true as const } : {};
+  if (parted === undefined) return { key, objects, bytes, ...ms, ...rh };
   const prefix: unknown =
     typeof parted === "object" && parted !== null
       ? Reflect.get(parted, "prefix")
@@ -681,7 +697,14 @@ function coverResult(value: unknown): CoverResult | undefined {
     parts > 0 &&
     count(total) &&
     total === bytes
-    ? { key, objects, bytes, parted: { prefix, parts, total } }
+    ? {
+        key,
+        objects,
+        bytes,
+        parted: { prefix, parts, total },
+        ...ms,
+        ...rh,
+      }
     : undefined;
 }
 
@@ -1258,14 +1281,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         .map(([p, g]) => `${p}:${g}`)
         .join(","),
     });
+    /** The job's packs as RepoDomain counted them: what a cover's flight is admitted by before its fill. */
+    const counts = { objects: 0, bytes: 0 };
     for (const [name, field] of [
       [OBJECTS, "objects"],
       [BYTES, "bytes"],
     ] as const) {
       const n: unknown =
         typeof r === "object" && r !== null ? Reflect.get(r, field) : undefined;
-      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) {
         headers.set(name, String(n));
+        counts[field] = n;
+      }
     }
     // This object holds its call through the job (runJob), so a rewrite answers when it ends
     // (reclaim.rs `wait`), not after its first seconds with a 202.
@@ -1311,9 +1338,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                       ...(job.beyond === undefined
                         ? {}
                         : { haves: [job.beyond.tip], exclude: job.beyond.key }),
+                      // With the packs' counts, so the engine begins the flight (and its
+                      // followers hear it) before it fills them (cover.rs flown).
                       ...(job.flight === undefined
                         ? {}
-                        : { flight: job.flight }),
+                        : { flight: { ...job.flight, ...counts } }),
                     },
                     rootsKey: job.rootsKey,
                   }
@@ -2240,7 +2269,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return {
       name: "EngineDomain",
       out: {
-        host: EGRESS_HOST,
+        hosts: [EGRESS_HOST],
         // The Container's only way out: EngineEgress, with this repository in its props.
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");

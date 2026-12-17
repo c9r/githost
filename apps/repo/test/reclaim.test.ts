@@ -218,6 +218,124 @@ async function step(repoId: number): Promise<void> {
   });
 }
 
+describe("reclaim and repack", () => {
+  it("lets a repack due go between reclaim's jobs, and goes on once it has", async () => {
+    const started: JobRequest[] = [];
+    await repository(9266, 2, started);
+    const ended = (sql: SqlStorage, id: string, kind: string, at: number) =>
+      sql.exec(
+        "INSERT INTO pack_jobs (job_id, kind, state, inputs, output_key, started_at, deadline) VALUES (?, ?, 'swapped', '[]', NULL, ?, ?)",
+        id,
+        kind,
+        at,
+        at + 1,
+      );
+    // A repack marked with no message behind it holds nothing up.
+    await inRepo(9266, (c) => {
+      ended(c.sql, "s-1", "scan", 1);
+      PacksSql.markWork(c.sql, "repack", Date.now());
+    });
+    await step(9266);
+    expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
+    started.length = 0;
+    // The last job was a reclaim step, and a repack is due and queued: reclaim waits its turn.
+    await inRepo(9266, (c) => {
+      c.sql.exec("DELETE FROM pack_jobs");
+      ended(c.sql, "s-1", "scan", 1);
+      QueueSql.enqueue(
+        c.sql,
+        { type: "packs/repack" },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+    });
+    await step(9266);
+    expect(started).toEqual([]);
+    // The repack went (here, as one that ended): reclaim goes now.
+    await inRepo(9266, (c) => {
+      ended(c.sql, "r-1", "repack", 2);
+    });
+    await step(9266);
+    expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
+  });
+
+  it("wakes the reclaim step that let it go first when a repack finds nothing to merge", async () => {
+    await repository(9267, 2, []);
+    await inRepo(9267, async (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.markReclaim(c.sql, Date.now());
+        c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/reclaim'");
+      });
+      await JobsOps.repack(c);
+      expect(queued(c.sql, "packs/reclaim")).toBe(1);
+    });
+  });
+
+  it("marks the visible packs after a hidden one as holding duplicates when a rewrite makes it visible", async () => {
+    const [p0, p1] = await repository(9268, 2, []);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    await inRepo(9268, (c) => {
+      const hidden = "r9268/1700000000005-h.pack";
+      const later = "r9268/1700000000006-later.pack";
+      const cut = { bottom: [], heads: ["a".repeat(40)] };
+      c.storage.transactionSync(() => {
+        listPack(
+          c.sql,
+          {
+            key: hidden,
+            objects: 4,
+            bytes: 400,
+            duplicates: 0,
+            agent: "x",
+            cut: null,
+            merged: null,
+            hidden: true,
+          },
+          1,
+        );
+        // Counted without the hidden pack, as insertPack and a scan count it.
+        listPack(
+          c.sql,
+          {
+            key: later,
+            objects: 4,
+            bytes: 400,
+            duplicates: 0,
+            agent: "x",
+            cut,
+            merged: null,
+          },
+          2,
+        );
+        PacksSql.replaceInPlace(c.sql, hidden, {
+          key: "r9268/1700000000007-out.pack",
+          objects: 3,
+          bytes: 300,
+          deduplicated: 0,
+        });
+      });
+      const byKey = new Map(PacksSql.select(c.sql).map((p) => [p.key, p]));
+      // Older than the hidden pack: counted against it as against any.
+      expect(byKey.get(p0)?.duplicates).toBe(0);
+      expect(byKey.get(later)).toMatchObject({ duplicates: 1, cut });
+      expect(byKey.get("r9268/1700000000007-out.pack")).toMatchObject({
+        duplicates: 0,
+        hidden: false,
+      });
+      // A visible pack's rewrite marks nothing.
+      c.sql.exec("UPDATE packs SET duplicates = 0 WHERE key = ?", later);
+      PacksSql.replaceInPlace(c.sql, p1, {
+        key: "r9268/1700000000008-p1.pack",
+        objects: 9,
+        bytes: 900,
+        deduplicated: 0,
+      });
+      expect(
+        PacksSql.select(c.sql).find((p) => p.key === later)?.duplicates,
+      ).toBe(0);
+    });
+  });
+});
+
 describe("reclaim", () => {
   it("puts a scan's reachable set in force at its swap, beside the packs listed since that may be read whole", async () => {
     const started: JobRequest[] = [];
@@ -408,10 +526,7 @@ describe("reclaim", () => {
       // The branch is deleted: its old tip is kept, and no clone may be streamed the packs now.
       move(c, "refs/heads/topic", oid(3), "0".repeat(40), true);
       const listed = PacksSql.select(c.sql);
-      expect(listed.map((p) => p.stray)).toEqual([
-        ["moved:" + oid(3)],
-        ["moved:" + oid(3)],
-      ]);
+      expect(listed.map((p) => p.stray)).toEqual([["moved"], ["moved"]]);
       // A read by id still may be given the merge, which main reaches.
       expect(ReadableOps.readableFor(c, [merge])).toEqual({
         reach,
@@ -438,8 +553,8 @@ describe("reclaim", () => {
     expect(expired.status).toBe(202);
     await inRepo(9262, (c) => {
       expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([
-        ["moved:" + oid(3), "unknown"],
-        ["moved:" + oid(3), "unknown"],
+        ["moved", "unknown"],
+        ["moved", "unknown"],
       ]);
       expect(ReadableOps.readableFor(c, [merge])).toEqual({
         reach,
@@ -492,9 +607,7 @@ describe("reclaim", () => {
         );
       });
       // Before any scan, a deletion's mark leaves the pack readable by id.
-      expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([
-        ["moved:" + tip],
-      ]);
+      expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([["moved"]]);
       expect(PacksSql.selectReadable(c.sql).fresh).toEqual([p0]);
       const [kept] = c.sql
         .exec<{ seq: number }>("SELECT seq FROM kept_tips")

@@ -31,6 +31,7 @@ import type * as Objects from "./objects.ts";
 import { MAX_UNUSED_BYTES, MAX_UNUSED_OBJECTS } from "./objects.ts";
 import { isOwn, reachOf, tipsOf } from "./objects-own.ts";
 import * as ObjectsSql from "./objects-sql.ts";
+import * as Leaked from "../repo/leaked.ts";
 
 /** Tries before giving up on storage being rewritten, or a ref that keeps moving, under a call. */
 const TRIES = 2;
@@ -161,7 +162,14 @@ async function make(
           strangers,
         },
       );
-      if (!r.ok) return fail(422, "validation", r.message);
+      if (!r.ok) {
+        // Secret scanning: githost's own tokens in what the engine made refuse it, nothing stored, and
+        // their holders' Accounts end them (repo/leaked.ts: 2 subrequests).
+        const leaked = Leaked.foundIn(r.detail);
+        if (leaked !== null)
+          throw await Leaked.refusal(access, leaked, "a git object");
+        return fail(422, "validation", r.message);
+      }
       const { oid, kind, pack, names, value } = r.value;
       const live = receive;
       const done = context.storage.transactionSync(
@@ -342,6 +350,7 @@ async function push(
         propose: { title: null, description: null, topic: null },
         staged: false,
       },
+      // A ref at stored objects brings no pack, so it holds no new token.
       true,
     ),
   );

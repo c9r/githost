@@ -260,8 +260,7 @@ function parentAt(
       return req.from;
     }
     const at = RefsSql.select(sql, "refs/heads/" + req.from)?.oid;
-    if (at === undefined)
-      fail(422, "validation", "from: no branch " + req.from);
+    if (at === undefined) fail(404, "not-found", "from: no branch " + req.from);
     return at;
   }
   if (tip === null) {
@@ -390,6 +389,11 @@ async function commitFiles(
   const { context } = access;
   const { sql } = context;
   const branchRef = checkRequest(req);
+  // Secret scanning, over the request's own bytes before anything is read or reserved: githost's own tokens
+  // in the message or a file refuse the commit, and their holders' Accounts end them (repo/leaked.ts: on a
+  // refusal 2 subrequests, and nothing else is called).
+  const leaked = await Leaked.inFiles(req.message, req.edits);
+  if (leaked !== null) throw await Leaked.refusal(access, leaked, "a commit");
   const ref = onto === null ? branchRef : onto.ref;
   const tipNow = (): Repo.Oid | null =>
     onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);

@@ -2730,9 +2730,11 @@ jobs:
         ["/acceptance/blank/log", "No ref updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
-        // Projects opens on the board: with no project yet it says how one starts, or shows its empty
+        // Projects lists the linked Projects: none yet, and how one is linked.
+        ["/acceptance/blank/projects", "No projects linked to this repository"],
+        // The folders' board: with no project yet it says how one starts, or shows its empty
         // columns; never an error.
-        ["/acceptance/blank/projects", "Board"],
+        ["/acceptance/blank/projects/board", "Board"],
       ];
       for (const [path, text] of blanks) {
         const r = await b.get(path);
@@ -5236,7 +5238,7 @@ jobs:
         name: AGENT_LOGIN("builder"),
         token: builder.token,
       });
-      const page = "/acceptance/starts/projects";
+      const page = "/acceptance/starts/projects/board";
       const form = await wb.get(page);
       expect(
         form.html.includes("Start project"),
@@ -5274,7 +5276,7 @@ jobs:
           again.html.includes("path=field-notes%2FSTATUS.md"),
         `again: ${again.status} ${again.location}`,
       );
-      const blank = await wb.get("/acceptance/blank/projects");
+      const blank = await wb.get("/acceptance/blank/projects/board");
       expect(
         blank.status === 200 && !blank.html.includes("Start project"),
         "an empty repository offers a form that can't work",
@@ -5653,13 +5655,17 @@ jobs:
           "/acceptance/rec/record/projects/maps/notes.md",
           "/acceptance/rec/issues/projects/maps/notes.md",
         ],
-        ["/acceptance/rec/board", "/acceptance/rec/projects"],
+        ["/acceptance/rec/board", "/acceptance/rec/projects/board"],
         [
           "/acceptance/rec/board/projects/maps?by=assignees",
           "/acceptance/rec/projects/projects/maps?by=assignees",
         ],
-        // The board's old addresses under /projects: a project's board is its own address now.
-        ["/acceptance/rec/projects/board", "/acceptance/rec/projects"],
+        // The board's old addresses under /projects: a project's board is its own address now, and
+        // every folder's board is /projects/board (the tab lists the linked Projects).
+        [
+          "/acceptance/rec/projects?layout=table",
+          "/acceptance/rec/projects/board?layout=table",
+        ],
         [
           "/acceptance/rec/projects/projects/maps/board?lanes=assignee",
           "/acceptance/rec/projects/projects/maps?lanes=assignee",
@@ -5671,9 +5677,24 @@ jobs:
           `${from}: ${moved.status} ${moved.location} (wanted 301 ${to})`,
         );
       }
-      // Projects opens on every project's board; its picker offers each project's board, and the
-      // tab is current.
-      const projects = await b.get("/acceptance/rec/projects");
+      // Projects lists the linked Projects (none here), with one line to the folders' board, and
+      // the tab is current.
+      const tab = await b.get("/acceptance/rec/projects");
+      expect(
+        tab.status === 200 &&
+          shows(tab.html, "No projects linked to this repository") &&
+          /href="\/acceptance\/rec\/projects\/board"[^>]*>their own board</.test(
+            tab.html,
+          ) &&
+          /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
+            tab.html,
+          ),
+        `the Projects tab lists linked Projects, with a Folders line: ${tab.status}`,
+      );
+      const tabv = await audit("/acceptance/rec/projects", tab.html);
+      expect(tabv.length === 0, tabv.join("\n    "));
+      // Every folder's board: its picker offers each project's board, and the tab is current.
+      const projects = await b.get("/acceptance/rec/projects/board");
       expect(
         projects.status === 200 &&
           projects.html.includes("ppick-btn") &&
@@ -5684,7 +5705,7 @@ jobs:
           /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
             projects.html,
           ),
-        `the Projects tab opens on the board, with the picker: ${projects.status}`,
+        `the folders' board, with the picker: ${projects.status}`,
       );
       // A project folder named board: its board is …/board/board, its page …/board/overview.
       const folder = await b.get("/acceptance/rec/projects/board/overview");
@@ -5697,7 +5718,10 @@ jobs:
           folderBoard.html.includes("ppick-btn"),
         `a folder named board: its page ${folder.status}, its board ${folderBoard.status}`,
       );
-      const projv = await audit("/acceptance/rec/projects", projects.html);
+      const projv = await audit(
+        "/acceptance/rec/projects/board",
+        projects.html,
+      );
       expect(projv.length === 0, projv.join("\n    "));
       // A repository's root is its Overview, so Code opens at /tree, the files at the top.
       expect(
@@ -5819,6 +5843,46 @@ jobs:
       );
       const v = await audit(standing, r.html);
       expect(v.length === 0, v.join("\n    "));
+
+      // "Since you were last caught up", an island of its own: first with no marker, one line and the
+      // button; then caught up to before the pushes, its worst case, with what landed and who did.
+      const sinceIsland = (html: string) =>
+        /fetch\("(\/_server-islands\/SinceCaughtUp\?[^"]+)"/
+          .exec(html)?.[1]
+          ?.replaceAll("&amp;", "&");
+      const first = sinceIsland(r.html);
+      expect(first !== undefined, "no Since you were last caught up island");
+      const never = await b.get(first);
+      expect(
+        never.status === 200 && never.html.includes("I&#39;m caught up"),
+        `the island before she's ever caught up: ${never.status}`,
+      );
+      const stand = await api<{ id: number }>(
+        "GET",
+        "/api/v3/repos/acceptance/stand",
+      );
+      const caught = await b.post(`${standing}/caught-up`, {
+        at: String(Date.now() - 60 * 60 * 1000),
+        repo: String(stand.id),
+      });
+      expect(
+        caught.status === 303 && caught.location === standing,
+        `I'm caught up: ${caught.status} ${caught.location}`,
+      );
+      const again = await b.get(standing);
+      const since = await b.get(sinceIsland(again.html) ?? "");
+      expect(
+        since.status === 200 &&
+          since.html.includes("Since you were last caught up") &&
+          /landings?<\/a>/.test(since.html) &&
+          since.html.includes("guide"),
+        `what landed since, and who: ${since.status} ${since.html.slice(0, 600)}`,
+      );
+      const sv = await audit(
+        standing,
+        again.html.replace(/<\/main>/, `${since.html}</main>`),
+      );
+      expect(sv.length === 0, sv.join("\n    "));
 
       // Agents: guide is ready for her with its words; builder, an agent of someone else's with
       // nothing open for her, isn't in that group.
@@ -9984,19 +10048,20 @@ jobs:
       );
       v = await audit(`${tab}&fund=1`, (await b.get(`${tab}&fund=1`)).html);
       expect(v.length === 0, `${tab}&fund=1: ${v.join("\n    ")}`);
-      // Stop is one press; the agent's page then says it's asking the runner, and what's being saved.
-      // It lands on the agent's page, which says what it did: no flash.
+      // Stop is one press, and ends the session alone: it lands on the agent's page with a flash that
+      // says so, and the agent isn't suspended (no panel).
       const home = tab.slice(0, tab.indexOf("?"));
       const pressed = await b.post(tab, { action: "stop", session: sid });
       expect(
-        pressed.status === 303 && pressed.location === home,
+        pressed.status === 303 &&
+          (pressed.location ?? "").startsWith(`${home}?done=`),
         `stop: ${pressed.status} ${pressed.location}`,
       );
-      r = await b.get(home);
+      r = await b.get(pressed.location ?? home);
       expect(
-        r.html.includes('id="halt-h"') &&
-          r.html.includes("What it hadn") &&
-          r.html.includes("being saved."),
+        r.html.includes("Its session is ending") &&
+          r.html.includes("suspended.") &&
+          !r.html.includes('id="halt-h"'),
         `${home}: the page doesn't say what Stop did`,
       );
       v = await audit(home, r.html);
@@ -10011,17 +10076,48 @@ jobs:
         r.html.includes("Stopped by ada"),
         `${tab}: the session doesn't say who stopped it`,
       );
-      // Stopped, and Start it again lifts it, resuming the conversation.
+      // Its session ended, it can be started again, and suspended: Suspend… asks why first.
       r = await b.get(home);
       expect(
-        r.html.includes("Stopped.") && r.html.includes("Start it again"),
-        `${home}: the stopped agent offers no Start it again`,
+        !r.html.includes('id="halt-h"') && r.html.includes("Suspend…"),
+        `${home}: the agent whose session stopped offers no Suspend…`,
+      );
+      v = await audit(
+        `${home}?confirm=suspend`,
+        (await b.get(`${home}?confirm=suspend`)).html,
+      );
+      expect(v.length === 0, `${home}?confirm=suspend: ${v.join("\n    ")}`);
+      // Suspended, its page says by whom and why, with Lift… beside it; lifted, it's as it was.
+      const suspended = await b.post(home, {
+        action: "suspend",
+        why: "a web check",
+      });
+      expect(
+        suspended.status === 303 && suspended.location === home,
+        `suspend: ${suspended.status} ${suspended.location}`,
+      );
+      r = await b.get(home);
+      expect(
+        r.html.includes('id="halt-h"') &&
+          r.html.includes("Suspended") &&
+          r.html.includes("a web check") &&
+          r.html.includes("Lift…"),
+        `${home}: the suspended agent's page doesn't say so, with Lift…`,
       );
       v = await audit(
         `${home}?confirm=again`,
         (await b.get(`${home}?confirm=again`)).html,
       );
       expect(v.length === 0, `${home}?confirm=again: ${v.join("\n    ")}`);
+      const lifted = await b.post(home, { action: "again", how: "lift" });
+      expect(
+        lifted.status === 303 && (lifted.location ?? "").includes("done="),
+        `lift: ${lifted.status} ${lifted.location}`,
+      );
+      expect(
+        !(await b.get(home)).html.includes('id="halt-h"'),
+        `${home}: still suspended after Lift`,
+      );
 
       const one = `${list}/${id}`;
       for (const path of [one, `${one}?confirm=remove`]) {
@@ -10723,6 +10819,295 @@ jobs:
       inBudget(`${home}/views/1`, empty);
       v = await audit(`${home}/views/1`, empty.html);
       expect(v.length === 0, v.join("\n    "));
+    },
+  );
+
+  // A repository's Projects tab (program projects/design/projects-ux/VIEWS.md, "Routes"): its linked
+  // Projects as GitHub's tab lists them, recently updated first, searched by title, Open / Closed;
+  // a private one only to the owner's people; the empty state where none is linked; Link a project
+  // for a writer. The folders' board is a line away, at /projects/board.
+  await check(
+    "projects tab: a repository's linked Projects listed and searched; Open and Closed; private ones only to the owner's people; the empty state; Link a project; each axe-clean and in budget",
+    async () => {
+      const routes = pageRoutes(join(root, "apps/web/src/pages"));
+      const inBudget = (path: string, got: Page): void => {
+        const file = must(
+          routes.match(path) ?? undefined,
+          `the page for ${path}`,
+        );
+        const ceiling = must(CEILINGS[file], `${file}'s ceiling`);
+        expect(
+          got.calls <= ceiling,
+          `${path}: ${got.calls} subrequests > ${ceiling}`,
+        );
+      };
+      const gql = async <T>(query: string): Promise<T> => {
+        const r = await api<{ data: T | null; errors?: { message: string }[] }>(
+          "POST",
+          "/api/graphql",
+          { body: { query } },
+        );
+        expect(
+          r.errors === undefined && r.data !== null,
+          `graphql: ${JSON.stringify(r.errors)}`,
+        );
+        return r.data;
+      };
+      await api("POST", "/api/orgs", {
+        body: { login: "pt-org", owners: ["ada"] },
+      });
+      for (const name of ["tab", "bare"])
+        await api("POST", "/api/v3/orgs/pt-org/repos", {
+          body: { name, private: false },
+        });
+      const { organization, repository } = await gql<{
+        organization: { id: string };
+        repository: { id: string };
+      }>(
+        'query{organization(login:"pt-org"){id} repository(owner:"pt-org",name:"tab"){id}}',
+      );
+      const make = async (
+        title: string,
+        set: string,
+      ): Promise<{ id: string; number: number }> => {
+        const made = await gql<{
+          createProjectV2: { projectV2: { id: string; number: number } };
+        }>(
+          `mutation{createProjectV2(input:{ownerId:${JSON.stringify(organization.id)},title:${JSON.stringify(title)}}){projectV2{id number}}}`,
+        );
+        const p = made.createProjectV2.projectV2;
+        if (set !== "")
+          await gql(
+            `mutation{updateProjectV2(input:{projectId:${JSON.stringify(p.id)},${set}}){projectV2{id}}}`,
+          );
+        return p;
+      };
+      const link = (p: { id: string }) =>
+        gql(
+          `mutation{linkProjectV2ToRepository(input:{projectId:${JSON.stringify(p.id)},repositoryId:${JSON.stringify(repository.id)}}){repository{id}}}`,
+        );
+      // Made in this order, so the last made is the most recently updated: Launch week, Old plans
+      // (closed), then Roadmap 2027 (public, with a short description) first.
+      const launch = await make("Launch week", "");
+      const old = await make("Old plans", "closed:true");
+      const roadmap = await make(
+        "Roadmap 2027",
+        'public:true,shortDescription:"What ships when, by quarter"',
+      );
+      await make("Unlinked idea", "");
+      for (const p of [launch, old, roadmap]) await link(p);
+      const tab = "/pt-org/tab/projects";
+      // The list's own rows: Link a project's menu names the owner's Projects too.
+      const rows = (html: string): string =>
+        /<section class="lsheet[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
+      const page = await b.get(tab);
+      expect(page.status === 200, `${tab}: ${page.status}`);
+      const at = (t: string) => rows(page.html).indexOf(`>${t}<`);
+      expect(
+        at("Roadmap 2027") > 0 &&
+          at("Roadmap 2027") < at("Launch week") &&
+          !shows(rows(page.html), "Old plans"),
+        "the open Projects, recently updated first, and not the closed one",
+      );
+      expect(
+        page.html.includes(`href="/orgs/pt-org/projects/${roadmap.number}"`) &&
+          shows(page.html, "What ships when, by quarter") &&
+          shows(page.html, `#${roadmap.number}`) &&
+          shows(page.html, "updated") &&
+          page.html.includes('href="/pt-org"'),
+        "a row's link, short description, number, last update or owner",
+      );
+      expect(
+        /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Open<[\s\S]*?>2<[\s\S]*?>Closed<[\s\S]*?>1</.test(
+          page.html,
+        ),
+        "the Open / Closed toggle, Open chosen, with both counts",
+      );
+      expect(
+        shows(page.html, "Private"),
+        "a private Project isn't marked so for the owner",
+      );
+      expect(
+        /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
+          page.html,
+        ),
+        "the Projects tab isn't current",
+      );
+      expect(
+        !page.html.includes('href="/pt-org/tab/projects/board"'),
+        "a Folders line on a repository with no project folders",
+      );
+      inBudget(tab, page);
+      let v = await audit(tab, page.html);
+      expect(v.length === 0, v.join("\n    "));
+      // Its link opens the Project: a redirect to its first view.
+      const opened = await b.get(`/orgs/pt-org/projects/${roadmap.number}`);
+      expect(
+        opened.status === 302 &&
+          (opened.location ?? "").endsWith(
+            `/orgs/pt-org/projects/${roadmap.number}/views/1`,
+          ),
+        `the row's link: ${opened.status} ${opened.location}`,
+      );
+      // Closed: the closed one.
+      const closedPath = `${tab}?${new URLSearchParams({ query: "is:closed" }).toString()}`;
+      expect(
+        page.html.includes(`href="${closedPath.replace(/&/g, "&amp;")}"`),
+        "the Closed toggle doesn't link is:closed",
+      );
+      const closed = await b.get(closedPath);
+      expect(
+        closed.status === 200 &&
+          shows(rows(closed.html), "Old plans") &&
+          !shows(rows(closed.html), "Launch week") &&
+          /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Closed</.test(
+            closed.html,
+          ),
+        `the closed ones: ${closed.status}`,
+      );
+      inBudget(closedPath, closed);
+      v = await audit(closedPath, closed.html);
+      expect(v.length === 0, v.join("\n    "));
+      // A search by title, in any case; one that matches nothing says so.
+      const searchPath = `${tab}?${new URLSearchParams({ query: "is:open ROADMAP" }).toString()}`;
+      const searched = await b.get(searchPath);
+      expect(
+        searched.status === 200 &&
+          shows(rows(searched.html), "Roadmap 2027") &&
+          !shows(rows(searched.html), "Launch week") &&
+          searched.html.includes('value="is:open ROADMAP"'),
+        `a search: ${searched.status}`,
+      );
+      inBudget(searchPath, searched);
+      v = await audit(searchPath, searched.html);
+      expect(v.length === 0, v.join("\n    "));
+      const nothing = await b.get(
+        `${tab}?${new URLSearchParams({ query: "zebra" }).toString()}`,
+      );
+      expect(
+        nothing.status === 200 &&
+          shows(nothing.html, "No projects match this search"),
+        `a search that matches nothing: ${nothing.status}`,
+      );
+      // A stranger sees the public one only, and no Link a project.
+      const stranger = browser();
+      const seen = await stranger.get(tab);
+      expect(
+        seen.status === 200 &&
+          shows(seen.html, "Roadmap 2027") &&
+          !shows(seen.html, "Launch week") &&
+          !shows(seen.html, "Link a project"),
+        `a stranger's tab: ${seen.status}`,
+      );
+      inBudget(tab, seen);
+      // The empty state, with Link a project for a writer, which offers the owner's open Projects.
+      const barePath = "/pt-org/bare/projects";
+      const bare = await b.get(barePath);
+      expect(
+        bare.status === 200 &&
+          shows(bare.html, "No projects linked to this repository") &&
+          shows(bare.html, "with Link a project.") &&
+          shows(bare.html, "Link a project") &&
+          !bare.html.includes('class="lstate'),
+        `the empty state: ${bare.status}`,
+      );
+      inBudget(barePath, bare);
+      v = await audit(barePath, bare.html);
+      expect(v.length === 0, v.join("\n    "));
+      const offered = must(
+        new RegExp(
+          `name="project" value="(\\d+)"[^>]*>\\s*<input type="hidden" name="title" value="Unlinked idea"`,
+        ).exec(bare.html)?.[1],
+        "Link a project's Unlinked idea",
+      );
+      const linked = await b.post(barePath, {
+        op: "link",
+        project: offered,
+        title: "Unlinked idea",
+      });
+      expect(
+        linked.status === 303 && (linked.location ?? "").startsWith(barePath),
+        `Link a project: ${linked.status} ${linked.location}`,
+      );
+      const after = await b.get(
+        must(linked.location ?? undefined, "where Link a project went"),
+      );
+      expect(
+        shows(after.html, "Linked Unlinked idea.") &&
+          shows(after.html, "Unlinked idea") &&
+          !shows(after.html, "No projects linked to this repository"),
+        "the linked Project isn't listed",
+      );
+      inBudget(barePath, after);
+      // New project: made for the owner and linked here in one post, then its page; listed after.
+      expect(
+        shows(page.html, "New project"),
+        "no New project for someone inside the owner",
+      );
+      const made = await b.post(tab, {
+        op: "create",
+        title: "Made from the tab",
+      });
+      const madeAt = must(made.location ?? undefined, "where New project went");
+      expect(
+        made.status === 303 && /^\/orgs\/pt-org\/projects\/\d+$/.test(madeAt),
+        `New project: ${made.status} ${made.location}`,
+      );
+      inBudget(tab, made);
+      const landed = await b.get(madeAt);
+      expect(
+        landed.status === 302 &&
+          (landed.location ?? "").startsWith(`${madeAt}/views/`),
+        `the new Project's page: ${landed.status} ${landed.location}`,
+      );
+      const withMade = await b.get(tab);
+      expect(
+        shows(rows(withMade.html), "Made from the tab") &&
+          withMade.html.includes(`href="${madeAt}"`),
+        "the new Project isn't listed on the tab",
+      );
+      const unnamed = await b.post(tab, { op: "create", title: " " });
+      expect(
+        unnamed.status === 200 &&
+          shows(unnamed.html, "Give the project a name.") &&
+          shows(unnamed.html, "Not created."),
+        `New project with no name: ${unnamed.status}`,
+      );
+      inBudget(tab, unnamed);
+      // Someone outside the owner gets no New project, and is told so if they post anyway.
+      expect(!shows(seen.html, "New project"), "New project for a stranger");
+      const outsider = browser();
+      await outsider.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const theirs = await outsider.get(tab);
+      expect(
+        theirs.status === 200 && !shows(theirs.html, "New project"),
+        `New project for someone outside the owner: ${theirs.status}`,
+      );
+      const refused = await outsider.post(tab, {
+        op: "create",
+        title: "Not mine to make",
+      });
+      expect(
+        refused.status === 200 &&
+          shows(
+            refused.html.replace(/&#39;|&#x27;/g, "'"),
+            "You can't create projects for pt-org.",
+          ),
+        `an outsider's New project: ${refused.status} ${/rp-new-err[^>]*>([^<]*)/.exec(refused.html)?.[1] ?? ""}`,
+      );
+      inBudget(tab, refused);
+      v = await audit(tab, refused.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The board's old address keys and posts move to the folders' board.
+      const moved = await b.get(`${tab}?layout=table`);
+      expect(
+        moved.status === 301 &&
+          moved.location === "/pt-org/tab/projects/board?layout=table",
+        `an old board address: ${moved.status} ${moved.location}`,
+      );
     },
   );
 
