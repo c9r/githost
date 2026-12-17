@@ -12,6 +12,7 @@ import migration0007 from "../../migrations/tree/0007-work.sql";
 import migration0008 from "../../migrations/tree/0008-retired-by.sql";
 import migration0009 from "../../migrations/tree/0009-retire-gen.sql";
 import migration0010 from "../../migrations/tree/0010-move.sql";
+import migration0011 from "../../migrations/tree/0011-pass-gone.sql";
 import * as Audit from "@githost/lib/audit";
 import * as Agents from "../agents/agents.ts";
 
@@ -27,12 +28,13 @@ const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 8, name: "retired-by", sql: migration0008 },
   { aspect: "tree", version: 9, name: "retire-gen", sql: migration0009 },
   { aspect: "tree", version: 10, name: "move", sql: migration0010 },
+  { aspect: "tree", version: 11, name: "pass-gone", sql: migration0011 },
 ];
 
 const STATE_COLUMNS =
   "listedDirty, markAt, cascadeAt, after, gen, reached, queued, attempt, " +
   "retirePhase, retireAfter, retireGen, reposCursor, moved, handed, revokedByAdmin, rechainAfter, rechainGen, " +
-  "narrowAfter, narrowGen, workPending, workAfter, workHanded, passAfter, passBy, passCause";
+  "narrowAfter, narrowGen, workPending, workAfter, workHanded";
 
 /** Where a retirement's hand-back stands. */
 type RetirePhase = "children" | "repos";
@@ -61,9 +63,6 @@ type StateRow = {
   workPending: number;
   workAfter: string | null;
   workHanded: number;
-  passAfter: number | null;
-  passBy: number | null;
-  passCause: string | null;
 };
 
 /** What a revocation still owes, here. */
@@ -102,12 +101,6 @@ interface TreeState {
   readonly workAfter: string | null;
   /** Assignments, review requests and pull requests handed back so far. */
   readonly workHanded: number;
-  /** Children past this are still to pass up to this stopped agent's creator; null when none are. */
-  readonly passAfter: number | null;
-  /** Who stopped it, for the moves' record. */
-  readonly passBy: number | null;
-  /** The stop's act, which the moves are part of; null: not known. */
-  readonly passCause: Audit.Cause | null;
 }
 
 /** A cause as written here (JSON); null when there's none, or it can't be read. */
@@ -144,9 +137,6 @@ function fromRow(row: StateRow): TreeState {
     workAfter: row.workAfter,
     workHanded: row.workHanded,
     narrowGen: row.narrowGen,
-    passAfter: row.passAfter,
-    passBy: row.passBy,
-    passCause: causeOf(row.passCause),
   };
 }
 
@@ -454,49 +444,6 @@ function advanceRetireWork(
     .toArray();
 }
 
-/** This agent was stopped by `by`, in the act `cause`: its children pass up, from the first. */
-function startPass(
-  sql: SqlStorage,
-  by: number,
-  cause: Audit.Cause | null,
-): void {
-  sql
-    .exec(
-      "UPDATE TreeState SET passAfter = 0, passBy = ?, passCause = ? WHERE id = 1 RETURNING id",
-      by,
-      cause === null ? null : JSON.stringify(cause),
-    )
-    .toArray();
-}
-
-/** A child joined this stopped agent at `childId`: it passes up too, the cursor going back before it. */
-function rewindPass(sql: SqlStorage, childId: number): void {
-  sql
-    .exec(
-      "UPDATE TreeState SET passAfter = min(coalesce(passAfter, ?1), ?1) WHERE id = 1 RETURNING id",
-      childId - 1,
-    )
-    .toArray();
-}
-
-/**
- * A page of children passed up: the cursor at `after`, done when no child is past it, or at once when
- * `end` (it retired or was revoked, and its saga has them).
- */
-function advancePass(sql: SqlStorage, after: number, end: boolean): void {
-  const more =
-    !end &&
-    sql
-      .exec("SELECT childId FROM TreeChild WHERE childId > ? LIMIT 1", after)
-      .toArray().length > 0;
-  sql
-    .exec(
-      "UPDATE TreeState SET passAfter = ? WHERE id = 1 RETURNING id",
-      more ? after : null,
-    )
-    .toArray();
-}
-
 /** A child's move to another creator, as written when it started (TreeMove). */
 interface TreeMove {
   readonly childId: number;
@@ -510,7 +457,7 @@ interface TreeMove {
   readonly grant: Agents.Grant | null;
   /** The child was narrowed to `grant` while this account was still its creator. */
   readonly narrowed: boolean;
-  /** The act that moved it: the reassign's, or the stop's; null: not known. */
+  /** The act that moved it: the reassign's; null: not known. */
   readonly cause: Audit.Cause | null;
 }
 
@@ -700,7 +647,6 @@ export {
   setRetiredBy,
   setRevokedByAdmin,
   advanceNarrow,
-  advancePass,
   dropMove,
   finishMove,
   hasChild,
@@ -708,9 +654,7 @@ export {
   insertMove,
   markNarrowed,
   pageMoves,
-  rewindPass,
   selectMove,
-  startPass,
   startNarrow,
   startRechain,
   startCascade,
