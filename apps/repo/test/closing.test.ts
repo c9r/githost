@@ -125,6 +125,7 @@ function withLog(
         engine,
         directory: {
           ...access.context.ports.directory,
+          placeholders: () => Promise.resolve(new Map()),
           codeOwners: () =>
             Promise.resolve({
               owner: { login: "acme", organization: true },
@@ -800,6 +801,7 @@ describe("closes #n", () => {
             ...logged.context.ports,
             directory: {
               ...logged.context.ports.directory,
+              placeholders: () => Promise.resolve(new Map()),
               codeOwners: (...args) => {
                 reads += 1;
                 return reads === 1
@@ -1005,6 +1007,78 @@ describe("closes #n for issue files", () => {
     expect(out.first.why[0]).toContain("projects/hooks/");
     expect(out.inside).toBe("closed");
     expect(out.queued).toBe("open");
-    expect(out.queuedWhy[0]).toContain("queued work");
+    expect(out.queuedWhy[0]).toContain("can't write here now");
+  });
+
+  it("closes an issue of a folder's Project from a queue's landing on its enqueuer's token as they enqueued (githost#58)", async () => {
+    const TEAM = 71;
+    const out = await withCollab(async (plain) => {
+      const { sql } = plain.context;
+      ProjectItemsSql.setFolder(sql, TEAM, "team");
+      const filed = (title: string): number => {
+        const n = issue(plain, title);
+        ProjectItemsSql.join(sql, n, { projectId: TEAM, itemId: n }, T0);
+        return n;
+      };
+      const covered = filed("Landed on a token for team/");
+      const elsewhere = filed("Landed on a token for other/");
+      const unlimited = filed("Landed on a token with no paths");
+      const access = withLog(
+        plain,
+        chain([
+          commitOf(D, "Closes #" + String(unlimited)),
+          commitOf(C, "Closes #" + String(elsewhere)),
+          commitOf(B, "Closes #" + String(covered)),
+        ]),
+        [],
+      );
+      // The landing as queueApplyLand writes it: queued work (no caller's claims), as the act that
+      // entered it in the queue (merge-queue-ops.ts enqueue).
+      const land = (old: string, next: string, paths: readonly string[]) =>
+        access.context.storage.transactionSync(() =>
+          RefsOps.apply(
+            access,
+            [{ name: "refs/heads/main", old, new: next }],
+            {
+              act: actOf(OWNER, null, { credential: onToken(paths) }),
+              reason: "queue",
+              session: null,
+            },
+            T0,
+            true,
+          ),
+        );
+      const state = (n: number) => IssuesSql.selectRow(sql, n)?.state;
+      const events = (n: number) =>
+        sql
+          .exec<{ actor: number | null; why: string | null }>(
+            "SELECT actor_id AS actor, json_extract(data, '$.heldOpen') AS why FROM issue_events WHERE number = ? AND json_extract(data, '$.event') IN ('referenced', 'closed') ORDER BY rowid",
+            n,
+          )
+          .toArray();
+      move(access, OWNER, "refs/heads/main", ZERO, A);
+      land(A, B, ["team/"]);
+      await drain(access);
+      land(B, C, ["other/"]);
+      await drain(access);
+      land(C, D, []);
+      await drain(access);
+      return {
+        covered: { state: state(covered), events: events(covered) },
+        elsewhere: { state: state(elsewhere), events: events(elsewhere) },
+        unlimited: state(unlimited),
+      };
+    });
+    // A token covering team/ closes it, credited to the enqueuer.
+    expect(out.covered.state).toBe("closed");
+    expect(out.covered.events).toContainEqual({ actor: OWNER, why: null });
+    // A token for other/ holds it open, saying the folder and the token, not queued work.
+    expect(out.elsewhere.state).toBe("open");
+    const why = out.elsewhere.events.map((e) => e.why).find((w) => w !== null);
+    expect(why).toContain("team/");
+    expect(why).toContain("token");
+    expect(why).not.toContain("queued work");
+    // A token with no paths narrows nothing: the role's grants (an admin's) cover the folder.
+    expect(out.unlimited).toBe("closed");
   });
 });

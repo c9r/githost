@@ -20,6 +20,10 @@ import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
 import type * as RunnerQueue from "../src/runner-queue/runner-queue.ts";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type * as OutboxActor from "../src/runner-queue/outbox/outbox-actor.ts";
+import * as OutboxSql from "../src/runner-queue/outbox/outbox-sql.ts";
 import * as SessionsSql from "../src/runner-queue/sessions/sessions-sql.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { ACCOUNTS, type Caller } from "./fixtures/fixture.ts";
@@ -31,6 +35,8 @@ const A = ACCOUNTS;
 
 interface Fakes {
   readonly sent: Inbound.SessionMovedMessage[];
+  /** Each send's message count, in turn. */
+  readonly batches: number[];
   readonly disks: Inbound.RunnerDiskMessage[];
   readonly removed: Inbound.RunnerRemovedMessage[];
   readonly reads: string[];
@@ -56,6 +62,7 @@ interface Fakes {
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
   const f: Fakes = {
     sent: [],
+    batches: [],
     disks: [],
     removed: [],
     reads: [],
@@ -121,6 +128,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       },
       async sendMoves(messages) {
         if (f.failSends) throw new Error("queue unavailable");
+        f.batches.push(messages.length);
         f.sent.push(...messages);
       },
       async sendDisk(message) {
@@ -940,6 +948,63 @@ describe("the outbox", () => {
     ]);
     await drain();
     expect(f.sent).toHaveLength(2);
+  });
+});
+
+describe("the outbox", () => {
+  it("sends what fits a batch's bytes, the rest next, and cuts a move too large for one message", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    // Kept work at the parse caps, in a script of three bytes a character in JSON.
+    const note = "字".repeat(300);
+    const kept = (n: number): RunnerQueue.KeptWork[] =>
+      Array.from({ length: n }, (_, i) => ({
+        repo: "r" + String(i),
+        repository: "ann/r" + String(i),
+        ref: "refs/heads/main",
+        sha: "a".repeat(40),
+        notes: [note, note, note],
+      }));
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        for (const [session, n] of [
+          ["s-1", 30],
+          ["s-2", 30],
+          ["s-3", 30],
+          ["s-4", 50],
+        ] as const)
+          OutboxSql.insertMove(sql, {
+            session,
+            agentId: 901,
+            state: "ended",
+            why: null,
+            nativeId: null,
+            workdir: null,
+            kept: kept(n),
+            until: null,
+          });
+        // As queueSend does: the mark, and the send.
+        if (OutboxSql.markSend(sql))
+          QueueSql.enqueue<OutboxActor.Message>(
+            sql,
+            { type: "outbox/send" },
+            { priority: Queue.PRIORITY_FOREGROUND, scheduled: Date.now() },
+          );
+      },
+    );
+    for (let i = 0; i < 6; i++) await drain();
+    const bytes = (m: unknown): number =>
+      new TextEncoder().encode(JSON.stringify(m)).byteLength;
+    // About 82 KB each for the first three: two fit 200 KB, so the third waits for the next send.
+    expect(f.sent.map((m) => m.session)).toEqual(["s-1", "s-2", "s-3", "s-4"]);
+    expect(f.batches.length).toBeGreaterThan(1);
+    for (const m of f.sent) expect(bytes(m)).toBeLessThanOrEqual(100 * 1024);
+    // The last was over a message: its kept work goes without notes, whole if that fits.
+    const last = f.sent.at(-1);
+    expect(last?.kept?.every((k) => k.notes.length === 0)).toBe(true);
+    expect(last?.state).toBe("ended");
   });
 });
 
