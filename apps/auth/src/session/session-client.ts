@@ -203,6 +203,17 @@ async function sessionMoved(
   });
 }
 
+/** `POST /session/disk`: the agent's container's disk dropped past a mark (auth `runner-queue/moved`). */
+async function runnerDisk(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.RunnerDiskMessage,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/disk", {
+    json: body,
+  });
+}
+
 /** `POST /session/mod`: a repository's mod asked to start the agent (auth `mod-start`). */
 async function startByMod(
   access: Client.AccountAccess,
@@ -394,6 +405,7 @@ export {
   listSessions,
   getSessionToken,
   getEnds,
+  runnerDisk,
   sessionMoved,
   startByMod,
   wakeCheck,
