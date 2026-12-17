@@ -23,6 +23,9 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Events from "../events/events.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import type * as Issues from "../issues/issues.ts";
+import type * as Projects from "../projects/projects.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as ProjectItemsSql from "./project-items-sql.ts";
 
@@ -65,6 +68,9 @@ const CHANGES_FACTS: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "pulls.demilestoned",
   "pulls.restored",
   "pulls.merged",
+  // A card marks a draft (ContentExtras).
+  "pulls.ready_for_review",
+  "pulls.converted_to_draft",
 ]);
 
 /** A sub-issue closing or reopening changes its parent's summary (subIssues.completed) too. */
@@ -128,6 +134,7 @@ async function factsStep(
     repoId: entity.repoId,
     repo: entity.name,
     issue,
+    extras: extrasOf(sql, issue),
   });
   context.storage.transactionSync(() => {
     if (told === "gone")
@@ -140,6 +147,20 @@ async function factsStep(
         status: told.status,
       });
   });
+}
+
+/** What an item keeps beside its issue, read here: its parent's title, and a pull's draft flag. */
+function extrasOf(
+  sql: Repo.Context["sql"],
+  issue: Issues.Val,
+): Projects.ContentExtras {
+  return {
+    parentTitle:
+      issue.parent === null
+        ? null
+        : (IssuesSql.selectRow(sql, issue.parent)?.title ?? null),
+    draft: issue.isPull && PullsSql.selectDraft(sql, issue.number) === true,
+  };
 }
 
 function receiveProjectItemsMessage(
@@ -163,6 +184,7 @@ export type {
   ProjectItemsFactsMessage as FactsMessage,
 };
 export {
+  extrasOf,
   CHANGES_FACTS,
   factsStep,
   projectItemsPolicies as policies,
