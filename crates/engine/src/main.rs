@@ -774,6 +774,9 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             }
         }
         let (key, started) = (r.key.clone(), std::time::Instant::now());
+        // The refs it asks to update, for the done line: a push that moves refs and stores no pack
+        // (a lock's heartbeat, a queue's place) is counted from the log directly.
+        let refs = refs_said(commands.as_ref().map_or(&[][..], |c| &c.commands[..]));
         eprintln!("receive {repo} {key}: start, {} live packs, body {:?} bytes", r.packs.len(), r.body_len);
         // No commands and nothing after them (a lone flush: git with nothing to update): nothing to
         // receive or check, so no fill of the repository's packs either. A cold engine filled
@@ -781,7 +784,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         let empty = !r.stored && commands.as_ref().is_some_and(|c| c.commands.is_empty()) && r.body_len == Some(r.skip_parsed);
         let res = if empty { Ok(ReceiveRes::default()) } else { receive(cfg, &repo, r, req.as_reader()) };
         match &res {
-            Ok(r) => eprintln!("receive {repo} {key}: done in {:?}, {} objects{}", started.elapsed(), r.objects, r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))),
+            Ok(r) => eprintln!(
+                "receive {repo} {key}: done in {:?}, {} objects, {}; refs {refs}{}",
+                started.elapsed(),
+                r.objects,
+                if r.stored { "a pack stored" } else { "no pack stored" },
+                r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))
+            ),
             Err(e) => eprintln!("receive {repo} {key}: failed in {:?}: {}", started.elapsed(), chain(&**e)),
         }
         // A refusal can come before the whole pack was read (past the engine's class, an invalid
@@ -2144,6 +2153,22 @@ struct ReceiveReq {
     /// there, never uploaded, never deleted here (the Repo marks a pack no ref took as garbage), and
     /// the same answer however often it's asked, so a call cut short is retried from R2.
     stored: bool,
+}
+
+/// Most refs a receive's done line names; past it, how many more.
+const REFS_SAID: usize = 8;
+
+/// A push's refs as its done line names them: `refs/heads/main, refs/tags/v1` and "+N more" past
+/// REFS_SAID, or "none" for a push that names none.
+fn refs_said(commands: &[githost_wire::Command]) -> String {
+    if commands.is_empty() {
+        return "none".to_owned();
+    }
+    let mut said = commands.iter().take(REFS_SAID).map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+    if commands.len() > REFS_SAID {
+        said.push_str(&format!(" +{} more", commands.len() - REFS_SAID));
+    }
+    said
 }
 
 #[derive(Serialize, Default)]
@@ -6367,6 +6392,16 @@ mod merge_fetch_tests {
 
     /// Only a whole clone with no restricted reader shares a flight: anything that narrows or thins
     /// the pack, or a reader whose wants are judged, builds its own.
+    #[test]
+    fn a_receives_done_line_names_its_refs_and_how_many_past_the_cap() {
+        let c = |n: &str| githost_wire::Command { old: "0".repeat(40), new: "1".repeat(40), name: n.to_owned() };
+        assert_eq!(refs_said(&[]), "none");
+        assert_eq!(refs_said(&[c("refs/heads/main"), c("refs/tags/v1")]), "refs/heads/main, refs/tags/v1");
+        let many: Vec<_> = (0..REFS_SAID + 3).map(|i| c(&format!("refs/heads/q{i}"))).collect();
+        let said = refs_said(&many);
+        assert!(said.ends_with("refs/heads/q7 +3 more"), "{said}");
+    }
+
     #[test]
     fn only_an_unrestricted_whole_clone_shares_a_flight() {
         let id = ObjectId::from_hex(b"1111111111111111111111111111111111111111").unwrap();
