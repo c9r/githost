@@ -286,7 +286,20 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
         });
       }
 
-      // 5. Code that runs past its box's edge fades there while there's more to scroll to
+      // 5. A folded README (RepoReadme `fold`) that's longer than its fold says so, with a button
+      //    that opens it whole.
+      for (const f of document.querySelectorAll<HTMLElement>("[data-fold]")) {
+        if (f.scrollHeight <= f.clientHeight + 1) continue;
+        f.dataset.long = "";
+        const open = f.parentElement?.querySelector<HTMLButtonElement>("[data-unfold]");
+        open?.addEventListener("click", () => {
+          f.classList.remove("readme-fold");
+          delete f.dataset.long;
+          open.closest("p")?.remove();
+        });
+      }
+
+      // 6. Code that runs past its box's edge fades there while there's more to scroll to
       //    (content.css, .file .body). Where the fade can't follow the scroll by CSS alone (no
       //    scroll-driven animations), this marks the box while it has more to its right.
       if (!CSS.supports("animation-timeline: scroll()")) {
