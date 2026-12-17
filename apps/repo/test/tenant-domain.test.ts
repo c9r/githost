@@ -5943,6 +5943,16 @@ describe("the feed and reviews, as a reader sees them", () => {
         subject: { kind: "ref", id: "refs/heads/carriers" },
         payload: { ref: "refs/heads/carriers", otherRef: "refs/heads/queue" },
       }),
+      // Its push's workflow run, job, check run and suite carry it as their actor, but githost ran
+      // them: listed, they read "queued issue #1215" (githost#80).
+      event(9, 0.4, "runs.requested", { subject: { kind: "run", id: "1214" } }),
+      event(10, 0.3, "jobs.queued", { subject: { kind: "job", id: "1215" } }),
+      event(11, 0.2, "checks.created", {
+        subject: { kind: "check", id: "1215" },
+      }),
+      event(12, 0.1, "suites.completed", {
+        subject: { kind: "suite", id: "536" },
+      }),
     ]);
     const since = await ok(home, "GET", "/statuses/since", agent);
     expect(since).toMatchObject({
