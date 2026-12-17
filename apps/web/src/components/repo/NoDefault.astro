@@ -1,0 +1,39 @@
+---
+/**
+ * A repository whose default branch isn't there (lib/code-home.ts missingDefault): it says so, lists
+ * the branches it does have, each to its files, and tells an administrator where the default is set.
+ * In place of the README and files a default branch would have shown.
+ *
+ * @example <NoDefault name={name} repo={repo} missing="main" refs={refs} />
+ */
+import Icon from "../Icon.astro";
+import type { Ref, RepoDetail } from "../../lib/api";
+import { viewerCan } from "../../lib/can";
+import { branchesPath, refName, repoSettingsPath, treePath } from "../../lib/format";
+interface Props {
+  name: string;
+  repo: RepoDetail;
+  missing: string;
+  refs: readonly Ref[];
+}
+const SHOWN = 8;
+const { name, repo, missing, refs } = Astro.props;
+const heads = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
+const admin = viewerCan(repo, "administration:write");
+---
+<section class="panel panel-pad stack no-default" aria-labelledby="no-default-h">
+  <h2 id="no-default-h" class="no-default-h"><Icon name="git-branch" />There's no branch named <code>{missing}</code></h2>
+  <p class="no-default-p">{missing} is this repository's default branch, but nothing was pushed to it. {heads.length === 1 ? "Its one branch:" : `Its ${String(heads.length)} branches:`}</p>
+  <ul class="no-default-list">
+    {heads.slice(0, SHOWN).map((b) => <li><a class="ref" href={treePath(name, b)}><span class="ref-t">{b}</span></a></li>)}
+  </ul>
+  {heads.length > SHOWN && <p class="small"><a href={branchesPath(name)}>Every branch</a></p>}
+  {admin && <p class="small muted">To make one of them the default, <a href={`${repoSettingsPath(name)}#about-branch`}>change it in Settings</a>; or push {missing}.</p>}
+</section>
+<style>
+  .no-default-h { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-md); }
+  .no-default-h > :global(svg) { color: var(--fg-muted); flex: none; }
+  .no-default-p { margin: 0; }
+  .no-default-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .no-default-list a { text-decoration: none; }
+</style>
