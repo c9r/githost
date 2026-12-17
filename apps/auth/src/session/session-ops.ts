@@ -2717,7 +2717,8 @@ async function sessionToken(
  * engine asks of a container's agent each minute and ends the container itself, since nothing inside
  * one can be relied on to stop. Its own rows: a revoke reaches each agent below at its own object.
  * Also auth's own, for its owner (`budget`), which asks before every call a container makes to Claude.
- * Spent: its own budget, or the one above it that it spends from.
+ * Spent: its own budget, or the one above it that it spends from. And whether its owner runs it
+ * under Remote Control, for the Claude login store's check on every call.
  */
 async function endsOf(access: Account.ContextAccess): Promise<Session.Ends> {
   const { context } = access;

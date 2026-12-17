@@ -397,6 +397,11 @@ interface SessionEnds {
   readonly stoppedAt: number | null;
   /** Its budget ran out, and hasn't been added to since. */
   readonly spentAt: number | null;
+  /**
+   * Its owner runs its sessions under Remote Control (SessionStartBody.remoteControl), as of now: the
+   * Claude login store asks on every call, so turning it off cuts the login at once.
+   */
+  readonly remoteControl: boolean;
 }
 
 /** POST /session/moved: the queue message, as the consumer passes it on. */

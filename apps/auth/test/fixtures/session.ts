@@ -373,8 +373,14 @@ const ends = {
   caller: { kind: "runner", runner: "r1", owner: "person" },
   body: null,
   status: 200,
-  answer: { revokedAt: null, retiredAt: null, stoppedAt: null, spentAt: null },
-  match: ["revokedAt", "retiredAt", "stoppedAt", "spentAt"],
+  answer: {
+    revokedAt: null,
+    retiredAt: null,
+    stoppedAt: null,
+    spentAt: null,
+    remoteControl: false,
+  },
+  match: ["revokedAt", "retiredAt", "stoppedAt", "spentAt", "remoteControl"],
 } satisfies Fixture<null, Session.Ends>;
 
 const usage = {
