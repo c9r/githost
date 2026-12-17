@@ -456,6 +456,11 @@ pub struct Runner {
     untold: Mutex<BTreeSet<String>>,
     /// The helpers' address once bound.
     helper: Mutex<String>,
+    /// Where a sandboxed session's git asks, on Linux: loopback TCP, reached through the sandbox's
+    /// own network proxy, since Linux's sandbox refuses every Unix socket (seccomp can't tell them
+    /// apart by path, so `allowUnixSockets` is ignored there). Empty: the Unix socket, as anywhere
+    /// else.
+    sandbox_helper: Mutex<String>,
     /// Where githost serves MCP, once it has said (`mcp_url`).
     mcp: Mutex<Option<String>>,
     /// Sessions githost has live that can't be resumed here, to report as ended (with why).
@@ -672,6 +677,7 @@ const GITHOSTD_OWN: &[&str] = &[
     "runner-token",
     "githostd.sock",
     "helper-addr",
+    SANDBOX_HELPER_FILE,
     "records.jsonl",
     "browsers.log",
     LEASE_FILE,
@@ -721,7 +727,15 @@ fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
 
 /// What githostd keeps that a session may not even read: its own credential to githost, the
 /// address of the helper that answers for it, and the login's lease.
-const GITHOSTD_SECRET: &[&str] = &["runner-token", "helper-addr", LEASE_FILE];
+const GITHOSTD_SECRET: &[&str] = &[
+    "runner-token",
+    "helper-addr",
+    SANDBOX_HELPER_FILE,
+    LEASE_FILE,
+];
+
+/// Where githostd keeps the sandboxed sessions' helper address (`sandbox_helper`).
+const SANDBOX_HELPER_FILE: &str = "helper-tcp";
 
 /// The host of a URL: `http://login.internal:80/x` is `login.internal`.
 fn host_of(url: &str) -> &str {
@@ -821,6 +835,16 @@ pub fn sandbox_network(host: &str, helper: &str) -> serde_json::Value {
     }
     if loopback || crate::helper::is_tcp(helper) {
         net.insert("allowLocalBinding".into(), json!(true));
+    }
+    // A helper on loopback is reached through the sandbox's proxy, which runs outside it: named
+    // like any host, by its port alone.
+    if let Some(a) = helper.strip_prefix("tcp:") {
+        let mut domains = net
+            .get("allowedDomains")
+            .and_then(|d| d.as_array().cloned())
+            .unwrap_or_default();
+        domains.push(json!(a));
+        net.insert("allowedDomains".into(), json!(domains));
     }
     if !crate::helper::is_tcp(helper) {
         net.insert("allowUnixSockets".into(), json!([helper]));
@@ -1147,6 +1171,7 @@ impl Runner {
             warnings: Mutex::default(),
             untold: Mutex::default(),
             helper: Mutex::default(),
+            sandbox_helper: Mutex::default(),
             mcp: Mutex::default(),
             unresumable: Mutex::default(),
             transcript_at: Mutex::default(),
@@ -1403,13 +1428,52 @@ impl Runner {
             match crate::helper::serve(&a, move |n| me.lookup(n)) {
                 Ok(bound) => {
                     let _ = std::fs::write(&saved, &bound);
+                    let unix = !crate::helper::is_tcp(&bound);
                     *self.helper.lock().unwrap() = bound;
+                    if unix && cfg!(target_os = "linux") {
+                        self.bind_sandbox_helper();
+                    }
                     return Ok(());
                 }
                 Err(e) => last = format!("helpers at {a}: {e}"),
             }
         }
         Err(last)
+    }
+
+    /// The helpers again on loopback TCP, for sandboxed sessions' git on Linux (`sandbox_helper`),
+    /// on the port it had before if it can, so sessions started before a restart still reach it.
+    /// Over TCP the peer's user isn't checked; the nonce, which no sandboxed session can read but
+    /// its own, is what answers. Failing is a warning: those sessions' git then can't fetch.
+    fn bind_sandbox_helper(self: &Arc<Self>) {
+        let saved = self.home.join(SANDBOX_HELPER_FILE);
+        let mut tries = vec!["tcp:127.0.0.1:0".to_string()];
+        if let Ok(prev) = std::fs::read_to_string(&saved) {
+            tries.insert(0, prev.trim().to_string());
+        }
+        let mut last = String::new();
+        for a in tries {
+            let me = self.clone();
+            match crate::helper::serve(&a, move |n| me.lookup(n)) {
+                Ok(bound) => {
+                    let _ = std::fs::write(&saved, &bound);
+                    *self.sandbox_helper.lock().unwrap() = bound;
+                    return;
+                }
+                Err(e) => last = format!("sandboxed sessions' helpers at {a}: {e}"),
+            }
+        }
+        record(&self.home, json!({ "warning": last }));
+    }
+
+    /// Where a session's git asks: the loopback door for a sandboxed one where there is one.
+    fn git_helper_addr(&self, sandboxed: bool) -> String {
+        let tcp = self.sandbox_helper.lock().unwrap().clone();
+        if sandboxed && !tcp.is_empty() {
+            tcp
+        } else {
+            self.helper_addr()
+        }
     }
 
     /// Whether this runner opens the web sign-in door (web_door.rs): only in githost's container,
@@ -1527,7 +1591,14 @@ impl Runner {
         let addr = self.helper_addr();
         let sock = quote(&addr);
         let host = self.cfg.host();
-        let helper = format!("!{exe} credential --socket {sock} --session {}", s.nonce);
+        // Sandboxed: every session outside a container, and one under Remote Control in one.
+        let sandboxed = self.cfg.container.is_none() || s.agent.remote_control;
+        let git_addr = self.git_helper_addr(sandboxed);
+        let helper = format!(
+            "!{exe} credential --socket {} --session {}",
+            quote(&git_addr),
+            s.nonce
+        );
         let email = s.agent.email.clone();
         let name = s.agent.name.clone();
         let mut env = serde_json::Map::new();
@@ -1602,7 +1673,7 @@ impl Runner {
                 // rewrite from a shell.
                 "denyWrite": [s.workdir.join(".claude").display().to_string()]
             },
-            "network": sandbox_network(host, &addr)
+            "network": sandbox_network(host, &git_addr)
         });
         if sandbox["network"]
             .as_object()
@@ -1621,7 +1692,7 @@ impl Runner {
             // The container is the sandbox, but for a session holding the owner's Claude login,
             // whose shell mustn't read it (remote_control_sandbox).
             settings["sandbox"] = if s.agent.remote_control {
-                remote_control_sandbox(&s.workdir, &tmp, host, &addr, &self.person)
+                remote_control_sandbox(&s.workdir, &tmp, host, &git_addr, &self.person)
             } else {
                 json!({ "enabled": false })
             };
@@ -4249,6 +4320,22 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_sandboxed_helper_on_loopback_is_allowed_through_the_proxy_by_its_port_alone() {
+        let n = sandbox_network("https://githost.ai", "tcp:127.0.0.1:7702");
+        assert_eq!(
+            n["allowedDomains"],
+            json!(["githost.ai:443", "127.0.0.1:7702"])
+        );
+        assert!(n.get("allowUnixSockets").is_none(), "{n}");
+        let n = sandbox_network("https://githost.ai", "/srv/p/.githostd/githostd.sock");
+        assert_eq!(n["allowedDomains"], json!(["githost.ai:443"]));
+        assert_eq!(
+            n["allowUnixSockets"],
+            json!(["/srv/p/.githostd/githostd.sock"])
+        );
     }
 
     #[test]
