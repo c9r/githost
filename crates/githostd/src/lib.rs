@@ -13,6 +13,7 @@ pub mod kit;
 pub mod machine_door;
 pub mod memory;
 pub mod runner;
+pub mod secrets;
 pub mod session_env;
 pub mod sweep;
 pub mod trust;

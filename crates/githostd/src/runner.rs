@@ -456,7 +456,8 @@ pub struct Runner {
     untold: Mutex<BTreeSet<String>>,
     /// The helpers' address once bound.
     helper: Mutex<String>,
-    /// The agent's secrets (`secret_env`) and their values, read once at boot.
+    /// The agent's secrets and their values, taken from githostd's environment at startup
+    /// (secrets.rs), none of them a name githostd sets itself.
     secrets: Vec<(String, String)>,
     /// Where githost serves MCP, once it has said (`mcp_url`).
     mcp: Mutex<Option<String>>,
@@ -1060,12 +1061,7 @@ impl Runner {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let login = adopt_login(&home, &person_home());
-        let cfg_secrets: Vec<(String, String)> = cfg
-            .secret_env
-            .iter()
-            .filter(|k| k.as_str() != crate::machine_door::KEY_ENV)
-            .filter_map(|k| std::env::var(k).ok().map(|v| (k.clone(), v)))
-            .collect();
+        let cfg_secrets = crate::secrets::usable(&cfg.pass_env);
         let claude = Claude {
             program: cfg.claude.clone(),
             plugin_dir: cfg.plugin_dir.clone(),
@@ -1456,7 +1452,7 @@ impl Runner {
         // starts (whose environment its sessions' shells have) and the machine door's shell have
         // them. Never in a settings file (`files`).
         // The machine door's key is githostd's alone, whatever pass_env names; the secrets come below.
-        keys.retain(|k| k != crate::machine_door::KEY_ENV && !self.cfg.secret_env.contains(k));
+        keys.retain(|k| k != crate::machine_door::KEY_ENV);
         let mut env: Vec<(String, String)> = keys
             .iter()
             .filter_map(|k| std::env::var(k).ok().map(|v| (k.clone(), v)))
@@ -1570,12 +1566,7 @@ impl Runner {
         }
         // What the runner was told to pass on (pass_env): in a container, the stand-ins for the agent's
         // saved keys. Set here too, not only in the daemon's environment, which may be another's.
-        for k in self
-            .cfg
-            .pass_env
-            .iter()
-            .filter(|k| !self.cfg.secret_env.contains(k))
-        {
+        for k in &self.cfg.pass_env {
             if let Ok(v) = std::env::var(k) {
                 env.insert(k.clone(), v.into());
             }
@@ -4431,10 +4422,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("githostd")).unwrap();
         std::fs::create_dir_all(d.join("work")).unwrap();
-        let cfg = Config {
-            secret_env: vec!["DB_URL".into(), "ANTHROPIC_API_KEY".into()],
-            ..Config::default()
-        };
+        let cfg = Config::default();
         let mut r = Runner::new(d.join("githostd"), cfg, "t", None);
         Arc::get_mut(&mut r).unwrap().secrets = vec![
             ("DB_URL".into(), "postgres://s3cret".into()),
