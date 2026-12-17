@@ -1258,6 +1258,31 @@ void describe("a principal seal carries no authority", () => {
     );
   });
 
+  void it("refuses a token credential's flags in a wrong shape outright, as keys it knows, not as a changeover", async () => {
+    at(T0);
+    const auth = await principalKey();
+    const token = { kind: "token", id: "t1", expiresAt: null };
+    for (const credential of [
+      { ...token, madeSignedIn: false },
+      { ...token, opened: "yes" },
+      { ...token, opened: false, madeSignedIn: true },
+    ])
+      assert.deepEqual(
+        await refusalOf(
+          open(await signRaw(auth, payloadOf(auth, { ...user, credential }))),
+        ),
+        invalid,
+        JSON.stringify(credential),
+      );
+    // Well formed, they open.
+    const opened = { ...token, madeSignedIn: true, opened: true };
+    assert.deepEqual(
+      (await open(await sign(auth, { ...user, credential: opened })))
+        .credential,
+      opened,
+    );
+  });
+
   void it("refuses a principal missing a field: a token's narrowing, its end, its organization, the credential or session", async () => {
     at(T0);
     const auth = await principalKey();
