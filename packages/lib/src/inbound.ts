@@ -122,6 +122,12 @@ interface InboundSessionMovedMessage {
    * Absent from a RunnerQueue older than it.
    */
   readonly remoteControlUrl?: string | null | undefined;
+  /**
+   * The cause this move shares with others, as one key (`runner:<runner>:<report>` for the sessions
+   * one runner's report ended, later `deploy:<version>` and `claude-limit:<until>`): their makers
+   * hear one line for them all (program#393 journey 6). Absent for a move of its own.
+   */
+  readonly incident?: string | undefined;
 }
 
 /**
@@ -406,6 +412,9 @@ function isRunnerRemovedMessage(v: unknown): v is InboundRunnerRemovedMessage {
   );
 }
 
+/** The longest incident key a move carries. */
+const INCIDENT_MAX = 200;
+
 /** Is `v` a message auth's `githost-session-moved` consumer accepts? */
 function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
   return (
@@ -427,7 +436,11 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
       v["until"] === null ||
       (typeof v["until"] === "number" && Number.isSafeInteger(v["until"]))) &&
     (v["remoteControlUrl"] === undefined ||
-      isNullableString(v["remoteControlUrl"]))
+      isNullableString(v["remoteControlUrl"])) &&
+    (v["incident"] === undefined ||
+      (typeof v["incident"] === "string" &&
+        v["incident"] !== "" &&
+        v["incident"].length <= INCIDENT_MAX))
   );
 }
 

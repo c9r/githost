@@ -31,7 +31,7 @@ const READS_ROUTES: readonly Route[] = [
     accepts: [service(FRONTS, "reads")],
     subrequests: 8,
     summary:
-      "The reader's events, merged, newest first (?cursor=&limit=; &wait= with the tail): 4 for a page, and with the long-poll 2 per later probe (3 probes). With ?repoId=, that repository's from its own Tenant, as it ranks the reader (a stranger too). 410 cursor-gone outside the window.",
+      "The reader's events, merged, newest first (?cursor=&limit=, a page to 400, the tail to 100; &wait= with the tail): 4 for a page, and with the long-poll 2 per later probe (3 probes). With ?repoId=, that repository's from its own Tenant, as it ranks the reader (a stranger too). 410 cursor-gone outside the window.",
   },
   {
     aspect: "reads",

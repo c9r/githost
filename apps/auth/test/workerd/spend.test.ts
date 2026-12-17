@@ -32,6 +32,7 @@ import { maxCost } from "@githost/lib/queue-ops";
 import type * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import * as UsageCauseOps from "../../src/usage/usage-cause-ops.ts";
 import * as UsageGoalOps from "../../src/usage/usage-goal-ops.ts";
 import * as UsageOps from "../../src/usage/usage-ops.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -662,6 +663,75 @@ describe("usage", () => {
       notSaid: 120,
       total: 140,
     });
+  });
+
+  it("tells a rule's repository what the sessions it started spent, the whole session long (githost#114)", async () => {
+    await world();
+    const REPO = 4343;
+    const queued = async (): Promise<unknown[]> =>
+      await inAgent(ACCOUNTS.agent, (context) =>
+        context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'usage/cause' ORDER BY messageId",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.payload)),
+      );
+    // Started by hand: no rule to tell.
+    await report([turn("t1", 1, 1)]);
+    expect(await queued()).toEqual([]);
+    const cause: Session.Cause = {
+      kind: "mod",
+      repo: { repoId: REPO, name: "mona/notes" },
+      run: 3,
+      hook: "staleStatus",
+      event: "schedule",
+      subject: { type: "schedule", id: "staleStatus" },
+      by: { accountId: ACCOUNTS.person, login: "mona" },
+      brought: false,
+    };
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.sql.exec(
+        "UPDATE Session SET cause = ? WHERE id = 's1'",
+        JSON.stringify(cause),
+      );
+    });
+    // Queued once however many reports wait on it, and counted after a goal changes too.
+    await report([turn("t2", 2, 3)]);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.sql.exec(
+        "UPDATE Session SET goal = ? WHERE id = 's1'",
+        JSON.stringify({ text: "something else" }),
+      );
+    });
+    await report([turn("t3", 3, 2)]);
+    expect(await queued()).toEqual([
+      {
+        type: "usage/cause",
+        rule: String(REPO) + ":mod:staleStatus",
+        agentId: ACCOUNTS.agent,
+      },
+    ]);
+    await inAgent(ACCOUNTS.agent, async (context) => {
+      await UsageCauseOps.tellCause(context, {
+        type: "usage/cause",
+        rule: String(REPO) + ":mod:staleStatus",
+        agentId: ACCOUNTS.agent,
+      });
+    });
+    const sent = (await sentTo(env.RepoDomain, "r" + String(REPO))).filter(
+      (s) => s.path === "/spend/rule",
+    );
+    expect(sent.map((s) => s.body)).toEqual([
+      {
+        ownerId: ACCOUNTS.person,
+        budgetId: ACCOUNTS.agent,
+        kind: "mod",
+        rule: "staleStatus",
+        microUsd: 100,
+        at: anyNumber,
+      },
+    ]);
   });
 
   it("keeps the session's activity at its latest turn by the turn's own time", async () => {
@@ -2488,12 +2558,20 @@ describe("a call to Claude in githost's container", () => {
       kind: "go",
       budgetId: ACCOUNTS.agent,
     });
-    await inAgent(ACCOUNTS.agent, (context) => {
-      context.storage.transactionSync(() =>
-        BudgetOps.spend(context, 4_000, [], "s1", Date.now()),
-      );
-    });
+    await funded(1e6);
+    await spendMicros(ACCOUNTS.agent, 999_999);
+    // Calls at once don't wait for each other, or hold anything.
+    for (let i = 0; i < 3; i++)
+      expect(await ask(ACCOUNTS.agent)).toEqual({
+        kind: "go",
+        budgetId: ACCOUNTS.agent,
+      });
+    // Each of them counts for what it cost, past the number.
+    for (let i = 0; i < 3; i++) await spendMicros(ACCOUNTS.agent, 50_000);
     expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "spent" });
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ spent: 1_149_999 });
+    await funded(1e6);
+    expect(await ask(ACCOUNTS.agent)).toMatchObject({ kind: "go" });
   });
 
   it("asks the one budget an agent with none of its own spends from, with one call", async () => {

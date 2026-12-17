@@ -330,7 +330,9 @@ void describe("an agent makes, runs and retires another", () => {
       agent: "worker",
       grant: { ...NARROW, repositories: "all", budget_usd: 4 },
     });
-    match(everywhere, /exceeds/);
+    // A person chose the lead's grant, so widening past it is refused as that choice (#105).
+    match(everywhere, /A person chose this grant/);
+    match(everywhere, /repos: all/);
     match(
       await refused(lead, "start_agent", { agent: "worker", grant: NARROW }),
       /budget/,
