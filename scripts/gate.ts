@@ -345,7 +345,7 @@ const opt = (k: string): string | undefined => {
 };
 if (args.includes("--help") || args.includes("-h")) {
   console.log(
-    "usage: node scripts/gate.ts [--all | --only a,b] [--except a,b] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
+    "usage: node scripts/gate.ts [--all | --only a,b | --part a,b] [--except a,b] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
   );
   console.log(
     "  by default, only the suites the change can reach (scripts/gate-reach.ts); --all runs every one",
@@ -372,7 +372,11 @@ if (args.includes("--list")) {
   process.exit(0);
 }
 let chosen = available;
-const only = opt("--only");
+// --part a,b: what --only chooses, but under reach: a suite the change doesn't reach passes as skipped at once.
+// For CI jobs that each run one part of the gate (gate.yml's matrix): a landing that doesn't reach a part's suites
+// costs that job a checkout and nothing more.
+const part = opt("--part");
+const only = opt("--only") ?? part;
 if (only !== undefined) {
   const names = only
     .split(",")
@@ -437,9 +441,12 @@ const all = args.includes("--all");
 const changed = changedFiles();
 const reach = changed === undefined ? undefined : reached(changed);
 const unreached = (s: Suite): string | undefined => {
-  if (all || only !== undefined || reach === undefined) return undefined;
-  // tsc, fmt and lint aren't in EVERY: they read every file, so they always run.
-  const key = EVERY.find((n) => n === (s.group ?? s.name));
+  if (all || (only !== undefined && part === undefined) || reach === undefined)
+    return undefined;
+  // tsc, fmt and lint aren't in EVERY: they read every file, so they always run. unit's parts (unit/1, …) are unit's.
+  const key = EVERY.find(
+    (n) => n === (s.group ?? s.name.replace(/\/\d+$/, "")),
+  );
   if (key === undefined || reach.has(key)) return undefined;
   return "the change doesn't reach it";
 };
