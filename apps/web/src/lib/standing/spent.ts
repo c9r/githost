@@ -20,6 +20,8 @@ export interface Share {
 /** What the viewer may see spent on one issue, its shares largest first. */
 export interface IssueSpent {
   readonly issue: Spend.Issue;
+  /** Its title, as the Repo answers it; null where it has none. */
+  readonly title: string | null;
   readonly microUsd: number;
   readonly shares: readonly Share[];
 }
@@ -50,10 +52,17 @@ export function shownOf(
   const shown = rows.filter(
     (r) => readers.get(r.ownerId)?.has(r.agentId) === true,
   );
-  const perIssue = new Map<string, { issue: Spend.Issue; shares: Share[] }>();
+  const perIssue = new Map<
+    string,
+    { issue: Spend.Issue; title: string | null; shares: Map<number, Share> }
+  >();
   for (const r of shown) {
     const key = keyOf(r.issue);
-    const at = perIssue.get(key) ?? { issue: r.issue, shares: [] };
+    const at = perIssue.get(key) ?? {
+      issue: r.issue,
+      title: r.title,
+      shares: new Map<number, Share>(),
+    };
     const was = at.shares.get(r.agentId);
     at.shares.set(r.agentId, {
       agentId: r.agentId,
@@ -65,11 +74,15 @@ export function shownOf(
   const sum = (shares: readonly { readonly microUsd: number }[]): number =>
     shares.reduce((n, x) => n + x.microUsd, 0);
   const issues = [...perIssue.values()]
-    .map((x) => ({
-      issue: x.issue,
-      microUsd: sum(x.shares),
-      shares: x.shares.toSorted((a, b) => b.microUsd - a.microUsd),
-    }))
+    .map((x) => {
+      const shares = [...x.shares.values()];
+      return {
+        issue: x.issue,
+        title: x.title,
+        microUsd: sum(shares),
+        shares: shares.sort((a, b) => b.microUsd - a.microUsd),
+      };
+    })
     .sort((x, y) => y.microUsd - x.microUsd);
   return {
     issues,

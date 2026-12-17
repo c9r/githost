@@ -1595,6 +1595,7 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
         rows: [
           {
             issue: { number: 1 },
+            title: null,
             agentId: 6,
             budgetId: 5,
             ownerId: 40,
@@ -1603,6 +1604,7 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
           },
           {
             issue: { number: 1 },
+            title: null,
             agentId: 5,
             budgetId: 5,
             ownerId: 40,

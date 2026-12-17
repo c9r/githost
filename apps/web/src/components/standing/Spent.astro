@@ -45,8 +45,8 @@ const who = spent.issues.length === 0 ? null : await people(s, spent.issues.flat
 const elsewhereTotal = elsewhere.reduce((n, i) => n + i.microUsd, 0);
 const linkOf = (i: IssueSpent) =>
   "number" in i.issue
-    ? { href: issuePath(name, i.issue.number), text: `#${i.issue.number}` }
-    : { href: issueFilePath(name, i.issue.path), text: i.issue.path.slice(i.issue.path.lastIndexOf("/") + 1).replace(/\.md$/, "") };
+    ? { href: issuePath(name, i.issue.number), text: i.title ?? `#${i.issue.number}` }
+    : { href: issueFilePath(name, i.issue.path), text: i.title ?? i.issue.path.slice(i.issue.path.lastIndexOf("/") + 1).replace(/\.md$/, "") };
 ---
 {who !== null && (
   <section class="sp-sec" aria-labelledby="spent-h">
@@ -65,7 +65,7 @@ const linkOf = (i: IssueSpent) =>
             </div>
             <ul class="sp-shares">
               {i.shares.slice(0, SHARES).map((x) => { const u = who(x.agentId); return (
-                <li class="sp-row"><span><Who name={u.login} kind={u.type} size={16} saidFor={u.agent_owner?.login} /> <span class="sp-when">· last <Time at={x.lastAt} /></span></span> <span class="sp-amount">{dollars(x.microUsd)}</span></li>
+                <li class="sp-row"><span><Who name={u.login} kind={u.type} size={16} saidFor={u.agent_owner?.login} /> <span class="sp-when">· last <Time at={x.lastAt} /></span></span> {i.shares.length > 1 && <span class="sp-amount">{dollars(x.microUsd)}</span>}</li>
               ); })}
             </ul>
             {i.shares.length > SHARES && <p class="meta-line">and {plural(i.shares.length - SHARES, "more agent")}</p>}

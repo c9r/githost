@@ -16,7 +16,15 @@ const row = (
   agentId: number,
   ownerId: number,
   microUsd: number,
-): Spend.Row => ({ issue, agentId, ownerId, microUsd, turns: 1, lastAt: 1 });
+): Spend.Row => ({
+  issue,
+  title: null,
+  agentId,
+  budgetId: agentId,
+  ownerId,
+  microUsd,
+  at: 1,
+});
 
 const ORG = 10;
 const OTHER = 20;

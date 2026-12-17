@@ -282,15 +282,15 @@ function listSpend(access: Repo.ContextAccess, q: ListQuery): Spend.Rows {
     context,
     kept.map((r) => r.subject),
   );
+  // One read each, inside this object (no subrequest), at most once per issue.
+  const titles = new Map<string, string | null>();
   return {
-    rows: kept.map((r) => ({
-      issue: issueOf(r.issue, files),
-      agentId: r.agentId,
-      ownerId: r.ownerId,
-      microUsd: r.microUsd,
-      turns: r.turns,
-      lastAt: r.lastAt,
-    })),
+    rows: kept.map(({ subject, ...row }) => {
+      const issue = issueOf(subject, files);
+      const title = titles.get(subject) ?? titleOf(context, issue);
+      titles.set(subject, title);
+      return { ...row, issue, title };
+    }),
     more: rows.length > q.limit,
   };
 }

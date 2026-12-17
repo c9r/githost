@@ -45,6 +45,8 @@ interface SpendSpentBody {
  */
 interface SpendRow extends SpendTold {
   readonly issue: SpendIssue;
+  /** The issue's title now; null where it has none. */
+  readonly title: string | null;
   readonly agentId: number;
 }
 
