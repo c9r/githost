@@ -492,8 +492,11 @@ cy opens a pull request into `main` (`POST /api/v3/repos/acceptance/notes/pulls`
 ```
 remote: register.ts's hook decidedBy refused refs/heads/main:
 remote:   decisions/sqlite.md: say who decided it (a decided_by: line in its front matter)
- ! [remote rejected] main -> main (refused by hook decidedBy)
+ ! [remote rejected] main -> main (refused by hook decidedBy: decisions/sqlite.md: say who decided it (a decided_by: line in its front matter))
 ```
+
+The `! [remote rejected]` line carries the refusal's first line (up to 100 characters), so lead with
+what to fix: it's the line that survives when someone pipes `git push` through `tail`.
 
 (git pads `remote:` lines with spaces at the end: trim them before comparing.) With the line added,
 the push lands, and a few seconds later the reaction shows:

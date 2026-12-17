@@ -198,7 +198,9 @@ void test("words from a session that's over, or one the agent has left for anoth
         agentId: 2,
         run: {
           kind: "over",
-          words: "its runner was lost",
+          words: "lost contact with its machine",
+          cause: "machine-lost",
+          next: "restart",
           at: NOW,
           detail: undefined,
         },
@@ -432,6 +434,8 @@ void test("the first line's words", () => {
   const failed = {
     kind: "over",
     words: "its last turn failed",
+    cause: "turn-failed",
+    next: "restart",
     at: NOW,
     detail: "529",
   } as const;
@@ -445,7 +449,14 @@ void test("the first line's words", () => {
           { agentId: 1, run: failed },
           {
             agentId: 2,
-            run: { kind: "over", words: "stopped", at: NOW, detail: undefined },
+            run: {
+              kind: "over",
+              words: "stopped",
+              cause: "stopped",
+              next: "none",
+              at: NOW,
+              detail: undefined,
+            },
           },
           { agentId: 3, run: { kind: "back", at: NOW } },
         ],

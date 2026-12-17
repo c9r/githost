@@ -89,6 +89,11 @@ interface QueuePath {
    * at `groupBase` any more (nothing written).
    */
   applyLand(access: Repo.ContextAccess, ask: LandAsk): "ok" | "moved";
+  /**
+   * Let go of what prepareLand kept for `ask` when it won't apply: a run that stopped before it, or a
+   * step gone stale. A no-op for one that applied (applyLand let go of it).
+   */
+  forgetLand(ask: LandAsk): void;
   /** RefsOps.apply for the queue's refs, inside the caller's transaction, as the enqueuer. */
   writeRefs(
     access: Repo.ContextAccess,
@@ -108,6 +113,7 @@ const unwiredPath: QueuePath = {
   applyLand: () => {
     throw new Error(NOT_WIRED);
   },
+  forgetLand: () => undefined,
   writeRefs: (_access, writes) => {
     if (writes.length > 0) throw new Error(NOT_WIRED);
   },
@@ -118,6 +124,9 @@ const domainPath: QueuePath = {
   group: (access, ask) => MergePath.queueGroup(access, ask),
   prepareLand: (access, ask) => MergePath.queuePrepareLand(access, ask),
   applyLand: (access, ask) => MergePath.queueApplyLand(access, ask),
+  forgetLand: (ask) => {
+    MergePath.queueForgetLand(ask);
+  },
   writeRefs: (access, writes, by, login) => {
     MergePath.queueWriteRefs(access, writes, by, login);
   },
