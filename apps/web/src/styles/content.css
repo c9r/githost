@@ -577,11 +577,13 @@ table.code tr.note td {
 .markdown > :is(p, ul, ol, dl, blockquote, details, h1, h2, h3, h4, h5, h6) {
   max-inline-size: var(--measure);
 }
-.markdown > :first-child { margin-top: 0; }
-.markdown > :last-child { margin-bottom: 0; }
 .markdown :is(p, ul, ol, blockquote, pre, table, hr, .footnote-definition) {
   margin: 0 0 var(--space-4);
 }
+/* After the margins above, which match a body's first and last blocks with the same specificity
+   (the :is() takes its class), so a body ends at its text and not 16px below it. */
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
 .markdown :is(h1, h2, h3, h4, h5, h6) {
   margin: var(--space-5) 0 var(--space-4);
   font-weight: var(--fw-semibold);
