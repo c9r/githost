@@ -12,10 +12,11 @@
 //   them all, and a push walks only its new commits. A force push walks the new tip down to what it
 //   shares with the index; commits that left the branch stay searchable, as main's did.
 // - A step that fails (the engine's log can't page it, a timeout, an engine away) keeps its place
-//   and isn't tried again until HEAD's branch moves past the tip it failed at (failed_tip): a query
-//   doesn't ask for it either. Each try is a whole fill of the repository's packs, 2 GiB and 40 s on
-//   llvm, which every fetch then waited on, every five minutes (plat-git, 2026-12-17). Nothing here holds
-//   a call inside a transaction.
+//   and isn't tried again for RETRY_MS by failures in a row, 1 h, 6 h, then each 24 h, whatever pushes
+//   or queries come meanwhile: each try fills the repository's packs whole, 2 GiB and 40 s on llvm,
+//   whose log can't page at any tip, and a busy repository's pushes would start one each. A transient
+//   failure heals within the hour; a hard one costs a fill a day (plat-git, 2026-12-17). Nothing here
+//   holds a call inside a transaction.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions, CodeEngineCommit } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
@@ -37,6 +38,9 @@ const PAGE = 500;
 const WALK_DELAY_MS = 10_000;
 /** A query that finds the index behind asks for a walk at most this often. */
 const ASK_MS = 10 * 60_000;
+/** After the nth failure in a row, no step for RETRY_MS[n - 1], or RETRY_LAST_MS past them. */
+const RETRY_MS: readonly number[] = [60 * 60_000, 6 * 60 * 60_000];
+const RETRY_LAST_MS = 24 * 60 * 60_000;
 /** As GitHub: only the first 1,000 results of a search are available. */
 const MAX_RESULTS = 1000;
 const PER_PAGE = 30;
@@ -76,10 +80,9 @@ function behindOf(sql: SqlStorage, tip: string | undefined): boolean {
   return w.walkTip !== null || (tip !== undefined && tip !== w.indexedTip);
 }
 
-/** Whether a walk failed at HEAD's branch as it is: none is tried until it moves. */
-function failedAt(sql: SqlStorage, tip: string | undefined): boolean {
-  const { failedTip } = CommitsSql.selectWalk(sql);
-  return failedTip !== null && failedTip === tip;
+/** When a step may be tried after `failures` in a row, from `now`. */
+function retryAfter(failures: number, now: number): number {
+  return now + (RETRY_MS[failures - 1] ?? RETRY_LAST_MS);
 }
 
 /** The step's plan, decided in one transaction: what to read, or nothing. */
@@ -89,15 +92,9 @@ type Plan = {
   readonly hide: readonly string[];
 };
 
-/**
- * The walk in progress, or a new one toward `tip`; undefined when the index is at the tip, or a
- * step failed at it. A tip moved past a failure clears it, and the walk goes on from its place.
- */
+/** The walk in progress, or a new one toward `tip`; undefined when the index is at the tip. */
 function planOf(sql: SqlStorage, tip: string | undefined): Plan | undefined {
-  const was = CommitsSql.selectWalk(sql);
-  if (was.failedTip !== null && was.failedTip === tip) return undefined;
-  const w = was.failedTip === null ? was : { ...was, failedTip: null };
-  if (w !== was) CommitsSql.setWalk(sql, w);
+  const w = CommitsSql.selectWalk(sql);
   const hide = w.indexedTip === null ? [] : [w.indexedTip];
   if (w.walkTip !== null)
     return { walkTip: w.walkTip, frontier: w.frontier, hide };
@@ -109,7 +106,8 @@ function planOf(sql: SqlStorage, tip: string | undefined): Plan | undefined {
 
 /**
  * packs/commits: one step of the walk, one engine call. Nothing due yet, or the index at HEAD's
- * branch, or a step failed at it: nothing. Never throws: a failed step records its tip (failedAt).
+ * branch: nothing; a step due before a failure's retryAt is put off to it. Never throws: a failed
+ * step is put off by RETRY_MS.
  */
 async function walk(context: Repo.Context): Promise<void> {
   const { sql } = context;
@@ -122,6 +120,11 @@ async function walk(context: Repo.Context): Promise<void> {
       return undefined;
     }
     PacksSql.clearWork(sql, COMMITS);
+    const { retryAt } = CommitsSql.selectWalk(sql);
+    if (retryAt !== undefined && retryAt > now) {
+      mark(sql, retryAt);
+      return undefined;
+    }
     return {
       plan: planOf(sql, headTip(sql, context.entity.defaultBranch)),
       packs: PacksSql.select(sql),
@@ -143,13 +146,17 @@ async function walk(context: Repo.Context): Promise<void> {
       throw new Error("the engine's log answered " + String(answer.status));
     commits = answer.value;
   } catch (error) {
-    const tip = context.storage.transactionSync(() => {
-      const at = headTip(sql, context.entity.defaultBranch) ?? walkTip;
-      CommitsSql.setWalk(sql, { ...CommitsSql.selectWalk(sql), failedTip: at });
-      return at;
+    const failed = Date.now();
+    const w = context.storage.transactionSync(() => {
+      const was = CommitsSql.selectWalk(sql);
+      const failures = was.failures + 1;
+      const next = { ...was, failures, retryAt: retryAfter(failures, failed) };
+      CommitsSql.setWalk(sql, next);
+      mark(sql, next.retryAt);
+      return next;
     });
     console.warn(
-      `search: commit walk of r${String(context.entity.repoId)} failed: ${error instanceof Error ? error.message : String(error)}; not tried again until ${tip.slice(0, 12)} moves`,
+      `search: commit walk of r${String(context.entity.repoId)} failed (${String(w.failures)} in a row): ${error instanceof Error ? error.message : String(error)}; tried again in ${String(Math.round((w.retryAt - failed) / 3_600_000))} h`,
     );
     return;
   }
@@ -168,8 +175,14 @@ async function walk(context: Repo.Context): Promise<void> {
     CommitsSql.setWalk(
       sql,
       done
-        ? { indexedTip: walkTip, walkTip: null, frontier: [], failedTip: null }
-        : { ...w, frontier: next },
+        ? {
+            indexedTip: walkTip,
+            walkTip: null,
+            frontier: [],
+            failures: 0,
+            retryAt: undefined,
+          }
+        : { ...w, frontier: next, failures: 0, retryAt: undefined },
     );
     const tip = headTip(sql, context.entity.defaultBranch);
     if (!done || (tip !== undefined && tip !== walkTip)) mark(sql, Date.now());
@@ -200,7 +213,8 @@ function search(
   const { sql } = context;
   const tip = headTip(sql, context.entity.defaultBranch);
   const behind = behindOf(sql, tip);
-  if (behind && !failedAt(sql, tip)) {
+  const { retryAt } = CommitsSql.selectWalk(sql);
+  if (behind && (retryAt === undefined || retryAt <= now)) {
     // No step wanted, or one long overdue (its message dropped): send one now.
     const due = PacksSql.selectWork(sql, COMMITS);
     if (due === undefined || due + ASK_MS <= now) {
