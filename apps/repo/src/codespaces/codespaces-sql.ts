@@ -66,9 +66,8 @@ function selectSecrets(
 }
 
 const countSecrets = (sql: SqlStorage): number =>
-  sql
-    .exec<{ n: number }>("SELECT COUNT(*) AS n FROM codespaces_secrets")
-    .one().n;
+  sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM codespaces_secrets").one()
+    .n;
 
 interface Write {
   readonly name: string;

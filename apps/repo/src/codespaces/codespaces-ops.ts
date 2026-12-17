@@ -11,7 +11,10 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
-import type { DurableObjectStorage, SqlStorage } from "@cloudflare/workers-types";
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import nacl from "tweetnacl";
 import { b64, sealOpen, unb64 } from "../ci/ci-secrets-ops.ts";
 import type { Env } from "../cloudflare.ts";
@@ -71,7 +74,12 @@ async function publicKey(context: Context): Promise<Codespaces.PublicKey> {
   const had = CodespacesSql.selectKey(sql);
   if (
     had !== undefined &&
-    (await openSecret(env.DATA_KEYS, scopeId(scope), had.privateKey, keyUse(scope))) !== null
+    (await openSecret(
+      env.DATA_KEYS,
+      scopeId(scope),
+      had.privateKey,
+      keyUse(scope),
+    )) !== null
   )
     return { keyId: had.keyId, key: had.publicKey };
   const pair = nacl.box.keyPair();
@@ -130,7 +138,9 @@ async function clearOf(
       "encrypted_value is not a sealed box for this level's public key",
     );
   try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(m);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+      m,
+    );
   } catch {
     return invalid("the decrypted secret is not UTF-8");
   }
@@ -273,8 +283,7 @@ function addSelected(context: Context, rawName: string, repoId: number): void {
   const name = accountSecret(context, rawName);
   context.storage.transactionSync(() => {
     if (
-      CodespacesSql.countSelected(context.sql, name) >=
-      Codespaces.MAX_SELECTED
+      CodespacesSql.countSelected(context.sql, name) >= Codespaces.MAX_SELECTED
     )
       invalid(
         "a secret is selected for at most " +

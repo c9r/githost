@@ -47,7 +47,9 @@ const publicKey = async (
   access: Access,
   scope: Codespaces.Scope,
 ): Promise<Codespaces.PublicKey> =>
-  (await call(access, scope, "GET", "/public-key")).json<Codespaces.PublicKey>();
+  (
+    await call(access, scope, "GET", "/public-key")
+  ).json<Codespaces.PublicKey>();
 
 const list = async (
   access: Access,

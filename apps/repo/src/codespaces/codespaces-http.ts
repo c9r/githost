@@ -126,8 +126,7 @@ function startOf(body: Record<string, unknown>): Codespaces.StartQuery {
   const repoId = body["repoId"];
   if (repoId !== null && !isId(repoId))
     invalid("repoId is a repository's id, or null");
-  if (typeof body["private"] !== "boolean")
-    invalid("private is true or false");
+  if (typeof body["private"] !== "boolean") invalid("private is true or false");
   return { repoId: repoId as number | null, private: body["private"] === true };
 }
 
