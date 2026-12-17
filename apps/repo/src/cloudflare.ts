@@ -92,15 +92,6 @@ interface RepoEnv {
    * and every fetch that needs a build goes to the repository's own EngineDomain, as before.
    */
   readonly ENGINE_READERS?: string | undefined;
-  /**
-   * R2's S3 API, so import parts go straight to the packs bucket by presigned URL
-   * (@githost/lib/presign): the account's endpoint and the bucket's name, as vars; an API token's
-   * S3 credentials, as secrets. "" is unset: parts come through RepoService.
-   */
-  readonly R2_S3_ENDPOINT?: string | undefined;
-  readonly R2_BUCKET?: string | undefined;
-  readonly R2_ACCESS_KEY_ID?: string | undefined;
-  readonly R2_SECRET_ACCESS_KEY?: string | undefined;
 }
 
 export type { RepoEnv as Env };

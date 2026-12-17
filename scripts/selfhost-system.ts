@@ -18,7 +18,7 @@
 //   3. secrets: the key set (config/keys.ts) and the instance's own values, kept in the secrets
 //      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
 //      githost-auth.<env>.env, and Stripe's two secrets from the same file when it has them
-//      (billing stays off without); R2's S3 credentials, a bucket-scoped API token
+//      (billing stays off without)
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
 //      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>, which sends
 //      everything to <host>/mcp)
@@ -51,7 +51,7 @@
 // (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -888,8 +888,6 @@ if (newImages.size > 0 && !keepImages)
 step("Secrets");
 // The key set (undefined with --keep-live: the live Workers keep theirs) and this instance's own
 // values, from the secrets folder; keepAll writes them back there.
-const packs = prod.engine.r2.find((b) => b.binding === "packs");
-const packsBucket = packs !== undefined ? rn(packs.name) : undefined;
 let keys: RotatingKeySet | undefined;
 const own: Record<string, string> = {};
 let keepAll = (): void => {};
@@ -962,65 +960,6 @@ else {
     `  billing: ${Object.keys(stripe.values).length > 0 ? `Stripe's secrets (from ${envFileName("auth", env)})` : "off (no Stripe secrets)"}`,
   );
 
-  // R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
-  // its value (R2's S3 secret). Made once and kept; the value never leaves this process.
-  if (packsBucket !== undefined) {
-    const tokenName = `${packsBucket}-s3`;
-    const ours = (
-      await mustJson<{ id: string; name: string }[]>([
-        "accounts",
-        "tokens",
-        "list",
-      ])
-    ).filter((t) => t.name === tokenName);
-    if (
-      kept.R2_ACCESS_KEY_ID !== undefined &&
-      kept.R2_SECRET_ACCESS_KEY !== undefined &&
-      ours.some((t) => t.id === kept.R2_ACCESS_KEY_ID)
-    ) {
-      own.R2_ACCESS_KEY_ID = kept.R2_ACCESS_KEY_ID;
-      own.R2_SECRET_ACCESS_KEY = kept.R2_SECRET_ACCESS_KEY;
-      say(`  R2 S3 credentials: the kept token ${tokenName}`);
-    } else if (plan) say(`  would create the API token ${tokenName}`);
-    else {
-      const r = await must([
-        "accounts",
-        "tokens",
-        "create",
-        "--name",
-        tokenName,
-        "--policies",
-        JSON.stringify([
-          {
-            effect: "allow",
-            // Workers R2 Storage Bucket Item Write: read, write and list objects; nothing else.
-            permission_groups: [{ id: "2efd5506f9c8494dacb1fa10a3e7d5b6" }],
-            resources: {
-              [`com.cloudflare.edge.r2.bucket.${accountId}_default_${packsBucket}`]:
-                "*",
-            },
-          },
-        ]),
-      ]);
-      let t: { id?: unknown; value?: unknown } = {};
-      try {
-        t = JSON.parse(r.stdout) as typeof t;
-      } catch {
-        // Reported below, without the output.
-      }
-      if (typeof t.id !== "string" || typeof t.value !== "string")
-        fail(
-          `cf accounts tokens create (${tokenName}) printed no token id and value.`,
-        );
-      own.R2_ACCESS_KEY_ID = t.id;
-      own.R2_SECRET_ACCESS_KEY = createHash("sha256")
-        .update(t.value)
-        .digest("hex");
-      created.push(`API token ${tokenName}`);
-      say(`  created the API token ${tokenName}`);
-    }
-  }
-
   /** Keep the key set and the instance's own values in the secrets folder. */
   keepAll = (): void => {
     const keepValues: Record<string, string> = {
@@ -1031,8 +970,6 @@ else {
     for (const k of [
       "ADMIN_CLAIM",
       "ACCEPTANCE_TOKEN",
-      "R2_ACCESS_KEY_ID",
-      "R2_SECRET_ACCESS_KEY",
     ])
       if (own[k] !== undefined) keepValues[k] = own[k];
     writeEnvFile(keptFile, keepValues);
@@ -1109,10 +1046,6 @@ for (const w of WORKERS) {
     } else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
     else if (name === "RUNNER_GATEWAY") vars[name] = `https://${host}`;
     else if (name === "VAPID_SUBJECT") vars[name] = `https://${host}`;
-    else if (name === "R2_S3_ENDPOINT")
-      vars[name] = `https://${accountId}.r2.cloudflarestorage.com`;
-    else if (name === "R2_BUCKET" && packsBucket !== undefined)
-      vars[name] = packsBucket;
     else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.

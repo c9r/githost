@@ -84,8 +84,6 @@ export const resources: ResourcesOf = (mode) => {
       "SERVICE_KEYS",
       "DATA_KEYS",
       "VAPID_KEYS",
-      "R2_ACCESS_KEY_ID",
-      "R2_SECRET_ACCESS_KEY",
     ],
     required: ["SERVICE_KEYS", "DATA_KEYS", "VAPID_KEYS"],
     // Its worst route, consumer batch or alarm (src/routes.ts).
@@ -107,9 +105,6 @@ export const resources: ResourcesOf = (mode) => {
       PUSH_ORIGINS: "",
       // What a saved key is sealed to, the engine's public half (config/keys.ts). "": none is kept.
       KEYS_PUBLIC_KEYS: "",
-      // Imports' direct parts (src/imports): "" is unset, and parts come through RepoService.
-      R2_S3_ENDPOINT: "",
-      R2_BUCKET: "",
       // How many readers build fetches (src/git/readers.ts); "" or "0": none, each repository's
       // EngineDomain builds its own.
       ENGINE_READERS: "",
