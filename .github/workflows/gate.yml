@@ -41,7 +41,9 @@ jobs:
   gate:
     name: gate
     if: github.server_url != 'https://github.com'
-    runs-on: githost
+    # standard-4 (4 vCPU): on standard-2 the gate ran from about 30 to over 60 minutes (runner-box, #76),
+    # too slow and too uneven to queue 20 groups behind.
+    runs-on: [githost, standard-4]
     timeout-minutes: 60
     env:
       CARGO_HOME: ${{ vars.CARGO_HOME }}

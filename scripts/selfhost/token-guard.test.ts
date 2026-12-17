@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 import type { Checked } from "./live-check.ts";
-import { guardSignIn, rollBack, rollbackArgs } from "./token-guard.ts";
+import {
+  checkSealed,
+  checkSignedIn,
+  guardSignIn,
+  rollBack,
+  rollbackArgs,
+} from "./token-guard.ts";
 
 const pass: Checked = {
   name: "GET /api/v3/user",
@@ -103,4 +109,59 @@ void test("the way back is the whole earlier version, its objects at once", () =
     args[args.indexOf("--durable-objects-code-update-mode") + 1],
     "immediate",
   );
+});
+
+void describe("checkSealed", () => {
+  void it("names the first sealed call refused", async () => {
+    const refusedRead = await checkSealed("h", "t", {
+      tool: (_h, _t, name) =>
+        Promise.resolve(
+          name === "read_file"
+            ? { ok: false, detail: "The seal's signature doesn't verify" }
+            : { ok: true, text: "{}" },
+        ),
+      lsRemote: () => Promise.resolve({ ok: true, detail: "" }),
+    });
+    assert.deepEqual(
+      [refusedRead.ok, refusedRead.name],
+      [false, "MCP read_file githost/program"],
+    );
+    const refusedGit = await checkSealed("h", "t", {
+      tool: () => Promise.resolve({ ok: true, text: "{}" }),
+      lsRemote: () => Promise.resolve({ ok: false, detail: "401" }),
+    });
+    assert.deepEqual(
+      [refusedGit.ok, refusedGit.name],
+      [false, "git ls-remote githost/program"],
+    );
+  });
+});
+
+void describe("checkSignedIn", () => {
+  const ok = (name: string): Promise<Checked> =>
+    Promise.resolve({ name, ok: true, detail: "" });
+  const bad = (name: string): Promise<Checked> =>
+    Promise.resolve({ name, ok: false, detail: "HTTP 401" });
+  void it("asks the sealed call only once sign-in answers", async () => {
+    const asked: string[] = [];
+    const c = await checkSignedIn("h", "t", {
+      user: () => {
+        asked.push("user");
+        return bad("GET /api/v3/user");
+      },
+      sealed: () => {
+        asked.push("sealed");
+        return ok("MCP whoami");
+      },
+    });
+    assert.deepEqual(asked, ["user"]);
+    assert.equal(c.name, "GET /api/v3/user");
+  });
+  void it("fails on a refused seal when sign-in holds", async () => {
+    const c = await checkSignedIn("h", "t", {
+      user: () => ok("GET /api/v3/user"),
+      sealed: () => bad("MCP whoami"),
+    });
+    assert.deepEqual([c.name, c.ok], ["MCP whoami", false]);
+  });
 });

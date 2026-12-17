@@ -14,6 +14,7 @@ import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminBackup from "./admin/admin-backup.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminCaps from "./admin/admin-caps.ts";
+import * as AdminRefused from "./admin/admin-refused.ts";
 import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminPlaces from "./admin/admin-places.ts";
@@ -244,6 +245,10 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
       : routing.request.method === "POST"
         ? await AdminBackup.postBackup(call)
         : notAllowed();
+  if (s.length === 2 && s[0] === "instance" && s[1] === "deploy")
+    return routing.request.method === "POST"
+      ? await AdminBackup.postDeploy(call)
+      : notAllowed();
   if (s.length === 1 && s[0] === "pitr")
     return routing.request.method === "POST"
       ? await AdminPitr.postPitr(call)
@@ -414,6 +419,21 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await post(() => PrincipalsOps.postImpersonationToken(call, c));
   if (s.length === 2 && a === "admin" && b === "organizations")
     return await post(() => PrincipalsOps.postAdminOrganization(call));
+  // The events an account's Tenant refused, read and applied again (admin/admin-refused.ts).
+  if (
+    a === "admin" &&
+    b === "accounts" &&
+    c !== undefined &&
+    s[3] === "refused" &&
+    (s.length === 4 || (s.length === 5 && s[4] === "replay"))
+  ) {
+    const m = routing.request.method;
+    return s.length === 4 && m === "GET"
+      ? await AdminRefused.getRefused(adminCall(routing), c)
+      : s.length === 5 && m === "POST"
+        ? await AdminRefused.postReplay(adminCall(routing), c)
+        : notAllowed();
+  }
   // An administrator's caps on what one account makes (admin/admin-caps.ts).
   if (
     s.length === 4 &&
@@ -2458,10 +2478,13 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
     return await routeSignInLinks({ ...routing, path });
   if (admin === "admin" && signin === "signin")
     return await routeSignIn({ ...routing, path: p2 });
+  // The instance: its name is auth's (admin-signin.ts), its line on Home the engine's (admin-backup.ts).
   if (admin === "admin" && signin === "instance" && isPathEnd(p2))
     return routing.request.method === "PUT"
       ? await AdminSignIn.putInstance(adminCall(routing))
-      : notAllowed();
+      : routing.request.method === "GET"
+        ? await AdminBackup.getInstance(adminCall(routing))
+        : notAllowed();
   if (admin === "admin") return await routeAdmin({ ...routing, path: p1 });
   return notFound();
 }

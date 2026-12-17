@@ -1082,6 +1082,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           expiresAt: null,
           makesRepos: false,
         },
+        chosen: null,
       } satisfies Agents.GrantAnswer,
     };
   if (s.method === "GET" && s.path === "/plan/usage")
@@ -2118,6 +2119,32 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         state: "active",
       } satisfies Reach.Member,
     };
+  // The events the Tenant refused: one, and its replay applies.
+  if (s.method === "GET" && s.path.startsWith("/ingest/refused"))
+    return {
+      status: 200,
+      body: {
+        refused: [
+          {
+            stream: { kind: "account", id: 9 },
+            seq: 3,
+            type: "account/grant",
+            refused_at: "2026-12-17T10:00:00.000Z",
+            event: { type: "account/grant", seq: 3 },
+          },
+        ],
+        next: null,
+      },
+    };
+  if (s.method === "POST" && s.path === "/ingest/replay")
+    return {
+      status: 200,
+      body: {
+        applied: true,
+        stream: field(s.body, "stream"),
+        seq: field(s.body, "seq"),
+      },
+    };
   // The org's audit log: one repository made by mona, and more before it.
   if (
     s.method === "GET" &&
@@ -2639,6 +2666,7 @@ async function fakeTenant(
         invitations: all.filter((i) => kind === null || i.kind === kind),
         more: false,
         omitted: false,
+        administers: true,
       } satisfies Reach.InvitationsAnswer,
     };
   }
