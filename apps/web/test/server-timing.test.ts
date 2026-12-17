@@ -30,7 +30,8 @@ void test("keeps a header's quoting safe whatever a path holds", () => {
 
 void test("times each Durable Object's and service's call by binding and path, without its query", async () => {
   const budget = new Budget();
-  const answer = (): Promise<Response> => Promise.resolve(new Response("{}"));
+  const answer = (input: string): Promise<Response> =>
+    Promise.resolve(new Response(input));
   const stub = { fetch: answer };
   const env = {
     TenantDomain: { getByName: () => stub },
