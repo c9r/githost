@@ -105,6 +105,8 @@ interface Account {
   owner?: string | null;
   creator?: string | null;
   grant?: unknown;
+  /** The ceiling a person chose for an agent (#105): {by: login, or null for one gone since; at: ISO; grant}, in the grant's names. */
+  chosen?: unknown;
   plan?: { plan: string } | null;
   members?: Member[];
   teams?: Team[];
@@ -999,6 +1001,8 @@ async function* pages<T>(c: Client, path: string | null): AsyncGenerator<T[]> {
 
 // 2: an agent's creator (login) and grant (repositories by owner/name), so a restore rebuilds the
 // agent tree no wider than it was. 1 is still read, failing closed where it can't tell (restoreAccounts).
+// Since 2026-12-17 an agent's line also carries `chosen`, the ceiling a person chose for it, which a
+// restore gives back with its grant; a line without it had none to keep.
 const ACCOUNTS_FORMAT = 2;
 
 /**

@@ -1324,6 +1324,19 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
         permissions: { contents: "write" },
         repositories: ["acceptance/pin"],
       },
+      // The ceiling mona chose, by her login, in the grant's own names (#105).
+      chosen: {
+        by: "mona",
+        at: "2026-12-16T09:00:00.000Z",
+        grant: {
+          permissions: { contents: "read" },
+          repositories: ["acceptance/pin"],
+          refs: null,
+          paths: null,
+          expires_at: "2027-01-01T00:00:00.000Z",
+          make_repositories: false,
+        },
+      },
     });
     // What the export carries, its restore takes as it is.
     const { grant } = r.body as { grant: unknown };
