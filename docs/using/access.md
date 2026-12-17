@@ -193,6 +193,10 @@ and end with a version and an account number) where they shouldn't be, and ends 
   nothing of it is kept. The refusal names the commits and files, never whose token it is or whether
   it works. If it's live, it's being revoked. Take it out of those commits (rewrite them), then push
   again.
+- **In anything else written to a repository:** a commit made through the API (`commit_files`, the
+  contents API, an applied suggestion), a merge or squash githost writes (its message), a fork's sync,
+  and an object made through the git database API. The write is refused the same way, says where the
+  token is, and nothing of it is kept. If it's live, it's being revoked.
 - **In an agent's session transcript.** The token's secret is written over with `*` before the transcript is kept. A
   token of anyone outside the agent's own people (its person and the chain that made it) is revoked at
   once. The agent's own, and its people's, stay working, since an agent shows its own token in its work.
@@ -202,8 +206,8 @@ Whoever holds a revoked token hears it in their Inbox: which token (its name, ne
 was found, and when it was revoked. A private repository is named only to the person who pushed it.
 Anyone else hears it was a repository on githost.
 
-Not yet looked through: commits made through the API (`commit_files`, the contents API), a merge or
-squash githost writes, and imports. A token in one of those isn't found yet.
+Not yet looked through: imports, and a mirror's fetch from its source. A
+token in one of those isn't found yet.
 
 ## Protect a branch
 

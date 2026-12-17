@@ -673,6 +673,11 @@ describe("RepoService POST /git/receive", () => {
     await env.packs.delete(`packs/${key}`);
   });
 
+  /** What a queue's sendBatch answers, for a spy standing in for it. */
+  const QUEUED = {
+    metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+  };
+
   it("refuses a push holding githost credentials whole, kept nowhere, and has them revoked by queue (secret scanning)", async () => {
     const r = await repository("public");
     const sent: unknown[] = [];
@@ -681,6 +686,7 @@ describe("RepoService POST /git/receive", () => {
       .spyOn(queue, "sendBatch")
       .mockImplementation(async (messages) => {
         sent.push(...[...messages].map((m) => m.body));
+        return QUEUED;
       });
     onTestFinished(() => spy.mockRestore());
     const H1 = "1".repeat(64);
@@ -751,6 +757,7 @@ describe("RepoService POST /git/receive", () => {
       .spyOn(env.CredentialLeakedQueue, "sendBatch")
       .mockImplementation(async (messages) => {
         sent.push(...[...messages].map((m) => m.body));
+        return QUEUED;
       });
     onTestFinished(() => spy.mockRestore());
     const H1 = "3".repeat(64);
