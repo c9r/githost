@@ -1,0 +1,155 @@
+// `node --test tests/backup/export-reads.test.ts`: every request a backup makes is one the scheduled
+// backup's seal may make. backupAll runs whole against a small instance of fakes (an account of each
+// kind, an organization with a team, a repository with a pack, a table, an object and
+// keys), and each request it sent is held to the api's own allowlist (isExportRead), so a read added
+// to backup.ts without its EXPORT_READS line, or a line narrowed under a read, fails here in seconds
+// rather than as a refused read in tests/backup/scheduled.ts or a scheduled backup with gaps.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { isExportRead } from "../../apps/api/src/admin/instance-export.ts";
+import {
+  backupAll,
+  type Client,
+  type ReqOptions,
+} from "../../scripts/backup.ts";
+
+const BASE = "http://instance.test";
+const REPO = "/api/repos/acme%2Fpin";
+const EXPORT_ID = "e1";
+const PACK = "abc";
+
+/** A JSON answer. */
+const json = (body: unknown, status = 200): Response =>
+  Response.json(body, { status });
+
+/** A paged list's answer: its rows the first time, none once `after` names the last. */
+const firstPage = (url: URL, rows: unknown[]): Response =>
+  json((url.searchParams.get("after") ?? "") === "" ? rows : []);
+
+/** What the instance answers a backup, by method and path; undefined for anything it doesn't serve. */
+function answer(method: string, url: URL): Response | undefined {
+  const path = url.pathname;
+  const at = `${REPO}/export/${EXPORT_ID}`;
+  if (method === "DELETE" && path === at)
+    return new Response(null, { status: 204 });
+  if (method === "POST" && path === `${REPO}/export`)
+    return json(
+      {
+        id: EXPORT_ID,
+        packs: [{ key: "p1", bytes: PACK.length }],
+        tables: [{ name: "refs", columns: ["name"], rows: 1 }],
+        prefixes: ["blobs/"],
+      },
+      201,
+    );
+  if (method !== "GET") return undefined;
+  switch (path) {
+    case "/api/instance":
+      return json({ version: "v1" });
+    case "/api/admin/signin":
+      return json({
+        name: "instance",
+        join: "invite",
+        domains: [],
+        verifiedEmail: false,
+        invites: [],
+      });
+    case "/api/admin/export/accounts":
+      return json([{ name: "mona" }, { name: "acme" }, { name: "mona/scout" }]);
+    case "/api/admin/accounts/mona":
+      return json({ login: "mona", type: "User" });
+    case "/api/admin/accounts/acme":
+      return json({ login: "acme", type: "Organization" });
+    case "/api/admin/accounts/mona%2Fscout":
+      return json({ login: "mona/scout", type: "Bot" });
+    case "/api/v3/admin/accounts/mona/plan":
+    case "/api/v3/admin/accounts/acme/plan":
+      return json({ assignment: { plan: "free" } });
+    case "/api/orgs/acme/members":
+    case "/api/orgs/acme/teams/core/members":
+      return firstPage(url, [{ login: "mona" }]);
+    case "/api/orgs/acme/teams":
+      return firstPage(url, [{ slug: "core", name: "Core" }]);
+    case "/api/admin/repos":
+      return json([{ full_name: "acme/pin" }]);
+    case at:
+      return json({ id: EXPORT_ID });
+    case `${at}/tables/refs`:
+      return json({ rows: [["main"]], next: null });
+    case `${at}/objects`:
+      return json({ objects: [{ path: "blobs/1" }], cursor: null });
+    case `${at}/object`:
+      return new Response(PACK);
+    case `${at}/collaborators`:
+      return json({ collaborators: [], unnamed: [], next: null });
+    case `${at}/teams`:
+      return json({ teams: [], next: null });
+    case `${at}/shut-out`:
+      return json({ agents: [], unnamed: [], next: null });
+    case `${at}/keys/keys`:
+      return json({ keys: [] });
+    case `${at}/keys/users`:
+    case `${at}/keys/used`:
+      return json({ rows: [], next: null });
+    default:
+      return undefined;
+  }
+}
+
+/** A client of the fake instance that records each request as `METHOD /path` (the path as sent). */
+function fakeClient(): { c: Client; sent: string[] } {
+  const sent: string[] = [];
+  const req = async (
+    method: string,
+    path: string,
+    { ok = [200, 201, 204] }: ReqOptions = {},
+  ): Promise<Response> => {
+    const url = new URL(BASE + path);
+    sent.push(`${method} ${url.pathname}`);
+    const r = answer(method, url) ?? json({ message: "not served here" }, 404);
+    if (!ok.includes(r.status))
+      throw new Error(`${method} ${path}: ${String(r.status)}`);
+    return r;
+  };
+  return {
+    sent,
+    c: {
+      base: BASE,
+      req,
+      json: async <T>(method: string, path: string, opts?: ReqOptions) =>
+        (await (await req(method, path, opts)).json()) as T,
+    },
+  };
+}
+
+void test("every request a whole backup makes is one the scheduled backup's seal may make", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "export-reads-"));
+  try {
+    const { c, sent } = fakeClient();
+    const got = await backupAll(c, dir);
+    // The fakes carried it the whole way: every account, the repository whole, and the version.
+    assert.deepEqual(got, { accounts: 3, done: ["acme/pin"], failed: [] });
+    const manifest = JSON.parse(
+      readFileSync(join(dir, "backup.json"), "utf8"),
+    ) as { version?: unknown };
+    assert.equal(manifest.version, "v1");
+    // Each kind of read happened, so the check below held something to the list.
+    for (const want of [
+      "GET /api/instance",
+      "GET /api/orgs/acme/teams/core/members",
+      `GET ${REPO}/export/${EXPORT_ID}/keys/used`,
+      `DELETE ${REPO}/export/${EXPORT_ID}`,
+    ])
+      assert.ok(sent.includes(want), want);
+    const refused = sent.filter((s) => {
+      const [method = "", path = ""] = s.split(" ");
+      return !isExportRead(method, path);
+    });
+    assert.deepEqual(refused, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
