@@ -14,7 +14,14 @@ export type DeliveryPart =
       text: string;
       html?: string | undefined;
     }
-  | { kind: "subject"; text: string; href: string | null };
+  | {
+      kind: "subject";
+      text: string;
+      href: string | null;
+      /** What was said there, when the delivery quotes it. */
+      quote?: string | undefined;
+      html?: string | undefined;
+    };
 
 export type Row =
   /** Who started the session, and what they said to it (the runner's own instructions left out). */
@@ -227,10 +234,14 @@ export function deliveryOf(
   if (head === null) return null;
   const parts: DeliveryPart[] = [];
   let msg: Extract<DeliveryPart, { kind: "message" }> | null = null;
+  let subject: Extract<DeliveryPart, { kind: "subject" }> | null = null;
   let quoted: string[] = [];
   const close = () => {
     if (msg !== null) parts.push({ ...msg, text: quoted.join("\n").trim() });
+    const quote = quoted.join("\n").trim();
+    if (subject !== null && quote !== "") subject.quote = quote;
     msg = null;
+    subject = null;
     quoted = [];
   };
   for (const line of text.slice(head[0].length).split("\n")) {
@@ -248,23 +259,25 @@ export function deliveryOf(
       };
       continue;
     }
-    if (msg !== null && /^\s+>/.test(line)) {
+    if ((msg !== null || subject !== null) && /^\s+>/.test(line)) {
       quoted.push(unquote(line));
       continue;
     }
     if (line.startsWith("- ")) {
       close();
       const read = / Read: (https?:\/\/\S+)\s*$/.exec(line);
-      parts.push({
+      subject = {
         kind: "subject",
         text: (read !== null ? line.slice(0, read.index) : line)
           .slice(2)
           .trim(),
         href: read?.[1] ?? null,
-      });
+      };
+      parts.push(subject);
       continue;
     }
-    if (msg !== null && line.trim() === "") quoted.push("");
+    if ((msg !== null || subject !== null) && line.trim() === "")
+      quoted.push("");
   }
   close();
   return { id: head[1] ?? "", parts };
@@ -450,9 +463,9 @@ export function markdownOf(
         });
     } else if (r.kind === "delivery")
       for (const p of r.parts)
-        if (p.kind === "message" && p.text.trim() !== "")
+        if (p.kind === "message" ? p.text.trim() !== "" : p.quote !== undefined)
           out.push({
-            text: p.text,
+            text: p.kind === "message" ? p.text : (p.quote ?? ""),
             set: (h) => {
               p.html = h;
             },

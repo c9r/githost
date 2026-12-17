@@ -8,6 +8,7 @@ import * as Routes from "../src/routes.ts";
 import { ACCOUNT_FIXTURES } from "./fixtures/account.ts";
 import { AGENTS_FIXTURES } from "./fixtures/agents.ts";
 import { CLAUDE_FIXTURES } from "./fixtures/claude.ts";
+import { CODESPACES_FIXTURES } from "./fixtures/codespaces.ts";
 import { CREDENTIAL_FIXTURES } from "./fixtures/credential.ts";
 import { INBOUND_FIXTURES } from "./fixtures/inbound.ts";
 import { RATELIMIT_FIXTURES } from "./fixtures/ratelimit.ts";
@@ -20,6 +21,7 @@ const ROUTE_FIXTURES = [
   ...Object.values(ACCOUNT_FIXTURES),
   ...Object.values(CREDENTIAL_FIXTURES),
   ...Object.values(CLAUDE_FIXTURES),
+  ...Object.values(CODESPACES_FIXTURES),
   ...Object.values(RATELIMIT_FIXTURES),
   ...Object.values(CAPS_FIXTURES),
   ...Object.values(SERVICE_FIXTURES),

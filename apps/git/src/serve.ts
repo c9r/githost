@@ -39,7 +39,7 @@ import { isSeal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Fetcher } from "@cloudflare/workers-types";
 
-/** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
+/** RepoService calls per request at most: the first, then grant-pending's waits and one retry with a fresh seal (grant-stale, or repo refusing a cached seal). */
 export const MAX_REPO_CALLS = 3;
 
 /** The longest git waits on one grant-pending, in seconds, whatever Retry-After says. */
@@ -113,9 +113,15 @@ export interface GitDeps {
 }
 
 /** Who the request is from, once git knows. */
-type Caller =
-  | { readonly kind: "anonymous" }
-  | { readonly kind: "credential"; readonly credential: string; seal: string };
+interface CredentialCaller {
+  readonly kind: "credential";
+  readonly credential: string;
+  seal: string;
+  /** The seal came from this isolate's cache, not from auth's verify for this request. */
+  cached: boolean;
+}
+
+type Caller = { readonly kind: "anonymous" } | CredentialCaller;
 
 const NO_CACHE = { "cache-control": "no-cache" } as const;
 
@@ -353,6 +359,23 @@ function refusedResponse(r: Refused, caller: Caller): Response {
   }
 }
 
+/** repo's refusal of a cached seal itself, kept to throw as it came if a fresh seal can't be had. */
+class SealRefused {
+  constructor(readonly error: HttpError) {}
+}
+
+/**
+ * A 401 that says the seal git sent is no good in itself (its signature, its shape, its expiry),
+ * which a fresh seal from auth may cure, as against the credential or the grant behind it.
+ */
+function isSealRefusal(e: unknown): e is HttpError {
+  return (
+    e instanceof HttpError &&
+    e.status === 401 &&
+    (e.type === "claims-invalid" || e.type === "claims-expired")
+  );
+}
+
 /** Handle one git request. `rid` names it in logs and claims. */
 export async function serveGit(
   req: Request,
@@ -416,18 +439,59 @@ export async function serveGit(
   /**
    * Make the call, at most MAX_REPO_CALLS times: on grant-pending, the same call again after
    * Retry-After (capped), with the seal it had; on grant-stale, once, with a fresh seal from auth.
+   * So too, once, when repo refuses a cached seal itself (401 claims-invalid or claims-expired)
+   * after auth's charge took it: a seal signed with a key a deploy has since dropped, say. Without
+   * that, the seal stays in this isolate's cache and the credential fails here until it expires.
    */
   const withRetry = async <T>(
     call: (claim: string) => Promise<T | Refused>,
     isRefused: (v: T | Refused) => v is Refused,
     retryable: () => boolean,
   ): Promise<T | Refused> => {
-    let answer = await call(await deps.claim(purpose, seal(caller), rid));
     let reverified = false;
+    /** The call; a cached seal's refusal comes back as a SealRefused, once, for a fresh seal. */
+    const attempt = async (): Promise<T | Refused | SealRefused> => {
+      try {
+        return await call(await deps.claim(purpose, seal(caller), rid));
+      } catch (e) {
+        if (
+          !reverified &&
+          caller.kind === "credential" &&
+          caller.cached &&
+          isSealRefusal(e) &&
+          retryable()
+        )
+          return new SealRefused(e);
+        throw e;
+      }
+    };
+    /** A fresh seal from auth in place of the one held, or auth's refusal of the credential. */
+    const reverify = async (
+      held: CredentialCaller,
+    ): Promise<Refused | undefined> => {
+      await deps.dropSeal(held.credential);
+      const again = await deps.verify(held.credential, rid);
+      if (!("seal" in again))
+        return { refused: "auth", message: "credential refused" };
+      await deps.cacheSeal(held.credential, again.seal, again.exp);
+      held.seal = again.seal;
+      held.cached = false;
+      return undefined;
+    };
+    let answer = await attempt();
     for (let calls = 1; calls < MAX_REPO_CALLS; calls++) {
-      if (!isRefused(answer) || caller.kind !== "credential" || !retryable())
+      if (answer instanceof SealRefused) {
+        if (caller.kind !== "credential") throw answer.error;
+        reverified = true;
+        const refused = await reverify(caller);
+        if (refused !== undefined) return refused;
+      } else if (
+        !isRefused(answer) ||
+        caller.kind !== "credential" ||
+        !retryable()
+      )
         return answer;
-      if (answer.refused === "grant-pending") {
+      else if (answer.refused === "grant-pending") {
         await deps.wait(
           Math.min(
             answer.retryAfter ?? MAX_PENDING_WAIT_S,
@@ -441,15 +505,12 @@ export async function serveGit(
         !isSeal(caller.credential)
       ) {
         reverified = true;
-        await deps.dropSeal(caller.credential);
-        const again = await deps.verify(caller.credential, rid);
-        if (!("seal" in again))
-          return { refused: "auth", message: "credential refused" };
-        await deps.cacheSeal(caller.credential, again.seal, again.exp);
-        caller.seal = again.seal;
+        const refused = await reverify(caller);
+        if (refused !== undefined) return refused;
       } else return answer;
-      answer = await call(await deps.claim(purpose, seal(caller), rid));
+      answer = await attempt();
     }
+    if (answer instanceof SealRefused) throw answer.error;
     return answer;
   };
 
@@ -647,7 +708,7 @@ async function identify(
     return !SEALS_HANDED_OUT.has(unverifiedKind(credential) ?? "")
       ? challenge()
       : (await deps.admitCredential(credential))
-        ? { kind: "credential", credential, seal: credential }
+        ? { kind: "credential", credential, seal: credential, cached: false }
         : limited(CREDENTIAL_PERIOD_S, CREDENTIAL_SPENT);
   const cached = await deps.cachedSeal(credential);
   if (cached !== undefined) {
@@ -655,7 +716,7 @@ async function identify(
       return limited(CREDENTIAL_PERIOD_S, CREDENTIAL_SPENT);
     const charged = await deps.chargeSeal(credential, cached, rid);
     if ("charged" in charged)
-      return { kind: "credential", credential, seal: cached };
+      return { kind: "credential", credential, seal: cached, cached: true };
     if (charged.refused === "rate")
       return limited(charged.retryAfter, ACCOUNT_SPENT);
     await deps.dropSeal(credential);
@@ -672,7 +733,7 @@ async function identify(
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);
-    return { kind: "credential", credential, seal: v.seal };
+    return { kind: "credential", credential, seal: v.seal, cached: false };
   }
   if (v.refused === "rate") return limited(v.retryAfter, ACCOUNT_SPENT);
   return v.refused === "ended" ? challenge(v.message) : challenge();

@@ -4523,6 +4523,14 @@ void describe("server rendering", () => {
     assert.match(end, /No more repositories\./);
     assert.doesNotMatch(end, /No repositories yet/);
     assert.doesNotMatch(end, /more accounts aren/);
+    // A 403 the page doesn't catch is a refusal page, not "Something went wrong" with "Forbidden".
+    const refused = await fetch(`${base}/repos?after=c1.refused`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(refused.status, 403);
+    const said = await refused.text();
+    assert.match(said, /Not yours to see/);
+    assert.doesNotMatch(said, /Something went wrong|Forbidden/);
   });
 
   void test("notification settings read and change the viewer's Inbox: devices, mutes, watches", async () => {

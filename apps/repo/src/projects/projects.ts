@@ -22,6 +22,17 @@ const ROLE_RANK: Readonly<Record<ProjectRole | "none", number>> = {
   admin: 3,
 };
 
+/** A caller's permission on a repository, as its Repo's GET / answers it (Repo.View's). */
+type RepoPermission = "read" | "triage" | "write" | "maintain" | "admin";
+
+const REPO_RANK: Readonly<Record<RepoPermission, number>> = {
+  read: 1,
+  triage: 2,
+  write: 3,
+  maintain: 4,
+  admin: 5,
+};
+
 /**
  * Who the caller is to a Project's owner. "reader": an org's agent, or a person's fine-grained token,
  * that reads its Projects only, where the base role lets members read. "owner-reader": an owner on a
@@ -879,6 +890,7 @@ interface ProjectAccess {
 
 export type {
   CellKey,
+  RepoPermission,
   FilterError,
   Grid,
   GridCell,
@@ -980,6 +992,7 @@ export {
   MAX_PAGE,
   MAX_TITLE,
   ROLE_RANK,
+  REPO_RANK,
   MAX_COLLABORATORS,
   MAX_STANDING_REPOS,
   contentFacts,
