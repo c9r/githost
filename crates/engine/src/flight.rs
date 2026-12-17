@@ -2036,9 +2036,6 @@ mod tests {
         assert!(room_for(10) >= 10 + disk_margin());
     }
 
-    /// A fileless flight's pack: its parts as a file's would be, each past PIECE put a piece at a
-    /// time as it's built, the build's end cutting the last short; the follow's end says its total
-    /// and trailer (a growing part's object says none), and the spool never holds more than SPOOL.
     #[test]
     fn a_repack_forgets_no_r2_flight_a_clone_may_still_follow() {
         let repo = format!("forget-{}", crate::unique_id());
@@ -2051,6 +2048,9 @@ mod tests {
         assert!(find(&repo, &hash).is_some(), "forget dropped an R2 flight a clone was about to follow");
     }
 
+    /// A fileless flight's pack: its parts as a file's would be, each past PIECE put a piece at a
+    /// time as it's built, the build's end cutting the last short; the follow's end says its total
+    /// and trailer (a growing part's object says none), and the spool never holds more than SPOOL.
     #[test]
     fn a_flight_in_memory_stores_its_parts_as_they_are_built() {
         let repo = format!("mem-{}", crate::unique_id());
