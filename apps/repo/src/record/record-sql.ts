@@ -1247,6 +1247,18 @@ function selectNotedWas(
   return r.was === null ? null : (JSON.parse(r.was) as FileRow);
 }
 
+/**
+ * A noted path's row as a diff behind githost's own write read it (null: absent there): what the
+ * pass that reaches the write compares with, so the change the behind diff applied isn't told twice.
+ */
+function setNotedWas(sql: SqlStorage, path: string, was: FileRow | null): void {
+  sql.exec(
+    "UPDATE record_noted SET was = ? WHERE path = ?",
+    was === null ? null : JSON.stringify(was),
+    path,
+  );
+}
+
 function clearNoted(sql: SqlStorage, paths: readonly string[] | "all"): void {
   if (paths === "all") sql.exec("DELETE FROM record_noted");
   else
@@ -1482,6 +1494,7 @@ export {
   setCommentReach,
   selectCommentReach,
   noteWas,
+  setNotedWas,
   selectNotedWas,
   selectUnfound,
   fillAdded,
