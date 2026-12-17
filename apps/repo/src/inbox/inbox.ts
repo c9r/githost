@@ -260,11 +260,6 @@ interface Delivery {
   readonly look: boolean;
   /** The recipient reads the repository as a site administrator. */
   readonly admin: boolean;
-  /**
-   * A message's sender may wake the recipient; false for one who may write only because they share a
-   * repository: waking spends the recipient's owner's money, and that's for its own side to do.
-   */
-  readonly wakes?: boolean | undefined;
   /** How the comment that mentions the recipient asked to be heard; absent or null: no choice. */
   readonly reach?: ReachChoice | null | undefined;
   readonly at: number;

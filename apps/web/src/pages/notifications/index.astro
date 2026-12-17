@@ -72,7 +72,7 @@ if (Astro.request.method === "POST") {
 }
 
 // Two Inbox reads: this view's page of threads, and the newest 100 for the repository filter and its
-// counts. Messages (from an agent or a person under the same root) and account notices (a plan's
+// counts. Messages (from anyone, an agent or a person) and account notices (a plan's
 // warnings, billing) are the threads with no repository, in the same list; account notices aren't
 // "participating".
 const data = await load(Astro, () =>
