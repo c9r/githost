@@ -595,8 +595,10 @@ impl Memory {
                     // Its pack of what githost lacks is made before its folder is read. If it
                     // can't be, the one there is kept: the clone is waiting for a wake, or git
                     // couldn't read it now.
-                    if let Err(e) = crate::clones::pack_unpushed(&p) {
-                        eprintln!("githostd: {}: kept as last saved: {e}", p.display());
+                    if crate::clones::pack_unpushed(&p).is_err() {
+                        // Not its path or why: both are the agent's (githostd's stderr counts as
+                        // published). The clone is kept, and its wake says what's wrong.
+                        eprintln!("githostd: a clone waiting for its objects kept as last saved");
                     }
                     for n in ["objects", "objects.waking", "githost-waking"] {
                         lean.push(p.join(n));

@@ -25,6 +25,8 @@ import { routeMirror } from "../mirror/mirror-http.ts";
 import * as MirrorSql from "../mirror/mirror-sql.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routePushHooks } from "../pushhooks/pushhooks-http.ts";
+import { routeSpend } from "../spend/spend-http.ts";
+import * as SpendSql from "../spend/spend-sql.ts";
 import { routeReleases } from "../releases/releases-http.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import * as SearchSql from "../search/search-sql.ts";
@@ -146,6 +148,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...SearchSql.migrations,
   ...WebhooksSql.migrations,
   ...PushHooksSql.migrations,
+  ...SpendSql.migrations,
   ...ObjectsSql.migrations,
   ...RetentionSql.migrations,
   ...MirrorSql.migrations,
@@ -183,6 +186,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   record: routeRecord,
   provenance: routeProvenance,
   "push-hooks": routePushHooks,
+  spend: routeSpend,
   // POST /commits is the commits aspect's; GET /commits/:oid/pulls is the pulls aspect's.
   commits: (access, routing) =>
     ownsCommitsPath(routing.request.method, routing.url.pathname)

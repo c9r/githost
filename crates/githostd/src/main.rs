@@ -40,8 +40,13 @@ extern "C" fn on_signal(_: libc::c_int) {
 
 /// The image's browsers (browsers/browsers.ts, where the image has it at GITHOSTD_BROWSERS), started
 /// and kept running for the container's life. They have none of githostd's environment but what they
-/// need, so nothing of the runner's reaches a page.
-fn browsers() {
+/// need, so nothing of the runner's reaches a page. What they print (Playwright's and Chrome's
+/// output, a page's errors and console) is from the pages agents open, so it goes to
+/// `<home>/browsers.log`, bounded, and never to githostd's own stdout and stderr, which count as
+/// published.
+fn browsers(home: &std::path::Path) {
+    /// The most browsers.log holds.
+    const LOG_LIMIT: u64 = 8 << 20;
     let Some(script) = std::env::var_os("GITHOSTD_BROWSERS") else {
         return;
     };
@@ -56,15 +61,54 @@ fn browsers() {
     .iter()
     .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
     .collect();
+    let log_path = home.join("browsers.log");
     std::thread::spawn(move || {
         loop {
             let started = std::time::Instant::now();
-            let ended = std::process::Command::new("node")
+            let log = githostd::util::Bounded::create(&log_path, LOG_LIMIT)
+                .map(|b| std::sync::Arc::new(std::sync::Mutex::new(b)));
+            let piped = |on: bool| {
+                if on {
+                    std::process::Stdio::piped()
+                } else {
+                    std::process::Stdio::null()
+                }
+            };
+            let child = std::process::Command::new("node")
                 .arg(&script)
                 .env_clear()
                 .envs(keep.iter().cloned())
                 .stdin(std::process::Stdio::null())
-                .status();
+                .stdout(piped(log.is_ok()))
+                .stderr(piped(log.is_ok()))
+                .spawn();
+            let ended = child.and_then(|mut c| {
+                if let Ok(log) = &log {
+                    let outs: [Option<Box<dyn std::io::Read + Send>>; 2] = [
+                        c.stdout
+                            .take()
+                            .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+                        c.stderr
+                            .take()
+                            .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+                    ];
+                    for mut out in outs.into_iter().flatten() {
+                        let log = log.clone();
+                        std::thread::spawn(move || {
+                            let mut buf = [0u8; 8192];
+                            while let Ok(n) = out.read(&mut buf)
+                                && n > 0
+                            {
+                                let mut l = log
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                let _ = std::io::Write::write_all(&mut *l, &buf[..n]);
+                            }
+                        });
+                    }
+                }
+                c.wait()
+            });
             eprintln!("githostd: the browsers ended ({ended:?}); starting them again");
             // One that ends at once (a broken image) is tried each minute, not in a loop.
             if started.elapsed() < std::time::Duration::from_secs(10) {
@@ -231,7 +275,7 @@ fn main() {
                 let cfg = config::Config::in_container(|k| std::env::var(k).ok())
                     .unwrap_or_else(|e| die(e));
                 let memory = runner::remember(&home, &cfg, &token).unwrap_or_else(|e| die(e));
-                browsers();
+                browsers(&home);
                 (cfg, Some(memory))
             };
             let r = runner::Runner::new(home, cfg, &token, memory);

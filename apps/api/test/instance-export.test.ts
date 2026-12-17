@@ -152,6 +152,38 @@ describe("the scheduled backup's reads", () => {
     );
   });
 
+  it("reads a repository's saved keys, as backup.ts's exportKeys does: keys, then users and used a page at a time", async () => {
+    const auth = "Bearer " + (await instanceExportSeal());
+    const at = `/api/repos/acme%2Fpin/export/${ID}/keys`;
+    for (const path of [
+      `${at}/keys`,
+      `${at}/users?after=`,
+      `${at}/used?after=k1`,
+    ]) {
+      const r = await call(fakeWorld(), "GET", path, { auth });
+      // Past the reader: whatever the route answers, it isn't refused as outside a backup's reads.
+      expect([
+        path,
+        r.status === 403 ? JSON.stringify(r.body) : "past",
+      ]).toEqual([path, "past"]);
+    }
+    for (const path of [`${at}/other`, `${at}/keys/x`, `${at}`]) {
+      const w = fakeWorld();
+      expect([path, (await call(w, "GET", path, { auth })).status]).toEqual([
+        path,
+        403,
+      ]);
+      expect([path, calls(w)]).toEqual([path, []]);
+    }
+  });
+
+  it("reads the version the instance runs, as backupAll does first", async () => {
+    const r = await call(fakeWorld(), "GET", "/api/instance", {
+      auth: "Bearer " + (await instanceExportSeal()),
+    });
+    expect(r.status).toBe(200);
+  });
+
   it("refuses anything a backup doesn't read 403, before any call", async () => {
     const asks = [
       ["POST", "/api/repos/acme%2Fpin/restore"],
@@ -159,6 +191,8 @@ describe("the scheduled backup's reads", () => {
       ["PUT", "/api/admin/accounts/mona%2Fscout/grant"],
       ["PUT", "/api/v3/admin/accounts/mona/plan"],
       ["GET", "/api/v3/user"],
+      ["GET", "/api/instance/x"],
+      ["POST", "/api/instance"],
       ["GET", "/api/v3/admin/accounts/mona/caps"],
       ["POST", "/api/admin/repos"],
       ["PUT", "/api/admin/signin"],
