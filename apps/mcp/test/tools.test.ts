@@ -160,6 +160,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     agent: { agent: "mona/scout" },
     set_goal: { agent: "scout", goal: null },
     stop_agent: { agent: "scout" },
+    remove_folder: { agent: "scout", path: "program/.git" },
     set_grant: {
       agent: "scout",
       grant: { permissions: { issues: "write" }, repositories: "all" },
@@ -629,6 +630,8 @@ function accountAnswer(s: Sent): Answer {
     };
   if (s.path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
+  if (s.path === "/remove" && s.method === "POST")
+    return { status: 202, body: { job: "j1" } };
   if (s.path === "/stop" && s.method === "PUT")
     return {
       status: 200,

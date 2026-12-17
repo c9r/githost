@@ -10,7 +10,14 @@
   --line: var(--color-border-primary, light-dark(#d9d1c4, #3a3d45));
   --link: var(--color-text-info, light-dark(#19648c, #8fe3ff));
   --radius: var(--border-radius-md, 8px);
-  --sans: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+  --sans: var(
+    --font-sans,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif
+  );
 }
 *,
 *::before,
