@@ -15,6 +15,9 @@ import {
   type BoardCard,
   type Count,
   type NamedIssue,
+  byAgent,
+  isOld,
+  OLD_MS,
 } from "../src/lib/standing/standing.ts";
 import type { Sessions } from "../src/lib/standing/run.ts";
 
@@ -382,11 +385,17 @@ void test("the first line's words", () => {
     notNow: [],
     ...x,
   });
-  const say = (x: Partial<Count>, more = false, yours = false) =>
+  const say = (
+    x: Partial<Count>,
+    more = false,
+    yours = false,
+    assigned: readonly string[] = [],
+  ) =>
     countWords(c(x), {
       more,
       yours,
       name: (id) => ["", "tiler", "indexer", "pricer", "docs-bot"][id] ?? "",
+      assigned,
     });
   assert.equal(
     say({ total: 8, onFirst: 3, other: 2, unnamed: 1, silent: 2 }),
@@ -401,6 +410,19 @@ void test("the first line's words", () => {
   assert.equal(
     say({ total: 12, other: 1, otherOnBoard: false, silent: 11 }, true),
     "Nobody has said they're on it yet. Of at least 12 agents, 1 is on other work and there's no word yet from 11.",
+  );
+  // Assigned, with no status naming it: whom it's assigned to, never "nobody" over a card in Doing
+  // (design-head, on githost/program live).
+  assert.equal(
+    say({ total: 3, other: 2, silent: 1 }, false, false, [
+      "lead",
+      "selfhost-lead",
+    ]),
+    "It's assigned to lead and selfhost-lead; neither has said they're on it. Of three agents, two are on other cards and there's no word yet from one.",
+  );
+  assert.equal(
+    say({ total: 2, other: 1, silent: 1 }, false, false, ["lead"]),
+    "It's assigned to lead, who hasn't said they're on it. Of two agents, one is on another card and there's no word yet from one.",
   );
   assert.equal(
     say({ total: 3, onFirst: 2, silent: 1 }, false, true),
@@ -675,4 +697,36 @@ void test("every agent read and counted nowhere is away, by the repository it na
       { repo: "geo/orbit", names: ["planner"] },
     ],
   );
+});
+
+void test("one agent's beliefs come together, and old words read as old", () => {
+  const a = (agentId: number, index: number) => ({
+    agentId,
+    said: {
+      id: agentId,
+      at: NOW,
+      text: "",
+      issue: null,
+      assuming: [],
+      ...NO_SESSIONS,
+    },
+    index,
+    text: `b${String(agentId)}.${String(index)}`,
+    card: null,
+  });
+  const groups = byAgent([a(1, 0), a(2, 0), a(1, 1), a(3, 0), a(1, 2)]);
+  assert.deepEqual(
+    groups.map((g) => [g.agentId, g.beliefs.map((b) => b.text)]),
+    [
+      [1, ["b1.0", "b1.1", "b1.2"]],
+      [2, ["b2.0"]],
+      [3, ["b3.0"]],
+    ],
+  );
+  const now = 10 * OLD_MS;
+  assert.equal(isOld(now - 60_000, null, now), false);
+  assert.equal(isOld(now - OLD_MS - 1, null, now), true);
+  // Said before the card last changed: maybe no longer so, however recent.
+  assert.equal(isOld(now - 60_000, now - 30_000, now), true);
+  assert.equal(isOld(now - 30_000, now - 60_000, now), false);
 });
