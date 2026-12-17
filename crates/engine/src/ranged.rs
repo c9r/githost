@@ -993,6 +993,7 @@ mod tests {
         let keys = ["r/p.pack".to_owned()];
         let done = std::sync::atomic::AtomicBool::new(false);
         let failed = Mutex::new(Vec::new());
+        let filled = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|s| {
             // Ends the drop loop however the scope ends: a fill that panicked used to leave it
             // spinning, and the scope waiting on it for ever (githost/githost#45).
@@ -1014,6 +1015,7 @@ mod tests {
                                 Err(e) if e.downcast_ref::<crate::flight::Busy>().is_some() => continue,
                                 Err(e) => panic!("{e}"),
                             };
+                            filled.fetch_add(1, Ordering::Relaxed);
                             if let Err(e) = listed_index(&cfg, "r", &keys[0]) {
                                 lock(&failed).push(e.to_string());
                             }
@@ -1037,6 +1039,9 @@ mod tests {
         });
         let failed = failed.into_inner().unwrap();
         assert!(failed.is_empty(), "{} of 800: {:?}", failed.len(), failed.first());
+        // Not every try answered busy: the race was run, not skipped.
+        let filled = filled.into_inner();
+        assert!(filled >= 400, "only {filled} of 800 fills weren't busy");
         std::fs::remove_dir_all(&root).ok();
     }
 
