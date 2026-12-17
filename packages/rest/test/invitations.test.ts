@@ -12,15 +12,7 @@ import {
   listReceivedInvitations,
 } from "../src/invitations.ts";
 import { cursorOf } from "../src/page.ts";
-import {
-  AGENT,
-  MONA,
-  ORG,
-  mona,
-  stranger,
-  within,
-  world,
-} from "./fakes.ts";
+import { AGENT, MONA, ORG, mona, stranger, within, world } from "./fakes.ts";
 
 const status = (n: number) => (e: unknown) =>
   e instanceof HttpError && e.status === n;
