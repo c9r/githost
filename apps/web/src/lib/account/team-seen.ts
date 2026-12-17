@@ -33,7 +33,8 @@ export function seenWindow(
   const last = m === null ? null : Number(m[2]);
   // The look this visit compares with: the one before this visit began.
   const looked = last === null ? null : now - last < LOOK_GAP ? before : last;
-  const keep = looked ?? now;
+  // 0: no visit before this one, so a reload on a first visit still reads "Today".
+  const keep = looked ?? 0;
   cookies.set(COOKIE, `${String(keep)}.${String(now)}`, {
     path: "/agents",
     httpOnly: true,
@@ -46,7 +47,7 @@ export function seenWindow(
   if (asked === "week")
     return { since: now - 7 * DAY, param: "week", label: "This week" };
   // Never looked (or a look of just now): the last day.
-  return looked === null || looked >= now
+  return looked === null || looked === 0 || looked >= now
     ? { since: now - DAY, param: null, label: "Today" }
     : { since: looked, param: null, label: "Since your last visit" };
 }
