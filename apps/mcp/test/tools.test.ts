@@ -2631,7 +2631,8 @@ describe("the issue tools", () => {
         updated_at: null,
       },
     ]);
-    // A later slice of the timeline reads it again, and marks nothing.
+    // A slice from past its newest item reads what's new (here nothing), so it marks it read too:
+    // that's how an agent reads an issue it has read before (hooks-inbox's, #96).
     const later = fakeWorld({ repo: repoAnswer });
     const past = await callTool(later, later.accounts.person.token, "issue", {
       repo: "mona/kiosk",
@@ -2642,6 +2643,7 @@ describe("the issue tools", () => {
       "directory",
       "repo",
       "directory",
+      "inbox",
     ]);
     expect(at(past.body, "result", "structuredContent", "timeline")).toEqual({
       total: 1,
