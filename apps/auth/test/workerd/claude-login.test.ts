@@ -296,6 +296,30 @@ describe("the owner's Claude sign-in", () => {
     expect(await ask(BOOT_2)).toMatchObject({ kind: "given" });
   });
 
+  it("remembers a start that keeps calling, however long it lives", async () => {
+    await world();
+    await remoteControl(true);
+    expect(await ask(BOOT_1)).toMatchObject({ kind: "given" });
+    const DAY = 24 * 3_600_000;
+    const age = (days: number) =>
+      runInDurableObject(stubOf("person"), (_i, state) => {
+        state.storage.sql.exec(
+          "UPDATE ClaudeLoginBoot SET at = ? WHERE boot = ?",
+          Date.now() - days * DAY,
+          BOOT_1,
+        );
+      });
+    // Weeks in: its renewals keep it remembered, so it isn't given the pair again once it lets go.
+    await age(29);
+    expect(await renew(1)).toMatchObject({ kind: "held" });
+    await age(29);
+    expect(await release(BOOT_1)).toBe(204);
+    expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
+    // Silent past BOOTS_KEPT_MS, it's forgotten: from there, the network block alone keeps it once.
+    await age(31);
+    expect(await ask(BOOT_1)).toMatchObject({ kind: "given" });
+  });
+
   it("lets the lease go when its holder's session ends", async () => {
     await world();
     await remoteControl(true);

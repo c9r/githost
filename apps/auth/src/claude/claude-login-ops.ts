@@ -117,8 +117,13 @@ function letGo(
     : undefined;
 }
 
-/** How long a boot given the pair is remembered: longer than any container start lives without another. */
-const BOOTS_KEPT_MS = 24 * 3_600_000;
+/**
+ * How long a boot given the pair is remembered after its last call. Every call bearing it (a renewal, a put, a
+ * release, a refused ask) is one, and githostd renews each minute while it holds the lease, so a start that lives
+ * for weeks under Remote Control is never given the pair twice. Only a start silent this long that then asks
+ * again falls to the network block alone, which keeps the agent's own processes off login.internal.
+ */
+const BOOTS_KEPT_MS = 30 * 24 * 3_600_000;
 
 /** The agent the claim names may no longer hold the sign-in: any lease one of its container starts held goes. */
 function refuse(access: Account.ContextAccess, now: number): void {
@@ -140,6 +145,7 @@ function release(
 ): void {
   const { context } = access;
   const agentId = RunnerOps.containerAgentOf(access);
+  ClaudeSql.touchBoot(context.sql, boot, now);
   const freed = letGo(
     ClaudeSql.selectLogin(context.sql, context.entity.accountId),
     (row) => row.holder === boot && row.holderAgent === agentId,
@@ -172,6 +178,7 @@ async function ask(
     now,
   );
   if (ClaudeSql.bootGiven(context.sql, body.boot, now - BOOTS_KEPT_MS)) {
+    ClaudeSql.touchBoot(context.sql, body.boot, now);
     ClaudeSql.putLogin(context.sql, row);
     return { kind: "refused" };
   }
@@ -207,6 +214,7 @@ async function hold(
 ): Promise<Claude.LoginHeld> {
   const agentId = await standing(access);
   const { context } = access;
+  ClaudeSql.touchBoot(context.sql, boot, now);
   if (agentId === undefined) {
     refuse(access, now);
     return { kind: "refused" };

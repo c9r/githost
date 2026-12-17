@@ -115,9 +115,15 @@ function insertBoot(sql: SqlStorage, boot: string, at: number): void {
   sql.exec("INSERT INTO ClaudeLoginBoot (boot, at) VALUES (?, ?)", boot, at);
 }
 
+/** `boot` called again at `at`: a start still alive is never forgotten (claude-login-ops BOOTS_KEPT_MS). */
+function touchBoot(sql: SqlStorage, boot: string, at: number): void {
+  sql.exec("UPDATE ClaudeLoginBoot SET at = ? WHERE boot = ?", at, boot);
+}
+
 export {
   bootGiven,
   insertBoot,
+  touchBoot,
   claudeMigrations as migrations,
   deleteKey,
   putLogin,
