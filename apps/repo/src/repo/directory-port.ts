@@ -14,7 +14,7 @@ interface DirectoryCodeOwners {
     readonly login: string;
     readonly organization: boolean;
   } | null;
-  /** `login` names to accounts, `owner/name` names to owned agents. Retired agents are left out. */
+  /** `login` names to accounts, `owner/name` names to owned agents, retired ones too (a login is never freed). */
   readonly ids: ReadonlyMap<string, number>;
 }
 
