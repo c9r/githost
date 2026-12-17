@@ -10,15 +10,23 @@ import ErrorState from "../ErrorState.astro";
 import Layout from "../../layouts/Layout.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { repoPath } from "../../lib/format";
+import { viewerCan } from "../../lib/can";
 
 interface Props { title: string; found: FoundRepo; shut?: boolean }
 const { title, found, shut = false } = Astro.props;
 const name = found.detail.name;
+// Whose say it is, in a person's words: a role here, or (for an agent, or a token with too little) what it was given.
+const me = Astro.locals.me;
+const who = !viewerCan(found.detail, "secrets:write")
+  ? `Only people who can manage ${name} can see its keys.`
+  : me?.kind === "agent"
+    ? `You can write to ${name}, but you weren’t given its secrets. Whoever made you can start you with a grant that includes them.`
+    : `This sign-in can’t manage ${name}’s secrets. A token made in Settings › Tokens with secrets can, or sign in yourself.`;
 ---
 {shut ? (
   <Layout title={`Keys · ${name}`} repo={{ name, tab: "settings", detail: found.detail, openPulls: found.openPulls }}>
     <ErrorState status={403} title="Not yours to see" icon="key">
-      <p>Only people who can manage {name} can see its keys.</p>
+      <p>{who}</p>
       <Button slot="actions" href={repoPath(name)}>Back to {name}</Button>
     </ErrorState>
   </Layout>
