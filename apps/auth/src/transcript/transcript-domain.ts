@@ -24,6 +24,56 @@ async function getTranscript(
   );
 }
 
+/**
+ * GET /transcripts/:session/whole: the whole transcript, streamed from its one R2 object (1), with
+ * where its bytes start and end and whether the session closed; 202 with how far it's assembled
+ * while it isn't yet (program#390).
+ */
+async function getWhole(
+  access: Account.ContextAccess,
+  session: string,
+  url: URL,
+): Promise<Response> {
+  const key = url.searchParams.get("key");
+  const state = await TranscriptOps.askWhole(
+    access,
+    session,
+    Date.now(),
+    key === null || key === "" ? undefined : key,
+  );
+  if (!state.ready) return AccountOps.json(state, 202);
+  const headers = new Headers({
+    "content-type": "application/x-ndjson",
+    "x-githost-transcript-from": String(state.from),
+    "x-githost-transcript-to": String(state.to),
+    "x-githost-transcript-complete": String(state.final),
+  });
+  if (state.objectKey === null) {
+    headers.set("content-length", "0");
+    return new Response(null, { headers });
+  }
+  const object = await access.context.env.transcripts.get(state.objectKey);
+  if (object === null)
+    throw new HttpError({
+      status: 410,
+      type: "gone",
+      message: "The whole transcript was let go; ask again to assemble it",
+    });
+  headers.set("content-length", String(object.size));
+  return new Response(object.body, { headers });
+}
+
+/** POST /transcripts/:session/whole/link. */
+async function postWholeLink(
+  access: Account.ContextAccess,
+  session: string,
+): Promise<Response> {
+  return AccountOps.json(
+    await TranscriptOps.linkWhole(access, session, Date.now()),
+    201,
+  );
+}
+
 /** PUT /transcripts/:session. */
 async function putTranscript(
   access: Account.ContextAccess,
@@ -93,4 +143,11 @@ async function postTranscript(
   );
 }
 
-export { getTranscript, postTranscript, putTranscript, readCapped };
+export {
+  getTranscript,
+  getWhole,
+  postTranscript,
+  postWholeLink,
+  putTranscript,
+  readCapped,
+};

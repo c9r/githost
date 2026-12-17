@@ -128,7 +128,12 @@ class AccountDomain extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
-    let left = maxSubrequests();
+    // The larger of its routes' and its messages' fixed costs: a step of a whole transcript's
+    // assembly (Transcript.WHOLE_COST) reads more parts than any request does (program#390).
+    let left = Math.max(
+      maxSubrequests(),
+      QueueOps.maxCost(AccountActor.policies),
+    );
     try {
       await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
         entity: "account:" + context.selfName,
@@ -279,6 +284,8 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.putTokensEnding(access, request);
       case "POST /tokens/ending":
         return await CredentialDomain.postTokensEnding(access, request);
+      case "POST /credential/leaked":
+        return await CredentialDomain.postLeaked(access, request);
       case "POST /tokens/made-by":
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
@@ -442,6 +449,17 @@ class AccountDomain extends DurableObject<Env> {
           params["session"] ?? "",
           url,
         );
+      case "GET /transcripts/:session/whole":
+        return await TranscriptDomain.getWhole(
+          access,
+          params["session"] ?? "",
+          url,
+        );
+      case "POST /transcripts/:session/whole/link":
+        return await TranscriptDomain.postWholeLink(
+          access,
+          params["session"] ?? "",
+        );
       case "PUT /transcripts/:session":
         return await TranscriptDomain.putTranscript(
           access,
@@ -465,6 +483,10 @@ class AccountDomain extends DurableObject<Env> {
         return UsageDomain.getDays(access, url);
       case "GET /budget":
         return BudgetDomain.getBudget(access, url);
+      case "GET /budget/reader":
+        return await BudgetDomain.getReader(access);
+      case "GET /budget/readers":
+        return await BudgetDomain.getReaders(access, url);
       case "GET /budget/spare":
         return await BudgetDomain.getSpare(access);
       case "GET /budget/used":

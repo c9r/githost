@@ -124,7 +124,7 @@ pub(crate) fn make_room_to(cfg: &Cfg, repo: &str, want: Option<u64>) -> Vec<Stri
     }
     if !gone.is_empty() {
         let left = space(&cfg.data).map_or(0, |(f, _)| f);
-        eprintln!("evict: {} left the cache to fill {repo} ({} MB free, target {} MB): {}", gone.len(), left >> 20, want >> 20, gone.join(", "));
+        eprintln!("evict: {} left the cache to make room for {repo} ({} MB free, target {} MB): {}", gone.len(), left >> 20, want >> 20, gone.join(", "));
     }
     gone
 }
