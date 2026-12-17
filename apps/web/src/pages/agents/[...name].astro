@@ -31,7 +31,7 @@ import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
 import { tally } from "../../lib/feed";
-import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, loginParam, machinePath, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
@@ -335,6 +335,11 @@ const on = a === null || a.stream === null ? null : (() => {
   const shown = new Set([...notes.map((n) => n.id), ...(notes.length > 0 && before !== null ? [before.id] : [])]);
   return { latest: stream.latest, notes, before: notes.length > 0 ? before : null, rest: { ...stream, entries: stream.entries.filter((e) => !shown.has(e.id)) } };
 })();
+// Its machine (program#394, journey 1): a person who may steer it reaches its files and shell. Only while a
+// session runs: an asleep agent has no machine to open until "Wake its machine" comes (plat-codespaces).
+// One whose sessions run on a Claude login opens only for that login's person; auth decides who that is, so
+// the machine page says it when auth refuses.
+const openMachine = a !== null && canAct && !revoked && me.kind === "User" && live !== undefined && live.state === "running";
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -424,13 +429,14 @@ const haltRunner = live === undefined ? null : (() => {
 
   {tab === "overview" && (
     <div class="pf">
+      {openMachine && <div class="pf-acts"><Button href={machinePath(name)} icon="terminal">Open its machine</Button></div>}
       {a !== null && canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
       {a !== null && on !== null && (
         <OnCard status={on.latest} login={login} short={short} compact={compact} newest={sessions[0]} budget={budget} gone={retired !== null ? "Retired" : revoked ? "Revoked" : null} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
-          {canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} inCard />}
+          {canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? Astro.url.searchParams.get("draft") ?? ""} inCard />}
         </OnCard>
       )}
-      {a !== null && on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
+      {a !== null && on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? Astro.url.searchParams.get("draft") ?? ""} />}
       {a !== null && on !== null && on.rest.entries.length > 0 && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {/* A person's profile leads with what they did, not a count of it: one tally ("10 pushes") said
           nothing the feed below doesn't say better. */}
@@ -737,6 +743,7 @@ const haltRunner = live === undefined ? null : (() => {
   :global(.profile-flash) { margin-bottom: var(--space-4); }
   .halt-at { display: flex; flex-direction: column; gap: var(--space-3); }
   .pf { display: flex; flex-direction: column; gap: var(--space-6); }
+  .pf-acts { display: flex; gap: var(--space-2); flex-wrap: wrap; }
   .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .pf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
   .pf-head h2 { margin: 0; font-size: var(--text-md); }
