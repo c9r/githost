@@ -96,6 +96,10 @@ export const resources: ResourcesOf = (mode) => {
     vars: {
       ...VERIFY_VARS,
       PUBLIC_ORIGIN: LOCAL_ORIGIN,
+      // Every host the instance answers on, comma-separated, which no saved key is sent to (keys-ops
+      // requireElsewhere); an instance's config derives it (config/worker-config.ts ownHostsOf). "" locally:
+      // PUBLIC_ORIGIN's host alone.
+      OWN_HOSTS: "",
       VAPID_SUBJECT: "",
       // A stand-in push service's origin, for tests (src/inbox/push/push-service.ts): "" is the browser
       // vendors' alone, as every deploy has it.
@@ -105,6 +109,9 @@ export const resources: ResourcesOf = (mode) => {
       // Imports' direct parts (src/imports): "" is unset, and parts come through RepoService.
       R2_S3_ENDPOINT: "",
       R2_BUCKET: "",
+      // How many readers build fetches (src/git/readers.ts); "" or "0": none, each repository's
+      // EngineDomain builds its own.
+      ENGINE_READERS: "",
     },
   };
 };

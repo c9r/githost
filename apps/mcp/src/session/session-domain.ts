@@ -152,10 +152,7 @@ function openOf(
   };
 }
 
-const BINDING_USES: readonly Session.BindingUse[] = [
-  "view-decide",
-  "view-mark-seen",
-];
+const BINDING_USES: readonly Session.BindingUse[] = ["view-mark-seen"];
 
 function isBindingUse(v: unknown): v is Session.BindingUse {
   return BINDING_USES.some((use) => use === v);

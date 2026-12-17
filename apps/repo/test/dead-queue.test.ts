@@ -23,7 +23,7 @@ const moved: Inbound.SessionMovedMessage = {
   state: "asleep",
   why: "PRIVATE reason",
   nativeId: "PRIVATE id",
-  workdir: "/Users/PRIVATE/work",
+  workdir: "/Users/PRIVATE/work", // paths-ok: a fixture
   kept: [
     {
       repo: "PRIVATE/repo",

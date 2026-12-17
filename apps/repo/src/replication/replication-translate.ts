@@ -196,6 +196,8 @@ function review(
     labelIds: IssuesSql.selectIssueLabels(sql, repoId, number).map(
       (l) => l.labelId,
     ),
+    parent: row.parent,
+    typeId: row.typeId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     closedAt: row.closedAt,

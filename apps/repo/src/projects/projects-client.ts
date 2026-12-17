@@ -1,0 +1,445 @@
+// The Project Domain's typed client (backend-client): one function per route in projects-routes.ts,
+// each one call to the Project's object `p<id>`, on the seal the caller passes (none for a stranger).
+import {
+  fetchDomain,
+  formatAuthorization,
+  type DomainResponse,
+} from "@githost/lib/domain-fetch";
+import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import { pathSegment as seg } from "../client-url.ts";
+import * as Projects from "./projects.ts";
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+async function callProject(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  method: Method,
+  path: string,
+  body?: unknown,
+): Promise<DomainResponse> {
+  const stub = access.ProjectDomain.getByName(Projects.projectName(projectId));
+  const response = await fetchDomain(stub, "https://project.local" + path, {
+    method,
+    headers: {
+      ...formatAuthorization(access.token),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+/**
+ * An item write's answer: what it changed, or, when githost's web's `expect` found the item changed
+ * meanwhile, the item as it is now (the Domain's 409 `conflict`). Without `expect` it's always `changed`.
+ */
+type ItemWrite =
+  | { readonly changed: Projects.ChangedItem }
+  | { readonly conflict: Projects.FramedItem };
+
+async function writeItem(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  method: Method,
+  path: string,
+  body: Projects.ItemPatch | Projects.ItemMove,
+): Promise<ItemWrite> {
+  const stub = access.ProjectDomain.getByName(Projects.projectName(projectId));
+  const response = await fetchDomain(stub, "https://project.local" + path, {
+    method,
+    headers: {
+      ...formatAuthorization(access.token),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (response.status === 409)
+    return { conflict: await response.json<Projects.FramedItem>() };
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return { changed: await response.json<Projects.ChangedItem>() };
+}
+
+/** A write sent without `expect` (GitHub's shapes): always changed; a conflict is a bug. */
+function changed(w: ItemWrite): Projects.ChangedItem {
+  if ("changed" in w) return w.changed;
+  throw new Error("projects: a conflict on a write without expect");
+}
+
+/** `POST /` (the owner's Tenant, under repo's `projects` seal). */
+async function createProject(
+  access: Projects.ProjectAccess,
+  c: Projects.ProjectCreate,
+): Promise<Projects.ProjectVal> {
+  return (
+    await callProject(access, c.id, "POST", "/", c)
+  ).json<Projects.ProjectVal>();
+}
+
+async function getProject(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.ProjectView> {
+  return (
+    await callProject(access, projectId, "GET", "/")
+  ).json<Projects.ProjectView>();
+}
+
+async function patchProject(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  p: Projects.ProjectPatch,
+): Promise<Projects.ProjectVal> {
+  return (
+    await callProject(access, projectId, "PATCH", "/", p)
+  ).json<Projects.ProjectVal>();
+}
+
+async function deleteProject(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.ProjectView> {
+  return (
+    await callProject(access, projectId, "DELETE", "/")
+  ).json<Projects.ProjectView>();
+}
+
+async function linkRepo(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  repoId: number,
+  linked: boolean,
+): Promise<void> {
+  await (
+    await callProject(
+      access,
+      projectId,
+      linked ? "PUT" : "DELETE",
+      "/links/" + seg(repoId),
+      linked ? {} : undefined,
+    )
+  ).text();
+}
+
+async function listFields(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.Framed> {
+  return (
+    await callProject(access, projectId, "GET", "/fields")
+  ).json<Projects.Framed>();
+}
+
+async function getField(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  fieldId: number,
+): Promise<Projects.FramedField> {
+  return (
+    await callProject(access, projectId, "GET", "/fields/" + seg(fieldId))
+  ).json<Projects.FramedField>();
+}
+
+async function createField(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  f: Projects.FieldCreate,
+): Promise<Projects.FramedField> {
+  return (
+    await callProject(access, projectId, "POST", "/fields", f)
+  ).json<Projects.FramedField>();
+}
+
+async function patchField(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  fieldId: number,
+  p: Projects.FieldPatch,
+): Promise<Projects.FramedField> {
+  return (
+    await callProject(access, projectId, "PATCH", "/fields/" + seg(fieldId), p)
+  ).json<Projects.FramedField>();
+}
+
+async function deleteField(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  fieldId: number,
+): Promise<Projects.FramedField> {
+  return (
+    await callProject(access, projectId, "DELETE", "/fields/" + seg(fieldId))
+  ).json<Projects.FramedField>();
+}
+
+async function listItems(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  q: {
+    readonly archived: Projects.Archived;
+    readonly first: number;
+    readonly after: string | undefined;
+  },
+): Promise<Projects.FramedItems> {
+  const params = new URLSearchParams({
+    archived: q.archived,
+    first: String(q.first),
+  });
+  if (q.after !== undefined) params.set("after", q.after);
+  return (
+    await callProject(access, projectId, "GET", "/items?" + params.toString())
+  ).json<Projects.FramedItems>();
+}
+
+async function getItem(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  itemId: number,
+): Promise<Projects.FramedItem> {
+  return (
+    await callProject(access, projectId, "GET", "/items/" + seg(itemId))
+  ).json<Projects.FramedItem>();
+}
+
+async function addItem(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  add: Projects.ItemAdd,
+): Promise<Projects.FramedItem> {
+  return (
+    await callProject(access, projectId, "POST", "/items", add)
+  ).json<Projects.FramedItem>();
+}
+
+async function addDraft(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  d: Projects.DraftAdd,
+): Promise<Projects.FramedItem> {
+  return (
+    await callProject(access, projectId, "POST", "/drafts", d)
+  ).json<Projects.FramedItem>();
+}
+
+async function patchItem(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  itemId: number,
+  p: Projects.ItemPatch,
+): Promise<ItemWrite> {
+  return await writeItem(
+    access,
+    projectId,
+    "PATCH",
+    "/items/" + seg(itemId),
+    p,
+  );
+}
+
+async function moveItem(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  itemId: number,
+  move: Projects.ItemMove,
+): Promise<ItemWrite> {
+  return await writeItem(
+    access,
+    projectId,
+    "PUT",
+    "/items/" + seg(itemId) + "/position",
+    move,
+  );
+}
+
+async function deleteItem(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  itemId: number,
+): Promise<void> {
+  await (
+    await callProject(access, projectId, "DELETE", "/items/" + seg(itemId))
+  ).text();
+}
+
+/**
+ * githost's own: `PUT /folder` (the Project becomes the board of folder `path` in `repoId`) or
+ * `DELETE /folder` (null). The web and the cutover's import call it; GitHub has no such field.
+ */
+async function setFolder(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  to: { readonly repoId: number; readonly path: string } | null,
+): Promise<Projects.ProjectVal> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      to === null ? "DELETE" : "PUT",
+      "/folder",
+      to ?? undefined,
+    )
+  ).json<Projects.ProjectVal>();
+}
+
+async function listViews(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.FramedViews> {
+  return (
+    await callProject(access, projectId, "GET", "/views")
+  ).json<Projects.FramedViews>();
+}
+
+async function getView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "GET", "/views/" + seg(number))
+  ).json<Projects.FramedView>();
+}
+
+async function createView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  c: Projects.ViewCreate,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "POST", "/views", c)
+  ).json<Projects.FramedView>();
+}
+
+async function patchView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  p: Projects.ViewPatch,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "PATCH", "/views/" + seg(number), p)
+  ).json<Projects.FramedView>();
+}
+
+async function deleteView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "DELETE", "/views/" + seg(number))
+  ).json<Projects.FramedView>();
+}
+
+/** A grid's query as projects-parse.ts parseGridQuery reads it. */
+function gridParams(q: Projects.GridQuery): URLSearchParams {
+  const p = new URLSearchParams();
+  if (q.filter !== null) p.set("filter", q.filter);
+  if (q.sortBy !== null)
+    p.set(
+      "sortBy",
+      q.sortBy.map((s) => String(s.fieldId) + ":" + s.direction).join(","),
+    );
+  if (q.groupBy !== null) p.set("groupBy", q.groupBy.join(","));
+  if (q.verticalGroupBy !== null)
+    p.set("verticalGroupBy", q.verticalGroupBy.join(","));
+  p.set("perCell", String(q.perCell));
+  if (q.slice !== null) p.set("slice", q.slice);
+  if ("cell" in q.page) {
+    p.set("group", q.page.cell.group);
+    p.set("column", q.page.cell.column);
+    p.set("after", q.page.cell.after);
+  } else if (q.page.groups.after !== null) p.set("after", q.page.groups.after);
+  return p;
+}
+
+/** A view's grid (GET /views/:n/grid). */
+async function gridOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.GridQuery,
+): Promise<Projects.Grid> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/grid?" + gridParams(q).toString(),
+    )
+  ).json<Projects.Grid>();
+}
+
+/** A view's roadmap (GET /views/:n/roadmap), its query as parseRoadmapQuery reads it. */
+async function roadmapOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.RoadmapQuery,
+): Promise<Projects.Roadmap> {
+  const p = gridParams(q);
+  if (q.startField !== null) p.set("startField", String(q.startField));
+  if (q.targetField !== null) p.set("targetField", String(q.targetField));
+  if (q.window !== null) {
+    p.set("from", q.window.from);
+    p.set("to", q.window.to);
+  }
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/roadmap?" + p.toString(),
+    )
+  ).json<Projects.Roadmap>();
+}
+
+/** GitHub's view items (GET /views/:n/items): a page. */
+async function viewItems(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.ViewItemsQuery,
+): Promise<Projects.FramedItems> {
+  const p = new URLSearchParams({ first: String(q.first) });
+  if (q.after !== null) p.set("after", q.after);
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/items?" + p.toString(),
+    )
+  ).json<Projects.FramedItems>();
+}
+
+export type { ItemWrite };
+export {
+  gridOf as grid,
+  roadmapOf as roadmap,
+  viewItems,
+  createView,
+  deleteView,
+  getView as view,
+  listViews as views,
+  patchView,
+  addDraft,
+  addItem,
+  changed,
+  createField,
+  createProject as create,
+  deleteField,
+  deleteItem,
+  deleteProject as remove,
+  getField as field,
+  getItem as item,
+  getProject as get,
+  linkRepo,
+  listFields as fields,
+  listItems as items,
+  moveItem,
+  patchField,
+  patchItem,
+  patchProject as patch,
+  setFolder,
+};

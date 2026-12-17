@@ -64,9 +64,13 @@ function first(
   return Object.fromEntries(Object.entries(it));
 }
 
-/** An HttpError of `status` whose message holds `text`. */
+/** An HttpError of `status` whose message, or one of its field errors' (GitHub's `errors[]`), holds `text`. */
 const refused = (status: number, text: string) => (e: unknown) =>
-  e instanceof HttpError && e.status === status && e.message.includes(text);
+  e instanceof HttpError &&
+  e.status === status &&
+  [e.message, ...(e.errors ?? []).map((f) => f.message ?? "")].some((m) =>
+    m.toLowerCase().includes(text.toLowerCase()),
+  );
 
 void describe("search code", () => {
   void it("gives one repository's page as GitHub's, each item linked at the indexed commit", async () => {
@@ -253,6 +257,45 @@ void describe("search code", () => {
     assert.equal(counts.code, 0);
   });
 
+  void it("tells a stranger a private repository is missing, though the code read asks it to sign in", async () => {
+    const client: Parameters<typeof searchCode>[2] = {
+      read: () =>
+        Promise.resolve({
+          refused: "auth",
+          message: "authentication required",
+        }),
+    };
+    await assert.rejects(
+      searchCode(world().deps, query("wrap repo:mona/secret"), client),
+      refused(404, "Not Found"),
+    );
+    // A caller with a credential the read didn't take is told to fix it.
+    await assert.rejects(
+      searchCode(world(mona).deps, query("wrap repo:mona/secret"), client),
+      refused(401, "authentication required"),
+    );
+  });
+
+  void it("says what's wrong with the query as GitHub's Validation Failed, naming the field", async () => {
+    const { deps } = world(mona);
+    const e: unknown = await searchCode(deps, query("wrap")).then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    assert.ok(e instanceof HttpError);
+    assert.equal(e.status, 422);
+    assert.equal(e.message, "Validation Failed");
+    assert.deepEqual(e.errors, [
+      {
+        resource: "Search",
+        field: "q",
+        code: "missing",
+        message:
+          "Code search needs a repository: add repo:owner/name (up to 5).",
+      },
+    ]);
+  });
+
   void it("refuses what it can't answer with a 422 that says why, before any call", async () => {
     const { deps, counts } = world(mona);
     const cases: readonly (readonly [CodeSearchQuery, string])[] = [
@@ -437,10 +480,12 @@ void describe("search issues and repositories", () => {
     const pull = first(body);
     assert.equal(pull["repository_url"], api);
     assert.equal(pull["html_url"], ORIGIN + "/hubber/web/pull/7");
+    // A Bot's owner, as GET /users/:login shows it (githost/githost#19).
     assert.deepEqual(pull["user"], {
       login: "mona/helper",
       id: AGENT,
       type: "Bot",
+      agent_owner: { login: "mona", type: "User" },
     });
     assert.deepEqual(pull["pull_request"], {
       url: api + "/pulls/7",
@@ -496,6 +541,14 @@ void describe("search issues and repositories", () => {
     );
     assert.deepEqual(numbers(second), [3]);
     assert.equal(lastAsked().get("limit"), "2");
+    // A sort of its own reads every result a page can reach, so one per page is still the
+    // most commented, not the newest updated.
+    const top = await searchIssues(
+      deps,
+      meta("header", { sort: "comments", perPage: "1" }),
+    );
+    assert.deepEqual(numbers(top), numbers(byComments).slice(0, 1));
+    assert.equal(lastAsked().get("limit"), "100");
   });
 
   void it("searches one repo: the caller reads, and refuses one it doesn't as code search does", async () => {

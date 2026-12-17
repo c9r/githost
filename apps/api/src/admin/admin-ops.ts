@@ -8,6 +8,10 @@
 // isn't. api only refuses before asking what can't be an administrator's own full credential: an
 // agent, a connector (an OAuth client acting for a person) or a fine-grained token.
 //
+// The instance's scheduled backup is a site administrator here too, for its reads only, on the
+// engine's claim rather than a credential (instance-export.ts): adminCaller and siteAdmin answer it
+// as the administrator it acts for, with no seal of theirs.
+//
 // Subrequests: the limiter (1, or 2 when a cached seal no longer opens), auth's verify on a cache
 // miss (≤1), auth's route (1).
 import { recordCredential } from "../rest/credential-http.ts";
@@ -23,8 +27,15 @@ import type { Meter } from "@githost/lib/ratelimit";
 import { authenticate, type CallerRequest } from "../caller/caller-ops.ts";
 import { bearerOf, type Caller } from "../caller/caller.ts";
 import { ANON_PERIOD_S, chargeAddress } from "@githost/lib/shed";
+import { exportTokenReader } from "./export-token.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
+import {
+  exportReader,
+  isExportCaller,
+  ownSeal,
+  type ExportCaller,
+} from "./instance-export.ts";
 
 /** How long a sign-in link lasts unless the administrator says: a day (the gateway's, and auth's). */
 const LINK_HOURS = 24;
@@ -37,6 +48,12 @@ const MAX_LOGIN = 100;
 interface AdminCall {
   readonly env: Bindings;
   readonly request: Request;
+}
+
+/** Who an administrator's call is: a person on their credential, or the scheduled backup acting for one. */
+interface AdminWho {
+  readonly caller: Caller | ExportCaller;
+  readonly req: CallerRequest;
 }
 
 /**
@@ -66,11 +83,12 @@ const badRequest = (message: string): never => {
 
 /**
  * Who is calling, a person on their own full credential: 401 for no credential or a refused one,
- * 429 when shed, 403 for an agent, a connector or a fine-grained token.
+ * 429 when shed, 403 for an agent, a connector or a fine-grained token. Or the scheduled backup, as
+ * the site administrator it acts for (instance-export.ts), on one of its reads.
  */
-async function adminCaller(
-  call: AdminCall,
-): Promise<{ readonly caller: Caller; readonly req: CallerRequest }> {
+async function adminCaller(call: AdminCall): Promise<AdminWho> {
+  const reader = await exportReader(call);
+  if (reader !== undefined) return reader;
   const { env, request } = call;
   const ip = request.headers.get("cf-connecting-ip");
   const credential = bearerOf(request.headers.get("authorization"));
@@ -120,6 +138,12 @@ async function adminCaller(
       who.rate,
     );
   recordCredential(request, who.caller.principal);
+  const backup = await exportTokenReader(
+    env,
+    who.caller.principal,
+    req,
+    request,
+  );
   if (who.caller.rate !== null)
     recordRate(
       request,
@@ -131,6 +155,17 @@ async function adminCaller(
       },
       who.caller.rate,
     );
+  // A backup's token (#375): read as the scheduled backup is, for the administrator who made it.
+  if (backup !== undefined)
+    return {
+      caller: {
+        seal: undefined,
+        principal: { id: backup.id, login: backup.login },
+        instanceExport: true,
+        token: backup.token,
+      },
+      req,
+    };
   const { principal } = who.caller;
   if (principal.kind !== "user" || principal.token !== null)
     throw new HttpError({
@@ -141,11 +176,11 @@ async function adminCaller(
   return { caller: who.caller, req };
 }
 
-/** S(api, admin) for auth, acting for the caller's account. */
+/** S(api, admin) for auth, acting for the caller's account (or the administrator a backup acts for). */
 async function adminAccess(
   env: Bindings,
-  caller: Caller,
-  req: CallerRequest,
+  caller: { readonly principal: { readonly id: number } },
+  req: { readonly rid: string; readonly now: number },
 ): Promise<{
   readonly AuthService: Bindings["AuthService"];
   readonly token: string;
@@ -169,12 +204,12 @@ async function adminAccess(
  * A site administrator's call: who is calling (adminCaller: a person on their own full credential),
  * then auth's word that they are an administrator (GET /service/site-admin: 403 when not). For an
  * administrator's route another Worker serves, which takes api's purpose seal on this check's
- * strength. One auth call, after the caller's own.
+ * strength. One auth call, after the caller's own. The scheduled backup's administrator was
+ * confirmed already (exportReader), so it isn't asked again.
  */
-async function siteAdmin(
-  call: AdminCall,
-): Promise<{ readonly caller: Caller; readonly req: CallerRequest }> {
+async function siteAdmin(call: AdminCall): Promise<AdminWho> {
   const who = await adminCaller(call);
+  if (isExportCaller(who.caller)) return who;
   await checkSiteAdmin(await adminAccess(call.env, who.caller, who.req));
   return who;
 }
@@ -226,7 +261,7 @@ async function postSignInLink(call: AdminCall): Promise<Response> {
         {
           callee: "auth",
           purpose: "admin",
-          acting: { kind: "on", seal: caller.seal },
+          acting: { kind: "on", seal: ownSeal(caller) },
           rid: req.rid,
         },
         req.now,
@@ -252,7 +287,7 @@ async function deleteSignInLinkOf(
   return new Response(null, { status: 204 });
 }
 
-export type { AdminCall };
+export type { AdminCall, AdminWho };
 export {
   adminAccess,
   adminCaller,

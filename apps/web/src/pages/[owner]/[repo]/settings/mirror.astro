@@ -67,6 +67,7 @@ if (Astro.request.method === "POST" && !shut) {
         why =
           e.type === "key-not-given" ? { key: sentence(e.message) }
           : e.type === "validation" && /^key/.test(e.message) ? { key: sentence(e.message) }
+          : e.type === "validation" && /^remote/.test(e.message) ? { remote: "Give it as host/owner/name, like github.com/octo/repo." }
           : e.type === "validation" ? { remote: sentence(e.message) }
           : e.type === "sign-in-needed" ? { form: "This token can’t set up a mirror: it wasn’t made by you while signed in. Sign in yourself." }
           : { form: sentence(e.message) };
@@ -77,13 +78,24 @@ if (Astro.request.method === "POST" && !shut) {
 }
 
 const mirror = shut ? null : await readMirror(services, found);
-// Choosing a key: this repository's saved keys by name (Repo says which are given to the mirror).
-const keys = !shut && mirror === null && isPublic ? (await keysList(services, found)).keys : [];
+// Choosing a key: this repository's saved keys given to the mirror (Repo takes only one the setter gave it).
+const saved = !shut && mirror === null && isPublic ? (await keysList(services, found)).keys : [];
+const keys = saved.filter((k) => k.mirror);
 const did = Astro.request.method === "POST" ? null : Astro.url.searchParams.get("did");
 const removing = Astro.url.searchParams.get("confirm") === "remove";
 const short = (sha: string) => sha.slice(0, 7);
 const who = (login: string | undefined, viewer: boolean) => (viewer ? "you" : (login ?? "someone who’s gone"));
-const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/heads\//, "").replace(/^refs\/tags\/v\*$/, "tags named v…")).join(" and ");
+/** Why the mirror can't push: its key removed, taken back, or given again by someone else; who, when it's known. */
+const cant = ((): { kind: "gone" | "taken" | "other"; who: string | null; mine: boolean } | undefined => {
+  if (mirror === null) return undefined;
+  const st = mirror.keyState;
+  if (st.kind === "given") return undefined;
+  if (st.kind === "gone") return { kind: "gone", who: null, mine: false };
+  const w = st.kind === "taken" ? st.who : st;
+  if (w === undefined) return { kind: "taken", who: null, mine: false };
+  return { kind: st.kind, who: w.byViewer ? "You" : (w.by ?? "Someone who’s gone"), mine: w.byViewer };
+})();
+const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/heads\//, "").replace(/^refs\/tags\/v\*$/, "tags starting with v")).join(" and ");
 ---
 {shut ? (
   <Layout title={`Mirror · ${name}`} repo={{ name, tab: "settings", detail: found.detail, openPulls: found.openPulls }}>
@@ -112,33 +124,41 @@ const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/
                 <label for="mi-remote">Where it pushes</label>
                 <input id="mi-remote" name="remote" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="github.com/owner/name" value={remote} aria-describedby={why.remote === undefined ? "mi-remote-hint" : "mi-remote-why mi-remote-hint"} aria-invalid={why.remote === undefined ? undefined : "true"} {...(why.remote !== undefined ? { "data-focus-on-load": "" } : {})} />
                 <KeyWhy id="mi-remote-why" why={why.remote} />
-                <span class="hint" id="mi-remote-hint">A repository there, by its host and path. It gets {name}’s default branch and its tags named v…, and never a forced push.</span>
+                <span class="hint" id="mi-remote-hint">A repository there, by its host and path. It gets {name}’s default branch and its tags starting with v, and never a forced push.</span>
               </div>
               <div class="field">
                 <label for="mi-key">The key it pushes with</label>
                 {keys.length === 0 ? (
-                  <p class="key-plain" id="mi-key">{name} has no saved keys yet. <a href={`${repoSettingsPath(name, "keys")}/new`}>Save one</a> for that host, and give it to the mirror.</p>
+                  saved.length === 0
+                    ? <p class="key-plain" id="mi-key">{name} has no saved keys yet. <a href={`${repoSettingsPath(name, "keys")}/new`}>Save one</a> for that host, then let the mirror push with it on its page.</p>
+                    : <p class="key-plain" id="mi-key">No key here is given to the mirror yet. On a <a href={repoSettingsPath(name, "keys")}>key’s page</a>, under “Who may use it”, let the mirror push with it.</p>
                 ) : (
                   <select id="mi-key" name="key" required aria-describedby={why.key === undefined ? "mi-key-hint" : "mi-key-why mi-key-hint"} aria-invalid={why.key === undefined ? undefined : "true"} {...(why.key !== undefined ? { "data-focus-on-load": "" } : {})}>
                     {keys.map((k) => <option value={k.name} selected={k.name === keyName}>{k.name}</option>)}
                   </select>
                 )}
                 <KeyWhy id="mi-key-why" why={why.key} />
-                <span class="hint" id="mi-key-hint">One you’ve given to the mirror on its page, that goes to that host. It’s your key, so only you can change where the mirror pushes.</span>
+                {keys.length > 0 && <span class="hint" id="mi-key-hint">One you’ve given to the mirror on its page, that goes to that host. It’s your key, so only you can change where the mirror pushes.</span>}
               </div>
               <KeyWhy id="mi-form-why" why={why.form} />
             </div>
-            <div class="set-foot"><Button type="submit" variant="primary" name="action" value="set">Mirror it</Button></div>
+            <div class="set-foot"><Button type="submit" variant="primary" name="action" value="set" disabled={keys.length === 0}>Mirror it</Button></div>
           </form>
         )
       ) : (
         <>
+          {cant !== undefined && (
+            <Flash variant="attention" title="It can’t push now.">
+              {cant.who === null ? <code>{mirror.key.name}</code> : <>{cant.who} {cant.kind === "taken" ? "took" : "gave"} <code>{mirror.key.name}</code></>}{cant.kind === "gone" ? ", the key it pushes with, has been removed." : cant.kind === "taken" ? (cant.who === null ? " was taken back from the mirror." : " back from the mirror.") : <> to the mirror since, so only {cant.mine ? "you" : "they"} can set it up again.</>}
+              {" "}No push starts until {cant.mine || mirror.setByViewer ? "you give it a key on the key’s page and set it up here again" : "someone gives it a key and sets it up here again"}.
+            </Flash>
+          )}
           <section class="set-sec" aria-labelledby="mi-h">
             <h2 id="mi-h">Where it pushes</h2>
             <div class="set-sheet">
               <div class="set-body">
                 <p class="mi-remote"><Icon name="repo" /> <code>{mirror.remote.host}/{mirror.remote.path}</code></p>
-                <p class="key-plain">{reached}, after every push here.</p>
+                <p class="key-plain">Pushes {reached}, after every push here.</p>
                 <p class="key-plain">With {mirror.key.number === undefined ? <code>{mirror.key.name}</code> : <a href={`${repoSettingsPath(name, "keys")}/${String(mirror.key.number)}`}><code>{mirror.key.name}</code></a>}, {mirror.setByViewer ? "your key" : <>{mirror.setBy === undefined ? "the key of someone who’s gone" : <><a href={accountPath(mirror.setBy)}>{mirror.setBy}</a>’s key</>}</>}. {mirror.setByViewer ? "Only you can change where it pushes." : `Only ${who(mirror.setBy, false)} can change where it pushes.`}</p>
                 <p class="mi-facts">{mirror.pending ? <><Icon name="clock" /> A push is on its way.</> : mirror.lastPush === null ? "Not pushed yet." : mirror.lastPush.ok ? <>Pushed <Time at={mirror.lastPush.at} /> · {mirror.lastPush.sha === null ? "nothing new" : <a href={commitPath(name, mirror.lastPush.sha)}><code>{short(mirror.lastPush.sha)}</code></a>} · OK</> : <>Tried <Time at={mirror.lastPush.at} /> · didn’t go{mirror.lastPush.error !== null && <>: {mirror.lastPush.error}</>}</>}</p>
               </div>
@@ -162,7 +182,8 @@ const reached = mirror === null ? "" : mirror.refs.map((r) => r.replace(/^refs\/
 )}
 <style>
   .mi-remote { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-weight: 600; overflow-wrap: anywhere; }
-  .mi-facts { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .mi-facts { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .mi-facts .octicon { vertical-align: text-bottom; margin-inline-end: var(--space-1); }
   .key-plain { margin: 0; }
   .set-foot form { display: contents; }
 </style>

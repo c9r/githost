@@ -208,6 +208,8 @@ void describe("pulls: list, read, edit, merge", () => {
       p.merge_blockers?.map((b) => [b.rule, b.reason, b.scope]),
       [["required_pull_request_reviews", "approval required", "pull"]],
     );
+    // Who it waits on is named, never "ghost".
+    assert.deepEqual(p.waiting_on, { kind: "merger", logins: ["hubber"] });
     within(counts, BOUNDS.getPull, 5);
     const e = await editPull(deps, "mona", "kiosk", 5, { body: "Shorter." });
     assert.equal(e.body, "Shorter.");
@@ -227,9 +229,13 @@ void describe("pulls: list, read, edit, merge", () => {
       merge_method: "rebase",
     });
     assert.deepEqual(m, {
-      sha: "f".repeat(40),
-      merged: true,
-      message: "Pull Request successfully merged",
+      status: 200,
+      body: {
+        sha: "f".repeat(40),
+        merged: true,
+        message: "Pull Request successfully merged",
+        bypass: null,
+      },
     });
     assert.deepEqual(collabCalls.at(-1)?.body, { method: "rebase" });
     within(counts, BOUNDS.mergePull, 2);
@@ -237,6 +243,25 @@ void describe("pulls: list, read, edit, merge", () => {
       mergePull(deps, "mona", "kiosk", 5, { merge_method: "octopus" }),
       status(422),
     );
+  });
+
+  void it("answers a refused merge 405 with what blocks it and what conflicts", async () => {
+    const { deps } = world(mona);
+    assert.deepEqual(await mergePull(deps, "mona", "kiosk", 9, {}), {
+      status: 405,
+      body: {
+        message: "protected branch",
+        merge_blockers: [
+          {
+            rule: "required_pull_request_reviews",
+            reason: "approval required",
+            hint: "someone with write access approves its head",
+            scope: "pull",
+          },
+        ],
+        conflicts: ["src/a.ts"],
+      },
+    });
   });
 });
 

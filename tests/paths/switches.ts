@@ -58,16 +58,7 @@ export const TESTS_REMAINING: Readonly<Record<string, readonly string[]>> = {};
  * The switches shipped code still reads, by file, while each one's checks move to the pool
  * (workarounds.md item 4, plat-actors). Remove an entry with its switch; never add one.
  */
-export const REMAINING: Readonly<Record<string, readonly string[]>> = {
-  "apps/gateway/src/devclock.ts": ["DEV_ALARM_POLL_MS", "DEV_CLOCK"],
-  "apps/gateway/src/env.ts": [
-    "DEV_CLOCK",
-    "IMAGE_PROXY_PRIVATE_TARGETS",
-    "OAUTH_CIMD_ALLOW_LOOPBACK",
-  ],
-  "apps/gateway/src/imageproxy.ts": ["IMAGE_PROXY_PRIVATE_TARGETS"],
-  "apps/gateway/src/oauth/oauth.ts": ["OAUTH_CIMD_ALLOW_LOOPBACK"],
-};
+export const REMAINING: Readonly<Record<string, readonly string[]>> = {};
 
 /** The switch names `text` reads, sorted and unique. */
 export function switchesIn(text: string): string[] {

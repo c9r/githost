@@ -317,7 +317,7 @@ mod bench {
         let t0 = std::time::Instant::now();
         super::syntaxes();
         let load = t0.elapsed();
-        let src = std::fs::read("../../apps/gateway/src/repo.ts").unwrap().repeat(14);
+        let src = std::fs::read("../../apps/api/src/routes.ts").unwrap().repeat(14);
         let src = &src[..src.len().min(super::MAX_BYTES)];
         for _ in 0..2 {
             let t1 = std::time::Instant::now();

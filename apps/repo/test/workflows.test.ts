@@ -1081,6 +1081,12 @@ const HAPPENINGS: readonly (readonly [
     ["repo.forked", "repo", {}],
     ["statuses.created", "status", { oid: NEW }],
     ...each("issues", "issue", conversation),
+    ...each("issues", "issue", [
+      "sub_issue_added",
+      "sub_issue_removed",
+      "parent_issue_added",
+      "parent_issue_removed",
+    ]),
     ...each("issues", "issue-comment", [
       "comment_created",
       "comment_edited",
@@ -1127,6 +1133,12 @@ const HAPPENINGS: readonly (readonly [
     ...each("jobs", "job", WEBHOOK_EVENTS.workflow_job),
     ...each("suites", "suite", WEBHOOK_EVENTS.check_suite),
     ...each("checks", "check", WEBHOOK_EVENTS.check_run),
+    ["budget.spent", "budget", { issue: 1, path: null, title: "Fix it" }],
+    [
+      "provenance.session_attached",
+      "commit",
+      { session: "https://claude.ai/code/session_01Hook", commits: [NEW] },
+    ],
   ];
 })();
 

@@ -47,12 +47,17 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     author_owner_id: "account",
     closed_by_id: "account",
     closed_by_owner_id: "account",
+    // ? type_id is the owner org's issue type id, which IdKind doesn't cover: types are the org's,
+    //   matched by name on the target (issue_types_held names them at the moment of the export).
   },
   labels: {},
   issue_labels: {},
   milestones: { creator_id: "account", creator_owner_id: "account" },
   issue_assignees: { account_id: "account", assigned_by: "account" },
   issue_mentions: { account_id: "account" },
+  issue_subscriptions: { account_id: "account" },
+  // ? heard_in is a session of this instance's: kept as words, as a status's session is.
+  mention_heard: { account_id: "account" },
   issue_comments: {
     author_id: "account",
     author_owner_id: "account",
@@ -61,6 +66,10 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   reactions: { account_id: "account" },
   issue_events: { actor_id: "account", actor_owner_id: "account" },
   issues_versions: { actor: "account" },
+  // Issues imported from issue files: who imported each, and how each part was credited (by the
+  // commit it came from; `part` names a comment or event by its id here, which the restore keeps).
+  issue_imports: { by_id: "account" },
+  issue_import_credits: {},
 
   // Pulls: the pull part, revisions, requested reviewers, reviews, line comments and threads, drafts,
   // sessions and the review id sequences.
@@ -203,6 +212,14 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "recorded in the manifest (each aspect's version), checked against the target's",
   actor_queue:
     "the actor queue: work in flight; a restore must not run the source's messages",
+  // Project items: which of this instance's Projects hold each issue. Projects are the owner's, not
+  // the repository's, and aren't in the export; the target's Projects add their items again.
+  project_items:
+    "memberships in this instance's Projects (project-items): the Projects aren't exported",
+  folder_projects:
+    "which of this instance's Projects are a folder's board here: the Projects aren't exported, and a target's Project links its folder again",
+  // Spend: what each agent spent on each issue here, told by auth (program #389). Read only through
+  // the budget-read filter (rev-auth): a copy would hand it to whoever reads the export.
   // The export's own: a snapshot in progress.
   exports: "an export in progress: the snapshot itself",
   export_pins: "an export in progress: the packs it keeps from collection",
@@ -218,6 +235,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "when each schedule hook runs next, and its last run: planned again from the registration on the target",
   push_hook_starts:
     "the agents hooks asked to start lately: a limit's count, and answers awaited from the source's auth",
+
+  // A copy of the owner's: the org's issue types, read again from the target's Tenant.
+  issue_types_held:
+    "the owner organization's issue types as last read: read again from the target's Tenant",
+  issue_types_read: "when issue_types_held was read: read again on the target",
 
   // Repository state that is the source's alone: its delete, restore and transfer sagas.
   repo_deletion: "a deletion in progress",

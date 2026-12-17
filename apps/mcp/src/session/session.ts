@@ -48,8 +48,8 @@ function fromSessionRow(row: SessionRow): SessionVal {
   return { ...row, drawsViews: row.drawsViews !== 0 };
 }
 
-/** What a view's binding is for: deciding one decision, or marking a list seen. Open: a new use is added. */
-type BindingUse = "view-decide" | "view-mark-seen";
+/** What a view's binding is for: marking a list seen. Open: a new use is added. */
+type BindingUse = "view-mark-seen";
 
 interface BindingRef extends SessionRef {
   /** The binding's id, which the view is given: 1 to 64 of [A-Za-z0-9_-]. */

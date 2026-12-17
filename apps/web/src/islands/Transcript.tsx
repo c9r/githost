@@ -205,6 +205,9 @@ function ActView({
               </>
             )}
           </a>
+          {a.said !== undefined && (
+            <span className="tx-said">{`“${a.said}”`}</span>
+          )}
         </span>
       </p>
     </li>

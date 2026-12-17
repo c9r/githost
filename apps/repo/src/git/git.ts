@@ -46,7 +46,14 @@ type FetchPlan =
       /** The concatenated pack's length (12 + Σ(size − 32) + 20), with `concat`. */
       bytes?: number;
     })
-  | { engine: UploadPackHead };
+  | {
+      engine: UploadPackHead;
+      /**
+       * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
+       * one, so a fork and its parent share a reader's cache, else its own storage key.
+       */
+      affinity: string;
+    };
 
 /**
  * A full clone that waits for its cover (packs/cover-ops.ts): only to a caller that takes lines
@@ -81,6 +88,20 @@ interface ReceiveStart {
   readonly declared: number | null;
   /** The push's last `-o githost.hooks=`, null without one: start refuses any but an admin's skip. */
   readonly hooksOption: string | null;
+  /**
+   * Asked only by a RepoService from before the stage route (ed6b3454e, live while the next deploy
+   * changes over): start makes the pack's upload, as then, and answers its id. A RepoService since
+   * asks for it once it has read past MAX_DIRECT (stage). Remove once no deploy brings that one.
+   */
+  readonly staged: boolean;
+}
+
+/**
+ * A push's pack outgrew what RepoService holds (push-via-r2.md): the receive's upload, asked for
+ * once RepoService has seen that, whatever git declared. Answered `{uploadId}`.
+ */
+interface ReceiveStage {
+  readonly id: string;
 }
 
 /**
@@ -95,6 +116,8 @@ type ReceiveStarted =
         readonly id: string;
         /** The payer is past 80% of its plan's storage: said with the push's report. */
         readonly notice?: string | undefined;
+        /** The upload start made for an older RepoService that asked (`staged`); null otherwise. */
+        readonly uploadId: string | null;
         /** The engine's call: the commands can() allowed, the grant, the sizing. */
         readonly engine: EngineReceiveHead;
         /** The commands can() refused, reported as they are. */
@@ -149,6 +172,8 @@ type ReceiveOutcome =
       readonly carriedBy: readonly number[] | null;
       /** The pack's distinct Agent-Session trailer URLs, at most 20 (the engine's), for pulls' provenance. */
       readonly sessions: readonly string[];
+      /** The pack had more distinct valid sessions than `sessions` lists. */
+      readonly sessionsTruncated: boolean;
       /** Agent-Session trailers in the pack that aren't valid session URLs, so link nothing. */
       readonly sessionsIgnored: number;
       /** The default branch, when the push changes its `.githost/` (the engine's hooks.githost); else null. */
@@ -184,6 +209,11 @@ interface ReceiveCommit {
   readonly session: string | null;
   /** The push's `-o title=`, `-o description=` and `-o topic=`, for its refs/for refs. */
   readonly propose: ProposeOptions;
+  /**
+   * The pack was written to R2 at the receive's key before the engine saw it (push-via-r2.md): it's
+   * there whatever the engine answered, so it's garbage unless this commit lists it.
+   */
+  readonly staged: boolean;
 }
 
 /**
@@ -233,6 +263,7 @@ export type {
   ReceiveOutcome,
   PushChanged,
   ProposeOptions,
+  ReceiveStage,
   ReceiveStart,
   ReceiveStarted,
   RefReport,

@@ -224,6 +224,9 @@ export async function identify(
         aud: ["repo", "auth"],
         rid: request.rid,
         meter: token ? TOKEN_METER : pageMeter(request.method),
+        // A page's cookie: the one verify an agent's browser session passes. A download's
+        // Authorization isn't a page's, so never takes one.
+        ...(token ? {} : { page: true as const }),
       },
     );
   } catch (e) {
@@ -231,9 +234,11 @@ export async function identify(
     // Refused: no bucket of its own, so it's charged to the address.
     return refused(endedAgentMessage(e));
   }
-  // A web page takes only a web session: any other credential in the cookie is dropped, unspent.
-  // A download's token may be any the API takes.
-  if (v.kind !== "s" && !token) return { kind: "anonymous", dropCookie: true };
+  // A web page takes only a web session, a person's or an agent's browser session (docs/api/runners.md,
+  // whose verify checked its session still runs): any other credential in the cookie is dropped,
+  // unspent. A download's token may be any the API takes.
+  if (v.kind !== "s" && v.kind !== "w" && !token)
+    return { kind: "anonymous", dropCookie: true };
   if (v.seal === null)
     return {
       kind: "limited",

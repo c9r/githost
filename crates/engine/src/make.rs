@@ -338,7 +338,7 @@ fn made(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Made<Value> {
     let g = &shown;
     let value = match kind {
         Kind::Commit => api::commit_json(&g.find_commit(id)?)?,
-        Kind::Tag => super::tags::tag(g, id).unwrap_or(Value::Null),
+        Kind::Tag => super::tags::tag(g, id)?.unwrap_or(Value::Null),
         Kind::Tree => serde_json::from_slice(&super::code::shallow_tree(g, id, o.get("api").and_then(Value::as_str).unwrap_or(""))?)?,
         Kind::Blob => Value::Null,
     };
@@ -420,7 +420,7 @@ mod tests {
             Err(Fail::Broken(e)) => panic!("broken: {e}"),
         };
         if !c.fresh.is_empty() {
-            run(&r.0, &["index-pack", "--stdin", "--strict"], &githost_commit::pack(&c.fresh).unwrap());
+            run(&r.0, &["index-pack", "--stdin", "--strict"], &githost_commit::pack(&c.fresh).unwrap().0);
         }
         c.id.to_string()
     }

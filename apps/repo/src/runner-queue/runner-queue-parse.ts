@@ -115,9 +115,14 @@ function parseCapacity(body: Json): number {
 
 function goalOf(v: unknown): Goal | undefined {
   if (v === undefined) return undefined;
-  if (!isObject(v) || !isText(v.repo)) return contract("goal must name a repo");
-  if (isInt(v.number)) return { repo: v.repo, number: v.number };
-  if (isText(v.path)) return { repo: v.repo, path: v.path };
+  if (!isObject(v)) return contract("goal must be an object");
+  if (v.text !== undefined && !isText(v.text))
+    return contract("goal's text must be text");
+  const words = isText(v.text) ? { text: v.text } : {};
+  if (v.repo === undefined && isText(v.text)) return { text: v.text };
+  if (!isText(v.repo)) return contract("goal must name a repo, or say words");
+  if (isInt(v.number)) return { repo: v.repo, number: v.number, ...words };
+  if (isText(v.path)) return { repo: v.repo, path: v.path, ...words };
   return contract("goal must carry a number or a path");
 }
 
@@ -329,7 +334,17 @@ function parseResult(body: Json): JobResult {
 
 function parseState(body: Json): StateBody {
   return body.state === "running" || body.state === "asleep"
-    ? { state: body.state, why: cutStr(body, "why", MAX_WHY) }
+    ? {
+        state: body.state,
+        why: cutStr(body, "why", MAX_WHY),
+        // Lenient: a runner's until that isn't a time is no wait, never a refused report.
+        until:
+          typeof body.until === "number" &&
+          Number.isSafeInteger(body.until) &&
+          body.until > 0
+            ? body.until
+            : undefined,
+      }
     : contract("state must be running or asleep");
 }
 
@@ -354,6 +369,8 @@ function parseReport(body: Json): Report {
     });
   if (body.disk_free !== undefined && !isCount(body.disk_free))
     return contract("disk_free must be a non-negative integer");
+  if (body.disk_total !== undefined && !isCount(body.disk_total))
+    return contract("disk_total must be a non-negative integer");
   return {
     sessions: sessions.map((s: unknown) => {
       if (
@@ -378,6 +395,11 @@ function parseReport(body: Json): Report {
       return { agent: f.agent, bytes: f.bytes };
     }),
     disk_free: isCount(body.disk_free) ? body.disk_free : undefined,
+    // 0 is githostd's "couldn't read it": the size's nominal disk stands in.
+    disk_total:
+      isCount(body.disk_total) && body.disk_total > 0
+        ? body.disk_total
+        : undefined,
     // Not said is no: a budget nothing keeps is worse than a refusal.
     budgets: body.budgets === true,
   };

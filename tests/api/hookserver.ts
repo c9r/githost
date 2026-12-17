@@ -39,7 +39,7 @@ export async function receiver(secret: string) {
   });
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
   return {
-    // A public-looking name serve routes here under the test run (scripts/serve.ts testReceivers).
+    // A public-looking name serve routes here under the test run (scripts/serve-system.ts testReceivers).
     url: `http://r${(srv.address() as AddressInfo).port}.receiver.test/hook`,
     got,
     sign: (body: string) =>

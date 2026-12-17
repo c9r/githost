@@ -104,14 +104,22 @@ pub struct Output {
     pub removes: Vec<(String, String)>,
     /// `(path, blob oid)` for each written file.
     pub blobs: Vec<(String, String)>,
+    /// `(path, before, after)` for each edit, in the edits' order: the path's blob in the parent and
+    /// in this commit, the zero id where there's no file. So a watch can tell a change set back from
+    /// a change, as it does a push's (the engine's overlap `oids`).
+    pub changed: Vec<(String, String, String)>,
     pub objects: usize,
     pub largest_tree: usize,
     pub pack_bytes: usize,
+    /// The pack's index, after the pack in the answer (`lib.rs` pack).
+    pub index_bytes: usize,
 }
 
 pub struct Built {
     pub out: Output,
     pub pack: Vec<u8>,
+    /// The pack's version 2 index, stored beside it.
+    pub index: Vec<u8>,
     /// New bytes of each raw directory's tree.
     pub trees_out: Vec<(String, Vec<u8>)>,
 }
@@ -186,8 +194,10 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
                 continue;
             }
         }
+        let zero = ObjectId::null(HASH);
+        let before = existing.map_or(zero, |(_, o)| o);
         let d = dirs.get_mut(dir).expect("loaded");
-        match e.content {
+        let after = match e.content {
             Some(r) => {
                 let data = slice(r)?.to_vec();
                 let mode = match e.mode {
@@ -201,6 +211,7 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
                 }
                 d.insert(name.to_owned(), (mode, id));
                 out.blobs.push((e.path.clone(), id.to_string()));
+                id
             }
             None => {
                 if existing.is_none() {
@@ -211,8 +222,10 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
                 } else {
                     d.remove(name);
                 }
+                zero
             }
-        }
+        };
+        out.changed.push((e.path.clone(), before.to_string(), after.to_string()));
     }
 
     if !conflicts.is_empty() {
@@ -300,12 +313,13 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
     let commit_id = gix_object::compute_hash(HASH, gix_object::Kind::Commit, &data).map_err(err)?;
     objects.push(Obj { kind: gix_object::Kind::Commit, data, id: commit_id });
 
-    let pack = pack(&objects)?;
+    let (pack, index) = pack(&objects)?;
     out.commit = commit_id.to_string();
     out.tree = tree.to_string();
     out.objects = objects.len();
     out.pack_bytes = pack.len();
-    Ok(Built { out, pack, trees_out })
+    out.index_bytes = index.len();
+    Ok(Built { out, pack, index, trees_out })
 }
 
 /// Load directory `d` into `dirs` if it isn't there: its rows, or nothing if it's raw or new.
@@ -377,10 +391,11 @@ pub fn run(buf: &[u8]) -> Vec<u8> {
         let mut j = serde_json::to_value(&b.out).map_err(err)?;
         j["trees_out"] = serde_json::to_value(&index).map_err(err)?;
         let json = serde_json::to_vec(&j).map_err(err)?;
-        let mut v = Vec::with_capacity(4 + json.len() + b.pack.len() + tail.len());
+        let mut v = Vec::with_capacity(4 + json.len() + b.pack.len() + b.index.len() + tail.len());
         v.extend_from_slice(&(json.len() as u32).to_le_bytes());
         v.extend_from_slice(&json);
         v.extend_from_slice(&b.pack);
+        v.extend_from_slice(&b.index);
         v.extend_from_slice(&tail);
         Ok(v)
     })();
@@ -466,6 +481,11 @@ mod tests {
             std::fs::write(&p, &b.pack).unwrap();
             let o = std::process::Command::new("git").arg("-C").arg(&self.dir).args(["index-pack", "--strict", "--stdin"]).stdin(std::fs::File::open(&p).unwrap()).output().unwrap();
             assert!(o.status.success(), "index-pack: {}", String::from_utf8_lossy(&o.stderr));
+            // The index stored beside the pack is byte for byte the one git makes of it.
+            let name = String::from_utf8(o.stdout).unwrap();
+            let name = name.trim().trim_start_matches("pack\t");
+            let git_idx = std::fs::read(self.dir.join("objects/pack").join(format!("pack-{name}.idx"))).unwrap();
+            assert_eq!(b.index, git_idx, "the index differs from git index-pack's");
         }
     }
 
@@ -699,5 +719,33 @@ mod tests {
         // All bases right: built.
         i.edits[0].base = Some(Some(a_oid));
         assert!(build(&i, &bytes).is_ok());
+    }
+
+    #[test]
+    fn says_each_edits_blob_before_and_after() {
+        let r = Repo::new("changed");
+        let (i, bytes) = input(None, BTreeMap::new(), &[("a.md", Some(("a\n", None))), ("b.md", Some(("b\n", None)))]);
+        let b = build(&i, &bytes).unwrap();
+        r.store(&b);
+        let tip = b.out.commit;
+        let blob = |rev: &str, p: &str| r.git(&["rev-parse", &format!("{rev}:{p}")], b"").trim().to_owned();
+        let zero = ObjectId::null(HASH).to_string();
+        let (a1, b1) = (blob(&tip, "a.md"), blob(&tip, "b.md"));
+        // A new file had none before; an edit, a delete, and an edit back to what was there.
+        let mirror = r.mirror(&tip);
+        let changes: Vec<Change> = vec![("a.md", Some(("a2\n", None))), ("b.md", None), ("c.md", Some(("c\n", None)))];
+        let (i, bytes) = input(Some(&tip), on_paths(&mirror, &changes), &changes);
+        let next = build(&i, &bytes).unwrap();
+        r.store(&next);
+        let a2 = blob(&next.out.commit, "a.md");
+        let c = blob(&next.out.commit, "c.md");
+        assert_eq!(
+            next.out.changed,
+            [("a.md".into(), a1.clone(), a2.clone()), ("b.md".into(), b1, zero.clone()), ("c.md".into(), zero, c)]
+        );
+        let mirror = r.mirror(&next.out.commit);
+        let back: Vec<Change> = vec![("a.md", Some(("a\n", None)))];
+        let (i, bytes) = input(Some(&next.out.commit), on_paths(&mirror, &back), &back);
+        assert_eq!(build(&i, &bytes).unwrap().out.changed, [("a.md".into(), a2, a1)]);
     }
 }

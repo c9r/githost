@@ -84,6 +84,10 @@ interface ReviewEntry {
   readonly requested: readonly number[];
   /** Its labels that aren't deleted, by id (at most the Repo's MAX_LABELS): repo/label names them. */
   readonly labelIds: readonly number[];
+  /** Its parent's number, in its repository (sub-issues); null for none. */
+  readonly parent: number | null;
+  /** Its organization's issue type, by id (the Tenant's issue_types); null for none. */
+  readonly typeId: number | null;
   readonly createdAt: number;
   readonly updatedAt: number;
   /** When it was last closed (a merge closes too); null while open, or never closed. */
@@ -125,7 +129,13 @@ interface ReviewListedQueue {
  */
 interface ReviewListed extends Omit<
   ReviewEntry,
-  "pull" | "assignees" | "requested" | "labelIds" | "queue"
+  | "pull"
+  | "assignees"
+  | "requested"
+  | "labelIds"
+  | "queue"
+  | "parent"
+  | "typeId"
 > {
   readonly pull: ReviewListedPull | null;
   readonly queue: ReviewListedQueue | null;
@@ -189,6 +199,16 @@ interface ReviewNarrow {
   readonly labels?: readonly (readonly string[])[] | undefined;
   /** no:label: it carries none. */
   readonly noLabel?: boolean | undefined;
+  /** parent-issue: a sub-issue of this number, in the read's repository (the query's repo:). */
+  readonly parent?: number | undefined;
+  /** type: its issue type, by name (case-insensitive), as its organization names it now. */
+  readonly type?: string | undefined;
+  /** has:parent-issue (true) or no:parent-issue (false): a sub-issue, or not one. */
+  readonly hasParent?: boolean | undefined;
+  /** has:type (true) or no:type (false): an issue type its organization still has, or none. */
+  readonly typed?: boolean | undefined;
+  /** has:sub-issues (true) or no:sub-issues (false): the parent of one or more, or of none. */
+  readonly subIssues?: boolean | undefined;
   /** is:merged (true) or is:unmerged (false): pull requests, merged or closed without it. */
   readonly merged?: boolean | undefined;
   /** draft: or is:draft: pull requests that are (or aren't) drafts. */

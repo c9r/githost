@@ -16,7 +16,6 @@ import StateLabel from "./StateLabel.astro";
 import Time from "./Time.astro";
 import AnswerLine from "./standing/Answer.astro";
 import Belief from "./standing/Belief.astro";
-import Tell from "./standing/Tell.astro";
 interface Props {
   row: WorkRow;
   /** Whose agents the page lists: an agent of theirs goes by its own name alone. */
@@ -57,7 +56,6 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
       <>
         <p class="agent-belief">Assuming{guessedAt !== null && <>, <Time at={guessedAt} /></>}: <Belief text={g.text} answered={g.answer !== null} />{said.moreGuesses > 0 && i === said.guesses.length - 1 && <> <span>{said.standing === null ? `and ${said.moreGuesses} more` : <a href={said.standing}>and {said.moreGuesses} more</a>}</span></>}</p>
         {g.answer !== null && <AnswerLine answer={g.answer} sentTo={g.sent ? called : undefined} />}
-        {g.telling !== null && agent.revoked !== true && <Tell telling={g.telling} />}
       </>
     ))}
     {first !== undefined && (

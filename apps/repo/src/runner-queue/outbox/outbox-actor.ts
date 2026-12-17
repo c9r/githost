@@ -66,6 +66,7 @@ async function receiveSend(context: Ctx.Context): Promise<void> {
     why: m.why,
     nativeId: m.nativeId,
     workdir: m.workdir,
+    until: m.until,
     kept:
       m.kept?.map((k) => ({
         repo: k.repo,

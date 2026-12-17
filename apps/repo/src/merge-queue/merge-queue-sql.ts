@@ -44,7 +44,7 @@ const COLUMNS =
   "act, jump, enqueued_at AS enqueuedAt, gen, attempts, group_base AS groupBase, group_head AS groupHead, " +
   "group_ref AS groupRef, checks_at AS checksAt, step_at AS stepAt";
 
-function entryOf(r: EntryRow): MergeQueue.Entry {
+function entryOf(r: EntryRow, by: Acts.Val): MergeQueue.Entry {
   return {
     number: r.number,
     base: r.base,

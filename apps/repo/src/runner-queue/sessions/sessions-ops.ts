@@ -17,6 +17,8 @@ interface MoveOptions {
   readonly quiet?: boolean | undefined;
   /** Ending: what the runner kept of its work. */
   readonly kept?: readonly RunnerQueue.KeptWork[] | undefined;
+  /** Asleep on its owner's Claude limit until then (ms): told to the agent's Account. */
+  readonly until?: number | undefined;
 }
 
 function tellOf(
@@ -35,6 +37,7 @@ function tellOf(
       nativeId: s.nativeId,
       workdir: o.workdir ?? null,
       kept: o.kept ?? null,
+      until: o.until ?? null,
     },
     now,
   );
@@ -80,12 +83,13 @@ function moveSession(
 /**
  * `PUT /sessions/:id/state`: only a live session sleeps or wakes. 404 for an unknown session. One
  * asleep because its last turn failed says why, as a wake that couldn't start does, and isn't woken
- * for it: what failed for good would fail again.
+ * for it: what failed for good would fail again. One asleep on its owner's Claude limit says until
+ * when (`until`, with no why), and the agent's Account holds its wakes till then.
  */
 function sessionState(
   context: Ctx.Context,
   id: string,
-  { state, why }: RunnerQueue.StateBody,
+  { state, why, until }: RunnerQueue.StateBody,
   now: number,
 ): {
   readonly found: boolean;
@@ -104,7 +108,11 @@ function sessionState(
       id,
       state,
       now,
-      state === "asleep" && why !== undefined ? { why: "failed: " + why } : {},
+      state !== "asleep"
+        ? {}
+        : why !== undefined
+          ? { why: "failed: " + why }
+          : { until },
     ),
   };
 }

@@ -462,7 +462,7 @@ describe("a running job's calls about itself", () => {
       raw: "log\n",
     });
     expect(log.status).toBe(200);
-    expect(log.body).toEqual({ id: 7, log: "stored" });
+    expect(log.body).toMatchObject({ checkId: 7, kind: "job", log: "stored" });
     expect(
       w.sent.map((s) => [s.to, s.method, s.path, s.authorization]),
     ).toEqual([

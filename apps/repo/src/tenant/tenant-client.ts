@@ -18,6 +18,8 @@ import type * as Audit from "@githost/lib/audit";
 import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
+import type * as IssueTypes from "./issue-types/issue-types.ts";
+import type * as Projects from "../projects/projects.ts";
 import type * as Reach from "./reach/reach.ts";
 import * as DirectoryNarrow from "./directory/directory-narrow.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
@@ -200,6 +202,33 @@ async function keepTenantAudit(
   await callTenant(access, ref, "POST", "/audit/copies", body);
 }
 
+/** `GET /audit`: a page of the audit log, newest first (an owner, or api's `admin`). */
+async function listTenantAudit(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: {
+    readonly before: number | null;
+    readonly limit: number;
+    readonly what: string | null;
+    readonly why: string | null;
+  },
+): Promise<Audit.Page> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/audit" +
+        query({
+          before: q.before,
+          limit: q.limit,
+          what: q.what,
+          why: q.why,
+        }),
+    )
+  ).json<Audit.Page>();
+}
+
 /** `POST /directory/accounts/which` (repo `accounts` only: it answers who's held here). */
 async function tenantAccountsWhich(
   access: Tenant.DomainAccess,
@@ -272,6 +301,22 @@ async function tenantKeyGrant(
   return (
     await callTenant(access, ref, "GET", "/reach/key-grant" + keyQuery(q))
   ).json<Reach.KeyGrant>();
+}
+
+/** `GET /reach/key-saver` (repo `authorize`), at the home of the agent that saved a key. */
+async function tenantKeySaver(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.KeySaverQuery,
+): Promise<Reach.KeySaverAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/key-saver" + query({ accountId: q.accountId, above: q.above }),
+    )
+  ).json<Reach.KeySaverAnswer>();
 }
 
 /** `PUT /reach/agent-keys/:accountId` (repo `authorize`), at the agent's home. */
@@ -771,6 +816,7 @@ async function tenantAgentTimeline(
           agentIds: "agentIds" in q ? q.agentIds.join(",") : null,
           with: q.with,
           kinds: q.kinds.length === 0 ? null : q.kinds.join(","),
+          told: q.steering ? "steering" : null,
           before: q.before,
           limit: q.limit,
         }),
@@ -822,11 +868,11 @@ async function tenantAgentActivity(
 async function sayTenantStatus(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  body: Status.Def,
-): Promise<Status.Val> {
+  body: Status.Say,
+): Promise<Status.Said> {
   return (
     await callTenant(access, ref, "POST", "/statuses", body)
-  ).json<Status.Val>();
+  ).json<Status.Said>();
 }
 
 /** `GET /statuses/:id` (as `GET /statuses`): one, by its id at this Tenant. */
@@ -1203,6 +1249,22 @@ async function tenantFeedAgents(
   ).json<Feed.AgentsAnswer>();
 }
 
+/** Where each of `ids` stands now, for the agents the caller reads statuses of; the rest refused. */
+async function tenantFeedAgentsNow(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  ids: readonly number[],
+): Promise<Feed.AgentsNowAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/feed/agents/now?ids=" + ids.join(","),
+    )
+  ).json<Feed.AgentsNowAnswer>();
+}
+
 // reviews
 
 /** `GET /reviews` (a principal). */
@@ -1295,6 +1357,83 @@ async function putTenantViewSource(
 ): Promise<void> {
   await callTenant(access, ref, "PUT", "/views/sources/" + seg(sourceId), body);
 }
+
+/** `GET /projects/standing` (a principal's seal): who the caller is to this owner. */
+async function getStanding(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<{ readonly standing: Projects.ProjectStanding }> {
+  return (await callTenant(access, ref, "GET", "/projects/standing")).json<{
+    readonly standing: Projects.ProjectStanding;
+  }>();
+}
+
+/** `POST /projects` (a principal's seal): createProjectV2, numbered and made. */
+async function createProject(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: { readonly title: string; readonly ownerLogin: string },
+): Promise<Projects.ProjectVal> {
+  return (
+    await callTenant(access, ref, "POST", "/projects", body)
+  ).json<Projects.ProjectVal>();
+}
+
+/** `GET /issue-types`: the organization's issue types, oldest first; [] for a person. */
+async function listIssueTypes(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<IssueTypes.Val[]> {
+  return (await callTenant(access, ref, "GET", "/issue-types")).json<
+    IssueTypes.Val[]
+  >();
+}
+
+/** `POST /issue-types` (an org owner): the Tenant picks the id. */
+async function createIssueType(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: IssueTypes.Save,
+): Promise<IssueTypes.Val> {
+  return (
+    await callTenant(access, ref, "POST", "/issue-types", issueTypeBody(body))
+  ).json<IssueTypes.Val>();
+}
+
+/** `PUT /issue-types/:typeId` (an org owner): replaced whole. */
+async function putIssueType(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  typeId: number,
+  body: IssueTypes.Save,
+): Promise<IssueTypes.Val> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/issue-types/" + seg(typeId),
+      issueTypeBody(body),
+    )
+  ).json<IssueTypes.Val>();
+}
+
+/** `DELETE /issue-types/:typeId` (an org owner). */
+async function deleteIssueType(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  typeId: number,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", "/issue-types/" + seg(typeId));
+}
+
+/** An issue type's wire body: GitHub's names. */
+const issueTypeBody = (b: IssueTypes.Save) => ({
+  name: b.name,
+  is_enabled: b.isEnabled,
+  description: b.description,
+  color: b.color,
+});
 
 /** `POST /reach/teams` (an org owner): the Tenant picks the id. */
 async function createTenantTeam(
@@ -1458,6 +1597,12 @@ async function listTenantShutOut(
 }
 
 export {
+  getStanding as standing,
+  createProject,
+  listIssueTypes as issueTypes,
+  createIssueType,
+  putIssueType,
+  deleteIssueType,
   listTenantGrants as grants,
   listTenantShutOut as shutOut,
   createTenantTeam as createTeam,
@@ -1511,12 +1656,14 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantFeedAgentsNow as feedAgentsNow,
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
   tenantGrant as grant,
   tenantAgentKeyUses as agentKeyUses,
   tenantAgentKeys as agentKeys,
   tenantKeyGrant as keyGrant,
+  tenantKeySaver as keySaver,
   tenantNoteAgentKeys as noteAgentKeys,
   tenantKeyStanding as keyStanding,
   tenantMembersWhich as membersWhich,
@@ -1550,6 +1697,7 @@ export {
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
   keepTenantAudit as audit,
+  listTenantAudit as auditLog,
 };
 
 export type { TenantTimelineAsk as TimelineAsk };

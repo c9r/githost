@@ -12,7 +12,7 @@
 // (default: a fresh temporary directory per run, removed when serve stops), PUBLIC_ORIGIN (the origin
 // the browser uses, when it isn't http://127.0.0.1:$PORT: docs/selfhost/signin.md, "Locally"),
 // GITHOST_PREBUILT=<dir> (build nothing: start from what `node scripts/prebuild.ts <dir>` made),
-// GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents on loopback by a public name),
+// GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents, and repo delivers a test's webhooks, on loopback by a public name),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing),
 // GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
@@ -333,7 +333,7 @@ const projects = systemProjects({
           ],
         },
       }
-    : p.dir.endsWith("/apps/auth")
+    : p.dir.endsWith("/apps/auth") || p.dir.endsWith("/apps/repo")
       ? { ...p, outbound: testReceivers() }
       : p,
 );
@@ -382,33 +382,64 @@ if (engineRing === undefined) throw new Error("no engine service ring");
 const secrets = readPrivateRing("SERVICE_KEYS", engineRing).map(
   (e) => `${e.kid}:${e.d}`,
 );
-const engine = spawn(
-  engineBin,
-  [
-    "--listen",
-    `127.0.0.1:${String(enginePort)}`,
-    "--data",
-    join(state, "engine"),
-    "--gateway",
-    `http://127.0.0.1:${String(egressPort)}`,
-  ],
-  {
-    env: {
-      ...process.env,
-      GITHOST_ENGINE_SECRET: await engineInbound(secrets),
-      GITHOST_PROXY_KEY: await engineProxyKey(secrets),
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  },
-);
-children.push(engine);
-forward(engine.stdout, "[engine]");
-forward(engine.stderr, "[engine]");
-engine.on("exit", (code, sig) => {
-  if (stopping) return;
-  log(`engine exited (${String(sig ?? code)})`);
-  void shutdown(1);
+const engineEnv = {
+  ...process.env,
+  GITHOST_ENGINE_SECRET: await engineInbound(secrets),
+  GITHOST_PROXY_KEY: await engineProxyKey(secrets),
+};
+const engineData = join(state, "engine");
+/** The engine as a Container starts it: a fresh process. Its exit ends the serve, unless it's being restarted. */
+function startEngine(bin: string): ChildProcess {
+  const child = spawn(
+    bin,
+    [
+      "--listen",
+      `127.0.0.1:${String(enginePort)}`,
+      "--data",
+      engineData,
+      "--gateway",
+      `http://127.0.0.1:${String(egressPort)}`,
+    ],
+    { env: engineEnv, stdio: ["ignore", "pipe", "pipe"], detached: true },
+  );
+  children.push(child);
+  forward(child.stdout, "[engine]");
+  forward(child.stderr, "[engine]");
+  child.on("exit", (code, sig) => {
+    if (stopping || restarting) return;
+    log(`engine exited (${String(sig ?? code)})`);
+    void shutdown(1);
+  });
+  return child;
+}
+let engine = startEngine(engineBin);
+let restarting = false;
+/**
+ * SIGUSR2: the engine cold, as a Container is after a deploy or a sleep: the process is killed, its
+ * disk emptied, and a new one started; `engine restarted cold` on stdout once it answers. What a cold
+ * engine does first (filling from stored packs) is then what the next request exercises
+ * (tests/system/fetch-matrix.test.ts).
+ */
+process.on("SIGUSR2", () => {
+  if (restarting || stopping || engineBin === undefined) return;
+  const bin = engineBin;
+  restarting = true;
+  void (async () => {
+    const old = engine;
+    const gone = new Promise((r) => old.once("exit", r));
+    killGroup(old, "SIGKILL");
+    await gone;
+    children.splice(children.indexOf(old), 1);
+    rmSync(engineData, { recursive: true, force: true });
+    engine = startEngine(bin);
+    restarting = false;
+    await until(
+      "the engine",
+      async () =>
+        (await fetch(`http://127.0.0.1:${String(enginePort)}/health`)).ok,
+    );
+    console.log("engine restarted cold");
+  })();
 });
 
 const until = async (

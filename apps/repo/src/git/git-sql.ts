@@ -8,8 +8,11 @@ type AdvertisedRow = {
   readonly peeled: string | null;
 };
 
-/** ls-refs' ref-prefix arguments the advertisement narrows by at most; past them, every ref. */
-const MAX_PREFIXES = 64;
+/**
+ * ls-refs' ref-prefix arguments the advertisement narrows by at most; past them, every ref. A query
+ * binds at most 100 values in a Durable Object, and this one 1 + 2 for each.
+ */
+const MAX_PREFIXES = 49;
 
 /** Past every ref name that starts with a prefix: the prefix with the highest code point after it. */
 const LAST = String.fromCodePoint(0x10ffff);
@@ -39,7 +42,14 @@ function selectAdvertised(
     prefixes !== undefined &&
     prefixes.length > 0 &&
     prefixes.length <= MAX_PREFIXES;
-  const ranges = narrow ? prefixes.map(() => "(name >= ? AND name < ?)") : [];
+  // Numbered, so each bound is bound once for both sides: ?1 the repository, then each prefix's two,
+  // then whether fork pulls' heads are advertised.
+  const ranges = narrow
+    ? prefixes.map(
+        (_, i) =>
+          `(name >= ?${String(2 * i + 2)} AND name < ?${String(2 * i + 3)})`,
+      )
+    : [];
   const within = narrow ? " AND (" + ranges.join(" OR ") + ")" : "";
   const bounds = narrow ? prefixes.flatMap((p) => [p, p + LAST]) : [];
   // Each side narrowed on its own, so the refs side keeps its index.
@@ -48,14 +58,15 @@ function selectAdvertised(
       "SELECT name, oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%'" +
         within +
         " UNION ALL SELECT name, oid, peeled FROM (SELECT 'refs/pull/' || number || '/head' AS name, " +
-        "head_oid AS oid, NULL AS peeled FROM pulls WHERE (head_repo_id = ? OR (? AND head_gone_at IS NULL)) " +
-        "AND let_go_at IS NULL) WHERE 1" +
+        "head_oid AS oid, NULL AS peeled FROM pulls WHERE (head_repo_id = ?1 OR (?" +
+        String(bounds.length + 2) +
+        " AND head_gone_at IS NULL)) AND let_go_at IS NULL) WHERE 1" +
         within +
         " ORDER BY name",
-      ...bounds,
       repoId,
-      forks ? 1 : 0,
       ...bounds,
+      // Last, after the prefixes' bounds: whether fork pulls' heads are advertised too.
+      forks ? 1 : 0,
     )
     .toArray();
   return rows.map((r) =>

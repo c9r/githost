@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::api::{self, MAX_TREE, Out};
 use super::readable::{self, Judge, Readable};
-use super::{Cfg, Res, View, highlight, markdown};
+use super::{Cfg, Res, View, by_range, highlight, markdown};
 
 /// Most commits one history request walks before returning a continuation.
 const MAX_SCAN: usize = 20_000;
@@ -31,7 +31,7 @@ const MAX_COUNT: usize = 100_000;
 const COMPARE_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 const COMPARE_COMMITS: usize = 300_000;
 /// Files larger than this come back without inline content (GitHub's contents API: 1 MB).
-const INLINE: u64 = 1 << 20;
+pub(crate) const INLINE: u64 = 1 << 20;
 /// Largest blob `object` returns (GitHub's git blobs API: 100 MB; past it, 403 `too_large`).
 /// The gateway streams the answer through, so this bounds the engine, not the Worker.
 pub(crate) const MAX_BLOB: u64 = 100 << 20;
@@ -53,7 +53,9 @@ pub fn valid_repo(name: &str) -> bool {
 }
 
 pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) -> Out {
-    match (|| -> Res<Out> {
+    // Whether the view was the visible packs alone, with hidden ones left out (`lazy`).
+    let narrowed = std::cell::Cell::new(false);
+    let run = |whole: bool| -> Res<Out> {
         let o: Value = serde_json::from_slice(body)?;
         let repo = o.get("repo").and_then(Value::as_str).unwrap_or("");
         if !valid_repo(repo) {
@@ -63,13 +65,18 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             None | Some(Value::Null) => vec![],
             Some(v) => serde_json::from_value(v.clone())?,
         };
+        let lazy: Vec<String> = match o.get("lazy") {
+            None | Some(Value::Null) => vec![],
+            Some(v) => serde_json::from_value(v.clone())?,
+        };
+        let view_of = || view_for(cfg, repo, action, &o, &packs, &lazy, whole, &narrowed);
         // Markdown text → sanitized HTML (release notes). The repository is read only to resolve
         // `shas` (commit id prefixes the caller found in the text, for autolinks).
         if action == "markdown" {
             let shas: Vec<&str> = o.get("shas").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(MAX_SHAS).collect();
             let mut commits = serde_json::Map::new();
             if !shas.is_empty() {
-                let view = View::of(cfg, repo, &packs)?;
+                let view = view_of()?;
                 let g = api::open(view.dir())?;
                 // A commit no read by id may be given links nowhere, as one that isn't stored.
                 let judge = match Readable::of(&o)? {
@@ -103,7 +110,17 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             }
             return Ok(Out::Json(200, out));
         }
-        let view = View::of(cfg, repo, &packs)?;
+        // A file at a commit on a cold cache: its few objects read by range, nothing filled
+        // (by_range.rs). Every other read, and what that one leaves, fills. Cold is the visible
+        // packs not all here (the lazy ones are never filled for a read that doesn't need them);
+        // by range it reads every pack, lazy ones too, since a hidden one costs a few gets there.
+        if by_range::ACTIONS.contains(&action)
+            && !packs.iter().filter(|k| !lazy.contains(k)).all(|k| super::cached(cfg, repo, k))
+            && let Some(out) = by_range::read(cfg, repo, action, &o, &packs)?
+        {
+            return Ok(out);
+        }
+        let view = view_of()?;
         // An id the caller named that nothing here reaches is answered as one never pushed
         // (readable.rs), before any action reads it.
         if let Some(r) = Readable::of(&o)?
@@ -113,6 +130,9 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
         }
         let g = api::open(view.dir())?;
         let o = &o;
+        if let Some(out) = at_another_kind(&g, action, o) {
+            return Ok(out);
+        }
         Ok(match action {
             "tree" => api::tree(&g, o)?,
             "blob" => api::blob(&g, o)?,
@@ -171,10 +191,114 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             "reach" => super::make::reach(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
-    })() {
+    };
+    MISSED.set(false);
+    let first = run(false);
+    let missed = MISSED.replace(false);
+    let out = match first {
+        // The backstop: by the hidden packs' rule (nothing visible depends on one) this never runs.
+        // If it does, it's a bug to hear about, and the reader still gets an answer.
+        Err(e) if narrowed.get() => {
+            eprintln!("code {action}: failed on the visible packs alone ({e}); BUG: run again with the hidden ones");
+            run(true)
+        }
+        // A walk that read a miss as an answer (`missed`) answered over too few packs just the same.
+        Ok(_) if narrowed.get() && missed => {
+            eprintln!("code {action}: a walk missed an object in the visible packs alone: run again with the hidden ones");
+            run(true)
+        }
+        r => r,
+    };
+    match out {
         Ok(o) => o,
         Err(e) => Out::Json(500, json!({"error": e.to_string()})),
     }
+}
+
+thread_local! {
+    /// Set when a read on this thread took a failed object read for an answer (a commit walk's
+    /// error as "no merge base"), so `handle` runs a narrowed read again over every pack.
+    static MISSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `r`'s value, or None for an error, noted as a miss (MISSED) where an error can't be passed on.
+pub(crate) fn or_missed<T, E: std::fmt::Display>(what: &str, r: Result<T, E>) -> Option<T> {
+    r.inspect_err(|e| {
+        eprintln!("{what}: {e}");
+        MISSED.set(true);
+    })
+    .ok()
+}
+
+/// The view a code read runs on. `lazy` are the listed packs set apart as hidden (repo's
+/// `packsFor`): they hold only what no visible root reaches, and nothing visible ever comes to
+/// depend on one unmarked. So a read whose named objects are all in the other packs reads only
+/// those, and a cold engine never fills a hidden pack for it. A read that names an object they
+/// lack, or names objects by prefix (markdown's commit links: a prefix unique among the visible
+/// packs may not be among all), gets every pack, as do `whole` (the backstop) and every read when
+/// nothing is lazy. `narrowed` says the view left the lazy packs out.
+#[allow(clippy::too_many_arguments)]
+fn view_for(cfg: &Cfg, repo: &str, action: &str, o: &Value, packs: &[String], lazy: &[String], whole: bool, narrowed: &std::cell::Cell<bool>) -> Res<View> {
+    narrowed.set(false);
+    if lazy.is_empty() {
+        return View::of(cfg, repo, packs);
+    }
+    // `lazy` is a subset of `packs` (EngineDomain refuses one that isn't): `packs` is every pack.
+    let all = || View::of(cfg, repo, packs);
+    let prefixes = action == "markdown" && o.get("shas").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    if whole || prefixes {
+        return all();
+    }
+    let visible: Vec<String> = packs.iter().filter(|k| !lazy.contains(k)).cloned().collect();
+    let view = View::of(cfg, repo, &visible)?;
+    let g = api::open(view.dir())?;
+    let mut ids = Vec::new();
+    named_ids(o, &mut ids);
+    if let Some(id) = ids.iter().find(|id| !g.has_object(**id)) {
+        eprintln!("code {repo} {action}: named {id}, not in the visible packs: {} hidden filled", lazy.len());
+        drop(g);
+        drop(view);
+        return all();
+    }
+    narrowed.set(true);
+    Ok(view)
+}
+
+/// Every full object id a code body names, outside the fields that aren't the read's (its packs,
+/// grants and write key). Actions take ids whole (`ObjectId::from_hex`), never by prefix.
+fn named_ids(o: &Value, out: &mut Vec<ObjectId>) {
+    const NOT_READ: [&str; 6] = ["packs", "lazy", "egress_grants", "write", "key", "repo"];
+    match o {
+        Value::String(s) if s.len() == 40 => {
+            if let Ok(id) = ObjectId::from_hex(s.as_bytes()) {
+                out.push(id);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|v| named_ids(v, out)),
+        Value::Object(m) => m.iter().filter(|(k, _)| !NOT_READ.contains(&k.as_str())).for_each(|(_, v)| named_ids(v, out)),
+        _ => {}
+    }
+}
+
+/// The reads whose `commit` names the commit they read at.
+const READS_AT_COMMIT: [&str; 11] = ["tree", "blob", "contents", "highlight", "readme", "blame", "archive", "tree-commits", "history", "log", "commit"];
+
+/// A read at a commit the caller named by an id that's some other object here (a ref given as a
+/// blob's, a tree's or a tag's id) is answered 404, as an id not here, never as the repository's
+/// fault (500). None of these reads peels a tag (find_commit doesn't), so a tag's id failed them
+/// already; `workflows`, which peels, isn't one of them. One header lookup; None when the read
+/// goes on.
+fn at_another_kind(g: &gix::Repository, action: &str, o: &Value) -> Option<Out> {
+    if !READS_AT_COMMIT.contains(&action) {
+        return None;
+    }
+    let id = ObjectId::from_hex(o.get("commit")?.as_str()?.as_bytes()).ok()?;
+    let kind = g.find_header(id).ok()?.kind();
+    // In the words of an id not here (Repo's code-missing.ts absent): naming the kind would say an
+    // object with that id is stored, which a read by id must never tell (readable.rs).
+    (kind != gix::object::Kind::Commit).then(|| {
+        Out::Json(404, json!({"error": format!("no object {id} in this repository: it was never pushed here, or it's gone")}))
+    })
 }
 
 /// Most branches one `branches` call reads (each one commit header); more are left out.
@@ -632,7 +756,7 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
         Some(p) => (changes.iter().filter(|c| c.path == p).collect(), api::Budget::one()),
         None => (changes.iter().take(MAX_FILES).collect(), api::Budget::page()),
     };
-    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, hl.as_deref_mut())).collect();
+    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, hl.as_deref_mut())).collect::<Res<_>>()?;
     let (add, del) = sums(&Value::Array(files.clone()));
     let unread = files.iter().any(|f| f["additions"].is_null());
     let partial = more || unread || (path.is_none() && total > MAX_FILES);
@@ -689,11 +813,12 @@ pub(crate) fn merge_base(g: &gix::Repository, base: ObjectId, head: ObjectId) ->
 pub(crate) fn merge_base_capped(g: &gix::Repository, base: ObjectId, head: ObjectId, time: std::time::Duration, max_commits: usize) -> Result<Option<ObjectId>, Value> {
     let caps = Caps::new(g, time, max_commits);
     let mut graph = gix::revwalk::Graph::new(&caps, None);
-    let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph).ok().flatten().map(|b| *b.first());
+    let found = gix::revision::plumbing::merge_base(base, &[head], &mut graph);
     let advice = "Its base and head are too far apart to diff: merge or rebase the head onto a newer base.";
     match caps.timeout(&format!("finding the merge base of {base} and {head}"), advice) {
         Some(v) => Err(v),
-        None => Ok(mb),
+        // An error under the caps is an object the walk couldn't read, never "no common ancestor".
+        None => Ok(or_missed(&format!("the merge base of {base} and {head}"), found).flatten().map(|b| *b.first())),
     }
 }
 
@@ -709,10 +834,10 @@ pub(crate) fn reached(g: &gix::Repository, id: ObjectId, tips: &[ObjectId]) -> R
     }
     let caps = Caps::new(g, COMPARE_TIME, COMPARE_COMMITS);
     let mut graph = gix::revwalk::Graph::new(&caps, None);
-    let base = gix::revision::plumbing::merge_base(id, tips, &mut graph).ok().flatten().map(|b| *b.first());
+    let found = gix::revision::plumbing::merge_base(id, tips, &mut graph);
     match caps.timeout(&format!("looking for {id} in the repository's history"), "Push it with git instead.") {
         Some(v) => Err(v),
-        None => Ok(base == Some(id)),
+        None => Ok(or_missed(&format!("looking for {id}"), found).flatten().map(|b| *b.first()) == Some(id)),
     }
 }
 
@@ -759,7 +884,7 @@ fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Du
     let caps = Caps::new(g, time, max_commits);
     let walks = (|| -> Res<_> {
         let mut graph = gix::revwalk::Graph::new(&caps, None);
-        let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph).ok().flatten().map(|b| *b.first());
+        let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph)?.map(|b| *b.first());
         let walk = |from: ObjectId, hide: ObjectId| -> Res<(Vec<(i64, ObjectId)>, bool)> {
             let mut v = Vec::new();
             for info in gix::traverse::commit::Simple::new([from], &caps).hide([hide])? {
@@ -819,10 +944,10 @@ fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Du
     Ok(Out::Json(200, v))
 }
 
-fn entry_json(g: &gix::Repository, name: &str, path: &str, mode: gix::objs::tree::EntryMode, id: &gix::oid) -> Value {
-    let size = if mode.is_blob() || mode.is_link() { g.find_header(id).ok().map(|h| h.size()) } else { None };
-    json!({"name": name, "path": path, "type": api::kind_str(mode), "mode": api::mode_str(mode),
-        "oid": id.to_string(), "size": size})
+fn entry_json(g: &gix::Repository, name: &str, path: &str, mode: gix::objs::tree::EntryMode, id: &gix::oid) -> Res<Value> {
+    let size = if mode.is_blob() || mode.is_link() { Some(g.find_header(id)?.size()) } else { None };
+    Ok(json!({"name": name, "path": path, "type": api::kind_str(mode), "mode": api::mode_str(mode),
+        "oid": id.to_string(), "size": size}))
 }
 
 /// `{commit, path, limit?}` → one of
@@ -851,7 +976,7 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
         for e in decoded.entries.iter().take(limit) {
             let n = e.filename.to_str_lossy().into_owned();
             let p = if path.is_empty() { n.clone() } else { format!("{path}/{n}") };
-            entries.push(entry_json(g, &n, &p, e.mode, e.oid));
+            entries.push(entry_json(g, &n, &p, e.mode, e.oid)?);
         }
         let total = decoded.entries.len();
         return Ok(Out::Json(200, json!({"type": "dir", "name": name, "path": path, "oid": id.to_string(), "entries": entries,
@@ -874,10 +999,10 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
 }
 
 /// Paths one `blobs` call reads, at most; asking more is a 422.
-const MAX_BLOBS: usize = 100;
+pub(crate) const MAX_BLOBS: usize = 100;
 /// Bytes of one file `blobs` returns, and of all of them: a file past either comes back without text.
-const MAX_BLOB_TEXT: usize = 256 * 1024;
-const MAX_BLOBS_TEXT: usize = 4 << 20;
+pub(crate) const MAX_BLOB_TEXT: usize = 256 * 1024;
+pub(crate) const MAX_BLOBS_TEXT: usize = 4 << 20;
 
 /// `{commit, paths}` → `{files: [{path, oid, text} | {path, oid: null}]}`: each path's file at the
 /// commit, as text (lossy UTF-8), in the order asked; `oid: null` where there's no file. A file past
@@ -973,11 +1098,11 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
     // (pull_request_target reads the default branch's tip, and counts its pull's head).
     let changed = match (asks, o["changed_of"].as_str()) {
         (false, _) => None,
-        (true, None) => event_paths(g, &commit, o),
-        (true, Some(of)) => ObjectId::from_hex(of.as_bytes())
-            .ok()
-            .and_then(|id| g.find_commit(id).ok())
-            .and_then(|c| event_paths(g, &c, o)),
+        (true, None) => event_paths(g, &commit, o)?,
+        (true, Some(of)) => match commit_named(g, of)? {
+            Some(c) => event_paths(g, &c, o)?,
+            None => None,
+        },
     };
     Ok(json!({"files": files, "truncated": truncated, "head": head_commit(&commit)?, "changed": changed}))
 }
@@ -996,17 +1121,34 @@ fn head_commit(c: &gix::Commit<'_>) -> Res<Value> {
 }
 
 /// What `workflows` answers as `changed`.
-fn event_paths(g: &gix::Repository, c: &gix::Commit<'_>, o: &Value) -> Option<Vec<String>> {
+fn event_paths(g: &gix::Repository, c: &gix::Commit<'_>, o: &Value) -> Res<Option<Vec<String>>> {
     let from = match o["since"].as_str() {
         Some(s) => {
-            let since = ObjectId::from_hex(s.as_bytes()).ok()?;
-            g.find_commit(since).ok()?;
-            if o["fork_point"].as_bool() == Some(true) { merge_base(g, since, c.id).ok()? } else { Some(since) }
+            let Some(since) = commit_named(g, s)? else { return Ok(None) };
+            if o["fork_point"].as_bool() == Some(true) {
+                // Past compare's caps the change isn't known: None, as for a `since` not here.
+                match merge_base(g, since.id, c.id) {
+                    Ok(mb) => mb,
+                    Err(_) => return Ok(None),
+                }
+            } else {
+                Some(since.id)
+            }
         }
         None => c.parent_ids().next().map(gix::Id::detach),
     };
-    let paths = super::owners::paths_between(g, from, c.id, MAX_CHANGED_PATHS).ok()?;
-    (paths.len() <= MAX_CHANGED_PATHS).then_some(paths)
+    let paths = super::owners::paths_between(g, from, c.id, MAX_CHANGED_PATHS)?;
+    Ok((paths.len() <= MAX_CHANGED_PATHS).then_some(paths))
+}
+
+/// The commit a request names by `hex`: None when it isn't a commit id here (the request named
+/// it, so a code read has checked it against its packs already); a failed read is an error.
+fn commit_named<'r>(g: &'r gix::Repository, hex: &str) -> Res<Option<gix::Commit<'r>>> {
+    let Ok(id) = ObjectId::from_hex(hex.as_bytes()) else { return Ok(None) };
+    match g.try_find_object(id)? {
+        Some(obj) if obj.kind == gix::objs::Kind::Commit => Ok(Some(obj.into_commit())),
+        _ => Ok(None),
+    }
 }
 
 /// Most bytes of entries a git/trees answer holds before it says `truncated` (GitHub's: 7 MB).
@@ -1055,7 +1197,7 @@ fn git_tree(g: &gix::Repository, tree: ObjectId, recursive: bool, api: &str, max
             }
             let n = e.filename.to_str_lossy();
             let p = if dir.is_empty() { n.into_owned() } else { format!("{dir}/{n}") };
-            let size = if e.mode.is_blob() || e.mode.is_link() { g.find_header(e.oid).ok().map(|h| h.size()) } else { None };
+            let size = if e.mode.is_blob() || e.mode.is_link() { Some(g.find_header(e.oid)?.size()) } else { None };
             let j = tree_entry_json(api, &p, e.mode, e.oid, size);
             if bytes + j.len() + 1 > max_bytes {
                 truncated = true;
@@ -1106,6 +1248,14 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
     {
         return Ok(Out::Json(413, json!({"error": "blob too large", "size": h.size()})));
     }
+    // A large blob counts against the builds' memory while it's read and answered (flight.rs).
+    let permit = match g.find_header(id) {
+        Ok(h) if kind == "blob" && h.kind() == gix::object::Kind::Blob => match crate::flight::blob_permit(h.size(), o.get("encoding").and_then(Value::as_str) == Some("base64")) {
+            Ok(p) => p,
+            Err(busy) => return Ok(api::busy_answer(&busy)),
+        },
+        _ => crate::flight::BlobPermit(None),
+    };
     let Ok(obj) = g.find_object(id) else { return Ok(api::not_found("object")) };
     match kind {
         "blob" => {
@@ -1117,7 +1267,7 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
                 Some("base64") => base64(&obj.data).into_bytes(),
                 _ => obj.detach().data,
             };
-            Ok(Out::Blob { data, oid: id.to_string(), size })
+            Ok(Out::Blob { data, oid: id.to_string(), size, permit })
         }
         "tree" => {
             let Ok(tree) = obj.peel_to_tree() else { return Ok(api::not_found("tree")) };
@@ -1202,7 +1352,7 @@ fn readme(g: &gix::Repository, o: &Value) -> Res<Out> {
             markdown::Target::Link => {
                 let is_dir = target.is_empty()
                     || url.ends_with('/')
-                    || root.clone().lookup_entry_by_path(&target).ok().flatten().is_some_and(|e| e.mode().is_tree());
+                    || or_missed(&format!("readme link {target}"), root.clone().lookup_entry_by_path(&target)).flatten().is_some_and(|e| e.mode().is_tree());
                 if is_dir { tree_t.as_ref()? } else { blob_t.as_ref()? }
             }
         };
@@ -1300,7 +1450,11 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     let mut v = json!({"commit": commit.to_string(), "path": path, "lines": lines, "ranges": hunks,
         "commits": commits, "stats": {"commitsTraversed": s.commits_traversed, "blobsDiffed": s.blobs_diffed,
         "ms": t.elapsed().as_millis() as u64}, "key": what});
-    write_atomic(&file, &serde_json::to_vec(&v)?).ok();
+    // Not kept when the walk missed an object: `handle` runs it again over every pack, and that
+    // answer is the one to keep.
+    if !MISSED.get() {
+        write_atomic(&file, &serde_json::to_vec(&v)?).ok();
+    }
     v.as_object_mut().map(|m| m.remove("key"));
     v["cached"] = json!(false);
     Ok(Out::Json(200, v))
@@ -1397,6 +1551,11 @@ impl gix::objs::Find for Caps {
             return Err(self.stop(Cap::Time));
         }
         let found = self.odb.try_find(id, buffer)?;
+        if found.is_none() {
+            // gix's commit graph takes a parent it can't find as no parent (a merge base walk
+            // answers "none" for it): noted, so a narrowed read runs again over every pack.
+            let _: Option<()> = or_missed("a walk", Err(format!("{id} not found")));
+        }
         if found.as_ref().is_some_and(|d| d.kind == gix::objs::Kind::Commit) {
             self.commits.set(self.commits.get() + 1);
             if self.commits.get() > self.max_commits {
@@ -1520,7 +1679,7 @@ impl<W> std::io::Seek for Forward<W> {
     }
 }
 
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
     for ch in data.chunks(3) {
@@ -1585,6 +1744,7 @@ mod tests {
             egress: String::new(),
             grants: std::sync::Arc::default(),
             fill: std::sync::Arc::default(),
+            wait: crate::flight::WAIT_CAP,
         };
         let status = |body: Value| match handle(&cfg, "merge", &serde_json::to_vec(&body).unwrap(), None) {
             Out::Json(s, _) => s,
@@ -1625,6 +1785,7 @@ mod tests {
             egress: String::new(),
             grants: std::sync::Arc::default(),
             fill: std::sync::Arc::default(),
+            wait: crate::flight::WAIT_CAP,
         };
         // An empty repository and no params: each action may refuse its input, but none may be
         // unknown.
@@ -1829,6 +1990,27 @@ mod tests {
         let files = api::diff_trees(&g, Some(tree(a)), tree(b), Some(&mut spent)).unwrap();
         assert!(files[0].get("hl").is_none());
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_read_at_a_blobs_or_trees_id_is_a_commit_not_here() {
+        let r = crate::merge::tests::Repo::new("another-kind");
+        let c = r.commit("a.txt", "a\n", "one");
+        let g = r.open();
+        let tree = g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let blob = g.find_tree(tree).unwrap().lookup_entry_by_path("a.txt").unwrap().unwrap().object_id();
+        let at = |action: &str, id: ObjectId| at_another_kind(&g, action, &json!({"commit": id.to_string(), "path": "a.txt"}));
+        let not_here = |id: ObjectId| format!("no object {id} in this repository: it was never pushed here, or it's gone");
+        for id in [blob, tree] {
+            for action in READS_AT_COMMIT {
+                let Some(Out::Json(404, v)) = at(action, id) else { panic!("{action} at {id}") };
+                assert_eq!(v["error"], not_here(id), "the words of an id not here, never its kind");
+            }
+        }
+        // A commit's id reads on; one not here is left to the read's own answer; other actions aren't asked.
+        assert!(at("blob", c).is_none());
+        assert!(at("blob", ObjectId::from_hex(&[b'7'; 40]).unwrap()).is_none());
+        assert!(at("object", blob).is_none());
     }
 
     #[test]
@@ -2074,7 +2256,7 @@ mod tests {
         let (status, v) = json(api::log_capped(&g, &deep, std::time::Duration::ZERO, 1000).unwrap());
         assert_eq!((status, v["cap"].as_str()), (422, Some("time")));
         // Compare: merge base and counts as before; past the cap, a 422.
-        let cfg = Cfg { data: r.dir.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default() };
+        let cfg = Cfg { data: r.dir.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default(), wait: crate::flight::WAIT_CAP };
         let o = json!({"base": main.to_string(), "head": side.to_string(), "files": false});
         let (status, v) = json(compare_capped(&cfg, &g, &o, long, 1000).unwrap());
         assert_eq!(status, 200);

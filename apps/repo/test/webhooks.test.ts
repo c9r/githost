@@ -46,6 +46,8 @@ import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import type { Account } from "@githost/github-shapes/users";
 import * as CiOps from "../src/ci/ci-ops.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesSubs from "../src/issues/issues-subs.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -59,6 +61,8 @@ const OWNER = 11;
 const STRANGER = 22;
 const WRITER = 33;
 const ADMIN = 44;
+/** ADMIN's agent. */
+const AGENT = 55;
 
 const HOOK_URL = "https://hooks.example.com/githost";
 const SECRET = "It's a Secret to Everybody";
@@ -101,6 +105,7 @@ const PEOPLE: ReadonlyMap<number, Account> = new Map([
   [OWNER, { id: OWNER, login: "octo", type: "Organization" }],
   [ADMIN, { id: ADMIN, login: "ada", type: "User" }],
   [WRITER, { id: WRITER, login: "wren", type: "User" }],
+  [AGENT, { id: AGENT, login: "ada/fixer", type: "Bot" }],
 ]);
 const FORK = 900;
 
@@ -1391,6 +1396,65 @@ describe("delivery bodies are GitHub's", () => {
     expect(edited?.asked).toEqual(["names 11,33,44"]);
   });
 
+  it("sub_issues on both ends, and issues typed and untyped with the type", async () => {
+    const made = await conversation();
+    const ds = await delivered(made, (access) => {
+      IssuesSql.holdTypes(
+        access.context.sql,
+        [
+          {
+            typeId: 2,
+            name: "Bug",
+            description: null,
+            color: "red",
+            isEnabled: true,
+            createdAt: 0,
+            updatedAt: 0,
+          },
+        ],
+        3000,
+      );
+      const sub = IssuesOps.openIssue(
+        access,
+        acting(ADMIN),
+        { create: { title: "A part" }, mentions: [] },
+        3000,
+      ).number;
+      IssuesSubs.addSubIssue(
+        access,
+        acting(ADMIN),
+        1,
+        { subIssue: sub, replaceParent: false },
+        3100,
+      );
+      for (const type of ["Bug", null])
+        IssuesOps.editIssue(
+          access,
+          acting(ADMIN),
+          { number: 1, patch: { type }, mentions: [] },
+          3200,
+        );
+    });
+    expect(named(ds)).toEqual([
+      ["issues", "opened"],
+      ["sub_issues", "sub_issue_added"],
+      ["sub_issues", "parent_issue_added"],
+      ["issues", "typed"],
+      ["issues", "untyped"],
+    ]);
+    const [, added, parentAdded, typed, untyped] = ds;
+    for (const d of [added, parentAdded]) {
+      expect(at(d?.body, "parent_issue_id")).toBe(1);
+      expect(at(d?.body, "parent_issue.sub_issues_summary.total")).toBe(1);
+      expect(at(d?.body, "sub_issue.parent_issue_url")).toMatch(/\/issues\/1$/);
+      expect(at(d?.body, "sub_issue_repo.default_branch")).toBe("main");
+    }
+    expect(at(typed?.body, "type.name")).toBe("Bug");
+    expect(at(typed?.body, "issue.type.name")).toBe("Bug");
+    expect(at(untyped?.body, "type.name")).toBe("Bug");
+    expect(at(untyped?.body, "issue.type")).toBeNull();
+  });
+
   it("is in the state its event left it in, however late it's sent", async () => {
     const made = await conversation();
     const close = (access: Repo.ContextAccess) => {
@@ -1497,12 +1561,18 @@ describe("delivery bodies are GitHub's", () => {
     const made = await conversation();
     const ds = await delivered(made, (access) => {
       access.context.storage.transactionSync(() => {
-        PullsOps.recordMerged(access, acting(ADMIN), 2, {
-          at: 4000,
-          by: acting(ADMIN).actor,
-          oid: OID.tip,
-          method: "squash",
-        });
+        PullsOps.recordMerged(
+          access,
+          acting(ADMIN),
+          2,
+          {
+            at: 4000,
+            by: acting(ADMIN).actor,
+            oid: OID.tip,
+            method: "squash",
+          },
+          null,
+        );
       });
     });
     expect(named(ds)).toEqual([["pull_request", "closed"]]);
@@ -1670,6 +1740,58 @@ describe("delivery bodies are GitHub's", () => {
     expect(at(d?.body, "check_run.conclusion")).toBe("success");
     expect(at(d?.body, "check_run.check_suite.head_sha")).toBe(OID.new);
   });
+
+  it("fork: the new repository, a fork, with the default branch it was given", async () => {
+    const made = await conversation();
+    const [d] = await delivered(made, (access) => {
+      RecordEvent.event(
+        access.context,
+        {
+          type: "repo.forked",
+          actor: { accountId: WRITER, ownerId: null },
+          subject: { kind: "repo", id: String(made.repoId) },
+          payload: { forkId: FORK, ownerId: WRITER, name: "kiosk" },
+        },
+        3000,
+        byOf(access.context.sql),
+      );
+    });
+    expect(d?.event).toBe("fork");
+    expect(at(d?.body, "forkee.id")).toBe(FORK);
+    expect(at(d?.body, "forkee.full_name")).toBe("wren/kiosk");
+    expect(at(d?.body, "forkee.fork")).toBe(true);
+    expect(at(d?.body, "forkee.default_branch")).toBe("main");
+  });
+});
+
+describe("provenance bodies", () => {
+  it("sends a session attached by API as `provenance`'s session_attached, with its session and commits", async () => {
+    const made = await conversation();
+    const [d, ...more] = await delivered(made, (access) => {
+      RecordEvent.event(
+        access.context,
+        {
+          type: "provenance.session_attached",
+          actor: { accountId: AGENT, ownerId: ADMIN },
+          subject: { kind: "commit", id: OID.new },
+          payload: {
+            session: "https://claude.ai/code/session_01Attached",
+            commits: [OID.new],
+          },
+        },
+        3000,
+        byOf(access.context.sql),
+      );
+    });
+    expect(more).toEqual([]);
+    expect(d?.event).toBe("provenance");
+    expect(at(d?.body, "action")).toBe("session_attached");
+    expect(at(d?.body, "session")).toBe(
+      "https://claude.ai/code/session_01Attached",
+    );
+    expect(at(d?.body, "commits")).toEqual([OID.new]);
+    expect(at(d?.body, "sender.login")).toBe("ada/fixer");
+  });
 });
 
 describe("push bodies", () => {
@@ -1688,10 +1810,82 @@ describe("push bodies", () => {
     expect(at(d?.body, "commits.0.modified")).toEqual(["a.ts"]);
     expect(at(d?.body, "head_commit.message")).toBe("Fix it");
     expect(at(d?.body, "pusher.name")).toBe("ada");
+    // A person's own push, as one without provenance facts recorded it.
+    expect(at(d?.body, "provenance")).toEqual({
+      pushed_by: { login: "ada", id: ADMIN, type: "User", kind: "user" },
+      on_behalf_of: null,
+      chain: [],
+      session: null,
+      sessions: [],
+      sessions_truncated: false,
+    });
     expect(d?.asked.map((a) => a.split(" ").slice(0, 2).join(" "))).toEqual([
       "engine compare",
       "names 11,44",
     ]);
+  });
+
+  it("gives an agent's push its provenance: who pushed, for whom, the chain, the option and the trailers", async () => {
+    const made = await conversation();
+    made.calls.engine.set("compare", { commits: [], files: [] });
+    const [d] = await delivered(made, (access) => {
+      RecordEvent.event(
+        access.context,
+        {
+          ...PUSH,
+          actor: { accountId: AGENT, ownerId: ADMIN },
+          payload: {
+            ...PUSH.payload,
+            session: "https://claude.ai/code/session_01Option",
+            kind: "agent",
+            chain: [ADMIN],
+            sessions: ["https://claude.ai/code/session_01Trailer"],
+            sessionsTruncated: true,
+          },
+        },
+        3000,
+        byOf(access.context.sql),
+      );
+    });
+    expect(d?.event).toBe("push");
+    expect(at(d?.body, "provenance")).toEqual({
+      pushed_by: { login: "ada/fixer", id: AGENT, type: "Bot", kind: "agent" },
+      on_behalf_of: { login: "ada", id: ADMIN },
+      chain: [{ login: "ada", id: ADMIN, type: "User" }],
+      session: "https://claude.ai/code/session_01Option",
+      sessions: ["https://claude.ai/code/session_01Trailer"],
+      sessions_truncated: true,
+    });
+  });
+
+  it("sends an agent's budget used up at work on an issue: whose it is and which issue, and no amount", async () => {
+    const made = await conversation();
+    const [d] = await delivered(made, (access) => {
+      RecordEvent.event(
+        access.context,
+        {
+          type: "budget.spent",
+          actor: { accountId: AGENT, ownerId: ADMIN },
+          subject: { kind: "budget", id: String(AGENT) },
+          payload: { issue: 1, path: null, title: "Fix it" },
+        },
+        3000,
+        byOf(access.context.sql),
+      );
+    });
+    expect(d?.event).toBe("budget");
+    expect(at(d?.body, "action")).toBe("spent");
+    expect(at(d?.body, "sender.login")).toBe("ada/fixer");
+    expect(at(d?.body, "budget")).toEqual({
+      login: "ada/fixer",
+      id: AGENT,
+      type: "Bot",
+    });
+    expect(at(d?.body, "issue")).toEqual({
+      number: 1,
+      path: null,
+      title: "Fix it",
+    });
   });
 
   it("compares a new branch with the default branch, and sends create with it", async () => {

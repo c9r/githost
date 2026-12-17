@@ -14,15 +14,16 @@
 import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
 import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
-import { objectsOf, planClone, planStream } from "../packs/plan.ts";
+import { cloneDeclined, objectsOf, planStream } from "../packs/plan.ts";
 import type * as Repo from "../repo/repo.ts";
 import {
   JOB_GRANT_MS,
   REQUEST_GRANT_MS,
   mintPacksGrant,
 } from "../repo/mint.ts";
-import { readableFor } from "../packs/readable-ops.ts";
+import { packsFor, readableFor } from "../packs/readable-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -106,22 +107,45 @@ async function planFetch(
     head.deepenNot.length === 0 &&
     head.filter === null &&
     keys.length === 0;
-  const grant = () => grantFor(context, "fetch", forId, packs, keys);
+  // What the engine fills before it answers: not the hidden packs unless the wants may need one,
+  // or the client's shallow commits do (a deepen walks from them, and one made before a rewrite may
+  // now be only in a hidden pack).
+  const grant = () =>
+    grantFor(
+      context,
+      "fetch",
+      forId,
+      packsFor(context, [...head.wants, ...head.shallow], packs),
+      keys,
+    );
 
   // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
   // so include-tag adds nothing the stream lacks.
+  // Each clone's path is logged, one line, with why it wasn't streamed from the stored packs: a slow
+  // first byte on githost.ai then says whether it waited on a build or on something after the plan.
+  const clonePath = (path: string): void => {
+    console.info(
+      `packs: clone of r${String(context.entity.repoId)} ${path} (${String(packs.length)} packs listed)`,
+    );
+  };
+  if (head.haves.length === 0 && !(complete && head.done))
+    clonePath(
+      `built by the engine: ${complete ? "not done" : "shallow, a filter, a deepen, a want to check or a fork's"}`,
+    );
   if (complete && head.done && head.haves.length === 0) {
-    const clone = planClone(packs);
-    if (clone !== undefined) {
-      const keys = clone.packs.map((p) => p.key);
+    const declined = cloneDeclined(packs);
+    if (declined === undefined) {
+      const streamed = packs.filter((p) => !p.hidden);
+      const keys = streamed.map((p) => p.key);
+      clonePath(`streamed from ${String(keys.length)} stored packs`);
       return {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         concat: {
           ...(await grant()),
           packs: keys,
-          objects: objectsOf(clone.packs),
+          objects: objectsOf(streamed),
         },
-        bytes: CoverOps.concatBytes(clone.packs.map((p) => p.bytes)),
+        bytes: CoverOps.concatBytes(streamed.map((p) => p.bytes)),
       };
     }
     // Else the cover, one stored pack of what the advertised refs reach, and the packs listed since
@@ -130,18 +154,24 @@ async function planFetch(
     const c = context.storage.transactionSync(() =>
       CoverOps.covered(sql, packs, head.wants, now),
     );
-    if (c !== undefined)
+    if (c !== undefined) {
+      clonePath(`streamed from the cover, not the stored packs: ${declined}`);
       return {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         ...(await CoverOps.concatOf(context, forId, packs, c)),
       };
+    }
     // None: one is asked for, so the clones after this one stream it. A caller that takes lines
-    // waits for it, told how it goes; any other has the engine build this one, as before.
-    const jobId = CoverOps.ask(context, now);
-    if (jobId !== undefined && canWait)
+    // waits for a rest beside a base, a fetch's work, told how it goes; for a base, or with any
+    // other caller, the engine builds this one, as before.
+    const asked = CoverOps.ask(context, now);
+    clonePath(
+      `${asked?.waits === true && canWait ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
+    );
+    if (asked?.waits === true && canWait)
       return {
         wait: {
-          jobId,
+          jobId: asked.jobId,
           stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         },
       };
@@ -190,14 +220,30 @@ async function planFetch(
       )?.oid,
   );
   if ("error" in deepenNot) return { error: deepenNot.error };
+  // No refusal at plan time: the packs' summed bytes count an object once per pack that holds it
+  // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. The flight's
+  // own FLIGHT_MAX_BYTES stops one that really is too large, at its 40th part (clone-via-r2.md).
   const engine: UploadPackHead = {
     ...(await grant()),
     tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),
     deepenNot: deepenNot.oids,
     protocol: head.protocol,
     ...(readable === undefined ? {} : { readable }),
+    // What the build weighs in a reader's admission (engine-reader.ts): a clone (no haves) sends
+    // about every object, so it weighs the repository's count; a fetch with haves walks and sends
+    // only what's past them, so it weighs the base alone (eng-load, 2026-12-16: the walk and the
+    // count scale with the fetch; the repository shows only as mmapped, reclaimable pages). The
+    // engine's own gate is the bound when this is wrong.
+    ...(head.haves.length === 0 ? { objects: objectsOf(packs) } : {}),
   };
-  return { engine };
+  const network = ForksSql.selectNetwork(sql);
+  return {
+    engine,
+    affinity:
+      network === undefined
+        ? storageKey(context.entity.repoId)
+        : "n" + String(network),
+  };
 }
 
 /**

@@ -1,8 +1,8 @@
 ---
 // Home: the front page for someone steering many agents. In the order they need it: what
 // the agents did and why (since the person last looked, each agent with whom it acts for and the
-// session behind its latest push), where the person's view is wanted (decision files whose `for:`
-// names them, in every repository, then pull requests ready for review), and decisions only where they hold one (what they approved and may now merge). The
+// session behind its latest push), where the person's view is wanted (the decisions asked of them on
+// pull requests, issues and runs, in every repository, then pull requests ready for review), and decisions only where they hold one (what they approved and may now merge). The
 // agents' work in motion (conflicts, revisions) follows what they did.
 import Blankslate from "../components/Blankslate.astro";
 import Button from "../components/Button.astro";
@@ -154,9 +154,9 @@ const fresh = summary.length === 0 && seen === undefined;
 // First run: no repository you can push to (one you can only read, public, doesn't count) and no
 // agents of your own. Home is then the steps to get started, in order, and its sections appear
 // once there's something in them (others' work in public repositories is on Activity). Asked only
-// when nothing waits on you, so a Home with anything for you makes no more calls than before
+// when nothing is open, so a Home with anything open makes no more calls than before
 // (tests/web/budget.ts).
-// Waiting on you: a decision asked of you, or a pull request you can review (one in a public
+// Open: a decision asked of you, or a pull request you can review (one in a public
 // repository you only read isn't).
 const quiet = me !== null && asked.total === 0 && !rows.some(canDecide);
 const firstRun = quiet && me !== null && (await firstRunOf(services, me)) === true;
@@ -318,26 +318,26 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
       )}
     </div>
 
-    <aside class="ov-side" aria-label="For you">
+    <aside class="ov-side" aria-label="Open questions">
       <section aria-labelledby="await-h" class="ov-sec">
         <div class="sec-head"><h2 id="await-h">Open questions</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
         {asked.items.length > 0 && (
-          <ul class="sheet-stack" aria-label="Decisions asked of you">
+          <ul class="sheet-stack" aria-label="Questions">
             {asked.items.map((d) => (
               <li class="sheet padded ov-card">
                 <a class="item-title" href={d.page}>{d.title}</a>
                 <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.kind} forWhom={d.asked_by.owner} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
                 <p class="meta-line">in <a href={repoPath(d.repo)}>{d.repo}</a>{d.project !== "" && <> · <span class="mono">{d.project}</span></>}</p>
                 {d.options.length > 0 && <p class="ov-why">{d.options.map(optionShown).join(" or ")}{d.recommend !== null && <span class="muted"> · recommends {optionShown(d.recommend)}</span>}</p>}
-                <a class="btn btn-sm ov-card-act" href={d.page}>Decide<span class="sr-only"> {d.title}</span></a>
+                <a class="btn btn-sm ov-card-act" href={d.page}>View<span class="sr-only"> {d.title}</span></a>
               </li>
             ))}
           </ul>
         )}
-        {asked.total > asked.items.length && <p class="hint">Showing the {plural(asked.items.length, "decision")} asked longest ago, of {asked.total}.</p>}
+        {asked.total > asked.items.length && <p class="hint">Showing the {plural(asked.items.length, "question")} open longest, of {asked.total}.</p>}
         {awaiting.length === 0 ? (
           asked.items.length === 0 && (rows.length === 0
-            ? <Blankslate icon="inbox" title="Nothing for you right now">Questions agents ask you, and pull requests ready for your review, show here.</Blankslate>
+            ? <Blankslate icon="inbox" title="No open questions">Questions agents raise, and pull requests ready for review, show here.</Blankslate>
             : <p class="blankslate inline">None right now.</p>)
         ) : (
           <ul class="sheet-stack">

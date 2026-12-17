@@ -56,6 +56,7 @@ import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
+import * as Leaked from "../repo/leaked.ts";
 import * as Commits from "./commits.ts";
 import { overLimit } from "../repo/over-limit.ts";
 
@@ -81,6 +82,23 @@ const MAX_DIRS = 64;
 const OID = /^[0-9a-f]{40}$/;
 
 let committer: Committer | undefined;
+
+/**
+ * What a server-side commit changes, as a ref update says it (Refs.Changed): every edited path,
+ * sorted, each with its blob before and after (the commit's `changed`), so readers compare files as
+ * they do a push's.
+ */
+function changedOf(
+  edits: readonly (readonly [path: string, before: string, after: string])[],
+): Refs.Changed {
+  const sorted = edits.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return {
+    paths: sorted.map(([path]) => path),
+    reverted: [],
+    oids: sorted.map(([, before, after]) => [before, after] as const),
+    truncated: false,
+  };
+}
 
 /** How one try's transaction ended. */
 type TryEnd =
@@ -221,6 +239,48 @@ function parentAt(
   return tip;
 }
 
+/**
+ * Whether the edits would change nothing on the tip whose `dirs` are in hand, every file already as
+ * asked though its base is stale: the commit built on the files as they are writes no row that
+ * isn't there already. Its tree and blobs then, or null. CPU only (the committer), no call.
+ */
+function alreadyThere(
+  req: Commits.Request,
+  tip: Repo.Oid,
+  conflicts: readonly Commits.Conflict[],
+  dirs: Record<string, Row[]>,
+  who: { name: string; email: string; time: number },
+): { tree: Repo.Oid; blobs: Record<string, Repo.Oid> } | null {
+  if (committer === undefined) return null;
+  const now = new Map(conflicts.map((c) => [c.path, c.blob]));
+  const rebuilt = committer.files(
+    {
+      parent: tip,
+      dirs,
+      edits: req.edits.map((e) => ({
+        path: e.path,
+        ...(e.mode !== undefined ? { mode: e.mode } : {}),
+        base: now.has(e.path) ? (now.get(e.path) ?? null) : (e.base ?? null),
+      })),
+      author: who,
+      committer: who,
+      message: req.message,
+    },
+    req.edits.map((e) => e.content),
+  );
+  if (!("out" in rebuilt) || rebuilt.out.removes.length > 0) return null;
+  const held = (dir: string, name: string, mode: number, oid: string) =>
+    (dirs[dir] ?? []).some(
+      (r) => r[0] === name && r[1] === mode && r[2] === oid,
+    );
+  if (!rebuilt.out.upserts.every(([d, n, m, o]) => held(d, n, m, o)))
+    return null;
+  return {
+    tree: rebuilt.out.tree,
+    blobs: Object.fromEntries(rebuilt.out.blobs),
+  };
+}
+
 /** A git identity: the login, and the host's noreply address with the account's id. */
 function identityOf(
   login: string,
@@ -259,6 +319,23 @@ interface Onto {
  * 201's body, or an HttpError: 422 the request, 404 no such branch, 409 a stale tip or base (the
  * message names the files), 403 path grants or the payer's plan.
  */
+/**
+ * The caller's path grants allow writing each of `paths`, or a 403 saying which they don't. Asked by
+ * commitFiles, and earlier by a write that checks anything else first, so that one with no right to
+ * write there hears only that, never the state of what's there.
+ */
+function requirePaths(answer: CanAnswer, paths: readonly string[]): void {
+  const checked = answer.paths.check([...paths], true);
+  if (!checked.ok)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: checked.reason,
+      code: checked.code ?? "path_limit",
+      accepted: checked.accepted,
+    });
+}
+
 async function commitFiles(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -271,19 +348,11 @@ async function commitFiles(
   const ref = onto === null ? branchRef : onto.ref;
   const tipNow = (): Repo.Oid | null =>
     onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);
-  if (onto === null) {
-    const paths = answer.paths.check(
+  if (onto === null)
+    requirePaths(
+      answer,
       req.edits.map((e) => e.path),
-      true,
     );
-    if (!paths.ok)
-      throw new HttpError({
-        status: 403,
-        type: "forbidden",
-        message: paths.reason,
-        code: paths.code ?? "path_limit",
-      });
-  }
   // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
   const actor = authorOf(answer);
   const id = answer.subject.accountId;
@@ -386,13 +455,29 @@ async function commitFiles(
       // there now (a delete of a missing file is a 404 to GitHub's contents API), `changed` when
       // any has a blob other than its base.
       if ("conflicts" in built) {
+        // Every file is already as asked (a retry of a commit that was made, its answer lost): its
+        // tip is the answer, and nothing is written. Read from the dirs already in hand.
+        const there =
+          tip === null
+            ? null
+            : alreadyThere(req, tip, built.conflicts, dirs, who);
+        if (tip !== null && there !== null) {
+          release(context, receive, held.reservationId);
+          return {
+            commit: tip,
+            tree: there.tree,
+            old: tip,
+            blobs: there.blobs,
+            already: true,
+          };
+        }
         const named = built.conflicts.map((c) => c.path).join(", ");
         if (built.conflicts.every((c) => c.blob === null))
           fail(409, "gone", "no file there now: " + named);
         fail(409, "changed", "changed since you read it: " + named);
       }
       if ("refused" in built) fail(422, "validation", built.refused);
-      const { out, pack } = built;
+      const { out, pack, index } = built;
       const key =
         storageKey(repo.repoId) +
         "/" +
@@ -407,6 +492,7 @@ async function commitFiles(
         await codeGrant(context, id, "push"),
         key,
         pack,
+        index,
       );
       // Judged as a push of this commit would be: the caller's role, and the
       // paths whole.
@@ -492,13 +578,9 @@ async function commitFiles(
               new: out.commit,
               forced: false,
               skipped: answer.skipped,
-              // The edited paths, whole (≤ MAX_EDITS); their blob ids aren't kept here.
-              changed: {
-                paths: req.edits.map((e) => e.path).toSorted(),
-                reverted: [],
-                oids: null,
-                truncated: false,
-              },
+              // The edited paths, whole (≤ MAX_EDITS), each with its blob before and after, so a
+              // watch hears an edit set back as nothing, as it does a push's (watches-ops facets).
+              changed: changedOf(out.changed),
             },
           ],
           write,
@@ -566,6 +648,9 @@ async function commitFiles(
               new: out.commit,
               forced: false,
               reason: "push",
+              session: write.session,
+              kind: Acts.kindOf(write.act),
+              chain: [...write.act.chain],
               ...(req.as === undefined ? {} : { as: req.as }),
             },
           },
@@ -671,4 +756,5 @@ export {
   dirsOn,
   hold,
   release,
+  requirePaths,
 };

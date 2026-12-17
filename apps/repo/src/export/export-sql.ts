@@ -11,7 +11,11 @@
 // A table WITHOUT ROWID has nothing to bound the moment by, so it's copied whole into
 // `_x_c_<table>` at the start; those are the small link tables (labels on issues, reviewers, …).
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
-import { appliedMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  appliedMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import migration0001 from "../../migrations/export/0001-exports.sql";
 import { EXPORTED, NOT_EXPORTED } from "./export-tables.ts";
 import { GHOST_ID } from "./restore-remap.ts";
@@ -68,8 +72,18 @@ function columnsOf(sql: SqlStorage, t: string): string[] {
     .map((c) => c.name);
 }
 
-/** Drop the snapshot, if any: its triggers on the live tables, its saved rows, copies and pins. */
+/**
+ * Drop the snapshot, if any: its triggers on the live tables, its saved rows, copies and pins. A
+ * pinned pack that's garbage starts its collection grace now, at the unpin, not from when it became
+ * garbage: a download of it the client began before its hold ran out has the grace to finish
+ * (rev-wire), where a pack garbage for hours would otherwise be deleted mid-stream.
+ */
 function drop(sql: SqlStorage): void {
+  if (hasTable(sql, "pack_garbage"))
+    sql.exec(
+      "UPDATE pack_garbage SET at = ?1 WHERE at < ?1 AND key IN (SELECT key FROM export_pins)",
+      Date.now(),
+    );
   for (const t of sql
     .exec<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
@@ -254,6 +268,16 @@ function insertExport(
     sql.exec("INSERT OR IGNORE INTO export_pins (key) VALUES (?)", p.r2);
 }
 
+/** Hold the export `id` until `until`, if it's open and held for less. */
+function holdExport(sql: SqlStorage, id: string, until: number): void {
+  sql.exec(
+    "UPDATE exports SET until = ? WHERE export_id = ? AND until < ?",
+    until,
+    id,
+    until,
+  );
+}
+
 interface OpenExport {
   readonly manifest: Manifest;
   readonly tops: Readonly<Record<string, Top>>;
@@ -309,6 +333,62 @@ function isTops(v: unknown): v is Record<string, Top> {
 /** Whether the migrations applied now are still those the snapshot was taken under. */
 function sameMigrations(sql: SqlStorage, m: Manifest): boolean {
   return [...appliedMigrations(sql)].sort().join() === m.migrations.join();
+}
+
+/**
+ * Drop a snapshot an upgrade outlived, and say whether one was dropped. Its triggers copy each
+ * changed row with `SELECT rowid, *` into tables shaped at its moment, so once a migration adds a
+ * column every UPDATE of that table throws (githost.ai, 2026-12-16: repo/0003 and issues/0016
+ * under a snapshot left every push to githost/program failing). The snapshot is lost the moment
+ * the migrations change (`page` answers 409), so nothing is kept by leaving it. Triggers with no
+ * export row are a snapshot whose row is gone: dropped too.
+ */
+function dropOutdated(sql: SqlStorage): boolean {
+  if (!hasTable(sql, "exports")) return false;
+  const triggers = sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
+    )
+    .one().n;
+  const open = sql
+    .exec<{ manifest: string }>("SELECT manifest FROM exports")
+    .toArray();
+  if (open.length === 0 && triggers === 0) return false;
+  const current =
+    open.length > 0 &&
+    open.every((row) => {
+      const manifest: unknown = JSON.parse(row.manifest);
+      return isManifest(manifest) && sameMigrations(sql, manifest);
+    });
+  if (current) return false;
+  drop(sql);
+  return true;
+}
+
+/**
+ * Before `list` migrates: drop any snapshot if one of its migrations is still to apply, and say
+ * whether one was dropped. A migration that adds a column and fills it (ALTER, then UPDATE) would
+ * fire the snapshot's trigger inside itself, a column short, and throw on every wake, so the
+ * repository could never migrate (rev-wire). The snapshot is lost once the migrations change.
+ */
+function dropBeforeMigrating(
+  sql: SqlStorage,
+  list: readonly Migration[],
+): boolean {
+  if (!hasTable(sql, "exports")) return false;
+  const done = appliedMigrations(sql);
+  if (list.every((m) => done.has(m.aspect + "/" + String(m.version))))
+    return false;
+  const open =
+    sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM exports").one().n +
+    sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
+      )
+      .one().n;
+  if (open === 0) return false;
+  drop(sql);
+  return true;
 }
 
 /** A value as JSON: a blob as {"$base64"}. */
@@ -386,6 +466,9 @@ export {
   exportMigrations as migrations,
   PINNED,
   drop,
+  dropBeforeMigrating,
+  dropOutdated,
+  holdExport as hold,
   insertExport as insert,
   sameMigrations,
   selectExport as select,

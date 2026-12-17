@@ -604,6 +604,8 @@ const TIMES = new Set([
   "createdAt",
   "exhaustedAt",
   "expiresAt",
+  "firstAt",
+  "lastAt",
   "lastUsedAt",
   "revokedAt",
   "retiredAt",

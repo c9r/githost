@@ -708,11 +708,14 @@ describe("ci/dispatch", () => {
       return res.json();
     };
     const borrowed = { engine: { scope: { keys: both } } };
-    const own = { concat: { scope: { keys: [OWN_PACK] } } };
-    // A commit no ref is at goes to the engine, which serves it only if this repository reaches it.
-    const checked = (id: string): unknown => ({
-      engine: { scope: { keys: [OWN_PACK] }, readable: { ids: [id] } },
-    });
+    /** The packs a fetch reads, whether stored packs are joined or the engine checks what it's asked. */
+    const packsOf = (answer: unknown): unknown => {
+      const read = answer as {
+        engine?: { scope: { keys: unknown } };
+        concat?: { scope: { keys: unknown } };
+      };
+      return (read.engine ?? read.concat)?.scope.keys;
+    };
 
     // Its job's token (the real actions/checkout), the run and job the dispatch made.
     const run = await runNow(w);
@@ -733,15 +736,16 @@ describe("ci/dispatch", () => {
     expect(await fetched(jobSeal, [B])).toMatchObject(borrowed);
     // Beside its base, for a paths filter.
     expect(await fetched(jobSeal, [B, A])).toMatchObject(borrowed);
-    // Never another commit of the fork's by its name, beside its own or alone.
+    // Never another commit of the fork's by its name, beside its own or alone: the engine judges an
+    // id nobody pushed here (reads by id) against this repository's own packs, never the fork's.
     const other = "e".repeat(40);
-    expect(await fetched(jobSeal, [B, other])).toMatchObject(checked(other));
-    expect(await fetched(jobSeal, [other])).toMatchObject(checked(other));
+    expect(packsOf(await fetched(jobSeal, [B, other]))).toEqual([OWN_PACK]);
+    expect(packsOf(await fetched(jobSeal, [other]))).toEqual([OWN_PACK]);
 
     // Anyone else who reads this repository fetches the pull's head as refs/pull/<n>/head: lent to the
-    // fetch, as to any read of the pull (git-fetch.ts).
+    // fetch, as to any read of the pull (git-fetch.ts); its other refs read its own packs.
     expect(await fetched(await personSeal(), [B])).toMatchObject(borrowed);
-    expect(await fetched(await personSeal(), [A])).toMatchObject(own);
+    expect(packsOf(await fetched(await personSeal(), [A]))).toEqual([OWN_PACK]);
 
     // Once its author can't read the fork, git says so.
     lent = false;

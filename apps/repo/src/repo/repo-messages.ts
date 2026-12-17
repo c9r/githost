@@ -13,6 +13,7 @@ import * as CiActor from "../ci/ci-actor.ts";
 import * as DecisionsActor from "../decisions/decisions-actor.ts";
 import * as RecordActor from "../record/record-actor.ts";
 import * as IssuesActor from "../issues/issues-actor.ts";
+import * as ProjectItemsOps from "../project-items/project-items-ops.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
 import * as NotifyActor from "../notify/notify-actor.ts";
@@ -48,6 +49,7 @@ type RepoDomainMessage =
   | RefsActor.Message
   | ObjectsActor.Message
   | IssuesActor.Message
+  | ProjectItemsOps.Message
   | PullsActor.Message
   | NotifyActor.Message
   | ReplicationActor.Message
@@ -91,6 +93,11 @@ async function receiveRepoDomainMessage(
       return ObjectsActor.receive(access, message as ObjectsActor.Message);
     case "issues":
       return IssuesActor.receive(access, message as IssuesActor.Message);
+    case "project-items":
+      return ProjectItemsOps.receive(
+        access,
+        message as ProjectItemsOps.Message,
+      );
     case "pulls":
       return PullsActor.receive(access, message as PullsActor.Message);
     case "notify":
@@ -155,6 +162,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...RefsActor.policies,
   ...ObjectsActor.policies,
   ...IssuesActor.policies,
+  ...ProjectItemsOps.policies,
   ...PullsActor.policies,
   ...NotifyActor.policies,
   ...ReplicationActor.policies,

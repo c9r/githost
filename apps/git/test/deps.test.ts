@@ -118,6 +118,9 @@ function env(auth: DomainStreamStub, limiter?: RateLimit): GitEnv {
     CredentialLimiter: limiter ?? {
       limit: () => Promise.resolve({ success: true }),
     },
+    VerifyLimiter: limiter ?? {
+      limit: () => Promise.resolve({ success: true }),
+    },
     GitLimiter: limiter ?? {
       limit: () => Promise.resolve({ success: true }),
     },

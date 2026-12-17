@@ -9,7 +9,7 @@ const status = (n: number) => (e: unknown) =>
   e instanceof HttpError && e.status === n;
 
 void describe("activity", () => {
-  void it("reads the ref log oldest first as GitHub's activities, an agent named owner/name", async () => {
+  void it("reads the ref log oldest first as GitHub's activities, an agent named owner/name, with why each moved", async () => {
     const { deps, counts, collabCalls } = world(mona);
     const page = await listActivity(
       deps,
@@ -30,10 +30,19 @@ void describe("activity", () => {
         a.actor?.login,
         a.before?.slice(0, 1),
         a.after?.slice(0, 1),
+        a.reason,
       ]),
       [
-        [6, "refs/heads/topic", "branch_creation", "mona/helper", "0", "a"],
-        [7, "refs/heads/main", "pr_merge", "mona", "b", "c"],
+        [
+          6,
+          "refs/heads/topic",
+          "branch_creation",
+          "mona/helper",
+          "0",
+          "a",
+          "push",
+        ],
+        [7, "refs/heads/main", "pr_merge", "mona", "b", "c", "merge"],
       ],
     );
     assert.equal(page.items.at(0)?.timestamp, "2026-12-14T09:00:00.000Z");
