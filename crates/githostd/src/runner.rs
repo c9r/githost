@@ -669,6 +669,15 @@ pub fn exports(vars: &[(String, String)]) -> String {
         .collect()
 }
 
+/// Whether an idle session of `agent`'s is put to sleep. One under Remote Control isn't: its
+/// person reaches it from the Claude app, which connects only to a live process and has no way to
+/// wake a stopped one, so a sleep would lock them out until someone woke it from githost. It stays
+/// up, waiting, at the cost of its container's minutes and nothing else: an idle session calls no
+/// model.
+pub fn sleeps_when_idle(agent: &Agent) -> bool {
+    !agent.remote_control
+}
+
 /// How long a visit to the machine keeps an idle container up after the door was last used.
 /// The same window as the engine's life check for a container with a visit open.
 const VISIT_IDLE: Duration = Duration::from_secs(10 * 60);
@@ -3898,9 +3907,11 @@ impl Runner {
                 let unheard_at = unheard.map(|w| w.at);
                 let beginning = unheard_at.is_some_and(|at| now() - at < BEGIN_SECS);
                 // Idle, as Row::may_sleep says. Claude Code would keep the finished process for an
-                // hour; stop it, keeping the conversation, and it's asleep.
+                // hour; stop it, keeping the conversation, and it's asleep. Never one under Remote
+                // Control: it's its person's way in, and their app can't wake a stopped one.
                 if s.state == "running"
                     && alive
+                    && sleeps_when_idle(&s.agent)
                     && self.cfg.idle_sleep_secs > 0
                     && !beginning
                     && row
@@ -4662,6 +4673,18 @@ fn goal_line(g: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_under_remote_control_is_never_put_to_sleep_for_being_idle() {
+        let agent = |remote_control: bool| -> Agent {
+            serde_json::from_value(
+                json!({ "login": "o/a", "name": "a", "email": "a@x", "remote_control": remote_control }),
+            )
+            .unwrap()
+        };
+        assert!(sleeps_when_idle(&agent(false)));
+        assert!(!sleeps_when_idle(&agent(true)));
+    }
 
     #[test]
     fn a_codespace_runs_in_its_goal_repositorys_clone() {
