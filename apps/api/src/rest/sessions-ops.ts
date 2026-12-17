@@ -5,8 +5,8 @@
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping: that session alone
-//   POST  /api/v3/users/:agent/stop                     202, the agent suspended, session or not
-//   DELETE /api/v3/users/:agent/stop                    204, its suspension lifted
+//   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
+//   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
 //   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript

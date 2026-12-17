@@ -679,8 +679,8 @@ interface MessageAnswer {
 
 /** The state an agent was in when a message went through for it anyway (githost#77). */
 interface Held {
-  readonly state: "suspended" | "grant-not-home" | "narrowed";
-  /** Said of the agent, for whoever it wrote to: "it was suspended by mona at …". */
+  readonly state: "stopped" | "grant-not-home" | "narrowed";
+  /** Said of the agent, for whoever it wrote to: "it was stopped by mona at …". */
   readonly why: string;
 }
 

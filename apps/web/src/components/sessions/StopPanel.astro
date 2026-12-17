@@ -1,13 +1,13 @@
 ---
 /**
- * A suspended agent, on its own page: what the suspension did and what's still going (design's pages/stop.html,
+ * A stopped agent, on its own page: what the stop did and what's still going (design's pages/stop.html,
  * the product notebook's "What Stop says"). Its heading is where it stands: asking its computer to
  * stop, stopping there, that computer not answering, or stopped. Then what githost knows it put
  * down, through the agent's home: pull requests it had set to merge by themselves, now off; CI runs it
  * started, whose jobs are ending. Where its unpushed work was saved, the agents it
  * started that still work, and Start it again.
  *
- * Lift sits beside it: a suspended agent isn't started until it's lifted.
+ * Start again sits beside it: starting it again lifts the stop.
  *
  * @example <StopPanel short="planner" halt={h} state="stopping" runner={{ name: "ines-mac", lastCall: t }} viewer="ada" canAct here="/agents/ada/planner" />
  */
@@ -27,7 +27,7 @@ interface Props {
   hadSession: boolean;
   /** The computer its session runs on, and when that last called githost (auth's runner credential). */
   runner: { name: string; lastCall: number | null } | null;
-  /** The viewer's login: "You suspended it" for their own. */
+  /** The viewer's login: "You stopped it" for their own. */
   viewer: string;
   /** The viewer may lift it (the server still decides). */
   canAct: boolean;
@@ -48,7 +48,7 @@ const heard = runner?.lastCall != null && runner.lastCall >= halt.at;
 const quietSince = heard ? (runner?.lastCall ?? halt.at) : halt.at;
 const silent = stopping && now - quietSince >= QUIET_MS;
 // An agent githost didn't start is stopped on githost only: the heading claims no more than that.
-const heading = !stopping ? (hadSession ? "Suspended" : "Suspended on githost") : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
+const heading = !stopping ? (hadSession ? "Stopped" : "Stopped on githost") : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
 const byYou = halt.by === viewer;
 const left = halt.left;
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -59,10 +59,10 @@ const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
 <section class="panel halt" aria-labelledby="halt-h">
   <h2 id="halt-h" class="halt-h">{heading}.</h2>
   <p class="halt-p">
-    {byYou ? "You" : halt.by} suspended it <Time at={halt.at} />{halt.why !== "" ? <>: “{halt.why}”</> : ""}.{" "}
+    {byYou ? "You" : halt.by} stopped it <Time at={halt.at} />{halt.why !== "" ? <>: “{halt.why}”</> : ""}.{" "}
     {silent
       ? `${short} can't change anything on githost. It may still be running on ${computer}, and spending, until that computer is back. Then it stops.`
-      : `It can't change anything on githost ${stopping ? "now" : "until it's lifted"}, and isn't started.`}
+      : `It can't change anything on githost ${stopping ? "now" : "until it's started again"}.`}
     {stopping && !silent && " What it hadn't pushed is being saved."}
     {!stopping && halt.saved.length > 0 && " What it hadn't pushed is saved."}
     {!stopping && !hadSession && " githost didn't start it, so it can't stop it running where it is."}
@@ -70,7 +70,7 @@ const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
   {silent && <p class="halt-p">{heard && runner?.lastCall != null && <>{Computer} was last heard from <Time at={runner.lastCall} />. </>}To stop it sooner, stop it on {computer}.</p>}
   {left !== null && left.merging > 0 && (
     <div class="halt-part">
-      <p class="halt-p">{soFar ? "So far: it" : "It"} had set {plural(left.merging, "pull request")} to merge by {left.merging === 1 ? "itself" : "themselves"}. That's off now, and stays off when it's lifted.</p>
+      <p class="halt-p">{soFar ? "So far: it" : "It"} had set {plural(left.merging, "pull request")} to merge by {left.merging === 1 ? "itself" : "themselves"}. That's off now, and stays off when it's started again.</p>
       {left.pulls.length > 0 && (
         <ul class="halt-list ink-links">
           {left.pulls.map((p) => <li><a href={pullPath(p.repo, p.number)}>{p.title}</a> <span class="halt-where">{p.repo}#{p.number}</span></li>)}
@@ -101,7 +101,7 @@ const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
   {!stopping && (halt.saved.length > 0 || (canAct && !asking)) && (
     <div class="halt-acts">
       {halt.saved.map((k) => <Button size="sm" href={treePath(k.repo, k.ref)}>See what it saved{halt.saved.length > 1 ? ` in ${k.repo}` : ""}</Button>)}
-      {canAct && !asking && <Button size="sm" variant="primary" href={`${here}?confirm=again#again`}>Lift…</Button>}
+      {canAct && !asking && <Button size="sm" variant="primary" href={`${here}?confirm=again#again`}>Start again…</Button>}
     </div>
   )}
 </section>

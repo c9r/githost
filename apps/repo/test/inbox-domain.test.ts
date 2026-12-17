@@ -4627,7 +4627,7 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
 
   /** The agent's seal, as auth would seal it in each state. */
   async function agentSeal(
-    state: "suspended" | "grant-not-home" | "narrowed" | "well",
+    state: "stopped" | "grant-not-home" | "narrowed" | "well",
   ): Promise<string> {
     const base = principal("agent");
     return testSeal({
@@ -4637,7 +4637,7 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
         ...base,
         owner: A.person,
         chain: [LEAD, A.person],
-        ...(state === "suspended"
+        ...(state === "stopped"
           ? { stopped: { at: Date.UTC(2026, 11, 17, 6, 30), by: "mona" } }
           : {}),
         ...(state === "narrowed"
@@ -4675,10 +4675,10 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
   /** The state's setup at the home, and the refusal anyone else is given. */
   const STATES = [
     {
-      state: "suspended",
+      state: "stopped",
       set: () => undefined,
       refused: { status: 403, type: "agent-stopped" },
-      why: "it was suspended by mona at 2026-12-17T06:30:00Z",
+      why: "it was stopped by mona at 2026-12-17T06:30:00Z",
     },
     {
       state: "grant-not-home",
@@ -4740,14 +4740,14 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
     );
 
   it("holds nothing for any other call, nor for a seal the front refreshes", async () => {
-    const suspended = await agentSeal("suspended");
-    // Its own Inbox's writes stay refused while it's suspended; its reads don't.
+    const stopped = await agentSeal("stopped");
+    // Its own Inbox's writes stay refused while it's stopped; its reads don't.
     const mark = await stubOf(inboxName("agent")).fetch(
       "https://inbox.local/marks/feed",
       {
         method: "POST",
         headers: {
-          Authorization: "Bearer " + suspended,
+          Authorization: "Bearer " + stopped,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ at: 1 }),
@@ -4757,7 +4757,7 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
     expect(await mark.json()).toMatchObject({ type: "agent-stopped" });
     const read = await stubOf(inboxName("agent")).fetch(
       "https://inbox.local/threads/count",
-      { headers: { Authorization: "Bearer " + suspended } },
+      { headers: { Authorization: "Bearer " + stopped } },
     );
     expect(read.status).toBe(200);
     await read.text();
@@ -4769,7 +4769,7 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
   });
 
   it("goes through for no retired or revoked agent", async () => {
-    const seal = await agentSeal("suspended");
+    const seal = await agentSeal("stopped");
     for (const sqlSet of ["retired_at = 5", "revoked = 1"]) {
       await env.directory
         .prepare("UPDATE agents SET " + sqlSet + " WHERE id = ?")
@@ -4790,7 +4790,7 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
   it("sends at most RATE an hour across everyone above it, counted before anyone is woken", async () => {
     // The count is in the agent's Inbox's memory, which outlives a test: past whatever the others sent.
     fake.skew += 3_600_000;
-    const seal = await agentSeal("suspended");
+    const seal = await agentSeal("stopped");
     for (let i = 0; i < HeldOps.RATE; i++) {
       const res = await send(
         i % 2 === 0 ? "i" + String(A.person) : leadInbox,

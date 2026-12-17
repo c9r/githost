@@ -270,35 +270,38 @@ it are left as they are. The change applies from the agent's next request. `503`
 until its home has it, which is retried for you. A revoked agent's grant can be set before you restore
 it; a retired one's can't (`409`).
 
-### Stopping a session, and suspending an agent
+### Ending a session, and stopping an agent
 
 Two acts, kept apart:
 
-- **Stopping a session** (`POST /api/v3/users/:agent/sessions/:id/stop`, [Runners](runners.md))
-  ends that session: its runner pushes its work and ends it. Only that: the agent goes on acting
-  from anywhere else it runs, and the agents it made stay its own. Moving an agent between machines
-  is a stopped session and a start elsewhere.
-- **Suspending the agent**, for one misbehaving: `POST /api/v3/users/:agent/stop`, with
+- **Ending a session** (`POST /api/v3/users/:agent/sessions/:id/stop`, [Runners](runners.md))
+  ends that session: its runner pushes its work and ends it. Only that: the agent isn't stopped,
+  goes on acting from anywhere else it runs, and the agents it made stay its own. Moving an agent
+  between machines is an ended session and a start elsewhere.
+- **Stopping the agent**: `POST /api/v3/users/:agent/stop`, with
   `{"why"}` or no body. → `202` `{"stopped": {"reason": "stopped", "by", "at", "why"}, "session":
   {"id", "state"} | null}`. From its next request, wherever it runs, every token of the agent's own
   can read, and save its work to a new `ended/<agent>/…` branch. Anything else is `403`
   `agent-stopped`, saying who suspended it and when. A session it has is stopped too, its next call to
   Claude is refused, its running CI jobs are cancelled at their next report, and its auto-merges and
   merge queue entries are put down when they're next read or tried. Suspending it
-  again changes nothing, and asks its runner again if the session hasn't ended. `503`
-  `grant-undelivered` means the suspension stands, and the agent can do nothing until its home has
+  `agent-stopped`, saying who stopped it and when. Its schedules and CI jobs halt, and a session it
+  has ends too. Stopping it again changes nothing, and asks its runner again if the session hasn't ended. `503`
+  `grant-undelivered` means the stop stands, and the agent can do nothing until its home has
   it. `422` for a retired agent: its session is stopped already, and CI runs it started before that
   finish. Revoke it to cut those off from githost, or cancel them.
 - `GET /api/v3/users/:agent` shows `stopped: {"reason": "stopped", "by", "at", "why"}` while it's
-  suspended.
-- A suspended agent isn't started: `409` `suspended`, saying who suspended it and when.
-  `DELETE /api/v3/users/:agent/stop` → `204` lifts it, starting nothing: whoever suspended it, or
-  someone level with them or above.
+  stopped.
+- **Starting it again** lifts the stop: a start (`POST /api/v3/users/:agent/sessions`) by whoever
+  stopped it, or someone level with them or above. Anyone else is `403` `stopped`, saying who
+  stopped it and when: a lead can't start again an agent its person stopped. For an agent that runs
+  outside githost, `DELETE /api/v3/users/:agent/stop` → `204` lifts it the same way, starting
+  nothing.
 
-A suspension leaves the agents it made with it, so a lift gives it back whole. Retiring it is what
+A stop leaves the agents it made with it, so starting it again gives it back whole. Retiring it is what
 passes them up to its creator.
 
-Who may stop its session or suspend it: its person owner, anyone in its chain, an owner of the org that owns it, or a site
+Who may end its session or stop it: its person owner, anyone in its chain, an owner of the org that owns it, or a site
 administrator, never with a fine-grained token. Someone who has left the org can't, though they made
 the agent. The stop is undone by whoever made it, someone level with them or someone above: `403`
 `stopped` says who. A person's stop is undone only by a person, and an org owner's only by an org

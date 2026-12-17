@@ -646,7 +646,7 @@ void describe("server rendering", () => {
     );
   });
 
-  void test("Suspend stops an agent everywhere, its page says what that did and why, and Lift lifts it", async (t) => {
+  void test("Stop… stops an agent everywhere, its page says what that did and why, and starting it again lifts it", async (t) => {
     if (await skipPending(t, "/agents/ada/builder-1")) return;
     const headers = { cookie: `githost_session=${SESSION}` };
     const post = (form: Record<string, string>) =>
@@ -667,18 +667,18 @@ void describe("server rendering", () => {
         html: await r.text(),
       };
     };
-    // Stop (its session alone) is one press beside its session; Suspend… asks why first.
+    // End session (its session alone) is one press beside its session; Stop… asks why first.
     const before = await page();
-    assert.match(before.html, /name="action" value="stop"[^>]*>Stop</);
+    assert.match(before.html, /name="action" value="stop"[^>]*>End session</);
     assert.match(
       before.html,
-      /href="\/agents\/ada\/builder-1\?confirm=suspend#suspend"[^>]*>Suspend…</,
+      /href="\/agents\/ada\/builder-1\?confirm=stop-agent#stop-agent"[^>]*>Stop…</,
     );
     assert.doesNotMatch(before.html, /id="halt-h"/);
     t.after(async () => {
       await post({ action: "again", how: "lift" });
     });
-    const stopped = await post({ action: "suspend", why: "looping" });
+    const stopped = await post({ action: "stop-agent", why: "looping" });
     assert.equal(stopped.status, 303);
     assert.equal(stopped.headers.get("location"), "/agents/ada/builder-1");
     const after = await page();
@@ -692,7 +692,7 @@ void describe("server rendering", () => {
     assert.match(panel, /Asking [^<]+ to stop\./);
     assert.match(
       panel,
-      /You suspended it <time[^>]*>[^<]*<\/time>: “looping”\. It can(?:'|&#39;)t change anything on githost now, and isn(?:'|&#39;)t started\./,
+      /You stopped it <time[^>]*>[^<]*<\/time>: “looping”\. It can(?:'|&#39;)t change anything on githost now\./,
     );
     // What it had set to merge by itself, so far: atlas's pull request by name, the other counted.
     assert.match(
@@ -710,12 +710,12 @@ void describe("server rendering", () => {
       panel,
       /href="\/acceptance\/atlas\/actions\/runs\/23"[^>]*>ship</,
     );
-    // Suspended, it offers no Stop, Suspend or Renew; Lift waits until its session has ended.
+    // Stopped, it offers no End session, Stop… or Renew; Start again waits until its session has ended.
     assert.doesNotMatch(after.html, /name="action" value="stop"/);
-    assert.doesNotMatch(after.html, /Suspend…/);
+    assert.doesNotMatch(after.html, /Stop…/);
     assert.doesNotMatch(after.html, /Renew…/);
-    assert.doesNotMatch(panel, /Lift…/);
-    // Lifting it: the page is as it was.
+    assert.doesNotMatch(panel, /Start again…/);
+    // Starting it again (one githost didn't start here, so its stop is lifted): as it was.
     const lifted = await post({ action: "again", how: "lift" });
     assert.equal(lifted.status, 303);
     assert.match(

@@ -109,32 +109,32 @@ if (Astro.request.method === "POST") {
       return backTo({ fund: "1", failed: `That didn't work: ${e.message}.` });
     }
   }
-  // Stop ends its session, and only that, with nothing to confirm: it can be started again anywhere.
+  // End session ends its session, and only that, with nothing to confirm: the agent isn't stopped.
   if (action === "stop") {
     try {
       await agentAct(s, name, { kind: "end" });
-      return Astro.redirect(`${here}?${new URLSearchParams({ done: `Its session is ending: its computer pushes what it hadn't, then stops it. ${name.slice(name.indexOf("/") + 1)} isn't suspended.` })}`, 303);
+      return Astro.redirect(`${here}?${new URLSearchParams({ done: `Its session is ending: its computer pushes what it hadn't, then ends it. ${name.slice(name.indexOf("/") + 1)} isn't stopped, and may go on elsewhere.` })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `It wasn't stopped: ${e.message}.` })}`, 303);
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `Its session wasn't ended: ${e.message}.` })}`, 303);
     }
   }
-  // Suspend, confirmed with why: it can change nothing anywhere until it's lifted.
-  if (action === "suspend") {
+  // Stop the agent, confirmed with why: it can change nothing anywhere until it's started again.
+  if (action === "stop-agent") {
     try {
-      await agentAct(s, name, { kind: "suspend", why: field("why").trim() || null });
+      await agentAct(s, name, { kind: "stop-agent", why: field("why").trim() || null });
       return Astro.redirect(here, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "suspend", failed: `It wasn't suspended: ${e.message}.` })}#suspend`, 303);
+      return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "stop-agent", failed: `It wasn't stopped: ${e.message}.` })}#stop-agent`, 303);
     }
   }
-  // Lift the suspension: then, where a session ended at it, go on with that conversation and goal.
+  // Start it again, which lifts the stop: where a session ended at it, it goes on with that
+  // conversation and goal. One githost didn't start has its stop lifted, and nothing starts.
   if (action === "again") {
     const goal = parseGoal(field("goal"));
     try {
       if (field("how") === "resume" && goal !== undefined) {
-        await agentAct(s, name, { kind: "lift" });
         await agentAct(s, name, { kind: "start", runner: null, goal, message: field("message") || null });
         return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name.slice(name.indexOf("/") + 1)} goes on from where it was, once its computer takes the work.` })}`, 303);
       }
@@ -142,7 +142,7 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(`${here}?${new URLSearchParams({ done: `${name.slice(name.indexOf("/") + 1)} can change things on githost again.` })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "again", failed: `It wasn't lifted: ${e.message}.` })}#again`, 303);
+      return Astro.redirect(`${here}?${new URLSearchParams({ confirm: "again", failed: `It wasn't started again: ${e.message}.` })}#again`, 303);
     }
   }
   // Start (components/sessions/StartForm.astro): a refusal renders the form again below, with what
@@ -370,7 +370,7 @@ const haltRunner = live === undefined ? null : (() => {
     <div class="profile-flash halt-at">
       <StopPanel short={short} halt={halt} state={compact.state} hadSession={sessions.length > 0} runner={haltRunner} viewer={me.name} canAct={canAct} here={here} asking={confirm === "again" && compact.state === "none"} />
       {canAct && confirm === "again" && compact.state === "none" && (halt.resumes !== null ? (
-        <Confirm id="again" level={3} neutral title={`Lift ${short}'s suspension and start it again`} action={here} value="again" confirm={`Lift it and start ${short}`} cancel={here}>
+        <Confirm id="again" level={3} neutral title={`Start ${short} again`} action={here} value="again" confirm={`Start ${short}`} cancel={here}>
           <Fragment slot="fields">
             <input type="hidden" name="how" value="resume" />
             <input type="hidden" name="goal" value={goalText(halt.resumes.goal)} />
@@ -380,26 +380,26 @@ const haltRunner = live === undefined ? null : (() => {
               <span class="hint" id="again-message-hint">It reads this before it goes on. You can leave it empty.</span>
             </div>
           </Fragment>
-          {halt.by === me.name ? "You" : halt.by} suspended it <Time at={halt.at} />. It still has its files and its conversation.
+          {halt.by === me.name ? "You" : halt.by} stopped it <Time at={halt.at} />. It still has its files and its conversation, and goes on from where it was.
         </Confirm>
       ) : (
-        <Confirm id="again" level={3} neutral title={`Lift ${short}'s suspension`} action={here} value="again" confirm="Lift it" cancel={here}>
-          {halt.by === me.name ? "You" : halt.by} suspended it <Time at={halt.at} />. {sessions.length > 0 ? `It has no conversation to go on from, so this lets it change things on githost again, and Start a session starts it afresh.` : "githost didn't start it, so this lets it change things on githost again; nothing starts."}
+        <Confirm id="again" level={3} neutral title={`Start ${short} again`} action={here} value="again" confirm={`Start ${short} again`} cancel={here}>
+          {halt.by === me.name ? "You" : halt.by} stopped it <Time at={halt.at} />. {sessions.length > 0 ? `It has no conversation to go on from, so this lets it change things on githost again, and Start a session starts it afresh.` : "githost didn't start it, so this lets it change things on githost again; nothing starts."}
         </Confirm>
       ))}
     </div>
   )}
-  {retired === null && halt === null && canAct && confirm === "suspend" && (
+  {retired === null && halt === null && canAct && confirm === "stop-agent" && (
     <div class="profile-flash">
-      <Confirm id="suspend" level={3} title={`Suspend ${short}`} action={here} value="suspend" confirm={`Suspend ${short}`} cancel={here}>
+      <Confirm id="stop-agent" level={3} title={`Stop ${short}`} action={here} value="stop-agent" confirm={`Stop ${short}`} cancel={here}>
         <Fragment slot="fields">
           <div class="field">
-            <label for="suspend-why">Why?</label>
-            <textarea id="suspend-why" name="why" rows="2" maxlength="500" aria-describedby="suspend-why-hint"></textarea>
-            <span class="hint" id="suspend-why-hint">Kept with the suspension, for whoever finds it suspended.</span>
+            <label for="stop-why">Why?</label>
+            <textarea id="stop-why" name="why" rows="2" maxlength="500" aria-describedby="stop-why-hint"></textarea>
+            <span class="hint" id="stop-why-hint">Kept with the stop, for whoever finds it stopped.</span>
           </div>
         </Fragment>
-        From now on it can change nothing on githost, wherever it runs, and it isn't started, until it's lifted. A session it has stops, its work saved first. The agents it started keep working. To move it to another computer, stop its session instead.
+        From now on it can change nothing on githost, wherever it runs: its schedules, CI jobs and writes halt until it's started again. A session it has ends, its work saved first. The agents it started keep working. To move it to another computer, end its session instead.
       </Confirm>
     </div>
   )}
