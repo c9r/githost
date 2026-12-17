@@ -369,6 +369,14 @@ class ProjectDomain extends DurableObject<Env> {
             ProjectsParse.parseGridQuery(url),
           ),
         );
+      case "GET /views/:viewNumber(\\d+)/roadmap":
+        return json(
+          await ProjectsOps.roadmap(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseRoadmapQuery(url),
+          ),
+        );
       case "GET /views/:viewNumber(\\d+)/items":
         return json(
           await ProjectsOps.viewItems(
