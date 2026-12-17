@@ -1159,6 +1159,10 @@ async function startAs(
       });
     renewed = live;
   } else {
+    // Asleep only for want of budget, and funded since (requireRunnable refused it otherwise): it's
+    // woken where it stopped, with its memory, rather than refused as busy (githost#126).
+    if (live !== undefined && Session.waitsOnBudget(live))
+      return await wakeFunded(access, live, by);
     if (live !== undefined) throw busy();
     resumes = resumable(sql, accountId, body);
   }
@@ -1682,6 +1686,7 @@ async function startByAssign(
           why,
         "assign-refused",
         now,
+        undefined,
         "/" + m.repo.name + (m.pull ? "/pull/" : "/issues/") + String(m.issue),
       );
   }
@@ -2005,6 +2010,21 @@ function requireUnspent(
         : " (it handed " + Budget.usd(state.allotted) + " to agents it made)") +
       ": fund it first",
   });
+}
+
+/** A start on a session asleep for want of budget, funded since: its wake, and the session. */
+async function wakeFunded(
+  access: Account.ContextAccess,
+  live: Session.Val,
+  by: Pick<Principal, "id" | "login">,
+): Promise<Session.Started> {
+  await enqueueWake(access, live, by);
+  const woken = SessionSql.select(access.context.sql, live) ?? live;
+  return {
+    ...Session.viewOf(woken),
+    pending: pendingOf(access.context, live),
+    again: false,
+  };
 }
 
 const busy = (): HttpError =>
@@ -3089,6 +3109,14 @@ async function tellWaiting(
       ", and carries on by itself then",
     "waiting",
     now,
+    // Every agent waiting on the same reset: one line for them all.
+    {
+      incident: "claude-limit:" + untilWords(until),
+      many:
+        "{n} of your agents are waiting on their owner's Claude usage limit until " +
+        untilWords(until) +
+        ", and carry on by themselves then",
+    },
   );
 }
 
@@ -3235,6 +3263,19 @@ async function runnerDisk(
   );
 }
 
+/**
+ * One cause that many agents' notices share, and how its one line reads for more than one
+ * (`{n}`): a person's Inbox folds them into one thread (threads-sql.ts foldNotice), so thirty agents a
+ * lost machine stopped are one line, not thirty (program#393 journey 6). An agent hears each its own.
+ */
+interface Fold {
+  readonly incident: string;
+  readonly many: string;
+}
+
+/** The page a folded line opens: the person's agents, where each one's state is. */
+const AGENTS_PAGE = "/agents";
+
 /** One delivery to whoever made the agent, about where it stands (1); a failure is logged. */
 async function tellMaker(
   access: RunnerAccess,
@@ -3242,13 +3283,14 @@ async function tellMaker(
   title: string,
   kind: string,
   now: number,
+  fold?: Fold,
 ): Promise<void> {
   const to = AgentsSql.selectTree(
     access.context.sql,
     agent.accountId,
   )?.creatorId;
   if (to === undefined) return;
-  await tellAbout(access, agent, to, title, kind, now);
+  await tellAbout(access, agent, to, title, kind, now, fold);
 }
 
 /** One delivery to `to` about the agent: its maker, or the agent itself (1); a failure is logged. */
@@ -3259,6 +3301,7 @@ async function tellAbout(
   title: string,
   kind: string,
   now: number,
+  fold?: Fold | undefined,
   /** Where it links: the agent's page unless said. */
   url: string = agentPage(agent.login),
 ): Promise<void> {
@@ -3278,11 +3321,16 @@ async function tellAbout(
       {
         event: kind + ":" + String(agent.accountId) + ":" + String(now),
         repo: null,
-        subject: {
-          type: toAgent ? "Session" : "AccountNotice",
-          title,
-          url,
-        },
+        subject:
+          toAgent || fold === undefined
+            ? { type: toAgent ? "Session" : "AccountNotice", title, url }
+            : {
+                type: "AccountNotice",
+                id: fold.incident,
+                title,
+                url,
+                many: { title: fold.many, url: AGENTS_PAGE },
+              },
         reason: toAgent ? "state_change" : "account",
         involved: null,
         actor: {
@@ -3655,6 +3703,13 @@ async function sessionMoved(
         (moment.detail === null ? "" : ": " + moment.detail),
       "ended",
       now,
+      // One runner's report that ended several sessions at once: their maker hears one line.
+      moment.why === "runner-lost" && body.incident !== undefined
+        ? {
+            incident: body.incident,
+            many: "{n} of your agents stopped at once, without being asked: their machine ended them",
+          }
+        : undefined,
     );
   if (moved?.state !== "asleep") return;
   if (body.why !== null) {

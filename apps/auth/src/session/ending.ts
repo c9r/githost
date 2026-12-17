@@ -281,6 +281,16 @@ function endingOf(f: EndingFacts): Ending | null {
     return ending("claude-limit", null, "", f.waitsUntil, true);
   if (f.wakeRefused === null) return null;
   const text = f.wakeRefused.replace(/^failed: /, "");
+  // A turn the model proxy refused for a spent budget waits on funds, whatever the runner called it:
+  // funding it wakes it where it stopped (githost#126).
+  if (causeOfText(text) === "budget")
+    return ending(
+      "budget",
+      null,
+      text.replace(/^its last turn failed: ?/, ""),
+      null,
+      false,
+    );
   if (reported !== null) return ending(reported, null, text, null, false);
   const turn = /^its last turn failed: ?/;
   if (turn.test(text)) {

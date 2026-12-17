@@ -691,6 +691,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "The engine's claim for one agent's container, signed for this call, to runner claims for its RunnerQueue.",
   },
   {
+    aspect: "codespaces",
+    method: "POST",
+    path: "/codespaces/claim",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "{write, name?}: may the caller read or change this account's Codespaces secrets: the person itself or an org owner, on a full credential (whichMembers, 1); CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator (their Account, 1), the second only at a person's account. {token, by}: auth's `codespaces` claim for this account, for its keys object.",
+  },
+  {
     aspect: "claude",
     method: "PUT",
     path: "/claude-key",
@@ -918,6 +927,17 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/mod",
     accepts: [service(["auth"], "mod-start")],
+    // Whether the organization's people may (1), the lander's grant (≤ 1), the goal's repository's
+    // keeping (2), the owner's runner pick (1) and the runner's queue (1). With no budget of its own,
+    // the one it spends from (1, and 1 more when it's passed on). An agent that picked it
+    // (start: {assignee}), its chain (1).
+    subrequests: 9,
+    summary:
+      "A repository's mod asked to start this agent (githost-mod-start): started as whoever landed its register.ts, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
     path: "/session/assign",
     accepts: [service(["auth"], "assign-start")],
     // Whether the organization's people may (1), the assigner's grant (1), the budget above it (≤ 7),

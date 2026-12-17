@@ -82,6 +82,8 @@ const WHY: Readonly<Record<string, string>> = {
   "budget-spent": "as its budget ran out",
   "supervisor-stopped": "as its supervisor was stopped",
   "start-undone": "as its start was undone",
+  "project-made": "as its creator made the Project",
+  "project-creator": "as the Project's creator",
 };
 
 const words = (v: Audit.State | null): string | null =>

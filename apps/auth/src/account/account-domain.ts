@@ -37,6 +37,7 @@ import * as BillingSql from "../billing/billing-sql.ts";
 import * as BudgetDomain from "../budget/budget-domain.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as ClaudeDomain from "../claude/claude-domain.ts";
+import * as CodespacesOps from "../codespaces/codespaces-ops.ts";
 import * as ClaudeSql from "../claude/claude-sql.ts";
 import * as ConnectorDomain from "../connector/connector-domain.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
@@ -407,6 +408,13 @@ class AccountDomain extends DurableObject<Env> {
         return await RunnerDomain.postVerify(access);
       case "POST /runner/container":
         return await RunnerDomain.postContainer(access);
+      case "POST /codespaces/claim":
+        return AccountOps.json(
+          await CodespacesOps.claim(
+            access,
+            CodespacesOps.parseClaim(await AccountOps.readJson(request)),
+          ),
+        );
       case "PUT /claude-key":
         return await ClaudeDomain.putKey(access, request);
       case "GET /claude-key":
