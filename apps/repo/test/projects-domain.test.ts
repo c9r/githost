@@ -986,3 +986,151 @@ describe("a Project's views", () => {
     ).toBeGreaterThanOrEqual(403);
   });
 });
+
+describe("a view's grid", () => {
+  it("draws a board in one read: No Status first, each column paged and counted, filters and overrides applied", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Grid");
+    const draft = async (title: string) =>
+      (
+        await ok(
+          call<Projects.FramedItem>(projectOf(p.id), owner, "POST", "/drafts", {
+            title,
+          }),
+        )
+      ).item.itemId;
+    const ids = [];
+    for (const t of [
+      "Plan alpha",
+      "Plan beta",
+      "Ship gamma",
+      "Ship delta",
+      "Fix epsilon",
+    ])
+      ids.push(await draft(t));
+    const { fields } = await ok(
+      call<Projects.Framed>(projectOf(p.id), owner, "GET", "/fields"),
+    );
+    const status = fields.find((f) => f.name === "Status");
+    const [todo, doing, done] = status?.options ?? [];
+    const pri = await ok(
+      call<Projects.FramedField>(projectOf(p.id), owner, "POST", "/fields", {
+        name: "Priority",
+        dataType: "SINGLE_SELECT",
+        options: [
+          { name: "High", color: "RED", description: "" },
+          { name: "Low", color: "GRAY", description: "" },
+        ],
+      }),
+    );
+    const [high, low] = pri.field.options;
+    const set = (
+      item: number | undefined,
+      fieldId: number | undefined,
+      optionId: string | undefined,
+    ) =>
+      ok(
+        call(projectOf(p.id), owner, "PATCH", "/items/" + String(item), {
+          values: [{ fieldId, value: { optionId } }],
+        }),
+      );
+    await set(ids[0], status?.fieldId, todo?.id);
+    await set(ids[1], status?.fieldId, todo?.id);
+    await set(ids[2], status?.fieldId, doing?.id);
+    await set(ids[3], status?.fieldId, done?.id);
+    await set(ids[0], pri.field.fieldId, high?.id);
+    await set(ids[2], pri.field.fieldId, low?.id);
+    const board = await ok(
+      call<Projects.FramedView>(projectOf(p.id), owner, "POST", "/views", {
+        name: "Board",
+        layout: "board",
+      }),
+    );
+    const n = String(board.view.number);
+    const grid = (query: string) =>
+      ok(
+        call<Projects.Grid>(
+          projectOf(p.id),
+          owner,
+          "GET",
+          "/views/" + n + "/grid" + query,
+        ),
+      );
+    const g = await grid("?perCell=1");
+    expect(g.columns.map((c) => [c.name, c.count])).toEqual([
+      ["No Status", 1],
+      ["Todo", 2],
+      ["In Progress", 1],
+      ["Done", 1],
+    ]);
+    expect(g.manualOrder).toBe(true);
+    expect(g.total).toBe(5);
+    expect(g.groups).toHaveLength(1);
+    const todoCell = g.groups[0]?.cells[1];
+    expect([todoCell?.count, todoCell?.rows.map((r) => r.title)]).toEqual([
+      2,
+      ["Plan alpha"],
+    ]);
+    // "Load more": the cell's next page.
+    const more = await grid(
+      "?perCell=1&group=all&column=" +
+        encodeURIComponent(todo?.id ?? "") +
+        "&after=" +
+        encodeURIComponent(todoCell?.after ?? ""),
+    );
+    expect(
+      more.groups[0]?.cells.map((c) => c.rows.map((r) => r.title)),
+    ).toEqual([["Plan beta"]]);
+    // Unsaved overrides: a filter (free text, a field, a negation), a sort, swimlanes by Priority.
+    const f = await grid(
+      "?filter=" +
+        encodeURIComponent("plan -status:done bogus:x") +
+        "&groupBy=" +
+        String(pri.field.fieldId) +
+        "&sortBy=" +
+        String(fields.find((x) => x.name === "Title")?.fieldId) +
+        ":desc",
+    );
+    expect(f.filterErrors.map((e) => e.qualifier)).toEqual(["bogus:x"]);
+    expect(f.manualOrder).toBe(false);
+    expect(f.total).toBe(2);
+    expect(f.groups.map((x) => [x.name, x.count])).toEqual([
+      ["No Priority", 1],
+      ["High", 1],
+      ["Low", 0],
+    ]);
+    // Hidden columns are listed and counted, with no cell.
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/views/" + n, {
+        columns: { limits: { [todo?.id ?? ""]: 3 }, hidden: ["none"] },
+      }),
+    );
+    const h = await grid("");
+    expect(h.columns.map((c) => [c.key === "none", c.hidden, c.limit])).toEqual(
+      [
+        [true, true, null],
+        [false, false, 3],
+        [false, false, null],
+        [false, false, null],
+      ],
+    );
+    expect(h.groups[0]?.cells).toHaveLength(3);
+    // GitHub's view items: the saved filter, in order.
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/views/" + n, { filter: "ship" }),
+    );
+    const items = await ok(
+      call<Projects.FramedItems>(
+        projectOf(p.id),
+        owner,
+        "GET",
+        "/views/" + n + "/items?first=1",
+      ),
+    );
+    expect([
+      items.page.total,
+      items.page.rows.length,
+      items.page.after !== null,
+    ]).toEqual([2, 1, true]);
+  });
+});

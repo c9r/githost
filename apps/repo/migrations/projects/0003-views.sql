@@ -32,6 +32,3 @@ SELECT 1, 'View 1', 'table',
     SELECT field_id FROM fields WHERE name IN ('Title', 'Assignees', 'Status') ORDER BY position)),
   1, creator, created_at, created_at
 FROM project;
-
--- A board's columns and a table's groups read an option's items by this, one indexed read each.
-CREATE INDEX item_values_text ON item_values (field_id, text, item_id);

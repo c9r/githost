@@ -203,6 +203,16 @@ function parseFolder(b: Json): {
 }
 
 /** PUT /items/facts, from an item's Repo (project-items-ops.ts). */
+/** An item's extras; a Repo from before them sends none, read as none. */
+function extrasOf(v: unknown): Projects.ContentExtras {
+  if (v === undefined) return { parentTitle: null, draft: false };
+  if (!isObject(v)) return contract("extras must be an object");
+  return {
+    parentTitle: strOrNull(v["parentTitle"], "extras.parentTitle"),
+    draft: boolOrNull(v["draft"], "extras.draft") ?? false,
+  };
+}
+
 function parseFactsTold(b: Json): Projects.FactsTold {
   const issue = b["issue"];
   if (!isIssueVal(issue)) return contract("issue must be an issue");
@@ -210,6 +220,7 @@ function parseFactsTold(b: Json): Projects.FactsTold {
     repoId: id(b["repoId"], "repoId"),
     repo: str(b["repo"], "repo"),
     issue,
+    extras: extrasOf(b["extras"]),
   };
 }
 
@@ -424,7 +435,74 @@ function parseViewPatch(b: Json): Projects.ViewPatch {
   };
 }
 
+/** `?groupBy=12` (or empty, for none): a grouping override; absent leaves the view's. */
+function idsParam(url: URL, name: string): number[] | null {
+  const v = url.searchParams.get(name);
+  if (v === null) return null;
+  if (v === "") return [];
+  return v.split(",").map((x) => id(Number(x), name));
+}
+
+/**
+ * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
+ * `verticalGroupBy` override the saved view (empty: none); `perCell`; `after` pages the groups, or
+ * `group`, `column` and `after` together page one cell.
+ */
+function parseGridQuery(url: URL): Projects.GridQuery {
+  const p = url.searchParams;
+  const sort = p.get("sortBy");
+  const per = p.get("perCell");
+  const perCell = per === null ? 25 : Number(per);
+  if (
+    !Number.isSafeInteger(perCell) ||
+    perCell < 1 ||
+    perCell > Projects.MAX_PER_CELL
+  )
+    return contract(`perCell must be 1 to ${String(Projects.MAX_PER_CELL)}`);
+  const group = p.get("group");
+  const column = p.get("column");
+  const after = p.get("after");
+  if ((group === null) !== (column === null))
+    return contract("group and column page one cell together");
+  return {
+    filter: p.get("filter"),
+    sortBy:
+      sort === null
+        ? null
+        : sort === ""
+          ? []
+          : sort.split(",").map((s): Projects.ViewSort => {
+              const [f, d] = s.split(":");
+              if (d !== "asc" && d !== "desc")
+                return contract(
+                  "sortBy is fieldId:asc or fieldId:desc, comma-separated",
+                );
+              return { fieldId: id(Number(f), "sortBy"), direction: d };
+            }),
+    groupBy: idsParam(url, "groupBy"),
+    verticalGroupBy: idsParam(url, "verticalGroupBy"),
+    perCell,
+    page:
+      group !== null && column !== null
+        ? after === null
+          ? contract("a cell's page needs after")
+          : { cell: { group, column, after } }
+        : { groups: { after } },
+  };
+}
+
+/** GET /views/:n/items: `first` (≤ MAX_PAGE) and `after`. */
+function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
+  const f = url.searchParams.get("first");
+  const first = f === null ? 30 : Number(f);
+  if (!Number.isSafeInteger(first) || first < 1 || first > Projects.MAX_PAGE)
+    return contract(`first must be 1 to ${String(Projects.MAX_PAGE)}`);
+  return { first, after: url.searchParams.get("after") };
+}
+
 export {
+  parseGridQuery,
+  parseViewItemsQuery,
   parseViewCreate,
   parseViewPatch,
   parseCreate,

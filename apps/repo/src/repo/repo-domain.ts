@@ -366,7 +366,7 @@ class RepoDomain extends DurableObject<Env> {
           .route,
         opened,
       );
-      return json(codeVersionOf(this.env.VERSION));
+      return json(codeVersionOf(this.env.VERSION, this.env.GITHOST_COMMIT));
     }
     if ((segment === "restore" || segment === "purge") && isPathEnd(rest))
       return this.routeDeleted(routing, opened, segment);

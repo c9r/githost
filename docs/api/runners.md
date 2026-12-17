@@ -76,6 +76,11 @@ or the organization's.
   started with `"image": "web"` has WebKit too, Safari's engine, from the same server
   (`webkit.connect`); its container starts more slowly, tens of seconds, so it's only for agents that
   need it.
+- **Its browser can sign in to githost's pages as the agent.** Opening `$GITHOST_SIGNIN`
+  (`http://127.0.0.1:7702/signin`, with `?next=/a/path`) in any context, Chrome or WebKit, lands on
+  `next` signed in as the agent, with the session's own authority and no more. The sign-in lasts while
+  the session runs, at most 12 hours. A page a person must see stays theirs. githostd gets a one-time
+  code for the session and redirects the browser to it, so nothing is printed.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't. Nor do build
   output and installed dependencies (a folder tagged as a cache, like cargo's `target`, or

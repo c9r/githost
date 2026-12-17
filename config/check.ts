@@ -54,6 +54,7 @@ import {
   WORKERS,
   edgesIn,
   serviceBinding,
+  COMMIT_VAR,
   VERSION_BINDING,
   type Mode,
   type Role,
@@ -108,11 +109,19 @@ function isBuilt(v: unknown): v is RawBuilt {
   );
 }
 
+/** The commit an instance's build is given, as a deploy gives it (scripts/selfhost/cf.ts deployArgs). */
+const TEST_COMMIT = "0123456789ab";
+
 /** Builds `spec`'s package in `mode` (with GITHOST_INSTANCE when given) and reads its config. */
 function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  if (instance !== undefined) env.GITHOST_INSTANCE = instance;
-  else delete env.GITHOST_INSTANCE;
+  if (instance !== undefined) {
+    env.GITHOST_INSTANCE = instance;
+    env[COMMIT_VAR] = TEST_COMMIT;
+  } else {
+    delete env.GITHOST_INSTANCE;
+    delete env[COMMIT_VAR];
+  }
   const dir = join(ROOT, spec.dir);
   cfBuild(spec.role, dir, mode, env);
   const parsed: unknown = JSON.parse(
@@ -282,6 +291,11 @@ for (const c of CASES) {
         deepStrictEqual(edgesOf(self, b, roleOf), want);
         for (const e of edgesIn(spec, c.mode))
           strictEqual(b.env[serviceBinding(e.to)]?.type, "worker");
+        // The deploy's commit, as a var a secret's change keeps (config/workers.ts COMMIT_VAR).
+        strictEqual(
+          b.env[COMMIT_VAR]?.value,
+          c.mode === "production" ? TEST_COMMIT : undefined,
+        );
         deepStrictEqual(
           Object.keys(b.exports).sort(),
           [...spec.defines, ...(spec.cached ?? [])].sort(),
