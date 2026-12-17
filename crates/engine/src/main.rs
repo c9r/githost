@@ -2414,18 +2414,28 @@ fn look_made(
     }
     std::fs::remove_dir_all(scratch).ok();
     let _gone = Gone(scratch);
-    let out = index_in(&scratch.join("pack"), &mut std::io::BufReader::new(std::fs::File::open(pack)?))?;
-    let (Some(idx_path), Some(data_path)) = (out.index_path.as_ref(), out.data_path.as_ref()) else {
-        return Ok(Vec::new());
+    let mut out = index_in(&scratch.join("pack"), &mut std::io::BufReader::new(std::fs::File::open(pack)?))?;
+    let (Some(idx_path), Some(data_path)) = (out.index_path.clone(), out.data_path.clone()) else {
+        clean()?;
+        return Ok(out);
     };
-    let found = references(idx_path, data_path)?;
+    let found = references(&idx_path, &data_path)?;
     let db = gix::odb::at(scratch, gix::hash::Kind::Sha1)?;
     let commits: Vec<ObjectId> = found.commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
-        let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
     if !found.tokens.is_empty() {
         return Err(Box::new(leaked::TokensFound { found: found.tokens.found(&db, &commits)?, more: found.tokens.more }));
     }
-    Ok(Vec::new())
+    clean()?;
+    // The data first, then the index that makes a reader see it, as indexing in place writes them. Both under
+    // the data folder, so each is a rename.
+    std::fs::create_dir_all(into)?;
+    let named = |p: &Path| into.join(p.file_name().unwrap_or_default());
+    let (data_to, idx_to) = (named(&data_path), named(&idx_path));
+    std::fs::rename(&data_path, &data_to)?;
+    std::fs::rename(&idx_path, &idx_to)?;
+    out.data_path = Some(data_to);
+    out.index_path = Some(idx_to);
+    Ok(out)
 }
 
 /// Decode every object of a pack once, in parallel, walking its delta trees (each base is
@@ -6731,9 +6741,12 @@ mod fill_tests {
             drop(ensure_packs_counted(&cfg, "r", &keys, &mut Filled::default()).unwrap());
         }
         assert!(flight::filling().is_none());
-        // The second's first range too, fetched beside its index's 404 and dropped (all of it, at
-        // this size): bytes fetched, not bytes kept.
-        assert_eq!(filling.get(), (2, 2, bytes + second), "both packs, every byte fetched");
+        // Every byte fetched, and as much of the second's first range, fetched beside its index's
+        // 404 and dropped, as arrived before the drop: bytes fetched, not bytes kept. How much that
+        // is is a race (none, 4 KiB or all of it, on a loaded machine), so any of it is right.
+        let (packs, of, got) = filling.get();
+        assert_eq!((packs, of), (2, 2), "both packs");
+        assert!((bytes..=bytes + second).contains(&got), "every byte fetched: {got} of {bytes} (+{second})");
         std::fs::remove_dir_all(&root).ok();
     }
 
