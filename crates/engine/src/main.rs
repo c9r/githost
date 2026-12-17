@@ -71,6 +71,7 @@ mod reclaim;
 mod rehead;
 mod reaches;
 mod cover;
+mod tail;
 mod flight;
 mod readable;
 mod leaked;
@@ -142,7 +143,7 @@ fn wait_of(reader: bool, last_choice: bool, wait_until: Option<&str>, now: std::
 
 /// Whether a reader serves `parts` (the URL's path, split): the reads and what they need.
 fn reader_serves(parts: &[&str]) -> bool {
-    matches!(parts, ["repos", _, "upload-pack" | "forget"] | ["repos", _, "flight", _])
+    matches!(parts, ["repos", _, "upload-pack" | "tail" | "forget"] | ["repos", _, "flight", _])
 }
 
 impl Cfg {
@@ -927,6 +928,17 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             };
             upload_pack(cfg, &view, &repo, &body, v2, &tags, not.as_deref(), judge.as_ref(), follow, req);
         }
+        // A clone's tail beyond its cover (tail.rs): the pack itself, or why not. Too large or busy
+        // are said apart (413, 503): the clone is built by the engine instead.
+        "tail" => match tail::tail(cfg, &repo, &body) {
+            Ok(pack) => {
+                let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-packfile").unwrap();
+                answer(req, tiny_http::Response::from_data(pack).with_header(ctype));
+            }
+            Err(e) if e.downcast_ref::<tail::TooLarge>().is_some() => respond_json(req, 413, &serde_json::json!({"type": "tail-too-large", "error": e.to_string()})),
+            Err(e) if e.downcast_ref::<flight::Busy>().is_some() => respond_json(req, 503, &serde_json::json!({"type": "busy", "error": e.to_string()})),
+            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+        },
         "adopt" => match forks::adopt(cfg, &repo, &body) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),

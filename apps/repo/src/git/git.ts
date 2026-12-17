@@ -12,6 +12,7 @@ import type {
   PathsOutside,
   ProtectCheck,
   ReceiveHead as EngineReceiveHead,
+  TailRequest,
   TipInfo,
   TokensFound,
   UploadPackHead,
@@ -48,20 +49,29 @@ type FetchPlan =
       concat: ConcatRequest | null;
       /** The concatenated pack's length (12 + Σ(size − 32) + 20), with `concat`. */
       bytes?: number;
+      /**
+       * A clone's tail beyond the cover `concat` streams (cover-ops.ts `tail`): fetched from the
+       * engine first, its entries spliced after the cover's and `bytes` grown by them. `fallback`
+       * when it can't be had (too large, the engine busy or failed): the engine's pack for the clone.
+       */
+      tail?: { request: TailRequest; fallback: EngineCall };
     })
-  | {
-      engine: UploadPackHead;
-      /**
-       * The flight's follow grant and its scope, where the build may go to R2 for a reader nothing
-       * is judged for: the follow's opens use it, for FOLLOW_CAP_MS, where `engine`'s lasts 10 minutes.
-       */
-      follow?: { grant: string; scope: GrantScope };
-      /**
-       * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
-       * one, so a fork and its parent share a reader's cache, else its own storage key.
-       */
-      affinity: string;
-    };
+  | EngineCall;
+
+/** The engine's build of a fetch's pack. */
+type EngineCall = {
+  engine: UploadPackHead;
+  /**
+   * The flight's follow grant and its scope, where the build may go to R2 for a reader nothing
+   * is judged for: the follow's opens use it, for FOLLOW_CAP_MS, where `engine`'s lasts 10 minutes.
+   */
+  follow?: { grant: string; scope: GrantScope };
+  /**
+   * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
+   * one, so a fork and its parent share a reader's cache, else its own storage key.
+   */
+  affinity: string;
+};
 
 /**
  * Where a waiting clone follows its cover as the engine writes it (program cover-flight.md): the
@@ -294,6 +304,7 @@ function refusalOf(error: unknown, anonymous: boolean): Refused | undefined {
 
 export type {
   CoverFollow,
+  EngineCall,
   FetchPlan,
   FetchWait,
   ReceiveCommit,
