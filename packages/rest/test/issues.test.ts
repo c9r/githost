@@ -76,7 +76,7 @@ void describe("issues", () => {
 
   void it("adds the body as HTML when it's asked for, an empty one without rendering", async () => {
     const { deps, counts } = world(mona);
-    const one = await getIssue(deps, "mona", "kiosk", 1, true);
+    const one = await getIssue(deps, "mona", "kiosk", 1, "full");
     assert.equal(one.body ?? "", "");
     assert.equal(one.body_html, "");
     assert.equal(counts.code, 0);
