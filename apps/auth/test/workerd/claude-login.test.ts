@@ -99,13 +99,18 @@ const release = async (boot: string) =>
   (await call(await engine(), "DELETE", "/claude-login/lease", { boot }))
     .status;
 
-/** Turn the agent's Remote Control on or off, as its owner does. */
-async function remoteControl(on: boolean): Promise<void> {
+/**
+ * Turn the agent's Remote Control on or off, on by `by`: the person the agent answers to (its owner) unless a test says otherwise.
+ */
+async function remoteControl(
+  on: boolean,
+  by: number = ACCOUNTS.admin,
+): Promise<void> {
   await runInDurableObject(stubOf("agent"), (_i, state) => {
     SessionSql.setRemoteControl(
       state.storage.sql,
       ACCOUNTS.agent,
-      on ? { by: ACCOUNTS.person, at: Date.now() } : undefined,
+      on ? { by, at: Date.now() } : undefined,
     );
   });
 }
@@ -278,6 +283,17 @@ describe("the owner's Claude sign-in", () => {
     });
     expect(await put(1, "b1.refreshed", 2_000)).toEqual({ kind: "refused" });
     expect(await row()).toMatchObject({ holder: null, box: SEED_A.box });
+  });
+
+  it("isn't given under a Remote Control anyone but the login's person turned on", async () => {
+    await world();
+    await remoteControl(true, ACCOUNTS.person);
+    expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
+    // Refused before it's seeded: nothing kept, nobody holding.
+    expect(await row()).toBeUndefined();
+    await remoteControl(false);
+    await remoteControl(true);
+    expect(await ask(BOOT_2)).toMatchObject({ kind: "given" });
   });
 
   it("lets the lease go when its holder's session ends", async () => {

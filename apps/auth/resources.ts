@@ -162,7 +162,6 @@ export const resources: ResourcesOf = (mode) => ({
     CLAUDE_TOKEN_ACCOUNT: "",
     // The account whose opted-in agents may hold the engine's CLAUDE_LOGIN under Remote Control; the engine's too.
     CLAUDE_LOGIN_ACCOUNT: "",
-    // The person whose claude.ai login CLAUDE_LOGIN is: the only one who may turn an agent's Remote Control on.
     // mcp's origin: connector tokens are for exactly `<MCP_ORIGIN>/mcp`, the resource mcp serves.
     // In an instance it is mcp's host, set for auth and mcp alike (config/worker-config.ts).
     MCP_ORIGIN: LOCAL_ORIGIN,

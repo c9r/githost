@@ -31,7 +31,7 @@ import * as ClaudeSql from "./claude-sql.ts";
 
 /**
  * The agent the engine's claim names, if it may hold the sign-in now: the account's own, live, with a container
- * runner, not stopped or retired, and opted in by its owner, read at the agent (1). Undefined otherwise.
+ * runner, not stopped or retired, and its Remote Control on, read at the agent (1). Undefined otherwise.
  */
 async function standing(
   access: Account.ContextAccess,
@@ -107,7 +107,13 @@ function letGo(
   now: number,
 ): Claude.LoginRow | undefined {
   return row !== undefined && holds(row)
-    ? { ...row, holder: null, holderAgent: null, leaseUntil: null, updatedAt: now }
+    ? {
+        ...row,
+        holder: null,
+        holderAgent: null,
+        leaseUntil: null,
+        updatedAt: now,
+      }
     : undefined;
 }
 
@@ -170,11 +176,7 @@ async function ask(
     return { kind: "refused" };
   }
   // Any other start's lease, its own agent's included: two containers of one agent would rotate each other out.
-  if (
-    row.holder !== null &&
-    row.leaseUntil !== null &&
-    row.leaseUntil > now
-  ) {
+  if (row.holder !== null && row.leaseUntil !== null && row.leaseUntil > now) {
     ClaudeSql.putLogin(context.sql, row);
     return { kind: "held", until: row.leaseUntil };
   }

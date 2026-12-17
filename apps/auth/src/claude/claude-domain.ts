@@ -59,7 +59,14 @@ async function putLogin(
   const body = Claude.parseLoginPut(await AccountOps.readJson(request));
   const put = { box: body.box, expiresAt: body.expiresAt };
   return AccountOps.json(
-    await LoginOps.hold(access, body.seed, body.boot, body.generation, put, Date.now()),
+    await LoginOps.hold(
+      access,
+      body.seed,
+      body.boot,
+      body.generation,
+      put,
+      Date.now(),
+    ),
   );
 }
 
@@ -70,7 +77,11 @@ async function renewLogin(
 ): Promise<Response> {
   const body = Claude.parseLoginRenew(await AccountOps.readJson(request));
   return AccountOps.json(
-    await LoginOps.hold(access, body.seed, body.boot, body.generation,
+    await LoginOps.hold(
+      access,
+      body.seed,
+      body.boot,
+      body.generation,
       undefined,
       Date.now(),
     ),

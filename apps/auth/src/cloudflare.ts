@@ -56,10 +56,6 @@ interface AuthEnv {
   readonly CLAUDE_TOKEN_ACCOUNT: string;
   /** The account whose opted-in agents may hold the owner's sign-in, the engine's CLAUDE_LOGIN (claude-login-ops.ts), or "". */
   readonly CLAUDE_LOGIN_ACCOUNT: string;
-  /**
-   * The person whose claude.ai login CLAUDE_LOGIN is (an account id), or "": the one who may turn an agent's Remote
-   * Control on, and whose setting the store checks on every call (claude-login-ops.ts). Unset, nobody may.
-   */
   /** Sign-in providers, each on when both of its pair are set (providers.ts). */
   readonly GITHUB_CLIENT_ID?: string | undefined;
   readonly GITHUB_CLIENT_SECRET?: string | undefined;
