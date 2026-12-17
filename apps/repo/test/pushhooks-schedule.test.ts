@@ -376,7 +376,7 @@ describe("schedule hooks", () => {
 
 /**
  * How the lander stands at the owner's Tenant now, as `/reach/role` answers it: a role here, and
- * for an agent its home's stop. The grant is left in place throughout: a stop doesn't take it away.
+ * for an agent what its home says of it. The grant is left in place throughout.
  */
 interface Standing {
   role: "write" | null;
@@ -499,31 +499,30 @@ describe("a schedule acts only for those who can push here now", () => {
     });
   });
 
-  it("doesn't run or write once its owner stops the lander, though its grant stands", async () => {
+  it("doesn't run or write once the lander's standing changes", async () => {
     await withCollab(async (access0) => {
       const { access, leaf } = standingWorld(access0, {
         role: "write",
         stopped: null,
       });
       const m = landByAgent(access);
-      // Suspended by its owner: the grant and the role are left as they were.
-      const { access: stopped } = standingWorld(access, {
+      // Its standing at its home changes; its role here is as it was.
+      const { access: changed } = standingWorld(access, {
         role: "write",
         stopped: { at: Date.now(), by: "ann" },
       });
-      await PushHooksSchedule.receiveSchedule(stopped, m);
+      await PushHooksSchedule.receiveSchedule(changed, m);
       expect(leaf).toHaveLength(0);
-      const [run] = PushHooksSql.selectRuns(stopped.context.sql, 1, null, true);
+      const [run] = PushHooksSql.selectRuns(changed.context.sql, 1, null, true);
       expect(run?.outcome).toBe("skipped");
       expect(run?.message).toContain(
         "ann/bot, who landed register.ts, can no longer push here",
       );
-      expect(wrote(stopped)).toEqual([]);
+      expect(wrote(changed)).toEqual([]);
 
       // Nor is anything it said before written as it now: its comments are refused.
-      const landed = PushHooksSql.selectLanding(stopped.context.sql);
-      const writer = await PushHooksLanding.writerOf(
-        stopped,
+      const writer = await PushHooksLanding.commenter(
+        changed,
         PushHooksSql.selectLandingAct(changed.context.sql),
       );
       expect(writer).toHaveProperty("refused");
