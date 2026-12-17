@@ -1157,7 +1157,18 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
 /// `until`. (A ranged get of the header first cost a round trip a fill: 100 ms each in the tests.)
 fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> Res<gix_pack::bundle::write::Outcome> {
     let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, key), key).call()?;
-    let mut body = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
+    /// The body, its bytes told to a flight's fill as they're read (flight.rs `Filling`).
+    struct Told<R>(R, Option<Arc<flight::Filling>>);
+    impl<R: Read> Read for Told<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            if let Some(f) = &self.1 {
+                f.fetched(n as u64);
+            }
+            Ok(n)
+        }
+    }
+    let mut body = BufReader::with_capacity(1 << 20, Told(resp.into_body().into_reader(), flight::filling()));
     let objects = body.fill_buf()?.get(8..12).and_then(|n| n.try_into().ok()).map_or(0, |n| u64::from(u32::from_be_bytes(n)));
     let permit = flight::builds().admit(flight::index_weight(objects), until.saturating_duration_since(std::time::Instant::now()))?;
     let o = index_into(cfg, repo, &mut body);
@@ -1227,6 +1238,8 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> 
     // One range, at `start`, written where it goes → the pack's length, from its content-range.
     let file = std::fs::File::options().read(true).write(true).create_new(true).open(&tmp_pack.0)?;
     let size = FILL_PART.load(std::sync::atomic::Ordering::Relaxed);
+    // A flight's fill hears each range's bytes as they land (flight.rs `Filling`).
+    let shown = flight::filling();
     let part = |start: u64| -> Res<u64> {
         let _stream = fill_stream(until)?;
         let end = start + size;
@@ -1257,6 +1270,9 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> 
             let n = n.min(usize::try_from(start + want - at)?);
             file.write_all_at(&buf[..n], at)?;
             at += n as u64;
+            if let Some(f) = &shown {
+                f.fetched(n as u64);
+            }
         }
         if at != start + want {
             return Err(format!("{key}: {} of {want} bytes at {start}", at - start).into());
@@ -1920,7 +1936,21 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     // fill of a key counts against it as much as waiting for the gate, so a third request on one
     // cold key is answered busy in time, not after two others' caps.
     let until = std::time::Instant::now() + cfg.wait;
-    for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k, until)) {
+    // A flight's fill says how far it is to the flight's followers (flight.rs `Filling`).
+    let shown = flight::filling();
+    if let Some(f) = &shown {
+        f.of(missing.len());
+    }
+    let one_filled = |k: &String| -> Res<Filled> {
+        // On this pack's thread too: its fetch adds its bytes as they arrive.
+        let _shown = shown.as_ref().map(flight::Preparing::set);
+        let one = fill_one(cfg, repo, k, until)?;
+        if let Some(f) = &shown {
+            f.filled();
+        }
+        Ok(one)
+    };
+    for one in ranged::each(&missing, FILLS, one_filled) {
         let one = one?;
         filled.waited += one.waited;
         filled.fetched += one.fetched;
@@ -6430,6 +6460,44 @@ mod fill_tests {
         assert_eq!(filled.fetched, n, "{filled}");
         // Four at a time, index then range, was 4 waves of 2 round trips: 8 of them, 4 s here.
         assert!(took < rtt * 4, "{took:?} for {n} packs at {rtt:?} a get");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A flight's fill tells it the packs missing, each one filled, and the bytes as they arrive,
+    /// fetched with a stored index (in ranges) or without one (indexed as read): what its
+    /// followers hear before the build (flight.rs `Filling`). No flight, nothing told.
+    #[test]
+    fn a_flights_fill_tells_it_the_bytes_as_they_arrive() {
+        let root = std::env::temp_dir().join(format!("fill-told-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let remote = root.join("remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        let (mut bytes, mut second) = (0, 0);
+        for i in 0..2 {
+            let src = root.join(format!("src{i}"));
+            std::fs::create_dir_all(&src).unwrap();
+            let (pack, _) = packed(&src, i + 2);
+            std::fs::copy(pack.with_extension("pack"), remote.join(format!("r_p{i}.pack"))).unwrap();
+            let len = std::fs::metadata(pack.with_extension("pack")).unwrap().len();
+            bytes += len;
+            second = len;
+            // The second without its index: fetched whole and indexed as it's read.
+            if i == 0 {
+                std::fs::copy(pack.with_extension("idx"), remote.join(format!("r_p{i}.idx"))).unwrap();
+            }
+        }
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys: Vec<String> = (0..2).map(|i| format!("r/p{i}.pack")).collect();
+        let filling = Arc::new(flight::Filling::default());
+        {
+            let _shown = flight::Preparing::set(&filling);
+            drop(ensure_packs_counted(&cfg, "r", &keys, &mut Filled::default()).unwrap());
+        }
+        assert!(flight::filling().is_none());
+        // The second's first range too, fetched beside its index's 404 and dropped (all of it, at
+        // this size): bytes fetched, not bytes kept.
+        assert_eq!(filling.get(), (2, 2, bytes + second), "both packs, every byte fetched");
         std::fs::remove_dir_all(&root).ok();
     }
 

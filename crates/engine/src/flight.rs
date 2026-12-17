@@ -491,6 +491,9 @@ pub(crate) struct Flight {
     /// Objects its build has counted so far (main.rs `count`, through [`counting`]): what a
     /// follower hears while nothing is written yet, which on a large repository is most of a minute.
     counted: Arc<std::sync::atomic::AtomicUsize>,
+    /// How far its `prepare` (a cover's fill, [`begin_after`]) has gone: what a follower hears
+    /// before the build is admitted, which a cold fill can take minutes over.
+    filling: Arc<Filling>,
     state: Mutex<FlightState>,
     grew: Condvar,
 }
@@ -503,6 +506,65 @@ std::thread_local! {
 /// Where this thread's count says how far it is: the R2 flight it builds, if it builds one.
 pub(crate) fn counting() -> Option<Arc<std::sync::atomic::AtomicUsize>> {
     COUNTING.with(|c| c.borrow().clone())
+}
+
+/// A flight's fill, as its `prepare` goes: packs filled of those missing, and the bytes fetched.
+#[derive(Default)]
+pub(crate) struct Filling {
+    packs: std::sync::atomic::AtomicUsize,
+    of: std::sync::atomic::AtomicUsize,
+    bytes: std::sync::atomic::AtomicU64,
+}
+
+impl Filling {
+    /// The fill found `n` packs missing.
+    pub(crate) fn of(&self, n: usize) {
+        self.of.store(n, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// One of them is filled.
+    pub(crate) fn filled(&self) {
+        self.packs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// `n` more bytes fetched, as they arrive: one large pack's fill moves too (rev-eng, plat-git's
+    /// FOLLOW_STALL_MS, which only a progress that moved resets).
+    pub(crate) fn fetched(&self, n: u64) {
+        self.bytes.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// (packs filled, of, bytes).
+    pub(crate) fn get(&self) -> (usize, usize, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (self.packs.load(Relaxed), self.of.load(Relaxed), self.bytes.load(Relaxed))
+    }
+}
+
+std::thread_local! {
+    /// The fill of the R2 flight this thread prepares, while it prepares it ([`start`]).
+    static FILLING: std::cell::RefCell<Option<Arc<Filling>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Where this thread's fill says how far it is: the flight it prepares, if it prepares one.
+pub(crate) fn filling() -> Option<Arc<Filling>> {
+    FILLING.with(|c| c.borrow().clone())
+}
+
+/// The flight's fill, set for this thread's `prepare` (and each of its packs' fills, main.rs
+/// `ensure_packs_counted`) and cleared after it, however it ends.
+pub(crate) struct Preparing;
+
+impl Preparing {
+    pub(crate) fn set(filling: &Arc<Filling>) -> Preparing {
+        FILLING.with(|c| *c.borrow_mut() = Some(filling.clone()));
+        Preparing
+    }
+}
+
+impl Drop for Preparing {
+    fn drop(&mut self) {
+        FILLING.with(|c| *c.borrow_mut() = None);
+    }
 }
 
 /// The flight's counter, set for this thread's build and cleared after it, however it ends.
@@ -793,11 +855,15 @@ fn start<E: std::fmt::Display>(plan: Plan, prepare: impl FnOnce() -> Result<(), 
         return built_alone(Alone::File, Box::new(prepare));
     }
     let hash = sha256_hex(&key);
-    let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone: own, path, bytes: plan.bytes, counted: Arc::default(), state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
+    let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone: own, path, bytes: plan.bytes, counted: Arc::default(), filling: Arc::default(), state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
     map.insert(key.clone(), flight.clone());
     drop(map);
     f.led.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let admitted = match prepare() {
+    let prepared = {
+        let _shown = Preparing::set(&flight.filling);
+        prepare()
+    };
+    let admitted = match prepared {
         Ok(()) => lane.admit(plan.weight, plan.cap).map_err(Refused::Busy),
         Err(e) => Err(Refused::Prepare(e)),
     };
@@ -1195,8 +1261,10 @@ pub(crate) const KEEPALIVE: Duration = Duration::from_secs(5);
 pub(crate) const KEEPALIVE: Duration = Duration::from_millis(50);
 
 /// Follow an R2 flight from part `from`: NDJSON events into `out`, each line flushed. `{"stored":n}`
-/// for each part stored; `{"progress":{"counted":n,"written":b}}` (objects counted, bytes written)
-/// when either moved, or `{}`, every KEEPALIVE while nothing is stored; then
+/// for each part stored; every KEEPALIVE while nothing is stored, what moved, or `{}`: before the
+/// admission, `{"progress":{"filling":{"packs":k,"of":n,"bytes":b}}}` (its `prepare`'s fill, packs
+/// filled of those missing); `{"progress":{"admitted":true}}` once, to a follower that was there
+/// before it; then `{"progress":{"counted":n,"written":b}}` (objects counted, bytes written); then
 /// `{"done":true,"total","trailer","parts"}`, or `{"inline":<base64>,"total","trailer"}` for a pack
 /// in part 0, or `{"failed":true,"reason"}`. A reader of the flight while it follows.
 pub(crate) fn follow_events(flight: &Flight, from: u32, out: &mut dyn Write) -> Res<()> {
@@ -1208,14 +1276,16 @@ pub(crate) fn follow_events(flight: &Flight, from: u32, out: &mut dyn Write) -> 
     }
     flight.grew.notify_all();
     let followed = (|| -> Res<()> {
-        let (mut next, mut said) = (from, (usize::MAX, u64::MAX));
+        let (mut next, mut said) = (from, String::new());
+        // Whether this follower heard of the flight before its admission, and so hears of it.
+        let mut waited = !lock(&flight.state).started;
         loop {
-            let (stored, written, parts, done) = {
+            let (stored, written, parts, done, started) = {
                 let mut s = lock(&flight.state);
                 if s.stored <= next && s.parts.is_none() && !matches!(s.done, Some(Err(_))) {
                     s = flight.grew.wait_timeout(s, KEEPALIVE).unwrap_or_else(|e| e.into_inner()).0;
                 }
-                (s.stored, s.written, s.parts.clone(), s.done.clone())
+                (s.stored, s.written, s.parts.clone(), s.done.clone(), s.started)
             };
             let mut lines = String::new();
             while next < stored {
@@ -1232,12 +1302,25 @@ pub(crate) fn follow_events(flight: &Flight, from: u32, out: &mut dyn Write) -> 
                 (Some(Err(e)), _) | (None, Some(Err(e))) => Some(serde_json::json!({"failed": true, "reason": e})),
                 _ => None,
             };
+            // A part stored says the build was admitted.
+            if started && !lines.is_empty() {
+                waited = false;
+            }
             if let Some(e) = end {
                 lines.push_str(&format!("{e}\n"));
             } else if lines.is_empty() {
-                let counted = flight.counted.load(std::sync::atomic::Ordering::Relaxed);
-                lines.push_str(&if (counted, written) != said { format!("{{\"progress\":{{\"counted\":{counted},\"written\":{written}}}}}\n") } else { "{}\n".to_owned() });
-                said = (counted, written);
+                let (packs, of, bytes) = flight.filling.get();
+                let progress = if !started && of > 0 {
+                    format!("{{\"progress\":{{\"filling\":{{\"packs\":{packs},\"of\":{of},\"bytes\":{bytes}}}}}}}\n")
+                } else if started && waited {
+                    waited = false;
+                    "{\"progress\":{\"admitted\":true}}\n".to_owned()
+                } else {
+                    let counted = flight.counted.load(std::sync::atomic::Ordering::Relaxed);
+                    format!("{{\"progress\":{{\"counted\":{counted},\"written\":{written}}}}}\n")
+                };
+                lines.push_str(if progress != said { &progress } else { "{}\n" });
+                said = progress;
             }
             out.write_all(lines.as_bytes())?;
             out.flush()?;
@@ -1693,6 +1776,54 @@ mod tests {
             assert!(end["reason"].as_str().is_some_and(|r| r.contains("r/p.pack is missing")), "{ev:?}");
         });
         assert!(find(&repo, &hash).is_none(), "a failed flight leaves the map");
+    }
+
+    /// While a flight's `prepare` fills, its follower hears how far the fill is (main.rs
+    /// `ensure_packs_counted` reports into `filling()`), then that it's admitted: a cold fill of
+    /// minutes is progress, not a stall (plat-git's FOLLOW_STALL_MS).
+    #[test]
+    fn a_follower_hears_the_fill_and_the_admission() {
+        let repo = format!("fill-{}", crate::unique_id());
+        let key = format!("{repo}/cover-1\n");
+        let hash = sha256_hex(&format!("{key}\nr2"));
+        let (seen, saw) = std::sync::mpsc::channel::<Arc<Flight>>();
+        assert!(filling().is_none(), "nothing prepares on this thread");
+        let ev = std::thread::scope(|s| {
+            let follower = s.spawn(move || events(&saw.recv().unwrap(), 0));
+            let lead = begin_after(r2_plan(&repo, Some(key.clone()), 1), || {
+                seen.send(find(&repo, &hash).expect("known")).unwrap();
+                let f = filling().expect("a flight's prepare fills into it");
+                f.of(3);
+                f.fetched(10);
+                f.filled();
+                std::thread::sleep(KEEPALIVE * 3);
+                f.fetched(20);
+                std::thread::sleep(KEEPALIVE * 3);
+                f.fetched(30);
+                f.filled();
+                f.filled();
+                std::thread::sleep(KEEPALIVE * 3);
+                Ok(())
+            })
+            .expect("led");
+            assert!(filling().is_none(), "cleared after the prepare");
+            std::thread::sleep(KEEPALIVE * 3);
+            // Its build fails: the follower hears it, and its follow ends.
+            lead.fly(&Kept::default(), part_size(100), |_| Err("stopped".into())).expect_err("failed");
+            follower.join().unwrap()
+        });
+        let progress: Vec<&serde_json::Value> = ev.iter().filter_map(|e| e.get("progress")).collect();
+        let fills: Vec<(u64, u64, u64)> = progress
+            .iter()
+            .filter_map(|p| p.get("filling"))
+            .map(|f| (f["packs"].as_u64().unwrap(), f["of"].as_u64().unwrap(), f["bytes"].as_u64().unwrap()))
+            .collect();
+        // Bytes as they come, a pack's fill before it's whole too.
+        assert_eq!(fills, [(1, 3, 10), (1, 3, 30), (3, 3, 60)], "{ev:?}");
+        let admitted = progress.iter().position(|p| p["admitted"] == true).expect("admitted, once");
+        assert_eq!(progress.iter().filter(|p| p["admitted"] == true).count(), 1, "{ev:?}");
+        assert!(progress[..admitted].iter().all(|p| p.get("filling").is_some()), "the fill first: {ev:?}");
+        assert!(ev.last().unwrap().get("failed").is_some(), "{ev:?}");
     }
 
     fn r2_plan(repo: &str, key: Option<String>, bytes: u64) -> Plan {

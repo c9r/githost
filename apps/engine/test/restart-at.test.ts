@@ -3,7 +3,11 @@
 // job's deadline, when repo has refused it anyway.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { JOB_DEADLINE_MS } from "../src/engine.ts";
+import {
+  JOB_DEADLINE_MAX_MS,
+  JOB_DEADLINE_MS,
+  jobDeadlineMs,
+} from "../src/engine.ts";
 import {
   BUSY_WAITS_MS,
   drained,
@@ -17,17 +21,37 @@ void describe("restartAt", () => {
     assert.equal(restartAt([], 1_000), undefined);
   });
 
-  void it("holds while a job runs, until the oldest job's deadline", () => {
+  void it("holds while a job runs, until the first job's deadline", () => {
     const now = 10 * 60_000;
     assert.equal(
-      restartAt([now - 60_000, now - 120_000], now),
-      now - 120_000 + JOB_DEADLINE_MS,
+      restartAt([now + JOB_DEADLINE_MS, now + 60_000], now),
+      now + 60_000,
     );
   });
 
-  void it("restarts now once the oldest job is past its deadline", () => {
+  void it("restarts now once a job is past its deadline", () => {
     const now = 100 * 60_000;
-    assert.equal(restartAt([now - JOB_DEADLINE_MS, now - 1], now), undefined);
+    assert.equal(restartAt([now, now + JOB_DEADLINE_MS], now), undefined);
+  });
+});
+
+// A job's deadline grows with the packs it reads, bounded: a flat 30 minutes refused every scan of
+// githost/githost (4.4 GiB) just before the engine finished it.
+void describe("jobDeadlineMs", () => {
+  void it("is JOB_DEADLINE_MS for a small job", () => {
+    assert.equal(jobDeadlineMs(0), JOB_DEADLINE_MS);
+    assert.equal(jobDeadlineMs(100 * 1024 * 1024), JOB_DEADLINE_MS);
+  });
+
+  void it("grows a minute per 128 MiB: githost/githost's scan gets over an hour", () => {
+    assert.equal(
+      jobDeadlineMs(4.4 * 1024 * 1024 * 1024),
+      JOB_DEADLINE_MS + 35 * 60_000,
+    );
+  });
+
+  void it("never passes JOB_DEADLINE_MAX_MS", () => {
+    assert.equal(jobDeadlineMs(1024 ** 4), JOB_DEADLINE_MAX_MS);
   });
 });
 
