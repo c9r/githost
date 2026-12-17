@@ -374,7 +374,7 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "plugin: a message sent with MCP send reaches the recipient's session whole, labeled as its sender's",
     async () => {
-      // A person, two of her agents (one root), and an outsider.
+      // A person, two of her agents (one root), and an outsider, of another owner.
       const ada = await t.mk("pl-ada", "user");
       // Her agents' logins are `ada…/name` (scoped agents); the first token comes with each.
       const agent = async (bare: string, grant?: unknown) => {
@@ -404,16 +404,14 @@ export async function run(t: Helpers): Promise<void> {
           sent: { to: string; id: string }[];
           refused?: { to: string; status: number }[];
         };
-        assert.equal(r.isError, undefined, "sent to one of two");
+        // Anyone may message anyone (githost#105): the outsider hears it too.
+        assert.equal(r.isError, undefined, "sent to both");
         assert.deepEqual(
           out.sent.map((x) => x.to),
-          [worker.name],
+          [worker.name, outsider.name],
         );
         assert.match(out.sent[0]?.id ?? "", /^[0-9a-f]{16}$/);
-        assert.deepEqual(
-          out.refused?.map((x) => [x.to, x.status]),
-          [[outsider.name, 404]],
-        );
+        assert.deepEqual(out.refused ?? [], []);
         await ok(
           "POST",
           `/api/v3/users/${encodeURIComponent(worker.name)}/messages`,
