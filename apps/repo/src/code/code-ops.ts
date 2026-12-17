@@ -121,7 +121,7 @@ const PULL_HEAD = /^refs\/pull\/(\d+)\/head$/;
 
 /**
  * A ref name, short branch or tag name, or full commit id → the commit id (tags peeled), or
- * undefined if nothing matches. Abbreviated ids match only what a ref points at (no object lookup).
+ * undefined if nothing matches. Abbreviated ids are the engine's to find (resolveAll).
  */
 function resolveRef(
   sql: SqlStorage,
@@ -141,31 +141,103 @@ function resolveRef(
       return { ref: want, oid: row.headOid };
   }
   if (HEX40.test(want)) return { ref: want, oid: want, byId: true };
-  if (ABBREVIATED.test(want)) {
-    const hits = RefsSql.targetsWithPrefix(sql, want.toLowerCase());
-    const [oid] = hits;
-    if (hits.length === 1 && oid !== undefined) return { ref: want, oid };
-  }
   return undefined;
 }
 
 /**
  * `ref` (absent, empty or `HEAD`: HEAD's branch, as git and GitHub read it) → its commit; 404 for
- * an empty repository or an unknown ref.
+ * an empty repository or an unknown ref, 422 for an ambiguous abbreviated id.
  */
-function resolve(
+async function resolve(
   call: CodeCall,
   ref: string | undefined,
-): { ref: string; oid: string } {
+): Promise<Resolved> {
+  const [r] = await resolveAll(call, [ref]);
+  return r;
+}
+
+/**
+ * Each of `refs` resolved as `resolve` does, with every abbreviated id no ref is named looked up
+ * in one engine call (lookUp): a compare's base and head cost one between them.
+ */
+async function resolveAll<const T extends readonly (string | undefined)[]>(
+  call: CodeCall,
+  refs: T,
+): Promise<{ [K in keyof T]: Resolved }> {
   const { context } = call;
-  const named = ref !== undefined && ref !== "" && ref !== "HEAD";
-  const want = named ? ref : headRef(context);
-  if (want === undefined) return fail(404, "repository is empty");
-  const r =
-    resolveRef(context.sql, context.entity.repoId, want) ??
-    fail(404, `unknown ref ${want}`);
-  if (r.byId === true) byId(call, r.oid);
-  return { ref: r.ref, oid: r.oid };
+  const wants = refs.map((ref) =>
+    ref !== undefined && ref !== "" && ref !== "HEAD"
+      ? ref
+      : (headRef(context) ?? fail(404, "repository is empty")),
+  );
+  const found = wants.map((want) =>
+    resolveRef(context.sql, context.entity.repoId, want),
+  );
+  // Any case, as git takes it; the engine is asked, and answers, in lower case.
+  const short = wants
+    .filter(
+      (want, i) =>
+        found[i] === undefined && ABBREVIATED.test(want.toLowerCase()),
+    )
+    .map((want) => want.toLowerCase());
+  const commits = short.length === 0 ? {} : await lookUp(call, short);
+  const resolved = wants.map((want, i): Resolved => {
+    const r = found[i] ?? byPrefix(want, commits[want.toLowerCase()]);
+    if (r.byId === true) byId(call, r.oid);
+    return { ref: r.ref, oid: r.oid };
+  });
+  // One answer per ref, in order: the mapped tuple type is the array map made.
+  return resolved as { [K in keyof T]: Resolved };
+}
+
+/** A ref as the read names it, and its commit. */
+interface Resolved {
+  readonly ref: string;
+  readonly oid: string;
+}
+
+/**
+ * An abbreviated id's commit, from the engine's candidates: 404 for none, and for two or more the
+ * 422 git gives, naming them (`git rev-parse`'s "short object ID … is ambiguous").
+ */
+function byPrefix(
+  want: string,
+  candidates: readonly string[] | undefined,
+): { ref: string; oid: string; byId: true } {
+  const [oid, other] = candidates ?? [];
+  if (oid === undefined) return fail(404, `unknown ref ${want}`);
+  if (other !== undefined)
+    return fail(
+      422,
+      `short SHA ${want} is ambiguous: it could be any of ${(candidates ?? []).join(", ")}`,
+    );
+  return { ref: want, oid, byId: true };
+}
+
+/**
+ * The commits each abbreviated id in `prefixes` starts (the engine's `prefix`, one call over every
+ * pack's index), only those a read by id may be given. Never kept in the code cache: a push can
+ * make one ambiguous without changing the cache's epoch.
+ */
+async function lookUp(
+  call: CodeCall,
+  prefixes: readonly string[],
+): Promise<Record<string, string[]>> {
+  const { context } = call;
+  const readable = readableFor(context, [], true);
+  const params: Engine.Params = {
+    prefixes: [...new Set(prefixes)],
+    ...(readable === undefined ? {} : { readable }),
+  };
+  const answer = await context.ports.engine.code<
+    CodeActions["prefix"]["answer"]
+  >(await codeGrant(context, call.forId, "code", call.pull), "prefix", params);
+  if (!answer.ok)
+    throw new EngineFail(answer.status, {
+      ...answer.detail,
+      error: answer.message,
+    });
+  return answer.value.commits;
 }
 
 /**
@@ -638,7 +710,7 @@ function searchCommits(call: CodeCall, p: Params): Answer<"searchCommits"> {
 }
 
 async function tree(call: CodeCall, p: Params): Answer<"tree"> {
-  const { ref, oid } = resolve(call, optString(p, "ref"));
+  const { ref, oid } = await resolve(call, optString(p, "ref"));
   // At most `limit` entries (default and most TREE_MAX); past it `truncated` (#103).
   const t = await engine<Omit<CodeActions["tree"]["answer"], "ref">>(
     call,
@@ -671,7 +743,7 @@ function namesParam(p: Params): string[] | undefined {
  * with who pushed them. Names the walk didn't reach are absent (`complete` false), never guessed.
  */
 async function treeCommits(call: CodeCall, p: Params): Answer<"treeCommits"> {
-  const { ref, oid } = resolve(call, optString(p, "ref"));
+  const { ref, oid } = await resolve(call, optString(p, "ref"));
   const names = namesParam(p);
   const t = await engine<{
     entries: Record<string, string>;
@@ -701,7 +773,7 @@ async function log(call: CodeCall, p: Params): Answer<"log"> {
   const ref = optString(p, "ref");
   if ((ref === undefined || ref === "") && headRef(call.context) === undefined)
     return [];
-  const { oid } = resolve(call, ref);
+  const { oid } = await resolve(call, ref);
   const commits = await engine<CodeEngineCommit[]>(call, "log", {
     start: [oid],
     limit: intParam(p, "limit", 50, 500),
@@ -715,7 +787,7 @@ async function history(call: CodeCall, p: Params): Answer<"history"> {
   const ref = optString(p, "ref");
   if ((ref === undefined || ref === "") && headRef(call.context) === undefined)
     return { commits: [], next: null, scanned: 0 };
-  const { oid } = resolve(call, ref);
+  const { oid } = await resolve(call, ref);
   const cursor = optString(p, "cursor");
   // The walk's frontier, as the last page gave it back: commits the caller names.
   for (const c of cursor?.split(",") ?? []) if (c !== "") byId(call, c);
@@ -782,7 +854,7 @@ async function borrowingFor(call: CodeCall, oid: string): Promise<CodeCall> {
 
 async function commit(asked: CodeCall, p: Params): Answer<"commit"> {
   // A branch or tag name too (REST's /commits/:ref), resolved here as every other read's.
-  const { oid } = resolve(asked, needString(p, "oid"));
+  const { oid } = await resolve(asked, needString(p, "oid"));
   const call = await borrowingFor(asked, oid);
   const c = await engine<
     Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
@@ -885,8 +957,10 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
       truncated: cmp.totalCommits > PULL_COMMITS,
     };
   }
-  const base = resolve(call, needString(p, "base"));
-  const head = resolve(call, needString(p, "head"));
+  const [base, head] = await resolveAll(call, [
+    needString(p, "base"),
+    needString(p, "head"),
+  ] as const);
   const files = p.files;
   const path = optString(p, "path");
   const cmp = await engine<
@@ -943,9 +1017,13 @@ async function diff(call: CodeCall, p: Params): Answer<"diff"> {
       truncated: out.totalFiles > PULL_FILES,
     };
   }
-  const head = resolve(call, needString(p, "head"));
   const baseName = optString(p, "base");
-  const base = baseName === undefined ? undefined : resolve(call, baseName);
+  const [head, base] = await resolveAll(
+    call,
+    baseName === undefined
+      ? ([needString(p, "head")] as const)
+      : ([needString(p, "head"), baseName] as const),
+  );
   return await engine<CodeActions["diff"]["answer"]>(call, "diff", {
     head: head.oid,
     ...(base === undefined ? {} : { base: base.oid }),
@@ -958,7 +1036,7 @@ async function diff(call: CodeCall, p: Params): Answer<"diff"> {
 }
 
 async function blame(call: CodeCall, p: Params): Answer<"blame"> {
-  const { ref, oid } = resolve(call, optString(p, "ref"));
+  const { ref, oid } = await resolve(call, optString(p, "ref"));
   const path = optString(p, "path") ?? "";
   if (path === "") return fail(400, "path is required");
   const out = await engine<
@@ -979,7 +1057,7 @@ async function blame(call: CodeCall, p: Params): Answer<"blame"> {
 }
 
 async function highlight(call: CodeCall, p: Params): Answer<"highlight"> {
-  const { ref, oid } = resolve(call, optString(p, "ref"));
+  const { ref, oid } = await resolve(call, optString(p, "ref"));
   const path = optString(p, "path") ?? "";
   const h = await engine<
     Omit<CodeActions["highlight"]["answer"], "ref" | "commit">
@@ -1004,7 +1082,7 @@ const MAX_BLOB_PATHS = 100;
  */
 async function blobs(call: CodeCall, p: Params): Answer<"blobs"> {
   // `commit` as a surface names it: a branch, a tag, HEAD or an oid.
-  const { oid } = resolve(call, optString(p, "commit"));
+  const { oid } = await resolve(call, optString(p, "commit"));
   const v = p.paths;
   if (
     !Array.isArray(v) ||
@@ -1020,7 +1098,7 @@ async function blobs(call: CodeCall, p: Params): Answer<"blobs"> {
 }
 
 async function contents(call: CodeCall, p: Params): Answer<"contents"> {
-  const { ref, oid } = resolve(call, optString(p, "ref"));
+  const { ref, oid } = await resolve(call, optString(p, "ref"));
   const out = await engine<CodeContents>(call, "contents", {
     commit: oid,
     path: optString(p, "path") ?? "",
@@ -1036,7 +1114,7 @@ async function contents(call: CodeCall, p: Params): Answer<"contents"> {
  */
 async function gitTree(call: CodeCall, p: Params): Answer<"gitTree"> {
   const sha = needString(p, "sha");
-  const oid = HEX40.test(sha) ? sha : resolve(call, sha).oid;
+  const oid = HEX40.test(sha) ? sha : (await resolve(call, sha)).oid;
   if (HEX40.test(sha)) byId(call, sha);
   return engine<CodeGitTree>(call, "object", {
     oid,
@@ -1062,7 +1140,7 @@ async function gitTag(call: CodeCall, p: Params): Answer<"gitTag"> {
 }
 
 async function readme(call: CodeCall, p: Params): Answer<"readme"> {
-  const { ref, oid } = resolve(call, optString(p, "ref"));
+  const { ref, oid } = await resolve(call, optString(p, "ref"));
   const links = linksParam(p);
   const file = p.file;
   const out = await engine<
@@ -1131,7 +1209,7 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
   const named = optString(p, "base");
   const base =
     named !== undefined && named !== ""
-      ? resolve(call, named).oid
+      ? (await resolve(call, named)).oid
       : head !== null
         ? (RefsSql.select(sql, head)?.oid ?? null)
         : null;
@@ -1204,7 +1282,7 @@ async function planArchive(call: CodeCall, p: Params): Promise<StreamPlanned> {
   const format = p.format;
   if (format !== "zip" && format !== "tar.gz")
     return fail(400, "format must be tar.gz or zip");
-  const { ref, oid } = resolve(call, optString(p, "ref"));
+  const { ref, oid } = await resolve(call, optString(p, "ref"));
   const { owner, name } = call.repo;
   const handle = owner === "acceptance" ? name : `${owner}-${name}`;
   const params: Engine.Params = checked(call, {
@@ -1306,7 +1384,7 @@ async function planStream(
     if (action === "archive") return await planArchive(call, p);
     if (action === "rawdiff") return await planRawdiff(call, p);
     if (p.oid !== undefined && p.oid !== null) return await planObject(call, p);
-    const { ref, oid } = resolve(call, optString(p, "ref"));
+    const { ref, oid } = await resolve(call, optString(p, "ref"));
     const head = p.head;
     const params: Engine.Params = checked(call, {
       commit: oid,

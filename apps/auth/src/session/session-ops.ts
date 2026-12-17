@@ -362,8 +362,7 @@ function chainOf(context: Account.Context): readonly number[] {
 
 /**
  * mayRun: the principal acting when it is this agent's person owner, an account in its chain, an
- * agent of its organization outside the chain whose grant covers this one's (DeputyOps, 2; 403 when
- * it doesn't), or a site administrator (one call to its own Account, only when nothing nearer
+ * agent of its owner outside the chain with agents: write (DeputyOps, 2), or a site administrator (one call to its own Account, only when nothing nearer
  * settles it). 404 otherwise, as if there were no such agent. `what` is said in a refusal.
  */
 async function requireMayRun(
@@ -383,10 +382,7 @@ async function requireMayRun(
   if (await AccountOps.isChainMember(access, chainOf(context)))
     return principal;
   const deputy = await DeputyOps.deputyOf(access, now);
-  if (deputy !== undefined) {
-    DeputyOps.requireWithin(deputy, DeputyOps.grantHere(context), what);
-    return principal;
-  }
+  if (deputy !== undefined) return principal;
   if (await AccountOps.isSiteAdmin(access)) return principal;
   throw notFound();
 }
@@ -3647,22 +3643,10 @@ function trustedAuthors(
 ): Set<number> {
   const trusted = new Set<number>([...chain, agent.ownerId]);
   if (body.writer !== null) trusted.add(body.writer);
+  // Below the agent: its chain names the agent.
   const asked = body.asked;
-  if (asked !== null) {
-    // Below the agent: its chain names the agent. A message (reasons) wakes it from anyone under the
-    // same root: its owner, an agent of the same owner (an organization's agents, whatever member
-    // made each: the gateway's wake consumer), or an author whose chain reaches the owner or the
-    // agent's root.
-    const below = asked.chain.includes(agent.accountId);
-    const root = chain.at(-1);
-    const sameRoot =
-      body.reasons.includes("message") &&
-      (asked.id === agent.ownerId ||
-        asked.ownerId === agent.ownerId ||
-        asked.chain.includes(agent.ownerId) ||
-        (root !== undefined && asked.chain.at(-1) === root));
-    if (below || sameRoot) trusted.add(asked.id);
-  }
+  if (asked !== null && asked.chain.includes(agent.accountId))
+    trusted.add(asked.id);
   return trusted;
 }
 
@@ -3670,8 +3654,9 @@ function trustedAuthors(
  * POST /session/wake-check (the wake consumer, auth `inbox/wake` for this agent): may these authors
  * wake it, and where does its session run? Only a running or asleep session, an agent with budget
  * left, and an author (not the agent) inside its tree (V7): its chain, its owner, a teammate the
- * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent
- * (or, for a message, under its root or its owner's). An author not judged here comes back as `ask`, once.
+ * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent.
+ * A message wakes it from anyone, itself included (#105). An author not judged here comes back as
+ * `ask`, once.
  * An answer to a watch of its own (`watch_done`) needs no author's trust while it has a budget.
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
@@ -3721,7 +3706,10 @@ async function wakeCheck(
     ownerId: agent.ownerId,
     agent: jobAgentOf(context, agent),
   };
-  if (!asked && !others.some((a) => trusted.has(a))) {
+  // A message wakes it whoever sent it, itself included (a handover from its own earlier session):
+  // anyone may message anyone (githost#105).
+  const messaged = body.reasons.includes("message");
+  if (!asked && !messaged && !others.some((a) => trusted.has(a))) {
     const unknown = others.find((a) => !trusted.has(a));
     return unknown !== undefined && body.asked === null
       ? { ...go, ask: unknown }
@@ -3737,8 +3725,12 @@ async function wakeCheck(
     return { wake: false, why: "running" };
   }
   // The consumer queues this wake: the session says who it was for ("Woken by …"), the first
-  // author trusted to wake it, or itself: it asked for an answer a stranger's act gave.
-  const by = others.find((a) => trusted.has(a)) ?? agent.accountId;
+  // author trusted to wake it, else whoever messaged it, or itself: it asked for an answer a
+  // stranger's act gave, or handed over to its next session.
+  const by =
+    others.find((a) => trusted.has(a)) ??
+    (messaged ? others[0] : undefined) ??
+    agent.accountId;
   context.storage.transactionSync(() => {
     SessionSql.markWoken(context.sql, live, by, now);
   });

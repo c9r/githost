@@ -3,6 +3,7 @@
 // what it's started with, or why it isn't.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { BackupReportBody } from "@githost/lib/backup-run";
 import { PART_BYTES, backupEgress } from "../src/backup-egress.ts";
 import { memoryBucket } from "./backup-bucket.ts";
 import { backupStart, notDue } from "../src/backup-start.ts";
@@ -11,11 +12,13 @@ const GATEWAY = "https://githost.example";
 
 function harness(run = true) {
   const sent: Request[] = [];
+  const reports: BackupReportBody[] = [];
   let heard = 0;
   let status = 200;
   const bucket = memoryBucket();
   return {
     sent,
+    reports,
     bucket,
     heard: () => heard,
     answer: (s: number) => {
@@ -29,6 +32,10 @@ function harness(run = true) {
       bucket,
       heard: () => {
         heard++;
+        return Promise.resolve();
+      },
+      report: (body: BackupReportBody) => {
+        reports.push(body);
         return Promise.resolve();
       },
       send: (r: Request) => {
@@ -337,6 +344,66 @@ void describe("backupEgress's bucket", () => {
 });
 
 const VERSION = { id: "v-1", tag: "0123456789ab", timestamp: "" };
+
+void describe("backupEgress's report", () => {
+  const REPORT = {
+    sha: "0123456789ab",
+    accounts: 3,
+    done: ["acme/pin"],
+    failed: [{ what: "acme/big", error: "x".repeat(5000) }],
+    uploaded: "backups/20261217T031700Z-0123456789ab",
+    stopped: null,
+  };
+  const post = (body: string, headers: Record<string, string> = {}) =>
+    new Request("http://githost.internal/report", {
+      method: "POST",
+      headers: {
+        "content-length": String(new TextEncoder().encode(body).length),
+        ...headers,
+      },
+      body,
+    });
+
+  void it("keeps the run's report with BackupDomain, an error cut, calling nothing else", async () => {
+    const h = harness();
+    const res = await backupEgress(post(JSON.stringify(REPORT)), h.to);
+    assert.equal(res.status, 204);
+    assert.equal(h.reports.length, 1);
+    const kept = h.reports[0];
+    assert.ok(kept !== undefined);
+    assert.deepEqual(kept.done, ["acme/pin"]);
+    const [failure] = kept.failed;
+    assert.ok(failure !== undefined);
+    assert.equal(failure.what, "acme/big");
+    assert.equal(failure.error.length, 2000);
+    assert.equal(h.sent.length, 0);
+    assert.equal(h.heard(), 0);
+  });
+
+  void it("refuses a report that isn't one, is too large, or isn't a POST, and keeps nothing", async () => {
+    const h = harness();
+    const bad = [
+      post("not json"),
+      post(JSON.stringify({ ...REPORT, sha: "main" })),
+      post(JSON.stringify({ ...REPORT, done: [""] })),
+      post(JSON.stringify({ ...REPORT, failed: [{ what: "a" }] })),
+      post(JSON.stringify({ ...REPORT, accounts: -1 })),
+    ];
+    for (const r of bad)
+      assert.equal((await backupEgress(r, h.to)).status, 400);
+    const big = post("{}", { "content-length": String(2 * 1024 * 1024) });
+    assert.equal((await backupEgress(big, h.to)).status, 413);
+    const got = new Request("http://githost.internal/report");
+    assert.equal((await backupEgress(got, h.to)).status, 405);
+    // Only the backup's Container reports.
+    const none = harness(false);
+    assert.equal(
+      (await backupEgress(post(JSON.stringify(REPORT)), none.to)).status,
+      403,
+    );
+    assert.equal(h.reports.length + none.reports.length, 0);
+  });
+});
 
 void describe("backupStart", () => {
   void it("starts with the deployed commit and the instance's host, reaching githost and the bucket only through the egress", () => {

@@ -115,6 +115,8 @@ interface KeyGiven {
   readonly givenBy: number;
   readonly givenAt: number;
   readonly until: number | null;
+  /** When the agent last sent a request with it; null: never, or not in the record any more. */
+  readonly lastUsedAt: number | null;
 }
 
 /** A key as people see it: never the key, nor its box. */

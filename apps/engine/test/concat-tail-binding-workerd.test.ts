@@ -71,7 +71,11 @@ before(async () => {
         const tail = sizes.map((n, i) => new Uint8Array(n).fill(i + 1));
         const call = async () =>
           new Response(await engineService.concat({ EngineService: env.SERVICE }, { packs: ["r1/p.pack"] }, tail)).text();
-        if (new URL(request.url).pathname === "/at-once") return new Response(await call());
+        if (new URL(request.url).pathname === "/at-once") {
+          const text = await call();
+          // The chunks were taken once the body held them: the tail is held once, not twice.
+          return new Response(JSON.stringify({ ...JSON.parse(text), left: tail.length }));
+        }
         const { readable, writable } = new IdentityTransformStream();
         (async () => {
           const w = writable.getWriter();
@@ -118,7 +122,11 @@ async function within(path: string): Promise<string> {
 void describe("a concat with a tail, through a service binding", () => {
   void it("reaches the callee whole, and ends", async () => {
     const got: unknown = JSON.parse(await within("/at-once?sizes=30,10,5000"));
-    assert.deepEqual(got, { head: { packs: ["r1/p.pack"] }, bytes: 5040 });
+    assert.deepEqual(got, {
+      head: { packs: ["r1/p.pack"] },
+      bytes: 5040,
+      left: 0,
+    });
   });
 
   void it("reaches the callee whole from inside an answer already streaming", async () => {

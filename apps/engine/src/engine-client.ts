@@ -669,7 +669,7 @@ export const engineService: Pick<
         await post(
           access.EngineService,
           "/packs/concat",
-          framedWhole(req, tail),
+          framedWhole(req, tail.splice(0)),
           abort.signal,
         ),
       );

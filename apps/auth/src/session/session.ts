@@ -452,7 +452,7 @@ interface SessionWakeAsked {
 interface SessionWakeCheckBody {
   readonly authors: readonly number[];
   readonly at: number;
-  /** The wake's reasons: with "message", an author under the agent's root may wake it. */
+  /** The wake's reasons: with "message", anyone may wake it (#105). */
   readonly reasons: readonly string[];
   /** A teammate the producer judged (the wake's writers): it wakes the agent as its tree does. */
   readonly writer: number | null;

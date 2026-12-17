@@ -197,13 +197,17 @@ const narrow = {
   account: "agent",
   caller: { kind: "service", iss: "auth", purpose: "tree", for: "stranger" },
   body: {
-    grant: {
-      scopes: {},
-      repos: [],
-      refs: null,
-      paths: null,
-      expiresAt: null,
-      makesRepos: false,
+    chosen: {
+      by: ACCOUNTS.person,
+      at: 1_700_000_000_000,
+      grant: {
+        scopes: {},
+        repos: [],
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        makesRepos: false,
+      },
     },
     version: 1,
   },

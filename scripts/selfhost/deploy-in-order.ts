@@ -30,11 +30,21 @@ export interface DeployPorts {
   rollBack?: ((uploaded: readonly Deploy[]) => Promise<string[]>) | undefined;
 }
 
-/** Deploy each in turn. Null when all are up; otherwise what to tell the operator. */
+/** Where a deploy that didn't finish left the instance. */
+export interface Stopped {
+  /** What to tell the operator. */
+  message: string;
+  /** The guard put what had gone up back (true), or the deploy stopped partway, on two versions. */
+  rolledBack: boolean;
+  /** One sentence on why, for the instance's deploy record. */
+  why: string;
+}
+
+/** Deploy each in turn. Undefined when all are up; otherwise where things were left. */
 export async function deployInOrder(
   deploys: readonly Deploy[],
   ports: DeployPorts,
-): Promise<string | null> {
+): Promise<Stopped | undefined> {
   const names = (from: number, to?: number): string => {
     const some = deploys.slice(from, to).map((x) => x.worker);
     return some.length > 0 ? some.join(", ") : "none";
@@ -51,7 +61,7 @@ export async function deployInOrder(
       log = ports.keep(d.worker, r);
     }
     if (r.code !== 0) {
-      return [
+      const message = [
         `cf deploy ${d.worker} failed; its log: ${log}`,
         said(r),
         "",
@@ -62,6 +72,11 @@ export async function deployInOrder(
           ? "Run the same command again to finish: every Worker is deployed again, and what is already up goes up again unchanged."
           : "Fix what's reported above first: the same upload would be refused again. Then run the same command, which deploys every Worker again.",
       ].join("\n");
+      return {
+        message,
+        rolledBack: false,
+        why: `Stopped partway: ${d.worker}'s upload failed, so ${names(0, i)} ${i === 1 ? "is" : "are"} on the new version and ${names(i + 1)} on the old.`,
+      };
     }
     const failing = await ports.guard?.(d);
     if (failing !== undefined) {
@@ -70,14 +85,19 @@ export async function deployInOrder(
         ports.rollBack !== undefined
           ? await ports.rollBack(uploaded)
           : ["nothing rolled back: this deploy has no way back"];
-      return [
+      const message = [
         `sign-in stopped working after ${d.worker}'s upload: ${failing.name}, ${failing.detail}`,
         "Rolled back, the last uploaded first:",
         ...back.map((l) => `  ${l}`),
         `Never uploaded: ${names(i + 1)}.`,
         "Find why this commit refuses tokens before deploying it again.",
       ].join("\n");
+      return {
+        message,
+        rolledBack: ports.rollBack !== undefined,
+        why: `Sign-in stopped working after ${d.worker}'s upload (${failing.name}, ${failing.detail}), so what had gone up went back.`,
+      };
     }
   }
-  return null;
+  return undefined;
 }
