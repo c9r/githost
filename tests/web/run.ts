@@ -10582,6 +10582,68 @@ jobs:
         "the linked Project isn't listed",
       );
       inBudget(barePath, after);
+      // New project: made for the owner and linked here in one post, then its page; listed after.
+      expect(
+        shows(page.html, "New project"),
+        "no New project for someone inside the owner",
+      );
+      const made = await b.post(tab, {
+        op: "create",
+        title: "Made from the tab",
+      });
+      const madeAt = must(made.location ?? undefined, "where New project went");
+      expect(
+        made.status === 303 && /^\/orgs\/pt-org\/projects\/\d+$/.test(madeAt),
+        `New project: ${made.status} ${made.location}`,
+      );
+      inBudget(tab, made);
+      const landed = await b.get(madeAt);
+      expect(
+        landed.status === 302 &&
+          (landed.location ?? "").startsWith(`${madeAt}/views/`),
+        `the new Project's page: ${landed.status} ${landed.location}`,
+      );
+      const withMade = await b.get(tab);
+      expect(
+        shows(rows(withMade.html), "Made from the tab") &&
+          withMade.html.includes(`href="${madeAt}"`),
+        "the new Project isn't listed on the tab",
+      );
+      const unnamed = await b.post(tab, { op: "create", title: " " });
+      expect(
+        unnamed.status === 200 &&
+          shows(unnamed.html, "Give the project a name.") &&
+          shows(unnamed.html, "Not created."),
+        `New project with no name: ${unnamed.status}`,
+      );
+      inBudget(tab, unnamed);
+      // Someone outside the owner gets no New project, and is told so if they post anyway.
+      expect(!shows(seen.html, "New project"), "New project for a stranger");
+      const outsider = browser();
+      await outsider.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const theirs = await outsider.get(tab);
+      expect(
+        theirs.status === 200 && !shows(theirs.html, "New project"),
+        `New project for someone outside the owner: ${theirs.status}`,
+      );
+      const refused = await outsider.post(tab, {
+        op: "create",
+        title: "Not mine to make",
+      });
+      expect(
+        refused.status === 200 &&
+          shows(
+            refused.html.replace(/&#39;|&#x27;/g, "'"),
+            "You can't create projects for pt-org.",
+          ),
+        `an outsider's New project: ${refused.status} ${/rp-new-err[^>]*>([^<]*)/.exec(refused.html)?.[1] ?? ""}`,
+      );
+      inBudget(tab, refused);
+      v = await audit(tab, refused.html);
+      expect(v.length === 0, v.join("\n    "));
       // The board's old address keys and posts move to the folders' board.
       const moved = await b.get(`${tab}?layout=table`);
       expect(

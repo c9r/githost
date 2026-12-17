@@ -94,7 +94,9 @@ export const CEILINGS: Record<string, number> = {
   // the owner's private Projects show), then one directory batch, a page of 30 with the Open and
   // Closed counts (1); beside them the record's first page of project folders (1, the Folders line)
   // and, for a writer, the owner's Projects Link a project offers (1): 8 whatever the number linked.
-  // A link that's refused draws the page after its write (+1); one that's made redirects first. The
+  // A link that's refused draws the page after its write (+1); one that's made redirects first. New
+  // project makes the Project at the owner's Tenant (1) and links it (1), then redirects to it before
+  // any read (6); refused, the page after the make (+1). The
   // board's old posts and view keys here redirect (307, 301) to /projects/board before any read.
   "[owner]/[repo]/projects/index.astro": 9,
   "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), what someone said to a guess (only when someone has) and the one just sent, plus the shell's fixed calls

@@ -6,7 +6,8 @@
 // owner (1, signed in and not the owner: whether its private Projects show), then the directory's
 // page of linked Projects with both counts (1, one batch); beside them, the record's first page of
 // project folders (1, for the Folders line) and, for a writer, the owner's Projects that Link a
-// project offers (1). At most 6; linking adds the one write and redirects first.
+// project offers (1). At most 6; linking adds the one write and redirects first. New project
+// makes the Project at the owner's Tenant (1) and links it here (1), then redirects to it.
 
 import type { AstroGlobal } from "astro";
 import {
@@ -17,6 +18,7 @@ import {
   type LinkedPage,
 } from "@githost/directory/project-reads";
 import { HttpError } from "@githost/lib/http-error";
+import type { ProjectVal } from "@githost/repo/projects";
 import * as ProjectsClient from "@githost/repo/projects-client";
 import * as RecordClient from "@githost/repo/record-client";
 import * as TenantClient from "@githost/repo/tenant";
@@ -76,7 +78,9 @@ export function tabHref(repo: string, text: string): string {
 }
 
 /** A Project's page: GitHub's, under its owner's kind. */
-export const projectHref = (p: DirectoryProject): string =>
+export const projectHref = (
+  p: Pick<DirectoryProject, "ownerType" | "ownerLogin" | "number">,
+): string =>
   `/${p.ownerType === "Organization" ? "orgs" : "users"}/${encodeURIComponent(p.ownerLogin)}/projects/${p.number}`;
 
 /** The folder a Project is the board of, when it's in this repository: its path; else undefined. */
@@ -112,9 +116,24 @@ export interface RepoProjectsTab {
   readonly foldersHref: string;
   /** For a writer, the owner's open Projects Link a project offers; undefined for anyone else. */
   readonly linkable: Linkable | undefined;
-  /** A refused link, said on the page. */
-  readonly refused: string | undefined;
+  /** The viewer may make Projects for the repository's owner (it, or not outside it): New project. */
+  readonly canCreate: boolean;
+  /** A refused link or New project, said on the page. */
+  readonly refused: Refused | undefined;
 }
+
+/** A post the tab refused: which, and why in words (with what was typed, for New project). */
+export interface Refused {
+  readonly op: "link" | "create";
+  readonly text: string;
+  readonly title: string;
+}
+
+/** A form's text field, trimmed and cut to `max`; "" when absent. */
+const field = (form: FormData, key: string, max: number): string => {
+  const v = form.get(key);
+  return typeof v === "string" ? v.trim().slice(0, max) : "";
+};
 
 export interface Linkable {
   /** The field's search ("" for none). */
@@ -172,13 +191,62 @@ async function linked(
     if (e instanceof HttpError && e.status < 500) return failure(e);
     throw e;
   }
-  const given = form.get("title");
-  const title = typeof given === "string" ? given.trim().slice(0, 200) : "";
+  const title = field(form, "title", 200);
   const done = title !== "" ? `Linked ${title}.` : "Linked.";
   return Astro.redirect(
     `${projectsPath(name)}?${new URLSearchParams({ done })}`,
     303,
   );
+}
+
+/**
+ * New project's post: the Project made at the repository owner's Tenant, as createProjectV2 makes
+ * it (1), then linked to this repository (1), then the Project's page. A refused make says the
+ * viewer can't create here; a made Project that won't link goes back to the tab saying so.
+ */
+async function created(
+  Astro: AstroGlobal,
+  form: FormData,
+  found: FoundRepo,
+  name: string,
+): Promise<Response | string> {
+  const title = field(form, "title", 256);
+  if (title === "") return "Give the project a name.";
+  const s = Astro.locals.services;
+  // The directory's own name for the owner, from `owner/name` (RepoDetail's `owner` is optional).
+  const full = found.detail.name;
+  const owner = full.slice(0, full.indexOf("/"));
+  const e = await s.env();
+  let made: ProjectVal;
+  try {
+    made = await s.withSeal((on) => {
+      s.budget.spend("tenant create project");
+      return TenantClient.createProject(
+        { TenantDomain: e.TenantDomain, token: on ?? undefined },
+        { tenantId: found.view.repo.ownerId },
+        { title, ownerLogin: owner },
+      );
+    });
+  } catch (err) {
+    // The Tenant answers 404 to anyone outside the owner, 403 where making is refused.
+    if (err instanceof HttpError && (err.status === 403 || err.status === 404))
+      return `You can't create projects for ${owner}.`;
+    if (err instanceof HttpError && err.status < 500) return failure(err);
+    throw err;
+  }
+  try {
+    await onProject(s, "project link repo", (a) =>
+      ProjectsClient.linkRepo(a, made.id, found.repoId, true),
+    );
+  } catch (err) {
+    if (!(err instanceof HttpError) || err.status >= 500) throw err;
+    const failed = `Made ${title} (#${made.number}), but it isn't linked here: ${failure(err)}`;
+    return Astro.redirect(
+      `${projectsPath(name)}?${new URLSearchParams({ failed })}`,
+      303,
+    );
+  }
+  return Astro.redirect(projectHref(made), 303);
 }
 
 /** The tab's own keys; any other is the folders' board's (/projects was its address). */
@@ -196,7 +264,8 @@ export async function repoProjectsTab(
   const post = Astro.request.method === "POST";
   const form = post ? await Astro.request.formData() : undefined;
   // The board's post goes on with its body (307); its address's keys move for good (301).
-  if (form !== undefined && form.get("op") !== "link")
+  const op = form?.get("op");
+  if (form !== undefined && op !== "link" && op !== "create")
     return Astro.redirect(`${boardPath(name)}${url.search}`, 307);
   if ([...url.searchParams.keys()].some((k) => !OWN.has(k)))
     return Astro.redirect(`${boardPath(name)}${url.search}`, 301);
@@ -204,12 +273,20 @@ export async function repoProjectsTab(
   if (found instanceof Response) return found;
   const s = Astro.locals.services;
   const canLink = viewerCan(found.detail, "contents:write");
-  let refused: string | undefined;
+  let refused: Refused | undefined;
   if (form !== undefined) {
-    if (!canLink) return Astro.rewrite("/404");
-    const r = await linked(Astro, form, found, name);
+    const create = op === "create";
+    // Anyone signed in may ask to make one (the Tenant decides); linking is a writer's.
+    if (create ? s.viewerId === null : !canLink) return Astro.rewrite("/404");
+    const r = create
+      ? await created(Astro, form, found, name)
+      : await linked(Astro, form, found, name);
     if (r instanceof Response) return r;
-    refused = r;
+    refused = {
+      op: create ? "create" : "link",
+      text: r,
+      title: create ? field(form, "title", 256) : "",
+    };
   }
   const query = tabQuery(url.searchParams.get("query"));
   const at = cursorAt(url);
@@ -258,6 +335,9 @@ export async function repoProjectsTab(
             ),
             more: data.owned.more,
           },
+    canCreate:
+      seen.viewerId !== undefined &&
+      (seen.viewerId === ownerId || seen.insideOf === ownerId),
     refused,
   };
 }
