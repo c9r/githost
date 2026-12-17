@@ -762,7 +762,7 @@ for (const w of WORKERS) {
 const haveQueues = new Set<string>();
 /** With the token's gaps stood in for, what's known comes from the live Workers, and none is made. */
 const queuesUnseen = gaps !== undefined && !gaps.listsQueues;
-if (gaps !== undefined && !gaps.listsQueues) {
+if (gaps !== undefined) {
   for (const live of liveNow.values())
     for (const q of live.queues) haveQueues.add(q);
   for (const q of gaps.consumed.keys()) haveQueues.add(q);
