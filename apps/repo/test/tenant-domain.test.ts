@@ -30,6 +30,7 @@ import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import MAKER_ONLY from "../migrations/reach/0019-maker-only.sql";
+import CHAIN_ROLES from "../migrations/reach/0020-chain-roles.sql";
 import * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
@@ -11995,6 +11996,100 @@ describe("the record of who was given access", () => {
           ["grant", lead, other, null],
         ]);
         expect(new Set(gone.map((e) => e.act)).size).toBe(1);
+      },
+    );
+  });
+
+  it("removes what a making gave the agents above its maker where no audit entry says so (0020)", async () => {
+    await withAgents();
+    const repoId = REPOS.orgRepo + 905;
+    const other = REPOS.orgRepo + 906;
+    // An agent outside the maker's chain, given a role here before the audit: it stays.
+    const outsider = A.orgAgent + 72;
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        // The maker's chain, as Ingest's account/chain writes it: its lead, then its person.
+        sql.exec(
+          "UPDATE accounts SET chain = ? WHERE account_id = ?",
+          JSON.stringify([lead, A.person]),
+          maker,
+        );
+        // Written before the audit existed: the log has none of it.
+        const trigger = sql
+          .exec<{ sql: string }>(
+            "SELECT sql FROM sqlite_master WHERE name = 'audit_access_ai'",
+          )
+          .one().sql;
+        sql.exec("DROP TRIGGER audit_access_ai");
+        for (const id of [repoId, other]) {
+          sql.exec(
+            "INSERT INTO repos (repo_id, owner_id, name, visibility) VALUES (?, ?, ?, 'private')",
+            id,
+            A.org,
+            "older-" + String(id),
+          );
+          for (const who of [maker, lead, outsider])
+            sql.exec(
+              "INSERT INTO access (repo_id, account_id, role) VALUES (?, ?, 'admin')",
+              id,
+              who,
+            );
+          ReachSql.insertMadeRepo(sql, [maker, lead], id);
+        }
+        sql.exec(trigger);
+        // On `other`, someone gave the lead its role since, for reasons of their own.
+        AuditSql.act(
+          state.storage,
+          { actor: Audit.NOBODY, now: Date.now() },
+          () =>
+            ReachSql.putAccess(sql, other, lead, {
+              role: "write",
+              refs: null,
+              paths: null,
+            }),
+        );
+        // 0019 finds none of it.
+        sql.exec(MAKER_ONLY);
+        expect(ReachSql.selectMadeRepos(sql, lead)).toEqual([repoId, other]);
+        const epoch = sql
+          .exec<{ epoch: number }>("SELECT epoch FROM tenant")
+          .one().epoch;
+        sql.exec(CHAIN_ROLES);
+        const roles = sql
+          .exec<{ repoId: number; accountId: number; role: string }>(
+            "SELECT repo_id AS repoId, account_id AS accountId, role FROM access WHERE repo_id IN (?, ?) ORDER BY repo_id, account_id",
+            repoId,
+            other,
+          )
+          .toArray();
+        expect(roles).toEqual([
+          { repoId, accountId: maker, role: "admin" },
+          { repoId, accountId: outsider, role: "admin" },
+          { repoId: other, accountId: lead, role: "write" },
+          { repoId: other, accountId: maker, role: "admin" },
+          { repoId: other, accountId: outsider, role: "admin" },
+        ]);
+        expect(ReachSql.selectMadeRepos(sql, lead)).toEqual([]);
+        expect(ReachSql.selectMadeRepos(sql, maker)).toEqual([repoId, other]);
+        expect(
+          sql.exec<{ epoch: number }>("SELECT epoch FROM tenant").one().epoch,
+        ).toBe(epoch + 1);
+        const gone = AuditSql.selectAfter(sql, 0, 100000)
+          .map((r) => r.entry)
+          .filter((e) => e.from?.why === "chain-roles-removed");
+        expect(gone.map((e) => [e.what, e.who?.id, e.on.id, e.by])).toEqual([
+          ["role", lead, repoId, null],
+          ["grant", lead, repoId, null],
+          ["grant", lead, other, null],
+        ]);
+        expect(new Set(gone.map((e) => e.act)).size).toBe(1);
+        // Run again, it finds nothing: no act, no epoch.
+        sql.exec(CHAIN_ROLES);
+        expect(
+          sql.exec<{ epoch: number }>("SELECT epoch FROM tenant").one().epoch,
+        ).toBe(epoch + 1);
       },
     );
   });
