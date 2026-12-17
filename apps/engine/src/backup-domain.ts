@@ -1,10 +1,13 @@
 // BackupDomain: the instance's scheduled backup, one Container at a time, named "instance" (docs/selfhost/
 // backup.md, "Scheduled backups"). EngineService's cron asks it to `run` once a day. It starts the backup
 // Container (scripts/backup.Dockerfile, scripts/backup-scheduled.ts), which exports the whole instance
-// through BackupEgress and uploads it to the backup bucket, writing its index.json entry last. What it
-// holds: the bucket's endpoint and a token for that bucket alone, and nothing of githost. Its calls to
-// githost carry a seal BackupEgress makes for each, so no credential that reads the instance is ever in
-// there (the selfhost rule: no site-admin token in a container, at any stage).
+// through BackupEgress and uploads it to the backup bucket, writing its index.json entry last. It holds
+// no credential at all: the bucket is BackupEgress's binding, and its calls to githost carry a seal
+// BackupEgress makes for each, so nothing that reads the instance is ever in there (the selfhost rule:
+// no site-admin token in a container, at any stage).
+//
+// It also keeps the instance's line for a site administrator (api's GET /api/admin/instance, program#393):
+// the newest run that verified, in counts, and the last deploy the deploying tool recorded.
 //
 // What ends a run: the script's own exit. Failing that, its not being heard for IDLE_MS, since
 // BackupEgress says so for each call githost accepts. Failing that, the alarm, at RUN_LIMIT_MS.
@@ -29,6 +32,9 @@ import type {
   BackupRun,
   BackupStarted,
   BackupStatus,
+  InstanceBackup,
+  InstanceDeploy,
+  InstanceDeployBody,
 } from "@githost/lib/backup-run";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
 import { backupStart, notDue } from "./backup-start.ts";
@@ -49,6 +55,10 @@ const RUN_LIMIT_MS = 6 * 60 * 60_000;
 const LAST = "last";
 /** The latest run's report, in the object's storage: kept only for the run it came in. */
 const REPORT = "report";
+/** The newest run whose upload verified, in counts: kept past later runs that didn't (instance()). */
+const VERIFIED = "verified";
+/** The last deploy the deploying tool recorded (deployed()). */
+const DEPLOY = "deploy";
 type Run = BackupRun;
 type Started = BackupStarted;
 
@@ -100,10 +110,37 @@ export class BackupDomain extends DurableObject<EngineEnv> {
   /** The running Container's report of what it did (BackupEgress POST /report): kept with its run. */
   report(body: BackupReportBody): void {
     if (this.ctx.container?.running !== true) return;
-    this.ctx.storage.kv.put(REPORT, {
-      ...body,
-      at: Date.now(),
-    } satisfies BackupReport);
+    const at = Date.now();
+    this.ctx.storage.kv.put(REPORT, { ...body, at } satisfies BackupReport);
+    // An upload is named only once it verified (scripts/backup-upload.ts writes the index entry last).
+    if (body.uploaded !== null)
+      this.ctx.storage.kv.put(VERIFIED, {
+        at,
+        repositories: body.done.length,
+        of: body.done.length + body.failed.length,
+        failed: body.failed.length,
+      } satisfies InstanceBackup);
+  }
+
+  /** The backup's and the deploy's part of the instance's line (api's GET /api/admin/instance), in counts only. */
+  instance(): {
+    backup: InstanceBackup | null;
+    running: boolean;
+    deploy: InstanceDeploy | null;
+  } {
+    const { kv } = this.ctx.storage;
+    return {
+      backup: kv.get<InstanceBackup>(VERIFIED) ?? null,
+      running: this.ctx.container?.running === true,
+      deploy: kv.get<InstanceDeploy>(DEPLOY) ?? null,
+    };
+  }
+
+  /** A deploy, as the deploying tool tells it (api's POST /api/admin/instance/deploy): the latest replaces the last. */
+  deployed(body: InstanceDeployBody): InstanceDeploy {
+    const deploy = { ...body, at: Date.now() } satisfies InstanceDeploy;
+    this.ctx.storage.kv.put(DEPLOY, deploy);
+    return deploy;
   }
 
   /**

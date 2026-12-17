@@ -108,3 +108,98 @@ describe("the scheduled backup for a site administrator (/api/admin/backup)", ()
     expect(r.status).toBe(503);
   });
 });
+
+describe("the instance's line for a site administrator (/api/admin/instance)", () => {
+  const INSTANCE = {
+    version: "17f0fb9baddb",
+    deployed_at: 1_797_500_000_000,
+    backup: { at: 1_797_503_000_000, repositories: 79, of: 80, failed: 1 },
+    backup_running: false,
+    deploy: null,
+  };
+
+  it("reads it from the engine in one call, on S(api, backup) for them", async () => {
+    const asked: Sent[] = [];
+    const w = fakeWorld({
+      engine: (s) => {
+        asked.push(s);
+        return { status: 200, body: INSTANCE };
+      },
+    });
+    const r = await call(w, "GET", "/api/admin/instance", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect([r.status, r.body]).toEqual([200, INSTANCE]);
+    expect(w.sent.map((s) => [s.to, s.path])).toEqual([
+      ["auth", "/service/credentials/verify"],
+      ["auth", "/service/site-admin"],
+      ["engine", "/instance"],
+    ]);
+    const to = asked[0];
+    if (to === undefined) throw new Error("no call");
+    expect(await claimAt(to, "engine")).toEqual({
+      iss: "api",
+      purpose: "backup",
+      acting: "for",
+    });
+  });
+
+  it("passes a deploy's record on as it came, and refuses one without a stated length under 4 KB", async () => {
+    const asked: Sent[] = [];
+    const w = fakeWorld({
+      engine: (s) => {
+        asked.push(s);
+        return {
+          status: 201,
+          body: { version: "17f0fb9baddb", outcome: "held", why: null, at: 5 },
+        };
+      },
+    });
+    const auth = "Bearer " + w.accounts.admin.token;
+    const record = JSON.stringify({
+      version: "17f0fb9baddb",
+      outcome: "held",
+      why: null,
+    });
+    const r = await call(w, "POST", "/api/admin/instance/deploy", {
+      auth,
+      raw: record,
+      headers: { "content-length": String(record.length) },
+    });
+    expect(r.status).toBe(201);
+    expect(asked.map((s) => [s.method, s.path, s.body])).toEqual([
+      ["POST", "/instance/deploy", JSON.parse(record)],
+    ]);
+    const big = JSON.stringify({ why: "x".repeat(5000) });
+    for (const headers of [
+      {},
+      { "content-length": String(big.length) },
+    ] as const) {
+      const refused = await call(w, "POST", "/api/admin/instance/deploy", {
+        auth,
+        raw: big,
+        headers,
+      });
+      expect(refused.status).toBe(413);
+    }
+    expect(asked).toHaveLength(1);
+  });
+
+  it("refuses anyone not a site administrator before asking the engine", async () => {
+    const w = fakeWorld({
+      engine: () => ({ status: 200, body: INSTANCE }),
+    });
+    const r = await call(w, "GET", "/api/admin/instance", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status).toBe(403);
+    const record = '{"version":"a","outcome":"held","why":null}';
+    const d = await call(w, "POST", "/api/admin/instance/deploy", {
+      auth: "Bearer " + w.accounts.agent.token,
+      raw: record,
+      headers: { "content-length": String(record.length) },
+    });
+    expect(d.status).toBe(403);
+    expect(w.sent.some((s) => s.to === "engine")).toBe(false);
+  });
+});
