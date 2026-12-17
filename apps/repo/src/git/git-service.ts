@@ -328,6 +328,7 @@ function flightPack(
     {
       progress: (text) => line({ progress: text }),
       pack: line({ pack: true }),
+      timed: true,
     },
   );
 }
