@@ -23,7 +23,8 @@ const ROLE_RANK: Readonly<Record<ProjectRole | "none", number>> = {
 };
 
 /** Who someone is to a Project's owner, as the owner's Tenant judges it (GET /reach/standing). */
-type ProjectStanding = "owner" | "member" | "outside";
+/** Who the caller is to a Project's owner; "reader": an org's agent whose grant reads its Projects only. */
+type ProjectStanding = "owner" | "member" | "reader" | "outside";
 
 /** An account as a Project shows it: a creator, an assignee. */
 interface ProjectPerson {
