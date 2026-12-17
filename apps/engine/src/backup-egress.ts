@@ -284,7 +284,38 @@ async function backupEgress(
     }),
   );
   if (answer.ok) await said(to.heard());
-  return answer;
+  return witnessed(answer);
+}
+
+/**
+ * The header the egress states, beside api's RFC 9530 `Content-Digest`, the digest of the body as
+ * it reached this Worker: `sha-256=:…:`, in the same form. Three answers have reached the Container
+ * at their full length with other content (program notebook port-backup-auth.md, "The lost start";
+ * the 09:17 run's program-history export, 2026-12-17), and backup.ts can't tell from its own end
+ * which hop changed them. Equal to api's and not to what arrived: between this Worker and the
+ * Container. Unequal to api's: before it, at the edge or in front of api.
+ */
+const EGRESS_DIGEST = "x-egress-digest";
+
+/**
+ * The answer with EGRESS_DIGEST, when api digested it: a JSON page api built whole, so holding it
+ * here costs no more than api did. Anything else (an object's bytes) streams through untouched.
+ */
+async function witnessed(answer: Response): Promise<Response> {
+  if (answer.body === null || !answer.headers.has("content-digest"))
+    return answer;
+  const bytes = await answer.arrayBuffer();
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const headers = new Headers(answer.headers);
+  headers.set(
+    EGRESS_DIGEST,
+    "sha-256=:" + btoa(String.fromCharCode(...sum)) + ":",
+  );
+  return new Response(bytes, {
+    status: answer.status,
+    statusText: answer.statusText,
+    headers,
+  });
 }
 
 export type { BackupBucket, BucketPart };
