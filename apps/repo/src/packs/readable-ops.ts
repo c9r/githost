@@ -62,6 +62,23 @@ const visibleQueries = (repoId: number): readonly string[] => [
 ];
 
 /**
+ * Of `oids`, the roots a clone may reach already (visibleQueries). What one reaches is in packs a
+ * clone is given, or in a hidden pack marked since a ref came to reach into it: a ref write that
+ * points only at them, or builds only on their trees and what it stores itself, takes no ref into
+ * an unmarked hidden pack (Refs.Write.visibleOnly). One query.
+ */
+function visibleAmong(
+  context: Repo.Context,
+  oids: readonly string[],
+): Set<string> {
+  return PacksSql.selectRootsAmong(
+    context.sql,
+    visibleQueries(context.entity.repoId),
+    [...new Set(oids)],
+  );
+}
+
+/**
  * The packs a read that names `ids` is granted: every listed pack but the hidden ones, which hold
  * only what no visible root reaches (clone-carries.md, step 2), unless the read may need one. A
  * grant's packs are what a cold engine downloads before it answers, so a hidden pack (a forced
@@ -105,4 +122,4 @@ function lazyFor(
   return packs.filter((p) => !filled.has(p.key)).map((p) => p.key);
 }
 
-export { isOwn, lazyFor, packsFor, readableFor, visibleQueries };
+export { isOwn, lazyFor, packsFor, readableFor, visibleAmong, visibleQueries };
