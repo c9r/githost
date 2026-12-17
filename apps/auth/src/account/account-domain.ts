@@ -481,6 +481,8 @@ class AccountDomain extends DurableObject<Env> {
         return UsageDomain.getDays(access, url);
       case "GET /budget":
         return BudgetDomain.getBudget(access, url);
+      case "GET /budget/reader":
+        return await BudgetDomain.getReader(access);
       case "GET /budget/spare":
         return await BudgetDomain.getSpare(access);
       case "GET /budget/used":
