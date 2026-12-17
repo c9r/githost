@@ -68,7 +68,8 @@ const here = links.find((l) => l.key === current);
     {here && (
       <details class="settings-pick">
         <summary><Icon name={here.icon} /><span class="settings-pick-what">{short}:</span> {here.label}<Icon name="triangle-down" /></summary>
-        <nav aria-label={label}>
+        {/* Shown in place of the side navigation below 768px; its own name keeps the two landmarks apart. */}
+        <nav aria-label={`${label}, menu`}>
           {groups.map((g) => (
             <>
               {g.title && <p class="settings-nav-group" aria-hidden="true">{g.title}</p>}

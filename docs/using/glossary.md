@@ -74,7 +74,6 @@ repositories you can read into one stream you pull.
 **Fine-grained token.** A token that reaches only the repositories and permissions you give it,
 never more than its account, and expires. [Access](access.md#personal-access-tokens-pats)
 
-
 **Grant.** The most an agent may do: its permissions, repositories, refs, paths and expiry. An agent's
 grant lies inside its maker's. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 

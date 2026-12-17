@@ -3475,13 +3475,19 @@ void describe("server rendering", () => {
     );
     // To an owner it's listed after the members, as GitHub's pending invitations.
     assert.match(people, /Pending invitations[\s\S]*hopper/);
-    assert.doesNotMatch(people.slice(0, people.indexOf("Pending invitations")), /hopper/);
+    assert.doesNotMatch(
+      people.slice(0, people.indexOf("Pending invitations")),
+      /hopper/,
+    );
     assert.match(people, />Owner</);
     // By login, as main lists them.
     assert.match(people, /acceptance\/scout[\s\S]*>ada<[\s\S]*>grace</);
     // An owner invites someone here, as on GitHub's People tab.
     assert.match(people, /href="#invite"[\s\S]{0,3000}?Invite member/);
-    assert.match(people, /<form method="post" action="\/orgs\/acceptance\/people"/);
+    assert.match(
+      people,
+      /<form method="post" action="\/orgs\/acceptance\/people"/,
+    );
     const teams = await get("/orgs/acceptance/teams");
     assert.match(teams, /Core/);
     assert.match(teams, /2 members/);
@@ -3640,7 +3646,10 @@ void describe("server rendering", () => {
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
     // An org's agents are its, as its apps are on GitHub: this page leads to each org's Agents tab.
-    assert.match(mine, /Your organizations’ agents[\s\S]*href="\/orgs\/acceptance\/agents"[^>]*>acceptance’s agents</);
+    assert.match(
+      mine,
+      /Your organizations’ agents[\s\S]*href="\/orgs\/acceptance\/agents"[^>]*>acceptance’s agents</,
+    );
     // An org's agents, for its owner: the same panel, on the org's Account.
     assert.match(await get("/orgs/acceptance/agents"), /acceptance\/scout/);
     const orgMade = await post("/orgs/acceptance/agents", {
@@ -4055,10 +4064,15 @@ void describe("server rendering", () => {
     // Member privileges: the base permissions the Tenant has, beside the org's other settings.
     const privileges = await get("/orgs/acceptance/settings/member-privileges");
     assert.match(privileges, /<option value="read" selected/);
-    assert.match(privileges, /href="\/orgs\/acceptance\/settings\/member-privileges" aria-current="page"/);
+    assert.match(
+      privileges,
+      /href="\/orgs\/acceptance\/settings\/member-privileges" aria-current="page"/,
+    );
     assert.match(privileges, /href="\/orgs\/acceptance\/settings\/audit-log"/);
     await done(
-      await post("/orgs/acceptance/settings/member-privileges", { role: "write" }),
+      await post("/orgs/acceptance/settings/member-privileges", {
+        role: "write",
+      }),
       /Members now get write/,
     );
     // People: its members, hopper's invitation; ada is the only owner, so she isn't offered a way to step down.
@@ -4067,33 +4081,84 @@ void describe("server rendering", () => {
     assert.match(people, /hopper/);
     assert.match(people, /The only owner/);
     const P = "/orgs/acceptance/people";
-    await done(await post(P, { action: "member", login: "grace", role: "owner" }), /grace is an owner/);
-    await done(await post(P, { action: "member", login: "hopper", role: "member" }), /hopper is invited/);
-    await done(await post(P, { action: "remove-member", login: "grace" }), /grace is no longer a member/);
-    await done(await post(P, { action: "cancel-invite", id: "7", login: "hopper" }), /invitation is canceled/);
+    await done(
+      await post(P, { action: "member", login: "grace", role: "owner" }),
+      /grace is an owner/,
+    );
+    await done(
+      await post(P, { action: "member", login: "hopper", role: "member" }),
+      /hopper is invited/,
+    );
+    await done(
+      await post(P, { action: "remove-member", login: "grace" }),
+      /grace is no longer a member/,
+    );
+    await done(
+      await post(P, { action: "cancel-invite", id: "7", login: "hopper" }),
+      /invitation is canceled/,
+    );
     // Someone the directory doesn't know is refused in words.
-    await done(await post(P, { action: "member", login: "nobody", role: "member" }), /there's no user or agent nobody/);
+    await done(
+      await post(P, { action: "member", login: "nobody", role: "member" }),
+      /there's no user or agent nobody/,
+    );
     // An agent joins at once, and is never an owner: the Tenant's words say so.
-    await done(await post(P, { action: "member", login: "ada/builder-1", role: "member" }), /builder-1 is a member of acceptance/);
-    await done(await post(P, { action: "member", login: "ada/builder-1", role: "owner" }), /Only a person can own an organization/);
+    await done(
+      await post(P, {
+        action: "member",
+        login: "ada/builder-1",
+        role: "member",
+      }),
+      /builder-1 is a member of acceptance/,
+    );
+    await done(
+      await post(P, {
+        action: "member",
+        login: "ada/builder-1",
+        role: "owner",
+      }),
+      /Only a person can own an organization/,
+    );
     // Teams: each leads to its page; an owner makes one there and lands on it.
     const teams = await get("/orgs/acceptance/teams");
     assert.match(teams, /href="\/orgs\/acceptance\/teams\/core"/);
     const made = await post("/orgs/acceptance/teams", { name: "Triage" });
     assert.equal(made.status, 303);
-    assert.match(made.headers.get("location") ?? "", /^\/orgs\/acceptance\/teams\/triage\?done=/);
+    assert.match(
+      made.headers.get("location") ?? "",
+      /^\/orgs\/acceptance\/teams\/triage\?done=/,
+    );
     // A team's page: its members, and an owner's ways to change it.
     const core = await get("/orgs/acceptance/teams/core");
     assert.match(core, /Core/);
     assert.match(core, /Add to team/);
     const T = "/orgs/acceptance/teams/core";
-    await done(await post(T, { action: "team-member", login: "grace" }), /grace joined Core/);
-    await done(await post(T, { action: "team-repo", repo: "atlas", permission: "push" }), /Core now has Write on acceptance\/atlas/);
+    await done(
+      await post(T, { action: "team-member", login: "grace" }),
+      /grace joined Core/,
+    );
+    await done(
+      await post(T, { action: "team-repo", repo: "atlas", permission: "push" }),
+      /Core now has Write on acceptance\/atlas/,
+    );
     const deleted = await post(T, { action: "delete-team" });
     assert.equal(deleted.status, 303);
-    assert.match(decodeURIComponent(deleted.headers.get("location") ?? "").replaceAll("+", " "), /^\/orgs\/acceptance\/teams\?done=Team Core deleted/);
+    assert.match(
+      decodeURIComponent(deleted.headers.get("location") ?? "").replaceAll(
+        "+",
+        " ",
+      ),
+      /^\/orgs\/acceptance\/teams\?done=Team Core deleted/,
+    );
     // A team the org doesn't have is no page.
-    assert.equal((await fetch(`${base}/orgs/acceptance/teams/nope`, { headers: { cookie } })).status, 404);
+    assert.equal(
+      (
+        await fetch(`${base}/orgs/acceptance/teams/nope`, {
+          headers: { cookie },
+        })
+      ).status,
+      404,
+    );
   });
 
   void test("billing reads auth's plan and subscription, and sends the browser to Stripe", async () => {

@@ -543,22 +543,80 @@ export function repoSettingsNav(
   return all.filter((l) => l.enabled);
 }
 
-export type OrgSettingsKey = "general" | "member-privileges" | "issue-types" | "runners" | "audit-log" | "repositories" | "billing";
+export type OrgSettingsKey =
+  | "general"
+  | "member-privileges"
+  | "issue-types"
+  | "runners"
+  | "audit-log"
+  | "repositories"
+  | "billing";
 /**
  * An organization's settings, as GitHub's: a side navigation of pages, grouped as GitHub groups
  * them. Members and teams aren't settings: they're the org's People and Teams tabs, where an owner
  * manages them. Billing shows on a host with plans.
  */
-export function orgSettingsNav(org: string, viewer: { plans: boolean }): (SettingsLink & { key: OrgSettingsKey })[] {
+export function orgSettingsNav(
+  org: string,
+  viewer: { plans: boolean },
+): (SettingsLink & { key: OrgSettingsKey })[] {
   const at = (rest: string) => `${orgSettingsPath(org)}${rest}`;
   const all: (SettingsLink & { key: OrgSettingsKey })[] = [
-    { key: "general", label: "General", icon: "gear", href: orgSettingsPath(org), enabled: true },
-    { key: "member-privileges", label: "Member privileges", icon: "people", href: at("/member-privileges"), enabled: true, group: "Access" },
-    { key: "billing", label: "Billing and plans", icon: "pulse", href: at("/billing"), enabled: viewer.plans, group: "Access" },
-    { key: "issue-types", label: "Issue types", icon: "issue-opened", href: at("/issue-types"), enabled: true, group: "Planning" },
-    { key: "repositories", label: "Deleted repositories", icon: "trash", href: at("/repositories"), enabled: true, group: "Repository" },
-    { key: "runners", label: "Runners", icon: "device-desktop", href: runnersPath(org), enabled: true, group: "Actions" },
-    { key: "audit-log", label: "Audit log", icon: "law", href: at("/audit-log"), enabled: true, group: "Archives" },
+    {
+      key: "general",
+      label: "General",
+      icon: "gear",
+      href: orgSettingsPath(org),
+      enabled: true,
+    },
+    {
+      key: "member-privileges",
+      label: "Member privileges",
+      icon: "people",
+      href: at("/member-privileges"),
+      enabled: true,
+      group: "Access",
+    },
+    {
+      key: "billing",
+      label: "Billing and plans",
+      icon: "pulse",
+      href: at("/billing"),
+      enabled: viewer.plans,
+      group: "Access",
+    },
+    {
+      key: "issue-types",
+      label: "Issue types",
+      icon: "issue-opened",
+      href: at("/issue-types"),
+      enabled: true,
+      group: "Planning",
+    },
+    {
+      key: "repositories",
+      label: "Deleted repositories",
+      icon: "trash",
+      href: at("/repositories"),
+      enabled: true,
+      group: "Repository",
+    },
+    {
+      key: "runners",
+      label: "Runners",
+      icon: "device-desktop",
+      href: runnersPath(org),
+      enabled: true,
+      group: "Actions",
+    },
+    {
+      key: "audit-log",
+      label: "Audit log",
+      icon: "law",
+      href: at("/audit-log"),
+      enabled: true,
+      group: "Archives",
+    },
   ];
   return all.filter((l) => l.enabled);
 }

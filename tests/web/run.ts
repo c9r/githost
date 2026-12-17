@@ -2826,7 +2826,11 @@ jobs:
     async () => {
       for (const [path, current, texts] of [
         ["/acceptance/atlas/settings", "General", ["Default branch"]],
-        ["/acceptance/atlas/settings/access", "Collaborators", ["builder", "critic"]],
+        [
+          "/acceptance/atlas/settings/access",
+          "Collaborators",
+          ["builder", "critic"],
+        ],
         [
           "/acceptance/atlas/settings/branches",
           "Branches",
@@ -9038,12 +9042,15 @@ jobs:
         (await b.get(peoplePage)).html
           .split('id="people-h"')[1]
           ?.split('id="invite-h"')[0] ?? "";
-      const row = (await members()).split("<li").find((l) => l.includes(">hale<")) ?? "";
+      const row =
+        (await members()).split("<li").find((l) => l.includes(">hale<")) ?? "";
       expect(
         row.includes(">Owner<") && row.includes("Make member"),
         "hale isn't listed as an owner",
       );
-      const asking = await b.get(`${peoplePage}?confirm=remove-member&login=hale`);
+      const asking = await b.get(
+        `${peoplePage}?confirm=remove-member&login=hale`,
+      );
       expect(asking.html.includes("Yes, remove them"), "no confirmation");
       v = await audit(peoplePage, asking.html);
       expect(v.length === 0, v.join("\n    "));
@@ -9116,7 +9123,10 @@ jobs:
         !(await b.get("/orgs/guild/teams")).html.includes(`href="${tp}"`),
         "the team is still listed",
       );
-      expect((await b.get(tp)).status === 404, "a deleted team still has a page");
+      expect(
+        (await b.get(tp)).status === 404,
+        "a deleted team still has a page",
+      );
     },
   );
 

@@ -150,7 +150,9 @@ export async function teamBySlug(
     Tenant.teamsWhich(t, { tenantId: org.id }, { slugs: [slug] }),
   );
   const team = a.teams.find((x) => x.slug === slug);
-  return team === undefined ? null : { id: team.teamId, slug: team.slug, name: team.name };
+  return team === undefined
+    ? null
+    : { id: team.teamId, slug: team.slug, name: team.name };
 }
 
 /** The team `slug` names: its id, or null when the org has none by that slug. */
