@@ -160,9 +160,16 @@ async function routeForks(
       const head = body["head"];
       const packs = body["packs"] ?? [];
       const lent = body["lent"];
-      if (!isId(head) || !isLentPacks(packs) || typeof lent !== "boolean")
-        return Parse.contract("head-gone takes {head, packs?, lent}");
-      return json(ForksOps.headGone(access, head, packs, lent, now));
+      // Who deleted it: null when not known (a head-gone queued before it was kept).
+      const by = (body["by"] ?? null) === null ? null : actorOf(body["by"]);
+      if (
+        !isId(head) ||
+        !isLentPacks(packs) ||
+        typeof lent !== "boolean" ||
+        by === undefined
+      )
+        return Parse.contract("head-gone takes {head, packs?, lent, by?}");
+      return json(ForksOps.headGone(access, head, packs, lent, by, now));
     }
     case "/forks/synchronized": {
       return json(
