@@ -2,11 +2,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  FLIGHT_MAX_BYTES,
   FOLLOW_INVOCATIONS,
   FOLLOW_SUBREQUESTS,
   INVOCATIONS_MAX,
-  followable,
 } from "../src/flight-bounds.ts";
 
 void describe("flight bounds", () => {
@@ -17,12 +15,5 @@ void describe("flight bounds", () => {
 
   void it("makes a fixed, small number of subrequests, whatever the pack", () => {
     assert.equal(FOLLOW_SUBREQUESTS, 56);
-  });
-
-  void it("follows a pack up to 2.5 GiB, program's 1.3 GB among them, and none past it", () => {
-    assert.equal(FLIGHT_MAX_BYTES, 2.5 * 2 ** 30);
-    assert.ok(followable(1.3e9));
-    assert.ok(followable(FLIGHT_MAX_BYTES));
-    assert.ok(!followable(FLIGHT_MAX_BYTES + 1));
   });
 });

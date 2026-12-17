@@ -244,8 +244,8 @@ async function planFetch(
   );
   if ("error" in deepenNot) return { error: deepenNot.error };
   // No refusal at plan time: the packs' summed bytes count an object once per pack that holds it
-  // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. The flight's
-  // own FLIGHT_MAX_BYTES stops one that really is too large, at its 40th part (clone-via-r2.md).
+  // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. A flight has
+  // no size ceiling of its own (flight-bounds.ts PIECE_BYTES); the engine's disk bounds it.
   const engine: UploadPackHead = {
     ...(await grant()),
     tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),

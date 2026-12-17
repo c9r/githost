@@ -206,6 +206,8 @@ interface ImportWalk {
   readonly walked: string | null;
   readonly done: boolean;
   readonly peeled: readonly string[];
+  /** When the import made the issue. */
+  readonly at: number;
 }
 
 function selectWalk(sql: SqlStorage, path: string): ImportWalk | undefined {
@@ -215,8 +217,9 @@ function selectWalk(sql: SqlStorage, path: string): ImportWalk | undefined {
       walked: string | null;
       done: number;
       peeled: string;
+      at: number;
     }>(
-      "SELECT number, walked, done, peeled FROM issue_imports WHERE path = ?",
+      "SELECT number, walked, done, peeled, at FROM issue_imports WHERE path = ?",
       path,
     )
     .toArray()[0];
@@ -226,6 +229,7 @@ function selectWalk(sql: SqlStorage, path: string): ImportWalk | undefined {
     number: r.number,
     walked: r.walked,
     done: r.done !== 0,
+    at: r.at,
     peeled: Array.isArray(peeled)
       ? peeled.filter((x): x is string => typeof x === "string")
       : [],
