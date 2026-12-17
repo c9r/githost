@@ -20,7 +20,6 @@
 //
 // Bounds, in subrequests: 2 (the directory's login, then the agent's Account), plus the middleware's.
 import * as SessionClient from "@githost/auth/session-client";
-import type { DomainNamespace } from "../cloudflare";
 import type { Services } from "./services/request";
 import { agentNamed } from "./account/sessions";
 
@@ -32,19 +31,6 @@ const OPS: Readonly<Record<string, readonly string[]>> = {
   tar: ["GET"],
   lately: ["GET"],
 };
-
-/** The Account namespace as the binding really is: a fetch that streams a body and passes a WebSocket on. */
-type WholeNamespace = Parameters<
-  typeof SessionClient.machine
->[0]["AccountDomain"];
-
-/**
- * env.AccountDomain as what it is at run time, a Durable Object namespace. web's Env names it only as far
- * as the typed clients use it (cloudflare.ts), with string bodies and no WebSocket; a machine call needs both.
- */
-function wholeNamespace(ns: DomainNamespace): WholeNamespace {
-  return ns as unknown as WholeNamespace;
-}
 
 /** Whether `op` is one of the door's, called with a method it takes. */
 export function isMachineCall(op: string, method: string): boolean {
@@ -94,7 +80,7 @@ export async function machineCall(
     s.budget.spend("auth machine");
     const env = await s.env();
     return await SessionClient.machine(
-      { AccountDomain: wholeNamespace(env.AccountDomain), token: on },
+      { AccountDomain: env.AccountDomain, token: on },
       { accountId: agent.id },
       op,
       request,

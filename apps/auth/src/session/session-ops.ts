@@ -2588,12 +2588,12 @@ async function requireMachineOpener(access: Account.ContextAccess): Promise<{
       type: "machine-login-person-only",
       message:
         login === undefined
-          ? "It runs on someone's Claude login, so only they can open its machine"
+          ? "It runs on someone's Claude login, so only they can open its codespace"
           : "Runs on " +
             login +
             "'s Claude login, so only " +
             login +
-            " can open its machine",
+            " can open its codespace",
     });
   }
   return { principal, agent };
