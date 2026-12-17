@@ -1,8 +1,8 @@
 // The releases aspect's typed client (backend-client): one function per route in
 // releases-routes.ts, each one call to the repository's object `r<repoId>` on the caller's seal (or
-// a front's on it). A tag goes as one segment: `v1/rc` travels as `v1%2Frc`. The reserve, complete
-// and download calls are RepoService's alone (S(repo, "assets")); an asset's bytes go through
-// releases-service-client's uploadAsset and downloadAsset.
+// a front's on it). A tag goes as one segment: `v1/rc` travels as `v1%2Frc`. The reserve, a part's
+// place, complete and download calls are RepoService's alone (S(repo, "assets")); an asset's bytes go
+// through releases-service-client's uploadAsset, uploadAssetPart and downloadAsset.
 import { pathSegment as seg, queryString, skipOf } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Releases from "./releases.ts";
@@ -155,6 +155,56 @@ async function reserveAsset(
   ).json<Releases.AssetReserved>();
 }
 
+/**
+ * `POST /releases/:id/assets/uploads`: an upload in parts begun, 201 {asset, partSize}, the asset
+ * `uploading` (contents:write; 422 as for the reserve).
+ */
+async function beginAsset(
+  access: CollabAccess,
+  repoId: number,
+  releaseId: number,
+  begin: Releases.AssetReserve,
+): Promise<Releases.AssetBegun> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      releasePath(releaseId) + "/assets/uploads",
+      begin,
+    )
+  ).json<Releases.AssetBegun>();
+}
+
+/** `POST /releases/assets/:id/parts` (RepoService, on the caller's seal): where a part goes. */
+async function assetPart(
+  access: CollabAccess,
+  repoId: number,
+  assetId: number,
+): Promise<Releases.AssetPartTarget> {
+  return (
+    await callRepo(access, repoId, "POST", assetPath(assetId) + "/parts", {})
+  ).json<Releases.AssetPartTarget>();
+}
+
+/** `POST /releases/assets/:id/parts/complete`: the upload in parts completed, the asset `uploaded`. */
+async function completeAssetParts(
+  access: CollabAccess,
+  repoId: number,
+  assetId: number,
+  complete: Releases.AssetParts,
+): Promise<Releases.AssetVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      assetPath(assetId) + "/parts/complete",
+      complete,
+    )
+  ).json<Releases.AssetVal>();
+}
+
 /** `POST /releases/assets/:id/complete` (RepoService, for the uploader). */
 async function completeAsset(
   access: CollabAccess,
@@ -205,6 +255,9 @@ export {
   updateAsset,
   deleteAsset,
   reserveAsset,
+  beginAsset,
+  assetPart,
+  completeAssetParts,
   abortAsset,
   completeAsset,
   startDownload,

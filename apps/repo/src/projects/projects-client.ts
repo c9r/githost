@@ -376,6 +376,15 @@ function roadmapParams(q: Projects.RoadmapQuery): URLSearchParams {
   const p = gridParams(q);
   if (q.startField !== null) p.set("startField", String(q.startField));
   if (q.targetField !== null) p.set("targetField", String(q.targetField));
+  if (q.markers !== null)
+    p.set(
+      "markers",
+      q.markers
+        .map((m) =>
+          m.kind === "milestone" ? m.kind : m.kind + ":" + String(m.fieldId),
+        )
+        .join(","),
+    );
   if (q.window !== null) {
     p.set("from", q.window.from);
     p.set("to", q.window.to);

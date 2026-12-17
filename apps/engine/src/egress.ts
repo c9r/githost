@@ -16,6 +16,7 @@
 //   PUT    /internal/flights/<repo>/<hash>/<n|failed>    a flight's part (at most PART), or its
 //                                                         failed marker (crates/engine flight.rs)
 //   DELETE /internal/flights/<repo>/<hash>/<n|failed>    one, once its followers are done
+//   PUT    /internal/packs/<repo>/cover-<name>/<n>       a cover's part, built as a flight (at most PART)
 // A pack's index uses the same routes at its own key, `<repo>/<id>.idx` (packstore.ts validIndexKey).
 // Search index segments use the same five routes at /internal/search/<repo>/<name>.seg; the R2 key
 // is the path after /internal/. CI keys too, at /internal/ci/<repo>/…, each opened by its own key
@@ -177,6 +178,8 @@ export async function egress(
     return ciEgress(req, url, scope, c);
   if (url.pathname.startsWith("/internal/flights/"))
     return flightEgress(req, url, scope, c);
+  if (COVER_PART_PATH.test(url.pathname))
+    return coverPartEgress(req, url, scope, c);
   /**
    * Writes only under the call's own repository's prefix, lasting ones only with `p`; reads there,
    * or under a granted prefix.
@@ -284,6 +287,49 @@ async function flightEgress(
     /^[0-9a-f]{40}$/.test(trailer);
   await c.packs.put(
     key,
+    req.body,
+    last ? { customMetadata: { total, trailer } } : {},
+  );
+  return new Response(null, { status: 201 });
+}
+
+/**
+ * A part of a cover built as a flight: `<repo>/cover-<name>/<n>` (n < 40), stored at
+ * `packs/<repo>/cover-<name>/<n>` (program cover-flight.md). Put only, under the call's own
+ * repository and only by a lasting writer (`p`: the cover's job): RepoDomain lists the cover and
+ * deletes its parts (POST /packs/delete-parts), never the engine. The last part says the pack's
+ * length and trailer, as a flight's does, for the clones following it.
+ */
+const COVER_PART_PATH =
+  /^\/internal\/packs\/([^/]+)\/(cover-[A-Za-z0-9-]{1,80})\/([0-9]|[1-3][0-9])$/;
+
+async function coverPartEgress(
+  req: Request,
+  url: URL,
+  scope: EgressClaims,
+  c: EgressContext,
+): Promise<Response> {
+  const m = COVER_PART_PATH.exec(url.pathname);
+  const [, repo, name, n] = m ?? [];
+  if (repo === undefined || name === undefined || n === undefined)
+    return notFound();
+  if (req.method !== "PUT") return notFound();
+  if (repo !== scope.w || !scope.p) return forbidden();
+  const len = Number(req.headers.get("content-length"));
+  if (req.body === null || !(len > 0 && len <= PART))
+    return new Response(
+      `body of 1..${String(PART)} bytes with a length required\n`,
+      { status: 411 },
+    );
+  const total = req.headers.get("x-githost-flight-total");
+  const trailer = req.headers.get("x-githost-flight-trailer");
+  const last =
+    total !== null &&
+    /^\d{1,15}$/.test(total) &&
+    trailer !== null &&
+    /^[0-9a-f]{40}$/.test(trailer);
+  await c.packs.put(
+    storedPackKey(`${repo}/${name}/${n}`),
     req.body,
     last ? { customMetadata: { total, trailer } } : {},
   );
