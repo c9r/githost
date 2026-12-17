@@ -296,8 +296,8 @@ void describe("ending: who ended it", () => {
   });
 });
 
-describe("where it runs", () => {
-  it("names its codespace on githost's runners, and its computer otherwise", () => {
+void describe("where it runs", () => {
+  void it("names its codespace on githost's runners, and its computer otherwise", () => {
     const lost = { ...ended("failed: runner lost"), cause: "machine-lost" };
     assert.equal(
       endingOf({ ...lost, where: "codespace" })?.why,

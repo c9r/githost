@@ -324,7 +324,7 @@ function endedOf(
   endedWhy: string | null,
   endedBy: string | null,
   renewedBy: string | null,
-  where?: Where | undefined,
+  where?: Where,
 ): Ending | null {
   return endingOf({
     where,
