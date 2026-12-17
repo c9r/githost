@@ -556,4 +556,129 @@ export async function run(t: Helpers): Promise<void> {
       );
     },
   );
+
+  await check(
+    "plugin: an @org/team mention reaches a running member agent's session, and wakes an asleep one",
+    async () => {
+      // "Tell every agent" (journey 8) rests on this: a team of an org's agents, one running and
+      // listening, one asleep on its person's runner.
+      const pat = await t.mk("pl-tm", "user");
+      const org = `pl-tm-org-${R}`;
+      await ok("POST", "/api/orgs", {
+        auth: bearer(pat),
+        body: { login: org, baseRole: "write" },
+      });
+      const agent = async (bare: string) => {
+        const made = await ok<{ login?: string; token: string }>(
+          "POST",
+          `/api/v3/orgs/${org}/agents`,
+          { auth: bearer(pat), body: { name: bare } },
+        );
+        const login = made.login ?? `${org}/${bare}`;
+        await ok("PUT", `/api/v3/orgs/${org}/memberships/${encodeURIComponent(login)}`, {
+          auth: bearer(pat),
+          body: { role: "member" },
+        });
+        return { login, token: made.token };
+      };
+      const awake = await agent(`pl-tm-awake-${R}`);
+      const asleep = await agent(`pl-tm-asleep-${R}`);
+      await ok("POST", `/api/v3/orgs/${org}/teams`, {
+        auth: bearer(pat),
+        body: { name: "Crew" },
+      });
+      for (const a of [awake, asleep])
+        await ok(
+          "PUT",
+          `/api/v3/orgs/${org}/teams/crew/memberships/${encodeURIComponent(a.login)}`,
+          { auth: bearer(pat) },
+        );
+      await ok("POST", `/api/v3/orgs/${org}/repos`, {
+        auth: bearer(pat),
+        body: { name: "deck", private: true },
+      });
+      const issue = await ok<{ number: number }>(
+        "POST",
+        `/api/v3/repos/${org}/deck/issues`,
+        { auth: bearer(pat), body: { title: "All hands" } },
+      );
+
+      // The asleep one: a session on pat's runner, started, then put to sleep.
+      const runner = await ok<{ id: string; token: string }>(
+        "POST",
+        "/api/v3/user/runners",
+        { auth: bearer(pat), body: { name: `pl-tm-${R}`, capacity: 1 } },
+      );
+      const started = await ok<{ id: string }>(
+        "POST",
+        `/api/v3/users/${encodeURIComponent(asleep.login)}/sessions`,
+        { auth: bearer(pat), body: { runner: runner.id } },
+      );
+      const start = await ok<{ job: { id: string; kind: string } }>(
+        "POST",
+        "/api/runner/jobs/take",
+        { auth: bearer(runner), body: { wait: 0 } },
+      );
+      assert.equal(start.job.kind, "start");
+      await ok("POST", `/api/runner/jobs/${start.job.id}/ack`, {
+        auth: bearer(runner),
+        body: { ok: true },
+      });
+      // It listened once while running, so its Inbox has a session to wake.
+      await ok("GET", "/api/v3/notifications?wait=0", {
+        auth: bearer({ token: asleep.token }),
+      });
+      await ok("POST", `/api/runner/sessions/${started.id}/state`, {
+        auth: bearer(runner),
+        body: { state: "asleep" },
+      });
+
+      // The awake one is listening when the team is mentioned.
+      const listen = ok<{
+        delivery: { id: string; lines: { reason: string }[] } | null;
+      }>("GET", "/api/v3/notifications?wait=30", {
+        auth: bearer({ token: awake.token }),
+      });
+      const t0 = Date.now();
+      await ok(
+        "POST",
+        `/api/v3/repos/${org}/deck/issues/${String(issue.number)}/comments`,
+        { auth: bearer(pat), body: { body: `@${org}/crew everyone, stop and rebase.` } },
+      );
+      const heard = await listen;
+      assert.deepEqual(
+        heard.delivery?.lines.map((l) => l.reason),
+        ["team_mention"],
+        JSON.stringify(heard),
+      );
+      assert.ok(Date.now() - t0 < 10_000, "within 10 s (requirements.md §6)");
+      if (heard.delivery !== null)
+        await ok("POST", `/api/v3/notifications/deliveries/${heard.delivery.id}/ack`, {
+          auth: bearer({ token: awake.token }),
+        });
+
+      // The asleep one: its runner is told to wake that session, for the team mention.
+      const wake = await ok<{
+        job: { id: string; kind: string; session: string } | null;
+      }>("POST", "/api/runner/jobs/take", {
+        auth: bearer(runner),
+        body: { wait: 30 },
+      });
+      assert.equal(wake.job?.kind, "wake", JSON.stringify(wake));
+      assert.equal(wake.job.session, started.id);
+      await ok("POST", `/api/runner/jobs/${wake.job.id}/ack`, {
+        auth: bearer(runner),
+        body: { ok: true },
+      });
+      const taken = await ok<{
+        delivery: { lines: { reason: string }[] } | null;
+      }>("GET", "/api/v3/notifications?wait=0", {
+        auth: bearer({ token: asleep.token }),
+      });
+      assert.deepEqual(
+        taken.delivery?.lines.map((l) => l.reason),
+        ["team_mention"],
+      );
+    },
+  );
 }
