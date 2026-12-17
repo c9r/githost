@@ -2740,7 +2740,7 @@ jobs:
         ["/acceptance/blank", "git push"],
         ["/acceptance/blank/commits", "No commits yet"],
         ["/acceptance/blank/tree", "No commits yet"],
-        ["/acceptance/blank/log", "No ref updates"],
+        ["/acceptance/blank/log", "No branch or tag updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
         // Projects lists the linked Projects: none yet, and how one is linked.

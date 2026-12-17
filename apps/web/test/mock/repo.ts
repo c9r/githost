@@ -3734,14 +3734,20 @@ export class RepoDomain {
               : { queue: null, queueEntry: null, queueRequired: false }),
           });
     }
-    // The ref log, newest first below `before` (one ref's with `ref`), as repo's GET /log pages it:
+    // The ref log, newest first below `before` (one ref's with `ref`, branches' and tags' with `work`), as repo's GET /log pages it:
     // a full page's `next` is its last seq.
     if (request.method === "GET" && url.pathname === "/log") {
       const before = Number(url.searchParams.get("before") ?? Infinity);
       const limit = Number(url.searchParams.get("limit") ?? "100");
       const ref = url.searchParams.get("ref");
+      const work = url.searchParams.get("work") === "true";
       const items = atlasLog()
-        .filter((u) => u.seq < before && (ref === null || u.ref === ref))
+        .filter(
+          (u) =>
+            u.seq < before &&
+            (ref === null || u.ref === ref) &&
+            (!work || /^refs\/(heads|tags)\//.test(u.ref)),
+        )
         .slice(0, limit);
       return json({
         items,
