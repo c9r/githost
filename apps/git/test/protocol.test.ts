@@ -958,6 +958,11 @@ describe("receive", () => {
                       text: "Opened pull request #13 (refs/for/main)",
                       path: "/pull/13",
                     },
+                    {
+                      text: "If they held a secret, change it first, then have an administrator remove them for good",
+                      path: "/docs/api/archived-refs#removing-one-for-good",
+                      root: true,
+                    },
                   ],
                   link: {
                     text: "overlap: see pull request #12",
@@ -981,6 +986,7 @@ describe("receive", () => {
     expect(lines[0]).toBe(
       "2|overlap: src/map.ts also changing on maps\n" +
         "Opened pull request #13 (refs/for/main): https://githost.example/acme/kiosk/pull/13\n" +
+        "If they held a secret, change it first, then have an administrator remove them for good: https://githost.example/docs/api/archived-refs#removing-one-for-good\n" +
         "overlap: see pull request #12: https://githost.example/acme/kiosk/pull/12/files\n",
     );
     expect(lines.slice(1).every((l) => !l.startsWith("2|"))).toBe(true);
