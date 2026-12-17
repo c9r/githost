@@ -294,11 +294,21 @@ export function recordVersion(
     .replace(/[._-]+$/, "");
 }
 
-/** Does `sha`'s own script take --ref's hand-over? An older one would deploy itself without it. */
+/**
+ * Does `sha`'s own script take --ref's hand-over (it reads REF_ENV)? An older one would deploy without
+ * --only's scoping and say nothing of the ref, so it isn't handed anything.
+ */
 export function takesHandOver(git: Git, sha: string): boolean {
   return (
-    git(["grep", "-q", "-F", REF_ENV, sha, "--", "scripts/selfhost-system.ts"])
-      .code === 0
+    git([
+      "grep",
+      "-q",
+      "-F",
+      "process.env[REF_ENV]",
+      sha,
+      "--",
+      "scripts/selfhost-system.ts",
+    ]).code === 0
   );
 }
 

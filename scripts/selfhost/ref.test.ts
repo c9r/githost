@@ -12,7 +12,6 @@ import {
   liveFloorProblems,
   parseOnly,
   recordVersion,
-  REF_ENV,
   resolveRef,
   takesHandOver,
 } from "./ref.ts";
@@ -143,7 +142,11 @@ put(
   "apps/repo/migrations/feed/0002-gone.sql",
   "DELETE FROM feed WHERE id < 0;\n",
 );
-put(origin, "scripts/selfhost-system.ts", `// takes ${REF_ENV}\n`);
+put(
+  origin,
+  "scripts/selfhost-system.ts",
+  "const ref = process.env[REF_ENV];\n",
+);
 const floor = commit(origin, "floor");
 put(origin, "apps/repo/src/fix.ts", "export {};\n");
 const fix = commit(origin, "fix");
