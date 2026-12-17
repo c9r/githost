@@ -114,6 +114,8 @@ function agentAccount(s: Sent): Answer | undefined {
         session: { id: "s-1", state: "stopping" },
       } satisfies Session.Stopped,
     };
+  if (path === "/remove" && s.method === "POST")
+    return { status: 200, body: { job: "job-9" } };
   if (path === "/stop" && s.method === "DELETE")
     return { status: 204, body: null };
   if (path === "/creator")

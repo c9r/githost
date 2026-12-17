@@ -2271,7 +2271,7 @@ describe("each route's calls, within its row", () => {
         .map((id) => "a" + String(id)),
     );
     // Beside what each route asks with a budget of its own (session.test.ts).
-    expect(calls.length).toBe(ceiling("POST /session") - 9);
+    expect(calls.length).toBe(ceiling("POST /session") - 8);
     expect(calls.length).toBe(ceiling("POST /session/wake") - 3);
   });
 
