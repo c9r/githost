@@ -27,7 +27,6 @@ import {
   FOLLOW_CAP_MS,
   FOLLOW_OPENS,
   PART_LOOKS,
-  PART_MAX_BYTES,
   PARTS_MAX,
 } from "@githost/engine/flights";
 import { Lines } from "./git-lines.ts";
@@ -145,6 +144,11 @@ export interface Framing {
   progress: (text: string) => Uint8Array;
   /** The line after which every byte is the pack's. */
   pack: Uint8Array;
+  /**
+   * Say, before the pack line, how long after this answer began its first byte left: the time the
+   * engine's own line (in its head, main.rs `fly`) can't know, since the pack is followed here.
+   */
+  timed?: boolean | undefined;
 }
 
 /**
@@ -157,6 +161,7 @@ export function followAnswer(
   framing: Framing,
 ): ReadableStream<Uint8Array> {
   const parts = follow(f);
+  const began = Date.now();
   /** The last count said, so `done` closes the line git keeps rewriting; undefined while none was. */
   let said: number | undefined;
   let packed = false;
@@ -182,6 +187,12 @@ export function followAnswer(
             if (said !== undefined)
               c.enqueue(
                 framing.progress(`Counting objects: ${String(said)}, done.\n`),
+              );
+            if (framing.timed === true)
+              c.enqueue(
+                framing.progress(
+                  `githost: first pack byte ${((Date.now() - began) / 1000).toFixed(1)} s after the engine's answer\n`,
+                ),
               );
             c.enqueue(framing.pack);
           }
@@ -470,11 +481,8 @@ async function* follow(
             `part ${String(next)} holds ${String(got.size)} bytes, not the ${String(planned)} it should`,
           );
         }
-        if (
-          next !== end.parts - 1 ||
-          got.size !== end.total - relayed ||
-          got.size > PART_MAX_BYTES
-        ) {
+        // The last part may be any size: a large one is one multipart object (flight-bounds.ts).
+        if (next !== end.parts - 1 || got.size !== end.total - relayed) {
           await got.body.cancel().catch(() => undefined);
           throw new FollowError(
             `part ${String(next)} holds ${String(got.size)} bytes, not the ${String(next === end.parts - 1 ? end.total - relayed : planned)} it should`,

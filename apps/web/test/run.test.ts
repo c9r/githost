@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  notNowWords,
   runOf,
   speaksNow,
   type Moment,
@@ -38,6 +39,10 @@ void test("no session known is unknown, and still counts as what it's on", () =>
 
 void test("its session running, or asleep, is at work; asleep until a time is waiting", () => {
   assert.deepEqual(runOf(of("a", at("started", 1))), { kind: "at-work" });
+  // A new Remote Control link is a running session's moment: still at work.
+  assert.deepEqual(runOf(of("a", at("remote-control", 1))), {
+    kind: "at-work",
+  });
   assert.deepEqual(runOf(of("a", at("resumed", 1))), { kind: "at-work" });
   assert.deepEqual(
     runOf(of("a", at("waiting", 1, { why: "limit", until: 9 }))),
@@ -121,4 +126,28 @@ void test("its own session's word is newer than an older one's elsewhere", () =>
       kind: "at-work",
     },
   );
+});
+
+void test('what happened to it, after its name or as "It"', () => {
+  const failed = {
+    kind: "over",
+    words: "its last turn failed",
+    at: 0,
+    detail: undefined,
+  } as const;
+  assert.equal(notNowWords("tiler", failed), "tiler's last turn failed");
+  assert.equal(notNowWords("It", failed), "Its last turn failed");
+  assert.equal(
+    notNowWords("It", { ...failed, words: "stopped" }),
+    "It was stopped",
+  );
+  assert.equal(
+    notNowWords("It", { ...failed, words: "out of budget" }),
+    "It is out of budget",
+  );
+  assert.equal(
+    notNowWords("pricer", { kind: "back", at: 0 }),
+    "pricer is at work again without saying on what",
+  );
+  assert.equal(notNowWords("router", { kind: "at-work" }), undefined);
 });

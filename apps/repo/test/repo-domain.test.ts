@@ -215,6 +215,7 @@ function fakes(
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
         },
+        placeholders: () => Promise.resolve(new Map()),
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         // Every account asked about is an agent named `person/scout`.
         logins: async (ids) => new Map(ids.map((id) => [id, "person/scout"])),

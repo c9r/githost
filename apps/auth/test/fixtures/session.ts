@@ -45,6 +45,8 @@ const start = {
     unheardAt: null,
     wakeRefused: null,
     waitsUntil: null,
+    remoteControl: false,
+    remoteControlUrl: null,
     failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
@@ -132,6 +134,8 @@ const sessionById = {
     unheardAt: null,
     wakeRefused: null,
     waitsUntil: null,
+    remoteControl: false,
+    remoteControlUrl: null,
     failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
@@ -373,8 +377,22 @@ const ends = {
   caller: { kind: "runner", runner: "r1", owner: "person" },
   body: null,
   status: 200,
-  answer: { revokedAt: null, retiredAt: null, stoppedAt: null, spentAt: null },
-  match: ["revokedAt", "retiredAt", "stoppedAt", "spentAt"],
+  answer: {
+    revokedAt: null,
+    retiredAt: null,
+    stoppedAt: null,
+    spentAt: null,
+    remoteControl: false,
+    remoteControlBy: null,
+  },
+  match: [
+    "revokedAt",
+    "retiredAt",
+    "stoppedAt",
+    "spentAt",
+    "remoteControl",
+    "remoteControlBy",
+  ],
 } satisfies Fixture<null, Session.Ends>;
 
 const usage = {

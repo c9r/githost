@@ -20,6 +20,7 @@ import type { DirectoryProject } from "@githost/directory/project-reads";
 import type { Services } from "../services/request";
 import { onProject } from "./on-project";
 import { viewHref, type DrawnLayout, type ViewHref } from "./view-href";
+import { outcomeOf, type Outcome } from "./moves";
 
 /** Whose Projects a route is under: an organization's (`/orgs/:org`) or a person's (`/users/:user`). */
 export type OwnerRoute = "orgs" | "users";
@@ -57,6 +58,8 @@ export interface ProjectPage {
   /** The layout drawn: the address's, else the view's (a roadmap draws as a table until RoadmapLayout). */
   readonly layout: DrawnLayout;
   readonly gap: CellGap | undefined;
+  /** What the viewer's last write did, from its redirect's address (lib/projects/project-write.ts). */
+  readonly outcome: Outcome | undefined;
 }
 
 const NUMBER = /^[1-9]\d{0,9}$/;
@@ -65,7 +68,7 @@ const is404 = (e: unknown): boolean =>
   e instanceof HttpError && e.status === 404;
 
 /** The Project a route names, from the directory; undefined for none (or one of another kind of owner). */
-async function located(
+export async function located(
   s: Services,
   route: ProjectRoute,
 ): Promise<DirectoryProject | undefined> {
@@ -184,6 +187,7 @@ export async function projectPage(
         href.overrides.layout ??
         (grid.view.layout === "board" ? "board" : "table"),
       gap,
+      outcome: outcomeOf(url.searchParams),
     };
   } catch (e) {
     if (is404(e)) return undefined;

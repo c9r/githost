@@ -17,6 +17,7 @@ import {
   MAX_KIT,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
+  isRemoteControlUrl,
   type ContainerDef,
   type Def,
   type EnqueueBody,
@@ -63,6 +64,10 @@ const upTo =
   (v: unknown): v is string =>
     isStr(v) && v.length <= max;
 const isCount = (v: unknown): v is number => isInt(v) && v >= 0;
+
+/** A runner's Remote Control link, or undefined for none or for anything that isn't one. */
+const linkOf = (value: unknown): string | undefined =>
+  isRemoteControlUrl(value) ? value : undefined;
 
 function optStr(body: Json, field: string, max = MAX_TEXT): string | undefined {
   const v = body[field];
@@ -203,6 +208,8 @@ function specOf(v: unknown): JobSpec {
       // A job kept without it is taken as an agent with one, rather than not read at all: a job
       // that can't be read would hold up those behind it.
       budget: a.budget !== false,
+      // Only true turns it on: anything else is a job that runs as any other.
+      ...(a.remote_control === true ? { remote_control: true as const } : {}),
     },
     session: v.session,
     ends: optStr(v, "ends"),
@@ -342,6 +349,7 @@ function parseResult(body: Json): JobResult {
     ok: body.ok,
     native_id: optStr(body, "native_id", MAX_ID),
     workdir: optStr(body, "workdir", MAX_PATH),
+    remote_control_url: linkOf(body.remote_control_url),
     error: cutStr(body, "error", MAX_ERROR),
     resumed: body.resumed === undefined ? undefined : body.resumed === true,
     why: cutStr(body, "why", MAX_WHY),
@@ -418,6 +426,7 @@ function parseReport(body: Json): Report {
         session: s.session,
         agent: s.agent,
         native_id: optStr(s, "native_id", MAX_ID),
+        remote_control_url: linkOf(s.remote_control_url),
         state: s.state,
         why: cutStr(s, "why", MAX_WHY),
       };

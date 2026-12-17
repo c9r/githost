@@ -570,7 +570,7 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: true, moved: false },
+          { kept: ["a".repeat(40)], moved: false },
           Date.now(),
         );
       },
@@ -582,7 +582,7 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: false, moved: true },
+          { kept: [], moved: true },
           Date.now(),
         );
       },
@@ -639,6 +639,11 @@ describe("RepoService POST /git/fetch", () => {
       flying,
     );
     await env.packs.delete(keys);
+    // When the first pack byte left: the engine's head can't say it, since the pack is followed.
+    const timed = got.lines.splice(3, 1);
+    expect(JSON.stringify(timed)).toMatch(
+      /^\[\{"progress":"githost: first pack byte \d+\.\d s after the engine's answer\\n"\}\]$/,
+    );
     expect(got.lines).toEqual([
       { progress: "" },
       { engine: { bytes: 13, sideband: 2 } },
@@ -861,7 +866,7 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
     ]);
   });
 
-  it("sends a whole clone whose packs sum past FLIGHT_MAX_BYTES to the engine: the sum double-counts, and the flight bounds it", async () => {
+  it("sends a whole clone whose packs sum to many GiB to the engine: no plan-time refusal by size", async () => {
     const { engine, calls } = fakeEngine();
     const got = await postFetch(
       await gitClaim(true),

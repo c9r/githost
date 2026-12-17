@@ -26,6 +26,7 @@ import { people } from "../repo/collab";
 import { repoNames } from "../reviews/read";
 import {
   keptListOf,
+  remoteControlUrlOf,
   shownState,
   type AgentSession,
   type Budget as WebBudget,
@@ -199,6 +200,8 @@ export function sessionFrom(
           },
     usage: usageOf(d.usage),
     resumes: d.resumes,
+    remoteControl: d.remoteControl,
+    remoteControlUrl: remoteControlUrlOf(d.remoteControlUrl),
     resumed: d.resumed,
     freshWhy: d.freshWhy,
     kept: keptListOf(d.kept),

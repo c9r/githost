@@ -157,7 +157,7 @@ const viewerIds = (
 /**
  * A comment as the caller may see whom it mentioned and whether each heard it (program#379): all of
  * them to its author, or to the person an author agent works for; to anyone else, the agents they
- * own (`owner/…`); to a stranger, none.
+ * own (`owner/…`) and their own entry, if they were mentioned themselves; to a stranger, none.
  */
 function mentionedFor(
   deps: Deps,
@@ -171,8 +171,10 @@ function mentionedFor(
   if (v.accountId === c.author.accountId || v.accountId === c.author.ownerId)
     return c;
   const mine = s.people(v.accountId).login.toLowerCase() + "/";
-  const own = mentioned.filter((m) =>
-    s.people(m.accountId).login.toLowerCase().startsWith(mine),
+  const own = mentioned.filter(
+    (m) =>
+      m.accountId === v.accountId ||
+      s.people(m.accountId).login.toLowerCase().startsWith(mine),
   );
   return own.length === 0 ? rest : { ...rest, mentioned: own };
 }
@@ -886,7 +888,6 @@ export async function importIssue(
     collab(deps),
     repo.id,
     path,
-    flag(b, "partial") ?? false,
   );
   return { issue: await shapedIssue(deps, repo, issue), status };
 }
@@ -1072,6 +1073,11 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? { reason: d.code, detail: d.detail }
       : {}),
     ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
+    // Ours: which review thread was resolved or reopened (its first comment's id).
+    ...(d.event === "review_thread_resolved" ||
+    d.event === "review_thread_unresolved"
+      ? { thread_id: d.threadId }
+      : {}),
     // Ours: a commit closes it by its words, and the path rule held it open (issues-closing.ts).
     ...(d.event === "referenced" && d.heldOpen !== undefined
       ? { held_open: d.heldOpen }

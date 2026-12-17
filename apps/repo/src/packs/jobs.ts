@@ -5,7 +5,7 @@
 // consumes (jobs-queue.ts) and hands to the repository's RepoDomain, POST /packs/jobs/:job_id
 // (jobs-routes.ts), under repo's own service claim.
 
-import { JOB_DEADLINE_MS } from "@githost/engine/contract";
+import { JOB_DEADLINE_MS, jobDeadlineMs } from "@githost/engine/contract";
 // The claim is the route table's data, so config reads it without reaching the engine.
 import { PACK_JOBS } from "./jobs-table.ts";
 
@@ -56,4 +56,4 @@ export type {
   PacksRepackMessage as RepackMessage,
   PacksSwapMessage as SwapMessage,
 };
-export { JOB_DEADLINE_MS, PACK_JOBS };
+export { JOB_DEADLINE_MS, jobDeadlineMs, PACK_JOBS };

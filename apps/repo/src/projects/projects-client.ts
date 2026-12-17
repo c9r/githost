@@ -392,6 +392,19 @@ function roadmapParams(q: Projects.RoadmapQuery): URLSearchParams {
   return p;
 }
 
+/** updateProjectV2Collaborators (PUT /collaborators): every collaborator after it. */
+async function updateCollaborators(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  sets: readonly Projects.CollaboratorSet[],
+): Promise<Projects.FramedCollaborators> {
+  return (
+    await callProject(access, projectId, "PUT", "/collaborators", {
+      collaborators: sets.map((s) => ({ ...s.person, role: s.role })),
+    })
+  ).json<Projects.FramedCollaborators>();
+}
+
 /** A view page (GET /views/:n/page): the roadmap or the grid, by the applied layout. */
 async function pageOf(
   access: Projects.ProjectAccess,
@@ -450,6 +463,7 @@ export type { ItemWrite };
 export {
   gridOf as grid,
   pageOf as page,
+  updateCollaborators,
   roadmapOf as roadmap,
   viewItems,
   createView,

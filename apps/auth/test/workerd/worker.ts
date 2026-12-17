@@ -225,6 +225,10 @@ class FakeRepoDomainBase extends DurableObject<Env> {
           { type: "not-found", message: "Not found" },
           { status: 404 },
         );
+      // Who it was read for, from auth's queue: the starter's owner.
+      await this.ctx.storage.put("guideFor", {
+        owner: url.searchParams.get("owner"),
+      });
       const role = url.searchParams.get("role") ?? "";
       const roles =
         (await this.ctx.storage.get<Record<string, string>>("roles")) ?? {};

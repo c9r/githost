@@ -527,6 +527,12 @@ type IssueEventData =
     }
   | { readonly event: "head_ref_deleted" | "head_ref_restored" }
   | {
+      /** A review thread settled or reopened (PullsOps.resolveThread), by the event's actor. */
+      readonly event: "review_thread_resolved" | "review_thread_unresolved";
+      /** The thread: its first comment's id, as the threads routes name it. */
+      readonly threadId: number;
+    }
+  | {
       readonly event: "review_requested" | "review_request_removed";
       /** A person or agent, or a team: exactly one is set. */
       readonly reviewer: Repo.AccountId | null;

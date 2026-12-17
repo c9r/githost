@@ -346,7 +346,7 @@ describe("RepoService /code", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: false, moved: true },
+          { kept: [], moved: true },
           Date.now(),
         );
       },

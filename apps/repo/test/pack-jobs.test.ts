@@ -9,7 +9,11 @@ import type {
   MessageBatch,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type { JobRequest, PackJobReport } from "@githost/engine/contract";
+import {
+  reportKey,
+  type JobRequest,
+  type PackJobReport,
+} from "@githost/engine/contract";
 import { importIssuerKeys, openClaims } from "@githost/lib/claims";
 import * as JobsOps from "../src/packs/jobs-ops.ts";
 import { processBatch } from "../src/packs/jobs-queue.ts";
@@ -312,6 +316,36 @@ describe("pack jobs", () => {
       JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
       expect(PacksSql.select(c.sql)).toHaveLength(live.length);
     });
+  });
+
+  it("takes a report too large for a message from where the engine stored it, and deletes it", async () => {
+    const started: JobRequest[] = [];
+    await repository(9107, 9, started);
+    await inRepo(9107, (c) => JobsOps.repack(c));
+    const { req } = repackOf(started[0]);
+    const stored = reportKey("r9107", req.job_id);
+    await env.packs.put(stored, JSON.stringify(report(9107, req)));
+    const pointer = {
+      repo: "r9107",
+      job_id: req.job_id,
+      kind: "repack",
+      stored,
+    };
+    const ends: string[] = [];
+    // Delivered, then again (a redelivery finds it gone), then one naming another object.
+    await processBatch(
+      env,
+      batchOf(
+        [pointer, pointer, { ...pointer, stored: "packs/r9107/other.pack" }],
+        ends,
+      ),
+    );
+    expect(ends).toEqual(["ack", "ack", "ack"]);
+    expect(await env.packs.head(stored)).toBeNull();
+    const job = await inRepo(9107, (c) =>
+      PacksSql.selectJob(c.sql, req.job_id),
+    );
+    expect(job?.state).toBe("reported");
   });
 
   it("refuses a swap whose inputs left, a failed job, and one past its deadline", async () => {

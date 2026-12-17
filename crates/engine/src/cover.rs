@@ -54,6 +54,23 @@ struct CoverReq {
 struct CoverFlight {
     prefix: String,
     size: u64,
+    /// The packs' objects and bytes as RepoDomain counted them (EngineDomain sends the job's): the
+    /// flight is admitted by them before its fill, when the disk can't say yet. 0: unknown.
+    #[serde(default)]
+    objects: u64,
+    #[serde(default)]
+    bytes: u64,
+    /// Some: re-headed from these stored packs (rehead.rs), oldest first, rather than counted and
+    /// built. RepoDomain names them when every visible pack is clean (cover-ops.ts `reheadDeclined`).
+    #[serde(default)]
+    sources: Vec<CoverSource>,
+}
+
+/// A pack a cover is re-headed from: its key, and its length as listed.
+#[derive(Deserialize)]
+struct CoverSource {
+    key: String,
+    bytes: u64,
 }
 
 /// Whether `prefix` names a cover's parts of `repo`: `<repo>/cover-<name>`, the name URL- and
@@ -269,32 +286,52 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     if r.exclude.is_some() || r.index || !r.haves.is_empty() {
         return Err("only a whole cover is built as a flight".into());
     }
-    if fl.size == 0 || fl.size > flight::PART_MAX {
-        return Err(format!("a cover's parts are 1 to {} bytes", flight::PART_MAX).into());
+    // Any size past 0: a part past one request's body goes up as a multipart object (flight.rs PIECE).
+    if fl.size == 0 {
+        return Err("a cover's parts are at least a byte".into());
     }
     let wants = oids(&r.roots, "a root")?;
     if wants.is_empty() {
         return Err("a cover of nothing".into());
     }
+    if !fl.sources.is_empty() {
+        return reheaded(cfg, repo, r, fl);
+    }
     let t = std::time::Instant::now();
-    let _using = ensure_packs(cfg, repo, &r.packs)?;
-    crate::verify_filled(cfg, repo, &r.packs)?;
-    let db = odb(cfg, repo)?;
-    let filled = t.elapsed();
+    // Begun before the fill, so the clones told to follow it hear the flight (and its keepalives)
+    // while a cold engine fills, rather than give up on a flight not yet known and build their own
+    // (cover-flight.md, the cold first wave). Weighed by RepoDomain's count, or the disk's if larger.
     let pack_dir = crate::objects_dir(cfg, repo).join("pack");
-    let start = flight::begin(flight::Plan {
+    // The disk it needs counts the fill not yet on disk as well as the flight's own file: begin's
+    // check runs before the fill now (rev-eng). Room made for both first; short of it, the job fails
+    // before its flight (unflown), and its followers fall back at once rather than meet a full disk.
+    let on_disk = flight::pack_bytes(&pack_dir);
+    let missing = fl.bytes.saturating_sub(on_disk);
+    let bytes = fl.bytes.max(on_disk);
+    crate::evict::make_room_to(cfg, repo, Some(flight::room_for(bytes) + missing));
+    // The fill is the flight's prepare (flight.rs begin_after): run once the flight is registered,
+    // so followers find it and hear its keepalives, and before the build's permit is taken, since
+    // a fill takes index permits of its own and holding one through it could deadlock (eng-flight).
+    let mut using = None;
+    let mut filled = std::time::Duration::ZERO;
+    let start = flight::begin_after(flight::Plan {
         repo: repo.to_owned(),
         key: Some(fl.prefix.clone()),
         r2: true,
-        weight: flight::build_weight(flight::objects_in(&pack_dir)),
-        bytes: flight::pack_bytes(&pack_dir),
+        weight: flight::build_weight(fl.objects.max(flight::objects_in(&pack_dir))),
+        bytes: bytes + missing,
         // The clone it builds for, admitted as one: a job's longer cap would hold every clone of
         // every repository behind it at the front of the builds queue (rev-eng). Busy fails it, and
         // its followers fall back to the engine.
         cap: flight::WAIT_CAP,
         fetch: false,
-    })
-    .map_err(|b| b.to_string())?;
+    }, || {
+        using = Some(ensure_packs(cfg, repo, &r.packs)?);
+        crate::verify_filled(cfg, repo, &r.packs)?;
+        filled = t.elapsed();
+        Ok(())
+    })?;
+    let _using = using;
     let admitted = t.elapsed();
     match &start {
         Start::Lead(..) => {}
@@ -307,6 +344,7 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     let mut built = crate::Built::default();
     let mut made: Option<(ObjectId, Vec<u8>, u64)> = None;
     let spec = spec_of(wants.clone(), Vec::new());
+    let db = odb(cfg, repo)?;
     start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |w| {
         let mut tee = Tee { inner: w, head: Vec::new(), total: 0 };
         let checksum = write_pack_with(&db, &spec, None, None, None, &mut tee, &mut built)?;
@@ -330,7 +368,82 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     Ok(serde_json::json!({
         "key": fl.prefix, "parted": {"prefix": fl.prefix, "parts": parts, "total": total},
         "objects": objects, "bytes": total,
-        "ms": {"fill": ms(filled), "wait": ms(admitted - filled), "build": ms(t.elapsed() - admitted)},
+        "ms": {"fill": ms(filled), "wait": ms(admitted.saturating_sub(filled)), "build": ms(t.elapsed() - admitted)},
+    }))
+}
+
+/// A whole cover re-headed from the stored packs (rehead.rs) as a flight: nothing filled, counted or
+/// built, so its first part goes out once the packs' indexes are read and merged. Weighed at the
+/// largest pack's table and what it reads ahead. → as [`flown`].
+fn reheaded(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_json::Value> {
+    use crate::flight::{self, Start};
+    let granted: std::collections::HashSet<&str> = r.packs.iter().map(String::as_str).collect();
+    let mut seen = std::collections::HashSet::new();
+    for s in &fl.sources {
+        let k = s.key.as_str();
+        // Only what the job's grant lends, each once; never a key a rewrite replaced, which holds
+        // what it dropped (reclaim.rs `forget`).
+        if !granted.contains(k) || !seen.insert(k) || !crate::valid_key(k, repo) || crate::reclaim::tombstone(cfg, repo, k).exists() {
+            return Err(format!("{k} isn't a pack a cover can be re-headed from").into());
+        }
+    }
+    let t = std::time::Instant::now();
+    let keys: Vec<&str> = fl.sources.iter().map(|s| s.key.as_str()).collect();
+    let mut idxs = Vec::with_capacity(keys.len());
+    for (k, i) in keys.iter().zip(ranged::each(&keys, crate::rehead::AT_ONCE, |k| ranged::index(cfg, repo, k))) {
+        idxs.push(i?.ok_or_else(|| format!("{k} has no index stored"))?);
+    }
+    // Merged before it's admitted, so its weight counts the shared ids' map (rev-eng). A follower
+    // reads every index too, only to follow: cheap once they're cached, as they are after one.
+    let sources: Vec<crate::rehead::Source<'_>> = fl
+        .sources
+        .iter()
+        .zip(&idxs)
+        .map(|(s, idx)| crate::rehead::Source { key: &s.key, len: s.bytes, idx })
+        .collect();
+    let merged = crate::rehead::merge(&sources)?;
+    let indexed = t.elapsed();
+    let largest = idxs.iter().map(gix_pack::index::File::num_objects).max().unwrap_or(0);
+    let start = flight::begin(flight::Plan {
+        repo: repo.to_owned(),
+        key: Some(fl.prefix.clone()),
+        r2: true,
+        weight: crate::rehead::table_bytes(largest) + crate::rehead::placed_bytes(merged.shared) + crate::rehead::READ_AHEAD,
+        bytes: crate::rehead::bytes_bound(fl.sources.iter().map(|s| s.bytes).sum(), &merged),
+        cap: flight::WAIT_CAP,
+        fetch: false,
+    })
+    .map_err(|b| b.to_string())?;
+    let admitted = t.elapsed();
+    match &start {
+        Start::Lead(..) => {}
+        Start::Follow(_) => {
+            start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |_| Ok(()))?;
+            return Err(format!("{} is being built already", fl.prefix).into());
+        }
+        Start::Alone(_, why) => return Err(format!("the cover's flight couldn't start ({why})").into()),
+    }
+    let mut made: Option<(ObjectId, u32, Vec<u8>, u64)> = None;
+    start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |w| {
+        let mut tee = Tee { inner: w, head: Vec::new(), total: 0 };
+        let (checksum, objects) = crate::rehead::write(&sources, &merged, &ranged::Gateway(cfg), &mut tee)?;
+        made = Some((checksum, objects, tee.head, tee.total));
+        Ok(())
+    })?;
+    let (checksum, objects, head, total) = made.ok_or("the cover's re-head didn't run")?;
+    let parts = if total <= flight::PART0 {
+        store_part(cfg, &fl.prefix, &head, total, &checksum)?;
+        1
+    } else {
+        parts_of(fl.size, total)
+    };
+    eprintln!("cover {repo}: re-headed {objects} objects, {total} bytes from {} packs in {parts} parts at {} in {:?}", keys.len(), fl.prefix, t.elapsed());
+    let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    // `fill` is the indexes' read: a re-head fills nothing else.
+    Ok(serde_json::json!({
+        "key": fl.prefix, "parted": {"prefix": fl.prefix, "parts": parts, "total": total},
+        "objects": objects, "bytes": total, "reheaded": true,
+        "ms": {"fill": ms(indexed), "wait": ms(admitted - indexed), "build": ms(t.elapsed() - admitted)},
     }))
 }
 
