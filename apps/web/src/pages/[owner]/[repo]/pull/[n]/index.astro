@@ -341,14 +341,14 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
                   reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={it.c.user.login === pull.user.login} /></li>
               ) : it.k === "review" ? (
                 <li {...chunkAttrs(chunk)}>
-                  <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} forWhom={owners.get(it.r.user.login)} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} body={it.r.body} html={it.r.body_html} empty="" variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"} actions={mayReview(it.r) ? { edit: `${here}?edit-review=${it.r.id}#pullrequestreview-${it.r.id}` } : undefined} editing={mayReview(it.r) && editReview === String(it.r.id) ? { action: here, entry: String(it.r.id), cancel: `${here}#pullrequestreview-${it.r.id}`, value: "edit-review" } : undefined}>
-                    {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} change={lineChange} moreHref={moreOf(t)} />)}
+                  <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} forWhom={owners.get(it.r.user.login)} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} reach={it.r.reach} body={it.r.body} html={it.r.body_html} empty="" variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"} actions={mayReview(it.r) ? { edit: `${here}?edit-review=${it.r.id}#pullrequestreview-${it.r.id}` } : undefined} editing={mayReview(it.r) && editReview === String(it.r.id) ? { action: here, entry: String(it.r.id), cancel: `${here}#pullrequestreview-${it.r.id}`, value: "edit-review" } : undefined}>
+                    {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} change={lineChange} moreHref={moreOf(t)}  here={{ kind: "pull", repo: name, number: pull.number }} />)}
                   </Comment>
                 </li>
               ) : it.k === "thread" ? (
                 <li {...chunkAttrs(chunk)}>
-                  <Comment id={`line-thread-${it.t.root.id}`} user={it.t.root.user} forWhom={owners.get(it.t.root.user.login)} at={it.t.root.created_at} edited={ms(it.t.root.updated_at) > ms(it.t.root.created_at) ? it.t.root.updated_at : null} verb="commented on a line" body={null} empty="" isAuthor={it.t.root.user.login === pull.user.login}>
-                    <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} moreHref={moreOf(it.t)} />
+                  <Comment id={`line-thread-${it.t.root.id}`} user={it.t.root.user} forWhom={owners.get(it.t.root.user.login)} at={it.t.root.created_at} edited={ms(it.t.root.updated_at) > ms(it.t.root.created_at) ? it.t.root.updated_at : null} verb="commented on a line" reach={it.t.root.reach} body={null} empty="" isAuthor={it.t.root.user.login === pull.user.login}>
+                    <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} moreHref={moreOf(it.t)} here={{ kind: "pull", repo: name, number: pull.number }} />
                   </Comment>
                 </li>
               ) : <EventRow repo={name} e={it.e} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull chunk={chunk} owners={owners} />
@@ -368,7 +368,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         {me && <div class="gutter-item">
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack">
-            <ReviewForm pull={pull} can={can} me={me?.name} decision={held} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.revision === pull.revision ? { at: ms(mine.submitted_at), href: pullCommitPath(name, pull, head) } : undefined} />
+            <ReviewForm pull={pull} can={can} me={me?.name} here={{ kind: "pull", repo: name, number: pull.number }} decision={held} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.revision === pull.revision ? { at: ms(mine.submitted_at), href: pullCommitPath(name, pull, head) } : undefined} />
             <Locked locked={pull.locked} gutter={false} />
             {composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} here={{ kind: "pull", repo: name, number: pull.number }} />}
           </div>
