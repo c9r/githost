@@ -721,18 +721,12 @@ export interface CodeRecordProject {
 /** Front matter as the index reads it: top-level strings and lists. */
 export type CodeRecordFront = Record<string, string | string[]>;
 
-/** One index file (record/issues.rs `file`): gone, or an issue, comment, readme, schema or decision. */
+/** One index file (record/issues.rs `file`): gone, or an issue, comment, readme or schema. */
 export type CodeRecordFile =
   | {
       path: string;
       project: string;
-      kind:
-        | "issue"
-        | "decision"
-        | "comment"
-        | "issue_readme"
-        | "decision_readme"
-        | "issue_schema";
+      kind: "issue" | "comment" | "issue_readme" | "issue_schema";
       deleted: true;
     }
   | {
@@ -757,7 +751,7 @@ export type CodeRecordFile =
       /** A folder's README or schema file: the engine sends no blob id for these. */
       path: string;
       project: string;
-      kind: "issue_readme" | "decision_readme" | "issue_schema";
+      kind: "issue_readme" | "issue_schema";
       title: string;
       front: CodeRecordFront;
       changed_keys?: string[];
@@ -767,23 +761,6 @@ export type CodeRecordFile =
       added_by?: CodeRecordCommit | null;
       changed_by?: CodeRecordCommit | null;
       diverged?: boolean;
-    }
-  | {
-      path: string;
-      project: string;
-      kind: "decision";
-      title: string;
-      front: CodeRecordFront;
-      changed_keys?: string[];
-      oid: string;
-      body: string;
-      body_truncated: boolean;
-      decided_by: CodeRecordCommit | null;
-      known: boolean;
-      feedback_added?: boolean;
-      asked_by?: CodeRecordCommit | null;
-      feedback_by?: CodeRecordCommit | null;
-      changed_by?: CodeRecordCommit | null;
     };
 
 /** One commit in an issue file's history (record/issues.rs `history`). */

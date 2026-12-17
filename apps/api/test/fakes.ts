@@ -987,6 +987,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         createdAt: 5,
         revokedAt: null,
         retiredAt: null,
+        placeholder: false,
       }
     : {
         accountId: 101,
@@ -999,6 +1000,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
         createdAt: 1,
         revokedAt: null,
         retiredAt: null,
+        placeholder: false,
       };
   // GET /whoami: the account as GET / gives it, and an agent's current session (s-1).
   if (s.method === "GET" && s.path === "/whoami")
@@ -1233,6 +1235,7 @@ function fakeAccount(s: Sent): Answer {
         createdAt: 0,
         revokedAt: null,
         retiredAt: null,
+        placeholder: false,
       } satisfies Account.Val,
     };
   if (s.method === "POST" && s.path === "/tokens/full")
@@ -2365,7 +2368,6 @@ async function fakeTenant(
       text: "Moving the carriers",
       issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       assuming: ["One server runs it; I haven't checked."],
-      answered: [{ n: 1, at: Date.UTC(2026, 11, 3) }],
       removed: null,
       sessionNow: {
         moment: "waiting",
@@ -2759,7 +2761,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
     exclude: [],
     branch: "project/{name}",
     issues: "issues",
-    decisions: "decisions",
   },
   ref: "refs/heads/main",
   builtFrom: "a".repeat(40),
@@ -2790,7 +2791,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
   projectActivity: [],
   activityMore: false,
   workers: [],
-  decisions: null,
   issues: null,
 };
 
@@ -2906,7 +2906,6 @@ async function fakeRepo(
             text: "",
             issue: { number: 7 },
             assuming: [],
-            answered: [],
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],
@@ -3022,8 +3021,8 @@ async function fakeRepo(
       } satisfies Forks.MergedUpstream,
     };
   // A parent's forks, as its rows were written when each was made (under the pin's org): one public
-  // fork of the caller's, and three since
-  // transferred or made private (where a test's directory has them now).
+  // fork of the caller's, and four since
+  // transferred, made private or renamed (where a test's directory and readable have them now).
   if (s.method === "GET" && path === "/forks")
     return {
       status: 200,
@@ -3056,6 +3055,13 @@ async function fakeRepo(
             name: "pin-hidden",
             visibility: "public",
             createdAt: 1_796_235_000_000,
+          },
+          {
+            repoId: 505,
+            ownerId: 1,
+            name: "pin-made",
+            visibility: "private",
+            createdAt: 1_796_135_000_000,
           },
         ],
         next: null,
@@ -3902,6 +3908,7 @@ function fakePulls(s: Sent): Answer | undefined {
     repoId: 501,
     commentId: 7,
     pull: 5,
+    threadResolved: false,
     reviewId: null,
     author: person,
     authorRelation: "owner",
@@ -4305,6 +4312,7 @@ function fakeIssues(s: Sent): Answer | undefined {
                 state: i === 0 ? "closed" : null,
                 draft: null,
                 mergedAt: i === 0 ? 1_700_000_000_000 : null,
+                closedAt: null,
                 sentence: null,
               },
             },
@@ -4511,6 +4519,7 @@ function agentRow(
     retired_at: "retired_at" in g ? g.retired_at : null,
     revoked: 0,
     created_at: 1,
+    placeholder: 0,
   };
 }
 
@@ -4543,8 +4552,6 @@ interface FakeRepoRow {
   readonly id: number;
   readonly owner_id: number;
   readonly name: string;
-  /** Its visibility now (public when not said), for the reads that ask for it. */
-  readonly visibility?: "public" | "private" | "internal" | undefined;
 }
 
 function directoryRows(
@@ -4581,10 +4588,7 @@ function directoryRows(
     const ids = jsonParam(params);
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
-      if (o === undefined || !ids.includes(r.id)) return [];
-      return sql.includes("r.visibility")
-        ? [{ ...repoRow(r, o), visibility: r.visibility ?? "public" }]
-        : [repoRow(r, o)];
+      return o !== undefined && ids.includes(r.id) ? [repoRow(r, o)] : [];
     });
   }
   if (sql.includes("FROM json_each(?) p"))

@@ -28,9 +28,11 @@ const PAGES_FORWARD = 3;
  *  (relative to apps/web/src/pages, as the pages are). */
 const ISLAND_FILE = "../components/docs/DocsHeader.astro";
 const SPENT_FILE = "../components/standing/Spent.astro";
+const ISSUE_SPENT_FILE = "../components/standing/IssueSpent.astro";
 const ISLANDS = new Map([
   ["/_server-islands/DocsHeader", ISLAND_FILE],
   ["/_server-islands/Spent", SPENT_FILE],
+  ["/_server-islands/IssueSpent", ISSUE_SPENT_FILE],
 ]);
 
 /**
@@ -93,7 +95,7 @@ export const CEILINGS: Record<string, number> = {
   // card's blob read and the commit, and redirects before the README; Start a project adds POST
   // /projects. Filters, swimlanes and the list are drawn from the same board read.
   "[owner]/[repo]/projects/index.astro": 9,
-  "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), what someone said to a guess (only when someone has) and the one just sent, plus the shell's fixed calls
+  "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), the last few days' comments, for what the viewer asked their agents (only when signed in and some agent has said something here), plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
   // assignee is), the file rendered, plus the shell's fixed calls: 9. A post that's made redirects (the
@@ -227,6 +229,9 @@ export const CEILINGS: Record<string, number> = {
   // What agents spent on a repository's issues, Standing's island (program #389): the shell's two,
   // the Repo's rows (1), one readers ask per owner, at most 2, and the agents' names (2).
   [SPENT_FILE]: 7,
+  // "Spent on this" in an issue's sidebar, the same reads for one issue: the shell's two, its rows
+  // (1), one readers ask per owner, at most 2, and the agents' names (2).
+  [ISSUE_SPENT_FILE]: 7,
   // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
   "join/claim.astro": 3,
   "join/refused.astro": 2,

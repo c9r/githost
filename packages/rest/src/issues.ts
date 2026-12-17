@@ -33,14 +33,15 @@ import {
   type Page,
   type PageQuery,
 } from "./page.ts";
+import { RENDER_CALLS, withBodyHtml, withOneBodyHtml } from "./rendered.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   createIssue: 3,
-  getIssue: 3,
+  getIssue: 3 + RENDER_CALLS,
   editIssue: 3,
   createComment: 3,
-  listComments: 3,
+  listComments: 3 + RENDER_CALLS,
   createReaction: 3,
   createLabel: 2,
   createMilestone: 3,
@@ -222,11 +223,14 @@ export async function getIssue(
   owner: string,
   name: string,
   number: number,
+  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
+  html = false,
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const issue = await IssuesClient.get(collab(deps), repo.id, number);
-  return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+  const shaped = issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+  return await withOneBodyHtml(deps, repo, shaped, issue.body, html);
 }
 
 const STATES = ["open", "closed"] as const;
@@ -301,6 +305,8 @@ export async function listComments(
   name: string,
   number: number,
   q: PageQuery,
+  /** GitHub's `Accept: …html+json`: each body rendered too, as `body_html` (≤3 calls more). */
+  html = false,
 ): Promise<Page<ReturnType<typeof commentShape>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
@@ -316,7 +322,13 @@ export async function listComments(
     ...viewerIds(deps, page.items),
   ]);
   return {
-    items: page.items.map((c) => commentFor(deps, s, c)),
+    items: await withBodyHtml(
+      deps,
+      repo,
+      page.items.map((c) => commentFor(deps, s, c)),
+      page.items.map((c) => c.body),
+      html,
+    ),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
 }
@@ -874,7 +886,6 @@ export async function importIssue(
     collab(deps),
     repo.id,
     path,
-    flag(b, "partial") ?? false,
   );
   return { issue: await shapedIssue(deps, repo, issue), status };
 }
@@ -971,6 +982,7 @@ function sourceShape(s: Shaping, source: Issues.Source) {
       number,
       title: source.title,
       state: source.state,
+      closed_at: source.closedAt === null ? null : iso(source.closedAt),
       url: `${api}/issues/${number}`,
       html_url: `${s.origin}/${s.repo.owner}/${s.repo.name}/${source.isPull === true ? "pull" : "issues"}/${number}`,
       ...(source.isPull === true

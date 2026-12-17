@@ -266,7 +266,17 @@ export function client(
     opts?: ReqOptions,
   ): Promise<T> => {
     const r = await req(method, path, opts);
-    return (r.status === 204 ? null : await r.json()) as T;
+    if (r.status === 204) return null as T;
+    // A body that isn't JSON says which call answered it, and how: on 2026-12-17 one arrived
+    // missing its start, and the error alone named none of this.
+    const text = await r.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch (e) {
+      throw new Error(
+        `${method} ${path} → ${String(r.status)}, ${String(text.length)} characters (content-length ${r.headers.get("content-length") ?? "unset"}, content-encoding ${r.headers.get("content-encoding") ?? "none"}): ${(e as Error).message}`,
+      );
+    }
   };
   return { base, req, json };
 }

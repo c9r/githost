@@ -173,7 +173,6 @@ function fakes(
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
         removeStatus: () => Promise.resolve(),
-        markAnswered: () => Promise.resolve(),
         audit: async (home, { origin, copies }) => {
           if (!tenant.audits) throw new Error("tenant unreachable");
           for (const { entry } of copies)
@@ -216,6 +215,7 @@ function fakes(
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
         },
+        placeholders: () => Promise.resolve(new Map()),
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         // Every account asked about is an agent named `person/scout`.
         logins: async (ids) => new Map(ids.map((id) => [id, "person/scout"])),

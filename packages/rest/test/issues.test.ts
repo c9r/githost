@@ -74,6 +74,18 @@ void describe("issues", () => {
     );
   });
 
+  void it("adds the body as HTML when it's asked for, an empty one without rendering", async () => {
+    const { deps, counts } = world(mona);
+    const one = await getIssue(deps, "mona", "kiosk", 1, true);
+    assert.equal(one.body ?? "", "");
+    assert.equal(one.body_html, "");
+    assert.equal(counts.code, 0);
+    assert.equal(
+      "body_html" in (await getIssue(deps, "mona", "kiosk", 1)),
+      false,
+    );
+  });
+
   void it("reads and edits an issue: state and state_reason in GitHub's words", async () => {
     const { deps, collabCalls } = world(mona);
     const got = await getIssue(deps, "mona", "kiosk", 1);

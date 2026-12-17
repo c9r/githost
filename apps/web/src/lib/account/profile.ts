@@ -400,6 +400,11 @@ export interface AgentProfile {
   readonly halt: AgentHalt | null;
   /** It was retired: its page reads as it was left, and nothing on it acts. Null while it works. */
   readonly retired: AgentRetired | null;
+  /**
+   * A placeholder for an identity from before githost (an import's author): retired from the start,
+   * it never acted here, and its page says so rather than reading as an agent that worked.
+   */
+  readonly imported: boolean;
   readonly cascade: Agents.Cascade | null;
   readonly narrowed: readonly Narrowed[];
   /** Its repositories on the first page its home lists; `more`: there are more. */
@@ -468,8 +473,6 @@ export type StreamEntry =
       readonly text: string;
       /** One belief each, as it put them. */
       readonly assuming: readonly string[];
-      /** Which of them someone has answered since, by place in `assuming` from 1. */
-      readonly answered: readonly number[];
       /** The issue it's on, by its repository's name now; null for none, or one the viewer doesn't read. */
       readonly issue:
         | { readonly repo: string; readonly number: number }
@@ -971,6 +974,7 @@ export async function agentProfile(
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
     chain: chain.map(loginOf),
     stopped: creatorLeft === null ? null : { org: loginOf(creatorLeft.orgId) },
+    imported: account.placeholder,
     retired:
       tree.retired === null
         ? null
@@ -1127,7 +1131,6 @@ export async function agentProfile(
                     at: e.at,
                     text: e.status.text,
                     assuming: e.status.assuming,
-                    answered: e.status.answered.map((m) => m.n),
                     issue:
                       on === null || repoName === undefined || !reads(repoName)
                         ? null

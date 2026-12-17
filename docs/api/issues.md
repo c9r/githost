@@ -390,9 +390,8 @@ keeps an index, empty, so the push that adds its first one is told of. A pass te
 50 issues and compares at most 20 columns: the rest change the index silently.
 
 The same pass sends one `githost.record` event per push to the feed, with what it did:
-`{issues: {opened, moved, closed, assigned, commented}, decisions: {asked, answered}, notes,
-paths}`. `moved` is a change of column other than closing; `notes` counts Markdown files added or
-changed outside the issue and decision folders and `.githost/` (on the default branch); `paths` names
+`{issues: {opened, moved, closed, assigned, commented}, notes, paths}`. `moved` is a change of column other than closing; `notes` counts Markdown files added or
+changed outside the issue folders and `.githost/` (on the default branch); `paths` names
 up to 5 of the files counted. It's sent only when one agent pushed since the last pass (its
 actor), and only when something counted. None of this costs a request: the pass appends the
 events in its own transaction, and they leave with the repository's next outbox flush.
@@ -442,7 +441,7 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
 
 ### Importing an issue file: `POST /api/v3/repos/:owner/:repo/issues/import`
 
-`{path, partial}` makes the issue file at `path`, on the default branch, a numbered issue. It keeps the
+`{path}` makes the issue file at `path`, on the default branch, a numbered issue. It keeps the
 number the file holds. Only a repository admin may do it. The caller names the file and nothing
 else; githost reads the rest from its own record of the file and from the repository's history:
 
@@ -461,9 +460,15 @@ Each part is credited by the commit it came from:
    email to one of the owner's agents (`owner/name`). It counts only when the commit that last
    changed it is a person's own, pushed by them, and that person is the repository's owner or an
    owner of the organization that is. A mapping that fails that, or names what isn't the owner's
-   agent, refuses the import (409) rather than being half taken. At most 100 identities (413).
-3. Otherwise the part is credited to nobody (ghost). A commit carried in by someone else's push, as a
-   history move carries every older commit, lands here unless the mapping names it.
+   agent, refuses the import (409) rather than being half taken. At most 100 identities (413). It
+   maps only commits githost recorded pushed at or before the mapping's own push: an email is
+   anyone's to write in a later commit.
+3. Otherwise, a commit by a legacy agent address, `<name>@agents.invalid`, is credited to the owner's
+   imported identity of that name, a placeholder agent (`POST /api/v3/orgs/:org/agents/placeholders`),
+   never to a real agent of the name. Only for commits githost recorded pushed before the import
+   began, by the repository's owner or one of the owner's own agents.
+4. Otherwise the part is credited to nobody (ghost). A commit carried in by someone else's push, as a
+   history move carries every older commit, lands here unless the mapping or a placeholder names it.
 
 The identity the commit named is kept beside the part either way. An imported issue and each
 imported comment carry `imported_from`: `{path (the issue's only), sha, identity, credit, mapped_in}`,
@@ -489,10 +494,7 @@ at its commit.
 An import announces nothing: no notification, subscription, webhook or feed entry. A file whose
 history and comments together pass 100 commits is refused (413), never cut short.
 
-Until the rest of the import is in (an identity from before githost credited to its organization's
-imported identity, a placeholder agent of the same name), an import must say
-`partial: true` (422 without), and no real repository should be imported, since an import is final.
-Once imported, the path is never numbered again, so the file can be deleted when every issue is in.
+An import is final. Once imported, the path is never numbered again, so the file can be deleted when every issue is in.
 
 ### Numbers for issue files
 

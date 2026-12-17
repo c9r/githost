@@ -12,7 +12,7 @@ import type { Named } from "@githost/directory/read";
 import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
 import * as TenantClient from "@githost/repo/tenant";
-import { answeredOf, iso, loginOf } from "./collab-kit.ts";
+import { iso, loginOf } from "./collab-kit.ts";
 import type { ToolContext } from "./tool.ts";
 
 const { Status } = TenantClient;
@@ -290,14 +290,12 @@ function aroundView(near: Near | null, named: Named): Record<string, unknown> {
             issue: issueOf(own),
             at: iso(own.at),
             assuming: own.assuming,
-            ...answeredOf(own),
             ...(earlier === null
               ? {}
               : {
                   earlier: {
                     at: iso(earlier.at),
                     assuming: earlier.assuming,
-                    ...answeredOf(earlier),
                   },
                 }),
           },

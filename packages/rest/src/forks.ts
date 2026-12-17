@@ -4,7 +4,8 @@
 // borrows its parent's packs (repo's forks.md), so a fork answers at once, 202, its refs past the
 // first page still copying.
 
-import { repoByName, reposByIds, reposNowByIds } from "@githost/directory/read";
+import { repoByName, reposByIds } from "@githost/directory/read";
+import { readable as readReadable } from "@githost/repo/reads";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import { iso } from "@githost/github-shapes/time";
 import type { Account } from "@githost/github-shapes/users";
@@ -21,7 +22,7 @@ import { found, readable, related, type RepoFound } from "./repos.ts";
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   createFork: 7,
-  listForks: 3,
+  listForks: 4,
   mergeUpstream: 3,
 } as const;
 
@@ -139,7 +140,8 @@ export type ForkShape = ReturnType<typeof forkShape>;
  * `GET /repos/:owner/:repo/forks?sort=newest&per_page=`: the parent's direct forks the caller may
  * see (public, or its own), newest first, a page at a time with Link's next. Only `newest` is
  * kept in order (repo's keyset), so another sort is refused, never approximated. Calls: directory
- * repoByName (1), the parent's GET /forks (1), the forks as the directory has them now (1).
+ * repoByName (1), the parent's GET /forks (1), which of the forks the caller reads (repo's readable, 1) beside the
+ * directory's owners and names (1).
  */
 export async function listForks(
   deps: Deps,
@@ -160,31 +162,41 @@ export async function listForks(
     cursor: cursor ?? null,
   });
   // The parent's rows are snapshots from when each fork was made: a later transfer, rename or
-  // change of visibility never reaches them. The parent let this caller see each row by the row
-  // (public, or the caller its owner or maker); the directory says what the fork is now. A fork
-  // public now is listed where it lives now. One not public now is listed only where the parent's
-  // grant still holds: the same owner, and either a row the parent showed for the caller's own
-  // reasons (not public when made) or the caller its owner.
-  const now = await reposNowByIds(
-    deps.directory,
-    page.forks.map((f) => f.repoId),
-  );
-  const viewer = deps.viewer?.accountId;
+  // change of visibility never reaches them. So each is judged as it is now, in two reads made
+  // together: the repositories the caller reads (repo's readable, which says each one's owner, name
+  // and visibility now), and the directory's owners. A fork the caller reads is listed as it is
+  // now. One it doesn't read is listed only on the parent's own grant to its owner or maker: a row
+  // that wasn't public when made, whose owner is still the one it was made under. A fork made
+  // public since would be read; one made private since, or moved, is left out.
+  const ids = page.forks.map((f) => f.repoId);
+  const [seen, rows] = await Promise.all([
+    ids.length === 0
+      ? Promise.resolve({ found: [] })
+      : readReadable(deps.reads, { names: [], ids }),
+    reposByIds(deps.directory, ids),
+  ]);
+  const reads = new Map(seen.found.map((x) => [x.repo.repoId, x.repo]));
   const items: ForkShape[] = [];
   for (const f of page.forks) {
-    const d = now.get(f.repoId);
+    const d = rows.get(f.repoId);
     if (d === undefined) continue;
-    const listed =
-      d.visibility === "public" ||
-      (d.ownerId === f.ownerId &&
-        (f.visibility !== "public" || viewer === d.ownerId));
-    if (!listed) continue;
+    const r = reads.get(f.repoId);
+    if (r !== undefined) {
+      items.push(
+        forkShape(
+          deps,
+          { id: d.ownerId, login: d.owner, type: d.ownerType },
+          { ...f, name: d.name, visibility: r.visibility },
+        ),
+      );
+      continue;
+    }
+    // Not read now: the parent's grant to its maker, for an agent whose fork landed in an account its
+    // own grant doesn't reach (forks-mine-1). It shows only what the maker knew when it made the fork:
+    // the row's name and owner, never a rename since.
+    if (f.visibility === "public" || d.ownerId !== f.ownerId) continue;
     items.push(
-      forkShape(
-        deps,
-        { id: d.ownerId, login: d.owner, type: d.ownerType },
-        { ...f, name: d.name, visibility: d.visibility },
-      ),
+      forkShape(deps, { id: d.ownerId, login: d.owner, type: d.ownerType }, f),
     );
   }
   return {

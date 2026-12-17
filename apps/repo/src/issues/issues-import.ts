@@ -17,9 +17,6 @@
 // - Nothing is announced: no subscription, notification, webhook or feed entry. An assignee is
 //   history, as the file named them, and nobody is asked to act.
 //
-// Until the body's later commits are walked, an import must say `partial: true` (projects-ux: an
-// import is final, so a real repository waits for the full body).
-//
 // Idempotent by number: importing a file already imported answers the issue and writes nothing.
 // Only a repository admin may import. Bounds: can() 1, then for a file not yet imported its history
 // (1 engine read) and its comment folder's (1, when it has comments), its text when it was added
@@ -33,7 +30,6 @@ import { parse as parseYaml } from "yaml";
 import * as AuditActs from "../audit/audit-acts.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
-import * as RecordFeed from "../record/record-feed.ts";
 import * as RecordOps from "../record/record-ops.ts";
 import * as RecordPeople from "../record/record-people.ts";
 import * as RecordSql from "../record/record-sql.ts";
@@ -107,6 +103,7 @@ function creditor(
   sql: Repo.Context["sql"],
   commits: ReadonlyMap<string, CodeEngineCommit>,
   mapping: Mapping | undefined,
+  placeholders: Placeholders,
 ): (sha: string | null, fallback: string) => Credited {
   const pushes = ProvenanceSql.selectCommitPushes(sql, [...commits.keys()]);
   return (sha, fallback) => {
@@ -139,8 +136,7 @@ function creditor(
       };
     // Step 2: the owner's mapping names the identity's email, for a commit githost recorded pushed by
     // the mapping's own push (rev-auth): one written later under the same email is anyone's, and
-    // one with no push recorded is nobody's. Step 3 (the owner's imported identity of the name) waits
-    // on the directory's read of placeholders.
+    // one with no push recorded is nobody's.
     const mapped =
       mapping === undefined || push === undefined || push.at > mapping.cutoff
         ? undefined
@@ -154,6 +150,31 @@ function creditor(
         at: c.author.at,
         mappedIn: mapping.sha,
       };
+    // Step 3: the owner's imported identity (a placeholder agent) of the commit's bare agent name,
+    // for a commit githost recorded pushed before the import began, by the owner itself or one of its
+    // own agents (projects-ux, by id from the push row: no read): one written under the name since is
+    // anyone's, and one an outsider with write access pushed doesn't borrow a legacy name.
+    const name = AGENT_NAME.exec(c.author.email.trim().toLowerCase())?.[1];
+    const ownPush =
+      push !== undefined &&
+      (push.agentId === placeholders.ownerId ||
+        push.ownerId === placeholders.ownerId);
+    const placeholder =
+      name === undefined ||
+      push === undefined ||
+      !ownPush ||
+      push.at >= placeholders.before
+        ? undefined
+        : placeholders.to.get(name);
+    if (placeholder !== undefined)
+      return {
+        actor: { accountId: placeholder, ownerId: placeholders.ownerId },
+        credit: "placeholder",
+        source,
+        sha: c.oid,
+        at: c.author.at,
+        mappedIn: null,
+      };
     return {
       actor: GHOST,
       credit: "ghost",
@@ -163,6 +184,51 @@ function creditor(
       mappedIn: null,
     };
   };
+}
+
+/** A legacy agent's address, `<name>@agents.invalid`: its bare name. */
+const AGENT_NAME = /^([a-z0-9][a-z0-9-]{0,38})@agents\.invalid$/;
+
+/** The owner's imported identities the commits name, and the push time a commit must precede. */
+interface Placeholders {
+  readonly ownerId: Repo.AccountId;
+  readonly to: ReadonlyMap<string, Repo.AccountId>;
+  readonly before: number;
+}
+
+/**
+ * The owner's placeholder agents for the bare agent names the commits' authors carry (resolver step
+ * 3): one directory read, none when no commit names one. Only placeholders, never a real agent of
+ * the name (DirectoryPort.placeholders). Past MAX_OWNER_NAMES names, 413: never some named and the
+ * rest left to ghost.
+ */
+async function placeholdersOf(
+  context: Repo.Context,
+  commits: Iterable<CodeEngineCommit>,
+  before: number,
+): Promise<Placeholders> {
+  const { ownerId } = context.entity;
+  const names = [
+    ...new Set(
+      [...commits].flatMap((c) => {
+        const n = AGENT_NAME.exec(c.author.email.trim().toLowerCase())?.[1];
+        return n === undefined ? [] : [n];
+      }),
+    ),
+  ];
+  if (names.length > DirectoryPort.MAX_OWNER_NAMES)
+    fail(
+      413,
+      "too-large",
+      "more than " +
+        String(DirectoryPort.MAX_OWNER_NAMES) +
+        " identities from before githost",
+    );
+  const to =
+    names.length === 0
+      ? new Map<string, Repo.AccountId>()
+      : await context.ports.directory.placeholders(ownerId, names);
+  return { ownerId, to, before };
 }
 
 /** The default branch's tip. */
@@ -363,17 +429,8 @@ async function importIssue(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   path: string,
-  partial: boolean,
   now: number,
 ): Promise<Imported> {
-  // The body's later commits (the opener's edits, others' notes and rewrites) aren't walked yet, and
-  // an import is final: until they are, only an import that says it knows this is taken.
-  if (!partial)
-    fail(
-      422,
-      "unsupported",
-      "importing doesn't carry an issue's later edits yet; send partial: true to import the text as it was opened",
-    );
   if (!IssuesOps.atLeast(acting, "admin"))
     fail(403, "forbidden", "importing issues needs admin access");
   const { context } = access;
@@ -400,7 +457,12 @@ async function importIssue(
     );
   const read = await readFile(context, path, row.title, comments.length);
   const mapping = await mappingOf(access, tipOf(context));
-  const front = RecordFeed.frontOf(row.front);
+  const placeholders = await placeholdersOf(
+    context,
+    read.commits.values(),
+    now,
+  );
+  const front = RecordSql.frontOf(row.front);
   const keys = RecordOps.issueKeysOf(
     sql,
     row.project,
@@ -433,7 +495,7 @@ async function importIssue(
       now_ === undefined
         ? IssuesImportSql.allocateImported(sql, path, now)
         : (IssuesImportSql.claimNumber(sql, now_.number), now_.number);
-    const credit = creditor(sql, read.commits, mapping);
+    const credit = creditor(sql, read.commits, mapping, placeholders);
     const opened = credit(read.opening.oid, "");
     const history = RecordSql.selectHistory(sql, path);
     const stateOf = (v: string | readonly string[] | null | undefined) =>
@@ -632,6 +694,11 @@ async function step(
     );
   const next = oldestFirst[at + 1];
   const mapping = next === undefined ? undefined : await mappingOf(access, tip);
+  const placeholders = await placeholdersOf(
+    context,
+    next === undefined ? [] : [next],
+    walk.at,
+  );
   if (next === undefined) {
     context.storage.transactionSync(() =>
       IssuesImportSql.updateWalk(
@@ -667,6 +734,7 @@ async function step(
         sql,
         new Map([[next.oid, next]]),
         mapping,
+        placeholders,
       )(next.oid, "");
       const opener = IssuesImportSql.selectCredits(sql, walk.number).find(
         (c) => c.part === "issue/" + String(walk.number),

@@ -16,7 +16,7 @@
 //
 // Every fault ends the stream in an error, which git's Worker says on band 3 ("cut short; fetch
 // again"): a part missing, a length other than planned, a total or trailer that doesn't add up, a
-// failed build, the follow lost, or past FOLLOW_CAP_MS. Never a short pack that looks whole.
+// failed build, the follow lost, or past FOLLOW_CAP_MS waiting on the build. Never a short pack that looks whole.
 import type {
   R2Bucket,
   R2ObjectBody,
@@ -47,17 +47,70 @@ const FOLLOW_LINE_BYTES = 2 << 20;
 /** A pack's trailer: the SHA-1 of what came before it. */
 const TRAILER_BYTES = 20;
 
+/** A clone's flight's parts: `flights/<repo>/<hash>`, the engine's FLIGHT_PATH. */
+export function flightPrefix(repo: string, hash: string): string {
+  return `flights/${repo}/${hash}`;
+}
+
+/**
+ * Part n's R2 key: a flight's parts lie under its own `flights/` prefix; a cover's are lasting pack
+ * objects, under `packs/` as every stored pack is (packstore.ts packKey, concat's readStored).
+ */
+export function partKey(prefix: string, n: number): string {
+  return prefix.startsWith("flights/")
+    ? `${prefix}/${String(n)}`
+    : `packs/${prefix}/${String(n)}`;
+}
+
+/** The two shapes a follow's parts may have, each under `repo`'s own name. */
+const FLIGHT_HASH = /^[0-9a-f]{64}$/;
+const COVER_NAME =
+  /^cover-[0-9]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Whether `prefix` names parts of `repo`'s own: its flight's, `flights/<repo>/<64 hex>`, or a
+ * cover's, `<repo>/cover-<ms>-<uuid>`. An authority boundary: a follow reads only what this says.
+ */
+export function ownPrefix(repo: string, prefix: string): boolean {
+  const flight = `flights/${repo}/`;
+  if (prefix.startsWith(flight))
+    return FLIGHT_HASH.test(prefix.slice(flight.length));
+  const cover = `${repo}/`;
+  return (
+    prefix.startsWith(cover) && COVER_NAME.test(prefix.slice(cover.length))
+  );
+}
+
 /** Why a followed pack was cut short: said to git on band 3. */
 export class FollowError extends Error {}
+
+/**
+ * A cover's follow that ended before its pack began (`once`): the engine never knew its flight, or
+ * its build failed or was cut before a byte. Nothing of the pack was said, so RepoService plans the
+ * clone again (git-service.ts), as it did before covers were followed, rather than cut it.
+ */
+export class NotFollowed extends Error {}
 
 export interface Follow {
   /** The packs bucket: parts are read from it, nothing written. */
   bucket: Pick<R2Bucket, "get">;
-  /** The repository's storage key (`r7`): its flights are under `flights/<repo>/`. */
+  /** The repository's storage key (`r7`): whose objects the follow may read, and nothing else. */
   repo: string;
+  /**
+   * Where the pack's parts are, `<prefix>/<n>`: a clone's flight, `flights/<repo>/<hash>`
+   * (flightPrefix), or a cover built as one, `<repo>/cover-<ms>-<uuid>` (cover-flight.md). Checked
+   * as the repository's own before any read (ownPrefix): a wait line can't point a follow elsewhere.
+   */
+  prefix: string;
   plan: FlightPlan;
   /** Open the follow from part `from`: the engine's NDJSON events, or "unknown". */
   open: (from: number) => Promise<CfReadableStream<Uint8Array> | "unknown">;
+  /**
+   * A cover's follow (cover-flight.md): an engine that still doesn't know the flight after one open
+   * (it waits COVER_FOLLOW_WAIT for it) isn't asked again, and anything that ends the follow before
+   * the pack's first byte is NotFollowed (followAnswer), so the clone is planned again.
+   */
+  once?: true;
   now?: (() => number) | undefined;
   sleep?: ((ms: number) => Promise<void>) | undefined;
 }
@@ -134,6 +187,15 @@ export function followAnswer(
           }
           c.enqueue(r.value);
         } catch (e) {
+          // A cover's follow that ended before its pack: nothing said that a new plan can't follow.
+          if (f.once === true && !packed)
+            return c.error(
+              e instanceof NotFollowed
+                ? e
+                : new NotFollowed(e instanceof Error ? e.message : String(e), {
+                    cause: e,
+                  }),
+            );
           // In pack mode before the error, so git's Worker says it on band 3 whatever it does with a
           // line that breaks.
           if (!packed) {
@@ -169,6 +231,9 @@ interface Alive {
  */
 export const KEEPALIVE_MS = 5_000;
 
+/** How much of a part is left to relay when the next part's GET starts. */
+export const PREFETCH_BYTES = 8 * 1024 * 1024;
+
 interface End {
   total: number;
   trailer: string;
@@ -188,8 +253,17 @@ async function* follow(
   const now = f.now ?? Date.now;
   const sleep =
     f.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const until = now() + FOLLOW_CAP_MS;
-  const key = (n: number): string => `flights/${f.repo}/${f.plan.hash}/${n}`;
+  /**
+   * Time spent waiting on the build, in take(): FOLLOW_CAP_MS bounds it, never the relay. A client
+   * that reads a big pack slowly takes as long as it takes; only the wait for parts the build hasn't
+   * stored yet is the build's, and an event already sent answers at once, adding nothing.
+   */
+  let waited = 0;
+  if (!ownPrefix(f.repo, f.prefix))
+    throw new FollowError(
+      `the pack's parts aren't this repository's (${f.prefix})`,
+    );
+  const key = (n: number): string => partKey(f.prefix, n);
   /** The highest part seen stored, in order. */
   let stored = -1;
   let end: End | undefined;
@@ -200,6 +274,8 @@ async function* follow(
   /** GETs of a part R2 didn't have yet, once the engine forgot the flight. */
   let misses = 0;
   let events: Lines | "unknown" | "cut" = await opened(f, 0);
+  /** Whether the engine has said anything of the flight but that it's there (`{}`). */
+  let known = false;
   let ahead: { n: number; got: Promise<R2ObjectBody | null> } | undefined;
   let gets = 0;
   /** The last count yielded, so a count the engine says again isn't said again. */
@@ -222,10 +298,23 @@ async function* follow(
 
   /** One event: from the follow, opened again when it's cut, or from R2 once it's unknown. */
   const take = async (): Promise<Event> => {
-    if (now() > until)
+    const t0 = now();
+    try {
+      return await event();
+    } finally {
+      waited += now() - t0;
+    }
+  };
+
+  const event = async (): Promise<Event> => {
+    if (waited > FOLLOW_CAP_MS)
       throw new FollowError(
         `the pack took longer than ${String(FOLLOW_CAP_MS / 60_000)} minutes to build`,
       );
+    // A cover's flight the engine never knew: a cover job that was busy, lost or failed before its
+    // build began. Its waiters plan again rather than wait out every reopen (rev-eng).
+    if (f.once === true && !known && (events === "cut" || events === "unknown"))
+      throw new NotFollowed("the engine never knew this cover's flight");
     if (events === "cut") {
       if (reopens >= FOLLOW_REOPENS)
         throw new FollowError(
@@ -242,7 +331,9 @@ async function* follow(
       events = "cut";
       return { kind: "quiet" };
     }
-    return eventOf(read.value, stored);
+    const e = eventOf(read.value, stored);
+    if (e.kind !== "quiet") known = true;
+    return e;
   };
 
   /**
@@ -290,7 +381,7 @@ async function* follow(
     return get(n);
   };
 
-  /** The next part's GET, started while this one relays, so a part costs no round trip. */
+  /** The next part's GET, started near this one's end (PREFETCH_BYTES), so a part costs no round trip. */
   const prefetch = (): void => {
     const n = next + 1;
     if (ahead !== undefined || n > stored) return;
@@ -363,7 +454,6 @@ async function* follow(
           trailer: meta.trailer,
           parts: next + 1,
         };
-      prefetch();
       const planned = flightPartSize(f.plan, next);
       if (got.size !== planned) {
         // Only the last part runs short of its plan: relayed once the end says it is the last.
@@ -403,6 +493,11 @@ async function* follow(
           read += chunk.byteLength;
           if (read > got.size)
             throw new FollowError(`part ${String(next)} runs past its length`);
+          // The next part's GET once this one is nearly relayed, if it's known stored by then: its
+          // round trip hidden behind the last PREFETCH_BYTES, never a body left unread while a slow
+          // client takes this one. Events are read only as parts are needed, so that's seldom (the
+          // end known, a reopen); otherwise the next part costs one round trip, which is all.
+          if (got.size - read <= PREFETCH_BYTES) prefetch();
           counted(chunk);
           yield chunk;
         }
@@ -435,7 +530,7 @@ async function opened(
       : new Lines(events, FOLLOW_LINE_BYTES);
   } catch (e) {
     console.log(
-      `follow ${f.repo}/${f.plan.hash}: open from ${String(from)} failed: ${e instanceof Error ? e.message : String(e)}`,
+      `follow ${f.prefix}: open from ${String(from)} failed: ${e instanceof Error ? e.message : String(e)}`,
     );
     return "cut";
   }
@@ -541,4 +636,35 @@ function whole(end: End, relayed: number, tail: Uint8Array): void {
   const hex = [...tail].map((b) => b.toString(16).padStart(2, "0")).join("");
   if (end.total > 0 && hex !== end.trailer)
     throw new FollowError("the pack's trailer isn't the one the engine built");
+}
+
+/**
+ * `primary`'s bytes, or, when it fails with NotFollowed (before any of its pack was said), the
+ * bytes of `fallback()`. Any other failure ends the answer, as it would have.
+ */
+export function orElse(
+  primary: ReadableStream<Uint8Array>,
+  fallback: () => Promise<ReadableStream<Uint8Array>>,
+): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> = primary.getReader();
+  let fell = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      // Until a chunk or the end: a pull that enqueues nothing isn't called again.
+      for (;;) {
+        try {
+          const r = await reader.read();
+          if (r.done) return c.close();
+          return c.enqueue(r.value);
+        } catch (e) {
+          if (fell || !(e instanceof NotFollowed)) return c.error(e);
+          fell = true;
+          reader = (await fallback()).getReader();
+        }
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
 }
