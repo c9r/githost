@@ -24,6 +24,7 @@ import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
+import * as ProjectItemsGate from "../project-items/project-items-gate.ts";
 import * as RecordEvent from "../events/record.ts";
 import type * as Events from "../events/events.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -164,6 +165,16 @@ function emit(
   mentions?: readonly Repo.AccountId[],
   teamMentions?: Notify.TeamMentions,
 ): void {
+  // The path rule, on every write to an issue (its own events, and its comments' by `issue`): in
+  // the write's transaction, so a refusal leaves nothing written.
+  const issue =
+    subject.kind === "issue" || subject.kind === "pull"
+      ? Number(subject.id)
+      : typeof payload["issue"] === "number"
+        ? payload["issue"]
+        : undefined;
+  if (issue !== undefined)
+    ProjectItemsGate.mayWriteIssue(access.context.sql, acting?.paths, issue);
   RecordEvent.event(
     access.context,
     {

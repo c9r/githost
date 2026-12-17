@@ -28,6 +28,10 @@ const MOST: Readonly<Record<string, number>> = {
   CreateProjectV2: 3,
   // The issue's repository opened (2), its issue read (2).
   GetIssueOrPullRequest: 4,
+  // gh issue view / gh pr view: the repository opened (2), the issue read (2), its Projects
+  // (issueProjectItems: its Repo, the directory's rows, the owner's Tenant) (3).
+  IssueProjectItems: 7,
+  PullRequestProjectItems: 7,
   // The content's repository opened (2), the Project's one write (1).
   AddItem: 3,
   // The Project's one write.
@@ -63,8 +67,33 @@ describe("gh project's GraphQL", () => {
     });
   }
 
-  it("has every operation gh project sent in its catalog", () => {
+  it("has every operation gh project (and gh issue view's Projects) sent in its catalog", () => {
     expect([...seen].sort()).toEqual(Object.keys(MOST).sort());
+  });
+
+  it("answers an issue's items' Status from its Repo, and refuses what only each Project has", () => {
+    const ask = (item: string) => {
+      const { doc, op } = operation(
+        'query{repository(owner:"mona",name:"pin"){issue(number:1){projectItems(first:100){nodes{' +
+          item +
+          "}}}}}",
+      );
+      return planOf(schema, doc, op, {}).errors.map(
+        (e) => e.extensions["type"],
+      );
+    };
+    expect(
+      ask(
+        'id project{id title} status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{optionId name}}',
+      ),
+    ).toEqual([]);
+    expect(ask("content{__typename}")).toContain("RESOURCE_LIMITS_EXCEEDED");
+    expect(ask('fieldValueByName(name:"Due"){__typename}')).toContain(
+      "RESOURCE_LIMITS_EXCEEDED",
+    );
+    expect(ask("project{fields(first:5){nodes{__typename}}}")).toContain(
+      "RESOURCE_LIMITS_EXCEEDED",
+    );
   });
 
   it("refuses a Project's fields read on every Project of a list", () => {
@@ -74,5 +103,29 @@ describe("gh project's GraphQL", () => {
     expect(
       planOf(schema, doc, op, {}).errors.map((e) => e.extensions["type"]),
     ).toContain("RESOURCE_LIMITS_EXCEEDED");
+  });
+
+  it("plans a Project's views as one read, and refuses them on every Project of a list", () => {
+    const plan = (q: string) => {
+      const { doc, op } = operation(q);
+      return planOf(schema, doc, op, {});
+    };
+    const one = plan(
+      'query{organization(login:"acme"){projectV2(number:1){views(first:20){nodes{id number name layout filter fields(first:20){nodes{... on ProjectV2Field{name}}} verticalGroupByFields(first:1){nodes{... on ProjectV2SingleSelectField{name options{name}}}} sortByFields(first:5){nodes{direction field{... on ProjectV2Field{name}}}}}} board:view(number:2){name layout}}}}',
+    );
+    expect(one.errors.map((e) => e.message)).toEqual([]);
+    // account (1), projectByNumber (2), projectViews (1) for each of views and view: the plan
+    // charges each selection, though the two share one read when they run.
+    expect(one.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 5);
+    expect(
+      plan(
+        'query{user(login:"mona"){projectsV2(first:30){nodes{views(first:5){nodes{name}}}}}}',
+      ).errors.map((e) => e.extensions["type"]),
+    ).toContain("RESOURCE_LIMITS_EXCEEDED");
+    const write = plan(
+      'mutation{createProjectV2View(input:{projectId:"PVT_x",name:"Board",layout:BOARD_LAYOUT}){projectV2View{id number layout project{title}}}}',
+    );
+    expect(write.errors.map((e) => e.message)).toEqual([]);
+    expect(write.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 1);
   });
 });

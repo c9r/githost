@@ -99,7 +99,8 @@ fn spec_of(wants: Vec<ObjectId>, haves: Vec<ObjectId>) -> FetchSpec {
 }
 
 /// The `cover` job: the pack of what `roots` reach beyond `haves`, less what `exclude`'s index lists,
-/// stored at `key`, with its index beside it when `index`. → `{key, objects, bytes}`.
+/// stored at `key`, with its index beside it when `index`. → `{key, objects, bytes, ms}`, `ms`
+/// its time filling packs, waiting for the gate and building.
 pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let r: CoverReq = serde_json::from_slice(body)?;
     if !valid_cover_key(&r.key, repo) {
@@ -129,7 +130,14 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
     let held = |id: &ObjectId| base.as_ref().is_some_and(|idx| idx.lookup(id).is_some());
     // The gate (flight.rs), once the fill has given its permit back: a cover is a whole clone's
     // pack, weighed as one. A job, so it waits as long as it takes.
-    let _permit = crate::flight::builds().admit(crate::flight::build_weight(crate::flight::objects_in(&crate::objects_dir(cfg, repo).join("pack"))), crate::flight::JOB_WAIT_CAP)?;
+    let filled = t.elapsed();
+    let _permit = crate::flight::builds().admit(
+        crate::flight::build_weight(crate::flight::objects_in(
+            &crate::objects_dir(cfg, repo).join("pack"),
+        )),
+        crate::flight::JOB_WAIT_CAP,
+    )?;
+    let admitted = t.elapsed();
     let up = Upload::new(
         cfg,
         &format!("{}/internal/packs/{}", cfg.gateway, r.key),
@@ -168,7 +176,12 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
             .unwrap_or_default(),
         t.elapsed()
     );
-    Ok(serde_json::json!({"key": r.key, "objects": objects, "bytes": bytes}))
+    // Its timings, in the report: the engine's stderr isn't kept, so the repository logs them.
+    let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    Ok(serde_json::json!({
+        "key": r.key, "objects": objects, "bytes": bytes,
+        "ms": {"fill": ms(filled), "wait": ms(admitted - filled), "build": ms(t.elapsed() - admitted)},
+    }))
 }
 
 /// A cover's index, stored beside it at `<repo>/cover-<name>.idx`: required, since a rest can't be

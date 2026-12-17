@@ -3,6 +3,9 @@
 // by issues, pull requests and issue files). Its tables: issue_numbers, issues, labels,
 // issue_labels, milestones, issue_assignees, issue_mentions, issue_comments, reactions,
 // issue_events, issues_versions (migrations/issues).
+import type * as Acts from "../acts/acts.ts";
+import type { PathGate } from "../repo/path-gate.ts";
+import type { Judged } from "../repo/judged.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { Role } from "../repo/actions.ts";
 
@@ -86,6 +89,11 @@ interface IssueActingFacts {
   readonly role: Role | null;
   /** The caller's relation, kept on what they write. */
   readonly relation: IssueAuthorRelation;
+  /**
+   * can()'s `paths`: the caller's path limits, which the path rule holds an issue's writes to
+   * (project-items-gate.ts). Absent where no can() answered: no limit.
+   */
+  readonly paths?: PathGate | undefined;
 }
 
 interface IssueRef extends Repo.Ref {
@@ -300,6 +308,15 @@ type ReachChoice = "now" | "send";
 /** A comment's judged reach choices, by mentioned account, in mention order (issues-reach.ts). */
 type ReachChoices = ReadonlyMap<Repo.AccountId, ReachChoice>;
 
+/** An agent a comment mentions, and when it heard it: null until its session took the mention in. */
+interface MentionHeard {
+  readonly accountId: Repo.AccountId;
+  readonly heard: {
+    readonly at: Repo.Millis;
+    readonly session: string | null;
+  } | null;
+}
+
 /** An agent a comment asked to look now, as its reads show it. */
 interface ReachMark {
   readonly accountId: Repo.AccountId;
@@ -315,6 +332,11 @@ interface CommentVal extends CommentRef, CommentDef, Repo.Versioned {
   readonly updatedAt: Repo.Millis | null;
   /** The agents it asked to look now; absent when it asked none. */
   readonly reach?: readonly ReachMark[];
+  /**
+   * The agents it mentions, in mention order, and when each heard it (program#379); absent when it
+   * mentions none. The API shows them to the comment's author, and each to its agent's owner.
+   */
+  readonly mentioned?: readonly MentionHeard[];
 }
 
 interface LabelRef extends Repo.Ref {
@@ -449,6 +471,11 @@ type IssueEventData =
   | {
       readonly event: "referenced";
       readonly commitOid: Repo.Oid;
+      /**
+       * The commit closes it by its words, and githost left it open: why (the closer's paths don't
+       * cover a folder whose Project it's an item of, or they couldn't be known). Ours; absent else.
+       */
+      readonly heldOpen?: string;
     }
   | {
       readonly event: "cross-referenced";
@@ -834,6 +861,7 @@ interface Subscription {
 }
 
 export type {
+  MentionHeard,
   SubscribedBy,
   Subscription,
   ReachChoice,

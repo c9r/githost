@@ -140,6 +140,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "credential",
+    method: "POST",
+    path: "/browser/code",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{session, next?}: a one-time code (60 s) for the agent's own running session to sign its container's browser in with (docs/api/runners.md). Only the agent itself on that session's token (credential `session`). {code, expiresAt}; 403 anyone else, 409 a session that isn't running, 422 a `next` that isn't a path on this site.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/browser/sessions",
+    accepts: [service(["auth"], "sign-in")],
+    subrequests: 0,
+    summary:
+      "{code}: auth's sign-in trades a browser code for the browser session the page cookie holds (`ghw_`, at most 12 hours, only while its session runs): the code taken, its session checked and the browser session kept in one transaction. {token, expiresAt, next}; 401 for a code that's unknown, used, expired, or whose session has stopped.",
+  },
+  {
+    aspect: "credential",
     method: "DELETE",
     path: "/sessions/current",
     accepts: [raw],
@@ -856,6 +874,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "POST",
+    path: "/session/disk",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 2,
+    summary:
+      "The agent's container's disk dropped past a mark (githost-session-moved's runner/disk): the agent is told (1), and whoever made it (1).",
+  },
+  {
+    aspect: "session",
+    method: "POST",
     path: "/session/wake-check",
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,
@@ -925,6 +952,28 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "A page of a session's transcript (R2): the agent itself, its person owner, its chain (still a member, 1), or a site administrator (its own Account says so, 1).",
+  },
+  {
+    aspect: "transcript",
+    method: "GET",
+    path: "/transcripts/:session/whole",
+    accepts: [
+      principal,
+      service(FRONTS, "session"),
+      service(["api"], "transcript-link"),
+    ],
+    subrequests: 3,
+    summary:
+      "A session's whole transcript, streamed from its one R2 object (1), to whoever may read its pages (1 or 2), or to the holder of a download link's `key` (none); 202 with how far it's assembled until it is, its assembly queued (transcript/whole, a window a message).",
+  },
+  {
+    aspect: "transcript",
+    method: "POST",
+    path: "/transcripts/:session/whole/link",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "A download link's key for a session's whole transcript, open WHOLE_LINK_MS, to whoever may read its pages (1 or 2); its assembly asked for too. 201.",
   },
   {
     aspect: "transcript",
@@ -1043,7 +1092,25 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "budget")],
     subrequests: 8,
     summary:
-      "At an agent above: an agent below with no budget of its own spent (auth `budget`, for that agent). Answers whether this agent's budget holds it; if it does, it takes what's new to it, once however often it's sent. The turn that spends it tells this agent's creator (1).",
+      "Fund this agent: its person owner, a person in its chain or an owner of its organization (the organization's Tenant says, 1), or an administrator (the caller's Account says it is one, 1). One with no budget of its own gets one, and whether the one it spent from was spent is asked there first (1, and 1 for each it's passed on to). Never itself: an agent hands on its own (PUT /budget/children/:id). It's told on its own Inbox from its queue (budget/tell), after the answer, so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
+  },
+  {
+    aspect: "budget",
+    method: "PUT",
+    path: "/budget",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 8,
+    summary:
+      "Set the budget to a number, from the one the caller saw (`was`; changed since, nothing moves): its person owner, an owner of its organization, a person in its chain or a site administrator (as POST /budget/fund, 2), or the agent that made it, lowering only. Never below what it spent and handed on, which a lower number is set to instead, stopping it. A lowering takes what people gave first, then what agents gave, newest first, each back to the budget it came from, from its queue (budget/land). The agent hears it on its Inbox, from its queue (budget/tell).",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/above",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 1,
+    summary:
+      "At an agent below: the budget it spends from was raised (auth `budget`, for that budget's agent, from its queue's budget/raised). When it's the one this agent spends from, it's told so on its own Inbox (1), which wakes it.",
   },
   {
     aspect: "plan",
@@ -1330,6 +1397,24 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     redirects: ["/join", "/join/refused", "/signin"],
     summary:
       "web's join page posts the chosen login with the pending-join cookie: a signed-in browser (the session, 1, only when it has a cookie) goes to /signin; else the admission again (signin, 1), the directory claim (D1), the identity and invite (one signin batch), the account's POST /, the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>. A join that stopped after the identity is finished by the next attempt; one that stopped after the claim is taken over by the same identity's next join (takeJoinClaim, 1).",
+  },
+  {
+    method: "GET",
+    path: "/signin/session",
+    shed: "address",
+    subrequests: 1,
+    redirects: ["/signin"],
+    summary:
+      "An agent's browser sign-in (docs/api/runners.md, `?code=` from its session's POST /browser/code): a page whose form submits itself to POST /signin/session (a Continue button without script). Changes nothing; a code without a code's shape goes to /signin?error=agent_code. Never cached, never in a Referer.",
+  },
+  {
+    method: "POST",
+    path: "/signin/session",
+    shed: "address",
+    subrequests: 2,
+    redirects: ["/signin"],
+    summary:
+      "The agent's browser sign-in, from that page only (Origin): the code traded at the agent's Account (POST /browser/sessions, 1) for a browser session, the session cookie set (its credential `browser`, pages only, while the session runs, at most 12 hours), and the browser on to the code's `next`. A used, expired or stopped code goes to /signin?error=agent_code; a post from elsewhere, /signin?error=cross_site.",
   },
   {
     method: "GET",

@@ -107,6 +107,26 @@ export async function projectById(
   return row === undefined ? undefined : project(row);
 }
 
+/** Projects by id, at most MAX_PROJECTS_PAGE; one not there is left out. One subrequest. */
+export async function projectsByIds(
+  r: Reads,
+  ids: readonly number[],
+): Promise<ReadonlyMap<number, DirectoryProject>> {
+  if (ids.length === 0) return new Map();
+  if (ids.length > MAX_PROJECTS_PAGE)
+    throw new Error("projectsByIds takes at most " + String(MAX_PROJECTS_PAGE));
+  const rows = await query<ProjectRow>(r, {
+    sql:
+      "SELECT " +
+      COLUMNS +
+      " FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (" +
+      ids.map(() => "?").join(", ") +
+      ")",
+    params: [...ids],
+  });
+  return new Map(rows.map((row) => [row.id, project(row)]));
+}
+
 /** Which Projects a page lists: closed ones too unless `open`, titles containing `query`. */
 export interface ProjectsQuery {
   /** Words the title must hold, without regard to case; "" for any. */

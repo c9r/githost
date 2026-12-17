@@ -33,6 +33,8 @@ const COLLAB = service(FRONTS, "collab");
 
 /** Another Repo telling this one of a cross-reference (issues-xref.ts): S(repo, cross-reference). */
 const CROSS_REFERENCE = service(["repo"], "cross-reference");
+/** An agent's Inbox telling this one it heard the comments that mentioned it: S(repo, mention-heard). */
+const MENTION_HEARD = service(["repo"], "mention-heard");
 
 const read = [anonymous, principal, job, COLLAB];
 const write = [principal, job, COLLAB];
@@ -104,6 +106,15 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "POST",
+    path: "/mentions/heard",
+    accepts: [MENTION_HEARD],
+    subrequests: 0,
+    summary:
+      "From an agent's Inbox, {heard: [{seq, accountId, at, session}]}: the agent heard the comments whose events (seq) mentioned it, its session having acknowledged the delivery (program#379). Kept the first time only; an event that isn't a comment mentioning it keeps nothing. 200 {kept}.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
     path: "/issues/:number(\\d+)/cross-references",
     accepts: [CROSS_REFERENCE],
     subrequests: 0,
@@ -136,6 +147,16 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The issues and pull requests here the caller is subscribed to, by number after ?after=, at most ?limit= (100): {subscriptions: [{number, subscribed, reason, at}], next}, `next` the ?after= for more, or null.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/import",
+    accepts: [principal, COLLAB],
+    // can() 1, the file's history 1, its comments' 1, its text when added 1, the people it names 2.
+    subrequests: 6,
+    summary:
+      "{path, partial}: the issue file at `path` made a numbered issue (a repository admin), keeping its number; `partial: true` is required until an issue's later edits are carried (422 without), as issues-import.ts says: its text when added, its comments and its front matter's history as events, each credited by its commit's verified pusher or to ghost. 201 with Issues.Val; 200 with the issue when it was imported already. 413 past 100 commits or comments.",
   },
   {
     aspect: "issues",
@@ -279,9 +300,10 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues/comments",
     accepts: read,
-    subrequests: 1,
+    // issues:read 1, and contents:read 1 for issue files' comments.
+    subrequests: 2,
     summary:
-      "A page of the repository's live comments on every issue and pull request, oldest first (cursor, limit): GitHub's repository comment list (issues:read).",
+      "A page of the repository's live comments on every issue and pull request, then on issue files for a caller who may read the contents, each in its id's order (cursor, limit, since: changed at or after, epoch ms): GitHub's repository comment list (issues:read).",
   },
   {
     aspect: "issues",

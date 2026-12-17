@@ -25,11 +25,13 @@
 // 3. The report comes back on githost-pack-jobs as every job's does (jobs-ops recordReport finds
 //    no pack job of its id and hands it here), and packs/cover-swap makes it the ready one of its
 //    kind, the one before it garbage. Whoever waits on it is woken (wait). A rest grown past
-//    REBASE_SHARE of its base asks for a new base, built beside the one serving.
+//    REBASE_SHARE of its base since the first rest beside it (the base's floor, 0014), once the
+//    default branch has moved past the base's tip, asks for a new base, built beside the one serving.
 // 4. covered: a full clone streams [base, rest, ...since], or it's dropped, its key garbage, and the
 //    next clone asks for another.
 import {
   concatBytes,
+  jobLost,
   type Job,
   type PackJobReport,
 } from "@githost/engine/contract";
@@ -63,8 +65,24 @@ interface PacksCoverSwapMessage {
 /** Ended covers whose rows stay, for what the last ones say. */
 const COVERS_KEPT = 8;
 
-/** A rest this share of its base's bytes asks for a new base: the default branch has moved on. */
+/**
+ * A rest grown by this share of its base's bytes since the first rest beside it asks for a new base,
+ * once the default branch has moved past the base's tip. Growth, not size: what a rest holds that the
+ * default branch doesn't reach (other heads' history) a new base wouldn't hold either, so measured
+ * whole it asked for the same base again after every rest (githost/program, 2026-12-16).
+ */
 const REBASE_SHARE = 0.1;
+
+/** The least time between a base and the next one a rest asks for: a base costs a whole clone's build. */
+const REBASE_AFTER_MS = 30 * 60_000;
+
+/**
+ * What a rest holds, and answers to: the branches and tags, what `git clone` asks for (its
+ * ref-prefixes). Another ref (land.ts's queue refs, a pull's head, a review ref) moving or going
+ * never drops it, and a clone that wants one is given the rest and the packs that stream from its
+ * heads, or the engine's pack.
+ */
+const CLONE_PREFIXES: readonly string[] = ["refs/heads/", "refs/tags/"];
 
 /** A roots line: an oid and a newline (reclaim's ROOT_LINE). */
 const ROOT_LINE = 41;
@@ -79,7 +97,8 @@ type Ready = CoverSql.Cover & {
 interface Covered {
   /** None: the rest is a whole cover. */
   readonly base: Ready | undefined;
-  readonly rest: Ready;
+  /** None: the base alone, with the packs since, holds everything wanted (baseAlone). */
+  readonly rest: Ready | undefined;
   readonly since: readonly PacksSql.Val[];
 }
 
@@ -116,6 +135,45 @@ function covered(
   now: number,
 ): Covered | undefined {
   const base = baseServing(sql, now);
+  const withRest = restCovered(sql, base, packs, wants, now);
+  if (withRest !== undefined || base === undefined) return withRest;
+  return baseAlone(base, packs, wants);
+}
+
+/**
+ * The base alone, with the packs listed since that stream from its tip, when they hold every want:
+ * a repository whose other heads are all merged, or a clone in the moments before a rest is ready.
+ * Never otherwise: a branch pushed before the base and not on its ref is in neither, and git would
+ * be sent an incomplete pack. planStream honors the marks (no stray, hidden or duplicated pack).
+ */
+function baseAlone(
+  base: Ready,
+  packs: readonly PacksSql.Val[],
+  wants: readonly string[],
+): Covered | undefined {
+  const tip = base.tip;
+  if (tip === null) return undefined;
+  if (wants.every((w) => w === tip))
+    return { base, rest: undefined, since: [] };
+  const built = new Set(base.packs);
+  const stream = planStream(
+    packs.filter((p) => !built.has(p.key)),
+    wants,
+    [tip],
+  );
+  if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS)
+    return undefined;
+  return { base, rest: undefined, since: stream.packs };
+}
+
+/** The ready rest beside `base`, and the packs since it, when they hold every want (covered). */
+function restCovered(
+  sql: SqlStorage,
+  base: Ready | undefined,
+  packs: readonly PacksSql.Val[],
+  wants: readonly string[],
+  now: number,
+): Covered | undefined {
   const cover = readyOf(CoverSql.selectCoverReady(sql, "rest"));
   if (cover === undefined) return undefined;
   if (cover.baseId !== (base?.id ?? null)) {
@@ -131,7 +189,9 @@ function covered(
   const live = new Set(packs.map((p) => p.key));
   const gone = cover.packs.find((k) => !live.has(k));
   const moved =
-    gone === undefined ? RefsSql.movedAwaySince(sql, cover.logSeq) : undefined;
+    gone === undefined
+      ? RefsSql.movedAwaySince(sql, cover.logSeq, CLONE_PREFIXES)
+      : undefined;
   if (gone !== undefined || moved !== undefined) {
     drop(
       sql,
@@ -178,7 +238,7 @@ async function concatOf(
   readonly bytes: number;
 }> {
   // Covers aren't live packs: lent to this grant beside them, as a fork head's keys are.
-  const stored = c.base === undefined ? [c.rest] : [c.base, c.rest];
+  const stored = [c.base, c.rest].filter((s) => s !== undefined);
   const keys = stored.map((s) => s.key);
   const granted = await grantFor(context, "fetch", forId, packs, keys);
   return {
@@ -208,38 +268,68 @@ interface Asked {
  * transaction, no call.
  */
 function ask(context: Repo.Context, now: number): Asked | undefined {
+  return context.storage.transactionSync(() => askIn(context, now));
+}
+
+/** ask, in the caller's transaction. */
+function askIn(context: Repo.Context, now: number): Asked | undefined {
   const { sql, entity } = context;
-  return context.storage.transactionSync(() => {
-    if (entity.state !== "live") return undefined;
-    const packs = PacksSql.select(sql);
-    if (packs.length === 0) return undefined;
-    const base = baseServing(sql, now);
-    if (base === undefined) {
-      const jobId = askBase(context, packs, now);
-      if (jobId !== undefined) return { jobId, waits: false };
-    }
-    const building = live(sql, "rest", now);
-    if (building !== undefined && building.baseId === (base?.id ?? null))
-      return { jobId: building.jobId, waits: base !== undefined };
-    // Being built beside a base that no longer serves: its slot is the new one's.
-    if (building !== undefined)
-      fail(sql, building, "its base was dropped", now);
-    const heads = [
-      ...new Set(
-        GitSql.selectAdvertised(sql, entity.repoId, undefined, false).map(
-          (r) => r.oid,
-        ),
+  if (entity.state !== "live") return undefined;
+  const packs = PacksSql.select(sql);
+  if (packs.length === 0) return undefined;
+  const base = baseServing(sql, now);
+  if (base === undefined) {
+    const jobId = askBase(context, packs, now);
+    if (jobId !== undefined) return { jobId, waits: false };
+  }
+  const building = live(sql, "rest", now);
+  if (building !== undefined && building.baseId === (base?.id ?? null))
+    return { jobId: building.jobId, waits: base !== undefined };
+  // Being built beside a base that no longer serves: its slot is the new one's.
+  if (building !== undefined) fail(sql, building, "its base was dropped", now);
+  const heads = [
+    ...new Set(
+      GitSql.selectAdvertised(sql, entity.repoId, CLONE_PREFIXES, false).map(
+        (r) => r.oid,
       ),
-    ];
-    if (heads.length === 0) return undefined;
-    const jobId = insert(context, packs, now, heads, {
-      kind: "rest",
-      ref: null,
-      tip: null,
-      baseId: base?.id ?? null,
-    });
-    return { jobId, waits: base !== undefined };
+    ),
+  ];
+  if (heads.length === 0) return undefined;
+  const jobId = insert(context, packs, now, heads, {
+    kind: "rest",
+    ref: null,
+    tip: null,
+    baseId: base?.id ?? null,
   });
+  return { jobId, waits: base !== undefined };
+}
+
+/**
+ * Refs were written, in the write's transaction (RefsOps.applyRefs). A ready base or rest that a
+ * ref moved away from since it was built (a deletion, a forced update, a queue ref: what it holds
+ * may be no one's to clone) is dropped now, and the next asked for at once: the clone after a
+ * deletion finds it built or building, instead of paying for it. Only where one was dropped, so a
+ * repository nobody clones whole builds none. A fast-forward drops nothing: the packs it lists
+ * stream beside the rest (covered's `since`).
+ */
+function refsMoved(context: Repo.Context, now: number): void {
+  const { sql } = context;
+  const hadBase = CoverSql.selectCoverReady(sql, "base") !== undefined;
+  let dropped = hadBase && baseServing(sql, now) === undefined;
+  const rest = CoverSql.selectCoverReady(sql, "rest");
+  if (rest !== undefined) {
+    const moved = RefsSql.movedAwaySince(sql, rest.logSeq, CLONE_PREFIXES);
+    if (moved !== undefined) {
+      drop(
+        sql,
+        rest,
+        `a ref moved away from what it holds: ${moved.ref} ${moved.how}`,
+        now,
+      );
+      dropped = true;
+    }
+  }
+  if (dropped) askIn(context, now);
 }
 
 /**
@@ -464,6 +554,15 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     const result = resultOf(cover.result);
     if (typeof result === "string") {
       fail(sql, cover, result, now);
+      // The engine lost it (a restart, a deploy): asked for again at once, rather than when the
+      // next clone finds none and goes to the engine. Once: a second loss in a row waits for that
+      // clone, so a cover that kills its engine isn't built again and again.
+      const before = CoverSql.selectPrevious(sql, cover.kind, cover.id);
+      if (
+        jobLost(result) &&
+        !(before?.state === "failed" && jobLost(before.error ?? ""))
+      )
+        askIn(context, now);
       return true;
     }
     if (result.key !== cover.key) {
@@ -487,30 +586,91 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
         return true;
       }
     }
+    // A ref moved away while the rest was built: it may hold what no ref reaches, so it never
+    // serves, and the next is asked for at once, of the refs as they are now. Converges once one
+    // build passes with no move away (a fast-forward isn't one): a rest holds only what lies beyond
+    // the base, so its build is short next to the time between deletions.
+    const away =
+      cover.kind === "rest"
+        ? RefsSql.movedAwaySince(sql, cover.logSeq, CLONE_PREFIXES)
+        : undefined;
+    if (away !== undefined) {
+      fail(
+        sql,
+        cover,
+        `a ref moved away while it was built: ${away.ref} ${away.how}`,
+        now,
+      );
+      askIn(context, now);
+      return true;
+    }
     const before = CoverSql.selectCoverReady(sql, cover.kind);
     if (before !== undefined)
       drop(sql, before, `a newer ${cover.kind} is ready`, now);
     CoverSql.setCoverReady(sql, cover.id, result.objects, result.bytes);
     CoverSql.pruneCovers(sql, COVERS_KEPT);
+    // A base asks for its rest at once, rather than when the next clone finds none: the window
+    // in which clones go to the engine is then the base's build and the rest's, back to back.
+    if (cover.kind === "base") askIn(context, now);
     console.info(
-      `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms`,
+      `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms${result.ms === undefined ? "" : ` (${result.ms})`}`,
     );
-    // The default branch has moved on past the base by this much: a new base, beside the one serving.
-    if (
-      cover.kind === "rest" &&
-      base !== undefined &&
-      result.bytes > base.bytes * REBASE_SHARE
-    )
-      askBase(context, PacksSql.select(sql), now);
+    // The default branch has moved on past the base, the rest has grown by the share since the first
+    // one beside it, and the base is REBASE_AFTER_MS old: a new base, beside the one serving.
+    if (cover.kind === "rest" && base !== undefined) {
+      if (base.restFloor === null)
+        CoverSql.setRestFloor(sql, base.id, result.bytes);
+      if (rebaseDue(sql, base, result.bytes, now))
+        askBase(context, PacksSql.select(sql), now);
+    }
     return true;
   });
   if (ended) wake(message.jobId);
 }
 
+/**
+ * Whether a rest of `bytes` beside `base` asks for a new base: the default branch has moved past the
+ * base's tip (a base at the same tip would hold the same), the rest has grown past REBASE_SHARE of
+ * the base since its floor (none yet: this rest is the floor), and the base is older than
+ * REBASE_AFTER_MS, the rate limit: a rest held by other heads stays its size whatever the base, so
+ * measured whole it asked the same base again after every rest (githost/program, 2026-12-16, 11 GiB in
+ * 40 minutes). Other heads' growth past the floor still asks one, but not again: the next base's
+ * first rest is its floor, so it's bound by real pushes, never a loop.
+ */
+function rebaseDue(
+  sql: SqlStorage,
+  base: Ready,
+  bytes: number,
+  now: number,
+): boolean {
+  if (base.restFloor === null || base.ref === null) return false;
+  if (now - base.startedAt <= REBASE_AFTER_MS) return false;
+  const tip = RefsSql.select(sql, base.ref)?.oid;
+  if (tip === undefined || tip === base.tip) return false;
+  return bytes - base.restFloor > base.bytes * REBASE_SHARE;
+}
+
+/** A cover's answer: what it holds, and the engine's account of its time, when it gave one. */
+interface Reported {
+  readonly key: string;
+  readonly objects: number;
+  readonly bytes: number;
+  /** Filling packs, waiting for the gate, building: the engine's stderr isn't kept, so said here. */
+  readonly ms: string | undefined;
+}
+
+/** The engine's `ms` as a log's words, if it's the `{fill, wait, build}` it sends. */
+function timingsOf(ms: unknown): string | undefined {
+  if (typeof ms !== "object" || ms === null) return undefined;
+  const parts = ["fill", "wait", "build"].map((k) => {
+    const v: unknown = Reflect.get(ms, k);
+    return typeof v === "number" ? `${k} ${String(v)} ms` : undefined;
+  });
+  return parts.every((p) => p !== undefined) ? parts.join(", ") : undefined;
+}
+
 /** A cover's report as kept: its answer, or why it failed. */
-function resultOf(
-  kept: string | null,
-): { key: string; objects: number; bytes: number } | string {
+function resultOf(kept: string | null): Reported | string {
   let r: unknown;
   try {
     r = JSON.parse(kept ?? "null");
@@ -538,7 +698,7 @@ function resultOf(
     Number.isSafeInteger(objects) &&
     typeof bytes === "number" &&
     Number.isSafeInteger(bytes)
-    ? { key, objects, bytes }
+    ? { key, objects, bytes, ms: timingsOf(Reflect.get(value, "ms")) }
     : "its report doesn't count its objects and bytes";
 }
 
@@ -640,6 +800,7 @@ export {
   ended,
   failure,
   recordReport,
+  refsMoved,
   start,
   swap,
   wait,

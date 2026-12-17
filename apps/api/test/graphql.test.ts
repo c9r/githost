@@ -163,6 +163,18 @@ function graphqlRepo(s: Sent): Answer | undefined {
     };
   if (s.method === "GET" && path === "/issues/1")
     return { status: 200, body: ISSUE };
+  // The Projects it's an item of: mona's Project 7, its item 1 Done.
+  if (s.method === "GET" && /^\/project-items\/\d+$/.test(path))
+    return {
+      status: 200,
+      body: {
+        rows: [
+          { projectId: 7, itemId: 1, status: { optionId: "d0", name: "Done" } },
+        ],
+        total: 1,
+        after: null,
+      },
+    };
   if (s.method === "GET" && /^\/issues\/\d+\/family$/.test(path)) {
     const family: Issues.Family = {
       parent: {

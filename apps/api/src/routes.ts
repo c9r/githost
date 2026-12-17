@@ -894,6 +894,42 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of the view's items, its filter applied, in its order (fields, per_page, after): the directory (1), the Project's GET /views/:n/items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/views/:view_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "As the org's: the directory (1), the Project's GET /views/:n/items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, layout, filter?, visible_fields?, sort_by?, group_by?, vertical_group_by?}: 201 the view (a writer's): the directory (1), the Project's POST /views (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/users/:user_id/projectsV2/:project_number/views",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "As the org's, the owner named by id as GitHub's path does (a login works too): the owner's login and the Project from the directory (2), the Project (1).",
+  },
+  {
+    aspect: "projects",
     method: "POST",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
     accepts: [raw],
@@ -3998,7 +4034,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "A page of the repository's comments, oldest first: rest listRepoComments (≤3). Link rel=next.",
+      "A page of the repository's comments, numbered issues' then issue files', oldest first, `since` keeping those changed at or after it: rest listRepoComments (≤3). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -4166,6 +4202,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary: "{assignees}: removed, the issue after: rest assignIssue (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/import",
+    accepts: [raw],
+    // The directory's repository 1, the Repo's import 1, the issue's people named 1.
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{path, partial} (githost's): the issue file made a numbered issue by a repository admin, keeping its number (201; 200 when imported already): rest importIssue (≤3).",
   },
   {
     aspect: "rest",
@@ -4630,12 +4676,30 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id/transcript.jsonl",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The session's whole transcript as a download, byte for byte, streamed from one R2 object: the agent (1), auth's GET /transcripts/:session/whole (1), which assembles it on its queue first (202 with Retry-After until then).",
+  },
+  {
+    aspect: "principals",
     method: "POST",
     path: "/api/v3/users/:agent/sessions/:session_id/usage",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
       "{turns}: the agent's own report of what its harness used: the agent (1), auth's POST /session/usage (1), which admits only the agent itself, with a session token only that session's.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/sessions/:session_id/web-session",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{next?}: a one-time URL (60 s) that signs the caller's container browser in as the agent, for pages only (docs/api/runners.md): auth's POST /browser/code at its own Account (1), which admits only the agent on that session's token while the session runs. 201 {url, expires_at}.",
   },
   {
     aspect: "principals",

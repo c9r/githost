@@ -88,6 +88,17 @@ function sessionAccount(s: Sent): Answer | undefined {
   if (path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
   if (path === "/session/wake") return { status: 204, body: null };
+  if (path === "/transcripts/" + SESSION + "/whole")
+    return {
+      status: 200,
+      body: null,
+      text: '{"type":"user"}\n{"type":"assistant"}\n',
+      headers: {
+        "x-githost-transcript-from": "0",
+        "x-githost-transcript-to": "37",
+        "x-githost-transcript-complete": "true",
+      },
+    };
   if (path === "/transcripts/" + SESSION)
     return {
       status: 200,
@@ -97,6 +108,14 @@ function sessionAccount(s: Sent): Answer | undefined {
         next: 16,
         final: false,
       } satisfies Session.TranscriptPage,
+    };
+  if (path === "/browser/code")
+    return {
+      status: 201,
+      body: {
+        code: "ghb_" + "c".repeat(43) + ".1.1099511628801",
+        expiresAt: Date.UTC(2026, 11, 16, 22, 1),
+      },
     };
   if (path === "/session/usage")
     return {
