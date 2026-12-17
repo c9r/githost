@@ -2,7 +2,6 @@
 // to the owner, which a Project asks to decide its roles, and making a Project, numbered in the
 // directory and then constructed. The Project decides everything after that.
 import { reads } from "@githost/directory/d1";
-import { isAgentId } from "@githost/directory/read";
 import * as DirectoryProjects from "@githost/directory/projects";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
@@ -52,8 +51,8 @@ const orgAgent = (access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean =>
  * The caller's standing here, as this Tenant judges its own people: a person's Tenant counts them and
  * their agents as its owner; an org's owners own it and its members are members. An org's agent
  * (orgAgent) stands by its grant's `organization_projects`, as GitHub's fine-grained tokens do: write
- * a member (an owner, with the org's admin rights: orgAdmin), read a reader (read only, whatever the base role). Without it, one the org owns is still
- * a reader; another is outside. Anyone else is outside.
+ * a member (an owner, with the org's owner rights: TenantAuth.ownsAsAgent), read a reader (read only,
+ * whatever the base role). Without it, one the org owns is still a reader; another is outside. Anyone else is outside.
  */
 function standing(access: Tenant.ContextAccess): Projects.ProjectStanding {
   const p = TenantAuth.principalOf(access);
@@ -94,30 +93,6 @@ function collaboratorCap(
   return p.token === null ? null : (tokenProjects(access, p) ?? "none");
 }
 
-/**
- * Whether an org's agent holds the org's admin rights, as the org's other admin acts judge them
- * (reach-ops invitations: `administration: write` on a token and grant for every repository), and
- * capped by its people as an agent's roles are: its person, when a person owns it, and every person
- * in its chain must be the org's owners. A maker who is only a member makes no admin (rev-auth,
- * githost#133). An org's owners are admins of every Project in it, as on GitHub.
- */
-function orgAdmin(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
-  if (
-    TenantAuth.refusalWithin(access, p, null, "administration", "write") !==
-    null
-  )
-    return false;
-  const { sql, entity } = access.context;
-  const people = [
-    ...(p.owner === null || p.owner === entity.tenantId ? [] : [p.owner]),
-    ...p.chain,
-  ].filter((id) => !isAgentId(id));
-  return (
-    people.length > 0 &&
-    people.every((id) => ReachSql.selectMember(sql, id)?.role === "owner")
-  );
-}
-
 /** The standing the caller's account holds here, before a person's token narrows it. */
 function standingHeld(
   access: Tenant.ContextAccess,
@@ -128,7 +103,8 @@ function standingHeld(
   if (kind !== "User" && p.kind === "agent") {
     if (!orgAgent(access, p)) return "outside";
     const level = orgProjects(access, p);
-    if (level === "write") return orgAdmin(access, p) ? "owner" : "member";
+    if (level === "write")
+      return TenantAuth.ownsAsAgent(access, p) ? "owner" : "member";
     // The org's own agents read its Projects by default, as its members do (product-head): they're
     // part of the org. Write stays explicit, and so does a person's agent working inside it.
     if (level === "read" || p.owner === access.context.entity.tenantId)

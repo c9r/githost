@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import { BLOCK_SIZE, blockOf } from "@githost/directory/read";
 import * as Audit from "@githost/lib/audit";
+import * as AuditActs from "../src/tenant/audit-acts.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueOps from "@githost/lib/queue-ops";
 import { addAccount, applyDirectory } from "./directory.ts";
@@ -1240,6 +1241,72 @@ describe("issue types", () => {
 describe("membership", () => {
   beforeEach(buildWorld);
   const t = (): string => tenantName("org");
+
+  it("judges an agent an org's owner by its people and its grant as well as its row", async () => {
+    const at = (id: number) => "/reach/members/" + String(id);
+    // The org's agent holds an owner's row, as none of the routes writes now but older rows may.
+    await ok(t(), "PUT", at(A.orgAgent), as("person"), { role: "member" });
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_i: TenantDomain, state: DurableObjectState) => {
+        AuditActs.following({ storage: state.storage }, 0, "restored", () =>
+          state.storage.sql.exec(
+            "UPDATE members SET role = 'owner' WHERE account_id = ?",
+            A.orgAgent,
+          ),
+        );
+      },
+    );
+    let version = 3;
+    const give = async (scopes: Reach.AgentGrant["scopes"]) => {
+      await deliver(t(), { kind: "account", id: A.orgAgent }, [
+        grantEvent(version, A.orgAgent, version, {
+          scopes,
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          makesRepos: false,
+        }),
+      ]);
+      version += 1;
+    };
+    const changeRole = async (chain: readonly number[]): Promise<number> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: { ...principal("orgAgent", version - 1), chain },
+      });
+      const res = await env.TenantDomain.getByName(t()).fetch(
+        "https://tenant.local" + at(A.member),
+        {
+          method: "PUT",
+          headers: {
+            Authorization: "Bearer " + seal,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ role: "member" }),
+        },
+      );
+      await res.text();
+      return res.status;
+    };
+    await give({ metadata: "read", administration: "write" });
+    // Made by one who is only a member: no owner, whatever its row says.
+    expect(await changeRole([A.member])).toBe(403);
+    // Made by an owner, with administration: write on every repository, as the leads are: an owner.
+    expect(await changeRole([A.person])).toBe(200);
+    // The same agent, its grant without administration: no owner.
+    await give({ metadata: "read", contents: "write" });
+    expect(await changeRole([A.person])).toBe(403);
+    // Administration read only: no owner's write either.
+    await give({ metadata: "read", administration: "read" });
+    expect(await changeRole([A.person])).toBe(403);
+    // Without its row it's no owner, though its grant and people would allow it.
+    await give({ metadata: "read", administration: "write" });
+    await ok(t(), "DELETE", at(A.orgAgent), as("person"));
+    expect(await changeRole([A.person])).toBe(403);
+  });
 
   it("grants, reads and withdraws a team's access by its slug, as GitHub's paths name it", async () => {
     await ok(t(), "POST", "/reach/teams", as("person"), {
