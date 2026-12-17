@@ -160,7 +160,7 @@ const exported = {
 try {
   const u = await upload(dir, host, sha, target, verifyExport);
   log(
-    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all`,
+    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all; sending took ${u.took.seconds} s, ${u.took.calls} calls at ${u.took.meanMs} ms each, ${u.took.width} at once, the Container's peak ${u.took.peakRssMiB} MiB`,
   );
   await sendReport({ ...exported, uploaded: u.entry.dir, stopped: null });
 } catch (e) {
