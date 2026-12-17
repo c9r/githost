@@ -728,6 +728,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "claude",
+    method: "GET",
+    path: "/claude-login",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Whether the owner's claude.ai sign-in is kept at this account, and which agent holds its lease now, until when ({kept, holder: {agentId, until} | null}), as an agent's page shows it. Never anything of the pair. The person itself, or an organization's member (whichMembers, 1); 403 for an agent or a connector.",
+  },
+  {
+    aspect: "claude",
     method: "POST",
     path: "/claude-login",
     accepts: [service(["engine"], "container")],
