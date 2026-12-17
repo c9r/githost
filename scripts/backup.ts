@@ -238,6 +238,51 @@ function quiet(r: Response, stop: AbortController, ms: number): Response {
   });
 }
 
+/**
+ * An error and the causes under it, each with its code: undici's bare "fetch failed" says what failed
+ * only in its cause (ECONNRESET, UND_ERR_SOCKET, a refused connection), which a printed message drops.
+ */
+export function told(e: unknown): string {
+  const parts: string[] = [];
+  for (
+    let at: unknown = e, n = 0;
+    at !== undefined && at !== null && n < 5;
+    n++
+  ) {
+    if (at instanceof Error) {
+      const code: unknown = Reflect.get(at, "code");
+      parts.push(
+        (typeof code === "string" ? `${code} ` : "") +
+          `${at.name}: ${at.message}`,
+      );
+      at = at.cause;
+    } else {
+      parts.push(typeof at === "string" ? at : JSON.stringify(at));
+      break;
+    }
+  }
+  return parts.join(" <- ");
+}
+
+/**
+ * fetch, whose failure to get an answer names the request, how long it waited, and why
+ * (gate run 982: "TypeError: fetch failed", and nothing more, from two suites at once).
+ */
+export async function fetchSaying(
+  url: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const t0 = Date.now();
+  try {
+    return await fetch(url, init);
+  } catch (e) {
+    throw new Error(
+      `${init.method ?? "GET"} ${url}: no answer after ${String(Date.now() - t0)} ms: ${told(e)}`,
+      { cause: e },
+    );
+  }
+}
+
 export function client(
   base: string,
   token: string,
@@ -255,7 +300,7 @@ export function client(
       const timer = setTimeout(() => stop.abort(), limit);
       let r: Response;
       try {
-        r = await fetch(base + path, {
+        r = await fetchSaying(base + path, {
           method,
           headers: {
             authorization: `Bearer ${token}`,
@@ -272,7 +317,7 @@ export function client(
         // No answer in time, or the connection failed: again, a few times, where sending twice is safe.
         if (SAFE_AGAIN.has(method) && attempt < 5) {
           log(
-            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : String(error)}; trying again`,
+            `${method} ${path}: ${stop.signal.aborted ? `no answer in ${limit / 1000} s` : told(error)}; trying again`,
           );
           await new Promise((d) => setTimeout(d, 1000 * 2 ** attempt));
           continue;

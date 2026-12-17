@@ -22,6 +22,7 @@ import { randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { PEOPLE, seed } from "./seed.ts";
+import { told } from "../../scripts/backup.ts";
 import { humanKinds, snapshot } from "./snapshot.ts";
 import { exportRestoreCheck } from "./round-trip.ts";
 import { unsettledCi } from "./settled.ts";
@@ -234,7 +235,7 @@ try {
   await main();
 } catch (e) {
   failures.push(
-    `error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+    `error: ${told(e)}${e instanceof Error && e.stack !== undefined ? `\n${e.stack}` : ""}`,
   );
 }
 await cleanup();

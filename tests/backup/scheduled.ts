@@ -49,7 +49,7 @@ import {
   signClaims,
 } from "../../packages/lib/src/claims-sign.ts";
 import { bindingTarget, download } from "../../scripts/backup-upload.ts";
-import { verifyExport } from "../../scripts/backup.ts";
+import { fetchSaying, told, verifyExport } from "../../scripts/backup.ts";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { PEOPLE, seed } from "./seed.ts";
@@ -320,7 +320,7 @@ async function main(): Promise<string[]> {
       );
     // Every repository the administrator sees is in the copy.
     const seen = (await (
-      await fetch(`${host.base}/api/admin/repos?limit=500`, {
+      await fetchSaying(`${host.base}/api/admin/repos?limit=500`, {
         headers: { authorization: `Bearer ${host.admin}` },
       })
     ).json()) as { full_name: string }[];
@@ -396,7 +396,7 @@ try {
   }
 } catch (e) {
   stopServe();
-  log(`FAILED: ${(e as Error).stack ?? String(e)} (work kept in ${work})`);
+  log(`FAILED: ${told(e)}\n${(e as Error).stack ?? ""} (work kept in ${work})`);
   process.exitCode = 1;
 }
 // Done either way: a handle the run's servers leave open would otherwise keep this waiting forever,
