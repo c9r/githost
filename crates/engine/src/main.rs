@@ -886,12 +886,19 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                         // The cache filled behind it, as the fetch would have: the next request, of
                         // any kind, finds it warm. A fill already running for a key is waited on
                         // here, off any request's path.
-                        let (cfg, repo) = (cfg.clone(), repo.clone());
-                        thread::spawn(move || {
-                            if let Err(e) = ensure_packs_filled(&cfg, &repo, &keys) {
-                                eprintln!("fill {repo}: behind a fetch by range: {e}");
-                            }
-                        });
+                        // One a repository: the fetches beside this one leave it to this one's
+                        // (rev-eng).
+                        static FILLING: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
+                        let filling = FILLING.get_or_init(Mutex::default);
+                        if filling.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.clone()) {
+                            let (cfg, repo) = (cfg.clone(), repo.clone());
+                            thread::spawn(move || {
+                                if let Err(e) = ensure_packs_filled(&cfg, &repo, &keys) {
+                                    eprintln!("fill {repo}: behind a fetch by range: {e}");
+                                }
+                                filling.lock().unwrap_or_else(|e| e.into_inner()).remove(&repo);
+                            });
+                        }
                         return;
                     }
                     Some(req) => req,
