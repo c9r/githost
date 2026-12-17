@@ -26,6 +26,11 @@ const facts = (number: number, title: string, state: "open" | "closed") => ({
       : [],
   labels: [],
   milestone: null,
+  parent: null,
+  subIssues: { total: 0, completed: 0 },
+  createdAt: 1,
+  updatedAt: 1,
+  closedAt: state === "closed" ? 1 : null,
 });
 const item = (
   itemId: number,
