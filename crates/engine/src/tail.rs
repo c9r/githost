@@ -100,22 +100,35 @@ pub(crate) fn tail(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Vec<u8>> {
     }
     let haves = oids(&r.haves, "a have")?;
     let t = std::time::Instant::now();
-    // Only the packs listed: the view holds nothing else this engine has on disk.
-    let view = View::of(cfg, repo, &r.packs)?;
-    let db = view.odb()?;
     let covers = r
         .exclude
         .iter()
         .map(|k| ranged::index(cfg, repo, k)?.ok_or_else(|| format!("the cover {k} has no index").into()))
         .collect::<Res<Vec<gix_pack::index::File>>>()?;
     let held = |id: &ObjectId| covers.iter().any(|idx| idx.lookup(id).is_some());
-    let filled = t.elapsed();
     // A fetch with haves, in the fetches' lane at its fixed weight, topped up by its count.
     let _permit = flight::fetches().admit(flight::FETCH_WEIGHT, cfg.wait)?;
     let mut built = crate::Built { admitted: Some((flight::FETCH_WEIGHT, cfg.wait)), ..Default::default() };
-    let out = tail_pack(&db, wants, haves, &held, &mut built)?;
+    // Only the packs listed, either way: the view and the store hold nothing else this engine has.
+    // All in the cache: read from it. Else by range (ranged.rs), never filled: a cold engine's fill
+    // is the whole repository (llvm's 2 GiB, 40 s), and the tail reads only what its walk touches,
+    // the pushes since the cover and the commits down to its heads.
+    let (out, how) = if r.packs.iter().all(|k| crate::cached(cfg, repo, k)) {
+        let view = View::of(cfg, repo, &r.packs)?;
+        (tail_pack(&view.odb()?, wants, haves, &held, &mut built)?, "from the cache".to_owned())
+    } else {
+        let gateway = ranged::Gateway(cfg);
+        let store = ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1);
+        let out = tail_pack(&&store, wants, haves, &held, &mut built);
+        // A read that failed is never taken for an answer: the walk would hide less, or count less.
+        if let Some(f) = store.failure() {
+            return Err(format!("a read by range failed: {f}").into());
+        }
+        let (gets, bytes) = store.cost();
+        (out?, format!("by range, {gets} gets of {bytes} bytes"))
+    };
     eprintln!(
-        "tail {repo}: {} objects, {} bytes beyond {} in {:?} (fill {filled:?})",
+        "tail {repo}: {} objects, {} bytes beyond {} in {:?}, {how}: {built}",
         u32::from_be_bytes([out[8], out[9], out[10], out[11]]),
         out.len(),
         r.exclude.join(", "),
@@ -127,7 +140,7 @@ pub(crate) fn tail(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Vec<u8>> {
 /// What `wants` reach beyond `haves`, less what `held` says the cover holds: a whole pack, at most
 /// [`MAX_TAIL_BYTES`].
 fn tail_pack(
-    db: &gix::odb::Handle,
+    db: &impl crate::Odb,
     wants: Vec<ObjectId>,
     haves: Vec<ObjectId>,
     held: &dyn Fn(&ObjectId) -> bool,
@@ -285,7 +298,39 @@ mod tests {
         index_pack_strict(&into, &joined(&[&base, &rest, &tail])).unwrap();
         let all = git(&into, &["rev-list", "--objects", &main3, &branch], "");
         assert_eq!(all.lines().count(), 4 + 3 + 3 + 2, "main 1, 2 and 3, and the branch");
+
+        // Read by range, as a cold engine reads it: the same tail.
+        git(&src, &["update-ref", "refs/heads/main", &main3], "");
+        git(&src, &["update-ref", "refs/heads/branch", &branch], "");
+        git(&src, &["repack", "-a", "-d", "-q"], "");
+        let packs = std::fs::read_dir(src.join("objects/pack")).unwrap();
+        let pack = packs.map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "pack")).unwrap();
+        let idx = gix_pack::index::File::at(pack.with_extension("idx"), gix::hash::Kind::Sha1).unwrap();
+        let ranges = FileRanges(pack);
+        let cache = crate::ranged::Cache::default();
+        let store = crate::ranged::Store::new(vec![crate::ranged::Pack::new("r/p.pack", idx, None)], &ranges, &cache);
+        let ranged = tail_pack(&&store, vec![id(&main3)], vec![id(&main2), id(missing)], &held, &mut crate::Built::default()).unwrap();
+        assert!(store.failure().is_none());
+        assert!(store.cost().0 > 0, "read by range");
+        // The same objects; a delta git's repack wrote may be copied as it is, so not the same bytes.
+        assert_eq!(count(&ranged), count(&tail));
+        let into = dir.join("by-range");
+        index_pack_strict(&into, &joined(&[&base, &rest, &ranged])).unwrap();
+        let all = git(&into, &["rev-list", "--objects", &main3, &branch], "");
+        assert_eq!(all.lines().count(), 4 + 3 + 3 + 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pack read by range from its file, as R2 would answer.
+    struct FileRanges(std::path::PathBuf);
+
+    impl crate::ranged::Ranges for FileRanges {
+        fn read(&self, _key: &str, start: u64, end: u64) -> crate::Res<(Vec<u8>, u64)> {
+            let all = std::fs::read(&self.0)?;
+            let len = all.len() as u64;
+            let (s, e) = (start.min(len) as usize, end.min(len) as usize);
+            Ok((all[s..e].to_vec(), len))
+        }
     }
 
     #[test]
