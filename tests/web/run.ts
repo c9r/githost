@@ -5851,8 +5851,48 @@ jobs:
       const v = await audit(standing, r.html);
       expect(v.length === 0, v.join("\n    "));
 
+      // "Since you were last caught up", an island of its own: first with no marker, one line and the
+      // button; then caught up to before the pushes, its worst case, with what landed and who did.
+      const sinceIsland = (html: string) =>
+        /fetch\("(\/_server-islands\/SinceCaughtUp\?[^"]+)"/
+          .exec(html)?.[1]
+          ?.replaceAll("&amp;", "&");
+      const first = sinceIsland(r.html);
+      expect(first !== undefined, "no Since you were last caught up island");
+      const never = await b.get(first);
+      expect(
+        never.status === 200 && never.html.includes("I&#39;m caught up"),
+        `the island before she's ever caught up: ${never.status}`,
+      );
+      const stand = await api<{ id: number }>(
+        "GET",
+        "/api/v3/repos/acceptance/stand",
+      );
+      const caught = await b.post(`${standing}/caught-up`, {
+        at: String(Date.now() - 60 * 60 * 1000),
+        repo: String(stand.id),
+      });
+      expect(
+        caught.status === 303 && caught.location === standing,
+        `I'm caught up: ${caught.status} ${caught.location}`,
+      );
+      const again = await b.get(standing);
+      const since = await b.get(sinceIsland(again.html) ?? "");
+      expect(
+        since.status === 200 &&
+          since.html.includes("Since you were last caught up") &&
+          /landings?<\/a>/.test(since.html) &&
+          since.html.includes("guide"),
+        `what landed since, and who: ${since.status} ${since.html.slice(0, 600)}`,
+      );
+      const sv = await audit(
+        standing,
+        again.html.replace(/<\/main>/, `${since.html}</main>`),
+      );
+      expect(sv.length === 0, sv.join("\n    "));
+
       // Agents: one list by what's happening. guide's row has its words as written, the issue it's
-      // on, and its pull request waiting on her as a line; nothing open lifts it into a group of its
+      // on, and its pull request ready for her as a line; nothing open lifts it into a group of its
       // own, and the rows show no assumptions apart from the words.
       const agents = await b.get("/agents");
       // A row runs to the next row or its list's end (an open item's own list nests inside it).

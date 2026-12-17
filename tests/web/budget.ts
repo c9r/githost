@@ -29,10 +29,12 @@ const PAGES_FORWARD = 3;
 const ISLAND_FILE = "../components/docs/DocsHeader.astro";
 const SPENT_FILE = "../components/standing/Spent.astro";
 const ISSUE_SPENT_FILE = "../components/standing/IssueSpent.astro";
+const SINCE_FILE = "../components/standing/SinceCaughtUp.astro";
 const ISLANDS = new Map([
   ["/_server-islands/DocsHeader", ISLAND_FILE],
   ["/_server-islands/Spent", SPENT_FILE],
   ["/_server-islands/IssueSpent", ISSUE_SPENT_FILE],
+  ["/_server-islands/SinceCaughtUp", SINCE_FILE],
 ]);
 
 /**
@@ -246,6 +248,9 @@ export const CEILINGS: Record<string, number> = {
   // "Spent on this" in an issue's sidebar, the same reads for one issue: the shell's two, its rows
   // (1), one readers ask per owner, at most 2, and the agents' names (2).
   [ISSUE_SPENT_FILE]: 7,
+  // "Since you were last caught up" on standing: the shell's two, the viewer's marker (1), the default
+  // branch's newest updates (1), and the names of who landed since (2, only when anyone did).
+  [SINCE_FILE]: 6,
   // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
   "join/claim.astro": 3,
   "join/refused.astro": 2,
