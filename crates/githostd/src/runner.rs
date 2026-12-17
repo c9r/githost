@@ -648,6 +648,9 @@ pub fn remote_control_denies(
         rules.push(format!("Edit({own})"));
         rules.push(format!("Edit({own}/**)"));
     }
+    for name in GITHOSTD_SECRET {
+        rules.push(format!("Read({})", abs(&githostd.join(name))));
+    }
     for d in doors {
         let rule = format!("WebFetch(domain:{})", host_of(d));
         if !rules.contains(&rule) {
@@ -675,23 +678,46 @@ const GITHOSTD_OWN: &[&str] = &[
 /// githostd's own entries in its folder, each kept from a session's tools: the names it keeps, and
 /// whatever else is there when the session starts, except the folders a session writes in (its
 /// agent's folder and its temporary one, which live in githostd's folder in a container: a deny on
-/// the whole folder made the session's sandbox read-only everywhere, githost.ai, 17 Dec).
+/// the whole folder made the session's sandbox read-only everywhere, githost.ai, 17 Dec). Along the
+/// way down to each of those, whatever sits beside it is kept from the session too: another
+/// agent's folder, another session's temporary one. (Remote Control runs only in a container, one
+/// agent to it, where there are none; this keeps it so anywhere.)
 fn githostd_own(githostd: &Path, writes: &[&Path]) -> Vec<PathBuf> {
     let mut names: Vec<std::ffi::OsString> =
         GITHOSTD_OWN.iter().map(std::ffi::OsString::from).collect();
-    if let Ok(entries) = std::fs::read_dir(githostd) {
-        for e in entries.flatten() {
-            if !names.contains(&e.file_name()) {
-                names.push(e.file_name());
-            }
+    for n in entries(githostd) {
+        if !names.contains(&n) {
+            names.push(n);
         }
     }
-    names
-        .into_iter()
-        .map(|n| githostd.join(n))
-        .filter(|p| !writes.iter().any(|w| w.starts_with(p)))
-        .collect()
+    let mut own = Vec::new();
+    for n in names {
+        beside(&githostd.join(n), writes, &mut own);
+    }
+    own
 }
+
+/// `p` if no folder a session writes in is at or under it; otherwise, for a folder above one,
+/// what's beside the way down, the same way.
+fn beside(p: &Path, writes: &[&Path], own: &mut Vec<PathBuf>) {
+    if !writes.iter().any(|w| w.starts_with(p)) {
+        own.push(p.to_path_buf());
+    } else if !writes.contains(&p) {
+        for n in entries(p) {
+            beside(&p.join(n), writes, own);
+        }
+    }
+}
+
+fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
+    std::fs::read_dir(dir)
+        .map(|es| es.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default()
+}
+
+/// What githostd keeps that a session may not even read: its own credential to githost, the
+/// address of the helper that answers for it, and the login's lease.
+const GITHOSTD_SECRET: &[&str] = &["runner-token", "helper-addr", LEASE_FILE];
 
 /// The host of a URL: `http://login.internal:80/x` is `login.internal`.
 fn host_of(url: &str) -> &str {
@@ -4138,6 +4164,9 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         std::fs::write(home.join("state.json"), "{}").unwrap();
         std::fs::write(home.join("objects.waking"), "").unwrap();
+        let other = home.join("agents").join("githost").join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(home.join("tmp").join("s0")).unwrap();
         let deny = remote_control_denies(&d, &work, &tmp, &home, &[]);
         let abs = |p: &Path| format!("/{}", p.display());
         let (h, w, t) = (abs(&home), abs(&work), abs(&tmp));
@@ -4147,6 +4176,11 @@ mod tests {
             format!("Edit({h}/objects.waking)"),
             format!("Edit({h}/sessions/**)"),
             format!("Edit({h}/{LEASE_FILE})"),
+            format!("Edit({})", abs(&other)),
+            format!("Edit({h}/tmp/s0/**)"),
+            format!("Read({h}/runner-token)"),
+            format!("Read({h}/helper-addr)"),
+            format!("Read({h}/{LEASE_FILE})"),
         ] {
             assert!(deny.contains(&rule), "{rule} in {deny:?}");
         }
