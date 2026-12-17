@@ -13,7 +13,7 @@ import Time from "../Time.astro";
 import Who from "../Who.astro";
 import type { LogEntry, Ref as GitRef, RepoDetail } from "../../lib/api";
 import type { ListPage, Pull } from "../../lib/collab";
-import type { Added } from "../../lib/code-home";
+import { missingDefault, type Added } from "../../lib/code-home";
 import type { RefsCapped } from "../../lib/repo/read";
 import { refLimitWords } from "../../lib/access";
 import { queueRef } from "../../lib/queueref";
@@ -39,6 +39,8 @@ interface Props {
 }
 const { name, repo, refs, capped, log, openPulls, added, description = null, url, pulls = true } = Astro.props;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
+// A default branch that isn't there says so beside its name (NoDefault says the rest).
+const missing = missingDefault(repo.defaultBranch, refs, capped);
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 // The totals past a page (repo's GET /refs/counts, read when a page is capped); without them "100+".
 const count = (n: number, more: boolean | undefined, total: number | undefined) => (more === true ? (total === undefined ? `${n}+` : `${total}`) : `${n}`);
@@ -65,7 +67,7 @@ const ACCESS_SHOWN = 8;
     </div>
   )}
   <dl class="facts">
-    <dt>Default</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : "none yet"}</dd>
+    <dt>Default</dt><dd>{repo.defaultBranch ? <><Ref name={repo.defaultBranch} />{missing !== undefined && <span class="small muted"> not pushed</span>}</> : "none yet"}</dd>
     <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "None"}</dd>
     <dt>Branches</dt><dd><a href={branchesPath(name)}>{count(branches.length, capped?.branches, capped?.totals?.branches)}</a></dd>
     <dt>Tags</dt><dd>{count(tags.length, capped?.tags, capped?.totals?.tags)}</dd>

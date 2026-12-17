@@ -5,6 +5,7 @@ import migration0002 from "../../../migrations/feed/0002-window.sql";
 import migration0003 from "../../../migrations/feed/0003-subject.sql";
 import migration0004 from "../../../migrations/feed/0004-replaced.sql";
 import migration0005 from "../../../migrations/feed/0005-words.sql";
+import migration0006 from "../../../migrations/feed/0006-branches-and-tags.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { POSTED_SQL, type Excerpt } from "../../events/excerpt.ts";
 import type * as Ingest from "../ingest/ingest.ts";
@@ -16,6 +17,7 @@ const feedMigrations: readonly Migration[] = [
   { aspect: "feed", version: 3, name: "subject", sql: migration0003 },
   { aspect: "feed", version: 4, name: "replaced", sql: migration0004 },
   { aspect: "feed", version: 5, name: "words", sql: migration0005 },
+  { aspect: "feed", version: 6, name: "branches-and-tags", sql: migration0006 },
 ];
 
 function insertEvent(sql: SqlStorage, e: Ingest.FeedEvent): number {
