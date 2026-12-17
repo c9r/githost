@@ -135,13 +135,17 @@ jobs:
       - name: Gate
         env:
           PART: ${{ matrix.part }}
+        # Stopped by its own clock before the job's: a gate that's stopped puts the last lines of
+        # each suite still running in the log (gate.ts, tell), so a hang says where it hung. The
+        # job's own timeout ends it with nothing said (run 970's api/2).
         run: |
+          gate() { timeout --signal=TERM --kill-after=30s 50m node scripts/gate.ts "$@"; }
           if [ "$PART" != rest ]; then
-            node scripts/gate.ts --only "$PART"
+            gate --only "$PART"
           elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            node scripts/gate.ts --except unit
+            gate --except unit
           else
-            node scripts/gate.ts --only tsc
+            gate --only tsc
           fi
       # main's build, for the next gate to start from: after the gate, whatever it found, since the
       # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.

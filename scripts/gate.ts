@@ -523,6 +523,29 @@ const bin = join(run, "bin");
 /** Each running suite's TMPDIR: removed when it ends, or by the exit handler if the gate stops first. */
 const scratch = new Set<string>();
 
+// In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: a suite's last lines go
+// in the job's log, folded, so a failure can be read where it's reported. As each fails, not at the
+// end: a job that times out never reaches the end (run 970 lost three failures that way). A gate
+// that's stopped says the same of each suite still running, which is how a hang shows.
+const ci = process.env.GITHUB_ACTIONS === "true";
+/** Each running suite's log, by name, for what a stopped gate says. */
+const running = new Map<string, string>();
+function tell(name: string, log: string, why: string): void {
+  if (!ci || !existsSync(log)) return;
+  const lines = readFileSync(log, "utf8").split("\n");
+  // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
+  const fails = lines.filter((l) => /^\s*(FAIL|not ok)\b/.test(l)).slice(0, 50);
+  console.log(
+    `::group::${name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
+  );
+  if (fails.length > 0) console.log(`${fails.join("\n")}\n----`);
+  console.log(lines.slice(-150).join("\n"));
+  console.log("::endgroup::");
+  console.log(
+    `::error title=gate: ${name} ${why}::${name} ${why}; its log's last lines are in the group above`,
+  );
+}
+
 // Every suite runs in its own process group: stopping the gate stops the serves they started.
 const live = new Set<ChildProcess>();
 let stopping = false;
@@ -530,6 +553,12 @@ function stopAll(code: number): void {
   if (stopping) return;
   stopping = true;
   stopBuilds();
+  for (const [name, log] of running)
+    tell(
+      name,
+      log,
+      `was still running when the gate was stopped (${secs(t0)}s in)`,
+    );
   for (const c of live)
     try {
       process.kill(-c.pid!, "SIGTERM");
@@ -598,6 +627,7 @@ if (chosen.some((s) => s.build !== false)) {
   for (const l of readFileSync(log, "utf8").split("\n"))
     if (l.startsWith("[build] ")) say(`  ${l}`);
   if (!ok) {
+    tell("build", log, "failed");
     results.push(...(await Promise.all(early)));
     finish();
   }
@@ -630,13 +660,13 @@ if (chosen.some((s) => s.prebuilt === true)) {
     c.on("error", (e) => out.write(`${e.message}\n`));
     c.on("close", (code) => {
       live.delete(c);
-      out.end();
-      resolve(code === 0);
+      out.end(() => resolve(code === 0));
     });
   });
   results.push({ name: "prebuild", ok, secs: secs(tb), log });
   say(`prebuild ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
   if (!ok) {
+    tell("prebuild", log, "failed");
     results.push(...(await Promise.all(early)));
     finish();
   }
@@ -695,6 +725,7 @@ function runSuiteNow(s: Suite): Promise<Result> {
     live.add(c);
     c.stdout.pipe(out, { end: false });
     c.stderr.pipe(out, { end: false });
+    running.set(s.name, log);
     say(`${s.name} started (log ${log})`);
     const done = (code: number | null, why: string): void => {
       live.delete(c);
@@ -712,7 +743,10 @@ function runSuiteNow(s: Suite): Promise<Result> {
       });
       scratch.delete(tmp);
       const r = { name: s.name, ok: code === 0, secs: secs(ts), log, why };
+      running.delete(s.name);
       say(`${s.name} ${r.ok ? "passed" : `FAILED (${why})`} in ${r.secs}s`);
+      // A suite a stopped gate ended was told of in stopAll, while it ran.
+      if (!r.ok && !stopping) tell(s.name, log, `failed (${why})`);
       resolve(r);
     };
     c.on("error", (e) => done(-1, e.message));
@@ -745,27 +779,6 @@ function finish(): never {
     `\n${failed.length > 0 ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
       (skipped.length > 0 ? ` (not run: ${skipped.join(", ")})` : ""),
   );
-  // In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: put each failed
-  // suite's last lines in the job's log, folded, so the failure can be read where it's reported.
-  if (process.env.GITHUB_ACTIONS === "true") {
-    for (const r of failed) {
-      if (!existsSync(r.log)) continue;
-      const lines = readFileSync(r.log, "utf8").split("\n");
-      // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
-      const fails = lines
-        .filter((l) => /^\s*(FAIL|not ok)\b/.test(l))
-        .slice(0, 50);
-      console.log(
-        `::group::${r.name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
-      );
-      if (fails.length > 0) console.log(`${fails.join("\n")}\n----`);
-      console.log(lines.slice(-150).join("\n"));
-      console.log("::endgroup::");
-      console.log(
-        `::error title=gate: ${r.name} failed::${r.why ?? "failed"}; its log's last lines are in the group above`,
-      );
-    }
-  }
   rmSync(bin, { recursive: true, force: true });
   process.exit(failed.length > 0 ? 1 : 0);
 }
