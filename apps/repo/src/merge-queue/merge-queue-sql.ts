@@ -4,7 +4,6 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge-queue/0001-merge-queue.sql";
-import type * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as MergeQueue from "./merge-queue.ts";
 
