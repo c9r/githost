@@ -3922,6 +3922,22 @@ describe("who's asking", () => {
     expect(wakes().at(-1)?.[0]).toEqual([A.stranger]);
   });
 
+  it("wakes for what's ready for the agent, never for what it's only in, until that's ready too", async () => {
+    const name = await gone();
+    // A comment on an issue it's in: it waits for the agent's next turn.
+    await deliver(
+      name,
+      delivery(1, { event: "c1", actor: member, reason: "comment" }),
+    );
+    await settle(name);
+    await settle(name, 5 * 60_000);
+    expect(wakes()).toEqual([]);
+    // A mention on another: that wakes it.
+    await deliver(name, delivery(2, { event: "m2", actor: member }));
+    await settle(name);
+    expect(wakes()).toEqual([[[A.member], []]]);
+  });
+
   it("wakes no one for what was only sent, until something else waits with it", async () => {
     const name = await gone();
     await deliver(
@@ -3939,8 +3955,8 @@ describe("who's asking", () => {
   });
 
   it("doesn't wake an agent for a register.ts's notice, though the agent's own person set the hook off", async () => {
-    // Sent with no actor and to wait (pushhooks-effects.ts). Either keeps an agent asleep: with its
-    // own person as the actor and no `reach`, it woke on their say-so, with another's words.
+    // Sent with no actor and to wait (pushhooks-effects.ts), and a hook's reason is never ready for
+    // the agent, so it stays asleep either way.
     const said = (
       event: string,
       sent: Partial<Inbox.Delivery>,
@@ -3985,10 +4001,13 @@ describe("who's asking", () => {
         ],
       },
     });
+    // Sent with its own person as the actor and no `reach`, it still waits: a hook's notice is
+    // something the agent is in, never ready for it (githost#96).
     const without = await gone();
     await deliver(without, said("h2", { actor: person }));
     await settle(without);
-    expect(wakes()).toEqual([[[A.person], []]]);
+    await settle(without, 5 * 60_000);
+    expect(wakes()).toEqual([]);
   });
 
   it("forgets how a change asked to be heard once it has been", async () => {
