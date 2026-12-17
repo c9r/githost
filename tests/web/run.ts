@@ -1500,7 +1500,7 @@ jobs:
       const opened = await b.get(`/notifications/${id}`);
       expect(
         opened.status === 303 &&
-          /\/acceptance\/atlas\/issues\/\d+#issuecomment-\d+$/.test(
+          /\/acceptance\/atlas\/(?:issues|pull)\/\d+#issuecomment-\d+$/.test(
             opened.location ?? "",
           ),
         `opening the mention: ${opened.status} ${opened.location}`,
@@ -1554,7 +1554,11 @@ jobs:
       );
       expect(list.html.includes(">Messages<"), "no Messages group");
       expect(list.html.includes("1 message"), "no line for courier's message");
-      const id = /href="\/notifications\/(\d+)"/.exec(list.html)?.[1];
+      // The message's own line: other threads (the mention above) link through their ids too.
+      const id =
+        /href="\/notifications\/(\d+)"[^>]*>(?:<span[^>]*>Unread: <\/span>)?The cache change is ready/.exec(
+          list.html,
+        )?.[1];
       expect(id !== undefined, "no link to the message's page");
       // Unread: the page's worst case (the thread, then marking it read).
       const page = await b.get(`/notifications/${id}`);
