@@ -907,7 +907,7 @@ else {
   // Made once and kept: a rerun reuses every key, since a new one breaks what the old one made (a
   // new VAPID pair unsubscribes every device, a new DATA_KEYS can't open stored secrets). A key the
   // kept set predates (one makeKeys added later) is made now and kept from here on.
-  const fresh = makeKeys();
+  const fresh = makeKeys(host);
   const keptKeys =
     kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : undefined;
   keys =
