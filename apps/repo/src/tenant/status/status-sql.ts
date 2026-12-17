@@ -294,6 +294,12 @@ function selectLatest(
   return new Map(rows.map((row) => [row.agentId, fromRow(row)]));
 }
 
+/** An agent's newest status, unless it removed it: where it stands now. One index seek. */
+function selectNow(sql: SqlStorage, agentId: number): Status.Val | null {
+  const s = selectLatest(sql, [agentId]).get(agentId);
+  return s === undefined || s.removed !== null ? null : s;
+}
+
 /** The last status before `s.seq` of the same agent, on the same issue, that was assuming something. */
 const EARLIER =
   "SELECT MAX(e.seq) FROM status e INDEXED BY status_assuming WHERE e.agent_id = s.agent_id " +
@@ -362,5 +368,6 @@ export {
   removeStatus as remove,
   selectEarlier,
   selectLatest,
+  selectNow,
   selectStatus as select,
 };

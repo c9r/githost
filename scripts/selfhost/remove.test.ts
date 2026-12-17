@@ -121,3 +121,21 @@ void test("removing an instance never touches the account's backups, even under 
     a.calls.some((c) => c.includes("delete") && c.includes("githost-packs")),
   );
 });
+
+void test("a token that may not list API tokens removes the rest and says the tokens went unread", async () => {
+  const a = account({ Worker: ["walk-web"], bucket: ["walk-packs"] });
+  const run = (args: string[]): Promise<CfResult> =>
+    args.slice(0, 3).join(" ") === "accounts tokens list"
+      ? Promise.resolve({
+          code: 1,
+          stdout: "",
+          stderr: "[403] isn't for GET /accounts/x/tokens",
+        })
+      : a.run(args);
+  const r = await removeInstance("walk", true, { run, say: () => undefined });
+  assert.deepEqual(r.left, []);
+  assert.deepEqual(r.unread, ["API tokens (the token may not list them)"]);
+  assert.ok(
+    a.calls.some((c) => c.includes("delete") && c.includes("walk-web")),
+  );
+});
