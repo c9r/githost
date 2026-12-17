@@ -142,7 +142,9 @@ pub(crate) const LOG_TIME: std::time::Duration = std::time::Duration::from_secs(
 pub(crate) const LOG_COMMITS: usize = 100_000;
 
 /// History from `start` (minus everything reachable from `hide`), newest first by commit time,
-/// skipping through `after` (exclusive), at most `limit`.
+/// skipping through `after` (exclusive), at most `limit`; with `noMerges`, merge commits (more
+/// than one parent) are walked through but not listed, and each commit a left-out merge joined
+/// carries `landedIn`: the newest such merge, whose checks and push are the landing's.
 pub(crate) fn log(g: &gix::Repository, o: &Value) -> Res<Out> {
     log_capped(g, o, LOG_TIME, LOG_COMMITS)
 }
@@ -168,14 +170,24 @@ pub(crate) fn log_page(walk: &impl gix::objs::Find, read: &impl gix::objs::Find,
     let hide = oids(o, "hide")?;
     let limit = o.get("limit").and_then(Value::as_u64).unwrap_or(50).min(1000) as usize;
     let after = o.get("after").and_then(Value::as_str).map(str::to_owned);
+    let no_merges = o.get("noMerges").and_then(Value::as_bool).unwrap_or(false);
     let commits = gix::traverse::commit::Simple::new(start, walk)
         .sorting(gix::traverse::commit::simple::Sorting::ByCommitTime(Default::default()))?
         .hide(hide)?;
     let mut skipping = after.is_some();
+    // A left-out merge's parents, each to the newest merge that joined it (walked newest first).
+    let mut landed: std::collections::HashMap<ObjectId, ObjectId> = std::collections::HashMap::new();
     let mut out = Vec::new();
     let mut buf = Vec::new();
     for info in commits {
         let info = info?;
+        // Before the cursor too, so a page's first commit still knows the merge that joined it.
+        if no_merges && info.parent_ids.len() > 1 {
+            for p in &info.parent_ids {
+                landed.entry(*p).or_insert(info.id);
+            }
+            continue;
+        }
         if skipping {
             if Some(info.id.to_string()) == after {
                 skipping = false;
@@ -183,7 +195,11 @@ pub(crate) fn log_page(walk: &impl gix::objs::Find, read: &impl gix::objs::Find,
             continue;
         }
         let data = read.try_find(&info.id, &mut buf)?.ok_or_else(|| format!("commit {} not found", info.id))?;
-        out.push(commit_value(&info.id, &gix::objs::CommitRef::from_bytes(data.data, gix::hash::Kind::Sha1)?)?);
+        let mut v = commit_value(&info.id, &gix::objs::CommitRef::from_bytes(data.data, gix::hash::Kind::Sha1)?)?;
+        if let Some(m) = landed.get(&info.id) {
+            v["landedIn"] = json!(m.to_string());
+        }
+        out.push(v);
         if out.len() >= limit {
             break;
         }

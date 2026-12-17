@@ -300,10 +300,12 @@ export function commitsPath(
     after?: string | null | undefined;
     path?: string | null | undefined;
     cursor?: string | null | undefined;
+    /** "1": merge commits listed too (they're left out by default). */
+    merges?: string | null | undefined;
   } = {},
 ): string {
   const p = new URLSearchParams();
-  for (const k of ["ref", "path", "after", "cursor"] as const) {
+  for (const k of ["ref", "path", "after", "cursor", "merges"] as const) {
     const v = q[k];
     if (v !== undefined && v !== null && v !== "") p.set(k, v);
   }

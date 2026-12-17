@@ -1891,6 +1891,32 @@ mod tests {
         assert_eq!(rows["y.txt"], logged_y.trim());
     }
 
+    /// `noMerges`: the log walks through a merge to both its sides' commits but doesn't list it, and
+    /// the commits it joined name it.
+    #[test]
+    fn log_leaves_merges_out_when_asked() {
+        let r = crate::merge::tests::Repo::new("log-no-merges");
+        r.commit("x.txt", "0", "base");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        r.commit("y.txt", "side", "side y");
+        r.git(&["checkout", "-q", "main"]);
+        r.commit("x.txt", "1", "main x");
+        r.git(&["merge", "-q", "--no-ff", "--no-edit", "side"]);
+        let tip = r.head().to_string();
+        let g = r.open();
+        let page = |o: serde_json::Value| crate::api::log_page(&g.objects, &g.objects, &o).unwrap();
+        let subject = |c: &serde_json::Value| c["message"].as_str().unwrap().lines().next().unwrap().to_string();
+        let all = page(serde_json::json!({"start": [tip]}));
+        assert_eq!(all.len(), 4);
+        assert!(subject(&all[0]).starts_with("Merge branch"));
+        let plain = page(serde_json::json!({"start": [tip], "noMerges": true}));
+        let mut subjects: Vec<_> = plain.iter().map(subject).collect();
+        subjects.sort();
+        assert_eq!(subjects, ["base", "main x", "side y"]);
+        let landed: Vec<_> = plain.iter().filter_map(|c| c.get("landedIn").and_then(|v| v.as_str())).collect();
+        assert_eq!(landed, [tip.as_str(), tip.as_str()]);
+    }
+
     /// `hide`: a landing's own commits, through a merge, without what the branch already had; and no
     /// answer rather than a part of one when there are more than the walk's cap.
     #[test]
