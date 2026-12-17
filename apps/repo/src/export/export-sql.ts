@@ -17,6 +17,7 @@ import {
   type Migration,
 } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/export/0001-exports.sql";
+import { kept } from "../repo/removed-aspects.ts";
 import { EXPORTED, NOT_EXPORTED } from "./export-tables.ts";
 import { GHOST_ID } from "./restore-remap.ts";
 import {
@@ -352,9 +353,12 @@ function isTops(v: unknown): v is Record<string, Top> {
   );
 }
 
-/** Whether the migrations applied now are still those the snapshot was taken under. */
+/**
+ * Whether the migrations applied now are still those the snapshot was taken under, as an export
+ * names them: without a removed aspect's (removed-aspects.ts), on either side.
+ */
 function sameMigrations(sql: SqlStorage, m: Manifest): boolean {
-  return [...appliedMigrations(sql)].sort().join() === m.migrations.join();
+  return kept(appliedMigrations(sql)).join() === kept(m.migrations).join();
 }
 
 const SNAPSHOT_TRIGGERS =

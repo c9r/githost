@@ -115,7 +115,10 @@ import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { RECEIVE_HEADER } from "../git/git-receive.ts";
 
-/** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
+/**
+ * Every aspect's migrations, in the order they apply. A new aspect adds its spread here; an aspect
+ * removed goes to REMOVED_ASPECTS (removed-aspects.ts), whose migrations objects still record.
+ */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
   // Before every aspect whose triggers write to it.

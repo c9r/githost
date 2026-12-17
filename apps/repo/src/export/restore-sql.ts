@@ -17,6 +17,7 @@ import type {
 } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import { applyAspectMigrations, appliedMigrations } from "@githost/lib/migrate";
+import { isRemoved } from "../repo/removed-aspects.ts";
 import { PEOPLE, SEQUENCES, type IdKind } from "./export.ts";
 
 /** What a restore keeps of the manifest the client sent: what it checks and what it moves. */
@@ -138,7 +139,8 @@ function restorable(v: unknown, format: number): RestoreManifest | string {
 /**
  * Why this repository can't take `m`, or undefined: every aspect it restores is at the export's
  * migrations (one it names this githost lacks is newer; one this githost has that it lacks is
- * older), and the repository is empty.
+ * older), and the repository is empty. A removed aspect's migrations (removed-aspects.ts) aren't
+ * newer: an export written before it left them out names them, and they restore nothing.
  */
 function refusal(
   sql: SqlStorage,
@@ -148,7 +150,7 @@ function refusal(
   const known = new Map(
     list.map((x) => [x.aspect + "/" + String(x.version), x]),
   );
-  const unknown = m.migrations.filter((k) => !known.has(k));
+  const unknown = m.migrations.filter((k) => !known.has(k) && !isRemoved(k));
   if (unknown.length > 0)
     return (
       "the export comes from a newer githost (migrations " +

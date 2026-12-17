@@ -2,6 +2,7 @@
 // Every route is the repository's admins' (members:admin, B-1) on api's S(api, export). Each call
 // is one SQL transaction and at most one directory read: the owner's login at the start, or a
 // page of `people`'s logins.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import type { DurableObjectStorage } from "@cloudflare/workers-types";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
@@ -16,6 +17,8 @@ import { opened } from "../git/git.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { can, subjectOf, type Subject } from "../repo/can.ts";
+import { MIGRATIONS } from "../repo/repo-domain.ts";
+import { kept } from "../repo/removed-aspects.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as ExportActor from "./export-actor.ts";
 import * as ExportSql from "./export-sql.ts";
@@ -68,6 +71,29 @@ async function admin(access: Repo.ContextAccess): Promise<Subject> {
 /** A pack's R2 key under packs/ with its storage key as `{key}`: a fork's lie under its network's. */
 const packPath = (key: string): string => key.replace(/^[^/]+\//, "{key}/");
 
+/**
+ * The migrations an export names: those applied, without a removed aspect's (removed-aspects.ts).
+ * One this githost doesn't know is refused here, at backup time, since no githost would restore
+ * it: an aspect was removed without its tombstone. Loud now beats a backup that can't come back.
+ */
+function exportedMigrations(sql: SqlStorage): string[] {
+  const named = kept(appliedMigrations(sql));
+  const known = new Set(
+    MIGRATIONS.map((x) => x.aspect + "/" + String(x.version)),
+  );
+  const unknown = named.filter((k) => !known.has(k));
+  if (unknown.length > 0)
+    throw new HttpError({
+      status: 500,
+      type: "unknown-migrations",
+      message:
+        "export: this repository records migrations this githost doesn't know (" +
+        unknown.slice(0, 5).join(", ") +
+        "), so no restore would take its export: a removed aspect belongs in removed-aspects.ts",
+    });
+  return named;
+}
+
 /** Snapshot the repository and describe it; replaces any snapshot open. */
 async function start(access: Repo.ContextAccess): Promise<Manifest> {
   await admin(access);
@@ -89,7 +115,7 @@ async function start(access: Repo.ContextAccess): Promise<Manifest> {
         default_branch: context.entity.defaultBranch,
       },
       exported_at: new Date(now).toISOString(),
-      migrations: [...appliedMigrations(context.sql)].sort(),
+      migrations: exportedMigrations(context.sql),
       tables,
       packs: PacksSql.select(context.sql).map((p) => ({
         key: packPath(p.key),

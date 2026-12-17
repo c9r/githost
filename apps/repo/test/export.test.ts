@@ -400,29 +400,19 @@ describe("RepoService /export", () => {
 
   it("a migration that drops a column the snapshot copies drops the snapshot, and migrates", async () => {
     const r = await repository("private");
-    const extra: Migration = {
-      aspect: "later",
-      version: 1,
-      name: "extra",
-      sql: "ALTER TABLE refs ADD COLUMN later INTEGER;",
-    };
+    // Exported first: an export of an object that records a migration this githost doesn't know is
+    // refused (removed-aspects.ts), so the later release's migration comes after it.
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
     const gone: Migration = {
       aspect: "later",
-      version: 2,
+      version: 1,
       name: "gone",
-      sql: "ALTER TABLE refs DROP COLUMN later;",
+      sql: "DROP INDEX refs_target; DROP INDEX refs_peeled; ALTER TABLE refs DROP COLUMN peeled;",
     };
     await runInDurableObject(
       domain(r.repoId),
       (_: RepoDomain, state: DurableObjectState) => {
-        ExportOps.migrate(state.storage, [...MIGRATIONS, extra]);
-      },
-    );
-    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
-    await runInDurableObject(
-      domain(r.repoId),
-      (_: RepoDomain, state: DurableObjectState) => {
-        ExportOps.migrate(state.storage, [...MIGRATIONS, extra, gone]);
+        ExportOps.migrate(state.storage, [...MIGRATIONS, gone]);
       },
     );
     expect(
@@ -437,7 +427,7 @@ describe("RepoService /export", () => {
           )
           .toArray(),
       })),
-    ).toEqual({ columns: ["name", "oid", "peeled"], left: [] });
+    ).toEqual({ columns: ["name", "oid"], left: [] });
     expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
   });
 
@@ -549,13 +539,18 @@ describe("RepoService /export", () => {
       },
     );
     expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
-    // A snapshot under the current migrations is kept by a wake.
-    const kept = await body<Manifest>(await call(r.name, "POST", ""), 201);
-    await runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
+    // A snapshot under the current migrations is kept by a wake (another repository's: this one
+    // records later/1, which this githost's export refuses).
+    const current = await repository("private");
+    const kept = await body<Manifest>(
+      await call(current.name, "POST", ""),
+      201,
+    );
+    await runInDurableObject(domain(current.repoId), (instance: RepoDomain) => {
       instance.context = undefined;
       instance.initContext();
     });
-    expect((await call(r.name, "GET", "/" + kept.id)).status).toBe(200);
+    expect((await call(current.name, "GET", "/" + kept.id)).status).toBe(200);
   });
 
   it("pages a large table whole, each page valid JSON, cut by rows and by bytes, with writes going on (r112, 2026-12-17)", async () => {
@@ -1206,6 +1201,67 @@ describe("restore", () => {
     expect(newer.message).toContain("newer githost");
     // The same version's export is taken.
     await body(await restore(dst.name, "POST", "", { manifest: m }), 201);
+  });
+
+  it("leaves a removed aspect's migrations out of an export, and restores one that names them", async () => {
+    // A repository that applied answers/1 before the aspect went: `_migrations` still records it.
+    const src = await repository("private");
+    await sql(src.repoId, (s) =>
+      s.exec(
+        "INSERT INTO _migrations (aspect, version, name, at) VALUES ('answers', 1, 'answers', 0)",
+      ),
+    );
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    expect(m.migrations.some((k) => k.startsWith("answers/"))).toBe(false);
+    // An export written before this githost left them out names answers/1: it restores whole.
+    const dst = await repository("private");
+    await payer(dst.repoId);
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", {
+        manifest: { ...m, migrations: [...m.migrations, "answers/1"].sort() },
+      }),
+      201,
+    );
+    for (const { name } of m.tables) {
+      const page = await body<{ columns: string[]; rows: unknown[][] }>(
+        await call(src.name, "GET", `/${m.id}/tables/${name}`),
+      );
+      if (page.rows.length > 0)
+        await body(
+          await restore(dst.name, "POST", `/${id}/tables/${name}`, page),
+        );
+    }
+    const done = await restore(dst.name, "POST", `/${id}/commit`);
+    await done.body?.cancel();
+    expect(done.status).toBe(200);
+    // Any other migration this githost doesn't know is still newer.
+    const newer = await body<{ message: string }>(
+      await restore(dst.name, "POST", "", {
+        manifest: {
+          ...m,
+          migrations: [...m.migrations, "answers/1", "gone/1"],
+        },
+      }),
+      409,
+    );
+    expect(newer.message).toContain("newer githost");
+    expect(newer.message).toContain("gone/1");
+    expect(newer.message).not.toContain("answers/1");
+  });
+
+  it("refuses to export a repository that records a migration this githost doesn't know", async () => {
+    const src = await repository("private");
+    await sql(src.repoId, (s) =>
+      s.exec(
+        "INSERT INTO _migrations (aspect, version, name, at) VALUES ('gone', 1, 'gone', 0)",
+      ),
+    );
+    const refused = await body<{ message: string }>(
+      await call(src.name, "POST", ""),
+      500,
+    );
+    expect(refused.message).toContain("gone/1");
+    expect(refused.message).toContain("removed-aspects.ts");
   });
 
   it("takes an object in parts it started, and no other upload (B-9, B-10)", async () => {
