@@ -32,6 +32,12 @@ type GroupAnswer =
       readonly oid: Repo.Oid;
       /** The enqueuer's login, as the directory named it for the build: the group ref's ref log names them. */
       readonly login: string | null;
+      /**
+       * The commits the group was made from alone, its `onto` and the pull's head: what its trees
+       * hold beyond them is only what it stored. Absent when it carried objects in (a fork's head):
+       * its ref then marks the hidden packs (writeRefs).
+       */
+      readonly from?: readonly Repo.Oid[] | undefined;
     }
   | { readonly ok: false; readonly conflict: readonly string[] }
   | {
@@ -100,6 +106,11 @@ interface QueuePath {
     writes: readonly RefWrite[],
     /** The enqueuer's, with the login the build found. */
     act: Acts.Def,
+    /**
+     * A built group's `from` (GroupAnswer): when a clone may reach every one of them as the refs are
+     * written, the write reaches into no hidden pack (Refs.Write.visibleOnly). Absent: it may.
+     */
+    from?: readonly Repo.Oid[],
   ): void;
 }
 
@@ -127,8 +138,8 @@ const domainPath: QueuePath = {
   forgetLand: (ask) => {
     MergePath.queueForgetLand(ask);
   },
-  writeRefs: (access, writes, by, login) => {
-    MergePath.queueWriteRefs(access, writes, by, login);
+  writeRefs: (access, writes, act, from) => {
+    MergePath.queueWriteRefs(access, writes, act, from);
   },
 };
 

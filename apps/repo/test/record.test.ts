@@ -4724,6 +4724,10 @@ describe("a role's guide (GET /record/guide)", () => {
       imports: ["style.md"],
       text: "# Rules\nWrite plainly.\n",
     });
+    // An AGENTS.md that imports CLAUDE.md: CLAUDE.md in its place, not again after it.
+    expect(program("# Rules\n@CLAUDE.md\n", "# Theirs\n").text).toBe(
+      "# Rules\n# Theirs\n",
+    );
     // Someone else's CLAUDE.md with content of its own: after AGENTS.md, not lost.
     expect(program("# Rules\n", "# Theirs\n").text).toBe(
       "# Rules\n\n# Theirs\n",
