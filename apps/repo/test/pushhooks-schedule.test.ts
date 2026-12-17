@@ -519,9 +519,7 @@ describe("a schedule acts only for those who can push here now", () => {
       expect(run?.message).toContain(
         "ann/bot, who landed register.ts, is stopped (ann stopped them at ",
       );
-      expect(run?.message).toContain(
-        "it runs again once they're unsuspended",
-      );
+      expect(run?.message).toContain("it runs again once they're unsuspended");
       expect(wrote(changed)).toEqual([]);
 
       // Nor is anything it said before written as it now: its comments are refused.
