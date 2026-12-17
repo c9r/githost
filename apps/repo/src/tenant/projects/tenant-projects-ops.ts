@@ -73,7 +73,8 @@ function standing(access: Tenant.ContextAccess): Projects.ProjectStanding {
 }
 
 /**
- * POST /projects/standing: the caller's standing, and which of `repos` (a Project's items'
+ * POST /projects/standing: the caller's standing, an agent's cap on a collaborator's role (its grant's
+ * and token's organization_projects, as GitHub's fine-grained permission bounds it), and which of `repos` (a Project's items'
  * repositories) the caller reads here, as GET /reach/role judges it: an agent's chain, grant and token
  * narrow it; a public one for anyone, signed out too. A repository that isn't this Tenant's isn't
  * read here. A Project redacts an item whose repository isn't in it. No subrequests.
@@ -93,6 +94,7 @@ function standingWith(
   if (!TenantAuth.isPrincipal(access))
     return {
       standing: "outside",
+      cap: null,
       readable: unique.filter(
         (id) => ReachSql.publicRankOn(access.context.sql, id) >= read,
       ),
@@ -100,6 +102,10 @@ function standingWith(
   const p = TenantAuth.principalOf(access);
   return {
     standing: standing(access),
+    cap:
+      p.kind !== "agent" || (access.grant === null && p.token === null)
+        ? null
+        : (orgProjects(access, p) ?? "none"),
     readable: unique.filter(
       (id) =>
         TenantAuth.rankWithin(access, p, id, { public: true, direct: true }) >=

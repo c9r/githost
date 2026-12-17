@@ -399,6 +399,27 @@ describe("a Project", () => {
       "Organization",
       WRITER,
     ]);
+    // A collaborator's role gives an agent no more than its grant's organization_projects: none
+    // without it, read with read, write (not admin) with write.
+    await ok(
+      call(projectOf(p.id), await sealOf(OWNER), "PUT", "/collaborators", {
+        collaborators: [NONE, READER, WRITER].map((id) => ({
+          id,
+          login: "a" + String(id),
+          type: "Bot",
+          role: "admin",
+        })),
+      }),
+    );
+    const rename = async (id: number) =>
+      (
+        await call(projectOf(p.id), await agentSeal(id), "PATCH", "/", {
+          title: "Renamed by " + String(id),
+        })
+      ).status;
+    expect([await draft(NONE), await rename(NONE)]).toEqual([403, 403]);
+    expect([await draft(READER), await rename(READER)]).toEqual([403, 403]);
+    expect([await draft(WRITER), await rename(WRITER)]).toEqual([201, 403]);
   });
 
   it("gives a collaborator their own role on the Project, higher than their standing, and takes it away", async () => {

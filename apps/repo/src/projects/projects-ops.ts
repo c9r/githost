@@ -123,7 +123,7 @@ async function roleOf(
 }> {
   const answer: Projects.StandingAnswer =
     ctx.caller === undefined && repos.length === 0
-      ? { standing: "outside", readable: [] }
+      ? { standing: "outside", readable: [], cap: null }
       : await ctx.ports.standing(
           p.ownerId,
           repos.slice(0, Projects.MAX_STANDING_REPOS),
@@ -139,10 +139,20 @@ async function roleOf(
           ? "read"
           : "none";
   // A collaborator's own role here, when it's higher (GitHub's project collaborators).
-  const own =
+  // An agent's is no more than its grant and token give it (organization_projects).
+  const named =
     ctx.caller === undefined
       ? undefined
       : ProjectsSql.selectCollaboratorRole(ctx.sql, ctx.caller.id);
+  const cap = answer.cap;
+  const own =
+    named === undefined || cap === null
+      ? named
+      : cap === "none"
+        ? undefined
+        : Projects.ROLE_RANK[named] > Projects.ROLE_RANK[cap]
+          ? cap
+          : named;
   const best =
     own !== undefined && Projects.ROLE_RANK[own] > Projects.ROLE_RANK[role]
       ? own
