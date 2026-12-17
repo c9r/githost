@@ -345,6 +345,11 @@ pnpm selfhost --host githost.ai --prefix gh --keep-live --keep-images \
   `.cloudflare/selfhost-ref/<commit>`, kept so the same command again (or `--resume`) reuses it. The
   commit's own script, Workers and resources deploy it, as from a checkout of it. The deploy record's
   version names the ref: `<commit>_only-repo_ref-proposal-you-fix-on-live`.
+- **Stopping one:** Ctrl-C, or `kill` the `pnpm selfhost` you started. A `--ref` run passes the signal on to
+  the worktree's run and to `cf`, and waits for them, so the deploy stops. Even a `kill -9` stops it:
+  the worktree's run ends itself within a second of losing the run that started it. A deploy stopped
+  partway through an upload may leave its Workers on two versions. Run the same command again to
+  finish, or `--resume` to finish the guard.
 - **`--only`** deploys that Worker and nothing else: its resources, its databases' migrations, its
   images (`--new-images` only names its own, so only the engine has any), its upload, the guard and its
   rollback, the serving check, and the wait for busy objects (web's for `web`, the Tenants' for `repo`,

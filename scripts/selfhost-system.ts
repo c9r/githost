@@ -56,7 +56,7 @@
 // they are: with --keep-live only, and its every check, rollback and wait scoped to that Worker.
 // Every deploy refuses a commit below the floor, and below what any live Worker's commit has applied.
 // Secret values are never printed. Node built-ins and the repository's own modules only.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -157,7 +157,9 @@ import {
   REF_ENV,
   refWorktree,
   resolveRef,
+  runHandedOver,
   takesHandOver,
+  watchParent,
   type LiveTag,
 } from "./selfhost/ref.ts";
 import { ROLLBACK_FLOOR } from "../config/rollback-floor.ts";
@@ -288,8 +290,10 @@ if (only !== undefined) {
 if (flags.ref !== undefined) {
   if (flags.remove)
     fail("--remove takes the instance down whatever it runs: no --ref.");
-  handOver(flags.ref);
+  await handOver(flags.ref);
 }
+// Handed over to (--ref): stop with the run that started this one, even one ended by SIGKILL.
+watchParent();
 
 // --remove: the instance down whole (scripts/selfhost/remove.ts). It needs no secrets or settings,
 // only the account, which it finds as a deploy does: named with --account (a token that may not
@@ -1939,7 +1943,7 @@ async function resume(): Promise<void> {
  * --ref (scripts/selfhost/ref.ts): resolve the ref, refuse it below the rollback floor or with a script
  * that can't take the hand-over, then run the same command from a worktree of it, and end as it does.
  */
-function handOver(ref: string): never {
+async function handOver(ref: string): Promise<never> {
   step(`The commit to deploy (--ref ${ref})`);
   const git = gitIn(root);
   const resolved = resolveRef(git, ref);
@@ -1960,21 +1964,19 @@ function handOver(ref: string): never {
     fail((e as Error).message);
   }
   step(`Handing over to ${relative(root, dir)}'s own pnpm selfhost`);
-  const child = spawnSync(
+  // Stopping this run stops that one, `cf` included (scripts/selfhost/ref.ts runHandedOver).
+  const code = await runHandedOver(
     process.execPath,
     [
       join(dir, "scripts/selfhost-system.ts"),
       ...childArgs(process.argv.slice(2), process.cwd(), resolve(flags.config)),
     ],
     {
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        [REF_ENV]: ref,
-        // The Rust builds share this checkout's target folder: only what differs compiles again.
-        CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? join(root, "target"),
-      },
+      ...process.env,
+      [REF_ENV]: ref,
+      // The Rust builds share this checkout's target folder: only what differs compiles again.
+      CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? join(root, "target"),
     },
   );
-  process.exit(child.status ?? 1);
+  process.exit(code);
 }
