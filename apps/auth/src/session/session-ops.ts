@@ -2833,7 +2833,7 @@ async function tellMaker(
 
 /** One delivery to `to` about the agent: its maker, or the agent itself (1); a failure is logged. */
 async function tellAbout(
-  access: Account.ContextAccess,
+  access: RunnerAccess,
   agent: Account.BotDef,
   to: number,
   title: string,
