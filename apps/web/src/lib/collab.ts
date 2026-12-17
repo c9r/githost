@@ -246,6 +246,36 @@ export interface IssueComment {
   reach?: ReachMark[] | undefined;
   /** Where it was imported from; absent when it wasn't. */
   imported_from?: ImportedFrom | undefined;
+  /**
+   * The agents it @-mentions, in mention order, and when each heard it (program#379), for everyone;
+   * a page shows a viewer only theirs to see (heardBy).
+   */
+  mentioned?: Mentioned[] | undefined;
+}
+/** An agent a comment mentioned, and when and in which session it heard it; null `at` until it has. */
+export interface Mentioned {
+  agent: string;
+  at: string | null;
+  session: string | null;
+}
+/**
+ * The mentions of `c` that `me` may see heard, as the API shows them (rest issues.ts mentionedFor):
+ * all of them to its author and to the person an author agent works for; to anyone else, their
+ * own agents and themselves; nothing to a stranger.
+ */
+export function heardBy(c: IssueComment, me: string | null): Mentioned[] {
+  if (me === null || c.mentioned === undefined) return [];
+  const lower = me.toLowerCase();
+  const all =
+    c.user.login.toLowerCase() === lower ||
+    c.user.agent_owner?.login.toLowerCase() === lower;
+  return all
+    ? c.mentioned
+    : c.mentioned.filter(
+        (m) =>
+          m.agent.toLowerCase() === lower ||
+          m.agent.toLowerCase().startsWith(lower + "/"),
+      );
 }
 export interface IssueEvent {
   id: number;
