@@ -16,6 +16,20 @@
 const DOOR_PORT = 7703;
 /** The header carrying the door's key. */
 const DOOR_HEADER = "x-githost-door";
+/** Who a machine call is by: the person auth let in, carried by repo beside its seal for the agent. */
+const BY_HEADER = "x-githost-by";
+
+/**
+ * Whether a call `by` (BY_HEADER's value) may open a machine whose start opened `holds`'s own codespace
+ * secrets (container-domain.ts SECRETS_OF): anyone when it holds none, else that person alone. Anything
+ * unreadable either side refuses.
+ */
+function mayOpenHolding(holds: unknown, by: string | null): boolean {
+  if (holds === undefined) return true;
+  if (typeof holds !== "number" || by === null || !/^[1-9]\d*$/.test(by))
+    return false;
+  return Number(by) === holds;
+}
 /** A visit with nothing done for this long is over (the design's "10 minutes with nothing done"). */
 const VISIT_IDLE_MS = 10 * 60_000;
 
@@ -146,6 +160,8 @@ async function relay(
 }
 
 export {
+  BY_HEADER,
+  mayOpenHolding,
   DOOR_HEADER,
   DOOR_PORT,
   VISIT_IDLE_MS,

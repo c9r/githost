@@ -2690,6 +2690,7 @@ async function openMachine(
     { runnerId: live.runner },
     op,
     request,
+    principal.id,
   );
   // Recorded once the machine has done it: a call it refused did nothing there.
   const act = machineActOf(op, request);

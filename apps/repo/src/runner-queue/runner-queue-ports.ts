@@ -121,6 +121,8 @@ async function machine(
     "content-type",
     "content-length",
     "if-none-match",
+    // Who auth let in, for the container's own check (a machine holding a person's secrets).
+    "x-githost-by",
   ]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);

@@ -197,10 +197,13 @@ async function machineCall(
   ref: RunnerQueue.Ref,
   op: string,
   request: Request,
+  /** The person auth let in: the container refuses anyone else when it holds a person's own secrets. */
+  by: number,
 ): Promise<Response> {
   const stub = access.RunnerQueueDomain.getByName(objectName(ref));
   const url = new URL(request.url);
   const headers = new Headers(formatAuthorization(access.token));
+  headers.set("x-githost-by", String(by));
   for (const name of [
     "upgrade",
     "content-type",

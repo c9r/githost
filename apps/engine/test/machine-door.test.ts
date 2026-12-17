@@ -9,6 +9,7 @@ import {
   allowed,
   doorUrl,
   isMachineOp,
+  mayOpenHolding,
   newDoorKey,
   relay,
   type DoorPort,
@@ -83,5 +84,18 @@ void describe("machine door", () => {
     assert.ok(visits.under(10 * VISIT_IDLE_MS));
     visits.closed(5);
     assert.ok(!visits.under(5 + VISIT_IDLE_MS));
+  });
+
+  void it("opens a machine holding a person's own secrets for that person alone", () => {
+    // Holding none: whoever auth let in.
+    assert.ok(mayOpenHolding(undefined, "8"));
+    assert.ok(mayOpenHolding(undefined, null));
+    // Holding person 7's: 7 only, said plainly.
+    assert.ok(mayOpenHolding(7, "7"));
+    for (const by of ["8", null, "", "07", "7.0", "-7", "7 ", "x"])
+      assert.ok(!mayOpenHolding(7, by), String(by));
+    // A record that isn't a person's id refuses everyone.
+    assert.ok(!mayOpenHolding("7", "7"));
+    assert.ok(!mayOpenHolding(null, "7"));
   });
 });

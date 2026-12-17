@@ -301,6 +301,21 @@ class ContainerDomain extends DurableObject<EngineEnv> {
         type: "service-refused",
         message: "A machine call is for the agent whose container this is",
       });
+    // A machine holding a person's own (user-level) codespace secrets opens only for that person (rev-auth,
+    // rule 3 on #394): whose they are is what this start opened (SECRETS_OF, set before the container ran),
+    // and who's calling is auth's word, carried by repo (MachineDoor.BY_HEADER). Not a number: refused.
+    if (
+      !MachineDoor.mayOpenHolding(
+        kv.get<unknown>(SECRETS_OF),
+        request.headers.get(MachineDoor.BY_HEADER),
+      )
+    )
+      throw new HttpError({
+        status: 403,
+        type: "machine-secrets-person-only",
+        message:
+          "It holds someone's own codespace secrets, so only they can open its codespace",
+      });
     const { container } = this.ctx;
     const key = kv.get<string>(DOOR_KEY);
     if (container?.running !== true || key === undefined)
