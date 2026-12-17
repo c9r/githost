@@ -14,6 +14,8 @@ interface Sent {
   readonly path: string;
   readonly authorization: string | null;
   readonly body: unknown;
+  /** Who a machine call says it's by (x-githost-by), when it says. */
+  readonly by?: string;
 }
 
 class FakeRepoDomainBase extends DurableObject<Env> {
@@ -25,6 +27,9 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       path: url.pathname + url.search,
       authorization: request.headers.get("Authorization"),
       body: text === "" ? null : JSON.parse(text),
+      ...(request.headers.has("x-githost-by")
+        ? { by: request.headers.get("x-githost-by") ?? "" }
+        : {}),
     };
     const before = (await this.ctx.storage.get<Sent[]>("sent")) ?? [];
     await this.ctx.storage.put("sent", [...before, sent]);

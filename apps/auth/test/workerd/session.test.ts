@@ -5166,6 +5166,24 @@ describe("an agent's machine (program#394)", () => {
     // A site administrator may steer it, but never reaches in (rev-auth): its work and its keys are its person's.
     expect((await open("admin")).status).toBe(404);
     expect((await open("stranger")).status).toBe(204);
+    // Who it's by is the Account's word alone: a caller naming someone else is carried as themselves, so a
+    // machine holding that person's secrets refuses them (the engine's mayOpenHolding).
+    const claimed = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: AGENT }),
+    ).fetch("https://auth/machine/ls?path=", {
+      headers: {
+        Authorization: "Bearer " + (await seal("stranger")),
+        "x-githost-by": String(ACCOUNTS.person),
+      },
+    });
+    expect(claimed.status).toBe(204);
+    const machineCalls = (await sentTo(env.RunnerQueueDomain, "rr1")).filter(
+      (s) => s.path.startsWith("/machine/"),
+    );
+    expect(machineCalls.map((s) => s.by)).toEqual([
+      String(ACCOUNTS.stranger),
+      String(ACCOUNTS.stranger),
+    ]);
     await runInDurableObject(stubOf("agent"), (_i, state) => {
       SessionSql.setRemoteControl(state.storage.sql, AGENT, {
         by: ACCOUNTS.person,
