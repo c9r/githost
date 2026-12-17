@@ -61,6 +61,7 @@ import { startClaudeKeyStandIn } from "./claude-key-stand-in.ts";
 import { missingFrom } from "./prebuild.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 import { listenFree } from "../tests/port.ts";
+import { asker, takeTurn } from "./turns.ts";
 import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -146,6 +147,25 @@ function forward(stream: Readable, prefix: string): void {
     process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`);
   });
 }
+
+// ---- a turn on the machine (scripts/turns.ts), before anything heavy ----
+
+// A test's serve holds its turn while it lives: the load is the test's requests. A serve someone
+// keeps open (`pnpm serve:system`, `pnpm acceptance:serve`, a demo) holds one only until it's ready:
+// idle, it costs nothing, and holding a turn for hours would take a share of the machine from
+// everyone. Serves one process starts share its turn (tests/api's limits and plans hosts). Inside a
+// gate's suite the suite holds the turn, and this takes none.
+const lifecycle = process.env.npm_lifecycle_event ?? "";
+const kept =
+  lifecycle === "serve:system" ||
+  lifecycle === "acceptance:serve" ||
+  lifecycle.startsWith("demo:");
+const machineTurn = await takeTurn({
+  who: `${asker()}-serve`,
+  group: `serve-of-${String(process.ppid)}`,
+  say: log,
+});
+for (const [k, v] of Object.entries(machineTurn.env)) process.env[k] = v;
 
 // ---- ports: $PORT must be free (else a stranger would answer the probe), and two of our own ----
 
@@ -470,6 +490,7 @@ await until(
   async () => (await fetch(`http://127.0.0.1:${String(port)}/healthz`)).ok,
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);
+if (kept) machineTurn.release();
 
 // ---- the native runner, standing in for each job's Container, after "ready" ----
 
