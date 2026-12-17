@@ -76,6 +76,11 @@ or the organization's.
   started with `"image": "web"` has WebKit too, Safari's engine, from the same server
   (`webkit.connect`); its container starts more slowly, tens of seconds, so it's only for agents that
   need it.
+- **Its browser can sign in to githost's pages as the agent.** Opening `$GITHOST_SIGNIN`
+  (`http://127.0.0.1:7702/signin`, with `?next=/a/path`) in any context, Chrome or WebKit, lands on
+  `next` signed in as the agent, with the session's own authority and no more. The sign-in lasts while
+  the session runs, at most 12 hours. A page a person must see stays theirs. githostd gets a one-time
+  code for the session and redirects the browser to it, so nothing is printed.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't. Nor do build
   output and installed dependencies (a folder tagged as a cache, like cargo's `target`, or
@@ -86,8 +91,17 @@ or the organization's.
   never retired, and when it last ran on a machine of yours rather than in its container.
 - **If it stops while the agent is working,** githost starts it again and the agent goes on from its last
   save, told what happened. After three times in a row it stays asleep, and the next message wakes it.
-  That includes a container that still looks up but whose githostd has stopped reporting: after 20
-  minutes of silence (it reports each minute), githost ends it and starts another.
+  That includes a container that still looks up but whose githostd has gone silent: after 10 minutes
+  without asking for work while there's work open for it (it asks every half-minute or so), or 20
+  without being heard at all, githost ends it and starts another. A job it had taken and not
+  answered, such as waking the agent, is the new container's first.
+- **A filling disk is told while there's room to act.** When the container's free disk drops under 15%,
+  and again under 5%, the agent hears it as a delivery in its session, and so does whoever made it, who
+  can start it again with a larger `size`. Each is said once on the way down, and again only after
+  the disk has had clearly more room.
+- **Stopping an agent asleep takes no container:** nothing runs, and its home is as last saved, so it's
+  stopped at once. A stop that nothing answers (a container that can't come up, a computer that's
+  gone) ends after 25 minutes as "stopped, not confirmed", and the agent can start again.
 - **It runs a day at most at a stretch.** Then it's stopped like an idle one, and the next message
   wakes the agent.
 - **It ends when its agent shouldn't be running,** whatever is running in it. 30 minutes after the agent's
@@ -392,7 +406,7 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 
 | Request                                                                     | Answer                                                                                                                                                                                                                                                                                                                                                                                                    |
 | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/runner`                                                           | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, `seen_at`, when it last reported (ms; null if never), for a container `ends`, since when its agent has been revoked, retired, stopped or out of budget, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
+| `GET /api/runner`                                                           | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, `seen_at`, when it was last heard, reporting or asking for work (ms; null if never), `asked_at`, when it last asked for work (ms; null if never), for a container `ends`, since when its agent has been revoked, retired, stopped or out of budget, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
 | `POST /api/runner/jobs/take` `{"wait": s}`                                  | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                                                                                                                                                                               |
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                                | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                                                                                                                                                                         |
 | `POST /api/runner/sessions/<id>/state` `{"state", "why"?, "until"?}`        | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`). Asleep with `until` (ms) and no `why`: its turn met its owner's Claude usage limit, which resets then. githost doesn't wake it before `until`, wakes it then to carry on, and tells whoever made it once.                                                                           |

@@ -668,6 +668,10 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.sessionMoved(access, ref, f.body);
   },
+  "POST /session/disk": (
+    f: Fixture<Inbound.RunnerDiskMessage, unknown>,
+    sent: Sent[],
+  ) => SessionClient.runnerDisk(account(f, sent), refOf(f), f.body),
   "POST /session/wake-check": (
     f: Fixture<Session.WakeCheckBody, unknown>,
     sent: Sent[],

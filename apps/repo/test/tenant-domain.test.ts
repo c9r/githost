@@ -9262,6 +9262,40 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(outside.status).toBe(404);
     await outside.text();
   });
+
+  it("tells an org's agent with a grant for some repositories where the agents it reads stand", async () => {
+    const org = tenantName("org");
+    // The whole feed stays the members': its grant doesn't read every repository (and this 404 is
+    // what MCP's `agents` read as no session known, for every agent).
+    const feed = await call(
+      org,
+      "GET",
+      "/feed/agents?ids=" + String(A.orgAgent),
+      as("orgAgent"),
+    );
+    expect(feed.status).toBe(404);
+    await feed.text();
+    const asked = await call(
+      org,
+      "GET",
+      "/feed/agents/now?ids=" + String(A.orgAgent),
+      as("orgAgent"),
+    );
+    expect(asked.status).toBe(200);
+    expect(await asked.json()).toEqual({
+      agents: [{ agentId: A.orgAgent, now: null }],
+      refused: [],
+    });
+    // A member who isn't in its chain reads its statuses no more than this: refused, by name.
+    expect(
+      await ok(
+        org,
+        "GET",
+        "/feed/agents/now?ids=" + String(A.orgAgent),
+        as("member"),
+      ),
+    ).toEqual({ agents: [], refused: [A.orgAgent] });
+  });
 });
 
 describe("retention", () => {
