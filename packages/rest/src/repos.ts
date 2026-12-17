@@ -324,15 +324,46 @@ const EDITABLE = [
   "private",
   "visibility",
   "default_branch",
+  "security_and_analysis",
   ...SETTING_FIELDS.map(([field]) => field),
 ] as const;
+
+/** What `security_and_analysis` may name: githost has both, always on. */
+const SECURITY_FIELDS = ["secret_scanning", "secret_scanning_push_protection"];
+
+/**
+ * GitHub's `security_and_analysis` in an edit: githost's secret scanning and push protection are always on, so
+ * naming either `enabled` changes nothing, and anything else is refused.
+ */
+function requireSecurityOn(b: Body): void {
+  const v = b.security_and_analysis;
+  if (v === undefined) return;
+  const on = (x: unknown): boolean =>
+    typeof x === "object" &&
+    x !== null &&
+    Reflect.get(x, "status") === "enabled";
+  if (
+    typeof v !== "object" ||
+    v === null ||
+    Array.isArray(v) ||
+    !Object.entries(v).every(([k, x]) => SECURITY_FIELDS.includes(k) && on(x))
+  )
+    throw invalid(
+      "security_and_analysis: githost's secret_scanning and secret_scanning_push_protection are always enabled, and it has no other",
+    );
+}
 
 /**
  * The fields a create takes: an edit's, but for what a new repository can't have yet, and
  * `auto_init`.
  */
 const CREATABLE = [
-  ...EDITABLE.filter((k) => k !== "default_branch" && k !== "archived"),
+  ...EDITABLE.filter(
+    (k) =>
+      k !== "default_branch" &&
+      k !== "archived" &&
+      k !== "security_and_analysis",
+  ),
   "auto_init",
 ] as const;
 
@@ -357,6 +388,7 @@ function editOf(b: Body): RepoEdit {
   );
   if (unknown.length > 0)
     throw invalid("unsupported fields: " + unknown.join(", "));
+  requireSecurityOn(b);
   const description = b.description === null ? null : text(b, "description");
   if (
     description !== null &&
