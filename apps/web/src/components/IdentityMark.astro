@@ -25,7 +25,8 @@ const person = kind === "user" || kind === "User";
 const shape = person ? "round" : kind === "Organization" ? "org" : kind === "unknown" || kind === "imported" ? "nobody" : "square";
 // Both moods are drawn; CSS shows the page's. The letter stays, unseen, as the mark's baseline, so a
 // mark in a line sits as a lettered mark does: its middle on the name's capitals (docs/contributing/ui.md, Baselines).
-const c = shape === "org" || shape === "nobody" ? null : critter(name, person, size, critterId());
+// Drawn once a page in Layout's sprite where there is one (lib/critters CritterSprite), else inline.
+const c = shape === "org" || shape === "nobody" ? null : (Astro.locals.critters?.use(name, person, size) ?? critter(name, person, size, critterId()));
 ---
 {c ? (
   <span class:list={["mark", "critter", shape, cls]} style={`--size:${size}px`} aria-hidden="true"><Fragment set:html={c.day} /><Fragment set:html={c.night} /><span class="critter-l">{name.slice(0, 1)}</span></span>

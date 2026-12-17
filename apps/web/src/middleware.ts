@@ -20,6 +20,7 @@ import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
 import { isChangeover } from "./lib/changeover";
+import { CritterSprite, withSprite } from "./lib/critters";
 import { imageProxy } from "./lib/image-proxy/serve";
 import {
   RENDER_HEADER,
@@ -544,7 +545,13 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
-  const rendered = await (front ? next("/-/front") : next());
+  // The page's creatures, each drawn once and written before </body> (lib/critters CritterSprite).
+  const critters = new CritterSprite();
+  ctx.locals.critters = critters;
+  const rendered = withSprite(
+    await (front ? next("/-/front") : next()),
+    critters,
+  );
   // Prerendered pages (the docs, the changelog) are built in Node, hold no rendered Markdown of
   // anyone's, and have no bindings to sign with.
   // Nor a cached render: the default entry signs it as it passes it on.

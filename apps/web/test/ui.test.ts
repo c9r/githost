@@ -2079,6 +2079,23 @@ void describe("server rendering", () => {
     assert.match(file.headers.get("location") ?? "", /\/blob\?/);
   });
 
+  void test("a page draws each creature once, in its sprite, and every mark of it uses that drawing", async () => {
+    const res = await fetch(`${base}/acceptance/atlas/issues`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    const uses = page.match(/<use href="#crs[0-9a-z]+-[dn]"/g) ?? [];
+    assert.ok(uses.length > 0, `marks use the sprite (inline: ${(page.match(/class="cr-day"/g) ?? []).length}, sprite: ${page.includes("critter-sprite")})`);
+    const sprite = page.split('class="critter-sprite"')[1] ?? "";
+    assert.ok(sprite !== "", "the sprite is written");
+    // Every symbol a mark uses is in the sprite, once.
+    for (const u of new Set(uses)) {
+      const id = /#(crs[0-9a-z]+-[dn])/.exec(u)?.[1] ?? "";
+      assert.equal(sprite.split(`<symbol id="${id}"`).length, 2, id);
+    }
+  });
+
   void test("mid-deploy, a page waits once, then says githost is updating and reloads itself", async () => {
     const res = await fetch(`${base}/acceptance/atlas`, {
       headers: { cookie: `githost_session=${CHANGEOVER_SESSION}` },

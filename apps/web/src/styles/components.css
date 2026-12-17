@@ -2115,3 +2115,12 @@ a.set-name:hover {
     display: none;
   }
 }
+
+/* The page's creatures, each drawn once (lib/critters CritterSprite): out of the layout, never display:none,
+   which would leave their clips and blurs unrendered through <use>. */
+.critter-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
