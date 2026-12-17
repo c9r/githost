@@ -13,6 +13,8 @@
     "./ci-service-client": "./src/ci/ci-service-client.ts",
     "./commits": "./src/commits/commits.ts",
     "./commits-client": "./src/commits/commits-client.ts",
+    "./wiki-client": "./src/wiki/wiki-client.ts",
+    "./wiki": "./src/wiki/wiki.ts",
     "./decisions": "./src/decisions/decisions.ts",
     "./decisions-client": "./src/decisions/decisions-client.ts",
     "./forks": "./src/forks/forks.ts",

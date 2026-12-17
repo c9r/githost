@@ -1,0 +1,89 @@
+// The wiki aspect's types (program#395; program projects/platform/notebooks/wiki.md). A repository's
+// wiki is a repository of its own, `<name>.wiki`, linked to it: its own id, packs, engine and refs,
+// with who may read and write it decided as for its parent (repo/can.ts). Its pages are Markdown
+// files on its default branch, a page's address its path without `.md` (`product/Status`).
+import type * as Repo from "../repo/repo.ts";
+
+/** A page's file: its path in the wiki's repository, `.md` included (`product/Status.md`). */
+type WikiPath = string;
+
+/** A page is at most this many bytes, so a save's merge is fixed work in the object. */
+const MAX_PAGE_BYTES = 1 << 20;
+
+/** `POST /wiki` in the parent: its wiki, made now if it has none. */
+interface WikiMade {
+  /** The wiki's own repository id. */
+  readonly wikiId: number;
+  /** Its name, the parent's with `.wiki`: what git's URL and the directory call it. */
+  readonly name: string;
+  /** Made by this call (false: it was there already). */
+  readonly created: boolean;
+}
+
+/** `POST /wiki/pages` in the wiki: one page saved as one commit by the caller. */
+interface WikiSave {
+  readonly path: WikiPath;
+  /** The page's new Markdown, UTF-8, at most MAX_PAGE_BYTES. */
+  readonly content: string;
+  /**
+   * The blob the editor read (null: a new page). When the page moved since, the save merges its
+   * edit with the other three ways, as git does, and lands when they touch different lines.
+   */
+  readonly base: Repo.Oid | null;
+  /** The edit's message; absent: "Update <page>" (or "Create <page>"). */
+  readonly message?: string | undefined;
+}
+
+/** A passage both edits changed: the lines as the base had them, as the other saver left them, and as this save has them. */
+interface WikiPassage {
+  /** The first line of the passage in the page as it is now (1-based). */
+  readonly line: number;
+  readonly base: string;
+  readonly theirs: string;
+  readonly ours: string;
+}
+
+/** What a save did: landed (merged when the page had moved), or refused with what overlaps. */
+type WikiSaved =
+  | {
+      readonly saved: true;
+      readonly commit: Repo.Oid;
+      /** The page's blob now: the next save's base. */
+      readonly blob: Repo.Oid;
+      /** Another edit landed since `base`, and this one was merged with it. */
+      readonly merged: boolean;
+    }
+  | {
+      readonly saved: false;
+      /** The page as it is now (null: deleted since), for the editor to show beside the edit. */
+      readonly current: {
+        readonly blob: Repo.Oid;
+        readonly content: string;
+      } | null;
+      readonly passages: readonly WikiPassage[];
+    };
+
+/** `POST /wiki/sync` in the wiki, from its parent: what the wiki follows of the parent's row. */
+interface WikiSync {
+  readonly parentId: number;
+  /** The parent's row version this reflects: an older sync is ignored. */
+  readonly version: number;
+  readonly name: string;
+  readonly ownerId: Repo.AccountId;
+  readonly tenantId: Repo.AccountId;
+  readonly visibility: Repo.Visibility;
+  readonly state: Repo.State;
+}
+
+/** The name a repository's wiki takes. */
+const wikiName = (parentName: string): string => parentName + ".wiki";
+
+export type {
+  WikiMade as Made,
+  WikiPassage as Passage,
+  WikiPath as Path,
+  WikiSave as Save,
+  WikiSaved as Saved,
+  WikiSync as Sync,
+};
+export { MAX_PAGE_BYTES, wikiName };
