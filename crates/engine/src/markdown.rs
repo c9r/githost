@@ -345,7 +345,9 @@ fn code_block(lang: &str, text: &str, left: &mut usize) -> String {
 }
 
 /// TeX → MathML Core, with the source kept in an annotation (screen readers and copying use it).
-/// What doesn't parse is shown as written, as GitHub does.
+/// What doesn't parse is shown as written, as GitHub does. An inline formula comes in a
+/// `span.math-inline`, which scrolls one wider than the line: WebKit lays inline `math` out as
+/// display: inline, where max-width and overflow don't apply (#68).
 fn math(tex: &str, display: bool) -> String {
     static CONVERTER: OnceLock<Option<math_core::LatexToMathML>> = OnceLock::new();
     let conv = CONVERTER.get_or_init(|| {
@@ -354,7 +356,8 @@ fn math(tex: &str, display: bool) -> String {
     });
     let mode = if display { math_core::MathDisplay::Block } else { math_core::MathDisplay::Inline };
     match conv.as_ref().map(|c| c.convert_with_local_state(tex, mode)) {
-        Some(Ok(r)) => r.mathml,
+        Some(Ok(r)) if display => r.mathml,
+        Some(Ok(r)) => format!("<span class=\"math-inline\">{}</span>", r.mathml),
         _ => {
             let d = if display { "$$" } else { "$" };
             format!("<code class=\"math-error\">{d}{}{d}</code>", escape(tex))
@@ -790,7 +793,7 @@ fn builder(url: impl Fn(&UrlKey) -> Rewrite + Send + Sync + 'static) -> ammonia:
             ("input", "type") => value == "checkbox",
             ("input", "disabled") | ("input", "checked") => true,
             ("code", "class") => value.strip_prefix("language-").is_some_and(lang_ok) || value == "math-error",
-            ("span", "class") => value.strip_prefix("t-").is_some_and(|k| k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase()),
+            ("span", "class") => value == "math-inline" || value.strip_prefix("t-").is_some_and(|k| k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase()),
             ("sup", "class") => value == "footnote-reference",
             ("div", "class") => {
                 value == "footnote-definition"
@@ -979,7 +982,8 @@ mod tests {
     #[test]
     fn math_is_mathml_with_its_source() {
         let html = render("Inline $x^2$ and\n\n$$\\frac{1}{2}$$\n\nBroken $\\nosuchcommand x$ stays.\n", &res);
-        assert!(html.contains("<math><semantics><mrow><msup><mi>x</mi><mn>2</mn></msup>") || html.contains("<math><semantics><msup>"), "{html}");
+        assert!(html.contains(r#"<span class="math-inline"><math><semantics><mrow><msup><mi>x</mi><mn>2</mn></msup>"#) || html.contains(r#"<span class="math-inline"><math><semantics><msup>"#), "{html}");
+        assert!(!html.contains(r#"<span class="math-inline"><math display="block">"#), "{html}");
         assert!(html.contains(r#"<math display="block">"#) && html.contains("<mfrac>"), "{html}");
         assert!(html.contains(r#"<annotation encoding="application/x-tex">x^2</annotation>"#), "{html}");
         assert!(html.contains(r#"<code class="math-error">$\nosuchcommand x$</code>"#), "{html}");
