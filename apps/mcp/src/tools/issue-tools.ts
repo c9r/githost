@@ -67,7 +67,13 @@ function issueIds(issue: Issues.Val): number[] {
   ];
 }
 
-/** Whom a value names: their login, or for a file's author with no account here, git's name. */
+/**
+ * Whom a value names: their login; for a file's author with no account here, git's name; and for a
+ * database issue or comment credited to nobody (an import's ghost), "ghost", as GitHub's API says.
+ */
+/** GitHub's login for an account that's gone, or never was one here. */
+const GHOST_LOGIN = "ghost";
+
 function authorOf(
   named: Named,
   v: {
@@ -76,7 +82,9 @@ function authorOf(
   },
 ): string | null {
   return v.author.accountId === NOBODY
-    ? (v.file?.author ?? null)
+    ? v.file === undefined
+      ? GHOST_LOGIN
+      : v.file.author
     : loginOf(named, v.author.accountId);
 }
 
