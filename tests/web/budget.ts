@@ -54,6 +54,7 @@ const MORE_TO_SHOW = 2;
 export const CEILINGS: Record<string, number> = {
   // A person's public profile, for a stranger: the page-view limit, the account, its public view and
   // its Tenant's repositories, plus the edge cache.
+  "-/machine/[op].ts": 5, // the agent by its login, then its Account, which carries the call to its machine (2)
   "-/profile/[...name].astro": 6,
   // What an open page polls: the shell's 2, then its reads; a tail that's refused reads the head (+1).
   "-/read/activity/[...name].ts": 7, // the login, then the tail (3)
