@@ -33,6 +33,7 @@ import {
 import { PARTS_MAX } from "./flight-bounds.ts";
 import {
   JOB_DEADLINE_MS,
+  JOB_LOST,
   LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
@@ -1393,7 +1394,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (c !== undefined && !c.running) {
       await this.endJob(record, {
         ok: false,
-        error: "the engine stopped: the job was lost",
+        error: JOB_LOST.stopped,
       });
       return;
     }
@@ -1413,7 +1414,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       if (res.status === 404) {
         await this.endJob(record, {
           ok: false,
-          error: "the engine doesn't know the job: it restarted",
+          error: JOB_LOST.restarted,
         });
         return;
       }
