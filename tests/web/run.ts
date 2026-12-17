@@ -10008,9 +10008,11 @@ jobs:
       } | null;
       expect(stop !== null, "the runner got no stop job");
       await runner("POST", `/jobs/${stop.id}/ack`, { ok: true, kept: [] });
-      r = await b.get(tab);
-      expect(
-        r.html.includes("Stopped by ada"),
+      // Who stopped it reaches the session's end moment after the ack returns: a slow (cold) run
+      // read the tab before it landed, so wait for it as for any write the page learns later.
+      r = await until(
+        () => b.get(tab),
+        (p) => p.html.includes("Stopped by ada"),
         `${tab}: the session doesn't say who stopped it`,
       );
       // Its session ended, it can be started again, and suspended: Suspend… asks why first.
