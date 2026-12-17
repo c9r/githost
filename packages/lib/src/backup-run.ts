@@ -96,9 +96,17 @@ const SCRUBS: readonly (readonly [RegExp, string])[] = [
   ],
 ];
 
-/** The error with SCRUBS applied, then cut to ERROR_MAX_CHARS. */
+/**
+ * The error with SCRUBS applied, then cut to ERROR_MAX_CHARS. Cut first to twice that, so each
+ * pattern sees a bounded string: some backtrack in proportion to the square of what they're given
+ * (rev-eng: a megabyte of `a.a.a…` would pass a Worker's CPU limit and lose the report). A secret
+ * across that first cut lies past what's kept anyway.
+ */
 function cut(s: string): string {
-  const scrubbed = SCRUBS.reduce((t, [re, to]) => t.replace(re, to), s);
+  const scrubbed = SCRUBS.reduce(
+    (t, [re, to]) => t.replace(re, to),
+    s.slice(0, 2 * ERROR_MAX_CHARS),
+  );
   return scrubbed.length <= ERROR_MAX_CHARS
     ? scrubbed
     : scrubbed.slice(0, ERROR_MAX_CHARS - 1) + "…";

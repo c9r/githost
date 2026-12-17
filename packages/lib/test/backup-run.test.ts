@@ -54,6 +54,13 @@ void describe("a backup report's errors", () => {
       assert.equal(scrubError(given), kept, given);
   });
 
+  void it("take time bounded by what's kept, however long and odd the error", () => {
+    const t0 = performance.now();
+    const kept = scrubError("a.".repeat(500_000) + "x://" + TOKEN);
+    assert.ok(performance.now() - t0 < 200, "scrubbed in under 200 ms");
+    assert.equal(kept.length, 2000);
+  });
+
   void it("are scrubbed as a report is parsed, its failures' names kept", () => {
     const report = parseReport({
       sha: "0123456789ab",
