@@ -3585,7 +3585,7 @@ describe("a person's web sign-in link, made with their full personal token", () 
     const rows = await linkRows();
     expect(rows).toMatchObject([
       { token: "t-personal", link: "made" },
-      { token: "t-personal", link: "used", session: expect.any(String) },
+      { token: "t-personal", link: "used", session: anyString },
     ]);
     const all = await inAccount(PERSON, (c) =>
       JSON.stringify(c.sql.exec("SELECT entry FROM audit_log").toArray()),
