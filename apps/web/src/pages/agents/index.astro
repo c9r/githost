@@ -10,7 +10,7 @@ import Icon from "../../components/Icon.astro";
 import ListState from "../../components/ListState.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
-import TeamTree from "../../components/TeamTree.astro";
+import AgentTreeList from "../../components/AgentTreeList.astro";
 import Layout from "../../layouts/Layout.astro";
 import { myOrgs } from "../../lib/account/orgs";
 import type { AgentsOwner } from "../../lib/account/agents";
@@ -63,7 +63,6 @@ const wrongAct = (w: Wrong): { text: string; href: string } =>
   : w.kind === "budget" ? { text: "Fund", href: `${accountPath(w.agent.login, "agent")}?tab=sessions&fund=1` }
   : w.agent.standing.session !== null ? { text: "Transcript", href: sessionPath(w.agent.login, w.agent.standing.session) }
   : { text: `Open ${name(w.agent)}`, href: accountPath(w.agent.login, "agent") };
-const most = Math.max(0, ...team.agents.map((a) => a.spent ?? 0));
 const NEED_ICON = { review: "eye", merge: "git-merge", decision: "comment", mention: "mail" } as const;
 const WRONG_ICON = { stopped: "stop", budget: "stop", failed: "x-circle", checks: "x-circle", changes: "file-diff", conflict: "alert" } as const;
 const LANDED_SHOWN = 12;
@@ -174,7 +173,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
         <aside class="tm-side" aria-labelledby="team-h">
           <section class="tm-sec">
             <header class="tm-head"><h2 id="team-h">The team</h2><a class="tm-headlink" href={`/agents/tree${org !== null ? `?org=${encodeURIComponent(org.org)}` : ""}`}>Who started whom</a></header>
-            <TeamTree nodes={nestTeam(team.agents)} owner={owner.login} landed={landedBy} most={most} top />
+            <AgentTreeList nodes={nestTeam(team.agents)} owner={owner.login} landed={landedBy} top />
             <p class="tm-total"><span>{plural(team.agents.length, "agent")}{team.more && "+"} · {team.landed.length} landed</span>{spent > 0 && <span>{usdDown(spent)} spent</span>}</p>
           </section>
         </aside>
