@@ -126,6 +126,25 @@ jobs:
             apps/web/.cloudflare/output
           key: gate-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'crates/**', 'apps/web/src/**', 'apps/web/package.json') }}
           restore-keys: gate-${{ env.RUST }}-
+      # cargo judges a workspace crate by its files' mtimes, and a checkout makes every file new:
+      # with a restored target, every crate still rebuilt (#132: 155 to 378 s, for a change to one
+      # script). A target records the commit it was last built from whole (gate.ts, after a build
+      # that passed), so every tracked file is set to one old time and then each file that differs
+      # from that commit to now: cargo rebuilds what changed since, whatever kind of file it reads
+      # (include_bytes!, build.rs inputs). The record is taken away first, so a build that fails
+      # partway leaves none. Without one (a cold cache, a failed build, a commit this clone lacks),
+      # times stay as the checkout left them and everything builds, as before.
+      - name: Source times
+        run: |
+          built="$(cat "$CARGO_TARGET_DIR/.gate-commit" 2>/dev/null || true)"
+          rm -f "$CARGO_TARGET_DIR/.gate-commit"
+          if [ -n "$built" ] && git cat-file -e "$built^{commit}" 2>/dev/null; then
+            git ls-files -z | xargs -0 touch -h -d @1000000000 --
+            git diff -z --name-only --no-renames --diff-filter=d "$built" HEAD | xargs -0 -r touch -h --
+            echo "the cached build is of $built; $(git diff --name-only --no-renames --diff-filter=d "$built" HEAD | wc -l) files changed since"
+          else
+            echo "no record of what the cached build is of: every crate builds"
+          fi
       # From the store when it has what the lockfile names (a machine keeping one, PNPM_STORE), and
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install

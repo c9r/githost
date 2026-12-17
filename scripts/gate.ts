@@ -43,6 +43,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -596,6 +597,17 @@ if (chosen.some((s) => s.build !== false)) {
     results.push(...(await Promise.all(early)));
     finish();
   }
+  // In CI, a clean checkout: the commit this target is now built from whole, which gate.yml's
+  // "Source times" step reads to give cargo back the mtimes it judges by. Only after a build that
+  // passed: one that failed partway leaves the record gate.yml took away, and so none.
+  if (process.env.GITHUB_ACTIONS === "true")
+    writeFileSync(
+      join(targetDir, ".gate-commit"),
+      execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: root,
+        encoding: "utf8",
+      }),
+    );
 }
 mkdirSync(bin);
 if (chosen.some((s) => s.prebuilt === true)) {
