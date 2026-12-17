@@ -7,11 +7,15 @@
 // - await can() (view, edit, remove, transfer): one Tenant call; requests and the alarm may run
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as AuditActor from "../audit/audit-actor.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import type * as Forks from "../forks/forks.ts";
 import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -181,7 +185,17 @@ async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
     record: RecordSql.hasRecord(sql),
     issueFiles: RecordOps.keepsIssueFiles(sql),
     usage,
+    ...sourceOf(sql, entity.parentId),
   };
+}
+
+/** A fork's `sourceId`: its network's, or its parent where it has none recorded. */
+function sourceOf(
+  sql: SqlStorage,
+  parentId: number | null,
+): { readonly sourceId?: number } {
+  if (parentId === null) return {};
+  return { sourceId: ForksSql.selectNetwork(sql) ?? parentId };
 }
 
 /** The payer's usage, or null when its Tenant fails: a header line isn't worth failing the page. */

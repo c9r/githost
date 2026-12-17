@@ -45,6 +45,39 @@ pub const LOST: &str = "githost-lost-refs";
 pub const AGAIN: &str = "githost-wake-again";
 /// In `.git`, during a wake: where origin's history is fetched.
 const WAKING: &str = "githost-waking";
+/// In `.git`: the remote-tracking refs a wake that couldn't finish took off, each with the commit it
+/// was at, because the clone doesn't have that commit's history. Every later fetch would otherwise
+/// fail on them ("bad object refs/remotes/origin/..."); origin is the truth for them.
+pub const DROPPED: &str = "githost-dropped-refs";
+
+/// Whether the folder `repo` is a clone that never finished: git clone was cut off before it wrote
+/// a ref or checked anything out. Its `HEAD` still names `refs/heads/.invalid` (what clone writes
+/// first), it has no refs, and nothing but `.git` is in the folder, so nothing of anyone's is in it.
+pub fn unfinished(repo: &Path) -> bool {
+    let g = repo.join(".git");
+    if !g.is_dir()
+        || !fs::read_to_string(g.join("HEAD")).is_ok_and(|h| h.trim() == "ref: refs/heads/.invalid")
+    {
+        return false;
+    }
+    let only_git = fs::read_dir(repo)
+        .map(|d| d.flatten().all(|e| e.file_name() == ".git"))
+        .unwrap_or(false);
+    fn any_file(d: &Path) -> bool {
+        fs::read_dir(d).is_ok_and(|l| {
+            l.flatten().any(|e| {
+                let p = e.path();
+                if p.is_dir() { any_file(&p) } else { true }
+            })
+        })
+    }
+    let packed = fs::read_to_string(g.join("packed-refs")).unwrap_or_default();
+    only_git
+        && !any_file(&g.join("refs"))
+        && packed
+            .lines()
+            .all(|l| l.trim().is_empty() || l.starts_with('#'))
+}
 
 /// git, quietly, in `git_dir`, with `env` added. Its output, or what it said on failing.
 fn git(
@@ -323,15 +356,28 @@ pub fn wake(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<Ve
             Ok(said)
         }
         Err(e) => {
-            readable(git_dir, &e);
-            Err(e)
+            let dropped = readable(git_dir, &e);
+            if dropped.is_empty() {
+                Err(e)
+            } else {
+                Err(format!(
+                    "{e}. Its remote-tracking refs whose history it doesn't have were taken off, so \
+                     `git fetch` works again: {} (listed in {})",
+                    dropped.join(", "),
+                    git_dir.join(DROPPED).display()
+                ))
+            }
         }
     }
 }
 
 /// A clone a wake couldn't make whole, left one git can read: what was fetched (or nothing) as its
-/// objects, with what origin lacked indexed into them, and marked to be tried again.
-fn readable(git_dir: &Path, why: &str) {
+/// objects, with what origin lacked indexed into them, and marked to be tried again. Its
+/// remote-tracking refs whose history it doesn't have are taken off, which git's next fetch puts
+/// back from origin: kept, any of them makes every fetch fail (`bad object`). What's returned is
+/// the refs taken off. The clone's own branches stay as they are: their tips are in what origin
+/// lacked.
+fn readable(git_dir: &Path, why: &str) -> Vec<String> {
     let objects = git_dir.join("objects");
     let staged = git_dir.join("objects.waking");
     let _ = fs::remove_dir_all(git_dir.join(WAKING));
@@ -350,6 +396,99 @@ fn readable(git_dir: &Path, why: &str) {
         let _ = git(git_dir, &["index-pack", "--stdin"], &[], Some(&bytes));
     }
     let _ = fs::write(git_dir.join(AGAIN), format!("{why}\n"));
+    drop_broken_remotes(git_dir)
+}
+
+/// The tips of the refs of the repository at `git_dir` whose history it has, each once: one walk of
+/// them all, and only when that fails, one each.
+fn whole_tips(git_dir: &Path) -> Vec<String> {
+    let Ok(refs) = refs_of(git_dir, &[], &[]) else {
+        return Vec::new();
+    };
+    let ids: std::collections::BTreeSet<&str> = refs.iter().map(|(_, id)| id.as_str()).collect();
+    let ids: Vec<&str> = ids.into_iter().collect();
+    let Ok(have) = held(git_dir, &ids, &[]) else {
+        return Vec::new();
+    };
+    let present: Vec<&str> = ids
+        .iter()
+        .zip(have)
+        .filter_map(|(id, h)| h.then_some(*id))
+        .collect();
+    let walks = |ids: &[&str]| {
+        let tips: String = ids.iter().map(|id| format!("{id}\n")).collect();
+        git(
+            git_dir,
+            &["rev-list", "--quiet", "--stdin"],
+            &[],
+            Some(tips.as_bytes()),
+        )
+        .is_ok()
+    };
+    if walks(&present) {
+        return present.into_iter().map(String::from).collect();
+    }
+    present
+        .into_iter()
+        .filter(|id| walks(&[*id]))
+        .map(String::from)
+        .collect()
+}
+
+/// Take off the remote-tracking refs whose commits, or the history before them, the repository at
+/// `git_dir` doesn't have, noting each in [`DROPPED`]. The names taken off.
+fn drop_broken_remotes(git_dir: &Path) -> Vec<String> {
+    let Ok(remotes) = refs_of(git_dir, &["refs/remotes/"], &[]) else {
+        return Vec::new();
+    };
+    let ids: Vec<&str> = remotes.iter().map(|(_, id)| id.as_str()).collect();
+    let Ok(have) = held(git_dir, &ids, &[]) else {
+        return Vec::new();
+    };
+    let mut broken: Vec<&(String, String)> = Vec::new();
+    let mut whole_tips: Vec<&(String, String)> = Vec::new();
+    for (r, h) in remotes.iter().zip(have) {
+        if h {
+            whole_tips.push(r)
+        } else {
+            broken.push(r)
+        }
+    }
+    // One walk of them all, and only when that fails, one each: a clone of githost sees thousands.
+    let all = |rs: &[&(String, String)]| {
+        let tips: String = rs.iter().map(|(_, id)| format!("{id}\n")).collect();
+        git(
+            git_dir,
+            &["rev-list", "--quiet", "--stdin"],
+            &[],
+            Some(tips.as_bytes()),
+        )
+        .is_ok()
+    };
+    if !whole_tips.is_empty() && !all(&whole_tips) {
+        broken.extend(whole_tips.into_iter().filter(|r| !all(&[*r])));
+    }
+    let mut noted = String::new();
+    let mut names = Vec::new();
+    for (name, id) in broken {
+        if git(
+            git_dir,
+            &["update-ref", "-d", "--no-deref", name],
+            &[],
+            None,
+        )
+        .is_ok()
+        {
+            noted.push_str(&format!("{name} {id}\n"));
+            names.push(name.clone());
+        }
+    }
+    if !noted.is_empty() {
+        let f = git_dir.join(DROPPED);
+        let before = fs::read_to_string(&f).unwrap_or_default();
+        let _ = fs::write(&f, before + &noted);
+    }
+    names
 }
 
 fn wake_into(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<Vec<String>> {
@@ -370,15 +509,45 @@ fn wake_into(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<V
             String::from_utf8_lossy(&init.stderr).trim()
         ));
     }
+    // A clone an earlier wake left readable has objects, often all of them by now (the agent
+    // fetched since). Whole, it needs nothing: fetching origin's history again into an empty
+    // repository took longer than the bound on every wake, for ever (keys-lead's program clones).
+    // Not whole, its whole refs go to the new repository as what it has, over its objects, so the
+    // fetch brings only what's missing.
+    let objects = git_dir.join("objects");
+    if objects.is_dir() {
+        if git(
+            git_dir,
+            &["rev-list", "--objects", "--all", "--quiet"],
+            &[],
+            None,
+        )
+        .is_ok()
+        {
+            let _ = fs::remove_dir_all(&waking);
+            return Ok(Vec::new());
+        }
+        let info = waking.join("objects/info");
+        fs::create_dir_all(&info).map_err(|e| at(&info, e))?;
+        let alt = info.join("alternates");
+        fs::write(&alt, format!("{}\n", objects.display())).map_err(|e| at(&alt, e))?;
+        for (i, id) in whole_tips(git_dir).iter().enumerate() {
+            git(
+                &waking,
+                &["update-ref", &format!("refs/had/{i}"), id],
+                &[],
+                None,
+            )?;
+        }
+    }
     let in_waking = [(
         "GIT_OBJECT_DIRECTORY".to_string(),
         waking.join("objects").display().to_string(),
     )];
     let r = (|| {
+        // Fetched even when it saw nothing there: a wake that couldn't finish may have taken its
+        // remote-tracking refs off (DROPPED), and its own branches still stand on origin's history.
         let seen = seen_at_origin(git_dir, &in_waking)?;
-        if seen.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
-        }
         // Origin's branches and tags by name first: githost serves the tips it advertises from
         // the packs it stores (its cover), and builds a pack in the engine for a want that's an
         // older commit (apps/repo's git-fetch.ts, packs/cover-ops.ts).
@@ -582,6 +751,23 @@ fn wake_into(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<V
             )?;
         }
         all_whole().map_err(|e| format!("its history isn't whole: {e}"))?;
+        // The remote-tracking refs an earlier wake took off, back where origin's branches are now,
+        // as the agent's next fetch would put them.
+        let dropped = git_dir.join(DROPPED);
+        if let Ok(list) = fs::read_to_string(&dropped) {
+            for name in list.lines().filter_map(|l| l.split(' ').next()) {
+                let Some(branch) = name.strip_prefix("refs/remotes/origin/") else {
+                    continue;
+                };
+                if let Some((_, to)) = branches
+                    .iter()
+                    .find(|(b, _)| b.trim_start_matches("refs/heads/") == branch)
+                {
+                    git(git_dir, &["update-ref", name, to], &env, None)?;
+                }
+            }
+            let _ = fs::remove_file(&dropped);
+        }
         Ok::<(), String>(())
     })();
     whole?;
@@ -594,11 +780,18 @@ fn wake_into(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<V
 /// For the agent: what a wake of the clone at `git_dir` couldn't bring back.
 pub fn lost(git_dir: &Path, said: &[String]) -> String {
     let repo = git_dir.parent().unwrap_or(git_dir).display().to_string();
+    // The file is named only when the wake wrote it: some losses are remote-tracking refs moved.
+    let listed = if git_dir.join(LOST).is_file() {
+        format!(
+            " Your own branches taken off are listed in {}.",
+            git_dir.join(LOST).display()
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "\n\nYour clone {repo} is back, without what its origin no longer has: {}. What was taken \
-         off is listed in {}.",
-        said.join("; "),
-        git_dir.join(LOST).display()
+        "\n\nYour clone {repo} is back, without what its origin no longer has: {}.{listed}",
+        said.join("; ")
     )
 }
 

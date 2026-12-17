@@ -1,14 +1,25 @@
-// A clone's covers (migrations/packs/0009; packs/cover-ops.ts): their rows and heads. The packs
+// A clone's covers (migrations/packs/0010 and 0013; packs/cover-ops.ts): their rows and heads. The packs
 // aspect's own tables; cover-ops is their only writer.
 import type { SqlStorage } from "@cloudflare/workers-types";
 
 type CoverState = "running" | "reported" | "ready" | "failed" | "dropped";
 
+/** A base, what one ref reached, or a rest beyond a base (or of everything, with none): 0013. */
+type CoverKind = "base" | "rest";
+
 /** A cover, as its row has it. */
 interface CoverVal {
   readonly id: number;
   readonly jobId: string;
+  readonly kind: CoverKind;
   readonly state: CoverState;
+  /** A base's ref and the commit it was at. */
+  readonly ref: string | null;
+  readonly tip: string | null;
+  /** A rest's base. */
+  readonly baseId: number | null;
+  /** A base's: the bytes of the first rest that went ready beside it (0014), the share's floor. */
+  readonly restFloor: number | null;
   /** Where the engine stores it: `<repo>/cover-<name>.pack`. */
   readonly key: string;
   /** The live keys it was built from. */
@@ -28,7 +39,12 @@ interface CoverVal {
 type CoverRow = {
   readonly id: number;
   readonly job_id: string;
+  readonly kind: CoverKind;
   readonly state: CoverState;
+  readonly ref: string | null;
+  readonly tip: string | null;
+  readonly base_id: number | null;
+  readonly rest_floor: number | null;
   readonly key: string;
   readonly packs: string;
   readonly log_seq: number;
@@ -41,12 +57,17 @@ type CoverRow = {
 };
 
 const COLUMNS =
-  "id, job_id, state, key, packs, log_seq, objects, bytes, started_at, deadline, result, error";
+  "id, job_id, kind, state, ref, tip, base_id, rest_floor, key, packs, log_seq, objects, bytes, started_at, deadline, result, error";
 
 const coverOf = (r: CoverRow): CoverVal => ({
   id: r.id,
   jobId: r.job_id,
+  kind: r.kind,
   state: r.state,
+  ref: r.ref,
+  tip: r.tip,
+  baseId: r.base_id,
+  restFloor: r.rest_floor,
   key: r.key,
   packs: JSON.parse(r.packs) as string[],
   logSeq: r.log_seq,
@@ -78,19 +99,28 @@ const selectCoverByJob = (
   jobId: string,
 ): CoverVal | undefined => one(sql, "job_id = ?", jobId);
 
-/** The cover being built, if one is (pack_covers_building: at most one). */
-const selectCoverBuilding = (sql: SqlStorage): CoverVal | undefined =>
-  one(sql, "state IN ('running', 'reported')");
+/** The `kind` being built, if one is (pack_covers_building: at most one of each). */
+const selectCoverBuilding = (
+  sql: SqlStorage,
+  kind: CoverKind,
+): CoverVal | undefined =>
+  one(sql, "kind = ? AND state IN ('running', 'reported')", kind);
 
-/** The cover ready to stream, if one is (pack_covers_ready: at most one). */
-const selectCoverReady = (sql: SqlStorage): CoverVal | undefined =>
-  one(sql, "state = 'ready'");
+/** The `kind` ready to stream, if one is (pack_covers_ready: at most one of each). */
+const selectCoverReady = (
+  sql: SqlStorage,
+  kind: CoverKind,
+): CoverVal | undefined => one(sql, "kind = ? AND state = 'ready'", kind);
 
 /** A cover to build, running as job `jobId`, of `heads`. → its id. */
 function insertCover(
   sql: SqlStorage,
   def: {
     readonly jobId: string;
+    readonly kind: CoverKind;
+    readonly ref: string | null;
+    readonly tip: string | null;
+    readonly baseId: number | null;
     readonly key: string;
     readonly packs: readonly string[];
     readonly logSeq: number;
@@ -101,8 +131,12 @@ function insertCover(
 ): number {
   const { id } = sql
     .exec<{ id: number }>(
-      "INSERT INTO pack_covers (job_id, state, key, packs, log_seq, started_at, deadline) VALUES (?, 'running', ?, ?, ?, ?, ?) RETURNING id",
+      "INSERT INTO pack_covers (job_id, kind, ref, tip, base_id, state, key, packs, log_seq, started_at, deadline) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?) RETURNING id",
       def.jobId,
+      def.kind,
+      def.ref,
+      def.tip,
+      def.baseId,
       def.key,
       JSON.stringify(def.packs),
       def.logSeq,
@@ -155,6 +189,28 @@ function setCoverReady(
   );
 }
 
+/** Cover `id` is built from `packs` now: a repack merged some of what it was built from into one. */
+function setCoverPacks(
+  sql: SqlStorage,
+  id: number,
+  packs: readonly string[],
+): void {
+  sql.exec(
+    "UPDATE pack_covers SET packs = ? WHERE id = ?",
+    JSON.stringify(packs),
+    id,
+  );
+}
+
+/** Base `id`'s rest floor, `bytes`, unless it has one: set once, by the first rest ready beside it. */
+function setRestFloor(sql: SqlStorage, id: number, bytes: number): void {
+  sql.exec(
+    "UPDATE pack_covers SET rest_floor = ? WHERE id = ? AND rest_floor IS NULL",
+    bytes,
+    id,
+  );
+}
+
 /** Cover `id` ends `failed` or `dropped`, with why; its heads go. */
 function endCover(
   sql: SqlStorage,
@@ -179,7 +235,16 @@ function pruneCovers(sql: SqlStorage, keep: number): void {
   );
 }
 
-export type { CoverVal as Cover, CoverState };
+/** The `kind` cover asked for before cover `id`, if one is still kept: its state and error. */
+function selectPrevious(
+  sql: SqlStorage,
+  kind: CoverKind,
+  id: number,
+): CoverVal | undefined {
+  return one(sql, "kind = ? AND id < ? ORDER BY id DESC", kind, id);
+}
+
+export type { CoverVal as Cover, CoverKind, CoverState };
 export {
   endCover,
   insertCover,
@@ -189,5 +254,8 @@ export {
   selectCoverByJob,
   selectCoverHeads,
   selectCoverReady,
+  selectPrevious,
+  setCoverPacks,
   setCoverReady,
+  setRestFloor,
 };

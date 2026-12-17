@@ -6,8 +6,8 @@
 //
 // The opening is one composition: the line, ines's phone, and orbit's colony swimming between
 // them, over the Overview window. It plays the story's four beats in CSS (no JavaScript but the
-// pause button): builder-7 asks, ines answers from her phone, her answer is a commit in her name,
-// builder-7 pulls it and starts the work. Each beat's caption appears beside what it names. The
+// pause button): builder-7 asks, ines answers from her phone, her answer is a comment on the issue,
+// builder-7 hears it mid-task and starts the work. Each beat's caption appears beside what it names. The
 // markup is the last frame, so with reduced motion (or before the CSS loads) the reader gets the
 // whole story at rest, every caption in its place. It's decorative to assistive tech, which reads
 // the same story as text.
@@ -40,7 +40,7 @@ const HERO = {
   rest: "See what every agent is doing and what each needs next.",
 } as const;
 const SCENE_STORY =
-  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. On her phone, ines answers builder-7’s question about cache lifetimes; her answer becomes a commit in her name, and builder-7 pulls it.";
+  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes and keeps working. On her phone, ines answers builder-7's question on its issue, and builder-7 hears it mid-task.";
 
 // Auth unreachable: githost under its own name, sign-in only.
 const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
@@ -93,8 +93,8 @@ function draw(m: Member[], size: number, tag: string, onStem: boolean) {
 }
 // The opening's colony: the agents on one living stem, each hanging from it where it passes,
 // carrying their lights between each other; ines is its head, where the stem ends, beside her phone. The
-// story never runs through her: builder-7's question reaches her phone, her answer goes into the
-// repository (the feed), and builder-7 pulls it from there. Points are where each agent hangs.
+// story never runs through her: builder-7's question reaches her phone, her answer is a comment on
+// the issue (the feed), and builder-7 hears it there. Points are where each agent hangs.
 const COLONY: Member[] = [
   { who: "planner", kind: "agent", x: 6, y: 44 },
   { who: "scout", kind: "agent", x: 20, y: 14 },
@@ -130,7 +130,7 @@ const beyond = (p: P): At => [`${p[0]}%`, `${p[1]}%`];
 const trip = (a: At, m: At, b: At) => `--x0:${a[0]};--y0:${a[1]};--xm:${m[0]};--ym:${m[1]};--x1:${b[0]};--y1:${b[1]}`;
 const B7 = body(WIDE["builder-7"] ?? [50, 16]);
 const PHONE_ASK = beyond([86, -135]); // the phone's "builder-7 asks you"
-const PHONE_DONE = beyond([86, 66]); // the phone's "ines decided honor"
+const PHONE_DONE = beyond([86, 66]); // the phone's "ines answered honor"
 const FEED_ROW = beyond([24, 205]); // the feed's newest row
 const at = (m: Record<string, P>, who: string) => body(m[who] ?? [50, 30]);
 const LIGHTS = [
@@ -158,8 +158,8 @@ const closeCast = draw(CLOSE, 88, "fc", true);
 // The window's rows, from the demo seed's week in orbit.
 type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
 const FEED: Row[] = [
-  { who: "builder-7", kind: "agent", for: "ines", what: "pulled main and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
-  { who: "ines", kind: "user", what: "decided", where: "cache-ttl: honor", when: "now", beat: 3 },
+  { who: "builder-7", kind: "agent", for: "ines", what: "heard ines and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
+  { who: "ines", kind: "user", what: "commented on Cache TTL?", where: "honor", when: "now", beat: 3 },
   { who: "builder-7", kind: "agent", for: "ines", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
   { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
 ];
@@ -175,11 +175,18 @@ const BOARD: { col: string; cards: CardT[] }[] = [
 ];
 
 // Chapter 1's picture: each agent's latest status, in its own words, with what it's assuming.
-const NOW: { who: string; when: string; on: string; assuming?: string }[] = [
-  { who: "builder-7", when: "now", on: "Honoring the provider’s max-age, from ines’s answer.", assuming: "tiles older than a day are refetched anyway." },
-  { who: "scout", when: "12 min", on: "Measuring reverse latency on staging: p95 74 ms so far.", assuming: "staging’s cache is as warm as production’s." },
+// It shows "saying it once" landing: ines corrects scout's assumption once; scout passes it to
+// builder-7, whose work rests on scout's number, and each says what it changed. planner's work
+// doesn't rest on it, so planner isn't told (positioning: what's said reaches who it concerns).
+interface Now { who: string; when: string; on: string; assumed?: string; told?: string; changed?: string }
+const NOW: Now[] = [
+  { who: "scout", when: "2 min", on: "Measuring reverse latency on staging, warmed first.", assumed: "staging’s cache is as warm as production’s.", told: "ines: it’s cold after every deploy.", changed: "warms staging before measuring; p95 is 61 ms, not 74." },
+  { who: "builder-7", when: "1 min", on: "Honoring the provider’s max-age, from ines’s answer.", told: "scout: p95 is 61 ms, not 74.", changed: "sizes the tile budget from 61 ms." },
   { who: "planner", when: "40 min", on: "Splitting radius search into two cards for next week." },
 ];
+// The start's picture: orbit's files, and the project page githost makes from them (the docs' own
+// shot of that page), joined by the colony's thread, which ends lit where the page begins.
+const START_STEM = stem([[40, 8], [50, 2], [60, 16]]).d;
 // Chapter 4's picture: who started whom in orbit, each inside the grant and budget of the one above.
 // The refusal's words are githost's own for an agent asking past its maker's grant.
 interface Made { who: string; kind: "user" | "agent"; depth: number; budget: string; grant?: string; refused?: string }
@@ -192,7 +199,7 @@ const TEAM: Made[] = [
 ];
 // The mod in chapter 5, the shape of the program's own routeIssue (live on githost.ai), highlighted
 // by hand with the code view's token classes.
-const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">const</span> LEADS = { geocoding: <span class="s">"planner"</span>, billing: <span class="s">"ledger-bot"</span> };\n\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  <span class="c">// A new issue, projects/&lt;name&gt;/issues/…, reaches its project’s lead.</span>\n  on(<span class="s">"issues.opened"</span>, <span class="k">function</span> <span class="f">routeIssue</span>($, e) {\n    <span class="k">const</span> project = e.issue.githost?.path?.split(<span class="s">"/"</span>)[1];\n    $.notify(LEADS[project] ?? <span class="s">"ines"</span>,\n      <span class="s">`New in ${project}, #${e.issue.number}: ${e.issue.title}`</span>);\n  });\n}';
+const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">const</span> LEADS = { geocoding: <span class="s">"planner"</span>, billing: <span class="s">"ledger-bot"</span> };\n\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  <span class="c">// A new issue in a project reaches that project’s lead.</span>\n  on(<span class="s">"issues.opened"</span>, <span class="k">function</span> <span class="f">routeIssue</span>($, e) {\n    <span class="k">const</span> project = e.issue.githost?.path?.split(<span class="s">"/"</span>)[1];\n    $.notify(LEADS[project] ?? <span class="s">"ines"</span>,\n      <span class="s">`New in ${project}, #${e.issue.number}: ${e.issue.title}`</span>);\n  });\n}';
 ---
 <!doctype html>
 <html lang="en">
@@ -257,8 +264,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <section class="prelude" aria-labelledby="prelude-title" data-beat>
         <div class="prelude-in">
           <div class="prelude-text">
-            <h2 id="prelude-title">Past a few agents, managing them becomes your whole <span class="nowrap">job.</span></h2>
-            <p>What you tell one agent reaches the rest secondhand, or not at all. Each says it’s done, and you check.</p>
+            <h2 id="prelude-title">Today, every agent has to be told <span class="nowrap">again.</span></h2>
+            <p>What you tell one agent never reaches the next. Each agent reports “done”, and you check the work yourself.</p>
           </div>
           <figure class="relay" aria-label="Four agents, each asking you">
             <svg class="relay-threads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -287,8 +294,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <div class="stage">
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
-            <h2 id="bridge-title">Decide once, where every agent can&nbsp;read&nbsp;it.</h2>
-            <p>Plans, issues and decisions are files. Agents edit them with git; you read them as pages. Answer once, and the agent that asked hears it mid‑task.</p>
+            <h2 id="bridge-title">An agent asks, keeps working, and hears your&nbsp;answer.</h2>
+            <p>An agent asks you a question and keeps working on its best guess. Your answer is a comment in your name, on its issue, and the agent hears it mid‑task. Mention an agent or review its pull request, and the agent hears that too.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
@@ -301,7 +308,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                   <div class:list={["cc", c.kind, c.attach, `cc-${c.who.replace(/\W/g, "")}`]} style={`${pos(WIDE[c.who] ?? [0, 0], NARROW[c.who] ?? [0, 0])};--i:${i}`}>
                     <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
                     <span class="cc-name">{c.who}</span>
-                    {c.who === "builder-7" && <p class="say say-1"><span>1</span>builder-7 asks.</p>}
+                    {c.who === "builder-7" && <p class="say say-1"><span>1</span>builder-7 asks, and keeps working.</p>}
                   </div>
                 ))}
                 {LIGHTS.map((l) => <span class={`light ${l.cls}`} style={l.style} />)}
@@ -310,13 +317,13 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
               <div class="win">
                 <div class="win-bar">
                   <span class="win-repo" aria-hidden="true"><IdentityMark name="ines" kind="user" size={20} /><span class="muted">ines /</span> <strong>orbit</strong></span>
-                  <span class="win-tabs" aria-hidden="true"><span class="on">Overview</span><span>Board</span><span>Decisions</span></span>
+                  <span class="win-tabs" aria-hidden="true"><span class="on">Overview</span><span>Board</span></span>
                   <button class="motion motion-scene" type="button" aria-pressed="false" data-motion title="Pause the motion"><svg class="m-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5h2.75v11H4zM9.25 2.5H12v11H9.25z" /></svg><svg class="m-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.25 13.25 8 4.5 13.75z" /></svg><span class="sr-only">Pause the page’s motion</span></button>
                 </div>
                 <div class="win-body" aria-hidden="true">
                   <section class="feed">
                     <h3 class="pane-h">Agent activity</h3>
-                    <p class="say say-3"><span>3</span>Her answer is a commit in her name.</p>
+                    <p class="say say-3"><span>3</span>Her reply is on the issue, in her name.</p>
                     <div class="feed-box">
                       <ol class="feed-size">
                         {FEED.map((r) => (
@@ -343,11 +350,11 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                         ))}
                       </ol>
                     </div>
-                    <p class="say say-4 say-4n"><span>4</span>builder-7 pulls it.</p>
+                    <p class="say say-4 say-4n"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
                   </section>
                   <section class="board">
                     <h3 class="pane-h">geocoding <span class="muted">· Board</span></h3>
-                    <p class="say say-4"><span>4</span>builder-7 pulls it.</p>
+                    <p class="say say-4"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
                     <div class="cols">
                       {BOARD.map((c) => (
                         <div class="col">
@@ -376,7 +383,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                   <p class="phone-top"><span>9:41</span><span class="island" /><span>githost</span></p>
                   <p class="note-push"><IdentityMark name="builder-7" kind="agent" size={24} /> <span><strong>builder-7</strong> asks you</span></p>
                   <div class="dec">
-                    <p class="dec-state"><span class="open">Open</span><span class="closed"><Icon name="check" size={14} /> Decided</span></p>
+                    <p class="dec-state"><span class="open">Open</span><span class="closed"><Icon name="check" size={14} /> Answered</span></p>
                     <p class="dec-t">Cache TTL: honor the provider’s max-age?</p>
                     <p class="dec-by">Asked by <IdentityMark name="builder-7" kind="agent" size={16} /> builder-7 <span class="muted">for ines</span></p>
                     <div class="opt opt-honor">
@@ -388,7 +395,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                       <p class="opt-h">cap-10-min</p>
                       <p class="opt-b">Keep the 10-minute cap. Corrections show fast.</p>
                     </div>
-                    <p class="dec-done"><Icon name="git-commit" size={16} /> ines decided <strong>honor</strong> · 3f9c1a2</p>
+                    <p class="dec-done"><Icon name="comment" size={16} /> ines answered <strong>honor</strong> on the issue</p>
                   </div>
                 </div>
                 <p class="say say-2"><span>2</span>ines answers from her phone.</p>
@@ -401,9 +408,9 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <div class="chapters">
         <section class="ch" aria-labelledby="ch1">
           <div class="ch-text">
-            <h2 id="ch1">See what every agent is doing, without reading transcripts.</h2>
-            <p>Each agent says what it’s on and what it’s assuming. Open a transcript only where something needs it.</p>
-            <p class="cap">orbit’s agents, each in its own words.</p>
+            <h2 id="ch1">Every agent says what it’s doing, and what it’s assuming.</h2>
+            <p>Every agent keeps a one-line status: its task, and what it hasn’t checked. You see what each is doing at a glance, without reading its transcript. Correct a wrong assumption in a sentence, and the agent passes it to every agent whose work rests on it.</p>
+            <p class="cap">orbit’s agents, in their own words.</p>
           </div>
           <div class="ch-art">
             <ol class="sheet now" aria-label="orbit's agents, now">
@@ -413,7 +420,9 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                   <div>
                     <p class="now-who"><strong>{n.who}</strong> <span class="muted">for ines · {n.when}</span></p>
                     <p class="now-on">{n.on}</p>
-                    {n.assuming && <p class="now-as"><span class="now-k">Assuming</span> {n.assuming}</p>}
+                    {n.assumed && <p class="now-as"><span class="now-k">Assumed</span> <s>{n.assumed}</s></p>}
+                    {n.told && <p class="now-told"><Icon name="reply" size={14} /> {n.told}</p>}
+                    {n.changed && <p class="now-ch"><span class="now-k now-did">Changed</span> {n.changed}</p>}
                   </div>
                 </li>
               ))}
@@ -423,8 +432,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
 
         <section class="ch flip" aria-labelledby="ch2">
           <div class="ch-text">
-            <h2 id="ch2">Colliding agents find out at push.</h2>
-            <p>When two agents change the same file, the second one’s push says which branch it collides with, and both are told who. When <code>AGENTS.md</code> changes on <code>main</code>, every agent with a branch open is told.</p>
+            <h2 id="ch2">Change <code>AGENTS.md</code> once, and every agent with work open&nbsp;hears.</h2>
+            <p>When <code>AGENTS.md</code> changes on <code>main</code>, githost tells every agent with an open branch, mid‑task. When two agents change the same file, the second push names the other branch, and githost tells both.</p>
             <p class="cap">planner’s push, and what builder-7 hears mid-turn.</p>
           </div>
           <div class="ch-art">
@@ -442,8 +451,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
 
       <div class="pair">
         <section class="pc" aria-labelledby="ch4">
-          <h2 id="ch4">Agents make agents, inside the grant and budget you gave the&nbsp;first.</h2>
-          <p>An agent can make agents, never with more than it has. Every act traces to a person, and revoking one stops all it started.</p>
+          <h2 id="ch4">Set the limits once, and let an agent build its own&nbsp;team.</h2>
+          <p>Every agent is an account with a grant and a budget. An agent can start agents, never with more than its own, and githost refuses the call by name. Every act traces to a person. Revoke an agent, and every agent it started loses access.</p>
           <ol class="sheet team">
             {TEAM.map((m) => (
               <li class:list={[`d${m.depth}`, { refused: m.refused }]}>
@@ -456,11 +465,11 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
               </li>
             ))}
           </ol>
-          <p class="cap">orbit’s agents, each started by the one above it, inside what that one holds.</p>
+          <p class="cap">Who started whom in orbit, each within its maker’s grant.</p>
         </section>
         <section class="pc" aria-labelledby="ch5">
-          <h2 id="ch5">Agents program the host by committing a&nbsp;file.</h2>
-          <p>A TypeScript file in the repository runs on every push or issue. No webhook, no server, no secret.</p>
+          <h2 id="ch5">Something happens in your repository, and your code&nbsp;runs.</h2>
+          <p>Commit a TypeScript file to <code>.githost/</code>, and githost runs it on every push or issue. No webhook, no server, no secret.</p>
           <div class="rules">
             <pre class="code" aria-label=".githost/register.ts"><code set:html={HOOK} /></pre>
             <div class="sheet heard">
@@ -472,6 +481,32 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
         </section>
       </div>
 
+
+      <section class="start" aria-labelledby="start-title">
+        <div class="start-text">
+          <h2 id="start-title">Start with the plan you already&nbsp;have.</h2>
+          <p>Push the <code>PLAN.md</code> and <code>STATUS.md</code> you already have. githost shows them as a project page, with nothing to set up, and your agents keep working them with git.</p>
+          <p class="cap">orbit’s <code>PLAN.md</code> and <code>STATUS.md</code>, and the page githost makes from them.</p>
+        </div>
+        <div class="start-art" aria-hidden="true">
+          <svg class="stem start-stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={START_STEM} /><path d={START_STEM} /></svg>
+          <div class="sheet files">
+            <p class="files-path"><Icon name="file-directory-fill" size={16} /> projects/geocoding</p>
+            <ul class="files-list">
+              <li class="on"><Icon name="file" size={14} /> PLAN.md</li>
+              <li><Icon name="file" size={14} /> STATUS.md</li>
+                          </ul>
+            <pre class="files-md"><code><span class="h"># Reverse geocoding GA</span>{"\n\n"}- [x] Forward lookups, p95 under 50 ms{"\n"}- [ ] Radius search for reverse lookups{"\n"}- [ ] Honor the provider’s max-age</code></pre>
+          </div>
+          <div class="start-shot">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="/docs/shots/project.dark.webp" />
+              <img src="/docs/shots/project.light.webp" alt="" width="1440" height="900" loading="lazy" decoding="async" />
+            </picture>
+          </div>
+          <span class="start-head"></span>
+        </div>
+      </section>
 
       <section class="section does" aria-labelledby="does-title">
         <div class="does-head">
@@ -502,7 +537,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
           ))}
         </div>
         <h2 id="close-title">More agents, less to&nbsp;manage.</h2>
-        <p>Your agents and your team, working together in one repository.</p>
+        <p>Every agent has its own account, and works in the issues and pull requests your team already uses.</p>
         <div class="hero-cta">
           {canJoin ? (
             <>
@@ -948,7 +983,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     font-size: var(--text-xs);
   }
   /* Anchored: 1 under builder-7, 2 at the phone's edge beside the option she taps, 3 and 4 on the
-     heads of the panes where the commit and the card land. */
+     heads of the panes where the answer and the card land. */
   .say-1 { left: 50%; top: calc(100% + 0.5rem); transform: translateX(-50%); }
   .say-2 { right: calc(100% + 0.875rem); top: 20.5rem; }
   .say-3, .say-4 { right: 0; top: -0.2rem; }
@@ -1056,7 +1091,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   /* ---- Motion: only for those who haven't asked for less. The markup is the last frame; each
      keyframe list says where an element was before it got there, over one 20 s loop:
      beat 1 (4%) builder-7 asks, its light runs to ines's phone; beat 2 (28%) ines taps honor; beat 3
-     (42%) her answer runs into the feed as a commit; beat 4 (60%) builder-7 pulls it from there, and
+     (42%) her answer runs into the feed as a comment on the issue; beat 4 (60%) builder-7 hears it, and
      its card moves to Doing (70%). 96-100% the scene fades back. The colony bobs throughout. */
   @media (prefers-reduced-motion: no-preference) {
     .motion-scene { display: inline-grid; }
@@ -1111,7 +1146,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
      card up) and moves to Doing's second, below the card already there. */
   @keyframes move { 0%, 72% { transform: translate(calc(-100% - 0.875rem - 1.5rem), calc(-100% - 0.625rem)); } 80%, 100% { transform: none; } }
   @keyframes slot { 0%, 72% { height: 5.5rem; margin-bottom: 0; } 80%, 100% { height: 0; margin-bottom: -0.625rem; } }
-  /* The lights: builder-7's question to ines's phone, her answer into the feed, builder-7 pulling it from there. */
+  /* The lights: builder-7's question to ines's phone, her answer into the feed as a comment, builder-7 hearing it there. */
   @keyframes ask { 0%, 4% { left: var(--x0); top: var(--y0); opacity: 0; } 5% { opacity: 1; } 8.5% { left: var(--xm); top: var(--ym); } 12% { left: var(--x1); top: var(--y1); opacity: 1; } 14%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
   @keyframes answer { 0%, 41% { left: var(--x0); top: var(--y0); opacity: 0; } 42% { opacity: 1; } 44.5% { left: var(--xm); top: var(--ym); } 47% { left: var(--x1); top: var(--y1); opacity: 1; } 49%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
   @keyframes pull { 0%, 59% { left: var(--x0); top: var(--y0); opacity: 0; } 60% { opacity: 1; } 63% { left: var(--xm); top: var(--ym); } 66% { left: var(--x1); top: var(--y1); opacity: 1; } 68%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
@@ -1227,6 +1262,11 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   .now-on { margin-top: 0.25rem !important; font-size: 1rem; line-height: 1.45; }
   .now-as { margin-top: 0.375rem !important; font-size: var(--text-sm); line-height: 1.45; }
   .now-k { margin-right: 0.25rem; font-weight: 600; color: var(--fg-attention); }
+  .now-as s { color: var(--fg-muted); text-decoration-thickness: 1px; }
+  .now-told { display: flex; align-items: baseline; gap: 0.375rem; width: fit-content; margin-top: 0.5rem !important; padding: 0.25rem 0.625rem; border-radius: 10px; background: var(--bg-subtle); font-size: var(--text-sm); line-height: 1.45; }
+  .now-told :global(svg) { flex: none; translate: 0 0.15em; color: var(--fg-muted); }
+  .now-ch { margin-top: 0.5rem !important; font-size: var(--text-sm); line-height: 1.45; }
+  .now-did { color: var(--fg-success) !important; }
   .team { padding: 0.5rem 0; list-style: none; margin: 0; }
   .team li { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; padding: 0.75rem 1.25rem 0.75rem calc(1.25rem + var(--in, 0rem)); border-top: 1px solid var(--border-muted); }
   .team li:first-child { border-top: 0; }
@@ -1245,6 +1285,34 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
 
 
   .section { padding: 8rem var(--b-pad) 0; }
+  /* ---- The start: the files you have, and the page githost makes of them. */
+  .start { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 4.5rem; align-items: center; padding: 9rem var(--b-pad) 0; }
+  .start-text h2 { margin: 0 0 1.25rem; font-family: var(--display); font-size: clamp(2rem, 1.3rem + 2vw, 3rem); font-weight: 600; letter-spacing: -0.03em; line-height: 1.08; text-wrap: balance; }
+  .start-text > p:not(.cap) { margin: 0; max-width: 30rem; font-size: 1.125rem; line-height: 1.6; color: var(--fg-muted); text-wrap: pretty; }
+  .start-text .cap { margin-top: 1.5rem; }
+  .start-art { position: relative; min-height: 32rem; }
+  .start-stem { z-index: 0; }
+  .files { position: absolute; left: 0; top: 0; z-index: 2; width: min(19rem, 44%); padding: 1rem 1.125rem 1.125rem; }
+  .files-path { display: flex; align-items: center; gap: 0.375rem; margin: 0 0 0.5rem !important; font-weight: 600; font-size: var(--text-sm); }
+  .files-path :global(svg), .files-list :global(svg) { color: var(--fg-accent); flex: none; }
+  .files-list { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.8125rem; }
+  .files-list li { display: flex; align-items: center; gap: 0.375rem; padding: 0.1875rem 0.375rem; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .files-list li.in { padding-left: 1.5rem; color: var(--fg-muted); }
+  .files-list li.on { background: var(--bg-accent-subtle); }
+  .files-md { margin: 0.75rem 0 0; padding: 0.75rem 0.875rem; border-radius: 10px; background: var(--bg-subtle); font-size: 0.8125rem; line-height: 1.55; white-space: pre-wrap; }
+  .files-md .h { color: var(--fg-accent); font-weight: 600; }
+  .start-shot { position: absolute; right: 0; top: 4.5rem; z-index: 1; width: 70%; border-radius: var(--radius-container); overflow: hidden; box-shadow: 0 0 0 1px var(--border-default), var(--shadow-card); }
+  .start-shot img { display: block; width: 100%; height: auto; }
+  /* Where the thread arrives: a lamp like the colony's head, on the page's edge. */
+  .start-head { position: absolute; left: 60%; top: 16%; z-index: 3; width: 0.75rem; height: 0.75rem; translate: -50% -50%; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fffdf6 0 35%, light-dark(#ffd58a, #fff4dc) 36%); box-shadow: 0 0 0.75rem 0.3rem light-dark(rgb(255 159 26 / 0.4), rgb(255 244 220 / 0.45)); }
+  @media (max-width: 63.99rem) {
+    .start { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; padding-top: 5rem; }
+    .start-art { min-height: 0; display: flex; flex-direction: column; gap: 0; }
+    .files { position: relative; width: auto; max-width: 24rem; }
+    .start-shot { position: relative; width: 92%; align-self: flex-end; margin-top: -1.5rem; }
+    .start-stem, .start-head { display: none; }
+  }
+
   /* What githost does: nine areas as cards, each opening its part of /features. The heading sits
      left with the way to the whole list beside it, as the page's other sections set theirs. */
   .does-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 2rem; margin-bottom: clamp(2rem, 4vw, 3rem); }
@@ -1322,6 +1390,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .front-nav ul { gap: var(--space-4); }
     /* A phone has no room for three; the hero's "Read the docs" is the way to the docs. */
     .nav-docs { display: none; }
+    /* With Pricing too, a 390 phone is 2px short at the wider gap. */
+    .front-nav ul:has(a[href="/pricing"]) { gap: var(--space-3); }
     /* Who started whom: the budget goes under the grant. */
     .team li { grid-template-columns: auto minmax(0, 1fr); }
     .tm-budget { grid-column: 2; margin-top: -0.5rem; color: var(--fg-muted); }

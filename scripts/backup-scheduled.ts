@@ -1,0 +1,116 @@
+// One scheduled backup of this instance, as its backup Container runs it (docs/selfhost/backup.md,
+// "Scheduled backups"; the engine's BackupDomain starts it): the whole instance backed up with
+// backup.ts, each repository's export verified, then the lot uploaded to the backup bucket with its
+// index.json entry written last (backup-upload.ts). It exits 0 only when every repository exported
+// and the entry is written, so a backup that isn't whole never counts as one.
+//
+// Configuration is its environment, so what it holds is the Worker's to give and swap:
+//   GITHOST_URL     where its export requests go: `http://githost.internal`, which its Durable Object
+//                   intercepts (BackupEgress) and signs on the way out, so it holds no githost credential
+//   BACKUP_HOST     the instance's name in the bucket (`githost.ai`)
+//   BACKUP_SHA      the githost commit deployed, which a restore deploys first
+//   BACKUP_DIR      the scratch folder (default /backup)
+//   BACKUP_R2_*     the bucket's endpoint, name and a token for it alone (backup-upload.ts's
+//                   targetFromEnv): it can write the backups and nothing of githost
+//   BACKUP_MIN_FREE_BYTES  free disk below which the run stops (default 1 GiB)
+//
+// The known limit: the whole instance is exported to the Container's disk before any of it is
+// uploaded, so the disk (20 GB on standard-4, image included, the largest Cloudflare
+// offers) bounds the instance this can back up. githost.ai is about 3 GB today. Rather than fail at
+// the end, after hours of export, the run watches its disk and stops as soon as free space falls
+// below BACKUP_MIN_FREE_BYTES, saying how much it had exported: that number is the instance's size
+// at which it bites. The plan past it: upload each repository as soon as it's exported and verified,
+// then delete it here, with index.json still written last, so the disk bounds the largest
+// repository instead (projects/selfhost/notebooks/restore-plan.md).
+import { mkdirSync, rmSync, statfsSync } from "node:fs";
+import { join } from "node:path";
+import {
+  backupAll,
+  client,
+  dropExportsOnSignal,
+  dropOpenExports,
+  verifyExport,
+} from "./backup.ts";
+import { targetFromEnv, upload } from "./backup-upload.ts";
+import { env } from "./env.ts";
+
+const log = (s: string) => process.stderr.write(`[scheduled-backup] ${s}\n`);
+
+/** The variable, or this run ends saying which is missing. */
+function need(name: string): string {
+  const v = env(name);
+  if (v === undefined) {
+    log(`${name} is not set`);
+    process.exit(2);
+  }
+  return v;
+}
+
+const url = need("GITHOST_URL");
+const host = need("BACKUP_HOST");
+const sha = need("BACKUP_SHA");
+if (!/^[0-9a-f]{12,40}$/.test(sha)) {
+  log(
+    `BACKUP_SHA is a githost commit of 12 to 40 hex (the version tag), not ${sha}`,
+  );
+  process.exit(2);
+}
+const target = targetFromEnv(env);
+if (Array.isArray(target)) {
+  log(`${target.join(", ")} not set`);
+  process.exit(2);
+}
+const dir = join(env("BACKUP_DIR") ?? "/backup", "run");
+rmSync(dir, { recursive: true, force: true });
+mkdirSync(dir, { recursive: true });
+
+/** Free and total bytes on the disk `dir` is on. */
+function disk(at: string): { free: number; total: number } {
+  const s = statfsSync(at);
+  return { free: s.bavail * s.bsize, total: s.blocks * s.bsize };
+}
+const gib = (n: number) => (n / 2 ** 30).toFixed(1) + " GiB";
+const minFree = Number(env("BACKUP_MIN_FREE_BYTES") ?? 2 ** 30);
+const start = disk(dir);
+log(`disk: ${gib(start.free)} free of ${gib(start.total)}`);
+// Checked every few seconds while it exports: the export writes nothing so large between checks
+// that it could pass the margin unseen.
+const watch = setInterval(() => {
+  const now = disk(dir);
+  if (now.free >= minFree) return;
+  log(
+    `stopped: the disk is nearly full (${gib(now.free)} free) after exporting ${gib(start.free - now.free)}. The instance has outgrown this Container's disk: nothing is uploaded, and the last good backup stands`,
+  );
+  rmSync(dir, { recursive: true, force: true });
+  // An exit skips exportRepo's `finally`: the export it holds open is dropped here instead.
+  void dropOpenExports().finally(() => process.exit(3));
+}, 5_000);
+watch.unref();
+
+// A stopped Container (a deploy, the run's time limit) gets SIGTERM before it's killed: the export
+// open then is dropped, so its snapshot doesn't hold the repository's writes (backup.ts).
+dropExportsOnSignal();
+const t0 = Date.now();
+// No token: the egress adds the instance-export seal to each request (BackupEgress).
+const b = await backupAll(client(url, ""), dir);
+log(
+  `exported ${b.done.length} repositories and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, in ${Math.round((Date.now() - t0) / 1000)} s`,
+);
+for (const f of b.failed) log(`failed: ${JSON.stringify(f)}`);
+log(`disk: ${gib(start.free - disk(dir).free)} exported`);
+// upload verifies every repository's files against its export's checksums first and sends nothing
+// if any differ: a copy that isn't what githost served is worse than none. A backup in which some
+// repositories failed to export is still sent, as what there is, but its index entry counts them,
+// and a deploy's check and a download pass over an entry with failures.
+try {
+  const u = await upload(dir, host, sha, target, verifyExport);
+  log(
+    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all`,
+  );
+} catch (e) {
+  log(`not uploaded: ${(e as Error).message}`);
+  process.exit(1);
+}
+// The scratch folder holds a whole copy of the instance: it goes with the run.
+rmSync(dir, { recursive: true, force: true });
+process.exit(b.failed.length === 0 ? 0 : 1);

@@ -25,6 +25,7 @@
 //
 // Interleaving (settle): the one await is that call, between reading the due slots and firing them;
 // each slot is fired from its row as re-read in the second transaction.
+import * as MentionsOps from "../mentions/mentions-ops.ts";
 import type * as Queue from "@githost/lib/queue";
 import { ADDRESSED } from "../inbox-addressed.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -54,6 +55,7 @@ import { isAgentId } from "@githost/directory/read";
 import type { Role } from "../../repo/actions.ts";
 import * as Reach from "../../tenant/reach/reach.ts";
 import * as ChainSql from "../chain/chain-sql.ts";
+import * as TimelineOps from "../timeline/timeline-ops.ts";
 import * as WakeOps from "../wake/wake-ops.ts";
 import * as SlotsSql from "./slots-sql.ts";
 import type { Held } from "./slots-sql.ts";
@@ -124,7 +126,9 @@ function kindOf(reason: string): SettleKind {
     reason === "message" ||
     reason === "watch_done" ||
     // An agent stopped or goes on by it.
-    reason === "budget"
+    reason === "budget" ||
+    // Theirs to accept or decline: nothing else comes with it.
+    reason === "invitation"
   )
     return "ask";
   if (
@@ -141,6 +145,12 @@ function kindOf(reason: string): SettleKind {
   if (reason === "next" || reason === "watch") return "board";
   return "file";
 }
+
+/** The subjects an invitation is about, which its invitee hears of before they can read the repository. */
+const INVITATION_TYPES: ReadonlySet<string> = new Set([
+  "RepositoryInvitation",
+  "OrganizationInvitation",
+]);
 
 /** The facets that are what's said or done on a subject, not what's asked of whoever hears. */
 const FACET_KIND: Readonly<Record<string, SettleKind>> = {
@@ -162,7 +172,7 @@ function facetKind(k: string, reason: string): SettleKind {
 
 /**
  * Which reason names a thread when several facets changed, and whether an unread thread rings again:
- * what's asked of you above what's said to you, so an ask never folds silently under a comment.
+ * a request above what's said to you, so a request never folds silently under a comment.
  */
 const PRIORITY: readonly string[] = [
   "goal",
@@ -568,8 +578,8 @@ function fireSlot(
     items: change.items,
     text: change.text,
   };
-  // Until it's read, a thread folds later changes in silently. It rings again only when what's
-  // asked of you rises; a goal never folds (it's the session's instruction now).
+  // Until it's read, a thread folds later changes in silently. It rings again only when
+  // a request rises; a goal never folds (it's the session's instruction now).
   if (open && reason !== "goal" && rank(reason) >= rank(thread.reason)) {
     ThreadsSql.fold(sql, write);
     SlotsSql.settleFold(sql, key, t, JSON.stringify(settled));
@@ -713,6 +723,15 @@ function changeFor(
     }
     case "mention":
       return { kind: "mentioned" };
+    case "referenced": {
+      // Written by notify-state.ts from the cross_referenced event's payload.
+      const v: unknown = JSON.parse(to);
+      const ref =
+        typeof v === "object" && v !== null
+          ? changeOf({ ...v, kind: "referenced" })
+          : undefined;
+      return ref?.kind === "referenced" ? ref : undefined;
+    }
     case "title":
     case "body":
     case "labels":
@@ -826,6 +845,19 @@ function say(c: Inbox.Change): string {
       return c.count === 1 ? "1 comment" : String(c.count) + " comments";
     case "mentioned":
       return "mentioned you";
+    case "referenced":
+      if (c.from === "private")
+        return "mentioned in a private repository (the issue shows where, to those who read it)";
+      return (
+        "mentioned in " +
+        (c.from === "here" ? "" : "another repository's ") +
+        "#" +
+        String(c.number) +
+        ' "' +
+        c.title +
+        '": ' +
+        flatWords(c.words)
+      );
     case "edited":
       return c.field + " edited";
     case "state":
@@ -1006,9 +1038,19 @@ async function settle(
   const self = context.entity.accountId;
   const chain = ChainSql.select(sql);
   const maker = ChainSql.makerOf(chain);
+  // Whether the account must read the repository for the line to reach it. An invitation is to a
+  // repository they don't read yet, and only the inviting Tenant sends one (/deliver is repo's and
+  // auth's): it's what lets them in, so it never waits for access. Only the invitation itself, so
+  // nothing richer that comes to carry the reason skips the hold.
+  const invitation = (r: SlotsSql.DueRow): boolean =>
+    r.reason === "invitation" &&
+    INVITATION_TYPES.has(r.key.split("|")[1] ?? "");
   const checked = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
     const repo = stored(r.repo, repoRefOf);
-    return repo !== undefined && repo.visibility !== "public" && r.admin === 0
+    return repo !== undefined &&
+      repo.visibility !== "public" &&
+      r.admin === 0 &&
+      !invitation(r)
       ? repo
       : undefined;
   };
@@ -1234,6 +1276,9 @@ function lease(
   });
 }
 
+/** A message's slot key, before its id: subjectKey's for a Message subject with no repository. */
+const MESSAGE_KEY = "0|Message|";
+
 /** `POST /deliveries/take`: what's ready now within the token's scope, leased; no wait. */
 function take(
   context: Ctx.Context,
@@ -1297,11 +1342,15 @@ function ack(
   deliveryId: string,
   t: number,
   scope: Inbox.Scope | null,
+  /** The session whose credential acknowledged it; null when it wasn't a session's. */
+  session: string | null,
 ): void {
   const sql = context.sql;
   context.storage.transactionSync(() => {
     const rows = SlotsSql.ack(sql, deliveryId, scope);
     const agent = isAgentId(context.entity.accountId);
+    // Its home, where its stream says when it heard each message.
+    const home = agent ? ChainSql.select(sql)?.owner : undefined;
     let taken = 0;
     let again = false;
     for (const r of rows) {
@@ -1320,10 +1369,25 @@ function ack(
         SlotsSql.heardSoFar(sql, r.key, seen, more ? t : null);
         again ||= more && r.due === null;
       }
+      // The comments that mentioned it on this line are heard: their repositories are told.
+      if (agent && r.repoId !== null)
+        MentionsOps.hear(context, r.key, t, session);
       if (r.repoId === null || isAnswer(r.reason)) {
         SlotsSql.heard(sql, r.key);
         ThreadsSql.readKeys(sql, [r.key], t);
       }
+      if (
+        home !== undefined &&
+        r.reason === "message" &&
+        r.key.startsWith(MESSAGE_KEY) &&
+        context.entity.retiredAt === null
+      )
+        TimelineOps.hear(context, home, {
+          id: r.key.slice(MESSAGE_KEY.length),
+          accountId: context.entity.accountId,
+          at: t,
+          session,
+        });
     }
     if (again)
       armMark(
@@ -1360,7 +1424,7 @@ function messageState(
 ): Inbox.MessageState | undefined {
   const askerId = asker.id;
   // A message's slot and thread are keyed as subjectKey keys a Message subject with no repository.
-  const key = "0|Message|" + messageId;
+  const key = MESSAGE_KEY + messageId;
   const slot = SlotsSql.select(context.sql, key);
   if (slot === undefined || slot.reason !== "message") return undefined;
   const sender = stored(slot.actor, actorOf);

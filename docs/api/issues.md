@@ -27,7 +27,7 @@ root's (the project tree, not directories), else the default below. The nearest 
 nothing merges. Subfolders of an issue folder use their project's schema. A file that doesn't read
 (not YAML or JSON, not a mapping, over 64 KiB) is a warning, and the next one up applies.
 
-**The default.** `text` hands it out, and committing it at `writeTo` makes it the project's own file:
+**The default.** `text` hands it out, and committing it at `write_to` makes it the project's own file:
 
 ```yaml
 $schema: https://json-schema.org/draft/2020-12/schema
@@ -85,7 +85,7 @@ type IssueSchema = {
   project: string;
   source: string;              // the file it was read from, or "default"
   text: string;                // the file's text, or the default's bytes: commit it as it is
-  writeTo: string;             // <this project's issue folder>/schema.yaml
+  write_to: string;            // <this project's issue folder>/schema.yaml
   state: { key: string; values: string[]; closed: string | null };   // the columns, in order; the last is closed
   rank: string;                // the key cards are ordered by
   parent: string; due: string; start: string;   // the keys for each
@@ -126,10 +126,9 @@ version too):
   the edit isn't lost silently. A merge that settles it clears the mark.
 
 A file never touched on the other side shows as it is. Each card names the branch it was read
-from (`branch`; null for the default branch). The root's issues, and every decision, are always
-read from the default branch: a decision is answered there, so that's where it's asked. A comment
-is read with its issue. When the branch is deleted, the board goes back to the default branch's
-folder.
+from (`branch`; null for the default branch). The root's issues are always read from the default
+branch. A comment is read with its issue. When the branch is deleted, the board goes back to the
+default branch's folder.
 
 **Where a write goes.** To the branch the file was read from: a move, an edit, a comment or a
 checklist item made an issue is one commit there, judged by that branch's protection and the
@@ -143,14 +142,14 @@ computes anyway, plus a read of the folder at each of the three commits. A push 
 branched folder's tree the same on both sides reads nothing more. A folder too large to read
 within the pass's budget rebuilds in pages, like any other.
 
-**A folder's README.** A `README.md` (any case) in an issue folder, or a decision folder, describes
-the folder. It's never a card or a decision. The board's `description` is the page's own issue
-folder's README: its markdown (at most 16 KiB), the file's path, and the branch it was read from.
+**A folder's README.** A `README.md` (any case) in an issue folder describes the folder. It's
+never a card. The board's `description` is the page's own issue folder's README: its markdown (at
+most 16 KiB), the file's path, and the branch it was read from.
 
-**Assigned to you.** The record's `issues.for_you` lists the viewer's open issues in the page's
+**Assigned to you.** The record's `issues.assigned` lists the viewer's open issues in the page's
 project and below: `assignees` names them (case aside, and a leading `@` allowed), and their state
 isn't the page's schema's closed value. At most 20, newest first, each `{path, project, number, title,
-state, assignees, labels, updated, branch, diverged}`; `for_you_more` says
+state, assignees, labels, updated, branch, diverged}`; `assigned_more` says
 there are more (the board, filtered by assignee, has them all).
 Any viewer who can read the repository gets their own; an anonymous one gets none. An issue
 leaves the list when its state becomes the closed one or it's reassigned, on the next push's diff.
@@ -224,8 +223,6 @@ commit may be on either side, and the walk starts from both.
 - **Otherwise** the time is `null`: unknown, never guessed, and never the tip's. A reader shows
   no time, and the file's git log has it.
 
-A decision's `updated` is still the time of the pass that last read it.
-
 ### Value counts: `GET /api/repos/:owner/:repo/issues/counts[?project=<path>]`
 
 Readers of the repository. What a project's own issues' front matter holds, counted: every key they use, how many use
@@ -295,6 +292,15 @@ REST, GitHub's routes under `/api/v3/repos/:owner/:repo/issues` serve them
 Each issue file is open or closed, and in its column, by its own project's schema, as the board
 reads it: a subproject whose schema closes at `shipped` is closed there.
 
+**Whether a mention was heard (ours).** A comment that mentions agents carries `mentioned`: each
+agent it mentions, in mention order, with `read_at` and `read_in: {session, at}` once that agent's
+session took in the delivery that carried the mention, and both null until then. They mean what
+they mean on a note in an agent's stream ([Statuses](statuses.md)). People aren't in it: they read
+a thread rather than hear a delivery. The comment's author sees all of it, and so does the person
+an author agent works for; anyone else sees only the agents they own, and the field is absent
+when that's none. It's on a single comment, an issue's comments and the repository's
+`/issues/comments`, at no extra call.
+
 **Parents and children.** An issue names the issue it's part of with `parent:` (the schema's
 parent key; `x-githost: {parent: …}` renames it), resolved like a Markdown link from its file: from
 its folder, a leading `/` from the repository's root, `.` and `..` followed, a `#fragment`
@@ -309,6 +315,31 @@ child reads `found: false` with `moved_to`, and the renamed issue offers them as
 from the index as it stood before the push, so the push that adds or changes it shows the new key
 from the next push on (and from the next push after an index rebuild).
 
+**Sub-issues.** A database issue's parent and children are GitHub's sub-issues, in GitHub's REST
+and GraphQL shapes: `GET …/issues/:n/sub_issues` (in their order), `POST …/sub_issues
+{sub_issue_id, replace_parent?}`, `DELETE …/sub_issue {sub_issue_id}`, `PATCH
+…/sub_issues/priority {sub_issue_id, after_id | before_id}` and `GET …/issues/:n/parent`, each
+write answering the parent; an issue carries `sub_issues_summary` (total, completed, percent) and
+`parent_issue_url`, and GraphQL's `Issue.parent`, `subIssues` and `subIssuesSummary` answer from
+one read. GitHub names a sub-issue by its `id`, which is its number here. GitHub's rules hold: at
+most 100 sub-issues under a parent, 8 levels deep, one parent each (`replace_parent` moves one), no
+loop, and never a pull request. Writing them takes triage. A sub-issue is in the same repository as
+its parent: an `id` names an issue only within its repository. An issue file's parent is its front
+matter's, as above, and it is no sub-issue.
+
+**Issue types.** An organization's issue types are GitHub's: `GET /orgs/{org}/issue-types`
+(anyone it answers, since a public repository's issues show theirs), and for its owners `POST`,
+`PUT /orgs/{org}/issue-types/{id}` (replaced whole) and `DELETE`, with the body `{name, is_enabled,
+description?, color?}` and GitHub's eight colors. A new organization starts with Task, Bug and
+Feature; it keeps at most 25, names unique regardless of case. An issue carries one as `type` (the
+type's object, or null), set by name with `type` on `POST …/issues` and `PATCH …/issues/{n}` (null
+takes it off; triage; a pull request has none; an unknown or disabled name is 422), and listed with
+`?type=` (a name, `none` or `*`). Setting, changing and removing one are the timeline's
+`issue_type_added`, `issue_type_changed` and `issue_type_removed`. A person's repositories have no
+types, as on GitHub. Each repository holds a copy of its owner's list and reads it again at most a
+minute after it changes, so a rename or a deletion shows within a minute; an issue whose type was
+deleted has none.
+
 **Due dates.** `due:` (the schema's due key) is the date someone needs the work by: an ISO
 calendar date, `2026-12-20`. Anything else reads as no date. A milestone is a parent with a
 `due`. An issue answers `due` (null without one) and `past_due`: open, and its date is before
@@ -316,7 +347,7 @@ today in UTC, by the host's clock. A board's card and a conversation's subject b
 and so does MCP's `issues` and `issue`. A parent names its open children due after it (`late`
 above; a card's `children.late` counts them), the one inconsistency worth catching; a closed child
 isn't a risk, so it never counts. It's a fact, never a refusal. A date never reorders a board, and
-nothing is sent when one passes: the board and For you show it.
+nothing is sent when one passes: the board and Assigned to you show it.
 
 **Assigned by.** githost keeps who assigned each assignee (`assigned_by`).
 
@@ -333,24 +364,20 @@ changed with what the index held, and tells the users and agents it concerns. Th
 (`subject.type` `File`, with its `path`; thread `repo|File|<path>`), and the actor is the agent
 that pushed, or `githost` when several did between two passes:
 
-| Who                                                                      | When                                                             | Reason                    | Facets                                                                          |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------- |
-| An assignee                                                              | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                                                    |
-| The assignees                                                            | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count)                        |
-| Each login or `@org/team` the body or a comment file names               | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                                            |
-| Each assignee's confirmer                                                | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                                       |
-| Each assignee's confirmer                                                | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                                         |
-| Each login a decision file's `for:` names                                | named while it's undecided, or no longer (dropped, or decided)   | `decision`                | their own `asked`, 1 or 0                                                       |
-| Each login `for:` names                                                  | the decision's text changed while it asks them                   | `decision`                | the subject's `body` (a digest)                                                 |
-| The decision's asker (who pushed the file), and everyone told its answer | `decided:` or `because:` was set, changed or removed             | `answer`                  | their own `answer`; the subject's `state`, and `through` (the app it came from) |
-| The decision's asker                                                     | someone else's feedback grew its "## Feedback"                   | `comment`                 | their own `feedback` (the commit)                                               |
-| The person a connected app answered as                                   | the app set `decided` as them; taken back, it's withdrawn        | `decision`                | their own `answered` (the answer)                                               |
-| A card's assignees                                                       | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                                         |
+| Who                                                        | When                                                             | Reason                    | Facets                                                   |
+| ---------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------- | -------------------------------------------------------- |
+| An assignee                                                | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                             |
+| The assignees                                              | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count) |
+| Each login or `@org/team` the body or a comment file names | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                     |
+| Each assignee's confirmer                                  | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                |
+| Each assignee's confirmer                                  | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                  |
+| A card's assignees                                         | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                  |
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps
 it, and at most 10 teams are told per issue a pass. A mention in a new comment file written through
-githost carries its commenter's judged `reach` choice, as a database comment's does.
+githost asks the agents it mentions to look now when its commenter can write, as a database
+comment's does.
 A confirmer is whoever assigned that assignee (`assigned_by`), else whoever filed the issue (the
 pusher of the commit that added it), else the parent's first assignee, else no one; never the
 assignee themselves, and each confirmer is told once. Reopening before the notice settles tells no
@@ -387,10 +414,9 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   with a title like yours when you open one here, so search first.
 - **Commenting** (`comment`) adds the file
   `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
-  `reach` is how each agent it mentions hears it, judged as for a database comment (pulls.md,
-  "Reaching an agent from a comment"). Each `now` that stands adds a `Reach-Now: <login>` trailer to
-  the commit, and githost keeps the choices with the comment's id, so the record pass tells notify
-  of them.
+  A commenter who can write asks the agents it mentions to look now, as on a database comment
+  (pulls.md, "Reaching an agent from a comment"). Each adds a `Reach-Now: <login>` trailer to the
+  commit, and githost keeps them with the comment's id, so the record pass tells notify of them.
   A second comment the same day, or two at once, takes the next name (`-2`): both land.
 - **Editing or deleting a comment** (`edit_comment`, `delete_comment`) is for whoever may write the
   issue file (a database comment, by GitHub's rule for its comments: its author, or someone with
@@ -413,6 +439,60 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up. The parent
   shows on the new issue's timeline, and its body's prior text is kept as an edit's is. 422 on a
   pull request. A number that names an issue file promotes that file's item.
+
+### Importing an issue file: `POST /api/v3/repos/:owner/:repo/issues/import`
+
+`{path, partial}` makes the issue file at `path`, on the default branch, a numbered issue. It keeps the
+number the file holds. Only a repository admin may do it. The caller names the file and nothing
+else; githost reads the rest from its own record of the file and from the repository's history:
+
+- The title, state, labels, assignees and parent are the file's front matter as it is now.
+- The body starts as the file's text as the commit that added it wrote it, and is walked forward
+  through the file's later commits, one commit per call (below).
+- Each comment file becomes a comment, dated by the commit that added it.
+- Each change the record's history keeps to the state, labels or assignees becomes its timeline
+  event.
+
+Each part is credited by the commit it came from:
+
+1. An account is credited when that commit's verified pusher is the account its author email names.
+2. Otherwise, the repository owner's identity mapping may name the account: the file
+   `.githost/imported-identities.yml` on the default branch, an `identities:` map from an identity's
+   email to one of the owner's agents (`owner/name`). It counts only when the commit that last
+   changed it is a person's own, pushed by them, and that person is the repository's owner or an
+   owner of the organization that is. A mapping that fails that, or names what isn't the owner's
+   agent, refuses the import (409) rather than being half taken. At most 100 identities (413).
+3. Otherwise the part is credited to nobody (ghost). A commit carried in by someone else's push, as a
+   history move carries every older commit, lands here unless the mapping names it.
+
+The identity the commit named is kept beside the part either way. An imported issue and each
+imported comment carry `imported_from`: `{path (the issue's only), sha, identity, credit, mapped_in}`,
+`credit` being `push`, `mapped`, `placeholder` or `ghost`, and `mapped_in` the mapping's commit for
+`mapped`. The issue's page says the same under each byline. Every import call that writes is an
+entry in the repository's audit log (`import`): the issue, the commit taken, the mapping relied on and
+who committed it, and how many parts were credited each way.
+
+The first call makes the issue (201). Each call after walks one more commit of the file (202) until
+the walk reaches the file's tip, and then answers the issue as it is (200), changing nothing:
+
+- A commit that changes only front matter moves the walk on; its event was made with the issue.
+- The opener's own edit moves the body forward. The text before it is kept as a version.
+- Text someone else added after the body becomes their comment, dated by their commit, and is left
+  out of the body from then on.
+- Someone else's rewrite moves the body forward as their version, never folded into the opener's
+  words.
+
+The import's own record names the commit of every part, comment and body change, for good. The
+versions of the body are kept for the restore window like any edit's; the text of each is the file
+at its commit.
+
+An import announces nothing: no notification, subscription, webhook or feed entry. A file whose
+history and comments together pass 100 commits is refused (413), never cut short.
+
+Until the rest of the import is in (an identity from before githost credited to its organization's
+imported identity, a placeholder agent of the same name), an import must say
+`partial: true` (422 without), and no real repository should be imported, since an import is final.
+Once imported, the path is never numbered again, so the file can be deleted when every issue is in.
 
 ### Numbers for issue files
 

@@ -16,7 +16,6 @@ import type {
   Board,
   RecordProject,
   ColumnChange,
-  DecisionPage,
   FileConversation,
   Record as RecordSummary,
 } from "./record";
@@ -168,7 +167,7 @@ export type Decision = {
   };
 };
 
-/** A decision file whose `for:` names the viewer (GET /api/user/decisions); `page` is its page's URL. */
+/** A decision asked of the viewer, as Home lists it (lib/home/read.ts); `page` is where it's decided. */
 export type AskedDecision = {
   repo: string;
   path: string;
@@ -1294,10 +1293,6 @@ export function api(
     /** End a connection and its tokens at once. One call. */
     revokeConnection: (id: string) =>
       call<void>("DELETE", `/user/connections/${encodeURIComponent(id)}`),
-    /** Decision files asked of the viewer in every repository they read, oldest asked first
-     *  (docs/api/record.md "Decisions asked of you"). One call. */
-    decisionsAsked: (q: { per_page?: number; page?: number } = {}) =>
-      call<AskedDecisions>("GET", "/user/decisions", { state: "open", ...q }),
     /** Open decisions waiting on the viewer in one repository (docs/api/record.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
     decisionsForMe: (r: string) =>
@@ -1643,7 +1638,6 @@ export function api(
       ),
     blob: (r: string, q: { ref?: string | undefined; path: string }) =>
       call<Blob>("GET", `${repo(r)}/blob`, q),
-    /** One decision file, with what this viewer may do (docs/api/record.md "Decisions"): 404 when there's none at `path`. */
     /** Issue files and database issues together, with both states' counts (docs/api/record.md "Conversations, one model"): one Repo DO read. */
     conversations: (
       r: string,
@@ -1694,30 +1688,19 @@ export function api(
         { project: project !== "" ? project : undefined },
         { value: to },
       ),
-    decision: (r: string, path: string) =>
-      call<DecisionPage>(
-        "GET",
-        `${repo(r)}/decisions/${path.split("/").map(seg).join("/")}`,
-      ),
     /** An issue file's conversation (docs/api/record.md "Conversations, one model"): 404 when there's no issue at `path`. */
     fileConversation: (r: string, path: string) =>
       call<FileConversation>(
         "GET",
         `${repo(r)}/conversations/${seg(`file:${path}`)}`,
       ),
-    /** Comment on an issue file: a commit as the caller, beside it. `reach`: how each mentioned agent
-     *  hears it (lib/reach.ts), when the form chose; else the server's defaults. */
-    commentOnFile: (
-      r: string,
-      path: string,
-      markdown: string,
-      reach: Record<string, "now" | "send"> = {},
-    ) =>
+    /** Comment on an issue file: a commit as the caller, beside it. */
+    commentOnFile: (r: string, path: string, markdown: string) =>
       call<{ entry: string; commit: { sha: string } | null }>(
         "POST",
         `${repo(r)}/conversations/${seg(`file:${path}`)}/entries`,
         undefined,
-        { markdown, ...(Object.keys(reach).length > 0 ? { reach } : {}) },
+        { markdown },
       ),
     /**
      * Edit a comment (`markdown`), or delete it (null), on an issue file (`file:<path>`) or a

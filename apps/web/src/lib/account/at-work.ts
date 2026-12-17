@@ -207,7 +207,7 @@ export async function agentsAtWork(
               agent,
               kind: card.kind,
               title: card.title,
-              href: decisionHref(repo, entry.path, card.subject),
+              href: decisionHref(repo, card.subject),
               at: entry.askedAt,
             },
           ];

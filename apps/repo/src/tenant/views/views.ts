@@ -29,6 +29,14 @@ type ViewItem =
       readonly accountId: number;
     }
   | {
+      /**
+       * The other way, from an agent's home to a Tenant it's a member of: it has retired, for good,
+       * so its membership there ends. Applied only from the home recorded for it.
+       */
+      readonly kind: "retired";
+      readonly accountId: number;
+    }
+  | {
       /** The sending Tenant invited the account (replacing any for the same target there). */
       readonly kind: "invited";
       readonly accountId: number;

@@ -11,10 +11,6 @@
 // - reads aren't narrowed; a writer with no paths pays nothing (no header to the engine).
 import type { Helpers } from "./types.ts";
 
-interface Grant {
-  name: string;
-  paths: string[] | null;
-}
 interface Token {
   token: string;
   paths: string[] | null;
@@ -27,16 +23,15 @@ export async function run(t: Helpers): Promise<void> {
   const lead = await mk("pgl");
   const w = await mk("pgw");
   const rd = await mk("pgr");
-  await ok("POST", "/api/repos", {
-    body: {
-      name: R,
-      writers: [
-        lead.name,
-        { name: w.name, paths: ["projects/geo/", "AGENTS.md"] },
-      ],
-      readers: [rd.name],
-    },
+  await t.mkRepo(R, {
+    writers: [
+      lead.name,
+      { name: w.name, paths: ["projects/geo/", "AGENTS.md"] },
+    ],
+    readers: [rd.name],
   });
+  const grantOf = (login: string) =>
+    `/api/admin/repos/${encodeURIComponent(`acceptance/${R}`)}/grants/${encodeURIComponent(login)}`;
   const V = `/api/v3/repos/acceptance/${R}`;
   const L = `${tmp}/paths-lead-${t.R}`;
   const W = `${tmp}/paths-w-${t.R}`;
@@ -77,20 +72,9 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "path grants: a grant's paths are shown, and malformed ones refused",
     async () => {
-      const g = (await ok<{ grants: Grant[] | null }>("GET", `/api/repos/${R}`))
-        .grants;
-      expect(g !== null, "the administrator sees the grants");
-      eq(
-        g.find((x) => x.name === w.name)?.paths,
-        ["projects/geo/", "AGENTS.md"],
-        "the writer's paths",
-      );
-      eq(
-        g.find((x) => x.name === lead.name)?.paths,
-        null,
-        "the lead's: every path",
-      );
-      const bad = await call("PUT", `/api/repos/${R}/grants/${rd.name}`, {
+      // What the grants say is read back by what they do (the checks below): the system has no
+      // route that lists a repository's grants with their paths (old GET /api/repos/R).
+      const bad = await call("PUT", grantOf(rd.name), {
         body: { role: "write", paths: ["src/*.ts"] },
       });
       eq(bad.status, 400, `a wildcard: ${bad.text}`);
@@ -260,14 +244,37 @@ export async function run(t: Helpers): Promise<void> {
       // The lead (an agent writing projects/geo/ only, above) makes a worker whose grant names
       // projects/geo/tiles/, a writer of its own here, and mints its token: the worker is held to
       // its grant and to its lead's, and a grant wider than the lead's own can't be made.
-      const lw = await mk("pglw");
-      await ok("PUT", `/api/repos/${R}/grants/${lw.name}`, {
+      // The lead is a person's agent, not an acceptance agent: an acceptance agent's owner is a person
+      // nobody signs in as, and only an agent's owner rotates its token (docs/api/auth.md), which a
+      // lead that makes agents needs to be full-access.
+      const lwOwner = await mk("pgo", "user");
+      const lwLogin = `${lwOwner.name}/pglw-${t.R}`;
+      await ok("POST", "/api/v3/user/agents", {
+        auth: bearer(lwOwner),
+        body: { name: `pglw-${t.R}` },
+      });
+      const lw = {
+        name: lwLogin,
+        token: (
+          await ok<{ token: string }>(
+            "POST",
+            `/api/v3/agents/${lwLogin}/token`,
+            {
+              auth: bearer(lwOwner),
+            },
+          )
+        ).token,
+      };
+      // A person's agent reaches what its person does: the lead's owner may write here, and the lead
+      // holds only projects/geo/ of it.
+      await ok("PUT", grantOf(lwOwner.name), { body: { role: "write" } });
+      await ok("PUT", grantOf(lw.name), {
         body: { role: "write", paths: ["projects/geo/"] },
       });
       const wide = await call("POST", "/api/v3/user/agents", {
         auth: bearer(lw),
         body: {
-          login: `pgx-${t.R}`,
+          name: `pgx-${t.R}`,
           grant: {
             permissions: { contents: "write", metadata: "read" },
             repositories: [`acceptance/${R}`],
@@ -287,9 +294,14 @@ export async function run(t: Helpers): Promise<void> {
         {
           auth: bearer(lw),
           body: {
-            login: workerName,
+            name: workerName,
             grant: {
-              permissions: { contents: "write", metadata: "read" },
+              permissions: {
+                contents: "write",
+                metadata: "read",
+                // making agents is a permission (docs/api/accounts.md): the worker holds it, to be refused wider
+                agents: "write",
+              },
               repositories: [`acceptance/${R}`],
               paths: ["projects/geo/tiles/"],
             },
@@ -300,15 +312,19 @@ export async function run(t: Helpers): Promise<void> {
       // An owned agent's login is `owner/name`: the full login in paths and messages.
       const worker = made.json.login;
       const sub = await call("POST", "/api/v3/user/agents", {
-        // A full-access credential, as making an agent needs (the administrator rotates it in).
+        // A full-access credential, as making an agent needs: its owner (the lead's person) rotates it
+        // in (docs/api/auth.md). The lead's own rotation is 403 "Only an agent's owner replaces its token".
         auth: bearer(
           await ok<{ token: string }>(
             "POST",
-            `/api/principals/${encodeURIComponent(worker)}/token`,
+            `/api/v3/agents/${worker}/token`,
+            {
+              auth: bearer(lwOwner),
+            },
           ),
         ),
         body: {
-          login: `pgsub-${t.R}`,
+          name: `pgsub-${t.R}`,
           grant: {
             permissions: { contents: "write", metadata: "read" },
             repositories: [`acceptance/${R}`],
@@ -323,23 +339,24 @@ export async function run(t: Helpers): Promise<void> {
       );
       expect(
         sub.text.includes(
-          "path projects/geo/ is outside the creator's grant (projects/geo/tiles/)",
+          "the grant exceeds this agent's own: paths: projects/geo/ (yours: projects/geo/tiles/)",
         ),
         `names the path: ${sub.text}`,
       );
-      await ok("PUT", `/api/repos/${R}/grants/${encodeURIComponent(worker)}`, {
+      await ok("PUT", grantOf(worker), {
         body: { role: "write" },
       });
       const tok = await ok<Token>(
         "POST",
         `/api/v3/users/${encodeURIComponent(worker)}/tokens`,
         {
-          auth: bearer(lw),
+          // An agent's tokens are its owner's to mint (docs/api/auth.md), not its lead's.
+          auth: bearer(lwOwner),
           body: {
             name: "work",
             permissions: { contents: "write", metadata: "read" },
             repositories: [`acceptance/${R}`],
-            expires_at: null,
+            // no expires_at: a token minted with another ends no later than it does
           },
         },
       );

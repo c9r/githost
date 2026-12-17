@@ -34,6 +34,7 @@ import {
   type PullCommit,
   type CheckSource,
   type GroupCheck,
+  type ImportedFrom,
   type Issue,
   type IssueEvent,
   type Label,
@@ -635,7 +636,24 @@ export function commentOf(
     updated_at: writtenAt(c.updatedAt ?? c.createdAt),
     reactions: reactionsOf(c.reactions),
     event: "commented",
+    ...importedOf(c.importedFrom),
   };
+}
+
+/** An imported issue's or comment's `imported_from`, present only when it was imported. */
+function importedOf(f: Issues.ImportedFrom | undefined): {
+  imported_from?: ImportedFrom;
+} {
+  return f === undefined
+    ? {}
+    : {
+        imported_from: {
+          sha: f.sha,
+          identity: f.identity,
+          credit: f.credit,
+          mapped_in: f.mappedIn,
+        },
+      };
 }
 
 /** Where the page names the repositories, for cross-references: this one. */
@@ -722,10 +740,24 @@ export function eventOf(
       return { ...base, milestone: d.milestone };
     case "renamed":
       return { ...base, rename: { from: d.from, to: d.to } };
+    case "sub_issue_added":
+    case "sub_issue_removed":
+    case "parent_issue_added":
+    case "parent_issue_removed":
+      return { ...base, related: { number: d.issue } };
+    case "issue_type_added":
+    case "issue_type_changed":
+    case "issue_type_removed":
+      return { ...base, issue_type: { name: d.typeName, from: d.fromName } };
     case "moved_columns_in_project":
       // A numbered issue moved on the board: drawn as an issue file's move is (EventRow's "moved").
       return { ...base, event: "moved", from: d.from, to: d.column };
     case "referenced":
+      return {
+        ...base,
+        commit_id: d.commitOid,
+        ...(d.heldOpen === undefined ? {} : { held_open: d.heldOpen }),
+      };
     case "merged":
       return { ...base, commit_id: d.commitOid };
     case "cross-referenced": {
@@ -849,6 +881,17 @@ export function issueOf(
     labels: i.labels.map(labelOf),
     assignees: i.assignees.map(who),
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
+    ...(i.parent === null ? {} : { parent: i.parent }),
+    ...(i.subIssues.total === 0 ? {} : { sub_issues: i.subIssues }),
+    ...(i.type === null
+      ? {}
+      : {
+          type: {
+            name: i.type.name,
+            description: i.type.description,
+            color: i.type.color,
+          },
+        }),
     locked: i.locked,
     comments: i.comments,
     ...(i.isPull ? { pull_request: { merged_at: isoOrNull(i.mergedAt) } } : {}),
@@ -858,6 +901,7 @@ export function issueOf(
     closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
     reactions: reactionsOf(i.reactions),
     viewer: viewerOf(viewer),
+    ...importedOf(i.importedFrom),
   };
 }
 

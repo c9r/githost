@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     "./bytes": "./src/bytes.ts",
+    "./since-last-release": "./src/since-last-release.ts",
+    "./leaked": "./src/leaked.ts",
     "./sealed-box": "./src/sealed-box.ts",
     "./subrequest-budget": "./src/subrequest-budget.ts",
     "./front-matter": "./src/front-matter.ts",
@@ -45,7 +47,6 @@
     "./pitr": "./src/pitr.ts",
     "./record-page": "./src/record-page.ts",
     "./assumption": "./src/assumption.ts",
-    "./pass-on": "./src/pass-on.ts",
     "./runtime": {
       "types": "./src/runtime.d.ts"
     },

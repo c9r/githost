@@ -2,19 +2,23 @@
 // app_id): a required check with app_id 15368 counts only a check run githost's runner made for
 // a workflow job. An agent with write access posts its own green "gate" check run: under 15368
 // the gate and the merge queue refuse it (blocker required_check_source), under null (any
-// source, the default) it passes, as before. The test plays the runner's side through
-// /internal/ci/* (fake-runner.ts), so it runs in the "ci" part while the fake runner is up.
+// source, the default) it passes, as before. The test plays the runner's side: the fake runner
+// (fake-runner.ts) takes each job JobDomain sends, and the test reports it on the job's own claims
+// at /api/runner/ci/jobs/…, so it runs in the "ci" part while the fake runner is up.
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { must, type Helpers, type Resp } from "./types.ts";
+import { reportCall } from "./fake-runner.ts";
+import { must, type Helpers } from "./types.ts";
 
-interface Dispatch extends Record<string, unknown> {
-  dispatchId: string;
+/** A job the fake runner took (apps/repo jobs-port.ts), the fields read here. */
+interface Job extends Record<string, unknown> {
+  repoId: string;
+  jobId: number;
   repo: string;
-  ref: string;
-  event: string;
-  actor: string;
   sha: string;
+  /** Its id in the workflow file. */
+  job: string;
+  reportToken: string;
 }
 interface Blocker {
   rule: string;
@@ -26,16 +30,6 @@ interface Pull {
   merged: boolean;
   mergeable_state: string;
   merge_blockers?: Blocker[] | undefined;
-}
-interface RequiredCheck {
-  context: string;
-  app_id: number | null;
-  state: string;
-  satisfied_by: { type: string; app_id: number | null; login: string } | null;
-  reported_by?: { login: string; type: string };
-}
-interface PullView {
-  required_checks: RequiredCheck[];
 }
 interface Protection {
   required_status_checks: {
@@ -56,8 +50,6 @@ interface QueueEntry {
   checks?: {
     contexts?: {
       name: string;
-      app_id: number | null;
-      reported_by: string;
       state: string;
     }[];
   };
@@ -66,6 +58,7 @@ interface MergeQueue {
   entries: QueueEntry[];
 }
 interface CheckRun {
+  name: string;
   app?: { slug: string; id: number };
 }
 
@@ -88,17 +81,15 @@ export async function witnessedChecks(t: Helpers) {
   const R = `wit${stamp}`;
   const alice = await mk("witalice");
   const spoof = await mk("witspoof");
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [alice.name, spoof.name], readers: [] },
-  });
-  const api = (p: string) => `/api/repos/${R}${p}`;
+  // alice is its admin, for protection (the site administrator has no role on acceptance's repositories).
+  await t.mkRepo(R, { admins: [alice.name], writers: [spoof.name] });
   const v3 = (p: string) => `/api/v3/repos/acceptance/${R}${p}`;
   const work = join(tmp, "witnessed");
   await git(tmp, "init", "-q", "-b", "main", work);
   mkdirSync(join(work, ".github/workflows"), { recursive: true });
   writeFileSync(
     join(work, ".github/workflows/gate.yml"),
-    "name: Gate\non: [push, merge_group]\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
+    "name: Gate\non: [workflow_dispatch, merge_group]\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
   );
   writeFileSync(join(work, "README.md"), "witnessed\n");
   await git(work, "add", ".");
@@ -117,66 +108,52 @@ export async function witnessedChecks(t: Helpers) {
       if (okf(v)) return v;
       if (Date.now() - t0 > ms)
         throw new Error(
-          `${what}: not after ${ms / 1000} s: ${JSON.stringify(v).slice(0, 400)}`,
+          `${what}: not after ${ms / 1000} s: ${JSON.stringify(v).slice(0, 2500)}${typeof v === "object" && v !== null && "json" in v ? ` blockers ${JSON.stringify((v as { json: Pull }).json.merge_blockers)} state ${(v as { json: Pull }).json.mergeable_state}` : ""}`,
         );
       await new Promise((r) => setTimeout(r, 150));
     }
   };
-  const subrequests = (r: Resp) =>
-    Number(r.headers.get("x-githost-subrequests"));
-  const internal = async <T = unknown>(
-    path: string,
-    body: unknown,
-    status = 200,
-  ): Promise<T> => {
-    const res = await fetch(BASE + path, {
-      method: "POST",
-      headers: {
-        "x-githost-secret": runner.secret,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
-    const text = await res.text();
-    expect(
-      res.status === status,
-      `POST ${path} → ${res.status} ${text}, want ${status}`,
+  // gate.yml runs when dispatched or for a merge group, never on a push: on the system a push would
+  // run it at once, and a report alone is what the first checks need on a pull request's head.
+  /**
+   * Play githost's runner: the gate job JobDomain sent for `sha` runs and passes, reported on its
+   * claims. `branch`: dispatch gate.yml there first (a pull request's head); a merge group's runs by itself.
+   */
+  const runGate = async (sha: string, branch?: string) => {
+    if (branch !== undefined)
+      eq(
+        (
+          await call("POST", v3("/actions/workflows/gate.yml/dispatches"), {
+            auth: bearer(alice),
+            body: { ref: branch },
+          })
+        ).status,
+        204,
+        `dispatch gate.yml on ${branch}`,
+      );
+    const job = must(
+      await wait(
+        () =>
+          (runner.dispatches as Job[]).find(
+            (x) =>
+              x.repo === `acceptance/${R}` && x.sha === sha && x.job === "gate",
+          ),
+        (x) => x !== undefined,
+        `the gate job for ${sha.slice(0, 7)}`,
+      ),
+      "the gate job",
     );
-    return (text !== "" ? JSON.parse(text) : null) as T;
-  };
-  /** Play githost's runner: the dispatch for `sha` registers a run with one job, `gate`, which passes. */
-  const runGate = async (sha: string) => {
-    const d = (await wait(
-      () =>
-        runner.dispatches.find(
-          (x) => x.repo === `acceptance/${R}` && x.sha === sha,
-        ),
-      (x) => x !== undefined,
-      `dispatch for ${sha.slice(0, 7)}`,
-    ))! as Dispatch;
-    const reg = await internal<{ jobIds: Record<string, string> }>(
-      "/internal/ci/runs",
-      {
-        dispatchId: d.dispatchId,
-        repo: d.repo,
-        workflowPath: ".github/workflows/gate.yml",
-        workflowName: "Gate",
-        sha,
-        ref: d.ref,
-        event: d.event,
-        actor: d.actor,
-        jobs: [{ key: "gate", name: "gate", needs: [] }],
-      },
-      201,
-    );
-    const J = `/internal/ci/jobs/acceptance/${R}/${reg.jobIds.gate}`;
-    await internal(J, { status: "in_progress", steps: [] });
-    await internal(J, {
-      status: "completed",
-      conclusion: "success",
-      steps: [],
-    });
-    return reg;
+    for (const body of [
+      { status: "in_progress", steps: [] },
+      { status: "completed", conclusion: "success", steps: [] },
+    ]) {
+      const r = await reportCall(BASE, job, "POST", "", body);
+      expect(
+        r.status === 200,
+        `report ${JSON.stringify(body)} → ${r.status} ${r.text}`,
+      );
+    }
+    return job;
   };
   /** The spoof: a writer posts its own green "gate" check run through the API. */
   const report = (sha: string) =>
@@ -190,7 +167,8 @@ export async function witnessedChecks(t: Helpers) {
       },
     });
   const protect = (app_id: number | null, queue = false) =>
-    call<Protection>("PUT", api("/branches/main/protection"), {
+    call<Protection>("PUT", v3("/branches/main/protection"), {
+      auth: bearer(alice),
       body: {
         required_status_checks: {
           strict: false,
@@ -214,22 +192,26 @@ export async function witnessedChecks(t: Helpers) {
           : {}),
       },
     });
-  const branchPr = async (name: string) => {
+  /** A pull request of a branch off main; `reportOnly`: its merge group runs no gate job of githost's. */
+  const branchPr = async (name: string, reportOnly = false) => {
     await git(work, "fetch", "-q", remote(R, alice), "main");
     await git(work, "checkout", "-q", "-B", name, "FETCH_HEAD");
     writeFileSync(join(work, `${name}.txt`), `${name}\n`);
+    if (reportOnly)
+      writeFileSync(
+        join(work, ".github/workflows/gate.yml"),
+        "name: Gate\non: [workflow_dispatch]\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
+      );
     await git(work, "add", ".");
     await git(work, "commit", "-qm", `add ${name}`);
     await git(work, "push", "-q", remote(R, alice), name);
-    return ok<Pull>("POST", api("/pulls"), {
+    return ok<Pull>("POST", v3("/pulls"), {
       auth: bearer(alice),
       body: { title: `Add ${name}`, head: name, base: "main" },
     });
   };
   const pull = (n: number) =>
     call<Pull>("GET", v3(`/pulls/${n}`), { auth: bearer(alice) });
-  const view = (n: number) =>
-    call<PullView>("GET", v3(`/pulls/${n}/view`), { auth: bearer(alice) });
 
   await check(
     "witnessed: app_id 15368 round-trips in protection and as integration_id in the branch's rules; other app ids are refused",
@@ -244,7 +226,9 @@ export async function witnessedChecks(t: Helpers) {
         [["gate"], [{ context: "gate", app_id: 15368 }]],
         "PUT's answer",
       );
-      const g = await ok<Protection>("GET", v3("/branches/main/protection"));
+      const g = await ok<Protection>("GET", v3("/branches/main/protection"), {
+        auth: bearer(alice),
+      });
       eq(
         g.required_status_checks.checks,
         [{ context: "gate", app_id: 15368 }],
@@ -268,7 +252,8 @@ export async function witnessedChecks(t: Helpers) {
       // Null, -1 and the legacy contexts list all mean any source.
       eq(
         (
-          await ok<Protection>("PUT", api("/branches/main/protection"), {
+          await ok<Protection>("PUT", v3("/branches/main/protection"), {
+            auth: bearer(alice),
             body: {
               required_status_checks: {
                 strict: false,
@@ -290,7 +275,10 @@ export async function witnessedChecks(t: Helpers) {
     },
   );
 
-  let ceiling = { pull: 0, view: 0 };
+  // The gateway's JSON view of a pull request's required checks (/pulls/:n/view, with satisfied_by and
+  // reported_by) has no route on the system: the web Worker's merge box draws it. The gate's
+  // blockers and the check runs say the same here; how many calls each read made is no longer
+  // visible over HTTP (the gateway's x-githost-subrequests), so those bounds are gone with it.
   await check(
     "witnessed: under 15368 a reported gate blocks (required_check_source) and the runner's job satisfies it; under null the report passes",
     async () => {
@@ -299,60 +287,33 @@ export async function witnessedChecks(t: Helpers) {
       await report(p.head.sha);
       const blocked = await wait(
         () => pull(p.number),
+        // Mergeability is worked out after the read that asks ("unknown" until then), as on GitHub.
         (r) =>
+          r.json.mergeable_state !== "unknown" &&
           r.json.merge_blockers?.some(
             (b) => b.rule === "required_check_source",
           ) === true,
         "required_check_source",
       );
-      const b = blocked.json.merge_blockers!.find(
-        (x) => x.rule === "required_check_source",
-      );
-      expect(
-        b!.hint.includes("gate") && b!.hint.includes(spoof.name),
-        `blocker names the check and its reporter: ${b!.hint}`,
+      const b = must(
+        blocked.json.merge_blockers?.find(
+          (x) => x.rule === "required_check_source",
+        ),
+        "the required_check_source blocker",
       );
       eq(blocked.json.mergeable_state, "blocked", "blocked");
-      const v = await view(p.number);
-      eq(v.status, 200, `view ${v.text}`);
-      const rc = must(v.json.required_checks[0], "the view's required check");
-      eq(
-        [
-          rc.context,
-          rc.app_id,
-          rc.state,
-          rc.satisfied_by,
-          rc.reported_by?.login,
-          rc.reported_by?.type,
-        ],
-        ["gate", 15368, "reported", null, spoof.name, "check_run"],
-        "view: reported, not satisfied",
-      );
       const m = await call("PUT", v3(`/pulls/${p.number}/merge`), {
         auth: bearer(alice),
         body: {},
       });
       expect(m.status >= 400, `merge refused: ${m.status} ${m.text}`);
-      ceiling = { pull: subrequests(blocked), view: subrequests(v) };
 
       // githost's runner runs the workflow's gate job at the head: that counts.
-      await runGate(p.head.sha);
-      const clean = await wait(
+      await runGate(p.head.sha, "spoofed");
+      await wait(
         () => pull(p.number),
         (r) => r.json.mergeable_state === "clean",
         "clean after the job",
-      );
-      const v2 = await view(p.number);
-      const s = must(v2.json.required_checks[0], "the view's required check");
-      eq(
-        [
-          s.state,
-          s.satisfied_by?.type,
-          s.satisfied_by?.app_id,
-          s.satisfied_by?.login,
-        ],
-        ["success", "check_run", 15368, "github-actions"],
-        "view: satisfied by the runner",
       );
       const run = (
         await ok<{ check_runs: CheckRun[] }>(
@@ -361,38 +322,25 @@ export async function witnessedChecks(t: Helpers) {
           { auth: bearer(alice) },
         )
       ).check_runs.find((c) => c.app?.slug === "github-actions");
-      eq(run?.app?.id, 15368, "a job's check run carries the runner's app id");
-      expect(
-        subrequests(clean) <= ceiling.pull && subrequests(v2) <= ceiling.view,
-        "same calls either way",
+      eq(
+        [run?.name, run?.app?.id],
+        ["gate", 15368],
+        "a job's check run carries the runner's app id",
       );
 
       // Any source (null): the same report satisfies, as it always has.
       eq((await protect(null)).status, 200, "protect, any source");
       const q = await branchPr("reported-ok");
       await report(q.head.sha);
-      const ok2 = await wait(
+      await wait(
         () => pull(q.number),
         (r) => r.json.mergeable_state === "clean",
         "a report passes under null",
       );
-      const v3r = must(
-        (await view(q.number)).json.required_checks[0],
-        "the view's required check",
-      );
-      eq(
-        [
-          v3r.app_id,
-          v3r.state,
-          v3r.satisfied_by?.login,
-          v3r.satisfied_by?.app_id,
-        ],
-        [null, "success", spoof.name, null],
-        "view: satisfied by the report",
-      );
+      // Last, so the gate's own behavior above is checked first: the blocker names who reported.
       expect(
-        subrequests(ok2) <= 10,
-        `GET pull: ${subrequests(ok2)} subrequests (≤ 10)`,
+        b.hint.includes("gate") && b.hint.includes(spoof.name),
+        `blocker names the check and its reporter: ${b.hint}`,
       );
     },
   );
@@ -428,7 +376,7 @@ export async function witnessedChecks(t: Helpers) {
 
       eq((await protect(15368, true)).status, 200, "protect with a queue");
       const p = await branchPr("queued-spoof");
-      await runGate(p.head.sha);
+      await runGate(p.head.sha, "queued-spoof");
       eq(
         (
           await call("PUT", v3(`/pulls/${p.number}/queue`), {
@@ -440,23 +388,52 @@ export async function witnessedChecks(t: Helpers) {
         "enqueued",
       );
       const g = await groupOf(p.number);
-      await report(g.head_sha);
-      const held = await wait(
-        queue,
-        (x) =>
-          x.entries.find((y) => y.pull_number === p.number)?.checks
-            ?.contexts?.[0]?.state === "reported",
-        "group check reported",
+      // githost's own gate job for the group (gate.yml runs on merge_group) is made and sent first,
+      // so what the context shows below is decided by it, not by when it's made.
+      await wait(
+        () =>
+          (runner.dispatches as Job[]).some(
+            (x) =>
+              x.repo === `acceptance/${R}` &&
+              x.sha === g.head_sha &&
+              x.job === "gate",
+          ),
+        (x) => x,
+        "the group's gate job is sent",
       );
+      await report(g.head_sha);
+      // The report is on the group's head, as the spoof's own check run...
+      await wait(
+        async () =>
+          (
+            await ok<{ check_runs: CheckRun[] }>(
+              "GET",
+              v3(`/commits/${g.head_sha}/check-runs`),
+              { auth: bearer(alice) },
+            )
+          ).check_runs.filter(
+            (c) => c.name === "gate" && c.app?.slug !== "github-actions",
+          ).length,
+        (n) => n >= 1,
+        "the spoof's gate check run on the group's head",
+      );
+      // ...and the group's context stays pending: gate.yml runs on merge_group, so githost's own
+      // gate job for the group is queued, and under 15368 the job's state is the context's whatever
+      // was posted under its name (apps/repo/src/ci/ci-sql.ts runnerState). A context is "reported"
+      // only when a report is all there is (the old gateway showed "reported" here; the pull
+      // request's check above covers that case, with its required_check_source blocker).
+      const held = await queue();
       const he = must(
         held.entries.find((y) => y.pull_number === p.number),
         `#${p.number}'s entry`,
       );
-      const gc = he.checks!.contexts![0]!;
+      const gc = must(he.checks?.contexts?.[0], "the group's check");
+      // A context is {name, state} (docs/api/pulls.md, the merge queue): which source the rule wants and
+      // who reported are the gate's blockers' to say, not the queue's.
       eq(
-        [gc.name, gc.app_id, gc.reported_by],
-        ["gate", 15368, spoof.name],
-        "the group's check: reported, wanted from the runner",
+        [gc.name, gc.state],
+        ["gate", "pending"],
+        "the group's check: the runner's job, not the report",
       );
       // The queue settles a group in the transaction that records its check (queueChecksChanged),
       // so the read that shows the report also shows the queue's answer to it: still awaiting.
@@ -474,7 +451,7 @@ export async function witnessedChecks(t: Helpers) {
       );
 
       eq((await protect(null, true)).status, 200, "queue, any source");
-      const q = await branchPr("queued-report");
+      const q = await branchPr("queued-report", true);
       await report(q.head.sha);
       eq(
         (
@@ -495,7 +472,11 @@ export async function witnessedChecks(t: Helpers) {
       );
       // Leave main as other parts expect nothing of it: this repository is the test's own.
       eq(
-        (await call("DELETE", api("/branches/main/protection"))).status,
+        (
+          await call("DELETE", v3("/branches/main/protection"), {
+            auth: bearer(alice),
+          })
+        ).status,
         204,
         "unprotect",
       );

@@ -1,2 +1,0 @@
-# cf build output (cf build writes it; serve and deploy read it).
-.cloudflare/

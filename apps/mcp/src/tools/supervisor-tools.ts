@@ -19,7 +19,7 @@ import {
   agentImagesSaid,
   isAgentImage,
 } from "@githost/lib/agent-image";
-import type * as Budget from "@githost/auth/budget";
+import * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as Session from "@githost/auth/session";
@@ -32,7 +32,14 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
-import { parseGrant, withGrant, type GrantBody } from "@githost/rest/limits";
+import * as TenantClient from "@githost/repo/tenant";
+import type * as Agents from "@githost/auth/agents";
+import {
+  idsOf,
+  parseGrant,
+  withGrant,
+  type GrantBody,
+} from "@githost/rest/limits";
 import { iso, loginOf } from "./collab-kit.ts";
 import { budgetView } from "./session-tools.ts";
 import {
@@ -124,13 +131,17 @@ const GRANT = {
 const GOAL = {
   type: ["object", "null"],
   description:
-    'Its goal: an issue `{"repo": "owner/name", "number": 12}`, or an issue file `{"repo", "path": "issues/x.md"}`.',
+    'Its goal: an issue `{"repo": "owner/name", "number": 12}`, an issue file `{"repo", "path": "issues/x.md"}`, or words `{"text": "Make the login page load under a second"}`; an issue or file can take `text` too. An issue is the better goal when there is one: its comments and subscribers carry corrections to the agent.',
   properties: {
     repo: { type: "string" },
     number: { type: "integer", minimum: 1 },
     path: { type: "string" },
+    text: {
+      type: "string",
+      maxLength: 2000,
+      description: "What it's for, in words: up to 2,000 characters.",
+    },
   },
-  required: ["repo"],
   additionalProperties: false,
 };
 const MESSAGE = {
@@ -187,6 +198,22 @@ interface Report {
 }
 
 /** The owner whose agents the caller names by bare name: its own, or an agent's person owner. */
+/** A session's failure as it's answered; absent from an auth older than it, as none. */
+function failedOut(
+  f:
+    | {
+        readonly why: string;
+        readonly detail: string | null;
+        readonly at: number;
+      }
+    | null
+    | undefined,
+): { why: string; detail: string | null; at: string } | null {
+  return f === null || f === undefined
+    ? null
+    : { why: f.why, detail: f.detail, at: new Date(f.at).toISOString() };
+}
+
 function ownerLogin(ctx: ToolContext): string {
   const login = ctx.principal.login;
   const slash = login.indexOf("/");
@@ -215,6 +242,36 @@ async function reportOf(
 }
 
 const isReport = (r: Report | ToolResult): r is Report => "id" in r;
+
+/** `agent` and `to`, found in the directory together (1 read), or the tool error saying why not. */
+async function reportPairOf(
+  ctx: ToolContext,
+  a: ToolArgs,
+): Promise<readonly [Report, Report] | ToolResult> {
+  const given = [str(a, "agent"), str(a, "to")];
+  const logins: string[] = [];
+  for (const [i, g] of given.entries()) {
+    if (g === undefined || !LOGIN.test(g))
+      return badArguments((i === 0 ? "agent" : "to") + " is a login");
+    logins.push(g.includes("/") ? g : ownerLogin(ctx) + "/" + g);
+  }
+  const found = await agentsByLogins(ctx.directory, logins);
+  const reports: Report[] = [];
+  for (const login of logins) {
+    const report = found.get(login.toLowerCase());
+    if (report === undefined)
+      return toolResult(
+        true,
+        { error: "no agent " + login },
+        "no agent " + login + " you can see",
+      );
+    reports.push({ id: report.id, login: report.login, owner: report.ownerId });
+  }
+  const [agent, to] = reports;
+  if (agent === undefined || to === undefined)
+    return badArguments("agent and to are logins");
+  return [agent, to];
+}
 
 /** An organization's agents, asked for by its login. */
 const ORG = {
@@ -275,13 +332,26 @@ function goalOf(a: ToolArgs): Session.Goal | null | undefined | string {
   const repo: unknown = Reflect.get(g, "repo");
   const number: unknown = Reflect.get(g, "number");
   const path: unknown = Reflect.get(g, "path");
+  const text: unknown = Reflect.get(g, "text");
+  if (
+    text !== undefined &&
+    (typeof text !== "string" ||
+      text.trim() === "" ||
+      text.length > Session.MAX_GOAL_TEXT)
+  )
+    return "goal.text is words, up to 2,000 characters";
+  const words = typeof text === "string" ? { text } : {};
+  if (repo === undefined && number === undefined && path === undefined)
+    return typeof text === "string"
+      ? { text }
+      : "goal names an issue, an issue file, or its words (text)";
   if (typeof repo !== "string" || !REPO.test(repo))
     return "goal.repo is owner/name";
   if (number !== undefined && path !== undefined)
     return "goal names a number or a path, not both";
   if (typeof number === "number" && Number.isInteger(number) && number >= 1)
-    return { repo, number };
-  if (typeof path === "string" && path !== "") return { repo, path };
+    return { repo, number, ...words };
+  if (typeof path === "string" && path !== "") return { repo, path, ...words };
   return "goal names an issue number or a file path";
 }
 
@@ -300,7 +370,9 @@ function roleOf(
   goal: Session.Goal | null | undefined,
 ): Session.StartBody["role"] | string {
   const role = str(a, "role");
-  const program = str(a, "program") ?? goal?.repo;
+  const program =
+    str(a, "program") ??
+    (goal === null || goal === undefined ? undefined : Session.goalRepo(goal));
   if (role === undefined) {
     return a.program === undefined ? null : "program goes with a role";
   }
@@ -331,6 +403,13 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
     goal_set_by: loginOf(named, s.goalSetBy),
     message: s.message,
     ...(s.unheardAt !== null ? { unheard_since: iso(s.unheardAt) } : {}),
+    // Asleep on its owner's Claude limit: githost wakes it then.
+    // Absent from an auth older than them, as null.
+    ...((s.waitsUntil ?? null) !== null
+      ? { waiting_until: iso(s.waitsUntil) }
+      : {}),
+    // What it can't get past by itself, while that lasts, in the runner's own words.
+    ...(failedOut(s.failed) !== null ? { failed: failedOut(s.failed) } : {}),
     ...(s.state === "ended"
       ? {
           ended_at: iso(s.endedAt),
@@ -442,7 +521,7 @@ const agents: Tool = {
   name: "agents",
   title: "Your reports",
   description:
-    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when, and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
+    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when; `now`, where its newest session stands (`moment`: `started`, `resumed`, `waiting` `until` a time, `failed` or `ended`; `why`, such as `start`, `turn`, `budget`, `stopped` or `runner-lost`; and `detail`, the runner's or Claude Code's own words), null when none is known, and left out, with `now_unread` saying why, where it couldn't be read (you don't read that agent's statuses, or its home didn't answer); `may_start`, whether you may start it (`start_agent`); and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
   inputSchema: object(
     {
       org: ORG,
@@ -466,10 +545,10 @@ const agents: Tool = {
   ),
   annotations: { title: "Your reports", ...READ },
   purpose: "agents",
-  otherPurposes: ["reads"],
+  otherPurposes: ["reads", "status"],
   // The directory read for `under` or `org`, the tree, its creators' names, which goals' repositories the
-  // caller reads.
-  bound: 4,
+  // caller reads, and where each one's newest session stands (its owner's Tenant).
+  bound: 5,
   write: false,
   async handler(a, ctx) {
     const after = str(a, "after") ?? null;
@@ -489,6 +568,11 @@ const agents: Tool = {
       page.agents.flatMap((g) => (g.creatorId === null ? [] : [g.creatorId])),
     );
     const reads = await goalsRead(ctx, page.agents);
+    const now = await sessionsNow(
+      ctx,
+      tree.home,
+      page.agents.map((g) => g.key.accountId),
+    );
     return toolResult(false, {
       agents: page.agents.map((g) => ({
         login: g.key.login,
@@ -498,19 +582,107 @@ const agents: Tool = {
         children: g.children,
         state: g.session.state,
         since: iso(g.session.since),
-        // A goal on a repository the caller can't read says nothing of it.
-        on: g.goal !== null && reads.has(goalRepo(g.goal)) ? g.goal : null,
+        // Absent, never null, where it couldn't be read: null says no session is known.
+        ...nowOf(now, g.key.accountId),
+        may_start: g.mayStart,
+        // A goal on a repository the caller can't read says nothing of it; words, to who answers for it.
+        on: goalShown(g.goal, reads, g.mayStart) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
         ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
       })),
+      ...(now.unread.size === 0
+        ? {}
+        : {
+            now_unread:
+              "Where an agent stands now (`now`) is left out for " +
+              String(now.unread.size) +
+              " of these: its home didn't answer, or you don't read its statuses. Left out isn't idle.",
+          }),
       next: page.next,
     });
   },
 };
 
-/** A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`. */
+/**
+ * Where each of `ids` stands now, from its owner's Tenant (1 call): its newest session moment, with
+ * the runner's or Claude Code's words when it failed, for those whose statuses the caller reads.
+ * `unread` holds the rest, and every one when the Tenant didn't answer: never read as "no session
+ * known", which is what a null moment says.
+ */
+async function sessionsNow(
+  ctx: ToolContext,
+  owner: number,
+  ids: readonly number[],
+): Promise<{
+  readonly now: ReadonlyMap<number, TenantClient.Status.AgentNow | null>;
+  readonly unread: ReadonlySet<number>;
+}> {
+  if (ids.length === 0) return { now: new Map(), unread: new Set() };
+  try {
+    const answer = await ctx.call(
+      "repo",
+      (token) =>
+        TenantClient.feedAgentsNow(
+          { TenantDomain: ctx.bindings.TenantDomain, token },
+          { tenantId: owner },
+          ids,
+        ),
+      "status",
+    );
+    const now = new Map(answer.agents.map((s) => [s.agentId, s.now]));
+    return { now, unread: new Set(ids.filter((id) => !now.has(id))) };
+  } catch (error) {
+    // The list stands without it, said as not read: refused, or the Tenant down or on the release before.
+    if (error instanceof HttpError)
+      return { now: new Map(), unread: new Set(ids) };
+    throw error;
+  }
+}
+
+/** `now` for one agent, or nothing where it wasn't read (`now_unread` on the page says so). */
+function nowOf(
+  read: Awaited<ReturnType<typeof sessionsNow>>,
+  agentId: number,
+): { now?: ReturnType<typeof nowOut> } {
+  const n = read.now.get(agentId);
+  return n === undefined || read.unread.has(agentId) ? {} : { now: nowOut(n) };
+}
+
+/** A session moment as `agents` answers it: why it isn't running, in the runner's words too. */
+function nowOut(n: TenantClient.Status.AgentNow | null) {
+  return n === null
+    ? null
+    : {
+        moment: n.moment,
+        why: n.why,
+        until: n.until === null ? null : new Date(n.until).toISOString(),
+        detail: n.detail,
+        at: new Date(n.at).toISOString(),
+      };
+}
+
+/**
+ * A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`; ""
+ * for a goal in words (`"…"`, Session.goalKey), which names none.
+ */
 function goalRepo(goal: string): string {
+  if (goal.startsWith('"')) return "";
   return (/^[^#:]+/.exec(goal)?.[0] ?? "").toLowerCase();
+}
+
+/**
+ * Whether a goal key is the caller's to see: an issue's or file's when they read its repository; one
+ * in words when they answer for the agent (`may_start`: its owner, the organization's owner, or one in
+ * its chain, who read its transcript too). An organization's other members see its repositories'
+ * goals, not words said to agents they don't answer for.
+ */
+function goalShown(
+  goal: string | null,
+  reads: ReadonlySet<string>,
+  answersFor: boolean,
+): goal is string {
+  if (goal === null) return false;
+  return goal.startsWith('"') ? answersFor : reads.has(goalRepo(goal));
 }
 
 /** Which of the page's goals' repositories the caller reads, lower-cased: one read, or none. */
@@ -659,7 +831,7 @@ const startAgent: Tool = {
       making === null ? await reportOf(ctx, a) : await makeAgent(ctx, making);
     if (!isReport(report)) return report;
     const made = making !== null;
-    let started: Session.View;
+    let started: Session.Started;
     try {
       started = await ctx.call("auth", (token) =>
         SessionClient.startSession(
@@ -705,17 +877,37 @@ const startAgent: Tool = {
         state: started.state,
         runner: started.runner,
         resumes: started.resumes,
+        pending: started.pending,
       },
-      (made ? "Made and started " : "Started ") +
-        report.login +
-        " on runner " +
-        started.runner +
+      (made ? "Made " + report.login + ". " : "") +
         (started.state === "starting"
-          ? ": it starts when its runner takes it."
-          : "."),
+          ? startingWords(report.login, started.runner, started.pending)
+          : "Started " + report.login + " on runner " + started.runner + "."),
     );
   },
 };
+
+/**
+ * A start accepted and not yet running, said so it can't be read as running: what's still to do,
+ * how to watch it, and that one that can't finish says so (agents read this answer literally).
+ */
+function startingWords(
+  login: string,
+  runner: string,
+  pending: readonly Session.Pending[],
+): string {
+  const left = pending.map((p) =>
+    p === "guide" ? "its role's guide to read" : "its job to queue",
+  );
+  return (
+    "Accepted, not yet running: " +
+    login +
+    " is starting on runner " +
+    runner +
+    (left.length > 0 ? ", with " + left.join(" and ") + "," : "") +
+    " and runs when its runner takes it. Watch it with `agent`. A start that can't finish within ten minutes ends failed, `agent` says why, and its maker is told."
+  );
+}
 
 const setGoal: Tool = {
   name: "set_goal",
@@ -766,8 +958,19 @@ const stopAgent: Tool = {
   name: "stop_agent",
   title: "Stop an agent",
   description:
-    "Stop a report: from its next request it can only read, and save its work to an ended branch in a repository it can write to, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again.",
-  inputSchema: object({ agent: AGENT }, ["agent"]),
+    "Stop an agent, saying why: from its next request it can only read, and save its work to an ended branch in a repository it can write to, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again. With `agents: write` on an organization you may stop any of its agents not above you; one outside your tree, whoever is above it may start again.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      why: {
+        type: "string",
+        maxLength: 500,
+        description:
+          "Why, in a sentence: kept with the stop, for whoever finds it stopped.",
+      },
+    },
+    ["agent"],
+  ),
   annotations: { title: "Stop an agent", ...DESTRUCTIVE },
   purpose: "session",
   // The directory read, the stop.
@@ -777,13 +980,21 @@ const stopAgent: Tool = {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const { stopped, session } = await ctx.call("auth", (token) =>
-      SessionClient.stopAgent(at(ctx, token), { accountId: report.id }),
+      SessionClient.stopAgent(
+        at(ctx, token),
+        { accountId: report.id },
+        { why: str(a, "why") ?? null },
+      ),
     );
     return toolResult(
       false,
       {
         agent: report.login,
-        stopped: { by: stopped.by, at: new Date(stopped.at).toISOString() },
+        stopped: {
+          by: stopped.by,
+          at: new Date(stopped.at).toISOString(),
+          why: stopped.why,
+        },
         session: session?.id ?? null,
         state: session?.state ?? null,
       },
@@ -795,6 +1006,407 @@ const stopAgent: Tool = {
     );
   },
 };
+
+const removeFolder: Tool = {
+  name: "remove_folder",
+  title: "Remove a folder from an agent's home",
+  description:
+    "Remove a folder from a report's home, as its runner sees it: `path` relative to the agent's own folder (a clone, a build's output, a cache), never the folder itself or anything outside it. For an agent whose disk is full, or whose permissions refuse `rm`: it runs while its session runs, and a container is started for it if none is up. Whoever may stop the agent may; never the agent itself. How it went, and how much it freed, reaches you and the agent as a delivery.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      path: {
+        type: "string",
+        maxLength: 1024,
+        description:
+          "The folder, relative to the agent's own: `program/.git`, `githost/target`. No `..`, not absolute.",
+      },
+    },
+    ["agent", "path"],
+  ),
+  annotations: {
+    title: "Remove a folder from an agent's home",
+    ...DESTRUCTIVE,
+  },
+  purpose: "session",
+  // The directory read, the remove.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const path = str(a, "path");
+    if (path === undefined || path === "")
+      return badArguments("path is required: a folder inside the agent's own");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const { job } = await ctx.call("auth", (token) =>
+      SessionClient.removeFolder(
+        at(ctx, token),
+        { accountId: report.id },
+        { path },
+      ),
+    );
+    return toolResult(
+      false,
+      { agent: report.login, path, job },
+      "Asked: its runner removes it, and you and the agent hear how it went, and how much it freed.",
+    );
+  },
+};
+
+/** set_grant's `change`: what to add to or take from the grant an agent has now. */
+interface GrantChange {
+  readonly addPermissions: Readonly<Record<string, "read" | "write">>;
+  readonly removePermissions: readonly string[];
+  readonly addRepositories: readonly string[];
+  readonly removeRepositories: readonly string[];
+  readonly makeRepositories: boolean | undefined;
+}
+
+const CHANGE_FIELDS = [
+  "add_permissions",
+  "remove_permissions",
+  "add_repositories",
+  "remove_repositories",
+  "make_repositories",
+];
+
+/** A list of strings, or [] when left out; a message for anything else. */
+function stringsOf(v: unknown, name: string): readonly string[] | string {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every((s): s is string => typeof s === "string"))
+    return "change." + name + " is a list of strings";
+  return v;
+}
+
+/** set_grant's `change`, or a message saying what's wrong with it. */
+function parseChange(v: unknown): GrantChange | string {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    return "change is {add_permissions, remove_permissions, add_repositories, remove_repositories, make_repositories}";
+  const b: Record<string, unknown> = Object.fromEntries(Object.entries(v));
+  const unknownField = Object.keys(b).find((k) => !CHANGE_FIELDS.includes(k));
+  if (unknownField !== undefined)
+    return (
+      "change." +
+      unknownField +
+      " isn't a field here: " +
+      CHANGE_FIELDS.join(", ") +
+      " are"
+    );
+  const add: unknown = b["add_permissions"] ?? {};
+  if (typeof add !== "object" || add === null || Array.isArray(add))
+    return 'change.add_permissions is {"contents": "write", …}';
+  const addPermissions: Record<string, "read" | "write"> = {};
+  const levels: [string, unknown][] = Object.entries(add);
+  for (const [k, level] of levels) {
+    if (level !== "read" && level !== "write")
+      return "change.add_permissions." + k + " is read or write";
+    addPermissions[k] = level;
+  }
+  const removePermissions = stringsOf(
+    b["remove_permissions"],
+    "remove_permissions",
+  );
+  const addRepositories = stringsOf(b["add_repositories"], "add_repositories");
+  const removeRepositories = stringsOf(
+    b["remove_repositories"],
+    "remove_repositories",
+  );
+  if (typeof removePermissions === "string") return removePermissions;
+  if (typeof addRepositories === "string") return addRepositories;
+  if (typeof removeRepositories === "string") return removeRepositories;
+  const make = b["make_repositories"];
+  if (make !== undefined && typeof make !== "boolean")
+    return "change.make_repositories is true or false";
+  return {
+    addPermissions,
+    removePermissions,
+    addRepositories,
+    removeRepositories,
+    makeRepositories: make,
+  };
+}
+
+/**
+ * `change` applied to the grant held now (`held`, auth's, repositories by id), with the ids of the
+ * repositories it names: the grant to set at the version read, or a message why it can't be.
+ */
+function applyChange(
+  held: Agents.Grant | null,
+  change: GrantChange,
+  added: readonly number[],
+  removed: readonly number[],
+): Agents.Grant | string {
+  if (held === null)
+    return "it has no grant, so its reach is its roles': give a whole grant to limit it";
+  const scopes: Record<string, "read" | "write"> = { ...held.scopes };
+  for (const [k, level] of Object.entries(change.addPermissions))
+    if (scopes[k] !== "write") scopes[k] = level;
+  for (const k of change.removePermissions) delete scopes[k];
+  const had = held.repos;
+  if (had === "all" && removed.length > 0)
+    return "it reaches every repository: give a whole grant to name the ones it keeps";
+  const repos: readonly number[] | "all" =
+    had === "all"
+      ? "all"
+      : [
+          ...had.filter((id) => !removed.includes(id)),
+          ...added.filter((id) => !had.includes(id)),
+        ];
+  return {
+    ...held,
+    scopes,
+    repos,
+    makesRepos: change.makeRepositories ?? held.makesRepos,
+  };
+}
+
+const reassign: Tool = {
+  name: "reassign",
+  title: "Hand a report to another",
+  description:
+    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it (out of yours on to `to`'s, so your headroom stays as it is). Only your own direct reports, both of them; deeper down, hand it on in steps. When you're stopped, your reports pass up to whoever answers for you, and starting you again doesn't bring them back.",
+  inputSchema: object(
+    {
+      agent: {
+        type: "string",
+        description:
+          "The report to hand on: its login (an owned agent's in full, `owner/name`), one you made.",
+      },
+      to: {
+        type: "string",
+        description:
+          "The report it answers to from now on: its login, another you made.",
+      },
+    },
+    ["agent", "to"],
+  ),
+  annotations: { title: "Hand a report to another", ...DESTRUCTIVE },
+  purpose: "agents",
+  // The directory read for both, the caller's own Account's reassign (its move runs in auth's saga).
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const pair = await reportPairOf(ctx, a);
+    if (!("length" in pair)) return pair;
+    const [report, to] = pair;
+    // The caller's own Account decides: both its own agents, `to` live.
+    // A repeat while it moves answers the same.
+    await ctx.call("auth", (token) =>
+      AgentsClient.reassignAgent(
+        at(ctx, token),
+        { accountId: ctx.principal.id },
+        report.id,
+        { to: to.id },
+      ),
+    );
+    return toolResult(
+      false,
+      { agent: report.login, to: to.login },
+      report.login +
+        " answers to " +
+        to.login +
+        " now, its budget with it; it moves over in a moment.",
+    );
+  },
+};
+
+const setGrant: Tool = {
+  name: "set_grant",
+  title: "Set an agent's grant",
+  description:
+    "Set what an agent may do, wider or narrower: the whole grant it has from now on (`grant`), or a change to the one it has (`change`: add or remove permissions and repositories, or `make_repositories`), applied to it as you read it now, so nothing else in it needs saying again. You may narrow any agent you can stop; you widen one below you, or with `agents: write` on its organization any of its agents not above you, only within your own grant. What it made keeps only what lies within its new grant. Give `version` from `agent` to be sure nobody changed it since you looked; left out, it's the one it has now.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      grant: {
+        ...GRANT,
+        description:
+          'Its whole grant from now on: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "make_repositories"?}`. Its budget is `fund`\'s and `set_budget`\'s.',
+      },
+      change: {
+        type: "object",
+        description:
+          'In place of `grant`, a change to the one it has: `{"add_permissions": {"issues": "write"}, "remove_permissions": ["pull_requests"], "add_repositories": ["owner/name"], "remove_repositories": [...], "make_repositories": true}`, any of them. Applied to its grant as read just now, at that version: if it changes meanwhile, nothing is set and you\'re told to ask again.',
+      },
+      version: {
+        type: "integer",
+        minimum: 0,
+        description:
+          "The grant's version you read; refused once it has changed. Default: the one it has now.",
+      },
+    },
+    ["agent"],
+  ),
+  annotations: { title: "Set an agent's grant", ...WRITE_ONCE },
+  purpose: "agents",
+  otherPurposes: ["reads"],
+  // The directory read, its grant's version, its repositories' read, the change.
+  bound: 4,
+  write: true,
+  async handler(a, ctx) {
+    if ((a.grant === undefined) === (a.change === undefined))
+      return badArguments(
+        "give grant (the whole grant) or change (to the one it has), one of them",
+      );
+    if (a.change !== undefined) return await changeGrant(a, ctx);
+    let asked: GrantBody | null;
+    try {
+      asked = parseGrant(a.grant, Date.now());
+    } catch (error) {
+      if (error instanceof HttpError) return badArguments(error.message);
+      throw error;
+    }
+    if (asked === null) return badArguments("grant is required");
+    if (asked.budget !== null)
+      return badArguments(
+        "grant.budget_usd isn't set here: use fund or set_budget",
+      );
+    const given = a.version;
+    if (
+      given !== undefined &&
+      (typeof given !== "number" || !Number.isInteger(given) || given < 0)
+    )
+      return badArguments("version is the grant's version you read");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const version =
+      given ??
+      (
+        await ctx.call("auth", (token) =>
+          AgentsClient.getGrant(at(ctx, token), { accountId: report.id }),
+        )
+      ).version;
+    const view = await withGrant(
+      asked,
+      (names) =>
+        ctx.call(
+          "repo",
+          (token) =>
+            ReadsClient.readable(
+              { RepoService: ctx.bindings.RepoService, token },
+              { names },
+            ),
+          "reads",
+        ),
+      ({ grant }) =>
+        ctx.call("auth", (token) =>
+          AgentsClient.setGrant(
+            at(ctx, token),
+            { accountId: report.id },
+            { grant, version },
+          ),
+        ),
+    );
+    return toolResult(
+      false,
+      {
+        agent: report.login,
+        version: view.version,
+        permissions: asked.permissions,
+        repositories: asked.repositories,
+      },
+      view.version === version
+        ? report.login + " already has that grant."
+        : "Set " +
+            report.login +
+            "'s grant (version " +
+            String(view.version) +
+            "). What it made keeps only what lies within it.",
+    );
+  },
+};
+
+/**
+ * set_grant with `change`: its grant read now (1), the repositories the change names (1, when it
+ * names any), and the grant set at the version read (1), so a change made meanwhile is refused (409)
+ * and never overwritten.
+ */
+async function changeGrant(
+  a: Readonly<Record<string, unknown>>,
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  const change = parseChange(a.change);
+  if (typeof change === "string") return badArguments(change);
+  const given = a.version;
+  if (
+    given !== undefined &&
+    (typeof given !== "number" || !Number.isInteger(given) || given < 0)
+  )
+    return badArguments("version is the grant's version you read");
+  const report = await reportOf(ctx, a);
+  if (!isReport(report)) return report;
+  const read = await ctx.call("auth", (token) =>
+    AgentsClient.getGrant(at(ctx, token), { accountId: report.id }),
+  );
+  if (given !== undefined && given !== read.version)
+    return badArguments(
+      "its grant changed since you read it (version " +
+        String(read.version) +
+        " now, not " +
+        String(given) +
+        "): read it again",
+    );
+  const names = [...change.addRepositories, ...change.removeRepositories];
+  const ids =
+    names.length === 0
+      ? []
+      : await idsOf(names, (asked) =>
+          ctx.call(
+            "repo",
+            (token) =>
+              ReadsClient.readable(
+                { RepoService: ctx.bindings.RepoService, token },
+                { names: asked },
+              ),
+            "reads",
+          ),
+        );
+  const next = applyChange(
+    read.grant,
+    change,
+    ids.slice(0, change.addRepositories.length),
+    ids.slice(change.addRepositories.length),
+  );
+  if (typeof next === "string") return badArguments(next);
+  let view: Agents.GrantView;
+  try {
+    view = await ctx.call("auth", (token) =>
+      AgentsClient.setGrant(
+        at(ctx, token),
+        { accountId: report.id },
+        { grant: next, version: read.version },
+      ),
+    );
+  } catch (error) {
+    // auth names repositories by id: the names the change gave go back in their place.
+    if (!(error instanceof HttpError) || error.status !== 403) throw error;
+    throw new HttpError({
+      status: error.status,
+      type: error.type,
+      message: error.message.replace(/\b(\d+)\b/g, (said, id: string) => {
+        const name = names[ids.indexOf(Number(id))];
+        return name === undefined ? said : name;
+      }),
+    });
+  }
+  return toolResult(
+    false,
+    {
+      agent: report.login,
+      version: view.version,
+      permissions: next.scopes,
+      repositories: next.repos === "all" ? "all" : next.repos.length,
+      make_repositories: next.makesRepos,
+    },
+    view.version === read.version
+      ? report.login + " already has that grant."
+      : "Changed " +
+          report.login +
+          "'s grant (version " +
+          String(view.version) +
+          "). What it made keeps only what lies within it.",
+  );
+}
 
 const retireAgent: Tool = {
   name: "retire_agent",
@@ -883,8 +1495,12 @@ const renewAgent: Tool = {
         session: renewed.id,
         state: renewed.state,
         renews: renewed.renews,
+        pending: renewed.pending,
       },
-      "Renewed " + report.login + " on runner " + renewed.runner + ".",
+      "Renewed " +
+        report.login +
+        ". " +
+        startingWords(report.login, renewed.runner, renewed.pending),
     );
   },
 };
@@ -898,7 +1514,7 @@ const transcript: Tool = {
   name: "transcript",
   title: "A report's transcript",
   description:
-    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it.",
+    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a download link, open 10 minutes, and a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole).",
   inputSchema: object(
     {
       agent: AGENT,
@@ -910,6 +1526,11 @@ const transcript: Tool = {
         type: "integer",
         minimum: 0,
         description: "The byte to read from (a read's `next`). Default 0.",
+      },
+      save: {
+        type: "boolean",
+        description:
+          "Save the whole transcript to a file instead: answers a download link and the command to run, never the transcript itself.",
       },
     },
     ["agent"],
@@ -949,6 +1570,50 @@ const transcript: Tool = {
         );
     }
     const id = session;
+    if (a.save === true) {
+      const link = await ctx.call("auth", (token) =>
+        SessionClient.linkWholeTranscript(
+          at(ctx, token),
+          { accountId: report.id },
+          id,
+        ),
+      );
+      const url =
+        ctx.links +
+        "/api/v3/users/" +
+        report.login +
+        "/sessions/" +
+        id +
+        "/transcript.jsonl?key=" +
+        encodeURIComponent(link.key);
+      const file = id + ".jsonl";
+      return toolResult(
+        false,
+        {
+          agent: report.login,
+          session: id,
+          url,
+          expires_at: iso(link.until),
+          file,
+          // 202 while it's put together whole: asked again every 3 s, for 3 minutes at most.
+          command:
+            "for i in $(seq 60); do c=$(curl -sS -o " +
+            file +
+            " -w '%{http_code}' '" +
+            url +
+            '\'); [ "$c" = 200 ] && break; [ "$c" = 202 ] || { echo "HTTP $c"; break; }; sleep 3; done',
+        },
+        "Run `command` to save " +
+          report.login +
+          "'s transcript of session " +
+          id +
+          " to " +
+          file +
+          ". The link opens it until " +
+          (iso(link.until) ?? "") +
+          ".",
+      );
+    }
     const page = await ctx.call("auth", (token) =>
       SessionClient.getTranscript(
         at(ctx, token),
@@ -972,15 +1637,32 @@ const transcript: Tool = {
 // ---- budget, fund ----
 
 /** A ledger row as a supervisor reads it: USD, and who acted. */
-function ledgerView(e: Budget.Entry, named: Named): Record<string, unknown> {
+function ledgerView(e: Budget.Line, named: Named): Record<string, unknown> {
+  const usd = (n: number) => n / 1_000_000;
+  const before = e.before;
   return {
     id: e.id,
     at: iso(e.at),
     kind: e.kind,
-    amount_usd: e.amount / 1_000_000,
+    amount_usd: usd(e.amount),
     by: loginOf(named, e.by),
     ...(e.other === null ? {} : { with: loginOf(named, e.other) }),
     ...(e.session === null ? {} : { session: e.session }),
+    ...(e.kind === "spend"
+      ? {
+          uncached_input_tokens: e.uncached,
+          cached_input_tokens: e.cached,
+          output_tokens: e.output,
+        }
+      : {}),
+    // A set says what it moved the budget from.
+    ...(e.kind === "set" && before !== null
+      ? { from_usd: before.budget === null ? null : usd(before.budget) }
+      : {}),
+    // What came back is amount_usd.
+    ...(e.kind === "returned" && before !== null
+      ? { spent_usd: usd(e.spent - before.spent) }
+      : {}),
   };
 }
 
@@ -988,7 +1670,7 @@ const budget: Tool = {
   name: "budget",
   title: "A budget and its ledger",
   description:
-    "An agent's budget (yours, or a report's): what it may spend in US dollars at list prices, what its sessions reported spending, what it handed down to the agents it made, and its headroom; with its ledger, newest first: each change and the state after it.",
+    "An agent's budget (yours, or a report's): what it may spend in US dollars at list prices, what it and the agents without a budget of their own below it have spent, what it handed down to agents with one, and what's left (`headroom_usd`); with its ledger, newest first. A `spend` is what an agent spent in one session on one day, with its tokens: `with` names it when it's another agent spending from this budget. A `set` says what it moved the budget from (`from_usd`); `returned` is what came back from an agent this one gave it to, with what that one spent (`spent_usd`). `budget_usd` is null for an agent with no budget of its own: it spends from `spends_from`'s.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1042,7 +1724,7 @@ const fund: Tool = {
   name: "fund",
   title: "Fund an agent",
   description:
-    "Give a report more budget, in US dollars at list prices: out of your own headroom when you have a budget (an agent funds only the agents it made). One that had spent its budget goes on where it stopped, with its memory: its session is told.",
+    "Give a report more budget, in US dollars at list prices: out of the budget you spend from (an agent funds the agents it made and, with agents: write on an organization, any of its agents not above it; what's left of your part comes back when it's lowered or retires). One with no budget of its own gets one: from then on it spends from that. One that had spent its budget goes on where it stopped, with its memory: its session is told.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1050,6 +1732,13 @@ const fund: Tool = {
         type: "number",
         exclusiveMinimum: 0,
         description: "US dollars to add.",
+      },
+      key: {
+        type: "string",
+        minLength: 1,
+        maxLength: 255,
+        description:
+          "Any text naming this funding, so asking again (after a timeout, say) adds it once: the same key and amount for the same agent answers what the first did. Optional.",
       },
     },
     ["agent", "amount_usd"],
@@ -1065,6 +1754,12 @@ const fund: Tool = {
       return badArguments("amount_usd is a positive number");
     const amount = micro(usd);
     if (amount < 1) return badArguments("amount_usd is too small to add");
+    const key = a.key;
+    if (
+      key !== undefined &&
+      (typeof key !== "string" || !Budget.IDEMPOTENCY_KEY.test(key))
+    )
+      return badArguments("key is 1 to 255 printable ASCII characters");
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const funded = await ctx.call("auth", (token) =>
@@ -1073,14 +1768,23 @@ const fund: Tool = {
         ctx.principal,
         { accountId: report.id },
         amount,
+        undefined,
+        key,
       ),
     );
     const view = budgetView(funded.state);
     const headroom = view.headroom_usd;
     return toolResult(
       false,
-      { agent: report.login, ...view, resumed: funded.resumed },
-      "Funded " +
+      {
+        agent: report.login,
+        ...view,
+        resumed: funded.resumed,
+        ...(funded.replayed === true ? { already: true } : {}),
+      },
+      (funded.replayed === true
+        ? "Already funded under that key, nothing added: "
+        : "Funded ") +
         report.login +
         (typeof headroom === "number"
           ? ": " + down(headroom) + " to spend"
@@ -1094,7 +1798,7 @@ const setBudget: Tool = {
   name: "set_budget",
   title: "Set an agent's budget",
   description:
-    "Set a report's budget to a number of US dollars at list prices, up or down, while it works. Give `was_usd`, its budget_usd as you last read it (null when it had none): if it changed since, nothing is set and you get it as it stands. Never below what it has spent and handed on: asked for less, it's set to that, and it stops, as running out does. Lowered, what people gave comes off first and the rest goes back to the agent that made it. It hears who set it and what it has left. An agent lowers the agents it made, never below what people gave them, and raises them out of its own headroom.",
+    "Set a report's budget to a number of US dollars at list prices, up or down, while it works. Give `was_usd`, its budget_usd as you last read it (null when it had none): if it changed since, nothing is set and you get it as it stands. Never below what it has spent and handed on: asked for less, it's set to that, and it stops, as running out does. Lowered, it takes what people gave first, then other agents' parts, newest first, then its maker's, and each goes back to whoever gave it. It hears who set it and what it has left. An agent lowers the agents it made, never below what people gave them, and raises them out of its own budget; with agents: write on an organization, it lowers one it funded by its own part alone.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1203,6 +1907,8 @@ const setBudget: Tool = {
 };
 
 export {
+  applyChange,
+  parseChange,
   ORG,
   treeOf,
   agent,
@@ -1211,9 +1917,12 @@ export {
   fund,
   setBudget,
   renewAgent,
+  reassign,
   retireAgent,
   setGoal,
+  setGrant,
   startAgent,
+  removeFolder,
   stopAgent,
   transcript,
 };

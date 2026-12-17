@@ -114,6 +114,10 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
         : String(c.count) + " new comments";
     case "mentioned":
       return reason === "mention" ? undefined : "you were mentioned";
+    case "referenced":
+      return c.from === "private"
+        ? "mentioned in a private repository"
+        : "mentioned in #" + String(c.number) + ": " + c.words;
     case "edited":
       return EDITED[c.field];
     case "state":

@@ -112,8 +112,16 @@ async function start(
       "a job's roots",
       now + JOB_DEADLINE_MS,
     );
-    const job2: Job = { kind: "check", rootsKey };
-    return { job: job2, packs: PacksSql.select(sql), count };
+    const packs = PacksSql.select(sql);
+    // The roots a clone may reach are copied first (copyRoots): what they reach in a hidden pack
+    // alone, the check says is set apart.
+    const job2: Job = {
+      kind: "check",
+      rootsKey,
+      visible: PacksSql.countJobRoots(sql, true),
+      hidden: packs.filter((p) => p.hidden).map((p) => p.key),
+    };
+    return { job: job2, packs, count };
   });
   if (started === undefined) return;
   const { job, packs, count } = started;

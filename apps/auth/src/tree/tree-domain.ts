@@ -78,6 +78,21 @@ async function postChild(
   return new Response(null, { status: 204 });
 }
 
+/** POST /tree/children/:id/reassign: hand a child to another of this account's agents (202). */
+async function postReassign(
+  access: Account.ContextAccess,
+  id: string,
+  request: Request,
+): Promise<Response> {
+  const childId = Number(id);
+  if (!Number.isSafeInteger(childId) || childId <= 0) throw invalidChild();
+  const body = TreeOps.parseReassign(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await TreeOps.reassign(access, childId, body, Date.now()),
+    202,
+  );
+}
+
 /** POST /tree/making: a child this agent is making, checked, recorded and given its budget. */
 async function postMaking(
   access: Account.ContextAccess,
@@ -120,6 +135,7 @@ export {
   postChild,
   postMaking,
   postNarrow,
+  postReassign,
   postRechain,
   postRestore,
   postRetire,

@@ -143,10 +143,11 @@ async function client(
   call: string,
   head: unknown,
   body: Uint8Array | null = null,
+  more: Record<string, string> = {},
 ): Promise<Response> {
   const res = await mf.dispatchFetch("http://client/", {
     method: "POST",
-    headers: { "x-call": call, "x-head": JSON.stringify(head) },
+    headers: { ...more, "x-call": call, "x-head": JSON.stringify(head) },
     body,
   });
   return new Response(await res.arrayBuffer(), {
@@ -155,11 +156,15 @@ async function client(
   });
 }
 
-/** git's own check of a pack: index-pack reads it whole and verifies its trailer. */
-function indexPack(pack: Uint8Array): string {
+/** git's own check of a pack: index-pack reads it whole and verifies its trailer (`strict`: and that no object is in it twice). */
+function indexPack(pack: Uint8Array, strict = false): string {
   const file = join(tmp, `check-${String(Date.now())}.pack`);
   writeFileSync(file, pack);
-  return execFileSync("git", ["index-pack", file], { encoding: "utf8" }).trim();
+  return execFileSync(
+    "git",
+    ["index-pack", ...(strict ? ["--strict"] : []), file],
+    { encoding: "utf8" },
+  ).trim();
 }
 
 before(async () => {
@@ -200,6 +205,11 @@ before(async () => {
               type: "durable-object",
               worker: built.config.name,
               exportName: "EngineDomain",
+            },
+            EngineReader: {
+              type: "durable-object",
+              worker: built.config.name,
+              exportName: "EngineReader",
             },
             EngineService: { type: "worker", worker: built.config.name },
           },
@@ -353,6 +363,8 @@ void describe("EngineDomain", () => {
     const body = JSON.stringify({
       grant: await grant("code", scope),
       scope,
+      // Its only pack as lazy: the tree names a commit no other pack holds, so it's filled anyway.
+      lazy: [packKey],
       action: "tree",
       params: { commit: tip, path: "" },
     });
@@ -378,6 +390,7 @@ void describe("EngineDomain", () => {
         JSON.stringify({
           grant: await grant("code", scope),
           scope,
+          lazy: [],
           action: "archive",
           params: {
             commit: tip,
@@ -405,10 +418,10 @@ void describe("EngineDomain", () => {
     assert.equal((await sized.arrayBuffer()).byteLength, 0);
   });
 
-  void it("refuses a call whose grant is for another purpose, or whose scope was changed", async () => {
+  void it("refuses a call whose grant is for another purpose, whose scope was changed, or whose lazy packs it doesn't grant", async () => {
     const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
     const fetchGrant = await grant("fetch", scope);
-    const tree = { action: "tree", params: { commit: tip } };
+    const tree = { action: "tree", params: { commit: tip }, lazy: [] };
     const wrongPurpose = await domain(
       "/warm",
       JSON.stringify({ grant: await grant("job", scope), scope }),
@@ -425,6 +438,17 @@ void describe("EngineDomain", () => {
     assert.equal(widened.status, 401);
     const none = await domain("/code/tree", JSON.stringify(tree));
     assert.equal(none.status, 401);
+    // `lazy` narrows what's filled, never what's granted: a key the scope doesn't list is refused.
+    const outside = await domain(
+      "/code/tree",
+      JSON.stringify({
+        grant: await grant("code", scope),
+        scope,
+        ...tree,
+        lazy: [`${REPO}/other.pack`],
+      }),
+    );
+    assert.equal(outside.status, 400, await outside.clone().text());
   });
 
   void it("refuses a grant for another repository", async () => {
@@ -516,6 +540,7 @@ void describe("engine clients", () => {
         JSON.stringify({
           grant: g,
           scope,
+          lazy: [],
           action: "merge",
           params: {
             key: k,
@@ -586,6 +611,84 @@ void describe("engine clients", () => {
       [],
       "no fetch pack in R2",
     );
+  });
+
+  void it("has a reader build a fetch for the grant's repository, any reader, and nothing stored", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const g = await grant("fetch", scope);
+    const request = new TextEncoder().encode(
+      pktLine(`want ${tip2} ofs-delta\n`) + "0000" + pktLine("done\n"),
+    );
+    for (const reader of ["reader-0", "reader-3"]) {
+      const res = await client(
+        "readerUploadPack",
+        {
+          grant: g,
+          scope,
+          tags: [],
+          deepenNot: [],
+          protocol: 0,
+          objects: first + objects2,
+        },
+        request,
+        { "x-reader": reader, "x-last": "1" },
+      );
+      assert.equal(res.status, 200, await res.clone().text());
+      assert.equal(res.headers.get("x-kind"), "stream");
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      assert.match(indexPack(bytes), /^[0-9a-f]{40}$/);
+    }
+  });
+
+  void it("has a reader refuse a grant that writes, one for another purpose, and every route but upload-pack", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const request = new TextEncoder().encode(
+      pktLine(`want ${tip2} ofs-delta\n`) + "0000" + pktLine("done\n"),
+    );
+    const head = (g: string) => ({
+      grant: g,
+      scope,
+      tags: [],
+      deepenNot: [],
+      protocol: 0,
+    });
+    const writes = await client(
+      "readerUploadPack",
+      head(await grant("fetch", scope, REPO)),
+      request,
+    );
+    assert.equal(writes.status, 403);
+    assert.equal(
+      ((await writes.json()) as { type?: string }).type,
+      "grant-write",
+    );
+    const push = await client(
+      "readerUploadPack",
+      head(await grant("push", scope, REPO)),
+      request,
+    );
+    assert.equal(push.status, 403);
+    const ns = await mf.getDurableObjectNamespace(
+      "EngineReader",
+      "githost-engine",
+    );
+    const stub = ns.get(ns.idFromName("reader-0"));
+    for (const path of ["/receive-pack", "/code/tree", "/jobs", "/import"]) {
+      const res = await stub.fetch(`http://engine${path}`, {
+        method: "POST",
+        body: "{}",
+      });
+      assert.equal(res.status, 404, path);
+      await res.arrayBuffer();
+    }
   });
 
   void it("streams the stored packs as one through concat, which git accepts", async () => {
@@ -725,7 +828,96 @@ void describe("engine clients", () => {
         ).status,
         400,
       );
-    await bucket.delete(`packs/${cover}`);
+    // Every cover's index is stored beside it, and goes with it.
+    assert.ok((await bucket.head(`packs/${indexOf(cover)}`)) !== null);
+    for (const k of [cover, indexOf(cover)]) await bucket.delete(`packs/${k}`);
+
+    // A base of the first tip, its index beside it, and a rest of the second beyond it: concat
+    // streams the two as one pack that git's strict index-pack takes, nothing in it twice.
+    const base = `${REPO}/cover-1700000000005-base.pack`;
+    const rest = `${REPO}/cover-1700000000006-rest.pack`;
+    const baseRoots = `${REPO}/1700000000005-base.roots`;
+    await bucket.put(`packs/${baseRoots}`, `${tip}\n`);
+    const built = async (
+      id: string,
+      j: Record<string, unknown>,
+    ): Promise<{ objects: number; bytes: number }> => {
+      const res = await client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: id,
+        job: { kind: "cover", ...j },
+      });
+      assert.equal(res.status, 200, await res.clone().text());
+      const r = record((await report(id)).result);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      const v = record(r.value);
+      assert.ok(typeof v.objects === "number" && typeof v.bytes === "number");
+      return { objects: v.objects, bytes: v.bytes };
+    };
+    const b = await built("cover-base", {
+      rootsKey: baseRoots,
+      key: base,
+      index: true,
+    });
+    assert.ok(
+      (await bucket.head(`packs/${REPO}/cover-1700000000005-base.idx`)) !==
+        null,
+      "the base's index is stored beside it",
+    );
+    const r = await built("cover-rest", {
+      rootsKey,
+      key: rest,
+      beyond: { key: base, tip },
+    });
+    const bothScope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second, base, rest],
+      forget: [],
+    };
+    const both = await client("concat", {
+      grant: await grant("fetch", bothScope),
+      scope: bothScope,
+      packs: [base, rest],
+      objects: b.objects + r.objects,
+    });
+    assert.equal(both.status, 200, await both.clone().text());
+    assert.match(
+      indexPack(new Uint8Array(await both.arrayBuffer()), true),
+      /^[0-9a-f]{40}$/,
+    );
+    assert.equal(
+      b.objects + r.objects,
+      cv.objects,
+      "base and rest hold what the whole cover did",
+    );
+    // A rest is built beyond another cover of this repository, never beside an index of its own.
+    for (const [i, j] of [
+      { rootsKey, key: rest, beyond: { key: packKey, tip } },
+      { rootsKey, key: rest, beyond: { key: base, tip: "main" } },
+      { rootsKey, key: rest, beyond: { key: base, tip }, index: true },
+    ].entries())
+      assert.equal(
+        (
+          await client("startJob", {
+            grant: job,
+            scope,
+            objects: 0,
+            bytes: 0,
+            job_id: `cover-bad-rest-${String(i)}`,
+            job: { kind: "cover", ...j },
+          })
+        ).status,
+        400,
+      );
+    assert.ok(
+      (await bucket.head(`packs/${indexOf(rest)}`)) !== null,
+      "a rest's index is stored beside it too",
+    );
+    for (const k of [base, rest, baseRoots, indexOf(base), indexOf(rest)])
+      await bucket.delete(`packs/${k}`);
 
     const merged = `${REPO}/1700000000002-merged.pack`;
     const repack = await client("startJob", {
@@ -943,6 +1135,49 @@ void describe("engine clients", () => {
     assert.equal(outside.status, 403);
   });
 
+  void it("lists its flights' parts whole and deletes them under a job grant, never another repository's", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
+    const job = await grant("job", scope, REPO);
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    const own = [`flights/${REPO}/f1/0`, `flights/${REPO}/f1/1`];
+    const other = "flights/r999/f2/0";
+    for (const k of [...own, other]) await bucket.put(k, "part");
+    const listed = await client("list", {
+      grant: job,
+      scope,
+      cursor: null,
+      area: "flights",
+    });
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const keys = (record(await listed.json()).objects as unknown[]).map((o) =>
+      String(record(o).key),
+    );
+    assert.deepEqual(keys, own);
+    // The orphan sweep lists packs (no area): a flight is never one, so it skips flights on purpose;
+    // their parts go with the engine's linger delete, the purge, or R2's lifecycle rule.
+    const packs = await client("list", { grant: job, scope, cursor: null });
+    assert.equal(packs.status, 200, await packs.clone().text());
+    const packKeys = (record(await packs.json()).objects as unknown[]).map(
+      (o) => String(record(o).key),
+    );
+    assert.ok(packKeys.every((k) => !k.includes("flights")));
+    const outside = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: [other],
+    });
+    assert.equal(outside.status, 403);
+    const deleted = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: own,
+    });
+    assert.equal(deleted.status, 200, await deleted.clone().text());
+    for (const k of own) assert.equal(await bucket.head(k), null);
+    assert.ok((await bucket.head(other)) !== null);
+    await bucket.delete(other);
+  });
+
   void it("lists and deletes the repository's packs under a job grant only", async () => {
     const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
     const job = await grant("job", scope, REPO);
@@ -1028,6 +1263,89 @@ void describe("engine clients", () => {
         "nothing stored",
       );
     }
+    // With its index: stored beside the pack, after it; none with a refused pack, a job's roots,
+    // or a length outside an index's.
+    const file = join(tmp, "put-indexed.pack");
+    writeFileSync(file, pack);
+    execFileSync("git", ["index-pack", file]);
+    const index = new Uint8Array(readFileSync(file.replace(/\.pack$/, ".idx")));
+    const indexed = `${REPO}/1700000000999-indexed.pack`;
+    const both = new Uint8Array(index.byteLength + pack.byteLength);
+    both.set(index, 0);
+    both.set(pack, index.byteLength);
+    const withIndex = await client(
+      "put",
+      { grant: push, scope, key: indexed },
+      both,
+      {
+        "x-index": String(index.byteLength),
+      },
+    );
+    assert.equal(withIndex.status, 200, await withIndex.clone().text());
+    const r2 = await mf.getR2Bucket("packs", "githost-engine");
+    const packAt = await r2.get(`packs/${indexed}`);
+    const indexAt = await r2.get(`packs/${indexOf(indexed)}`);
+    assert.ok(packAt !== null && indexAt !== null);
+    assert.deepEqual(new Uint8Array(await packAt.arrayBuffer()), pack);
+    assert.deepEqual(new Uint8Array(await indexAt.arrayBuffer()), index);
+    const again = await client(
+      "put",
+      { grant: push, scope, key: indexed },
+      both,
+      {
+        "x-index": String(index.byteLength),
+      },
+    );
+    assert.equal(again.status, 409);
+    // An index that isn't whole, or is another pack's, is refused, and none is stored.
+    const blob = execFileSync(
+      "git",
+      ["-C", work, "hash-object", "-w", "--stdin"],
+      {
+        input: "another pack\n",
+        encoding: "utf8",
+      },
+    ).trim();
+    const other = join(tmp, "put-other.pack");
+    writeFileSync(
+      other,
+      execFileSync("git", ["-C", work, "pack-objects", "--stdout"], {
+        input: blob + "\n",
+      }),
+    );
+    execFileSync("git", ["index-pack", other]);
+    const otherIndex = new Uint8Array(
+      readFileSync(other.replace(/\.pack$/, ".idx")),
+    );
+    const flipped = index.slice();
+    flipped[100] = (flipped[100] ?? 0) ^ 1;
+    for (const [why, bad] of [
+      ["not whole", flipped],
+      ["another pack's", otherIndex],
+    ] as const) {
+      const k = `${REPO}/1700000000999-wrongindex-${why.replace(/\W/g, "")}.pack`;
+      const body = new Uint8Array(bad.byteLength + pack.byteLength);
+      body.set(bad, 0);
+      body.set(pack, bad.byteLength);
+      const res = await client("put", { grant: push, scope, key: k }, body, {
+        "x-index": String(bad.byteLength),
+      });
+      assert.equal(res.status, 400, why);
+      assert.equal(await r2.head(`packs/${indexOf(k)}`), null, why);
+    }
+    for (const [why, n] of [
+      ["short of an index", 1071],
+      ["past MAX_INDEX", 1024 * 1024 + 1],
+    ] as const) {
+      const k = `${REPO}/1700000000999-badindex-${String(n)}.pack`;
+      const res = await client(
+        "putFramed",
+        { grant: push, scope, key: k, bytes: pack.byteLength, index: n },
+        both,
+      );
+      assert.equal(res.status, 400, why);
+      assert.equal(await r2.head(`packs/${k}`), null, why);
+    }
     // A job's roots go in under the job's grant only, and only whole lines of an oid each.
     const job = await grant("job", scope, REPO);
     const rootsKey = `${REPO}/1700000000999-job.roots`;
@@ -1044,6 +1362,18 @@ void describe("engine clients", () => {
       );
     assert.equal((await putRoots(push, rootsKey, roots)).status, 403);
     assert.equal((await putRoots(job, key, roots)).status, 403);
+    const rootsIndexed = await client(
+      "putFramed",
+      {
+        grant: job,
+        scope,
+        key: rootsKey,
+        bytes: roots.byteLength,
+        index: 1072,
+      },
+      roots,
+    );
+    assert.equal(rootsIndexed.status, 400, "a job's roots have no index");
     assert.ok((await putRoots(job, rootsKey, roots.subarray(1))).status >= 400);
     const ok = await putRoots(job, rootsKey, roots);
     assert.equal(ok.status, 200, await ok.clone().text());
@@ -1189,6 +1519,7 @@ void describe("engine clients", () => {
       JSON.stringify({
         grant: await grant("code", own, null, TARGET),
         scope: own,
+        lazy: [],
         action: "tree",
         params: { commit: main, path: "" },
       }),

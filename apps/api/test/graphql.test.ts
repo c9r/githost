@@ -4,11 +4,12 @@
 // refused before any call. What each Domain answers is its own, tested in repo.
 import { describe, expect, it } from "vitest";
 import { getOperationAST, parse } from "graphql";
-import { nodeId } from "@githost/github-shapes/ids";
+import { issueTypeNodeId, nodeId } from "@githost/github-shapes/ids";
 import * as RestPulls from "@githost/rest/pulls";
 import * as RestRepos from "@githost/rest/repos";
 import type * as Ci from "@githost/repo/ci";
 import type * as Issues from "@githost/repo/issues";
+import type * as Projects from "@githost/repo/projects";
 import type * as Pulls from "@githost/repo/pulls";
 import type * as Repo from "@githost/repo/repo";
 import catalog from "../../../tests/gh/catalog.json";
@@ -162,6 +163,38 @@ function graphqlRepo(s: Sent): Answer | undefined {
     };
   if (s.method === "GET" && path === "/issues/1")
     return { status: 200, body: ISSUE };
+  // The Projects it's an item of: mona's Project 7, its item 1 Done.
+  if (s.method === "GET" && /^\/project-items\/\d+$/.test(path))
+    return {
+      status: 200,
+      body: {
+        rows: [
+          { projectId: 7, itemId: 1, status: { optionId: "d0", name: "Done" } },
+        ],
+        total: 1,
+        after: null,
+      },
+    };
+  if (s.method === "GET" && /^\/issues\/\d+\/family$/.test(path)) {
+    const family: Issues.Family = {
+      parent: {
+        number: 7,
+        title: "The epic",
+        state: "open",
+        stateReason: null,
+      },
+      subIssues: [
+        {
+          number: 8,
+          title: "One part",
+          state: "closed",
+          stateReason: "completed",
+        },
+        { number: 9, title: "Another", state: "open", stateReason: null },
+      ],
+    };
+    return { status: 200, body: family };
+  }
   // A page, or with `q` the picker and its total.
   const picker = new URLSearchParams(s.path.split("?")[1] ?? "").has("q");
   if (s.method === "GET" && path === "/labels")
@@ -182,8 +215,21 @@ function graphqlRepo(s: Sent): Answer | undefined {
     const title = fieldOf(s.body, "title");
     const assignees = fieldOf(s.body, "assignees");
     const milestone = fieldOf(s.body, "milestone");
+    const type = fieldOf(s.body, "type");
     const issue: Issues.Val = {
       ...ISSUE,
+      type:
+        typeof type === "number"
+          ? {
+              typeId: type,
+              name: "Bug",
+              description: null,
+              color: "red",
+              isEnabled: true,
+              createdAt: 0,
+              updatedAt: 0,
+            }
+          : null,
       title: typeof title === "string" ? title : ISSUE.title,
       labels: fieldOf(s.body, "labels") === undefined ? ISSUE.labels : [LABEL],
       assignees: Array.isArray(assignees)
@@ -271,7 +317,148 @@ function graphqlRepo(s: Sent): Answer | undefined {
   return undefined;
 }
 
-const world = (): FakeWorld => fakeWorld({ repo: graphqlRepo });
+// ---- mona's Project 7 (number 1): a Status field, a text field, an issue's item and a draft ----
+
+const MONA_PERSON: Projects.ProjectPerson = {
+  id: 101,
+  login: "mona",
+  type: "User",
+};
+const PROJECT: Projects.ProjectVal = {
+  id: 7,
+  ownerId: 101,
+  ownerLogin: "mona",
+  ownerType: "User",
+  number: 1,
+  title: "Board",
+  shortDescription: null,
+  readme: null,
+  public: true,
+  closedAt: null,
+  creator: MONA_PERSON,
+  baseRole: "none",
+  folder: null,
+  createdAt: 1,
+  updatedAt: 1,
+};
+const field = (
+  fieldId: number,
+  name: string,
+  dataType: Projects.FieldType,
+  options: readonly Projects.FieldOption[] = [],
+): Projects.FieldVal => ({
+  fieldId,
+  name,
+  dataType,
+  position: fieldId,
+  options,
+  iteration: null,
+  createdAt: 1,
+  updatedAt: 1,
+});
+const FIELDS: readonly Projects.FieldVal[] = [
+  field(1, "Title", "TITLE"),
+  field(3, "Status", "SINGLE_SELECT", [
+    { id: "f75ad846", name: "Todo", color: "GREEN", description: "" },
+  ]),
+  field(12, "Note", "TEXT"),
+];
+const ITEM: Projects.ItemVal = {
+  itemId: 1,
+  content: {
+    type: "Issue",
+    facts: {
+      repoId: PIN.id,
+      owner: PIN.owner,
+      repo: PIN.name,
+      number: 1,
+      isPull: false,
+      title: "An issue",
+      body: "",
+      state: "open",
+      stateReason: null,
+      merged: false,
+      type: null,
+      author: MONA_PERSON,
+      assignees: [MONA_PERSON],
+      labels: [{ name: "bug", color: "d73a4a", description: null }],
+      milestone: null,
+      parent: null,
+      subIssues: { total: 0, completed: 0 },
+      createdAt: 1,
+      updatedAt: 1,
+      closedAt: null,
+    },
+  },
+  creator: MONA_PERSON,
+  position: 1,
+  archivedAt: null,
+  createdAt: 1,
+  updatedAt: 1,
+  values: [{ fieldId: 3, kind: "option", optionId: "f75ad846" }],
+};
+const DRAFT: Projects.ItemVal = {
+  ...ITEM,
+  itemId: 2,
+  position: 2,
+  content: {
+    type: "DraftIssue",
+    draft: { title: "A draft", body: "", assignees: [] },
+  },
+  values: [],
+};
+const FRAMED: Projects.Framed = { project: PROJECT, fields: FIELDS };
+const PROJECT_VIEW: Projects.ProjectView = {
+  project: PROJECT,
+  role: "admin",
+  items: 2,
+  fields: FIELDS.length,
+  fieldVals: FIELDS,
+};
+
+/** The Project's answers, whichever id gh's recorded text names. */
+function graphqlProject(s: Sent): Answer | undefined {
+  const path = s.path.replace(/\?.*$/, "");
+  const item = /^\/items\/(\d+)/.exec(path)?.[1] === "2" ? DRAFT : ITEM;
+  const ok = (body: unknown, status = 200): Answer => ({ status, body });
+  const changed = { ...FRAMED, item, before: { values: [], after: null } };
+  if (path === "/")
+    return s.method === "PATCH" ? ok(PROJECT) : ok(PROJECT_VIEW);
+  if (path === "/fields")
+    return s.method === "POST"
+      ? ok({ ...FRAMED, field: FIELDS[2] }, 201)
+      : ok(FRAMED);
+  if (path.startsWith("/fields/")) return ok({ ...FRAMED, field: FIELDS[2] });
+  if (path === "/items" && s.method === "GET")
+    return ok({
+      ...FRAMED,
+      page: { rows: [ITEM, DRAFT], total: 2, after: null },
+    });
+  if (path === "/items") return ok({ ...FRAMED, item: ITEM }, 201);
+  if (path === "/drafts") return ok({ ...FRAMED, item: DRAFT }, 201);
+  if (path.startsWith("/links/")) return { status: 204, body: null };
+  if (path.startsWith("/items/") && s.method === "DELETE")
+    return { status: 204, body: null };
+  if (path.startsWith("/items/"))
+    return s.method === "GET" ? ok({ ...FRAMED, item }) : ok(changed);
+  return undefined;
+}
+
+/** The owner's Tenant on Projects: mona is inside; it makes Project 7. */
+function graphqlTenant(s: Sent): Answer | undefined {
+  if (s.path === "/projects/standing")
+    return { status: 200, body: { standing: "owner" } };
+  if (s.path === "/projects" && s.method === "POST")
+    return { status: 201, body: PROJECT };
+  return undefined;
+}
+
+const world = (): FakeWorld =>
+  fakeWorld({
+    repo: graphqlRepo,
+    project: graphqlProject,
+    tenant: graphqlTenant,
+  });
 
 interface Gql {
   readonly status: number;
@@ -358,6 +545,10 @@ function onPin(v: Record<string, unknown>): Record<string, unknown> {
     if (k === "owner") out[k] = PIN.owner;
     else if (k === "repo" || k === "name") out[k] = PIN.name;
     else if (k === "pr_number" || k === "number") out[k] = PULL.issue.number;
+    // gh project's owner, and an issue's URL (resource), on acceptance/pin's host.
+    else if (k === "login") out[k] = "mona";
+    else if (k === "url")
+      out[k] = "http://localhost:7800/acceptance/pin/issues/1";
     else out[k] = pinned(x);
   }
   return out;
@@ -380,8 +571,18 @@ describe("gh's recorded GraphQL texts", () => {
       const r = await gql(w, g.query, onPin(g.variables));
       expect(r.status).toBe(200);
       bounded(r);
-      // Answered on acceptance/pin's data, with nothing refused.
-      expect(answerOf(r).errors).toEqual([]);
+      // Answered on acceptance/pin's data, with nothing refused; gh asks a login as a user and as
+      // an organization at once, and one of them is NOT_FOUND, as on GitHub.
+      expect(answerOf(r).errors).toEqual(
+        g.operation === "UserOrgOwner"
+          ? [
+              expect.objectContaining({
+                type: "NOT_FOUND",
+                path: ["organization"],
+              }),
+            ]
+          : [],
+      );
     });
 });
 
@@ -878,6 +1079,44 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
     bounded(r);
   });
 
+  it("sets an issue's type by its node id, and takes it off with null, one PATCH each (updateIssueIssueType)", async () => {
+    const w = world();
+    const q =
+      "mutation($i:UpdateIssueIssueTypeInput!){ updateIssueIssueType(input:$i){ issue{ issueType{ id name color isEnabled } } } }";
+    const set = await gql(w, q, {
+      i: { issueId: ISSUE_ID, issueTypeId: issueTypeNodeId("acceptance", 2) },
+    });
+    expect(answerOf(set)).toEqual({
+      data: {
+        updateIssueIssueType: {
+          issue: {
+            issueType: {
+              id: issueTypeNodeId("acceptance", 2),
+              name: "Bug",
+              color: "RED",
+              isEnabled: true,
+            },
+          },
+        },
+      },
+      errors: [],
+    });
+    bounded(set);
+    const off = await gql(w, q, {
+      i: { issueId: ISSUE_ID, issueTypeId: null },
+    });
+    expect(answerOf(off).errors).toEqual([]);
+    const other = await gql(w, q, {
+      i: { issueId: ISSUE_ID, issueTypeId: issueTypeNodeId("elsewhere", 2) },
+    });
+    expect(JSON.stringify(answerOf(other).errors)).toContain("NOT_FOUND");
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.method === "PATCH")
+        .map((s) => s.body),
+    ).toEqual([{ type: 2 }, { type: null }]);
+  });
+
   it("refuses another repository's label, and an id that names no account, before any write", async () => {
     const w = world();
     const other = nodeId("Label", { ...PIN, id: 777, name: "other" }, "bug");
@@ -1257,6 +1496,19 @@ describe("POST /api/graphql refuses before any call", () => {
     expect(JSON.stringify(r.body)).toContain("Bad credentials");
   });
 
+  it("a credential longer than any token: 401 Bad credentials, and auth isn't asked", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      "{ viewer { login } }",
+      {},
+      { auth: "Bearer ghp_" + "x".repeat(300) },
+    );
+    expect(r.status).toBe(401);
+    expect(JSON.stringify(r.body)).toContain("Bad credentials");
+    expect(w.sent.filter((s) => s.to === "auth")).toEqual([]);
+  });
+
   it("a query too deep, too wide, or paging past 100", async () => {
     const deep =
       '{ repository(owner:"a",name:"b"){' +
@@ -1433,5 +1685,56 @@ describe("who a write @mentions", () => {
         ? comments.map((c: unknown) => fieldOf(c, "mentions"))
         : comments,
     ).toEqual([[101], undefined, [AGENT_W]]);
+  });
+});
+
+describe("sub-issues (gh issue view)", () => {
+  it("answers an issue's parent and sub-issues from one family read, and loads a sub-issue only for more", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      '{ repository(owner: "acceptance", name: "pin") { issue(number: 1) { parent { number title state } subIssues(first: 10) { totalCount nodes { number title state stateReason } } subIssuesSummary { total completed percentCompleted } } } }',
+    );
+    bounded(r);
+    expect(answerOf(r)).toEqual({
+      data: {
+        repository: {
+          issue: {
+            parent: { number: 7, title: "The epic", state: "OPEN" },
+            subIssues: {
+              totalCount: 2,
+              nodes: [
+                {
+                  number: 8,
+                  title: "One part",
+                  state: "CLOSED",
+                  stateReason: "COMPLETED",
+                },
+                {
+                  number: 9,
+                  title: "Another",
+                  state: "OPEN",
+                  stateReason: null,
+                },
+              ],
+            },
+            subIssuesSummary: { total: 2, completed: 1, percentCompleted: 50 },
+          },
+        },
+      },
+      errors: [],
+    });
+    expect(
+      w.sent.filter((s) => s.to === "repo" && s.path.endsWith("/family")),
+    ).toHaveLength(1);
+    // The parent's body isn't in its link: it loads the parent itself.
+    const more = await gql(
+      w,
+      '{ repository(owner: "acceptance", name: "pin") { issue(number: 1) { parent { body } } } }',
+    );
+    bounded(more);
+    expect(
+      w.sent.filter((s) => s.to === "repo" && s.path === "/issues/7"),
+    ).toHaveLength(1);
   });
 });

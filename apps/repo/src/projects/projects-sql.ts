@@ -1,0 +1,994 @@
+// The Project Domain's tables (migrations/projects): the Project, its fields, items and values. Every
+// statement reads or writes one Project's rows by key, or a page of them by an index; nothing here
+// reaches beyond the object.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/projects/0001-projects.sql";
+import migration0002 from "../../migrations/projects/0002-item-ids.sql";
+import migration0003 from "../../migrations/projects/0003-views.sql";
+import * as Projects from "./projects.ts";
+
+const projectsMigrations: readonly Migration[] = [
+  { aspect: "projects", version: 1, name: "projects", sql: migration0001 },
+  { aspect: "projects", version: 2, name: "item-ids", sql: migration0002 },
+  { aspect: "projects", version: 3, name: "views", sql: migration0003 },
+];
+
+// ---- the Project ----
+
+type ProjectRow = {
+  id: number;
+  owner_id: number;
+  owner_login: string;
+  owner_type: "User" | "Organization";
+  number: number;
+  title: string;
+  short_description: string | null;
+  readme: string | null;
+  public: number;
+  closed_at: number | null;
+  creator: string;
+  base_role: Projects.ProjectRole | "none";
+  folder: string | null;
+  created_at: number;
+  updated_at: number;
+};
+
+/** A person as stored: JSON written only by this module from a checked ProjectPerson. */
+const person = (s: string): Projects.ProjectPerson =>
+  JSON.parse(s) as Projects.ProjectPerson;
+
+const projectOf = (r: ProjectRow): Projects.ProjectVal => ({
+  id: r.id,
+  ownerId: r.owner_id,
+  ownerLogin: r.owner_login,
+  ownerType: r.owner_type,
+  number: r.number,
+  title: r.title,
+  shortDescription: r.short_description,
+  readme: r.readme,
+  public: r.public === 1,
+  closedAt: r.closed_at,
+  creator: person(r.creator),
+  baseRole: r.base_role,
+  folder: r.folder,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+/** The Project, or undefined before its construction. */
+function selectProject(sql: SqlStorage): Projects.ProjectVal | undefined {
+  const [row] = sql.exec<ProjectRow>("SELECT * FROM project").toArray();
+  return row === undefined ? undefined : projectOf(row);
+}
+
+function insertProject(
+  sql: SqlStorage,
+  c: Projects.ProjectCreate,
+  at: number,
+): Projects.ProjectVal {
+  sql.exec(
+    "INSERT INTO project (id, owner_id, owner_login, owner_type, number, title, creator, base_role, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    c.id,
+    c.ownerId,
+    c.ownerLogin,
+    c.ownerType,
+    c.number,
+    c.title,
+    JSON.stringify(c.creator),
+    // An organization's members write, so its people (and their agents) can file (PROJECTS-V2.md).
+    c.ownerType === "Organization" ? "write" : "none",
+    at,
+    at,
+  );
+  const made = selectProject(sql);
+  if (made === undefined) throw new Error("project row missing after insert");
+  return made;
+}
+
+function updateProject(
+  sql: SqlStorage,
+  p: Projects.ProjectVal,
+  at: number,
+): void {
+  sql.exec(
+    "UPDATE project SET title = ?, short_description = ?, readme = ?, public = ?, closed_at = ?, folder = ?, updated_at = ?",
+    p.title,
+    p.shortDescription,
+    p.readme,
+    p.public ? 1 : 0,
+    p.closedAt,
+    p.folder,
+    at,
+  );
+}
+
+function touchProject(sql: SqlStorage, at: number): void {
+  sql.exec("UPDATE project SET updated_at = ?", at);
+}
+
+// ---- fields ----
+
+type FieldRow = {
+  field_id: number;
+  name: string;
+  data_type: Projects.FieldType;
+  position: number;
+  config: string | null;
+  created_at: number;
+  updated_at: number;
+};
+
+type OptionRow = {
+  field_id: number;
+  option_id: string;
+  name: string;
+  color: Projects.OptionColor;
+  description: string;
+};
+
+type IterationRow = {
+  field_id: number;
+  iteration_id: string;
+  title: string;
+  start_date: string;
+  duration: number;
+};
+
+/** The fields `rows` name, with their options and iterations (two reads, whatever the count). */
+function fieldsOf(
+  sql: SqlStorage,
+  rows: readonly FieldRow[],
+): Projects.FieldVal[] {
+  if (rows.length === 0) return [];
+  const ids = JSON.stringify(rows.map((r) => r.field_id));
+  const options = sql
+    .exec<OptionRow>(
+      "SELECT field_id, option_id, name, color, description FROM field_options " +
+        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, position",
+      ids,
+    )
+    .toArray();
+  const iterations = sql
+    .exec<IterationRow>(
+      "SELECT field_id, iteration_id, title, start_date, duration FROM field_iterations " +
+        "WHERE field_id IN (SELECT value FROM json_each(?)) ORDER BY field_id, start_date",
+      ids,
+    )
+    .toArray();
+  return rows.map((r) => {
+    // Written only by insertField and setIteration, from checked numbers.
+    const config =
+      r.config === null
+        ? null
+        : (JSON.parse(r.config) as { startDay: number; duration: number });
+    return {
+      fieldId: r.field_id,
+      name: r.name,
+      dataType: r.data_type,
+      position: r.position,
+      options: options
+        .filter((o) => o.field_id === r.field_id)
+        .map((o) => ({
+          id: o.option_id,
+          name: o.name,
+          color: o.color,
+          description: o.description,
+        })),
+      iteration:
+        config === null
+          ? null
+          : {
+              startDay: config.startDay,
+              duration: config.duration,
+              iterations: iterations
+                .filter((i) => i.field_id === r.field_id)
+                .map((i) => ({
+                  id: i.iteration_id,
+                  title: i.title,
+                  startDate: i.start_date,
+                  duration: i.duration,
+                })),
+            },
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  });
+}
+
+/** Every field, in their order (at most MAX_FIELDS). */
+function selectFields(sql: SqlStorage): Projects.FieldVal[] {
+  return fieldsOf(
+    sql,
+    sql.exec<FieldRow>("SELECT * FROM fields ORDER BY position").toArray(),
+  );
+}
+
+function selectField(
+  sql: SqlStorage,
+  fieldId: number,
+): Projects.FieldVal | undefined {
+  return fieldsOf(
+    sql,
+    sql
+      .exec<FieldRow>("SELECT * FROM fields WHERE field_id = ?", fieldId)
+      .toArray(),
+  )[0];
+}
+
+function countFields(sql: SqlStorage): number {
+  return (
+    sql.exec<{ n: number }>("SELECT count(*) AS n FROM fields").toArray()[0]
+      ?.n ?? 0
+  );
+}
+
+function fieldNamed(sql: SqlStorage, name: string): number | undefined {
+  return sql
+    .exec<{ field_id: number }>(
+      "SELECT field_id FROM fields WHERE name_lc = ?",
+      name.toLowerCase(),
+    )
+    .toArray()[0]?.field_id;
+}
+
+/** A new field, last in the list; its options and iterations as given (ids already chosen). */
+function insertField(
+  sql: SqlStorage,
+  f: {
+    readonly name: string;
+    readonly dataType: Projects.FieldType;
+    readonly options: readonly Projects.FieldOption[];
+    readonly iteration: Projects.IterationConfig | null;
+  },
+  at: number,
+): number {
+  const [row] = sql
+    .exec<{ field_id: number }>(
+      "INSERT INTO fields (name, name_lc, data_type, position, config, created_at, updated_at) " +
+        "VALUES (?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM fields), ?, ?, ?) RETURNING field_id",
+      f.name,
+      f.name.toLowerCase(),
+      f.dataType,
+      f.iteration === null
+        ? null
+        : JSON.stringify({
+            startDay: f.iteration.startDay,
+            duration: f.iteration.duration,
+          }),
+      at,
+      at,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("field insert returned no row");
+  setOptions(sql, row.field_id, f.options);
+  if (f.iteration !== null) setIterations(sql, row.field_id, f.iteration);
+  return row.field_id;
+}
+
+function renameField(
+  sql: SqlStorage,
+  fieldId: number,
+  name: string,
+  at: number,
+): void {
+  sql.exec(
+    "UPDATE fields SET name = ?, name_lc = ?, updated_at = ? WHERE field_id = ?",
+    name,
+    name.toLowerCase(),
+    at,
+    fieldId,
+  );
+}
+
+/** A single select's options, replaced: values naming an option no longer there are cleared. */
+function setOptions(
+  sql: SqlStorage,
+  fieldId: number,
+  options: readonly Projects.FieldOption[],
+): void {
+  sql.exec("DELETE FROM field_options WHERE field_id = ?", fieldId);
+  options.forEach((o, i) =>
+    sql.exec(
+      "INSERT INTO field_options (field_id, option_id, name, color, description, position) VALUES (?, ?, ?, ?, ?, ?)",
+      fieldId,
+      o.id,
+      o.name,
+      o.color,
+      o.description,
+      i + 1,
+    ),
+  );
+  sql.exec(
+    "DELETE FROM item_values WHERE field_id = ? AND kind = 'option' AND text NOT IN (SELECT option_id FROM field_options WHERE field_id = ?)",
+    fieldId,
+    fieldId,
+  );
+}
+
+/** An iteration field's settings and iterations, replaced; values naming one no longer there are cleared. */
+function setIterations(
+  sql: SqlStorage,
+  fieldId: number,
+  c: Projects.IterationConfig,
+): void {
+  sql.exec(
+    "UPDATE fields SET config = ? WHERE field_id = ?",
+    JSON.stringify({ startDay: c.startDay, duration: c.duration }),
+    fieldId,
+  );
+  sql.exec("DELETE FROM field_iterations WHERE field_id = ?", fieldId);
+  for (const it of c.iterations)
+    sql.exec(
+      "INSERT INTO field_iterations (field_id, iteration_id, title, start_date, duration) VALUES (?, ?, ?, ?, ?)",
+      fieldId,
+      it.id,
+      it.title,
+      it.startDate,
+      it.duration,
+    );
+  sql.exec(
+    "DELETE FROM item_values WHERE field_id = ? AND kind = 'iteration' AND text NOT IN (SELECT iteration_id FROM field_iterations WHERE field_id = ?)",
+    fieldId,
+    fieldId,
+  );
+}
+
+function touchField(sql: SqlStorage, fieldId: number, at: number): void {
+  sql.exec("UPDATE fields SET updated_at = ? WHERE field_id = ?", at, fieldId);
+}
+
+/** A field and its values go; the fields after it move up. */
+function deleteField(sql: SqlStorage, fieldId: number): void {
+  const [row] = sql
+    .exec<{ position: number }>(
+      "DELETE FROM fields WHERE field_id = ? RETURNING position",
+      fieldId,
+    )
+    .toArray();
+  if (row === undefined) return;
+  sql.exec(
+    "UPDATE fields SET position = position - 1 WHERE position > ?",
+    row.position,
+  );
+  sql.exec("DELETE FROM field_options WHERE field_id = ?", fieldId);
+  sql.exec("DELETE FROM field_iterations WHERE field_id = ?", fieldId);
+  sql.exec("DELETE FROM item_values WHERE field_id = ?", fieldId);
+}
+
+// ---- items ----
+
+type ItemRow = {
+  item_id: number;
+  content_type: "Issue" | "PullRequest" | "DraftIssue";
+  facts: string;
+  position: number;
+  archived_at: number | null;
+  creator: string;
+  created_at: number;
+  updated_at: number;
+};
+
+type ValueRow = {
+  item_id: number;
+  field_id: number;
+  kind: Projects.ItemValue["kind"];
+  text: string | null;
+  number: number | null;
+};
+
+const valueOf = (v: ValueRow): Projects.ItemValue => {
+  switch (v.kind) {
+    case "number":
+      return { fieldId: v.field_id, kind: "number", number: v.number ?? 0 };
+    case "text":
+      return { fieldId: v.field_id, kind: "text", text: v.text ?? "" };
+    case "date":
+      return { fieldId: v.field_id, kind: "date", date: v.text ?? "" };
+    case "option":
+      return { fieldId: v.field_id, kind: "option", optionId: v.text ?? "" };
+    case "iteration":
+      return {
+        fieldId: v.field_id,
+        kind: "iteration",
+        iterationId: v.text ?? "",
+      };
+  }
+};
+
+/** Items with their values (one more read, whatever the count). */
+function itemsOf(
+  sql: SqlStorage,
+  rows: readonly ItemRow[],
+): Projects.ItemVal[] {
+  if (rows.length === 0) return [];
+  const values = sql
+    .exec<ValueRow>(
+      "SELECT item_id, field_id, kind, text, number FROM item_values WHERE item_id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(rows.map((r) => r.item_id)),
+    )
+    .toArray();
+  return rows.map((r) => ({
+    ...itemOfRow(r),
+    values: values.filter((v) => v.item_id === r.item_id).map(valueOf),
+  }));
+}
+
+/** An item's row as its value, less its values. */
+function itemOfRow(r: ItemRow): Omit<Projects.ItemVal, "values"> {
+  return {
+    itemId: r.item_id,
+    // Written only by insertItem and setFacts/setDraft, from checked values.
+    content:
+      r.content_type === "DraftIssue"
+        ? {
+            type: "DraftIssue",
+            draft: JSON.parse(r.facts) as Projects.DraftFacts,
+          }
+        : {
+            type: r.content_type,
+            facts: JSON.parse(r.facts) as Projects.ContentFacts,
+          },
+    creator: person(r.creator),
+    position: r.position,
+    archivedAt: r.archived_at,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+const ITEM_COLUMNS =
+  "item_id, content_type, facts, position, archived_at, creator, created_at, updated_at";
+
+const archivedWhere = (a: Projects.Archived): string =>
+  a === "all"
+    ? "1"
+    : a === "yes"
+      ? "archived_at IS NOT NULL"
+      : "archived_at IS NULL";
+
+/**
+ * Every item not archived, with its values: two reads of the object's own tables, whatever the count
+ * (a view's grid filters, groups and sorts them in the object; projects-grid.ts).
+ */
+function selectLiveItems(sql: SqlStorage): Projects.ItemVal[] {
+  const rows = sql
+    .exec<ItemRow>(
+      "SELECT " +
+        ITEM_COLUMNS +
+        " FROM items WHERE archived_at IS NULL ORDER BY position, item_id",
+    )
+    .toArray();
+  const byItem = new Map<number, Projects.ItemValue[]>();
+  for (const v of sql
+    .exec<ValueRow>(
+      "SELECT v.item_id, v.field_id, v.kind, v.text, v.number FROM item_values v JOIN items i ON i.item_id = v.item_id WHERE i.archived_at IS NULL",
+    )
+    .toArray()) {
+    const list = byItem.get(v.item_id) ?? [];
+    list.push(valueOf(v));
+    byItem.set(v.item_id, list);
+  }
+  return rows.map((r) => ({
+    ...itemOfRow(r),
+    values: byItem.get(r.item_id) ?? [],
+  }));
+}
+
+/** A page of items in their order, after the cursor (`<position>:<itemId>`). */
+function selectItems(
+  sql: SqlStorage,
+  q: {
+    readonly archived: Projects.Archived;
+    readonly first: number;
+    readonly after:
+      | { readonly position: number; readonly itemId: number }
+      | undefined;
+  },
+): {
+  readonly items: Projects.ItemVal[];
+  readonly total: number;
+  readonly more: boolean;
+} {
+  const where = archivedWhere(q.archived);
+  const rows = sql
+    .exec<ItemRow>(
+      "SELECT " +
+        ITEM_COLUMNS +
+        " FROM items WHERE " +
+        where +
+        " AND (? IS NULL OR position > ? OR (position = ? AND item_id > ?)) ORDER BY position, item_id LIMIT ?",
+      q.after === undefined ? null : 1,
+      q.after?.position ?? 0,
+      q.after?.position ?? 0,
+      q.after?.itemId ?? 0,
+      q.first + 1,
+    )
+    .toArray();
+  const total =
+    sql
+      .exec<{ n: number }>("SELECT count(*) AS n FROM items WHERE " + where)
+      .toArray()[0]?.n ?? 0;
+  return {
+    items: itemsOf(sql, rows.slice(0, q.first)),
+    total,
+    more: rows.length > q.first,
+  };
+}
+
+function selectItem(
+  sql: SqlStorage,
+  itemId: number,
+): Projects.ItemVal | undefined {
+  return itemsOf(
+    sql,
+    sql
+      .exec<ItemRow>(
+        "SELECT " + ITEM_COLUMNS + " FROM items WHERE item_id = ?",
+        itemId,
+      )
+      .toArray(),
+  )[0];
+}
+
+/** The item an issue or pull request already is here, if any. */
+function itemOfContent(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): number | undefined {
+  return sql
+    .exec<{ item_id: number }>(
+      "SELECT item_id FROM items WHERE repo_id = ? AND number = ?",
+      repoId,
+      number,
+    )
+    .toArray()[0]?.item_id;
+}
+
+function countItems(sql: SqlStorage): number {
+  return (
+    sql.exec<{ n: number }>("SELECT count(*) AS n FROM items").toArray()[0]
+      ?.n ?? 0
+  );
+}
+
+/** Its items not archived (GitHub's items totalCount by default). */
+function countOpenItems(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM items WHERE archived_at IS NULL",
+      )
+      .toArray()[0]?.n ?? 0
+  );
+}
+
+/** The next item id, given out once (migration 0002). */
+function takeItemId(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ last: number }>(
+      "UPDATE item_ids SET last = last + 1 WHERE one = 1 RETURNING last",
+    )
+    .toArray();
+  if (row === undefined) throw new Error("item_ids has no row");
+  return row.last;
+}
+
+/** A new item, last in order: `itemId` from takeItemId. */
+function insertItem(
+  sql: SqlStorage,
+  itemId: number,
+  c: Projects.ItemContent,
+  creator: Projects.ProjectPerson,
+  at: number,
+): number {
+  const facts = c.type === "DraftIssue" ? c.draft : c.facts;
+  const [row] = sql
+    .exec<{ item_id: number }>(
+      "INSERT INTO items (item_id, content_type, repo_id, number, facts, title, position, creator, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM items), ?, ?, ?) RETURNING item_id",
+      itemId,
+      c.type,
+      c.type === "DraftIssue" ? null : c.facts.repoId,
+      c.type === "DraftIssue" ? null : c.facts.number,
+      JSON.stringify(facts),
+      facts.title,
+      JSON.stringify(creator),
+      at,
+      at,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("item insert returned no row");
+  return row.item_id;
+}
+
+/** An issue's or pull request's facts, as told again. */
+function setFacts(
+  sql: SqlStorage,
+  itemId: number,
+  f: Projects.ContentFacts,
+  at: number,
+): void {
+  sql.exec(
+    "UPDATE items SET facts = ?, title = ?, updated_at = ? WHERE item_id = ?",
+    JSON.stringify(f),
+    f.title,
+    at,
+    itemId,
+  );
+}
+
+function setDraft(
+  sql: SqlStorage,
+  itemId: number,
+  d: Projects.DraftFacts,
+  at: number,
+): void {
+  sql.exec(
+    "UPDATE items SET facts = ?, title = ?, updated_at = ? WHERE item_id = ? AND content_type = 'DraftIssue'",
+    JSON.stringify(d),
+    d.title,
+    at,
+    itemId,
+  );
+}
+
+function setArchived(
+  sql: SqlStorage,
+  itemId: number,
+  archivedAt: number | null,
+  at: number,
+): void {
+  sql.exec(
+    "UPDATE items SET archived_at = ?, updated_at = ? WHERE item_id = ?",
+    archivedAt,
+    at,
+    itemId,
+  );
+}
+
+function touchItem(sql: SqlStorage, itemId: number, at: number): void {
+  sql.exec("UPDATE items SET updated_at = ? WHERE item_id = ?", at, itemId);
+}
+
+/**
+ * The item moves to just after `afterId`, or to the top for undefined: halfway between its new
+ * neighbors. When the gap is gone (after some fifty halvings in one place), every position is
+ * renumbered first: one statement over the object's own rows.
+ */
+function moveItem(
+  sql: SqlStorage,
+  itemId: number,
+  afterId: number | undefined,
+): void {
+  const neighbors = (): { lo: number; hi: number } => {
+    if (afterId === undefined) {
+      const first =
+        sql
+          .exec<{ p: number | null }>(
+            "SELECT min(position) AS p FROM items WHERE item_id != ?",
+            itemId,
+          )
+          .toArray()[0]?.p ?? null;
+      return { lo: (first ?? 1) - 1, hi: first ?? 1 };
+    }
+    const lo =
+      sql
+        .exec<{ position: number }>(
+          "SELECT position FROM items WHERE item_id = ?",
+          afterId,
+        )
+        .toArray()[0]?.position ?? 0;
+    const hi =
+      sql
+        .exec<{ position: number }>(
+          "SELECT position FROM items WHERE item_id != ? AND (position > ? OR (position = ? AND item_id > ?)) ORDER BY position, item_id LIMIT 1",
+          itemId,
+          lo,
+          lo,
+          afterId,
+        )
+        .toArray()[0]?.position ?? lo + 2;
+    return { lo, hi };
+  };
+  let { lo, hi } = neighbors();
+  if (!(hi - lo > 1e-9)) {
+    sql.exec(
+      "UPDATE items SET position = (SELECT n FROM (SELECT item_id AS id, row_number() OVER (ORDER BY position, item_id) AS n FROM items) WHERE id = items.item_id)",
+    );
+    ({ lo, hi } = neighbors());
+  }
+  sql.exec(
+    "UPDATE items SET position = ? WHERE item_id = ?",
+    (lo + hi) / 2,
+    itemId,
+  );
+}
+
+/** The item just before `itemId` in the Project's order; null when it's first. */
+function itemBefore(sql: SqlStorage, itemId: number): number | null {
+  return (
+    sql
+      .exec<{ item_id: number }>(
+        "SELECT b.item_id FROM items b, items i WHERE i.item_id = ? AND b.item_id != i.item_id AND (b.position < i.position OR (b.position = i.position AND b.item_id < i.item_id)) ORDER BY b.position DESC, b.item_id DESC LIMIT 1",
+        itemId,
+      )
+      .toArray()[0]?.item_id ?? null
+  );
+}
+
+function deleteItem(sql: SqlStorage, itemId: number): boolean {
+  const gone =
+    sql
+      .exec<{ item_id: number }>(
+        "DELETE FROM items WHERE item_id = ? RETURNING item_id",
+        itemId,
+      )
+      .toArray().length > 0;
+  sql.exec("DELETE FROM item_values WHERE item_id = ?", itemId);
+  return gone;
+}
+
+/** One value set, or cleared (`value` undefined). */
+function setValue(
+  sql: SqlStorage,
+  itemId: number,
+  fieldId: number,
+  value:
+    | { readonly kind: "number"; readonly number: number }
+    | {
+        readonly kind: "text" | "date" | "option" | "iteration";
+        readonly text: string;
+      }
+    | undefined,
+  at: number,
+): void {
+  if (value === undefined) {
+    sql.exec(
+      "DELETE FROM item_values WHERE item_id = ? AND field_id = ?",
+      itemId,
+      fieldId,
+    );
+    return;
+  }
+  sql.exec(
+    "INSERT INTO item_values (item_id, field_id, kind, text, number, updated_at) VALUES (?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT (item_id, field_id) DO UPDATE SET kind = excluded.kind, text = excluded.text, number = excluded.number, updated_at = excluded.updated_at",
+    itemId,
+    fieldId,
+    value.kind,
+    value.kind === "number" ? null : value.text,
+    value.kind === "number" ? value.number : null,
+    at,
+  );
+}
+
+// ---- views ----
+
+type ViewRow = {
+  view_id: number;
+  number: number;
+  name: string;
+  layout: Projects.ViewLayout;
+  filter: string | null;
+  visible_fields: string;
+  sort_by: string;
+  group_by: string;
+  vertical_group_by: string;
+  slice_by: number | null;
+  field_sums: string | null;
+  roadmap: string | null;
+  columns: string | null;
+  position: number;
+  creator: string;
+  created_at: number;
+  updated_at: number;
+};
+
+/**
+ * A view as stored (its JSON written only by this module from checked values), less any field
+ * deleted since: `fieldIds` are the Project's fields now.
+ */
+function viewOf(r: ViewRow, fieldIds: ReadonlySet<number>): Projects.ViewVal {
+  const ids = (json: string): number[] =>
+    (JSON.parse(json) as number[]).filter((id) => fieldIds.has(id));
+  const roadmap =
+    r.roadmap === null
+      ? Projects.ROADMAP_DEFAULT
+      : (JSON.parse(r.roadmap) as Projects.RoadmapSettings);
+  const kept = (id: number | null): number | null =>
+    id !== null && fieldIds.has(id) ? id : null;
+  return {
+    viewId: r.view_id,
+    number: r.number,
+    name: r.name,
+    layout: r.layout,
+    filter: r.filter,
+    visibleFields: ids(r.visible_fields),
+    sortBy: (JSON.parse(r.sort_by) as Projects.ViewSort[]).filter((s) =>
+      fieldIds.has(s.fieldId),
+    ),
+    groupBy: ids(r.group_by),
+    verticalGroupBy: ids(r.vertical_group_by),
+    sliceBy: kept(r.slice_by),
+    fieldSums: ((sums: Projects.FieldSums) => ({
+      ...sums,
+      fields: sums.fields.filter((id) => fieldIds.has(id)),
+    }))(
+      r.field_sums === null
+        ? Projects.SUMS_DEFAULT
+        : (JSON.parse(r.field_sums) as Projects.FieldSums),
+    ),
+    roadmap: {
+      ...roadmap,
+      startField: kept(roadmap.startField),
+      targetField: kept(roadmap.targetField),
+      markers: roadmap.markers.filter(
+        (m) => m.kind === "milestone" || fieldIds.has(m.fieldId),
+      ),
+    },
+    columns:
+      r.columns === null
+        ? Projects.COLUMNS_DEFAULT
+        : (JSON.parse(r.columns) as Projects.ColumnSettings),
+    position: r.position,
+    creator: person(r.creator),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+const fieldIdsOf = (sql: SqlStorage): Set<number> =>
+  new Set(
+    sql
+      .exec<{ field_id: number }>("SELECT field_id FROM fields")
+      .toArray()
+      .map((r) => r.field_id),
+  );
+
+/** Every view, in order (≤ MAX_VIEWS). */
+function selectViews(sql: SqlStorage): Projects.ViewVal[] {
+  const ids = fieldIdsOf(sql);
+  return sql
+    .exec<ViewRow>("SELECT * FROM views ORDER BY position, view_id")
+    .toArray()
+    .map((r) => viewOf(r, ids));
+}
+
+function selectView(
+  sql: SqlStorage,
+  number: number,
+): Projects.ViewVal | undefined {
+  const [row] = sql
+    .exec<ViewRow>("SELECT * FROM views WHERE number = ?", number)
+    .toArray();
+  return row === undefined ? undefined : viewOf(row, fieldIdsOf(sql));
+}
+
+function countViews(sql: SqlStorage): number {
+  return (
+    sql.exec<{ n: number }>("SELECT count(*) AS n FROM views").toArray()[0]
+      ?.n ?? 0
+  );
+}
+
+/** A new view, last, numbered after every view the Project has had. */
+function insertView(
+  sql: SqlStorage,
+  v: Omit<
+    Projects.ViewVal,
+    "viewId" | "number" | "position" | "createdAt" | "updatedAt"
+  >,
+  at: number,
+): Projects.ViewVal {
+  const next = sql
+    .exec<{ number: number; position: number }>(
+      "SELECT coalesce(max(number), 0) + 1 AS number, coalesce(max(position), 0) + 1 AS position FROM views",
+    )
+    .one();
+  // A number is never reused: the highest a deleted view held is kept in sqlite_sequence's view_id,
+  // so the number follows the larger of the two.
+  const seq =
+    sql
+      .exec<{ seq: number }>(
+        "SELECT seq FROM sqlite_sequence WHERE name = 'views'",
+      )
+      .toArray()[0]?.seq ?? 0;
+  const number = Math.max(next.number, seq + 1);
+  sql.exec(
+    "INSERT INTO views (view_id, number, name, layout, filter, visible_fields, sort_by, group_by, vertical_group_by, slice_by, field_sums, roadmap, columns, position, creator, created_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    number,
+    number,
+    v.name,
+    v.layout,
+    v.filter,
+    JSON.stringify(v.visibleFields),
+    JSON.stringify(v.sortBy),
+    JSON.stringify(v.groupBy),
+    JSON.stringify(v.verticalGroupBy),
+    v.sliceBy,
+    JSON.stringify(v.fieldSums),
+    JSON.stringify(v.roadmap),
+    JSON.stringify(v.columns),
+    next.position,
+    JSON.stringify(v.creator),
+    at,
+    at,
+  );
+  const made = selectView(sql, number);
+  if (made === undefined) throw new Error("view row missing after insert");
+  return made;
+}
+
+function updateView(sql: SqlStorage, v: Projects.ViewVal, at: number): void {
+  sql.exec(
+    "UPDATE views SET name = ?, layout = ?, filter = ?, visible_fields = ?, sort_by = ?, group_by = ?, vertical_group_by = ?, slice_by = ?, field_sums = ?, roadmap = ?, columns = ?, updated_at = ? WHERE number = ?",
+    v.name,
+    v.layout,
+    v.filter,
+    JSON.stringify(v.visibleFields),
+    JSON.stringify(v.sortBy),
+    JSON.stringify(v.groupBy),
+    JSON.stringify(v.verticalGroupBy),
+    v.sliceBy,
+    JSON.stringify(v.fieldSums),
+    JSON.stringify(v.roadmap),
+    JSON.stringify(v.columns),
+    at,
+    v.number,
+  );
+}
+
+function deleteView(sql: SqlStorage, number: number): boolean {
+  return (
+    sql
+      .exec<{ number: number }>(
+        "DELETE FROM views WHERE number = ? RETURNING number",
+        number,
+      )
+      .toArray().length > 0
+  );
+}
+
+export {
+  selectLiveItems,
+  countViews,
+  deleteView,
+  insertView,
+  selectView,
+  selectViews,
+  updateView,
+  countFields,
+  countItems,
+  countOpenItems,
+  deleteField,
+  deleteItem,
+  fieldNamed,
+  insertField,
+  insertItem,
+  insertProject,
+  itemBefore,
+  itemOfContent,
+  moveItem,
+  projectsMigrations as migrations,
+  renameField,
+  selectField,
+  selectFields,
+  selectItem,
+  selectItems,
+  selectProject,
+  setArchived,
+  setDraft,
+  setFacts,
+  takeItemId,
+  setIterations,
+  setOptions,
+  setValue,
+  touchField,
+  touchItem,
+  touchProject,
+  updateProject,
+};

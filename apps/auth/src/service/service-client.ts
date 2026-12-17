@@ -39,6 +39,23 @@ async function chargeSeal(
   return response.json<Rate.State>();
 }
 
+/**
+ * `POST /service/credential/leaked`: repo's leaked credentials, ended at the account its claim acts
+ * for (S(repo, leaked) for that account): what ended, and how many hashes named nothing live.
+ */
+async function endLeaked(
+  access: Client.ServiceAccess,
+  body: Credential.LeakedBody,
+): Promise<Credential.LeakedResult> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/credential/leaked",
+    { json: body },
+  );
+  return response.json<Credential.LeakedResult>();
+}
+
 /** `POST /service/acceptance/agents`: the acceptance interface's new agent and its token. */
 async function createAcceptanceAgent(
   access: Client.ServiceAccess,
@@ -297,6 +314,7 @@ async function disconnect(
 }
 
 export {
+  endLeaked,
   chargeSeal,
   createAcceptanceAgent,
   verifyCredential,

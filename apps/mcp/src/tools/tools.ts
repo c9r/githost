@@ -3,7 +3,6 @@
 // the agents' tools, then a supervisor's. A person's connector: its own tools, and the view tools
 // when its client draws views. Only tools whose clients exist are registered; the rest are added
 // group by group as repo's and auth's routes land (design/mcp.md, "Order"), in the gateway's order.
-import { DECISION_VIEW } from "../ui/ui.ts";
 import {
   ackDelivery,
   notifications,
@@ -41,7 +40,10 @@ import {
   setBudget,
   renewAgent,
   retireAgent,
+  reassign,
   setGoal,
+  setGrant,
+  removeFolder,
   startAgent,
   stopAgent,
   transcript,
@@ -56,27 +58,13 @@ import {
   readFile,
   search,
 } from "./code-tools.ts";
+import { archivedRefs, removeArchived } from "./archived-tools.ts";
 import { commitFiles } from "./commit-tools.ts";
 import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
-import {
-  askDecision,
-  chatDecide,
-  decide,
-  decision,
-  recordReportedDecision,
-  tellAboutDecision,
-  replyToDecision,
-} from "./decision-tools.ts";
-import {
-  showDecision,
-  showForYou,
-  showProject,
-  viewDecide,
-  viewMarkSeen,
-} from "./view-tools.ts";
+import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
-import { correctAssumption } from "./assumption-tool.ts";
+import { personSend, restartAgent } from "./connector-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
 const AGENT_TOOLS: readonly Tool[] = [
@@ -99,17 +87,12 @@ const AGENT_TOOLS: readonly Tool[] = [
   compare,
   search,
   commitFiles,
+  archivedRefs,
+  removeArchived,
   board,
   schema,
   promote,
   overlaps,
-  decision,
-  askDecision,
-  decide,
-  recordReportedDecision,
-  tellAboutDecision,
-  replyToDecision,
-  correctAssumption,
   pullRequest,
   pullFiles,
   openPullRequest,
@@ -141,38 +124,46 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   timeline,
   setGoal,
   stopAgent,
+  removeFolder,
+  setGrant,
   renewAgent,
   retireAgent,
+  reassign,
   transcript,
   budget,
   fund,
   setBudget,
 ];
 
-/** What a person's own connection sees, in the gateway's CONNECTOR_TOOLS order. */
+/**
+ * What a person's own connection sees: the record, then their agents (program#379): how each
+ * stands and what it said, talking to it, answering on an issue, and restarting one that stopped.
+ */
 const CONNECTOR_TOOLS: readonly Tool[] = [
   repos,
   programStatus,
   recordReads,
   project,
   board,
-  decision,
   search,
-  chatDecide,
+  issue,
+  comment,
+  agents,
+  agent,
+  statuses,
+  timeline,
+  personSend,
+  receipts,
+  restartAgent,
 ];
 
 /** The views' tools: listed only to a person's connection whose client draws views. */
-const VIEW_TOOLS: readonly Tool[] = [
-  showDecision,
-  viewDecide,
-  showForYou,
-  showProject,
-  viewMarkSeen,
-];
+const VIEW_TOOLS: readonly Tool[] = [showOpen, showProject, viewMarkSeen];
 
 /**
- * Every registered tool, once each: what the table's own test walks. `record` and `decide` are each
- * two tools of one name, an agent's and a connection's: no caller is listed both.
+ * Every registered tool, once each: what the table's own test walks. `record`, `send` and
+ * `start_agent` are each two tools of one name, an agent's and a connection's: no caller is listed
+ * both.
  */
 const ALL_TOOLS: readonly Tool[] = [
   ...new Set([
@@ -202,13 +193,15 @@ interface ToolDescription {
 function describe(t: Tool): ToolDescription {
   // A view's tool names its page under both keys (hosts read one or the other); an app-only one
   // is hidden from the model.
-  const page = t.resource ?? DECISION_VIEW;
+  const page = t.resource;
   const meta =
-    t.view === "show"
-      ? { ui: { resourceUri: page }, "ui/resourceUri": page }
-      : t.view === "app"
-        ? { ui: { resourceUri: page, visibility: ["app"] } }
-        : undefined;
+    page === undefined
+      ? undefined
+      : t.view === "show"
+        ? { ui: { resourceUri: page }, "ui/resourceUri": page }
+        : t.view === "app"
+          ? { ui: { resourceUri: page, visibility: ["app"] } }
+          : undefined;
   return {
     name: t.name,
     title: t.title,

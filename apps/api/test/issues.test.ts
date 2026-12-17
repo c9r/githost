@@ -276,6 +276,49 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
     ]);
   });
 
+  it("lists, adds, reorders and removes sub-issues, and reads a parent, in GitHub's shape", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const list = await call(w, "GET", PIN + "/issues/1/sub_issues", { auth });
+    expect(list.status).toBe(200);
+    const [sub] = listOf(list.body);
+    expect(field(sub, "parent_issue_url")).toBe(ORIGIN + PIN + "/issues/1");
+    const add = await call(w, "POST", PIN + "/issues/1/sub_issues", {
+      auth,
+      body: { sub_issue_id: 2 },
+    });
+    expect(add.status).toBe(201);
+    expect(field(add.body, "sub_issues_summary")).toEqual({
+      total: 1,
+      completed: 0,
+      percent_completed: 0,
+    });
+    const move = await call(w, "PATCH", PIN + "/issues/1/sub_issues/priority", {
+      auth,
+      body: { sub_issue_id: 2, after_id: 3 },
+    });
+    expect(move.status).toBe(200);
+    const both = await call(w, "PATCH", PIN + "/issues/1/sub_issues/priority", {
+      auth,
+      body: { sub_issue_id: 2, after_id: 3, before_id: 4 },
+    });
+    expect(both.status).toBe(422);
+    const remove = await call(w, "DELETE", PIN + "/issues/1/sub_issue", {
+      auth,
+      body: { sub_issue_id: 2 },
+    });
+    expect(remove.status).toBe(200);
+    const parent = await call(w, "GET", PIN + "/issues/2/parent", { auth });
+    expect(parent.status).toBe(200);
+    expect(repoCalls(w)).toEqual([
+      "GET /issues/1/sub_issues?limit=30",
+      "POST /issues/1/sub_issues",
+      "PATCH /issues/1/sub_issues/priority",
+      "DELETE /issues/1/sub_issue",
+      "GET /issues/2/parent",
+    ]);
+  });
+
   it("answers an issue's events and timeline as GitHub's: a comment is `commented` with its author as actor", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;

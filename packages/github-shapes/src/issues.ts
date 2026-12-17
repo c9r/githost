@@ -1,7 +1,7 @@
 // GitHub's issue, issue comment, label, milestone and reactions JSON (docs/api/v3.md), from Repo's
 // own values (apps/repo's Issues.Val, CommentVal, LabelVal, MilestoneVal). The Facts interfaces
 // name exactly the fields these shapes read, with Repo's names and types, so Repo's values pass.
-import { nodeId } from "./ids.ts";
+import { issueTypeNodeId, nodeId } from "./ids.ts";
 import { issueSlug } from "@githost/lib/record-page";
 import {
   actor,
@@ -59,9 +59,20 @@ export interface MilestoneFacts {
 }
 
 /** Issues.Val: an issue, or a pull request's issue part. */
+/** Where an imported issue or comment came from (Issues.ImportedFrom). */
+export interface ImportedFromFacts {
+  readonly path?: string | undefined;
+  readonly sha: string | null;
+  readonly identity: string;
+  readonly credit: "push" | "mapped" | "placeholder" | "ghost";
+  readonly mappedIn: string | null;
+}
+
 export interface IssueFacts {
   /** The file it is, for an issue file (docs/api/issues.md, "Numbers for issue files"). */
   readonly file?: FileFacts | undefined;
+  /** Where it was imported from; absent when it wasn't. */
+  readonly importedFrom?: ImportedFromFacts | undefined;
   readonly number: number;
   readonly title: string;
   readonly body: string;
@@ -84,6 +95,37 @@ export interface IssueFacts {
   readonly updatedAt: number;
   readonly closedAt: number | null;
   readonly closedBy: ActorFacts | null;
+  /** Its parent's number (sub-issues), null for none. */
+  readonly parent: number | null;
+  /** Its sub-issues, counted. */
+  readonly subIssues: { readonly total: number; readonly completed: number };
+  /** Its issue type (its owner's), null for none. */
+  readonly type: IssueTypeFacts | null;
+}
+
+/** An organization's issue type (Issues.TypeVal, IssueTypes.Val). */
+export interface IssueTypeFacts {
+  readonly typeId: number;
+  readonly name: string;
+  readonly description: string | null;
+  readonly color: string | null;
+  readonly isEnabled: boolean;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** GitHub's issue type JSON (`owner`: its organization's login). */
+export function issueTypeShape(owner: string, t: IssueTypeFacts) {
+  return {
+    id: t.typeId,
+    node_id: issueTypeNodeId(owner, t.typeId),
+    name: t.name,
+    description: t.description,
+    color: t.color,
+    created_at: iso(t.createdAt),
+    updated_at: iso(t.updatedAt),
+    is_enabled: t.isEnabled,
+  };
 }
 
 /** Issues.File, the parts shown. */
@@ -93,9 +135,44 @@ export interface FileFacts {
   readonly truncated: boolean;
 }
 
+/** Issues.MentionHeard: an agent a comment mentions, and when it heard it. */
+export interface MentionedFacts {
+  readonly accountId: number;
+  readonly heard: {
+    readonly at: number;
+    readonly session: string | null;
+  } | null;
+}
+
+/**
+ * Ours (program#379): the agents a comment mentions, and when each heard it, as on a steering note
+ * in an agent's stream. The caller's own share of them, decided before shaping; left out when none.
+ */
+export const mentionedShape = (
+  s: Shaping,
+  mentioned: readonly MentionedFacts[] | undefined,
+) =>
+  mentioned === undefined || mentioned.length === 0
+    ? {}
+    : {
+        mentioned: mentioned.map((m) => {
+          const a = s.people(m.accountId);
+          return {
+            login: a.login,
+            type: a.type,
+            read_at: m.heard === null ? null : iso(m.heard.at),
+            read_in:
+              m.heard === null || m.heard.session === null
+                ? null
+                : { session: m.heard.session, at: iso(m.heard.at) },
+          };
+        }),
+      };
+
 /** Issues.CommentVal. */
 export interface CommentFacts {
   readonly file?: FileFacts | undefined;
+  readonly importedFrom?: ImportedFromFacts | undefined;
   readonly commentId: number;
   readonly issue: number;
   readonly author: ActorFacts;
@@ -104,6 +181,7 @@ export interface CommentFacts {
   readonly createdAt: number;
   readonly updatedAt: number | null;
   readonly reach?: readonly ReachFacts[] | undefined;
+  readonly mentioned?: readonly MentionedFacts[] | undefined;
 }
 
 /** GitHub's `reactions` rollup on an issue, a comment or a review comment (`url`: the subject's). */
@@ -172,6 +250,36 @@ const githostFile = (f: FileFacts | undefined) =>
         },
       };
 
+/**
+ * githost's `imported_from` on an imported issue or comment (docs/api/issues.md, "Importing an issue
+ * file"): the commit it came from, the identity that commit named, and how githost credited it.
+ */
+const importedFromShape = (f: ImportedFromFacts | undefined) =>
+  f === undefined
+    ? {}
+    : {
+        imported_from: {
+          ...(f.path === undefined ? {} : { path: f.path }),
+          sha: f.sha,
+          identity: f.identity,
+          credit: f.credit,
+          mapped_in: f.mappedIn,
+        },
+      };
+
+/** GitHub's sub_issues_summary: the sub-issues, those closed, and the share closed, in whole percent. */
+export function subIssuesSummary(c: {
+  readonly total: number;
+  readonly completed: number;
+}) {
+  return {
+    total: c.total,
+    completed: c.completed,
+    percent_completed:
+      c.total === 0 ? 0 : Math.floor((c.completed * 100) / c.total),
+  };
+}
+
 export function issueShape(
   s: Shaping,
   i: IssueFacts,
@@ -224,7 +332,16 @@ export function issueShape(
     closed_by: i.closedBy === null ? null : actor(s, i.closedBy),
     author_association: "COLLABORATOR",
     reactions: reactionsShape(url, i.reactions),
+    ...(i.isPull
+      ? {}
+      : {
+          type: i.type === null ? null : issueTypeShape(s.repo.owner, i.type),
+          sub_issues_summary: subIssuesSummary(i.subIssues),
+          parent_issue_url:
+            i.parent === null ? null : `${api}/issues/${i.parent}`,
+        }),
     ...githostFile(i.file),
+    ...importedFromShape(i.importedFrom),
   };
 }
 
@@ -244,6 +361,8 @@ export function commentShape(s: Shaping, m: CommentFacts) {
     author_association: "COLLABORATOR",
     reactions: reactionsShape(url, m.reactions),
     ...githostFile(m.file),
+    ...importedFromShape(m.importedFrom),
     ...reachShape(s, m.reach),
+    ...mentionedShape(s, m.mentioned),
   };
 }

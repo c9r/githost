@@ -33,6 +33,8 @@ export interface Env {
   readonly TenantDomain: DomainNamespace;
   readonly InboxDomain: DomainNamespace;
   readonly RunnerQueueDomain: DomainNamespace;
+  /** repo's Projects (GitHub's Projects v2), one object per Project (`p<id>`). */
+  readonly ProjectDomain: DomainNamespace;
   /** The directory D1 (repo's): names to ids, read only (`@githost/directory/read`). */
   readonly directory: D1Like;
   /** The facts D1 (repo's): repositories' public facts, read only. */
@@ -49,6 +51,8 @@ export interface Env {
   readonly assets: AssetStore;
   /** Which upload this code is (config/workers.ts `version`): its tag is the commit deployed. */
   readonly VERSION: VersionMetadata;
+  /** The commit a deploy uploaded from, as a plain variable a secret's change keeps when the version loses its tag (lib's code-version.ts). */
+  readonly GITHOST_COMMIT?: string | undefined;
   /** web's own Ed25519 ring, `[{kid, privateJwk}]`: it signs web's service claims. */
   readonly SERVICE_KEYS: string;
   /** The image proxy's HMAC ring, JSON `[{kid, key}]` (lib/image-proxy/sign.ts). Empty: no image is proxied. */

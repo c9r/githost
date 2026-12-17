@@ -185,10 +185,72 @@ describe("REST v3 stop", () => {
     const r = await call(w, "POST", path, { auth });
     expect(r.status, JSON.stringify(r.body)).toBe(202);
     expect(r.body).toEqual({
-      stopped: { reason: "stopped", by: "mona", at: "2023-11-14T22:13:20Z" },
+      stopped: {
+        reason: "stopped",
+        by: "mona",
+        at: "2023-11-14T22:13:20Z",
+        why: "",
+      },
       session: { id: "s-1", state: "stopping" },
     });
     expect((await call(w, "DELETE", path, { auth })).status).toBe(204);
     expect((await call(w, "GET", path, { auth })).status).toBe(405);
+  });
+});
+
+describe("REST v3 remove", () => {
+  it("asks the agent's Account to remove a folder from its home, and answers the job", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const path = "/api/v3/users/mona/scout/remove";
+    const r = await call(w, "POST", path, {
+      auth,
+      body: { path: "program/.git" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body).toEqual({
+      agent: "mona/scout",
+      path: "program/.git",
+      job: "job-9",
+    });
+    const asked = w.sent.filter((s) => s.path === "/remove");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.body).toEqual({ path: "program/.git" });
+    // A path that isn't one is refused before auth is asked; only POST.
+    for (const body of [
+      {},
+      { path: "" },
+      { path: 7 },
+      { path: "x".repeat(1025) },
+    ])
+      expect((await call(w, "POST", path, { auth, body })).status).toBe(422);
+    expect(w.sent.filter((s) => s.path === "/remove")).toHaveLength(1);
+    expect((await call(w, "GET", path, { auth })).status).toBe(405);
+  });
+});
+
+describe("REST v3 an owned agent's account", () => {
+  it("is the same at /users/mona/scout as at /users/mona%2Fscout", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const joined = await call(w, "GET", "/api/v3/users/mona%2Fscout", { auth });
+    const split = await call(w, "GET", "/api/v3/users/mona/scout", { auth });
+    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+    expect(split.status, JSON.stringify(split.body)).toBe(200);
+    expect(split.body).toEqual(joined.body);
+  });
+
+  it("lists its repositories at /users/mona/scout/repos as at /users/mona%2Fscout/repos", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const joined = await call(w, "GET", "/api/v3/users/mona%2Fscout/repos", {
+      auth,
+    });
+    const split = await call(w, "GET", "/api/v3/users/mona/scout/repos", {
+      auth,
+    });
+    expect(split.status, JSON.stringify(split.body)).toBe(joined.status);
+    expect(split.status).not.toBe(404);
+    expect(split.body).toEqual(joined.body);
   });
 });

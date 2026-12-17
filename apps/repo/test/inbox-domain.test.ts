@@ -150,6 +150,8 @@ interface Fake {
   calls: string[];
   /** The timeline copies each home was sent (tenant.recordMessages). */
   recorded: { homeId: number; body: Timeline.RecordBody }[];
+  /** What the Inbox told repositories their comments' mentions were heard. */
+  mentionsHeard: { repoId: number; heard: readonly unknown[] }[];
   /** recordMessages fails: as a home that's down (500) or refuses (404); null answers. */
   recordFails: number | null;
 }
@@ -175,6 +177,7 @@ const freshFake = (): Fake => ({
   forwardFails: false,
   calls: [],
   recorded: [],
+  mentionsHeard: [],
   recordFails: null,
 });
 
@@ -229,6 +232,11 @@ const ports: Ctx.Ports = {
         { accountId },
         body,
       );
+    },
+  },
+  repo: {
+    async mentionsHeard(repoId, heard) {
+      fake.mentionsHeard.push({ repoId, heard });
     },
   },
   tenant: {
@@ -743,6 +751,101 @@ describe("the Inbox's edge", () => {
     await stranger.text();
   });
 
+  it("tells a comment's repository when the agent it mentions heard it, and in which session", async () => {
+    const name = await fresh("agent");
+    // A comment's mention (its repository's event 42), and a line that isn't a comment's event.
+    await deliver(
+      name,
+      delivery(5, { event: "r" + String(REPOS.personRepo) + ".42" }),
+    );
+    await deliver(name, delivery(6, { event: "n6" }));
+    await settle(name, 2 * 60_000);
+    expect(fake.mentionsHeard).toEqual([]);
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), session: "s-9" },
+    });
+    const send = async (path: string): Promise<unknown> => {
+      const res = await stubOf(name).fetch("https://inbox.local" + path, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + seal },
+      });
+      expect(res.status, path).toBeLessThan(300);
+      const text = await res.text();
+      return text === "" ? null : JSON.parse(text);
+    };
+    const taken = (await send("/deliveries/take")) as {
+      delivery: { deliveryId: string };
+    };
+    // Taken, not yet acknowledged: not heard.
+    await settle(name, 2 * 60_000);
+    expect(fake.mentionsHeard).toEqual([]);
+    await send("/deliveries/" + taken.delivery.deliveryId + "/ack");
+    await settle(name, 2 * 60_000);
+    expect(fake.mentionsHeard).toMatchObject([
+      {
+        repoId: REPOS.personRepo,
+        heard: [{ seq: 42, accountId: A.agent, session: "s-9" }],
+      },
+    ]);
+  });
+
+  it("keeps a person's message as a note that steers the agent, and tells its home when its session heard it", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const name = await fresh("agent");
+    fake.recorded = [];
+    fake.recordFails = null;
+    const sent = (await ok(name, "POST", "/messages", as("person"), {
+      text: "Stop after the parser lands.",
+      repoId: null,
+    })) as Inbox.MessageAnswer;
+    await settle(name, 2 * 60_000);
+    expect(
+      fake.recorded.flatMap((r) =>
+        r.body.messages.map((m) => [r.homeId, m.direction, m.steering]),
+      ),
+    ).toEqual([[A.person, "received", true]]);
+    // The agent's session takes it in: its home hears when, and in which session.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), session: "s-7" },
+    });
+    const send = async (path: string): Promise<unknown> => {
+      const res = await stubOf(name).fetch("https://inbox.local" + path, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + seal },
+      });
+      expect(res.status, path).toBeLessThan(300);
+      const text = await res.text();
+      return text === "" ? null : JSON.parse(text);
+    };
+    const taken = (await send("/deliveries/take")) as {
+      delivery: { deliveryId: string };
+    };
+    fake.recorded = [];
+    await send("/deliveries/" + taken.delivery.deliveryId + "/ack");
+    await settle(name, 2 * 60_000);
+    const heard = fake.recorded.flatMap((r) =>
+      r.body.heard.map((h) => ({ ...h, homeId: r.homeId })),
+    );
+    expect(heard).toMatchObject([
+      {
+        homeId: A.person,
+        id: sent.messageId,
+        accountId: A.agent,
+        session: "s-7",
+      },
+    ]);
+  });
+
   it("tells a message's sender when it was read, its session having taken it in, and tells no one else", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     await env.directory
@@ -928,7 +1031,13 @@ describe("the Inbox's edge", () => {
     expect(
       fake.recorded.find((r) => r.homeId === A.org)?.body.messages,
     ).toMatchObject([
-      { ...base, accountId: A.orgAgent, direction: "received" },
+      // Another owner's agent beside it isn't in its chain: not a note that steers it.
+      {
+        ...base,
+        accountId: A.orgAgent,
+        direction: "received",
+        steering: false,
+      },
     ]);
     // A seal refused (a key rotation) is asked again: the copies wait.
     fake.recorded = [];
@@ -955,6 +1064,59 @@ describe("the Inbox's edge", () => {
     await runQueue(bot);
     expect(await waiting()).toBe(0);
     fake.recordFails = null;
+  });
+
+  it("keeps a message a person sent through their connector as theirs, and takes it from an organization's owner", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, ?, ?, 'Organization', 1)",
+      )
+      .bind(A.org, LOGINS.org, LOGINS.org)
+      .run();
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'octo-bot', 'octo-bot')",
+      )
+      .bind(A.orgAgent, A.org)
+      .run();
+    const bot = await fresh("orgAgent");
+    fake.standing.set(String(A.org) + ":" + String(A.person), "owner");
+    fake.recorded = [];
+    fake.recordFails = null;
+    // The person's own id, through their Claude connector.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("person"),
+        kind: "connector",
+        credential: { kind: "connector", app: "Claude (claude.ai)" },
+      },
+    });
+    const res = await stubOf(bot).fetch("https://inbox.local/messages", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + seal,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "Pick up #379.", repoId: null }),
+    });
+    expect(res.status, await res.text()).toBe(201);
+    await settle(bot, 2 * 60_000);
+    // Kept at the agent's home, from the person: in its stream like a note sent by hand.
+    expect(
+      fake.recorded.find((r) => r.homeId === A.org)?.body.messages,
+    ).toMatchObject([
+      {
+        fromId: A.person,
+        fromKind: "user",
+        toId: A.orgAgent,
+        accountId: A.orgAgent,
+        direction: "received",
+        text: "Pick up #379.",
+      },
+    ]);
   });
 
   it("takes a message between an organization's agent and its owners, or whoever made it while they're a member", async () => {
@@ -1620,7 +1782,7 @@ describe("threads: settling, counts and reads", () => {
     }
   });
 
-  it("rings what's asked of you in two seconds, whatever slower change its subject also has", async () => {
+  it("rings a request in two seconds, whatever slower change its subject also has", async () => {
     const ask = (v: number, reason: Inbox.Reason): Inbox.Delivery =>
       delivery(7, {
         event: "q" + String(v),
@@ -1765,6 +1927,32 @@ describe("threads: settling, counts and reads", () => {
     );
     await settle(name);
     expect(await unread(name, "stranger")).toBe(0);
+  });
+
+  it("tells an invitation to a private repository its invitee can't read yet: it's what lets them in", async () => {
+    const name = await fresh("stranger");
+    const secret: Inbox.RepoRef = {
+      ...personRepo,
+      repoId: 780,
+      visibility: "private",
+    };
+    fake.readable.set(780, false);
+    await deliver(
+      name,
+      delivery(1, {
+        event: "invitation-1",
+        repo: secret,
+        reason: "invitation",
+        subject: {
+          type: "RepositoryInvitation",
+          title: "Invitation to join mona/secret",
+          url: "/api/v3/user/repository_invitations/1",
+        },
+      }),
+    );
+    // An ask: it rings in two seconds.
+    await settle(name, 2_000);
+    expect(await unread(name, "stranger")).toBe(1);
   });
 
   it("keeps a line addressed to someone who can't read it yet, and tells them once they can", async () => {
@@ -4319,12 +4507,18 @@ describe("what an agent's line says changed", () => {
     const merged = await lines(
       await fresh("agent"),
       await told((access) => {
-        PullsOps.recordMerged(access, ada, pull(access), {
-          oid: NEXT,
-          method: "squash",
-          by: ada.actor,
-          at: at + 1,
-        });
+        PullsOps.recordMerged(
+          access,
+          ada,
+          pull(access),
+          {
+            oid: NEXT,
+            method: "squash",
+            by: ada.actor,
+            at: at + 1,
+          },
+          null,
+        );
       }),
     );
     expect(merged).toEqual([["state_change", "merged"]]);
@@ -4516,16 +4710,36 @@ describe("an agent whose other acts are refused, messaging whoever answers for i
     }
   });
 
-  it("refuses a body that isn't a box", async () => {
-    const name = await fresh("person");
-    for (const body of [
-      { version: 0, box: null, at: 1 },
-      { version: 1, box: 7, at: 1 },
-      { version: 1, box: "x".repeat(64 * 1024 + 1), at: 1 },
-      { version: "1", box: null, at: 1 },
-    ])
-      expect(
-        JSON.stringify(body),
-      ).toBe(400);
+  it("sends at most RATE an hour across everyone above it, counted before anyone is woken", async () => {
+    // The count is in the agent's Inbox's memory, which outlives a test: past whatever the others sent.
+    fake.skew += 3_600_000;
+    const seal = await agentSeal("suspended");
+    for (let i = 0; i < HeldOps.RATE; i++) {
+      const res = await send(
+        i % 2 === 0 ? "i" + String(A.person) : leadInbox,
+        seal,
+        "try " + String(i),
+      );
+      expect(res.status, String(i)).toBe(201);
+      await res.text();
+    }
+    const kept = async (): Promise<number> =>
+      runInDurableObject(
+        stubOf(leadInbox),
+        (_d: InboxDomain, state: DurableObjectState) =>
+          state.storage.sql.exec("SELECT seq FROM timeline_out").toArray()
+            .length,
+      );
+    const before = await kept();
+    const past = await send(leadInbox, seal, "once more");
+    expect(past.status).toBe(429);
+    expect(Number(past.headers.get("Retry-After"))).toBeGreaterThan(3000);
+    expect(await past.json()).toMatchObject({ type: "held-rate" });
+    expect(await kept()).toBe(before);
+    // An hour on, it may ask again.
+    fake.skew += 3_600_000;
+    const later = await send(leadInbox, seal, "an hour on");
+    expect(later.status).toBe(201);
+    await later.text();
   });
 });

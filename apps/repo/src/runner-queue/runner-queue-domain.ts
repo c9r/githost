@@ -43,6 +43,10 @@ import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
+import * as UnansweredActor from "./jobs/unanswered-actor.ts";
+import * as UntakenActor from "./jobs/untaken-actor.ts";
+import * as AnswerActor from "./jobs/answer-actor.ts";
+import * as DiskOps from "./disk/disk-ops.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
 import * as OutboxSql from "./outbox/outbox-sql.ts";
 import type * as Ctx from "./runner-queue-context.ts";
@@ -68,7 +72,10 @@ const MIGRATIONS: readonly Migration[] = [
 type RunnerQueueMessage =
   | OutboxActor.Message
   | BootActor.Message
-  | ForgetActor.Message;
+  | ForgetActor.Message
+  | UntakenActor.Message
+  | AnswerActor.Message
+  | UnansweredActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -81,6 +88,12 @@ async function receive(
       return BootActor.receive(access, message);
     case "boot/forget":
       return ForgetActor.receive(access, message);
+    case "jobs/untaken":
+      return UntakenActor.receive(access, message);
+    case "jobs/answer":
+      return AnswerActor.receive(access, message);
+    case "jobs/unanswered":
+      return UnansweredActor.receive(access, message);
     default:
       throw new Error(
         "Unknown actor-queue message: " + JSON.stringify(message),
@@ -92,6 +105,9 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...OutboxActor.policies,
   ...BootActor.policies,
   ...ForgetActor.policies,
+  ...UntakenActor.policies,
+  ...AnswerActor.policies,
+  ...UnansweredActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>
@@ -110,11 +126,14 @@ class RunnerQueueDomain extends DurableObject<Env> {
   context: Ctx.Context | undefined;
   /** The ports the context carries: built once from env, or given by a test. */
   ports: Ctx.Ports | undefined;
+  /** When the runner last asked for work, ms, since this object started: `context.entity` was read before. */
+  askedAt: number | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.context = undefined;
     this.ports = undefined;
+    this.askedAt = undefined;
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -234,6 +253,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
         const answer = storage.transactionSync(() => {
           const queued = JobsOps.enqueue(context, enqueued, now);
           BootActor.queueAsk(context, now);
+          if (["start", "resume", "fresh"].includes(enqueued.spec.kind))
+            UntakenActor.queueDeadline(context, queued.jobId, now);
+          if (["stop", "retire"].includes(enqueued.spec.kind))
+            UnansweredActor.queueBound(context, queued.jobId, now);
           return queued;
         });
         this.ready(context);
@@ -242,6 +265,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
       case "GET /channel":
         return this.channel(request, context);
       case "POST /jobs/take":
+        RunnerSql.asked(context.sql, now);
+        this.askedAt = now;
         return json(
           storage.transactionSync(() => {
             // It asked for work, so its container is up: the boot is settled.
@@ -283,6 +308,13 @@ class RunnerQueueDomain extends DurableObject<Env> {
         if (out.moved.length > 0) this.ready(context);
         if (context.entity.kind === "container")
           await BootActor.renewPlace(context, now);
+        if (report.disk_free !== undefined)
+          await DiskOps.noteFree(
+            context,
+            report.disk_free,
+            report.disk_total,
+            now,
+          );
         return json(out.answer);
       }
       case "POST /ran": {
@@ -305,20 +337,37 @@ class RunnerQueueDomain extends DurableObject<Env> {
             context.entity.ownerId,
             Minutes.minutesCharge(context.entity.runnerId, ran, true),
           );
-        const moved = storage.transactionSync(() => [
-          // Before the reconcile, which would put them to sleep as if they'd finished.
-          ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
-          // A container's githostd always has the plugin: what it last said stands.
-          ...SessionsOps.reconcile(
-            context,
-            {
-              sessions: [],
-              folders: [],
-              budgets: context.entity.budgets ?? true,
-            },
-            now,
-          ).moved,
-        ]);
+        const moved = storage.transactionSync(() => {
+          // A container's githostd is gone with it, and so is any job it had taken and not answered:
+          // offered again now, with a container booted to take it, rather than left until SILENT_MS
+          // fails it ("took it and never answered") and its session is left refused. Once for each
+          // container: an end told again must not free what the next container has taken since.
+          // The next container's wait to be asked for its work starts now, not when the lease lapsed:
+          // the end is heard up to SILENT_BUSY_MS after, and it gets its own GIVE_UP_MS to boot.
+          if (
+            context.entity.kind === "container" &&
+            ran !== undefined &&
+            RunnerSql.endedFirst(context.sql, ran.start) &&
+            JobsOps.releaseHeld(context, now) > 0
+          ) {
+            BootSql.settle(context.sql);
+            BootActor.queueAsk(context, now);
+          }
+          return [
+            // Before the reconcile, which would put them to sleep as if they'd finished.
+            ...(cut === undefined ? [] : CutOps.cutOff(context, cut, now)),
+            // A container's githostd always has the plugin: what it last said stands.
+            ...SessionsOps.reconcile(
+              context,
+              {
+                sessions: [],
+                folders: [],
+                budgets: context.entity.budgets ?? true,
+              },
+              now,
+            ).moved,
+          ];
+        });
         if (moved.length > 0) this.ready(context);
         if (context.entity.kind === "container")
           await BootActor.givePlaceBack(context);
@@ -465,6 +514,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       jobs: JobsSql.selectRecent(sql, 20).map(JobsSql.stored),
       openJobs: JobsSql.countOpen(sql),
       jobsPrunedBefore: JobsSql.selectPrunedBefore(sql),
+      askedAt: this.askedAt ?? context.entity.askedAt,
     };
   }
 

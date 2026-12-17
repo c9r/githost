@@ -284,9 +284,68 @@ function recordCheck(
     },
     check.at,
   );
+  if (size?.commits === 0 && mergedByPush(access, number, check)) return true;
   if (MergeSql.selectAutoMerge(context.sql, number) !== null)
     requestAttempt(access, number, check.at);
   return true;
+}
+
+/**
+ * The base already holds every commit of the head (the engine counted none to carry): someone pushed
+ * it there themselves (a fast-forward, a merge made elsewhere, land.ts), or force-pushed the head to a
+ * commit the base has. The pull is merged, as GitHub marks it, by whoever's push made the head
+ * reachable, the later of the base's last move and the head's, at that push's time. Only while the
+ * head and the base are still what was computed, in one transaction. False, and the pull stays open,
+ * when they moved, when that push came before the pull was opened, or when githost made it for nobody.
+ */
+function mergedByPush(
+  access: Repo.ContextAccess,
+  number: number,
+  check: Merge.Check,
+): boolean {
+  const { context } = access;
+  return context.storage.transactionSync(() => {
+    const sql = context.sql;
+    const pull = PullsSql.selectRow(sql, number);
+    const issue = IssuesSql.selectRow(sql, number);
+    if (pull === undefined || issue === undefined || issue.state !== "open")
+      return false;
+    if (pull.headOid !== check.head || pull.mergedAt !== null) return false;
+    const base = fullRef(pull.baseRef);
+    if (RefsSql.select(sql, base)?.oid !== check.tip) return false;
+    const baseMove = RefsSql.selectLastMove(sql, base, check.tip);
+    // A fork's head moves in its own repository's log, not this one's.
+    const headMove =
+      pull.headRepoId === context.entity.repoId
+        ? RefsSql.selectLastMove(sql, fullRef(pull.headRef), check.head)
+        : undefined;
+    const move =
+      headMove !== undefined &&
+      (baseMove === undefined || headMove.seq > baseMove.seq)
+        ? headMove
+        : baseMove;
+    // Opened already reachable (no push since made it so), or moved by githost for nobody.
+    if (move === undefined || move.at < issue.createdAt) return false;
+    const by = move.by;
+    if (by === undefined) return false;
+    const acting: Issues.Acting = recorded({
+      actor: by,
+      // It pushed here, so it could write; what it is here otherwise isn't asked.
+      role: "write",
+      relation:
+        by.accountId === context.entity.ownerId ? "owner" : "collaborator",
+      act: ActsSql.select(sql, move.act),
+    });
+    PullsOps.recordMerged(
+      access,
+      acting,
+      number,
+      { at: move.at, by, oid: check.tip, method: "merge" },
+      null,
+    );
+    merged(access, number);
+    return true;
+  });
 }
 
 // ---- what the pulls' routes and MergePath call, inside their cause's transaction ----

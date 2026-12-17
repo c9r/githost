@@ -11,6 +11,9 @@ import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import migration0003 from "../../migrations/session/0003-wake-refused.sql";
 import migration0004 from "../../migrations/session/0004-mod-start.sql";
 import migration0005 from "../../migrations/session/0005-listed-goal.sql";
+import migration0006 from "../../migrations/session/0006-waits-until.sql";
+import migration0007 from "../../migrations/session/0007-moment-told.sql";
+import migration0008 from "../../migrations/session/0008-prepare.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -21,12 +24,15 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 3, name: "wake-refused", sql: migration0003 },
   { aspect: "session", version: 4, name: "mod-start", sql: migration0004 },
   { aspect: "session", version: 5, name: "listed-goal", sql: migration0005 },
+  { aspect: "session", version: 6, name: "waits-until", sql: migration0006 },
+  { aspect: "session", version: 7, name: "moment-told", sql: migration0007 },
+  { aspect: "session", version: 8, name: "prepare", sql: migration0008 },
 ];
 
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
-  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause";
+  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -103,6 +109,64 @@ function selectOpen(
   return row === undefined ? undefined : Session.fromRow(row);
 }
 
+/** The agent's newest session, of those kept, whatever its state. */
+function selectNewest(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/**
+ * The session an agent's calls through githost's own door are: its newest whose calls it counts. One
+ * that has ended still takes what its last calls cost.
+ */
+function selectLastMetered(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? AND s.metered = 1 ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/**
+ * What a session was doing at `at`, by its own clock: nothing changes when something newer said
+ * otherwise, and since when moves only when the activity does. Whether it did.
+ */
+function setActivity(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  said: { readonly state: Session.Activity; readonly at: number },
+  now: number,
+): boolean {
+  const [moved] = sql
+    .exec<{ moved: number }>(
+      "UPDATE Session SET activitySince = CASE WHEN activity IS ?1 THEN activitySince ELSE ?2 END, " +
+        "activity = ?1, activityAt = ?3 " +
+        "WHERE accountId = ?4 AND id = ?5 AND (activityAt IS NULL OR activityAt <= ?3) RETURNING activitySince = ?2 AS moved",
+      said.state,
+      now,
+      said.at,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
+  return moved?.moved === 1;
+}
+
 /** When the agent's last session ended, of those kept; null when none has. */
 function selectLastEnded(sql: SqlStorage, accountId: number): number | null {
   return sql
@@ -111,6 +175,21 @@ function selectLastEnded(sql: SqlStorage, accountId: number): number | null {
       accountId,
     )
     .one().endedAt;
+}
+
+/** The agent's newest session that ran: a conversation was started in it. */
+function selectLastRan(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? AND s.nativeId IS NOT NULL ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
 }
 
 /** A page of the agent's sessions, newest first, started before `before` when given. */
@@ -143,7 +222,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -422,6 +501,43 @@ function setWakeRefused(
     .toArray();
 }
 
+/** Asleep until `until` on its owner's Claude limit; null once that's over, or it ran. */
+/**
+ * Mark that the home has been told a moment of this session; true when it hadn't been before. One
+ * write, which a second call finds already done.
+ */
+function markMomentTold(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  at: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE Session SET momentToldAt = ? WHERE accountId = ? AND id = ? AND momentToldAt IS NULL RETURNING id",
+        at,
+        ref.accountId,
+        ref.id,
+      )
+      .toArray().length > 0
+  );
+}
+
+function setWaitsUntil(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  until: number | null,
+): void {
+  sql
+    .exec(
+      "UPDATE Session SET waitsUntil = ? WHERE accountId = ? AND id = ? RETURNING id",
+      until,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
+}
+
 /** Put a renewed session back as it was (its renew undone): only from stopping. */
 function revertSession(
   sql: SqlStorage,
@@ -481,6 +597,131 @@ function upsertGuide(
       set.by,
     )
     .toArray();
+}
+
+/**
+ * A session's start or recast still being prepared from the agent's queue (session/prepare): the
+ * role whose guide is still to be read, as `by` may, then a start's runner job (JSON, as the ops
+ * write it). Gone once both are done.
+ */
+interface SessionPrepare {
+  readonly session: string;
+  readonly byId: number;
+  readonly byLogin: string;
+  /** The role whose guide is still to be read; undefined once read, or when there's none. */
+  readonly role:
+    | { readonly program: string; readonly role: string }
+    | undefined;
+  /** The runner job still to queue, JSON; undefined for a recast, or once queued. */
+  readonly job: string | undefined;
+  /** A recast asked at this time, whose line and wake follow its guide; undefined for a start. */
+  readonly recast: { readonly at: number; readonly was: string } | undefined;
+  readonly askedAt: number;
+  readonly giveUpAt: number;
+}
+
+type SessionPrepareRow = {
+  readonly session: string;
+  readonly byId: number;
+  readonly byLogin: string;
+  readonly role: string | null;
+  readonly program: string | null;
+  readonly job: string | null;
+  readonly recastAt: number | null;
+  readonly recastWas: string | null;
+  readonly askedAt: number;
+  readonly giveUpAt: number;
+};
+
+/** The session's preparation still to do, if any. */
+function selectPrepare(
+  sql: SqlStorage,
+  ref: Session.Ref,
+): SessionPrepare | undefined {
+  const row = sql
+    .exec<SessionPrepareRow>(
+      "SELECT session, byId, byLogin, role, program, job, recastAt, recastWas, askedAt, giveUpAt " +
+        "FROM SessionPrepare WHERE accountId = ? AND session = ?",
+      ref.accountId,
+      ref.id,
+    )
+    .toArray()[0];
+  if (row === undefined) return undefined;
+  return {
+    session: row.session,
+    byId: row.byId,
+    byLogin: row.byLogin,
+    role:
+      row.role === null || row.program === null
+        ? undefined
+        : { program: row.program, role: row.role },
+    job: row.job ?? undefined,
+    recast:
+      row.recastAt === null
+        ? undefined
+        : { at: row.recastAt, was: row.recastWas ?? "" },
+    askedAt: row.askedAt,
+    giveUpAt: row.giveUpAt,
+  };
+}
+
+/** Write the session's preparation as it stands now (a new one, or what's left of one). */
+function upsertPrepare(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  p: SessionPrepare,
+): void {
+  sql.exec(
+    "INSERT INTO SessionPrepare (accountId, session, byId, byLogin, role, program, job, recastAt, " +
+      "recastWas, askedAt, giveUpAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT (accountId, session) DO UPDATE SET byId = excluded.byId, byLogin = excluded.byLogin, " +
+      "role = excluded.role, program = excluded.program, job = excluded.job, " +
+      "recastAt = excluded.recastAt, recastWas = excluded.recastWas, askedAt = excluded.askedAt, " +
+      "giveUpAt = excluded.giveUpAt",
+    ref.accountId,
+    ref.id,
+    p.byId,
+    p.byLogin,
+    p.role?.role ?? null,
+    p.role?.program ?? null,
+    p.job ?? null,
+    p.recast?.at ?? null,
+    p.recast?.was ?? null,
+    p.askedAt,
+    p.giveUpAt,
+  );
+}
+
+/** The session's preparation done, or let go. */
+function deletePrepare(sql: SqlStorage, ref: Session.Ref): void {
+  sql.exec(
+    "DELETE FROM SessionPrepare WHERE accountId = ? AND session = ?",
+    ref.accountId,
+    ref.id,
+  );
+}
+
+/** The start key a start by hand recorded on the session; undefined for any other. */
+function selectStartKey(sql: SqlStorage, ref: Session.Ref): string | undefined {
+  return (
+    sql
+      .exec<{ startKey: string | null }>(
+        "SELECT startKey FROM Session WHERE accountId = ? AND id = ?",
+        ref.accountId,
+        ref.id,
+      )
+      .toArray()[0]?.startKey ?? undefined
+  );
+}
+
+/** Record what a start by hand was asked (session-ops.ts startKey). */
+function setStartKey(sql: SqlStorage, ref: Session.Ref, key: string): void {
+  sql.exec(
+    "UPDATE Session SET startKey = ? WHERE accountId = ? AND id = ?",
+    key,
+    ref.accountId,
+    ref.id,
+  );
 }
 
 /** A session's role cleared: it runs with no guide. */
@@ -790,7 +1031,13 @@ export type {
   SessionMove as Move,
   SessionPruned as Pruned,
 };
+export type { SessionPrepare as Prepare };
 export {
+  deletePrepare,
+  selectPrepare,
+  selectStartKey,
+  setStartKey,
+  upsertPrepare,
   selectRenewedBy,
   sessionMigrations as migrations,
   advanceMoveSeq,
@@ -811,6 +1058,8 @@ export {
   deleteUnstarted,
   revertSession as revert,
   selectLastEnded,
+  selectNewest,
+  selectLastRan,
   selectListed,
   selectLive,
   selectOpen,
@@ -819,6 +1068,8 @@ export {
   setGoal,
   setResumed,
   setWakeRefused,
+  markMomentTold,
+  setWaitsUntil,
   upsertGuide,
   upsertListed,
   writeCompact,

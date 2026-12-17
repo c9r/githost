@@ -13,6 +13,9 @@
 //   PUT    /internal/packs/<key>/uploads/<id>/<n>        part n (1-based, at most PART) → {partNumber, etag}
 //   POST   /internal/packs/<key>/uploads/<id>/complete   [{partNumber, etag}] → 201
 //   DELETE /internal/packs/<key>/uploads/<id>            abort
+//   PUT    /internal/flights/<repo>/<hash>/<n|failed>    a flight's part (at most PART), or its
+//                                                         failed marker (crates/engine flight.rs)
+//   DELETE /internal/flights/<repo>/<hash>/<n|failed>    one, once its followers are done
 // A pack's index uses the same routes at its own key, `<repo>/<id>.idx` (packstore.ts validIndexKey).
 // Search index segments use the same five routes at /internal/search/<repo>/<name>.seg; the R2 key
 // is the path after /internal/. CI keys too, at /internal/ci/<repo>/…, each opened by its own key
@@ -48,6 +51,7 @@ import {
   validPackKey,
   validReachKey,
 } from "./packstore.ts";
+import { readerMay } from "./reader-egress.ts";
 import { startOwned } from "./uploads.ts";
 
 /** Search segment keys, after `search/`: `<repo>/<name>.seg`. */
@@ -108,6 +112,15 @@ const notFound = (): Response => new Response("not found\n", { status: 404 });
 const json = (v: unknown, status = 200): Response =>
   Response.json(v, { status });
 
+/**
+ * What EngineDomain gives each Container start (EngineEgress's props): the repository it serves; or,
+ * for a reader's (engine-reader.ts), `reader`: any repository's, reads only.
+ */
+export interface EgressProps {
+  readonly repo?: string | undefined;
+  readonly reader?: boolean | undefined;
+}
+
 /** The EngineDomain that owns a repository's multipart uploads (uploads.ts). */
 export interface UploadOwner {
   /** Started: abort at `until` unless it ends first. */
@@ -131,6 +144,11 @@ export interface EgressContext {
   secrets: EngineSecrets;
   /** The repository this Container start serves (the entrypoint's props); undefined: any. */
   repo: string | undefined;
+  /**
+   * A reader's Container (engine-reader.ts): any repository's packs under the call's token, and
+   * reads of them only: no write, no tmp, no upload, no import, search or CI object.
+   */
+  readOnly?: boolean | undefined;
   now: number;
 }
 
@@ -150,11 +168,15 @@ export async function egress(
   if (
     scope === undefined ||
     (c.repo !== undefined && scope.w !== c.repo) ||
-    !/^\/internal\/(packs|search|imports|ci)\//.test(url.pathname)
+    !/^\/internal\/(packs|search|imports|ci|flights)\//.test(url.pathname)
   )
+    return forbidden();
+  if (c.readOnly === true && !readerMay(req.method, url.pathname))
     return forbidden();
   if (url.pathname.startsWith("/internal/ci/"))
     return ciEgress(req, url, scope, c);
+  if (url.pathname.startsWith("/internal/flights/"))
+    return flightEgress(req, url, scope, c);
   /**
    * Writes only under the call's own repository's prefix, lasting ones only with `p`; reads there,
    * or under a granted prefix.
@@ -214,6 +236,58 @@ export async function egress(
     part,
     contentType: undefined,
   });
+}
+
+/**
+ * A flight's part: `flights/<repo>/<hash>/<n>` (n < 40) or `…/failed` (program
+ * projects/platform/notebooks/clone-via-r2.md). Put and deleted, never read here (the Worker reads
+ * them from R2 itself), and only under the call's own repository: a reader's token names the
+ * repository it serves, a writer's its own. Not lasting (no `p` needed): nothing a repository lists,
+ * and R2's lifecycle rule on `flights/` takes what's left.
+ */
+const FLIGHT_PATH =
+  /^\/internal\/flights\/([^/]+)\/([0-9a-f]{64})\/([0-9]|[1-3][0-9]|failed)$/;
+
+async function flightEgress(
+  req: Request,
+  url: URL,
+  scope: EgressClaims,
+  c: EgressContext,
+): Promise<Response> {
+  const m = FLIGHT_PATH.exec(url.pathname);
+  if (m === null) return notFound();
+  const [, repo, hash, name] = m;
+  if (repo === undefined || hash === undefined || name === undefined)
+    return notFound();
+  if (repo !== scope.w) return forbidden();
+  const key = `flights/${repo}/${hash}/${name}`;
+  if (req.method === "DELETE") {
+    await c.packs.delete(key);
+    return new Response(null, { status: 204 });
+  }
+  if (req.method !== "PUT") return notFound();
+  const len = Number(req.headers.get("content-length"));
+  if (req.body === null || !(len > 0 && len <= PART))
+    return new Response(
+      `body of 1..${String(PART)} bytes with a length required\n`,
+      {
+        status: 411,
+      },
+    );
+  // The last part says the pack's length and trailer, which the follower checks.
+  const total = req.headers.get("x-githost-flight-total");
+  const trailer = req.headers.get("x-githost-flight-trailer");
+  const last =
+    total !== null &&
+    /^\d{1,15}$/.test(total) &&
+    trailer !== null &&
+    /^[0-9a-f]{40}$/.test(trailer);
+  await c.packs.put(
+    key,
+    req.body,
+    last ? { customMetadata: { total, trailer } } : {},
+  );
+  return new Response(null, { status: 201 });
 }
 
 /** Where one request lands: its R2 key, and the multipart upload's id and part, if it's one's. */

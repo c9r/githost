@@ -10,11 +10,11 @@ import {
   client,
   exportAccounts,
   exportRepo,
+  regrant,
   restoreAll,
   restoreRepo,
   verifyExport,
 } from "../../scripts/backup.ts";
-import type { Client } from "../../scripts/backup.ts";
 import type { Manifest, SeedPrincipal } from "./seed.ts";
 import { compare, snapshot } from "./snapshot.ts";
 import type { Snapshot } from "./snapshot.ts";
@@ -34,15 +34,6 @@ interface AccountLine {
     | undefined;
 }
 
-/** The seed's grants on upa (seed.ts): a restore keeps the target's access, so they're granted again. */
-const GRANTS: Record<string, string> = {
-  ada: "admin",
-  "acceptance-agents/bot-a": "push",
-  "hal/bot-b": "push",
-  hal: "push",
-  "acceptance-agents/rot": "pull",
-};
-
 /**
  * What legitimately differs in a restored copy, beside its name: its own repository id, its
  * webhooks (switched off by a restore; their secrets stay behind), and when it was last written.
@@ -59,6 +50,8 @@ const DIFFERS = [
   /\.node_id$/,
   /\.check_suite_node_id$/,
   /^repos\.upa\.(hooks|hook)\b/,
+  // A saved key comes back still sealed, and says so (program#364): restoredKeys checks it.
+  /^repos\.upa\.keys\.[^.]+\.restored$/,
   /\.(pushed_at|updated_at)$/,
 ];
 
@@ -123,6 +116,23 @@ function upTo(s: string, sep: string): string {
   return i < 0 ? s : s.slice(0, i);
 }
 
+/** A copy's keys each say they came back from a backup, as the original's don't. */
+function restoredKeys(
+  where: string,
+  want: Record<string, unknown>,
+  got: Record<string, unknown>,
+): string[] {
+  const keysOf = (r: Record<string, unknown>) =>
+    (r.keys ?? {}) as Record<string, { restored?: unknown }>;
+  return Object.entries(keysOf(want)).flatMap(([name, k]) =>
+    k.restored === false && keysOf(got)[name]?.restored === true
+      ? []
+      : [
+          `${where}: key ${name} restored ${String(keysOf(got)[name]?.restored)}, the original's ${String(k.restored)}`,
+        ],
+  );
+}
+
 function differences(
   want: Record<string, unknown>,
   got: Record<string, unknown>,
@@ -150,6 +160,8 @@ export async function exportRestoreCheck({
     base: string;
     admin: string;
     adminSession: string;
+    /** Its ACCEPTANCE_TOKEN, for /acceptance/*. */
+    acceptance: string;
     stop: () => Promise<void>;
   }>;
 }): Promise<string[]> {
@@ -174,40 +186,12 @@ export async function exportRestoreCheck({
   const bad = await verifyExport(dir);
   if (bad.length > 0) return [`the export isn't whole: ${bad.join("; ")}`];
 
-  // A person (or an agent no one here owns) is invited, and accepts with their own token (threat review H6).
-  const grant = async (
-    cl: Client,
-    name: string,
-    at: string,
-    principals: Record<string, SeedPrincipal>,
-  ) => {
-    for (const [who, permission] of Object.entries(GRANTS)) {
-      // GitHub's answer: 201 with the invitation for a person, 204 (no body) for an agent added at once.
-      const r = await cl.json<{ id?: number | undefined } | null>(
-        "PUT",
-        `/api/v3/repos/acceptance/${name}/collaborators/${encodeURIComponent(who)}`,
-        { body: { permission } },
-      );
-      if (r?.id === undefined) continue;
-      // A person accepts their own; an agent's owner accepts for it (H6).
-      const accepter = who.includes("/")
-        ? who.slice(0, who.lastIndexOf("/"))
-        : who;
-      const invited = Object.values(principals).find(
-        (p) => p.name === accepter,
-      );
-      if (invited === undefined)
-        throw new Error(`the manifest has no principal ${who}`);
-      await client(at, invited.token).json(
-        "PATCH",
-        `/api/v3/user/repository_invitations/${String(r.id)}`,
-      );
-    }
-  };
-
   // The same instance, a new name.
+  // As restore-all does: an administrator's restore makes the repository with no role for them, and
+  // grants its export's collaborators and teams again through the admin route (scripts/backup.ts).
   await restoreRepo(c, dir, "upa-copy");
-  await grant(c, "upa-copy", base, manifest.principals);
+  for (const f of await regrant(c, dir, "acceptance/upa-copy"))
+    problems.push(`regranting upa-copy: ${JSON.stringify(f)}`);
   const same = await snapshot({
     base,
     admin,
@@ -217,18 +201,36 @@ export async function exportRestoreCheck({
   if (want === undefined) throw new Error("the original's snapshot has no upa");
   for (const d of differences(want, asOriginal(same, "upa-copy")))
     problems.push(`restored on the same instance: ${d}`);
+  problems.push(
+    ...restoredKeys(
+      "restored on the same instance",
+      want,
+      asOriginal(same, "upa-copy"),
+    ),
+  );
 
   // Sign-in as a backup carries it: a person with a linked identity (no secret), the instance's
   // name and join policy, and invites, one used up by that person's identity.
-  await c.json("POST", "/api/users", { body: { login: "upid" } });
+  // A person, made as the seed makes them (an administrator's POST /api/principals), with no token.
+  await c.json("POST", "/api/principals", {
+    body: { name: "upid", kind: "user", admin: false, token: false },
+  });
   await c.json("PUT", "/api/admin/instance", {
     body: { name: "Upgrade test" },
   });
   await c.json("PUT", "/api/admin/signin", {
     body: { join: "domains", domains: ["example.com"], verifiedEmail: true },
   });
+  // upid's invite, already used by upid, as a restore gives it (by logins: docs/selfhost/backup.md),
+  // since nobody signs up here. later@example.com's stays open, so the export has one of each.
   await c.json("POST", "/api/admin/signin/invites", {
-    body: { email: "upid@example.com" },
+    body: {
+      email: "upid@example.com",
+      invitedBy: "root",
+      createdAt: 1_700_000_000_000,
+      usedBy: "upid",
+      usedAt: 1_700_000_050_000,
+    },
   });
   await c.json("POST", "/api/admin/signin/invites", {
     body: { email: "later@example.com" },
@@ -262,6 +264,13 @@ export async function exportRestoreCheck({
     body: { name: "tr-lead" },
   });
   const trLead = made(lead, "hal", "tr-lead");
+  // An agent a person made holds only the roles it's given (docs/api/accounts.md), so tr-lead reads
+  // upa only once it has a role there; the backup's grants carry it, and regrant gives it back.
+  await c.json(
+    "PUT",
+    `/api/admin/repos/${encodeURIComponent("acceptance/upa")}/grants/${encodeURIComponent(trLead)}`,
+    { body: { role: "read" } },
+  );
   const leadC = client(base, lead.token);
   const trKid = made(
     await leadC.json<Made>("POST", "/api/v3/user/agents", {
@@ -324,7 +333,24 @@ export async function exportRestoreCheck({
   try {
     const o = client(other.base, other.admin);
     const signedIn = client(other.base, other.adminSession);
+    // The acceptance interface's own accounts aren't restored: it makes them, as on any instance
+    // that serves it, and its first agent brings its org into being for upa to restore under.
+    const iface = client(other.base, other.acceptance);
+    const fromInterface = new Map<string, string>();
+    const byInterface = async (login: string): Promise<string> => {
+      const had = fromInterface.get(login);
+      if (had !== undefined) return had;
+      const { token } = await iface.json<{ token: string }>(
+        "POST",
+        "/acceptance/agents",
+        { body: { name: login.slice(login.lastIndexOf("/") + 1) } },
+      );
+      fromInterface.set(login, token);
+      return token;
+    };
+    await byInterface("acceptance-agents/bot-a");
     const r = await restoreAll(o, all);
+    const leftOut = new Set(r.accounts?.leftOut ?? []);
     for (const f of r.failed)
       problems.push(`restore-all: ${JSON.stringify(f)}`);
     for (const name of b.done)
@@ -345,7 +371,14 @@ export async function exportRestoreCheck({
       lines(join(work, "accounts-other.jsonl")).map((a) => [a.login, a]),
     );
     for (const a of lines(join(all, "accounts.jsonl")))
-      if (!theirs.has(a.login))
+      // Left out (the interface's own), or there already (root, who claimed each instance): neither
+      // is the backup's to set.
+      if (
+        leftOut.has(a.login) ||
+        r.accounts?.existing.includes(a.login) === true
+      )
+        continue;
+      else if (!theirs.has(a.login))
         problems.push(`accounts: ${a.login} not restored`);
       else if (strip(a) !== strip(theirs.get(a.login)!))
         problems.push(
@@ -427,6 +460,9 @@ export async function exportRestoreCheck({
           { body: { login: p.name } },
         );
         token = (await signInByLink(other.base, url, p.name, p.name)).token;
+      } else if (leftOut.has(p.name)) {
+        // The interface's own agent: the interface made it here, and gives its token.
+        token = await byInterface(p.name);
       } else {
         const at = p.name.lastIndexOf("/");
         const path = `/api/v3/agents/${encodeURIComponent(p.name.slice(0, at))}/${encodeURIComponent(p.name.slice(at + 1))}`;
@@ -455,12 +491,17 @@ export async function exportRestoreCheck({
       throw new Error("the other instance's snapshot has no upa");
     for (const d of differences(want, thereUpa))
       problems.push(`restored on another instance: ${d}`);
-    // An org repository's team grant came back by slug (regrant).
-    const svc = await o.json<{ repo: string }[]>(
-      "GET",
-      "/api/orgs/uporg/teams/core/repos",
+    problems.push(
+      ...restoredKeys("restored on another instance", want, thereUpa),
     );
-    if (!svc.some((x) => x.repo.toLowerCase() === "uporg/svc"))
+    // An org repository's team grant came back by slug (regrant).
+    // Read as hal, uporg's owner: an administrator who isn't a member sees no org's teams.
+    const halThere = principals.hal;
+    if (halThere === undefined) throw new Error("no restored principal hal");
+    const svc = await client(other.base, halThere.token).json<
+      { full_name: string }[]
+    >("GET", "/api/v3/orgs/uporg/teams/core/repos");
+    if (!svc.some((x) => x.full_name.toLowerCase() === "uporg/svc"))
       problems.push(
         `restored on another instance: team core has no grant on uporg/svc (${JSON.stringify(svc)})`,
       );

@@ -4,6 +4,8 @@
 //
 // - `POST …` → 201 Manifest: the directory, RepoDomain. 2 subrequests.
 // - `GET …/:id`, `DELETE …/:id`, `GET …/:id/tables/:table?after=` → the directory, RepoDomain. 2.
+// - `GET …/:id/keys/:part?after=` → the directory, RepoDomain (its directory read and the keys object
+//   are the Domain's, export-keys.ts). 2.
 // - `GET …/:id/objects?prefix=i&cursor=` → ObjectsPage: the directory, RepoDomain (the manifest), one
 //   R2 list of at most OBJECTS_PAGE (B-4). 3.
 // - `GET …/:id/object?path=` → the bytes: the directory, RepoDomain (the manifest), one R2 get, a

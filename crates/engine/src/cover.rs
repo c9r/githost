@@ -1,17 +1,29 @@
-//! A clone's cover (program design/clone-cover.md): one pack of everything the advertised refs reach,
-//! built as a job and stored at `key` in R2, so every full clone the live packs can't stream as they
-//! are streams it from stored bytes instead of having the engine build a pack per clone.
+//! A clone's cover (program design/clone-cover.md, design/cover-base.md): a pack built as a job and
+//! stored at `key` in R2, so every full clone the live packs can't stream as they are streams stored
+//! bytes instead of having the engine build a pack per clone. A clone streams two:
 //!
-//! The pack is written into an `Upload` as it is made: the disk holds nothing beyond the live packs,
-//! and memory holds the count and one part (UPLOAD_PART), as a clone the engine serves does. No
-//! index is stored: nothing reads a cover but repo's concat, which copies its entries as they are.
+//! - a **base**, everything the default branch reached when it was built (`index`: its pack index is
+//!   stored beside it, `<repo>/cover-<name>.idx`, for the rests built on it), which no other ref's
+//!   moving touches;
+//! - a **rest**, what the advertised refs reach beyond the base's tip (`haves`), leaving out whatever
+//!   the base holds (`exclude`, by the base's index), so the two streamed back to back are one pack
+//!   with no object twice: `git index-pack --strict` refuses a duplicate. A rest of no base is a
+//!   whole cover, everything the refs reach.
+//!
+//! Neither is thin: a delta whose base isn't written is written whole (write_counts), so concat can
+//! join them as they are. The pack is written into an `Upload` as it is made: the disk holds nothing
+//! beyond the live packs and, for a base, its index; memory holds the count, one part (UPLOAD_PART),
+//! and for a base each entry's index line.
 
 use std::io::Write;
 
 use gix::ObjectId;
 use serde::Deserialize;
 
-use crate::{Cfg, Res, Upload, ensure_packs, odb, valid_cover_key, write_pack_between};
+use crate::{
+    Cfg, FetchSpec, Indexed, Res, Upload, ensure_packs, filter, odb, ranged, unique_id, upload,
+    valid_cover_key, write_idx, write_pack_with,
+};
 
 #[derive(Deserialize)]
 struct CoverReq {
@@ -20,6 +32,15 @@ struct CoverReq {
     roots: Vec<String>,
     /// Where it is stored: `<repo>/cover-<name>.pack`.
     key: String,
+    /// A rest's: its base's tip, whose history the base holds.
+    #[serde(default)]
+    haves: Vec<String>,
+    /// A base's: its index is stored beside it.
+    #[serde(default)]
+    index: bool,
+    /// A rest's: its base's key, whose index lists what isn't written again.
+    #[serde(default)]
+    exclude: Option<String>,
 }
 
 /// What a writer passed on, and the pack header's object count once 12 bytes have gone by.
@@ -53,24 +74,67 @@ impl<W: Write> Counted<W> {
     }
 }
 
-/// The `cover` job: the pack of everything `roots` reach, stored at `key`. → `{key, objects, bytes}`.
+fn oids(hex: &[String], what: &str) -> Res<Vec<ObjectId>> {
+    let mut ids = Vec::with_capacity(hex.len());
+    for id in hex {
+        ids.push(
+            ObjectId::from_hex(id.as_bytes()).map_err(|_| format!("{what} isn't an object id"))?,
+        );
+    }
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// The spec of a cover: `wants` less what `haves` reach, as a fetch's.
+fn spec_of(wants: Vec<ObjectId>, haves: Vec<ObjectId>) -> FetchSpec {
+    FetchSpec {
+        wants,
+        common: haves,
+        client_shallow: std::collections::HashSet::new(),
+        deepen: None,
+        filter: filter::Filter::default(),
+        tags: Vec::new(),
+    }
+}
+
+/// The `cover` job: the pack of what `roots` reach beyond `haves`, less what `exclude`'s index lists,
+/// stored at `key`, with its index beside it when `index`. → `{key, objects, bytes, ms}`, `ms`
+/// its time filling packs, waiting for the gate and building.
 pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let r: CoverReq = serde_json::from_slice(body)?;
     if !valid_cover_key(&r.key, repo) {
         return Err(format!("{} isn't a cover's key", r.key).into());
     }
-    let mut wants = Vec::with_capacity(r.roots.len());
-    for id in &r.roots {
-        wants.push(ObjectId::from_hex(id.as_bytes()).map_err(|_| "a root isn't an object id")?);
+    if let Some(base) = &r.exclude
+        && (!valid_cover_key(base, repo) || r.index)
+    {
+        return Err(format!("{base} isn't a base this cover can be built on").into());
     }
-    wants.sort();
-    wants.dedup();
+    let wants = oids(&r.roots, "a root")?;
     if wants.is_empty() {
         return Err("a cover of nothing".into());
     }
+    let haves = oids(&r.haves, "a have")?;
     let t = std::time::Instant::now();
     let _using = ensure_packs(cfg, repo, &r.packs)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
     let db = odb(cfg, repo)?;
+    // The base's index, fetched once and kept as receives keep theirs (ranged.rs).
+    let base = match &r.exclude {
+        Some(b) => {
+            Some(ranged::index(cfg, repo, b)?.ok_or_else(|| format!("the base {b} has no index"))?)
+        }
+        None => None,
+    };
+    let held = |id: &ObjectId| base.as_ref().is_some_and(|idx| idx.lookup(id).is_some());
+    // The gate (flight.rs), once the fill has given its permit back: a cover is a whole clone's
+    // pack, weighed as one. A job, so it waits as long as it takes.
+    let filled = t.elapsed();
+    let _permit = crate::flight::builds().admit_job(crate::flight::build_weight(crate::flight::objects_in(
+        &crate::objects_dir(cfg, repo).join("pack"),
+    )))?;
+    let admitted = t.elapsed();
     let up = Upload::new(
         cfg,
         &format!("{}/internal/packs/{}", cfg.gateway, r.key),
@@ -80,23 +144,209 @@ pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value
         inner: std::io::BufWriter::with_capacity(1 << 16, up),
         head: Vec::new(),
     };
-    write_pack_between(&db, &wants, &[], &mut out)?;
+    // Every cover stores its index beside it, a base's and a rest's: whatever is ever named in a
+    // grant has one in R2, so no engine indexes it from scratch (engine-reads.md I1).
+    let mut entries: Vec<Indexed> = Vec::new();
+    let mut built = crate::Built::default();
+    let skip: Option<&dyn Fn(&ObjectId) -> bool> = if base.is_some() { Some(&held) } else { None };
+    let checksum = write_pack_with(
+        &db,
+        &spec_of(wants.clone(), haves),
+        None,
+        skip,
+        Some(&mut entries),
+        &mut out,
+        &mut built,
+    )?;
     out.flush()?;
     let objects = out.objects()?;
     let up = out.inner.into_inner().map_err(|e| e.error().to_string())?;
     let bytes = up.finish()?;
+    store_index(cfg, &r.key, &mut entries, &checksum)?;
     eprintln!(
-        "cover {repo}: {objects} objects, {bytes} bytes from {} roots in {:?}",
+        "cover {repo}: {objects} objects, {bytes} bytes from {} roots{}{} in {:?}",
         wants.len(),
+        if r.index { ", a base" } else { "" },
+        r.exclude
+            .as_deref()
+            .map(|b| format!(", beyond {b}"))
+            .unwrap_or_default(),
         t.elapsed()
     );
-    Ok(serde_json::json!({"key": r.key, "objects": objects, "bytes": bytes}))
+    // Its timings, in the report: the engine's stderr isn't kept, so the repository logs them.
+    let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    Ok(serde_json::json!({
+        "key": r.key, "objects": objects, "bytes": bytes,
+        "ms": {"fill": ms(filled), "wait": ms(admitted - filled), "build": ms(t.elapsed() - admitted)},
+    }))
+}
+
+/// A cover's index, stored beside it at `<repo>/cover-<name>.idx`: required, since a rest can't be
+/// built on a base without one, and an engine that reads either never indexes it itself.
+fn store_index(cfg: &Cfg, key: &str, entries: &mut [Indexed], checksum: &ObjectId) -> Res<()> {
+    let idx_key = format!(
+        "{}.idx",
+        key.strip_suffix(".pack")
+            .ok_or("a cover's key ends .pack")?
+    );
+    let dir = cfg.data.join("tmp");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("cover-{}.idx", unique_id()));
+    let stored = (|| -> Res<()> {
+        let mut f = std::io::BufWriter::new(std::fs::File::create(&path)?);
+        write_idx(&mut f, entries, checksum)?;
+        drop(f);
+        upload(cfg, &idx_key, &path)
+    })();
+    let _ = std::fs::remove_file(&path);
+    stored
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Counted;
+    use super::{Counted, spec_of};
+    use crate::reclaim::tests::git;
+    use crate::{Indexed, odb_at, write_idx, write_pack_with};
+    use gix::ObjectId;
     use std::io::Write;
+    use std::path::Path;
+
+    fn id(hex: &str) -> ObjectId {
+        ObjectId::from_hex(hex.as_bytes()).unwrap()
+    }
+
+    /// Packs back to back as concat joins them: one header counting all, their entries, one trailer.
+    fn joined(packs: &[&[u8]]) -> Vec<u8> {
+        let count: u32 = packs
+            .iter()
+            .map(|p| u32::from_be_bytes([p[8], p[9], p[10], p[11]]))
+            .sum();
+        let mut out = b"PACK".to_vec();
+        out.extend_from_slice(&2u32.to_be_bytes());
+        out.extend_from_slice(&count.to_be_bytes());
+        for p in packs {
+            out.extend_from_slice(&p[12..p.len() - 20]);
+        }
+        let mut sha = gix::hash::hasher(gix::hash::Kind::Sha1);
+        sha.update(&out);
+        out.extend_from_slice(sha.try_finalize().unwrap().as_slice());
+        out
+    }
+
+    /// git's own strict index-pack of `pack` into a fresh repository at `dir`: whether it takes it.
+    fn index_pack_strict(dir: &Path, pack: &[u8]) -> Result<(), String> {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q", "--bare", "."], "");
+        let mut c = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["index-pack", "--strict", "--stdin"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(pack).unwrap();
+        let out = c.wait_with_output().unwrap();
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).into_owned())
+        }
+    }
+
+    /// A base of main and a rest of a branch that moves one of main's files elsewhere: the rest's
+    /// tree-by-path count names the moved blob again, and only the base's index keeps it out. The
+    /// two joined are one pack git takes strictly, holding all that both tips reach.
+    #[test]
+    fn a_rest_beside_its_base_holds_nothing_twice_and_together_they_hold_everything() {
+        let dir = std::env::temp_dir().join(format!("cover-rest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare", "."], "");
+        let blob = |s: &str| git(&src, &["hash-object", "-w", "--stdin"], s);
+        let tree = |lines: &str| git(&src, &["mktree"], lines);
+        let (x, readme) = (blob("moved about\n"), blob("hi\n"));
+        let sub = tree(&format!("100644 blob {x}\tx\n"));
+        let root_a = tree(&format!(
+            "040000 tree {sub}\ta\n100644 blob {readme}\tREADME\n"
+        ));
+        let main = git(&src, &["commit-tree", &root_a, "-m", "main"], "");
+        // The branch: x moved from a/ to b/, and a file of its own.
+        let own = blob("the branch's own\n");
+        let sub_b = tree(&format!("100644 blob {x}\tx\n100644 blob {own}\ty\n"));
+        let root_b = tree(&format!(
+            "040000 tree {sub_b}\tb\n100644 blob {readme}\tREADME\n"
+        ));
+        let branch = git(
+            &src,
+            &["commit-tree", &root_b, "-p", &main, "-m", "branch"],
+            "",
+        );
+        let db = odb_at(&src.join("objects")).unwrap();
+
+        let mut base = Vec::new();
+        let mut entries: Vec<Indexed> = Vec::new();
+        let sum = write_pack_with(
+            &db,
+            &spec_of(vec![id(&main)], vec![]),
+            None,
+            None,
+            Some(&mut entries),
+            &mut base,
+            &mut crate::Built::default(),
+        )
+        .unwrap();
+        let idx_path = dir.join("base.idx");
+        write_idx(
+            &mut std::fs::File::create(&idx_path).unwrap(),
+            &mut entries,
+            &sum,
+        )
+        .unwrap();
+        let idx = gix_pack::index::File::at(&idx_path, gix::hash::Kind::Sha1).unwrap();
+        assert_eq!(
+            idx.num_objects(),
+            5,
+            "main's commit, 2 trees, x and the README"
+        );
+
+        let rest_of = |skip: Option<&dyn Fn(&ObjectId) -> bool>| {
+            let mut rest = Vec::new();
+            write_pack_with(
+                &db,
+                &spec_of(vec![id(&branch)], vec![id(&main)]),
+                None,
+                skip,
+                None,
+                &mut rest,
+                &mut crate::Built::default(),
+            )
+            .unwrap();
+            rest
+        };
+        let held = |o: &ObjectId| idx.lookup(o).is_some();
+        let (unskipped, rest) = (rest_of(None), rest_of(Some(&held)));
+        let count = |p: &[u8]| u32::from_be_bytes([p[8], p[9], p[10], p[11]]);
+        assert_eq!(
+            count(&unskipped),
+            5,
+            "the branch's commit, 2 trees, its own blob, and x again"
+        );
+        assert_eq!(count(&rest), 4, "x is the base's");
+        let twice = index_pack_strict(&dir.join("twice"), &joined(&[&base, &unskipped]));
+        assert!(
+            twice.is_err_and(|e| e.contains("twice")),
+            "without the index, x is in both"
+        );
+
+        let into = dir.join("clone");
+        index_pack_strict(&into, &joined(&[&base, &rest])).unwrap();
+        let all = git(&into, &["rev-list", "--objects", &main, &branch], "");
+        assert_eq!(all.lines().count(), 5 + 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn counts_from_the_header_however_it_is_written() {

@@ -55,6 +55,13 @@ interface Failure {
   readonly cancelled?: true | undefined;
 }
 
+/** Why a job cancelled before it started ended so, when whoever ended it gave no reason of its own. */
+const CANCELLED_UNSTARTED: Failure = {
+  title: "Not started",
+  why: "This job was cancelled before it started, so none of it ran.",
+  cancelled: true,
+};
+
 /** Text only people read (a title, a name): cut to MAX_NAME, never a reason to refuse a run. */
 const clip = (text: string): string => text.slice(0, MAX_NAME);
 
@@ -283,6 +290,45 @@ function recordQueued(
   );
 }
 
+/** What a run that failed adds to its `runs.completed` payload: whom it tells, and its title. */
+type FailedTell =
+  | {
+      readonly tell: readonly {
+        readonly accountId: number;
+        readonly reason: "ci_activity";
+        readonly mine: true;
+      }[];
+      readonly title: string;
+    }
+  | Readonly<Record<string, never>>;
+
+/**
+ * Whom a finished run tells that it failed or timed out (notifications' ci_activity), as GitHub's
+ * Actions notifications do: only whoever triggered it (a re-run's, whoever re-ran it), though
+ * they're its actor. With GitHub's title, its head branch's even for a pull's run. Nothing for any
+ * other conclusion.
+ */
+function failedTell(
+  run: Ci.RunVal,
+  conclusion: Ci.Conclusion | null,
+): FailedTell {
+  if (conclusion !== "failure" && conclusion !== "timed_out") return {};
+  const on =
+    run.headBranch !== null
+      ? run.headBranch + " branch"
+      : run.headOid.slice(0, 7);
+  return {
+    tell: [
+      {
+        accountId: run.triggeringActor.accountId,
+        reason: "ci_activity",
+        mine: true,
+      },
+    ],
+    title: run.workflowName + " workflow run failed for " + on,
+  };
+}
+
 /**
  * A job's new state, in its caller's transaction: the job, its events, its rank at its head (the
  * merge aspects told when what counts there moved), and its run's rollup and the run's events. The
@@ -294,6 +340,7 @@ function writeJob(
   run: Ci.RunVal,
   report: Ci.JobReport,
   now: number,
+  said?: Failure,
 ): Ci.CheckVal {
   const { context } = access;
   const { sql } = context;
@@ -301,10 +348,18 @@ function writeJob(
   const runId = run.runId;
   const jobId = before.checkId;
   const completed = report.status === "completed";
+  // A job that never started has no start time, as GitHub leaves it: only a job running now gets one.
   const started =
     report.startedAt ??
     before.startedAt ??
-    (report.status === "queued" ? null : now);
+    (report.status === "in_progress" ? now : null);
+  // Ending before it started, it says why on its check run, as the person reads it: the caller's
+  // words, or that its run was stopped first. A job that ran keeps what its own run wrote there.
+  const unstarted = completed && started === null;
+  const output = unstarted
+    ? (said ??
+      (report.conclusion === "cancelled" ? CANCELLED_UNSTARTED : undefined))
+    : undefined;
   const after = CiRunsSql.updateJob(
     sql,
     repoId,
@@ -315,6 +370,14 @@ function writeJob(
       steps: report.steps ?? before.steps,
       startedAt: started,
       completedAt: completed ? (report.completedAt ?? now) : null,
+      ...(output === undefined
+        ? {}
+        : {
+            output: {
+              title: clip(output.title),
+              summary: output.why.slice(0, MAX_REASON),
+            },
+          }),
     },
     now,
   );
@@ -390,7 +453,10 @@ function writeJob(
           type: ("runs." + state.status) as "runs.in_progress",
           actor,
           subject: { kind: "run", id: String(runId) },
-          payload,
+          payload:
+            state.status === "completed"
+              ? { ...payload, ...failedTell(run, state.conclusion) }
+              : payload,
         },
         now,
         by,
@@ -443,6 +509,7 @@ function failJob(
       ],
     },
     now,
+    failure,
   );
 }
 

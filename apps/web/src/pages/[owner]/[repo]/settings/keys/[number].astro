@@ -17,7 +17,7 @@ import { viewerCan } from "../../../../../lib/can";
 import { accountPath, iso, longDate, repoParam, repoSettingsPath, runPath } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { PASTE_AGAIN, callText, firstProblem, headerText, readKey, readTyped, readUntil, readWhere, refusal, samePlace, typedOf, type KeyProblems } from "../../../../../lib/keys-form";
-import { changeKey, giveKey, giveWorkflows, keyAgents, keyPage, keyPushers, keyUses, removeKey, takeKey, takeWorkflows, type KeyAct, type KeyTaken, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
+import { changeKey, giveKey, giveMirror, giveWorkflows, keyAgents, keyPage, keyPushers, keyUses, removeKey, takeKey, takeMirror, takeWorkflows, type KeyAct, type KeyTaken, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
 import Icon from "../../../../../components/Icon.astro";
 import Time from "../../../../../components/Time.astro";
 import { repoPage } from "../../../../../lib/repo/page";
@@ -54,6 +54,8 @@ let stale = false;
 let noAccess = false;
 /** Why the workflows weren't given it: Repo's refusal, beside their row. */
 let wfRefused: string | undefined;
+/** Why the mirror wasn't given it, beside its row. */
+let miRefused: string | undefined;
 
 if (posted !== undefined) {
   const action = formText(posted, "action");
@@ -71,6 +73,21 @@ if (posted !== undefined) {
   if (action === "take-workflows") {
     await takeWorkflows(services, found, held.name);
     return done("took-workflows", {}, "#who");
+  }
+  if (action === "take-mirror") {
+    await takeMirror(services, found, held.name);
+    return done("took-mirror", {}, "#who");
+  }
+  if (action === "mirror") {
+    try {
+      await giveMirror(services, found, held.name);
+      return done("gave-mirror", {}, "#who");
+    } catch (e) {
+      if (!(e instanceof HttpError) || (e.status >= 500 && e.type !== "unavailable")) throw e;
+      const why = refusal(e, { repo, key: held.name });
+      miRefused = why.form ?? Object.values(why).find((x) => x !== undefined) ?? e.message;
+      Astro.response.status = 422;
+    }
   }
   if (action === "workflows") {
     try {
@@ -147,6 +164,8 @@ const did: { title: string; text: string } | undefined =
   : didOf === "took" ? { title: "Taken away.", text: "The next use of it there fails." }
   : didOf === "gave-workflows" && key.workflows !== null ? { title: "Done.", text: `Workflows in ${repo} may use it, by the name ${key.name}, from their next job.` }
   : didOf === "took-workflows" ? { title: "Taken away.", text: "A workflow’s next use of it fails, in a job that’s running too." }
+  : didOf === "gave-mirror" && key.mirror !== null ? { title: "Done.", text: `${repo}’s mirror may push with it. Set where it pushes in Mirror settings.` }
+  : didOf === "took-mirror" ? { title: "Taken back.", text: "The mirror’s next push won’t start, and one on its way fails." }
   : didOf === "moved" ? { title: "Saved.", text: "This is where it may go now." }
   : didOf === "replaced" ? { title: "Replaced.", text: "The new key is used from now on. Everyone who could use it still can." }
   : didOf === "about" ? { title: "Saved.", text: "Its description is changed." }
@@ -155,9 +174,13 @@ const taking = q.get("confirm") === "take" ? users.find((u) => String(u.agentId)
 const removing = q.get("confirm") === "remove";
 // The last use that ended, said where it was (keys-door: not "yet" after a take-away).
 const tookBy = (t: KeyTaken) => (t.byViewer ? "You" : (t.by ?? "Someone who’s gone"));
-const agentTaken = key.taken !== null && key.taken.agent !== null && !users.some((u) => u.agentId === key.taken?.agent?.id)
+const agentTaken = key.taken !== null && key.taken.who === "agent" && key.taken.agent !== null && !users.some((u) => u.agentId === key.taken?.agent?.id)
   ? { name: key.taken.agent.login ?? "an agent that’s gone", by: tookBy(key.taken), at: key.taken.at, transferred: key.taken.transferred }
   : undefined;
+const miConfirm = q.get("confirm") === "mirror" && key.mirror === null && posted === undefined ? "give" : q.get("confirm") === "take-mirror" && key.mirror !== null ? "take" : undefined;
+// The mirror publishes, so only a public repository has one; a key an agent saved never goes to it (keys-store/27).
+const miShown = key.mirror !== null || (found.detail.visibility === "public" && key.savedByKind === "person") || key.taken?.who === "mirror";
+const miSettings = repoSettingsPath(repo, "mirror");
 const wfConfirm = q.get("confirm") === "workflows" && key.workflows === null && posted === undefined ? "give" : q.get("confirm") === "take-workflows" && key.workflows !== null ? "take" : undefined;
 /** Exactly as broad as Repo's rule (keys-store): runs it trusts with secrets, any branch, not a fork's pull request but for pull_request_target's. */
 // Who can push here, for the confirmation: exact, or left out (design-head, keys-lead).
@@ -250,8 +273,8 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                 <div class="set-row-main">
                   <p class="set-row-h">Workflows in this repository</p>
                   <p class="set-row-d">{wfReach}</p>
-                  {key.workflows === null && key.taken !== null && key.taken.agent === null && <p class="set-row-d">{key.taken.transferred ? <>Their use ended when the repository changed hands, <Time at={key.taken.at} />.</> : <>{tookBy(key.taken)} took it away <Time at={key.taken.at} />.</>}</p>}
-                  {key.workflows !== null && <p class="set-row-d">Given by {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <> · {key.workflows.until <= now ? "Ended" : "Until"} <time datetime={iso(key.workflows.until)}>{longDate(key.workflows.until)}</time></>} · {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
+                  {key.workflows === null && key.taken !== null && key.taken.who === "workflows" && <p class="set-row-d">{key.taken.transferred ? <>Their use ended when the repository changed hands, <Time at={key.taken.at} />.</> : <>{tookBy(key.taken)} took it away <Time at={key.taken.at} />.</>}</p>}
+                  {key.workflows !== null && <p class="set-row-d key-fact">Given by {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <> · {key.workflows.until <= now ? "Ended" : "Until"} <time datetime={iso(key.workflows.until)}>{longDate(key.workflows.until)}</time></>} · {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
                   <KeyWhy id="key-wf-why" why={wfRefused} />
                 </div>
               </div>
@@ -272,6 +295,37 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
               </Confirm>
             )}
           </li>
+          {miShown && (
+            <li>
+              <div class="set-row">
+                <div class="set-who">
+                  <span class="key-wf-mark" aria-hidden="true"><Icon name="repo" /></span>
+                  <div class="set-row-main">
+                    <p class="set-row-h">The mirror</p>
+                    <p class="set-row-d">githost pushes {found.detail.defaultBranch ?? "the default branch"} and tags starting with v to another host after every push here, as set in <a href={miSettings}>Mirror settings</a>. Whoever gives it this key chooses where.</p>
+                    {key.mirror === null && key.taken !== null && key.taken.who === "mirror" && <p class="set-row-d">{key.taken.transferred ? <>Its use ended when the repository changed hands, <Time at={key.taken.at} />.</> : <>{tookBy(key.taken)} took it back <Time at={key.taken.at} />.</>}</p>}
+                    {key.mirror !== null && <p class="set-row-d key-fact">Given by {key.mirror.fromViewer ? "you" : (key.mirror.from ?? "someone who’s gone")} · {key.mirror.lastUsedAt === null ? "Not used yet" : <>Pushed with it <Time at={key.mirror.lastUsedAt} /></>}</p>}
+                    <KeyWhy id="key-mi-why" why={miRefused} />
+                  </div>
+                </div>
+                {miConfirm === undefined && (key.mirror === null
+                  ? (found.detail.visibility === "public" && key.savedByKind === "person" && <div class="set-row-side"><Button size="sm" href={`${here}?confirm=mirror#mi`} aria-label="Let the mirror push with it">Let it push with it…</Button></div>)
+                  : <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take-mirror#mi`} ><span>Take it back…<span class="sr-only"> {key.name}, from the mirror</span></span></Button></div>)}
+              </div>
+              {miConfirm === "give" && (
+                <Confirm id="mi" title={`Let ${repo}’s mirror push with ${key.name}?`} action={here} value="mirror" confirm="Let it push with it" cancel={`${here}#who`} neutral>
+                  githost pushes {repo} to {hosts} with it, after every push here. You choose where, in Mirror settings, and only you can change that.
+                  <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
+                </Confirm>
+              )}
+              {miConfirm === "take" && (
+                <Confirm id="mi" title={`Take ${key.name} back from the mirror?`} action={here} value="take-mirror" confirm="Take it back" cancel={`${here}#who`}>
+                  The mirror’s next push won’t start, and one on its way fails. What’s there already stays. To mirror again, give it a key and set it up again in Mirror settings.
+                  <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
+                </Confirm>
+              )}
+            </li>
+          )}
           {users.length === 0 && <li><p class="set-empty">{agentTaken === undefined ? (key.lastUsedAt === null ? "No agent may use it yet." : "No agent may use it now.") : agentTaken.transferred
             ? <>No agent may use it now. {agentTaken.name}’s use ended when the repository changed hands, <Time at={agentTaken.at} />.</>
             : <>No agent may use it now. {agentTaken.by} took it away from {agentTaken.name} <Time at={agentTaken.at} />.</>}</p></li>}
@@ -372,6 +426,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
         <div class="set-sheet">
           <div class="set-body">
             <p class="key-plain">{who(key.saved)} saved it on <time datetime={iso(key.saved.at)}>{longDate(key.saved.at)}</time>. Nobody can read it back here, you included.{key.changed.at > key.saved.at && <> {who(key.changed)} last changed where it may go on <time datetime={iso(key.changed.at)}>{longDate(key.changed.at)}</time>.</>}</p>
+            {key.restored && <p class="key-plain">It came back with this repository from a backup, still sealed. It works only on the githost it was saved on: if its uses are refused here, replace it with the key itself.</p>}
             {!removing && <div class="key-acts"><Button href={`${here}?edit=key#key`}>Replace it</Button><Button href={`${here}?confirm=remove#remove`}>Remove it…</Button></div>}
             {!removing && <p class="key-meta">Remove it, and the next use fails.</p>}
           </div>
@@ -392,6 +447,8 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
   .key-uses > .key-use { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); }
   .key-use p { margin: 0; }
   .key-use-h { font-weight: 600; }
+  /* Who gave a use and when it was last used: facts, in ink (design-head), not the row's gray description. */
+  .key-fact { color: var(--fg-default); }
   .key-use-d { color: var(--fg-muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .key-use-no { display: flex; gap: var(--space-2); align-items: baseline; font-size: var(--text-sm); }
   .key-never { color: var(--fg-default); }

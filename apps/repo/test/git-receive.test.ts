@@ -3,6 +3,10 @@
 // reserve, grant), pipes the pack to the engine's receive-pack (here a fake answering as
 // apps/engine/test/fixtures do), and has RepoDomain commit what it answered. The Tenant is a fake
 // port, so the reservation and the settle can be watched.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import { actBy, actOf } from "./fixtures/acts.ts";
+import * as Acts from "../src/acts/acts.ts";
+import { JOB_ID } from "@githost/directory/read";
 import { runInDurableObject } from "cloudflare:test";
 import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
@@ -16,13 +20,15 @@ import type {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
 import type { SandboxEventInput } from "@githost/hooks/types";
+import * as OverlapOps from "../src/overlap/overlap-ops.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
+import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type {
   CodeAction,
   CodeActions,
-  Granted,
+  CodeGranted,
   ImportRequest,
   ImportResult,
   PathsOutside,
@@ -38,6 +44,8 @@ import {
   sealExpiry,
 } from "@githost/lib/claims";
 import { updateRefusal } from "../src/git/git-push-checks.ts";
+import { received } from "../src/git/git-service.ts";
+import type { ReceiveStarted } from "../src/git/git.ts";
 import {
   MAX_PUSH_BYTES,
   MAX_REF_UPDATES,
@@ -80,7 +88,7 @@ import {
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 const A = "a".repeat(40);
@@ -146,6 +154,7 @@ async function repository(
     instance.ports = {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       jobs: NO_JOBS,
@@ -229,13 +238,14 @@ async function repository(
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
         owns: async () => false,
+        issueTypes: async () => [],
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told
       // there's nothing to read, so the drain goes on to the push's own messages.
       engine: {
         ...noEngine,
         code<T>(
-          granted: Granted,
+          granted: CodeGranted,
           action: CodeAction,
           params: Engine.Params,
         ): Promise<Engine.Answer<T>> {
@@ -380,6 +390,7 @@ function fakeEngine(
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         importPack: unused,
@@ -392,6 +403,10 @@ function fakeEngine(
         },
       },
       service: { concat: unused },
+      reader: {
+        follow: async () => "unknown" as const,
+        uploadPack: () => Promise.reject(new Error("not a reader call")),
+      },
     },
   };
 }
@@ -431,6 +446,21 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
   });
 }
 
+/** `text` in chunks of `size`, as git's chunked body comes. */
+function chunked(text: string, size: number): ReadableStream<Uint8Array> {
+  const bytes = encoder.encode(text);
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (at >= bytes.byteLength) c.close();
+      else {
+        c.enqueue(bytes.slice(at, at + size));
+        at += size;
+      }
+    },
+  });
+}
+
 async function push(
   claim: string,
   name: string,
@@ -440,6 +470,7 @@ async function push(
   pushOptions: readonly string[] = [],
   declared: number | null = 2048,
   hooks?: HooksService,
+  pack = "PACK the pushed objects",
 ): Promise<unknown> {
   const head: ReceiveHead = {
     repo: { owner: "acme", name },
@@ -452,7 +483,7 @@ async function push(
       agent: "git/2.50",
     },
   };
-  const { body } = frame(head, streamOf("PACK the pushed objects"));
+  const { body } = frame(head, streamOf(pack));
   const res = await handleRepoService(
     new Request("https://repo/git/receive", {
       method: "POST",
@@ -475,6 +506,237 @@ const OWNER = user(OWNER_ID, "acme");
 const OTHER = user(OTHER_ID, "other");
 
 describe("RepoService POST /git/receive", () => {
+  // push-via-r2.md: a pack past MAX_DIRECT (256 KiB) is written to R2 at the receive's key before
+  // the engine sees it, and every call of the engine after that can be made again.
+  const LARGE = "P".repeat(300 * 1024);
+  // Past a 5 MiB part, and every 8 bytes its own (its offset in base 36): a byte lost, doubled or
+  // moved, at the prefix MAX_DIRECT read or at a part's edge, shows in the compare.
+  const PATTERNED = Array.from({ length: (6 * 1024 * 1024) / 8 }, (_, i) =>
+    i.toString(36).padStart(8, "0"),
+  ).join("");
+
+  it("writes a large pack to R2 first, and the engine reads it from there", async () => {
+    const r = await repository("private");
+    const { engine, calls } = fakeEngine((h) => stored(h));
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+        engine,
+        false,
+        [],
+        null,
+        undefined,
+        PATTERNED,
+      ),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+    });
+    const call = calls[0];
+    expect({ stored: call?.head.stored, pack: call?.pack }).toEqual({
+      stored: true,
+      pack: "",
+    });
+    const key = call?.head.key ?? "";
+    expect(
+      (await (await env.packs.get(`packs/${key}`))?.text()) === PATTERNED,
+      "the R2 object is the pack, byte for byte",
+    ).toBe(true);
+    expect(
+      await sql(r.repoId, (s) => ({
+        packs: PacksSql.select(s).map((p) => p.key),
+        garbage: s.exec("SELECT key FROM pack_garbage").toArray(),
+      })),
+    ).toEqual({ packs: [key], garbage: [] });
+    await env.packs.delete(`packs/${key}`);
+  });
+
+  it("sends a small push of no declared length (githost.ai's edge drops it) straight to the engine", async () => {
+    const r = await repository("private");
+    const { engine, calls } = fakeEngine((h) => stored(h));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+      false,
+      [],
+      null,
+    );
+    expect({ stored: calls[0]?.head.stored, pack: calls[0]?.pack }).toEqual({
+      stored: false,
+      pack: "PACK the pushed objects",
+    });
+    expect(
+      await sql(r.repoId, (s) =>
+        s.exec("SELECT upload_id FROM receives").toArray(),
+      ),
+    ).toEqual([]);
+  });
+
+  // A deploy's changeover: for minutes, a RepoService and its RepoDomain can run different code.
+  const startBody = (staged: boolean): string =>
+    JSON.stringify({
+      commands: [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      atomic: false,
+      declared: null,
+      hooksOption: null,
+      ...(staged ? { staged } : {}),
+    });
+  const started = async (
+    repoId: number,
+    body: string,
+  ): Promise<Extract<ReceiveStarted, { started: unknown }>["started"]> => {
+    const res = await domain(repoId).fetch("https://repo/git/receive/start", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + (await pushClaim(OWNER)),
+        "content-type": "application/json",
+      },
+      body,
+    });
+    expect(res.status).toBe(200);
+    const answer = await res.json<ReceiveStarted>();
+    if (!("started" in answer)) throw new Error(JSON.stringify(answer));
+    return answer.started;
+  };
+
+  it("makes a staged push's upload at start for a RepoService from before the stage route", async () => {
+    const r = await repository("private");
+    const s = await started(r.repoId, startBody(true));
+    expect(typeof s.uploadId).toBe("string");
+    expect(
+      await sql(r.repoId, (q) =>
+        q
+          .exec<{ upload_id: string }>("SELECT upload_id FROM receives")
+          .toArray(),
+      ),
+    ).toEqual([{ upload_id: s.uploadId }]);
+    // A newer RepoService's start makes none; its stage does, once.
+    const t = await started(r.repoId, startBody(false));
+    expect(t.uploadId).toBeNull();
+    await env.packs
+      .resumeMultipartUpload(`packs/${s.engine.key}`, s.uploadId ?? "")
+      .abort();
+  });
+
+  it("pipes a large pack to the engine once when its RepoDomain has no stage route", async () => {
+    const r = await repository("private");
+    const s = await started(r.repoId, startBody(false));
+    const { engine, calls } = fakeEngine((h) => stored(h));
+    const answer = await received(
+      env,
+      engine,
+      s.engine,
+      () => Promise.resolve("unknown" as const),
+      chunked(PATTERNED, 64 * 1024),
+    );
+    expect(answer).toMatchObject({ staged: false, stored: true });
+    expect(calls.map((c) => c.head.stored)).toEqual([false]);
+    expect(
+      calls[0]?.pack === PATTERNED,
+      "the engine got the pack, byte for byte",
+    ).toBe(true);
+    expect(await env.packs.head(`packs/${s.engine.key}`)).toBeNull();
+  });
+
+  it("garbages a large pack the engine refused, which is in R2 whatever it answered", async () => {
+    const r = await repository("private");
+    const { engine, calls } = fakeEngine((h) => ({
+      ...stored(h),
+      stored: false,
+      error: "missing object",
+    }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+      false,
+      [],
+      null,
+      undefined,
+      LARGE,
+    );
+    const key = calls[0]?.head.key ?? "";
+    expect(
+      await sql(r.repoId, (s) => ({
+        packs: PacksSql.select(s).length,
+        garbage: s.exec("SELECT key FROM pack_garbage").toArray(),
+      })),
+    ).toEqual({ packs: 0, garbage: [{ key }] });
+    await env.packs.delete(`packs/${key}`);
+  });
+
+  it("aborts the upload of a push its client left mid-pack when the receive expires", async () => {
+    // RepoService's own abort goes with an invocation its client cancelled: the receive owns the
+    // upload, and its expiry ends it.
+    const r = await repository("private");
+    const key = `${String(r.repoId)}/1-abandoned.pack`;
+    const upload = await env.packs.createMultipartUpload(`packs/${key}`);
+    await upload.uploadPart(1, "a part, then the client went away");
+    await sql(r.repoId, (s) => {
+      PacksSql.insertReceive(s, {
+        id: "abandoned",
+        packKey: key,
+        reservation: "r-abandoned",
+        exp: Date.now(),
+        sealHash: null,
+        startedAt: Date.now(),
+        reserved: 0,
+        uploadId: upload.uploadId,
+      });
+      QueueSql.enqueue(
+        s,
+        { type: "packs/receive-expire", id: "abandoned" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: Date.now() },
+      );
+    });
+    await drain(r.repoId);
+    // An aborted upload takes no more parts.
+    await expect(
+      env.packs
+        .resumeMultipartUpload(`packs/${key}`, upload.uploadId)
+        .uploadPart(9, "probe"),
+    ).rejects.toThrow();
+    expect(
+      await sql(r.repoId, (s) =>
+        s.exec("SELECT key FROM pack_garbage").toArray(),
+      ),
+    ).toEqual([{ key }]);
+  });
+
+  it("calls the engine again after a cut, a large pack from R2 and a small one from what it holds", async () => {
+    for (const pack of [LARGE, "PACK small"]) {
+      const r = await repository("private");
+      let cuts = 1;
+      const { engine, calls } = fakeEngine((h) => {
+        if (cuts-- > 0)
+          throw new Error("Durable Object reset because its code was updated.");
+        return stored(h);
+      });
+      expect(
+        await push(
+          await pushClaim(OWNER),
+          r.name,
+          [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+          engine,
+          false,
+          [],
+          pack === LARGE ? null : pack.length,
+          undefined,
+          pack,
+        ),
+      ).toEqual({
+        report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+      });
+      const sent = pack === LARGE ? "" : pack;
+      expect(calls.map((c) => c.pack)).toEqual([sent, sent]);
+      await env.packs.delete(`packs/${calls[0]?.head.key ?? ""}`);
+    }
+  });
+
   it("commits a push whose claim expired while its pack uploaded, and only on that claim", async () => {
     const r = await repository("private");
     // git's claim lives 1 s here; the pack moves the clock past that and the 5 s skew together.
@@ -866,7 +1128,7 @@ describe("RepoService POST /git/receive", () => {
   });
 
   it("takes a push as a CI job's own seal while its job runs, by its permissions, and not once a re-run replaces it", async () => {
-    const r = await repository("private");
+    const r = await repository("public");
     // The engine's answer for each branch: `plants` adds a workflow.
     const { engine, calls } = fakeEngine((h) =>
       stored(h, {
@@ -1000,6 +1262,24 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
     ).toBeDefined();
+    // Its update is github-actions[bot]'s in the ref log, as a job's commits over the API are: by
+    // JOB_ID and that login, so /activity and the acceptance log name it (not a null actor).
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{ agent_id: number; act: number }>(
+            "SELECT agent_id, act FROM ref_log WHERE ref = ?",
+            "refs/heads/from-job",
+          )
+          .toArray()
+          .map((x) => {
+            const act = ActsSql.select(s, x.act);
+            return [x.agent_id, act.login, Acts.kindOf(act), act.job];
+          }),
+      ),
+    ).toEqual([
+      [JOB_ID, "github-actions[bot]", "agent", { runId, jobId: write }],
+    ]);
     // As on GitHub, whatever its permissions, it can't create or change a workflow, nor policy.
     expect(calls[0]?.head.pathGrant).toEqual({
       s: [],
@@ -1735,13 +2015,22 @@ describe("RepoService POST /git/receive", () => {
       ["refs/heads/main", A],
       ["refs/heads/maps", C],
     ]);
-    await sql(r.repoId, (s) =>
+    await sql(r.repoId, (s) => {
       s.exec(
         "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
         OTHER_ID,
-        Date.now() - 60_000, // pushed within the week: open work
-      ),
-    );
+        Date.now() - 300_000, // pushed within the week: open work
+      );
+      // Who pushed it, as their push kept their login: the line names them.
+      s.exec(
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at, act) VALUES ('refs/heads/maps', ?, ?, ?, NULL, ?, ?)",
+        ZERO_OID,
+        C,
+        OTHER_ID,
+        Date.now() - 300_000,
+        ActsSql.put(s, actOf(OTHER_ID, null, { login: "octo/mapper" })),
+      );
+    });
     const { engine } = fakeEngine((h) =>
       stored(h, {
         paths: [
@@ -1763,13 +2052,88 @@ describe("RepoService POST /git/receive", () => {
       report: {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
-        messages: ["overlap: src/map.ts also changing on maps"],
+        messages: [
+          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+        ],
         link: {
           text: "overlap: see maps compared with main",
           path: "/compare?base=main&head=maps",
         },
       },
     });
+  });
+
+  it("tells a push to refs/for/<branch> of other work on its paths, as a branch's push is told", async () => {
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ["refs/heads/maps", C],
+    ]);
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
+        OTHER_ID,
+        Date.now() - 300_000,
+      );
+      s.exec(
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at, act) VALUES ('refs/heads/maps', ?, ?, ?, NULL, ?, ?)",
+        ZERO_OID,
+        C,
+        OTHER_ID,
+        Date.now() - 300_000,
+        ActsSql.put(s, actOf(OTHER_ID, null, { login: "octo/mapper" })),
+      );
+    });
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Geo",
+        })),
+        // The engine's paths for a refs/for ref: against the default tip (overlap.rs wants).
+        paths: [
+          {
+            ref: "refs/for/main",
+            paths: ["src/geo.ts", "src/map.ts"],
+            truncated: false,
+          },
+        ],
+      }),
+    );
+    const answer = await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: B }],
+      engine,
+    );
+    expect(answer).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [{ ref: "refs/for/main", ok: true }],
+        messages: [
+          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+        ],
+        link: {
+          text: "overlap: see maps compared with main",
+          path: "/compare?base=main&head=maps",
+        },
+        links: [
+          { text: "Opened pull request #1 (refs/for/main)", path: "/pull/1" },
+        ],
+      },
+    });
+  });
+
+  it("never cuts a name to fit a line: when goes first, then who", () => {
+    const tail = { who: ", by octo/mapper", when: ", pushed 5 min ago" };
+    const at = (n: number): string => "x".repeat(n);
+    expect(OverlapOps.fitted(at(100), tail)).toBe(
+      at(100) + ", by octo/mapper, pushed 5 min ago",
+    );
+    expect(OverlapOps.fitted(at(180), tail)).toBe(at(180) + ", by octo/mapper");
+    expect(OverlapOps.fitted(at(190), tail)).toBe(at(190));
+    expect(OverlapOps.fitted(at(250), tail)).toBe(at(199) + "…");
   });
 
   it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
@@ -1787,7 +2151,7 @@ describe("RepoService POST /git/receive", () => {
           "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
           `refs/heads/${n}`,
           OTHER_ID,
-          Date.now() - 60_000 + i, // within the week, o24 the newest
+          Date.now() - 330_000 + i, // within the week, o24 the newest
         ),
       );
     });
@@ -1809,7 +2173,8 @@ describe("RepoService POST /git/receive", () => {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
         messages: ["o24", "o23", "o22", "o21"].map(
-          (n) => `overlap: src/map.ts also changing on ${n}`,
+          // No push of theirs kept a login here: only when.
+          (n) => `overlap: src/map.ts also changing on ${n}, pushed 5 min ago`,
         ),
         link: {
           text: "overlap: 20 other branches change them; the newest is o24 compared with main",
@@ -3672,6 +4037,47 @@ describe("a stopped agent's push", () => {
     });
   });
 
+  it("is an administrator's to force or delete, and the audit log names it ended_work", async () => {
+    const r = await registered();
+    const { engine } = fakeEngine((h) => stored(h));
+    await push(
+      await pushClaim(stopped),
+      r.name,
+      [{ ref: SAVED, old: ZERO_OID, new: A }],
+      engine,
+    );
+    r.tenant.role = "admin";
+    expect(
+      await push(
+        await pushClaim(helper),
+        r.name,
+        [{ ref: SAVED, old: A, new: B }],
+        engine,
+      ),
+    ).toMatchObject({ report: { refs: [{ ref: SAVED, ok: true }] } });
+    expect(
+      await push(
+        await pushClaim(helper),
+        r.name,
+        [{ ref: SAVED, old: B, new: ZERO_OID }],
+        engine,
+      ),
+    ).toMatchObject({ report: { refs: [{ ref: SAVED, ok: true }] } });
+    expect(
+      await sql(r.repoId, (q) => RefsSql.select(q, SAVED)),
+    ).toBeUndefined();
+    const skipped = await sql(r.repoId, (q) =>
+      q
+        .exec<{ skipped: string }>(
+          "SELECT json_extract(entry, '$.after.skipped') AS skipped FROM audit_log " +
+            "WHERE json_extract(entry, '$.what') = 'bypass' ORDER BY seq",
+        )
+        .toArray()
+        .map((e): unknown => JSON.parse(e.skipped)),
+    );
+    expect(skipped).toEqual([["ended_work"], ["ended_work"]]);
+  });
+
   it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {
     const r = await registered();
     const { engine } = fakeEngine((h) => stored(h));
@@ -3825,6 +4231,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
     calls,
     engine: {
       domain: {
+        follow: async () => "unknown" as const,
         uploadPack: unused,
         code: unused,
         receivePack: unused,
@@ -3834,6 +4241,10 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
         },
       },
       service: { concat: unused },
+      reader: {
+        follow: async () => "unknown" as const,
+        uploadPack: () => Promise.reject(new Error("not a reader call")),
+      },
     },
   };
 }
@@ -4391,6 +4802,85 @@ describe("RepoService /imports", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")),
     ).toBeUndefined();
+  });
+
+  it("served, failed and abandoned: nothing is left under tmp/imports, and no upload open", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const main = { ref: "refs/heads/main", oid: A };
+    const object = (id: string) => `r${String(r.repoId)}/${id}`;
+    const refused = new Set<string>();
+    const { engine } = importEngine((req) =>
+      refused.has(req.object)
+        ? bundled(req, [], { error: "missing objects", stored: false })
+        : bundled(req, [main]),
+    );
+    const bytes = encoder.encode("PACK");
+    const start = async () => {
+      const { id } = await (
+        await imports(claim, `acme/${r.name}`, sized(4), engine)
+      ).json<{ id: string }>();
+      const part = await (
+        await imports(
+          claim,
+          `acme/${r.name}/${id}/parts/1`,
+          { method: "PUT", body: bytes, length: bytes.byteLength },
+          engine,
+        )
+      ).json<{ partNumber: number; etag: string }>();
+      const uploadId = await sql(
+        r.repoId,
+        (s) =>
+          s
+            .exec<{
+              u: string;
+            }>("SELECT upload_id AS u FROM imports WHERE import_id = ?", id)
+            .one().u,
+      );
+      return { id, part, uploadId, key: `tmp/imports/${object(id)}` };
+    };
+    const complete = async (i: { id: string; part: unknown }) =>
+      (
+        await imports(
+          claim,
+          `acme/${r.name}/${i.id}/complete`,
+          { method: "POST", body: JSON.stringify({ parts: [i.part] }) },
+          engine,
+        )
+      ).status;
+    /** Whether R2 still has the upload open: a part it takes. */
+    const isOpen = async (i: { key: string; uploadId: string }) => {
+      try {
+        await env.packs
+          .resumeMultipartUpload(i.key, i.uploadId)
+          .uploadPart(9, "probe");
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const left = async () =>
+      (
+        await env.packs.list({
+          prefix: `tmp/imports/r${String(r.repoId)}/`,
+        })
+      ).objects.map((o) => o.key);
+
+    const served = await start();
+    expect(await complete(served)).toBe(200);
+    const failed = await start();
+    refused.add(object(failed.id));
+    expect(await complete(failed)).toBe(422);
+    const abandoned = await start();
+    expect(await left()).toEqual([failed.key]);
+    expect(await isOpen(abandoned)).toBe(true);
+
+    await drain(r.repoId);
+    expect(await left()).toEqual([]);
+    expect(await isOpen(abandoned)).toBe(false);
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
   });
 
   it("aborts an upload left open at its expiry, and forgets it", async () => {

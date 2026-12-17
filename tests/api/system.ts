@@ -51,8 +51,14 @@ export interface System {
   readonly base: string;
   /** The first site administrator. */
   readonly admin: Person;
-  /** A person the administrator makes, signed in by the administrator's link. */
-  readonly person: (login: string) => Promise<Person>;
+  /**
+   * A person the administrator makes, signed in by the administrator's link; with `admin`, a site
+   * administrator too (made by POST /api/principals, as a restore makes one).
+   */
+  readonly person: (
+    login: string,
+    options?: { readonly admin?: boolean | undefined },
+  ) => Promise<Person>;
   /** An agent `owner` makes; its login is `<owner>/<name>`. */
   readonly agentOf: (owner: Account, name: string) => Promise<Account>;
   /** An agent of the acceptance interface's: its login is `acceptance-agents/<name>`. */
@@ -77,6 +83,11 @@ export interface System {
   readonly cap: (login: string, caps: Caps | null) => Promise<void>;
   /** A clone URL with the account's credential. */
   readonly remote: (repo: string, as: Account) => string;
+  /**
+   * The engine made cold, as a Container is after a deploy or a sleep: a new process on an empty disk
+   * (serve-system.ts, SIGUSR2). Resolves once it answers.
+   */
+  readonly coldEngine: () => Promise<void>;
   readonly stop: () => Promise<void>;
 }
 
@@ -133,8 +144,14 @@ export async function startSystem(o: {
     return {
       base,
       admin,
-      async person(login) {
-        await send("POST", "/api/v3/admin/users", admin.token, { login });
+      async person(login, options = {}) {
+        if (options.admin === true)
+          await send("POST", "/api/principals", admin.token, {
+            name: login,
+            kind: "user",
+            admin: true,
+          });
+        else await send("POST", "/api/v3/admin/users", admin.token, { login });
         const link = await send(
           "POST",
           "/api/admin/signin/links",
@@ -207,6 +224,7 @@ export async function startSystem(o: {
       // Basic's username is never read: the token says who it is. An agent's login has a `/`.
       remote: (repo, as) =>
         `http://${encodeURIComponent(as.login)}:${encodeURIComponent(as.token)}@127.0.0.1:${String(o.port)}/${repo}.git`,
+      coldEngine: () => coldEngine(child),
       stop,
     };
   } catch (e) {
@@ -253,6 +271,7 @@ async function serve(o: {
     }, 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       keep(l);
+      for (const f of said.get(child) ?? []) f(l);
       if (!l.includes("ready")) return;
       clearTimeout(t);
       resolve();
@@ -263,6 +282,28 @@ async function serve(o: {
     });
   });
   return child;
+}
+
+/** Lines serve has printed on stdout, for whoever waits on one. */
+const said = new WeakMap<ChildProcess, ((line: string) => void)[]>();
+
+async function coldEngine(child: ChildProcess): Promise<void> {
+  if (child.pid === undefined) throw new Error("serve has no pid");
+  const waiting = said.get(child) ?? [];
+  said.set(child, waiting);
+  const restarted = new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => {
+      reject(new Error("the engine didn't restart cold in 2 minutes"));
+    }, 120_000);
+    waiting.push((line) => {
+      if (!line.includes("engine restarted cold")) return;
+      clearTimeout(t);
+      resolve();
+    });
+  });
+  // serve's own process only: its group holds the engine and workerd too.
+  process.kill(child.pid, "SIGUSR2");
+  await restarted;
 }
 
 /** TERM to serve's process group, which stops everything it started. */

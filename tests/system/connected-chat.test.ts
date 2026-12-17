@@ -1,8 +1,7 @@
 // A connected chat on serve:system (docs/using/connect.md): an app a person approved over OAuth reads
-// their repositories through mcp and records their answer to a decision that asks them. Reached as
-// the app, the person and the agent who asked each reach it, so what's held to is the whole path: the
-// app's metadata document as auth fetches it, the consent page, the seal that names the app, the
-// commit the Repo takes, the record's pass that reads it back, and the Inboxes it tells.
+// their repositories through mcp, as them, and writes nothing. Reached as the app, so what's held to
+// is the whole path: the app's metadata document as auth fetches it, the consent page, the seal that
+// names the app, and the reads it makes as the person.
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -16,7 +15,6 @@ import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 const ROOT = join(import.meta.dirname, "../..");
 const CLAIM = "0123456789abcdef0123456789abcdef";
 const REPO = "ines/shop";
-const FILE = "decisions/launch.md";
 const REDIRECT = "http://127.0.0.1/callback";
 
 /** A JSON value's field, or undefined. */
@@ -37,10 +35,7 @@ void describe("a connected chat on serve:system", () => {
   let base = "";
   let log = "";
   let person = { token: "", session: "" };
-  let agent = "";
   let chat = "";
-  /** The app's name as pages show it: what it calls itself, and where its description is from. */
-  let label = "";
 
   async function call(
     method: string,
@@ -155,7 +150,7 @@ void describe("a connected chat on serve:system", () => {
       await asBrowser("GET", consent.pathname + consent.search)
     ).text();
     // The person is told what they're giving it before they give it.
-    match(page, /answer decisions for you/);
+    match(page, /It reads what you can read/);
     const approved = await asBrowser(
       "POST",
       consent.pathname + consent.search,
@@ -179,26 +174,6 @@ void describe("a connected chat on serve:system", () => {
     return String(field(body, "access_token"));
   }
 
-  /** The decision as REST's record lists it, among the open or the decided. */
-  async function listed(list: "open" | "decided"): Promise<unknown> {
-    const record = await call("GET", `/api/repos/${REPO}/record`);
-    const all = field(record.body, "decisions", list);
-    return Array.isArray(all)
-      ? all.find((d: unknown) => field(d, "path") === FILE)
-      : undefined;
-  }
-  /** What an account's Inbox says of the decision, in the words REST's notifications give it. */
-  async function told(token: string): Promise<string> {
-    const inbox = await call(
-      "GET",
-      "/api/v3/notifications?all=true",
-      undefined,
-      token,
-    );
-    strictEqual(inbox.status, 200, JSON.stringify(inbox.body));
-    return JSON.stringify(inbox.body);
-  }
-
   before(async () => {
     const port = await servePort("");
     base = `http://127.0.0.1:${String(port)}`;
@@ -218,7 +193,6 @@ void describe("a connected chat on serve:system", () => {
     ok(typeof at === "object" && at !== null);
     const host = `r${String(at.port)}.receiver.test`;
     const clientId = `https://${host}/client.json`;
-    label = `Claude (${host})`;
     const child = spawn(process.execPath, ["scripts/serve-system.ts"], {
       cwd: ROOT,
       env: {
@@ -252,23 +226,9 @@ void describe("a connected chat on serve:system", () => {
     person = await claimFirstAdminSession(base, CLAIM, "ines");
     const repo = await call("POST", "/api/v3/user/repos", { name: "shop" });
     strictEqual(repo.status, 201, JSON.stringify(repo.body));
-    const scout = await call("POST", "/api/v3/user/agents", { name: "scout" });
-    strictEqual(scout.status, 201, JSON.stringify(scout.body));
-    agent = String(field(scout.body, "token"));
-    const shared = await call(
-      "PUT",
-      `/api/v3/repos/${REPO}/collaborators/${encodeURIComponent("ines/scout")}`,
-      { permission: "write" },
-    );
-    ok(shared.status < 300, JSON.stringify(shared.body));
     await tool(person.token, "commit_files", {
       message: "Start",
       edits: [
-        {
-          path: ".githost/config",
-          content: "decisions: decisions\n",
-          base: null,
-        },
         {
           path: "README.md",
           content: "# Shop\n\nSells kettles.\n",
@@ -276,18 +236,6 @@ void describe("a connected chat on serve:system", () => {
         },
       ],
     });
-    await tool(agent, "ask_decision", {
-      path: FILE,
-      title: "Launch on Monday?",
-      question: "The kettles are in.",
-      options: ["ship", "hold"],
-      for: ["ines"],
-    });
-    await until(
-      "the question",
-      () => listed("open"),
-      (d) => d !== undefined,
-    );
     chat = await connect(clientId);
   });
 
@@ -298,19 +246,21 @@ void describe("a connected chat on serve:system", () => {
     app?.close();
   });
 
-  void it("lists what a connection has, and none of the agents' writing", async () => {
+  void it("lists what a connection has, and of the writing tools only a person's own words and a restart", async () => {
     const tools = field(await rpc(chat, "tools/list", {}), "tools");
     ok(Array.isArray(tools));
     const names = tools.map((t: unknown) => field(t, "name"));
-    for (const name of ["record", "decision", "search", "decide"])
-      ok(names.includes(name), name);
+    for (const name of ["record", "search"]) ok(names.includes(name), name);
     deepStrictEqual(
       tools
         .filter(
           (t: unknown) => field(t, "annotations", "readOnlyHint") === false,
         )
-        .map((t: unknown) => field(t, "name")),
-      ["decide"],
+        .map((t: unknown) => field(t, "name"))
+        .sort((a: unknown, b: unknown) => String(a).localeCompare(String(b))),
+      // A person reaches their agents from Claude (program#379): a comment and a message are the
+      // person's own words, and start_agent only restarts (it takes no grant, so it makes none).
+      ["comment", "send", "start_agent"],
     );
   });
 
@@ -323,86 +273,12 @@ void describe("a connected chat on serve:system", () => {
     const tree = await tool(chat, "record", { read: "tree" });
     match(JSON.stringify(tree), /README\.md/);
     const history = await tool(chat, "record", { read: "history" });
-    match(JSON.stringify(history), /Ask: Launch on Monday\?/);
+    match(JSON.stringify(history), /Start/);
     await until(
       "the search's index",
       async () =>
         JSON.stringify(await tool(chat, "search", { query: "kettles" })),
       (s) => s.includes("README.md"),
-    );
-  });
-
-  void it("refuses an answer to a version it hasn't read", async () => {
-    const r = await asked(chat, "decide", {
-      item: FILE,
-      choice: "hold",
-      oid: "0".repeat(40),
-    });
-    strictEqual(field(r, "isError"), true);
-    strictEqual(field(r, "structuredContent", "reason"), "stale");
-    ok((await listed("decided")) === undefined);
-  });
-
-  void it("records the person's answer, says it came through the app wherever it's read, and tells them", async () => {
-    const read = await tool(chat, "decision", { path: FILE });
-    strictEqual(field(read, "viewer", "can_decide"), true);
-    await tool(chat, "decide", {
-      item: FILE,
-      choice: "hold",
-      oid: String(field(read, "oid")),
-    });
-    const decided = await until(
-      "the answer",
-      () => listed("decided"),
-      (d) => d !== undefined,
-    );
-    strictEqual(field(decided, "decided"), "hold");
-    strictEqual(field(decided, "decided_by", "pusher", "login"), "ines");
-    strictEqual(field(decided, "decided_by", "app"), label);
-    const page = await (
-      await asBrowser("GET", `/${REPO}/decisions/${FILE}`)
-    ).text();
-    // Astro marks the tag for the page's own styles.
-    const through = /through <strong[^>]*>([^<]*)<\/strong>/.exec(page);
-    strictEqual(through?.[1], label, "the page");
-    // Ines is told of her own answer, since an app gave it; the agent who asked hears the answer.
-    const hers = await until(
-      "ines's notice",
-      () => told(person.token),
-      (s) => s.includes("Recorded as your answer"),
-    );
-    ok(hers.includes("Recorded as your answer: hold · through " + label), hers);
-    const askers = await until(
-      "the asker's notice",
-      () => told(agent),
-      (s) => s.includes("through " + label),
-    );
-    match(askers, /An answer for you · answered: hold, through /);
-  });
-
-  void it("is taken back on the page: the question is open, the file keeps what happened, and the asker is told", async () => {
-    const read = await tool(chat, "decision", { path: FILE });
-    const back = await asBrowser("POST", `/${REPO}/decisions/${FILE}`, {
-      action: "back",
-      base: String(field(read, "oid")),
-    });
-    strictEqual(back.status, 303, await back.text());
-    const open = await until(
-      "the question again",
-      () => listed("open"),
-      (d) => d !== undefined,
-    );
-    strictEqual(field(open, "decided"), null);
-    const file = await tool(chat, "record", { read: "file", path: FILE });
-    match(
-      JSON.stringify(file),
-      /Took back the answer “hold”, which a connected app had recorded\./,
-    );
-    await until(
-      "the asker's second notice",
-      () => told(agent),
-      // Unread, the answer and its taking back cancel out, so what's new is the line in Feedback.
-      (s) => s.includes("An answer for you · new feedback"),
     );
   });
 });

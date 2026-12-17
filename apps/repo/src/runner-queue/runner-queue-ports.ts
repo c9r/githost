@@ -109,6 +109,12 @@ function portsFromEnv(env: Env): Ctx.Ports {
     async sendMoves(messages) {
       await env.SessionMovedQueue.sendBatch(messages.map((body) => ({ body })));
     },
+    async sendDisk(message) {
+      await env.SessionMovedQueue.send(message);
+    },
+    async sendRemoved(message) {
+      await env.SessionMovedQueue.send(message);
+    },
     async orgOwners(orgId, ids) {
       return (
         await TenantClient.membersWhich(
