@@ -2469,7 +2469,7 @@ describe("a container runner", () => {
     });
     await ok(CN, "POST", "/jobs/" + idOf(taken) + "/ack", seal, {
       ok: true,
-      reclaimed: { bytes: 5_000_000_000, path: "/home/ann/program/.git" },
+      reclaimed: { bytes: 5_000_000_000, path: "/home/<user>/program/.git" },
       saved: false,
       why: "disk full",
     });
