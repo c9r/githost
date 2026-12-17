@@ -627,13 +627,12 @@ async function routeIssues(
       });
     }
     case "POST /issues/import": {
-      const { path, partial } = Parse.parseImport(await readBody(request));
+      const { path } = Parse.parseImport(await readBody(request));
       const acting = await writer(access, "members:admin");
       const { issue, outcome } = await IssuesImport.importIssue(
         access,
         acting,
         path,
-        partial,
         now,
       );
       // 201 made it, 202 walked one more commit of its file (call again), 200 the walk is done.

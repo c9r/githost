@@ -208,6 +208,10 @@ export interface ReviewCommentFacts {
   readonly createdAt: number;
   readonly updatedAt: number | null;
   readonly reach?: readonly ReachFacts[] | undefined;
+  /** How its author stood to the repository when they wrote it. */
+  readonly authorRelation: keyof typeof ASSOCIATION;
+  /** Whether its thread is resolved, where the read says. */
+  readonly threadResolved?: boolean | undefined;
 }
 
 /** Pulls.ReviewThreadVal. */
@@ -562,7 +566,7 @@ export function reviewShape(s: Shaping, v: ReviewFacts) {
 
 /**
  * GitHub's review comment. `resolved`: whether its thread is resolved, when the caller read the
- * thread (our `thread_resolved` is left out otherwise).
+ * thread, else as the comment's read says (our `thread_resolved` is left out when neither does).
  */
 export function reviewCommentShape(
   s: Shaping,
@@ -592,7 +596,7 @@ export function reviewCommentShape(
       html,
       pull_request: `${api}/pulls/${m.pull}`,
     }),
-    author_association: "COLLABORATOR",
+    author_association: ASSOCIATION[m.authorRelation],
     ...(m.inReplyTo === null ? {} : { in_reply_to_id: m.inReplyTo }),
     start_line: m.startLine,
     original_start_line: m.originalStartLine,
@@ -604,7 +608,9 @@ export function reviewCommentShape(
     reactions: reactionsShape(url, m.reactions),
     // Ours: the thread this comment is in (its root's id), and whether it's resolved.
     thread_id: m.inReplyTo ?? m.commentId,
-    ...(resolved === undefined ? {} : { thread_resolved: resolved }),
+    ...((resolved ?? m.threadResolved) === undefined
+      ? {}
+      : { thread_resolved: resolved ?? m.threadResolved }),
     ...reachShape(s, m.reach),
   };
 }

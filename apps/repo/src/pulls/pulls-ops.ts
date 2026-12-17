@@ -1239,7 +1239,7 @@ function writeComments(
 ): void {
   const { sql } = access.context;
   comments.forEach((c, i) => {
-    const inReplyTo = c.inReplyTo ?? null;
+    let inReplyTo = c.inReplyTo ?? null;
     let at = c;
     if (inReplyTo !== null) {
       const parent = PullsSql.selectReviewCommentRow(sql, inReplyTo);
@@ -1249,6 +1249,8 @@ function writeComments(
         parent.deletedAt !== null
       )
         invalid("in_reply_to names no comment on this pull request");
+      // Threads don't nest, as GitHub's don't: a reply to a reply answers the thread's first comment.
+      inReplyTo = parent.inReplyTo ?? parent.commentId;
       // A reply sits where the comment it answers does, as GitHub's does: a path or line given
       // with it is ignored.
       at = {

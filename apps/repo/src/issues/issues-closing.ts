@@ -99,7 +99,7 @@ interface ClosesMessage {
 
 /**
  * The default branch moved from `old` to `new` (RefsOps.applyRefs, in its transaction): arm a range
- * for its pusher. A branch created or deleted closes nothing.
+ * for `act`, which moved it. A branch created or deleted closes nothing.
  */
 function armClosing(
   access: Repo.ContextAccess,

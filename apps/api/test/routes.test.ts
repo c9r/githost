@@ -49,6 +49,7 @@ import * as Credential from "@githost/auth/credential";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
   API_ROUTES,
+  CALLER_CALLS,
   GRAPHQL_SUBREQUESTS,
   REST_ROUTES,
   apiMaxSubrequests,
@@ -4120,7 +4121,8 @@ describe("each route's subrequest bound", () => {
       "GET /pulls/comments": 3 + Pulls.BOUNDS.listRepoReviewComments,
       "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
       "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,
-      "GET /pulls/:number/requested_reviewers": 3 + Pulls.BOUNDS.getPull,
+      "GET /pulls/:number/requested_reviewers":
+        3 + Pulls.BOUNDS.requestedReviewers,
       "POST /pulls/:number/requested_reviewers":
         3 + Pulls.BOUNDS.requestReviewers,
       "DELETE /pulls/:number/requested_reviewers":
@@ -4495,7 +4497,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 10; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 10; a pull request with its body rendered is api's most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -4663,6 +4665,8 @@ describe("each route's subrequest bound", () => {
         ),
       ),
     });
-    expect(apiMaxSubrequests()).toBe(GRAPHQL_SUBREQUESTS);
+    // GET /pulls/:number with Accept: …html+json: the merge gate's reads and one body's render.
+    expect(apiMaxSubrequests()).toBe(CALLER_CALLS + Pulls.BOUNDS.getPull);
+    expect(apiMaxSubrequests()).toBeGreaterThanOrEqual(GRAPHQL_SUBREQUESTS);
   });
 });
