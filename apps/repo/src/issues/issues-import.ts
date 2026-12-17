@@ -83,6 +83,11 @@ const MAPPING_PATH = ".githost/imported-identities.yml";
 interface Mapping {
   readonly sha: string;
   readonly by: Repo.AccountId;
+  /**
+   * When githost recorded the mapping's own push: it maps only commits pushed here at or before then,
+   * since an email is anyone's to write in a commit made after it.
+   */
+  readonly cutoff: number;
   readonly to: ReadonlyMap<string, Repo.Actor>;
 }
 
@@ -132,10 +137,12 @@ function creditor(
         at: c.author.at,
         mappedIn: null,
       };
-    // Step 2: the owner's mapping names the identity's email. Step 3 (the owner's imported identity
-    // of the name) waits on the directory's read of placeholders.
+    // Step 2: the owner's mapping names the identity's email, for a commit githost recorded pushed by
+    // the mapping's own push (rev-auth): one written later under the same email is anyone's, and
+    // one with no push recorded is nobody's. Step 3 (the owner's imported identity of the name) waits
+    // on the directory's read of placeholders.
     const mapped =
-      mapping === undefined
+      mapping === undefined || push === undefined || push.at > mapping.cutoff
         ? undefined
         : mapping.to.get(c.author.email.trim().toLowerCase());
     if (mapping !== undefined && mapped !== undefined)
@@ -261,7 +268,7 @@ async function mappingOf(
       );
     to.set(email, { accountId: account, ownerId: entity.ownerId });
   }
-  return { sha: last.oid, by, to };
+  return { sha: last.oid, by, cutoff: push.at, to };
 }
 
 /** The engine's history of `path` from the default branch's tip, oldest last. */
@@ -664,7 +671,15 @@ async function step(
       const opener = IssuesImportSql.selectCredits(sql, walk.number).find(
         (c) => c.part === "issue/" + String(walk.number),
       );
-      const theirs = opener === undefined || opener.source !== by.source;
+      // The opener again: the same account where both are someone's (a git name changed between
+      // commits is still them), the same identity where both are nobody's. Never one of each.
+      const author = IssuesSql.selectRow(sql, walk.number)?.authorId;
+      const same =
+        opener !== undefined &&
+        (opener.credit === "ghost"
+          ? by.credit === "ghost" && by.source === opener.source
+          : by.credit !== "ghost" && by.actor.accountId === author);
+      const theirs = !same;
       const added = body.startsWith(prior)
         ? body.slice(prior.length).trim()
         : "";
@@ -686,14 +701,17 @@ async function step(
         peeled.push(added);
         audit(access, walk.number, "walked", next.oid, mapping, [by]);
       } else {
-        IssuesOps.keep(
+        const thing = "issue/" + String(walk.number) + "/body";
+        const version = IssuesOps.keep(
           access,
           by.credit !== "ghost" ? actingAs(by.actor) : null,
-          "issue/" + String(walk.number) + "/body",
+          thing,
           prior,
           "import " + next.oid,
           now,
         );
+        // Kept for good, past the restore window's sweep: it's who wrote what in the imported body.
+        IssuesImportSql.keepForGood(sql, thing, version);
         IssuesImportSql.updateBody(sql, walk.number, body, by.at ?? now);
         IssuesImportSql.insertCredit(sql, "body/" + next.oid, walk.number, by);
         audit(access, walk.number, "walked", next.oid, mapping, [by]);
@@ -731,6 +749,7 @@ function audit(
       sha,
       mapping: mapping?.sha ?? null,
       mappedBy: mapping?.by ?? null,
+      mappedBefore: mapping?.cutoff ?? null,
       credits: {
         push: count("push"),
         mapped: count("mapped"),

@@ -345,11 +345,12 @@ describe("issues import", () => {
     const APPEND = "2".repeat(40);
     const REWRITE = "3".repeat(40);
     const front = "---\nstate: todo\nlabels: [api]\n---\n\n# Fix it\n\n";
+    // The opener again, under another git name: still the opener, by account.
     const edit = commit(
       EDIT,
       String(AGENT) + "+acme.builder@noreply.githost.test",
       T0 - 170 * 60_000,
-      "builder",
+      "Builder B.",
     );
     const append = commit(
       APPEND,
@@ -454,6 +455,23 @@ describe("issues import", () => {
         ["What's wrong, and why.", AGENT, "import " + EDIT],
         ["What's wrong, and why it matters.", OWNER, "import " + REWRITE],
       ]);
+      // Kept for good: the restore window's sweep never takes who wrote what.
+      expect(
+        sql
+          .exec<{ until: number }>(
+            "SELECT kept_until AS until FROM issues_versions WHERE thing_id = ?",
+            "issue/" + String(number) + "/body",
+          )
+          .toArray()
+          .map((v) => v.until),
+      ).toEqual([IssuesSql.KEPT_FOR_GOOD, IssuesSql.KEPT_FOR_GOOD]);
+      expect(IssuesSql.selectNextSweepDue(sql)).toBeNull();
+      // Listed in the order they were written, the addition peeled from the body before the file's.
+      expect(
+        IssuesSql.selectComments(sql, 1, number, 0, 10).items.map(
+          (c) => c.body,
+        ),
+      ).toEqual(["Sweep: seen again.", "Swept: it's still there."]);
       // And the import's own record names each commit for good.
       const credits = IssuesImportSql.selectCredits(sql, number).map((c) => [
         c.part.split("/")[0],
@@ -539,10 +557,62 @@ describe("issues import", () => {
             sha: ADD,
             mapping: MAP,
             mappedBy: OWNER,
+            mappedBefore: T0,
             credits: { push: 2, mapped: 1, placeholder: 0, ghost: 0 },
           },
         }),
       ]);
+    });
+  });
+
+  it("maps only commits githost recorded pushed by the mapping's own push", async () => {
+    const MAP = "9".repeat(40);
+    const story: Story = {
+      ...PLAIN,
+      mapping: commit(
+        MAP,
+        String(OWNER) + "+owner@noreply.githost.test",
+        T0 - 4 * HOUR,
+        "owner",
+      ),
+      texts: new Map([
+        ...PLAIN.texts,
+        [MAP, "identities:\n  sweep@agents.invalid: acme/sweep\n"],
+      ]),
+    };
+    await withCollab(async (plain) => {
+      const access = withDirectory(withEngine(plain, [], story), {
+        "acme/sweep": SWEEP,
+      });
+      const number = seed(access);
+      const { sql } = access.context;
+      // The mapping was pushed before the comment's commit was (at T0): the comment stays nobody's.
+      ProvenanceSql.recordCommits(sql, [MAP], person(OWNER), 3, T0 - HOUR);
+      await IssuesImport.importIssue(
+        access,
+        acting(OWNER, "admin"),
+        PATH,
+        true,
+        T0,
+      );
+      expect(
+        sql
+          .exec<{ author: number }>(
+            "SELECT author_id AS author FROM issue_comments WHERE number = ?",
+            number,
+          )
+          .one().author,
+      ).toBe(0);
+      const entry = sql
+        .exec<{ entry: string }>("SELECT entry FROM audit_log")
+        .one();
+      expect(JSON.parse(entry.entry)).toMatchObject({
+        after: {
+          mapping: MAP,
+          mappedBefore: T0 - HOUR,
+          credits: { mapped: 0, ghost: 1 },
+        },
+      });
     });
   });
 

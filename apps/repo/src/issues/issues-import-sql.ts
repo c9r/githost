@@ -5,6 +5,7 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Repo from "../repo/repo.ts";
 import type * as Issues from "./issues.ts";
+import * as IssuesSql from "./issues-sql.ts";
 
 /** How a part was credited: its verified pusher is its author (`push`), or nobody (`ghost`). */
 type ImportCredit = "push" | "mapped" | "placeholder" | "ghost";
@@ -250,6 +251,22 @@ function updateWalk(
     .toArray();
 }
 
+/**
+ * A version the walk kept, exempt from the restore window's sweep (its `kept_until` never comes): the
+ * text before another's change is the record of who wrote what, so it lasts as the issue does. Only
+ * imported body changes, a bounded few per imported file.
+ */
+function keepForGood(sql: SqlStorage, thingId: string, version: number): void {
+  sql
+    .exec(
+      "UPDATE issues_versions SET kept_until = ? WHERE thing_id = ? AND version = ? RETURNING version",
+      IssuesSql.KEPT_FOR_GOOD,
+      thingId,
+      version,
+    )
+    .toArray();
+}
+
 /** The issue's body, as the walk moves it. */
 function updateBody(
   sql: SqlStorage,
@@ -275,6 +292,7 @@ export {
   insertComment,
   insertCredit,
   insertImport,
+  keepForGood,
   insertIssue,
   nextSubPosition,
   selectCredits,

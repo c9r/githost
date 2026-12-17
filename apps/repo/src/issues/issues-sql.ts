@@ -1780,7 +1780,7 @@ function selectCommentBodies(
   return sql
     .exec<{ readonly body: string }>(
       "SELECT body FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
-        "ORDER BY comment_id LIMIT ?",
+        "ORDER BY created_at, comment_id LIMIT ?",
       number,
       limit,
     )
@@ -1865,7 +1865,13 @@ function selectKeptComment(
       );
 }
 
-/** One page of an issue's live comments, oldest first, after comment `after`. */
+/**
+ * One page of an issue's live comments, oldest first, after comment `after`. Oldest by when each was
+ * written, then by id: the two differ only for an imported comment (issues-import.ts), written at
+ * its commit's time after the file's other comments had their ids. The page key is still a comment
+ * id: the page starts after that comment's place, or, when it has been purged, after the newest
+ * written up to it.
+ */
 function selectComments(
   sql: SqlStorage,
   repoId: number,
@@ -1878,8 +1884,10 @@ function selectComments(
     .exec<CommentRow>(
       "SELECT " +
         COMMENT_COLUMNS +
-        " FROM issue_comments WHERE number = ? AND deleted_at IS NULL AND comment_id > ? " +
-        "ORDER BY comment_id LIMIT ? OFFSET ?",
+        " FROM issue_comments WHERE number = ?1 AND deleted_at IS NULL AND (?2 = 0 OR (created_at, comment_id) > (" +
+        "COALESCE((SELECT created_at FROM issue_comments WHERE comment_id = ?2), " +
+        "(SELECT MAX(created_at) FROM issue_comments WHERE number = ?1 AND comment_id <= ?2), 0), ?2)) " +
+        "ORDER BY created_at, comment_id LIMIT ?3 OFFSET ?4",
       number,
       after,
       limit + 1,
@@ -1969,7 +1977,7 @@ function selectLastComments(
       "SELECT " +
         COMMENT_COLUMNS +
         " FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
-        "ORDER BY comment_id DESC LIMIT ?",
+        "ORDER BY created_at DESC, comment_id DESC LIMIT ?",
       number,
       last,
     )
@@ -2851,14 +2859,18 @@ function setSweepDue(sql: SqlStorage, due: number | null): void {
     .toArray();
 }
 
+/** A version's `kept_until` that never comes: an imported body's (issues-import.ts), kept for good. */
+const KEPT_FOR_GOOD = Number.MAX_SAFE_INTEGER;
+
 /**
  * When the next kept version expires, or null. Every tombstone has a version of the same time, so
- * this is when the next tombstone is due too.
+ * this is when the next tombstone is due too. A version kept for good is never due.
  */
 function selectNextSweepDue(sql: SqlStorage): number | null {
   return sql
     .exec<{ due: number | null }>(
-      "SELECT MIN(kept_until) AS due FROM issues_versions",
+      "SELECT MIN(kept_until) AS due FROM issues_versions WHERE kept_until < ?",
+      KEPT_FOR_GOOD,
     )
     .one().due;
 }
@@ -3153,6 +3165,7 @@ function withMentionedPage<
 
 export type { MentionHeard };
 export {
+  KEPT_FOR_GOOD,
   selectFilePaths,
   insertMentioned,
   insertMentionsHeard,
