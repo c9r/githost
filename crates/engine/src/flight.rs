@@ -941,11 +941,13 @@ fn store_parts(flight: &Flight, parts: &dyn Parts, size: u64) -> Res<()> {
         let file = std::fs::File::open(&flight.path)?;
         let (mut n, mut start) = (0u32, 0u64);
         loop {
-            // The last part takes the rest: it waits for the build's end.
+            // The last part takes the rest: it waits for the build's end. Any other waits for a byte
+            // past its end, or the end: a part whose end is the pack's must be the last, with its
+            // finish, never followed by an empty one (plat-pack; R2's egress refuses an empty put).
             let want = if n + 1 == PARTS_MAX { u64::MAX } else { part_len(size, n) };
             let (written, done) = {
                 let mut s = lock(&flight.state);
-                while s.done.is_none() && s.written < start.saturating_add(want) {
+                while s.done.is_none() && s.written <= start.saturating_add(want) {
                     s = flight.grew.wait(s).unwrap_or_else(|e| e.into_inner());
                 }
                 (s.written, s.done.clone())
@@ -1323,6 +1325,10 @@ mod tests {
         fn put(&self, repo: &str, hash: &str, part: Part<'_>) -> Res<()> {
             use std::os::unix::fs::FileExt;
             let Part { n, file, start, len, last } = part;
+            // As the egress: a part is 1..PART_MAX bytes.
+            if len == 0 {
+                return Err(format!("part {n} is empty").into());
+            }
             let mut b = vec![0u8; len as usize];
             file.read_exact_at(&mut b, start)?;
             lock(&self.0).insert(format!("flights/{repo}/{hash}/{n}"), (b, last.cloned()));
@@ -1512,6 +1518,32 @@ mod tests {
         assert_eq!(ev[0]["stored"], 2);
         // Its file went once the parts were stored.
         assert!(std::fs::metadata(&flight.path).is_err());
+    }
+
+    /// A pack whose end falls on a part's end: that part is the last, with its finish, and no empty
+    /// part follows it, however long the build takes to say it's done after its last byte (plat-pack).
+    #[test]
+    fn a_pack_ending_on_a_parts_end_has_no_empty_part() {
+        let repo = format!("r2-{}", crate::unique_id());
+        let kept = Kept::default();
+        let size = 8 * MIB;
+        let mut pack: Vec<u8> = (0..(PART0 + size - 20) as u32).map(|i| (i % 251) as u8).collect();
+        pack.extend_from_slice(&[9u8; 20]);
+        let lead = begin(r2_plan(&repo, None, pack.len() as u64)).unwrap();
+        let hash = lead.hash().to_owned();
+        lead.fly(&kept, size, |w| {
+            w.write_all(&pack)?;
+            w.flush()?;
+            // Every byte written, the build not yet ended: the part the bytes fill waits for it.
+            std::thread::sleep(Duration::from_millis(200));
+            Ok(())
+        })
+        .expect("stored");
+        let m = lock(&kept.0);
+        assert!(!m.contains_key(&format!("flights/{repo}/{hash}/failed")), "{:?}", m.get(&format!("flights/{repo}/{hash}/failed")).map(|o| String::from_utf8_lossy(&o.0).into_owned()));
+        assert!(!m.contains_key(&format!("flights/{repo}/{hash}/2")));
+        let last = m[&format!("flights/{repo}/{hash}/1")].1.clone().expect("part 1 is the last, with its finish");
+        assert_eq!((last.parts, last.total), (2, pack.len() as u64));
     }
 
     #[test]
