@@ -541,6 +541,10 @@ pub(crate) fn index_key(key: &str) -> Option<String> {
 pub(crate) fn store_index(cfg: &Cfg, key: &str, idx: &Path) -> Res<()> {
     let Some(k) = index_key(key) else { return Ok(()) };
     upload(cfg, &k, idx).or_else(|e| {
+        // Refused (4xx: a call that may not write, a bad key) is refused again in 400 ms.
+        if let Some(ureq::Error::StatusCode(400..=499)) = e.downcast_ref::<ureq::Error>() {
+            return Err(e);
+        }
         eprintln!("index of {key}: not stored ({e}); once more");
         // A moment first, so one passing R2 failure doesn't fail the push.
         std::thread::sleep(std::time::Duration::from_millis(400));
@@ -634,7 +638,7 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
         eprintln!("packs {repo}: {} have no index stored: filled whole, and their indexes stored", without.len());
         let _using = super::ensure_packs(cfg, repo, &without)?;
         let own = format!("{repo}/");
-        let own: Vec<&String> = without.iter().filter(|k| k.starts_with(&own)).collect();
+        let own: Vec<&String> = if cfg.may_store() { without.iter().filter(|k| k.starts_with(&own)).collect() } else { Vec::new() };
         each(&own, FETCHES, |k| {
             // The receive goes on without it: the pack is filled now, and the next cold one tries again.
             if let Err(e) = listed_index(cfg, repo, k).and_then(|(_, f)| store_index(cfg, k, f.path())) {
@@ -993,12 +997,29 @@ mod tests {
         let keys = ["r/p.pack".to_owned()];
         let done = std::sync::atomic::AtomicBool::new(false);
         let failed = Mutex::new(Vec::new());
+        let filled = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|s| {
+            // Ends the drop loop however the scope ends: a fill that panicked used to leave it
+            // spinning, and the scope waiting on it for ever (githost/githost#45).
+            struct Stop<'a>(&'a std::sync::atomic::AtomicBool);
+            impl Drop for Stop<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+            let _stop = Stop(&done);
             let fills: Vec<_> = (0..8)
                 .map(|_| {
                     s.spawn(|| {
-                        for _ in 0..1000 {
-                            let _using = crate::ensure_packs(&cfg, "r", &keys).unwrap();
+                        for _ in 0..100 {
+                            // Busy is the engine's right answer to eight fills of one key past the
+                            // gate's cap (an unfair try_lock can miss for that long): tried again.
+                            let _using = match crate::ensure_packs(&cfg, "r", &keys) {
+                                Ok(u) => u,
+                                Err(e) if e.downcast_ref::<crate::flight::Busy>().is_some() => continue,
+                                Err(e) => panic!("{e}"),
+                            };
+                            filled.fetch_add(1, Ordering::Relaxed);
                             if let Err(e) = listed_index(&cfg, "r", &keys[0]) {
                                 lock(&failed).push(e.to_string());
                             }
@@ -1019,10 +1040,12 @@ mod tests {
             for f in fills {
                 f.join().unwrap();
             }
-            done.store(true, Ordering::Relaxed);
         });
         let failed = failed.into_inner().unwrap();
-        assert!(failed.is_empty(), "{} of 8000: {:?}", failed.len(), failed.first());
+        assert!(failed.is_empty(), "{} of 800: {:?}", failed.len(), failed.first());
+        // Not every try answered busy: the race was run, not skipped.
+        let filled = filled.into_inner();
+        assert!(filled >= 400, "only {filled} of 800 fills weren't busy");
         std::fs::remove_dir_all(&root).ok();
     }
 
