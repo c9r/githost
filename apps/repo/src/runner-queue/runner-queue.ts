@@ -215,7 +215,19 @@ interface JobResult {
     | undefined;
   /** A remove's: whether its saved home was saved again without the folder; false says `why`. */
   readonly saved?: boolean | undefined;
+  /**
+   * A renewal's (`fresh`) old session, as its runner answered for it: ended there, or not on that
+   * runner at all. Absent when the runner never said: no answer (a lease that lapsed, a boot given
+   * up), or an answer that failed before it got that far. Only a runner that says it ended the old
+   * session has renewed it; otherwise it may still run.
+   */
+  readonly ended?: RenewedOld | undefined;
 }
+
+/** What a renewal's runner did with the old session (JobResult.ended). */
+type RenewedOld =
+  | { readonly kind: "ended"; readonly kept?: readonly KeptWork[] | undefined }
+  | { readonly kind: "not-here" };
 
 const SESSION_STATES = [
   "starting",
@@ -387,6 +399,7 @@ export type {
   EnqueueAnswer,
   TakeAnswer,
   JobResult,
+  RenewedOld,
   SessionState,
   QueueSession,
   StoredJob,

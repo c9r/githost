@@ -885,6 +885,83 @@ describe("jobs", () => {
     ]);
   });
 
+  /** Ann's a-1 running, and a renewal of it (a-2) taken: its job. */
+  const renewing = async (): Promise<RunnerQueue.Job | null> => {
+    await register(RN1, 2);
+    await send(start("a-1", 901, "ann"));
+    const first = await take();
+    await ok(RN1, "POST", "/jobs/" + (first?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-1",
+    });
+    await send(ofAnn({ kind: "fresh", session: "a-2", ends: "a-1" }));
+    const renewal = await take();
+    expect(renewal).toMatchObject({ kind: "fresh", session: "a-2", ends: "a-1" });
+    return renewal;
+  };
+
+  it("ends a renewed session as renewed once its runner says it ended it, even when the new one failed", async () => {
+    const f = await fresh(RN1);
+    const renewal = await renewing();
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "claude didn't start",
+      ended: { ok: true, kept: [] },
+    });
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-1", state: "ended", why: "renewed" },
+      { session: "a-2", state: "ended", why: "failed: claude didn't start" },
+    ]);
+  });
+
+  it("leaves a session running when its renewal failed before its runner ended it", async () => {
+    const f = await fresh(RN1);
+    const renewal = await renewing();
+    await ok(RN1, "POST", "/jobs/" + (renewal?.id ?? "") + "/ack", runnerSeal, {
+      ok: false,
+      error: "githostd failed on this job",
+    });
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
+      { session: "a-2", state: "ended" },
+    ]);
+  });
+
+  it("leaves a session running when its renewal was never answered, for the reconcile to settle", async () => {
+    const f = await fresh(RN1);
+    await renewing();
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec(
+            "UPDATE jobs SET lease_until = ? WHERE kind = 'fresh' RETURNING seq",
+            Date.now() - JobsSql.SILENT_MS - 1,
+          )
+          .toArray();
+      },
+    );
+    expect(await take()).toBeNull();
+    await drain();
+    expect(f.sent).toMatchObject([
+      { session: "a-1", state: "running" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
+      { session: "a-2", state: "ended" },
+    ]);
+    expect(f.sent.at(-1)?.why).toContain("never answered");
+    // The runner no longer holds it: asleep, to be woken, rather than renewed and gone.
+    await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [],
+      folders: [],
+    });
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-1", state: "asleep" });
+  });
+
   it("answers a retried ack as the first, and 404 for a job that isn't this runner's", async () => {
     await buildWorld();
     await take();

@@ -32,6 +32,7 @@ import * as Queue from "@githost/lib/queue";
 import type { Principal } from "@githost/lib/claims";
 import * as InboxClient from "@githost/repo/inbox";
 import type * as Inbound from "@githost/lib/inbound";
+import { NOT_RENEWED } from "@githost/lib/inbound";
 import * as RecordClient from "@githost/repo/record-client";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type * as RunnerQueue from "@githost/repo/runner-queue";
@@ -3354,10 +3355,24 @@ async function sessionMoved(
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
+    // A renewal its runner never answered: the old session wasn't ended there and may still run, so
+    // it goes back from the stopping its renew put it in (`Inbound.NOT_RENEWED`). Not if the agent
+    // was stopped, revoked or retired since: that stopping stands.
+    const notRenewed = body.why === NOT_RENEWED;
+    if (notRenewed && session.state === "stopping") {
+      const agent = refreshAgent(context);
+      if (
+        StopOps.factOf(context) === null &&
+        agent.revokedAt === null &&
+        agent.retiredAt === null
+      )
+        SessionSql.revert(context.sql, ref, body.state, now);
+    }
     // A resuming session's runner says whether it resumed, as its first running move's why.
     if (
       body.state === "running" &&
       body.why !== null &&
+      !notRenewed &&
       session.resumes !== null
     )
       SessionSql.setResumed(context.sql, ref, body.why);

@@ -2,6 +2,7 @@
 // account ids): enqueue, take, and the answer to a job, with what each does to its sessions. Each
 // runs inside the caller's transaction and makes no subrequest.
 import { HttpError } from "@githost/lib/http-error";
+import * as Inbound from "@githost/lib/inbound";
 import type * as Ctx from "../runner-queue-context.ts";
 import type * as RunnerQueue from "../runner-queue.ts";
 import * as SessionsOps from "../sessions/sessions-ops.ts";
@@ -358,12 +359,29 @@ function finish(
       );
       break;
     case "fresh":
-      if (spec.ends !== undefined)
+      // The old session is renewed only once its runner says it ended it, or that it wasn't there.
+      // Without that (no answer, a lapsed lease, a boot given up, or a failure before the end), it
+      // may still run: it goes back to running, from the stopping its renewal put it in, and the
+      // reconcile settles it from the runner's next report (asleep if the runner doesn't hold it).
+      // Taken as renewed, a session still running would be lost to its agent (brand-lead's hour).
+      if (spec.ends !== undefined && result.ended === undefined && !result.ok) {
+        // Unless a stop for it waits: that one settles it.
+        if (JobsSql.countOpenFor(sql, spec.ends) === 0)
+          moved.push(
+            move(context, spec.ends, "running", now, {
+              unstop: true,
+              why: Inbound.NOT_RENEWED,
+            }),
+          );
+      } else if (spec.ends !== undefined)
         moved.push(
           move(context, spec.ends, "ended", now, {
-            why: "renewed",
-            kept: result.kept,
-          }),
+                why: "renewed",
+                kept:
+                  result.ended?.kind === "ended"
+                    ? result.ended.kept
+                    : result.kept,
+              }),
         );
       moved.push(
         result.ok

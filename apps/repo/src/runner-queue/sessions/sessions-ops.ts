@@ -21,6 +21,11 @@ interface MoveOptions {
   readonly until?: number | undefined;
   /** Its Remote Control link, as its runner said it (an ack or a report): told only when it's new. */
   readonly remoteControlUrl?: string | undefined;
+  /**
+   * Out of stopping into `state`: a renewal its runner never answered, whose old session was never
+   * ended there (jobs-ops.ts finish). Nothing else leaves stopping but for ended.
+   */
+  readonly unstop?: boolean | undefined;
 }
 
 function tellOf(
@@ -67,7 +72,7 @@ function moveSession(
     o.remoteControlUrl === undefined
       ? undefined
       : SessionsSql.setRemoteControlUrl(sql, id, o.remoteControlUrl);
-  if (before.state === "stopping" && state !== "ended") {
+  if (before.state === "stopping" && state !== "ended" && o.unstop !== true) {
     if (o.nativeId !== undefined) {
       const noted = SessionsSql.setNativeId(sql, id, o.nativeId);
       if (noted !== undefined && o.quiet !== true)

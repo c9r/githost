@@ -2887,9 +2887,15 @@ impl Runner {
                 return Ok(ended);
             }
         }
-        let mut v = self.start(job)?;
-        v["ended"] = ended;
-        Ok(v)
+        // githost renews the old session only on `ended`: said on a failed start too, since the old one
+        // was ended all the same, and without it githost takes it as still running.
+        match self.start(job) {
+            Ok(mut v) => {
+                v["ended"] = ended;
+                Ok(v)
+            }
+            Err(e) => Ok(json!({ "ok": false, "error": e, "ended": ended })),
+        }
     }
 
     fn stop(&self, job: &Job) -> Res<serde_json::Value> {
