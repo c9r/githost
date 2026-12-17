@@ -28,11 +28,19 @@ const here = Astro.url.pathname + Astro.url.search;
 // A deploy reaching every Worker (lib/changeover.ts): githost is updating, which isn't anyone's
 // error. Said calmly, and the page reloads itself; the call already waited once (lib/grant.ts).
 const updating = Astro.locals.changeover === true || isChangeover(error);
+// A form sent mid-deploy was refused before anything was done (the seal couldn't be opened), so it
+// wasn't saved. Say so, and don't reload: a reload is a GET, and would drop what they sent unseen.
+const sent = Astro.request.method !== "GET" && Astro.request.method !== "HEAD";
+// Back to the page the form was on, when that page was this instance's.
+const referer = Astro.request.headers.get("referer");
+const from = referer !== null && URL.canParse(referer) && new URL(referer).origin === Astro.url.origin
+  ? new URL(referer).pathname + new URL(referer).search
+  : undefined;
 const status = updating ? 503 : error instanceof HttpError && (error.status === 403 || error.status === 404) ? error.status : 500;
 Astro.response.status = status;
 if (updating) {
   Astro.response.headers.set("retry-after", String(UPDATING_RELOAD_S));
-  Astro.response.headers.set("refresh", String(UPDATING_RELOAD_S));
+  if (!sent) Astro.response.headers.set("refresh", String(UPDATING_RELOAD_S));
   Astro.response.headers.set("cache-control", "no-store");
 }
 const message = status === 500 && error instanceof Error && error.message !== "" ? error.message : undefined;
@@ -46,8 +54,12 @@ const backHref = within === undefined || `/${within}` === Astro.url.pathname ? u
 {updating ? (
 <Layout title="Updating">
   <ErrorState status={503} title="githost is updating" icon="history">
-    <p>A new version of githost is reaching every server, which takes a minute or two. This page will open by itself in a moment: there’s nothing you need to do.</p>
-    <Fragment slot="actions"><Button href={here}>Reload now</Button></Fragment>
+    {sent ? <p>A new version of githost is reaching every server, which takes a minute or two.</p>
+      : <p>A new version of githost is reaching every server, which takes a minute or two. This page will open by itself in a moment: there’s nothing you need to do.</p>}
+    {sent && <p>This change wasn’t saved. Send it again in a minute, when githost has finished updating.</p>}
+    <Fragment slot="actions">{sent
+      ? from !== undefined && <Button href={from}>Back to the page</Button>
+      : <Button href={here}>Reload now</Button>}</Fragment>
   </ErrorState>
 </Layout>
 ) : status === 403 ? (

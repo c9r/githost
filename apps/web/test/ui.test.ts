@@ -2197,6 +2197,27 @@ void describe("server rendering", () => {
     assert.doesNotMatch(page, /Something went wrong|retry shortly|claims-/);
   });
 
+  void test("mid-deploy, a form sent isn't saved: the page says so, and doesn't reload it away", async () => {
+    const res = await fetch(`${base}/acceptance/atlas/issues/new`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        cookie: `githost_session=${CHANGEOVER_SESSION}`,
+        origin: base,
+        referer: `${base}/acceptance/atlas/issues/new`,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: "title=Hello",
+    });
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("refresh"), null);
+    const page = await res.text();
+    assert.match(page, /githost is updating/);
+    assert.match(page, /wasn’t saved/);
+    assert.match(page, /href="\/acceptance\/atlas\/issues\/new"/);
+    assert.doesNotMatch(page, /nothing you need to do/);
+  });
+
   void test("a session past its limit gets the 429 page, its header drawn, asking auth nothing more", async () => {
     const res = await fetch(`${base}/acceptance/atlas`, {
       headers: { cookie: `githost_session=${LIMITED_SESSION}` },
