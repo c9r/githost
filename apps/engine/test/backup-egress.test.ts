@@ -5,6 +5,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import type { BackupReportBody } from "@githost/lib/backup-run";
+import {
+  CONTENT_DIGEST,
+  contentDigest,
+  sha256OfDigest,
+} from "@githost/lib/content-digest";
 import { PART_BYTES, backupEgress } from "../src/backup-egress.ts";
 import { memoryBucket } from "./backup-bucket.ts";
 import { backupStart, notDue } from "../src/backup-start.ts";
@@ -211,7 +216,7 @@ void describe("backupEgress's bucket", () => {
                     ? Buffer.byteLength(body)
                     : body.length,
                 ),
-                "x-content-sha256": sha256(body),
+                [CONTENT_DIGEST]: contentDigest(sha256(body)),
               },
             }
           : {}),
@@ -228,7 +233,10 @@ void describe("backupEgress's bucket", () => {
     // The size in its own header, not content-length, which workerd decides from a null body.
     assert.equal(head.headers.get("x-object-size"), "2");
     // And the sha256 R2 kept of it, with no read of its bytes.
-    assert.equal(head.headers.get("x-object-sha256"), sha256("{}"));
+    assert.equal(
+      sha256OfDigest(head.headers.get(CONTENT_DIGEST)),
+      sha256("{}"),
+    );
     assert.ok(!h.bucket.seen.some((s) => s.startsWith("digest ")));
     const got = await call(h, "GET", "githost.example/index.json");
     assert.equal(await got.text(), "{}");
@@ -280,7 +288,10 @@ void describe("backupEgress's bucket", () => {
     const req = new Request(B + "githost.example/backups/1/a", {
       method: "PUT",
       body: "abc",
-      headers: { "content-length": "3", "x-content-sha256": sha256("abc") },
+      headers: {
+        "content-length": "3",
+        [CONTENT_DIGEST]: contentDigest(sha256("abc")),
+      },
     });
     const stream = req.body;
     await backupEgress(req, h.to);
@@ -323,7 +334,7 @@ void describe("backupEgress's bucket", () => {
     // R2 keeps no sha256 of a write in parts: a HEAD reads it back and hashes it.
     const head = await call(h, "HEAD", key);
     assert.equal(
-      head.headers.get("x-object-sha256"),
+      sha256OfDigest(head.headers.get(CONTENT_DIGEST)),
       sha256(Buffer.from([1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3])),
     );
     assert.ok(h.bucket.seen.includes(`digest ${key}`));

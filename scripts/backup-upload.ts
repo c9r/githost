@@ -41,6 +41,11 @@ import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import {
+  CONTENT_DIGEST,
+  contentDigest,
+  sha256OfDigest,
+} from "../packages/lib/src/content-digest.ts";
 
 /** A stored object: its size, and its sha256 as hex if the bucket can say. */
 export interface Stored {
@@ -325,9 +330,9 @@ export function bindingTarget(base: string): Target {
             "content-length": String(body.size),
           };
           if (body.type !== undefined) headers["content-type"] = body.type;
-          // The egress's SHA256_HEADER: nothing is stored that doesn't match it.
+          // The body's Content-Digest: the egress stores nothing that doesn't match it.
           if (body.sha256 !== undefined)
-            headers["x-content-sha256"] = body.sha256;
+            headers[CONTENT_DIGEST] = contentDigest(body.sha256);
           init.headers = headers;
           init.body = Readable.toWeb(
             body.stream(),
@@ -407,15 +412,15 @@ export function bindingTarget(base: string): Target {
     const r = await send("HEAD", key, "");
     if (r.status === 404) return null;
     if (r.status !== 200) return refused(r, `HEAD ${key}`);
-    // The egress's OBJECT_SIZE and OBJECT_SHA256 (apps/engine/src/backup-egress.ts): a HEAD's
+    // The egress's OBJECT_SIZE and Content-Digest (apps/engine/src/backup-egress.ts): a HEAD's
     // content-length needn't survive workerd. Missing or unreadable fails, rather than reading as
     // missing and sending a locked object again.
     const size = Number(r.headers.get("x-object-size") ?? "");
     if (!Number.isSafeInteger(size) || size < 0)
       throw new Error(`HEAD ${key}: no object size in the answer`);
-    const sum = r.headers.get("x-object-sha256") ?? "";
-    if (!/^[0-9a-f]{64}$/.test(sum))
-      throw new Error(`HEAD ${key}: no sha256 in the answer`);
+    const sum = sha256OfDigest(r.headers.get(CONTENT_DIGEST));
+    if (sum === undefined)
+      throw new Error(`HEAD ${key}: no sha-256 Content-Digest in the answer`);
     return { size, sha256: sum };
   }
 

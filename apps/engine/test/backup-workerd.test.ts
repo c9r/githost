@@ -9,6 +9,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, describe, it } from "node:test";
+import {
+  CONTENT_DIGEST,
+  contentDigest,
+  sha256OfDigest,
+} from "@githost/lib/content-digest";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
@@ -95,7 +100,7 @@ async function call(
       ? {}
       : {
           "content-length": String(Buffer.byteLength(body)),
-          "x-content-sha256": stated ?? sha(Buffer.from(body)),
+          [CONTENT_DIGEST]: contentDigest(stated ?? sha(Buffer.from(body))),
         };
   const r = await mf.dispatchFetch(AT + path, {
     method,
@@ -113,7 +118,7 @@ void describe("the backup bucket in workerd", () => {
     const head = await call("HEAD", "/packs/2026-12-14/acme/pin/1.pack");
     assert.equal(head.status, 200);
     assert.equal(head.headers.get("x-object-size"), String(pack.length));
-    assert.equal(head.headers.get("x-object-sha256"), sha(pack));
+    assert.equal(sha256OfDigest(head.headers.get(CONTENT_DIGEST)), sha(pack));
     const got = await call("GET", "/packs/2026-12-14/acme/pin/1.pack");
     assert.equal(sha(new Uint8Array(await got.arrayBuffer())), sha(pack));
     assert.equal(
@@ -148,7 +153,7 @@ void describe("the backup bucket in workerd", () => {
     assert.equal(head.headers.get("x-object-size"), String(MIN_PART + 7));
     // R2 keeps no sha256 of a write in parts: the HEAD read it back and hashed it.
     assert.equal(
-      head.headers.get("x-object-sha256"),
+      sha256OfDigest(head.headers.get(CONTENT_DIGEST)),
       sha(Buffer.concat([first, last])),
     );
     const got = new Uint8Array(await (await call("GET", key)).arrayBuffer());

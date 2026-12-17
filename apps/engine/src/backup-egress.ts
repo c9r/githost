@@ -11,10 +11,10 @@
 // parts for one past PART_BYTES), and drop a write in parts it started. It can't delete or list
 // anything, and the bucket's own locks still refuse an overwrite under backups/ and packs/.
 //
-// Every write carries the sha256 the Container computed of what it sent (SHA256_HEADER), and nothing
+// Every write carries the sha256 the Container computed of what it sent (RFC 9530's Content-Digest), and nothing
 // is stored that doesn't match it: a whole object goes to R2 with it, which refuses a body that
 // differs, and a part is hashed here as it streams through and answered 502 if it arrived changed,
-// so the Container sends it again. A HEAD answers the stored object's sha256 (OBJECT_SHA256): the
+// so the Container sends it again. A HEAD answers the stored object's sha256 (its Content-Digest): the
 // checksum R2 kept, or for one written in parts, which R2 keeps none of, its bytes read back and
 // hashed here. So the Container can tell a stored copy that's whole from one of the same size that
 // isn't (2026-12-17: a pack stored with 4 KiB blocks out of place, at its full length, and kept by
@@ -34,6 +34,11 @@ import {
   parseReport,
   type BackupReportBody,
 } from "@githost/lib/backup-run";
+import {
+  CONTENT_DIGEST,
+  contentDigest,
+  sha256OfDigest,
+} from "@githost/lib/content-digest";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 
@@ -59,10 +64,6 @@ const BUCKET_PATH = "/bucket/";
  * would look missing and be sent again, into the bucket lock's refusal (rev-eng).
  */
 const OBJECT_SIZE = "x-object-size";
-/** The header a HEAD answers the stored object's sha256 in, as hex. */
-const OBJECT_SHA256 = "x-object-sha256";
-/** The header a write states the sha256 of its body in, as hex: what the Container sent. */
-const SHA256_HEADER = "x-content-sha256";
 
 /**
  * The most one write carries: an object put whole, or one part of one put in parts. A Container's
@@ -174,12 +175,11 @@ function sizeOf(req: Request): number | { why: string } {
 
 /** The sha256 a write states of its body: 64 hex, lowercased. */
 function sha256Of(req: Request): string | { why: string } {
-  const v = req.headers.get(SHA256_HEADER)?.toLowerCase() ?? "";
-  return /^[0-9a-f]{64}$/.test(v)
-    ? v
-    : {
-        why: `a write to the bucket states its body's sha256 (${SHA256_HEADER}, hex)`,
-      };
+  return (
+    sha256OfDigest(req.headers.get(CONTENT_DIGEST)) ?? {
+      why: "a write to the bucket states its body's sha256 (Content-Digest: sha-256=:<base64>:)",
+    }
+  );
 }
 
 /** A part's number, R2's 1 to 10000. */
@@ -219,7 +219,7 @@ async function bucketCall(
         : new Response(null, {
             headers: {
               [OBJECT_SIZE]: String(whole.size),
-              [OBJECT_SHA256]: whole.sha256,
+              [CONTENT_DIGEST]: contentDigest(whole.sha256),
             },
           });
     }
@@ -434,11 +434,4 @@ async function witnessed(answer: Response): Promise<Response> {
 }
 
 export type { BackupBucket, BucketObject, BucketPart };
-export {
-  BACKUP_EGRESS_HOST,
-  BUCKET_PATH,
-  OBJECT_SHA256,
-  PART_BYTES,
-  SHA256_HEADER,
-  backupEgress,
-};
+export { BACKUP_EGRESS_HOST, BUCKET_PATH, PART_BYTES, backupEgress };
