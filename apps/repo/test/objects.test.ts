@@ -291,13 +291,20 @@ describe("POST /objects", () => {
       await made(as(new Set([8])), blob);
       const byContent = { asked: [...asked], fenced: fenced() };
       await made(as(new Set([8])), tree);
-      const byId = { asked: [...asked].sort((a, b) => a - b), fenced: fenced() };
+      const byId = {
+        asked: [...asked].sort((a, b) => a - b),
+        fenced: fenced(),
+      };
       asked.length = 0;
       await made(as(new Set([7, 8])), tree);
-      const reading = { asked: [...asked].sort((a, b) => a - b), fenced: fenced() };
+      const reading = {
+        asked: [...asked].sort((a, b) => a - b),
+        fenced: fenced(),
+      };
       for (const n of [9, 10, 11]) add(`r${String(n)}/more.pack`);
+      asked.length = 0;
       const deep = await refused(made(as(new Set([7, 8, 9, 10, 11])), tree));
-      return { own, byContent, byId, reading, deep };
+      return { own, byContent, byId, reading, deep, deepAsked: asked.length };
     });
     expect(out.own).not.toBe("r7/");
     // Content alone names nothing: nobody is asked.
@@ -305,6 +312,8 @@ describe("POST /objects", () => {
     // The parent can't be read by this writer: what only its packs hold is answered as not here.
     expect(out.byId).toEqual({ asked: [7, 8], fenced: ["r7/parent.pack"] });
     expect(out.reading).toEqual({ asked: [7, 8], fenced: [] });
+    // Past MAX_LENDERS nobody is asked: the route's bound (objects-routes.ts) counts at most 4.
+    expect(out.deepAsked).toBe(0);
     expect(out.deep).toMatch(
       /^422 this fork's history is held by more repositories/,
     );
