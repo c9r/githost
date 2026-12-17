@@ -329,7 +329,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees and requested reviewers must be assignable (422 otherwise).",
-      system: "apps/repo/src/issues/issues-http.ts:93",
+      system: "apps/repo/src/issues/issues-http.ts:98",
       anchor: "422 naming those who aren't.",
       status: "same",
       how: "",
@@ -2370,7 +2370,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "Fine-grained tokens are refused on POST /users/:agent/sessions/:id/usage and POST /user/sessions/:id/usage (the router's write rule; the route has no opt-in).",
-      system: "apps/auth/src/usage/usage-ops.ts:188",
+      system: "apps/auth/src/usage/usage-ops.ts:150",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -2635,7 +2635,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4907",
       check:
         "Usage report (POST .../sessions/:id/usage): only the agent itself, and with a session token only for that session; the session must exist.",
-      system: "apps/auth/src/usage/usage-ops.ts:170",
+      system: "apps/auth/src/usage/usage-ops.ts:132",
       anchor: "function requireReporter(",
       status: "different",
       how: "Same self and session-token rules; stricter: the session must not be ended (usage-ops.ts:101). Reached over REST by POST /api/v3/users/:agent/sessions/:id/usage and /api/v3/user/sessions/:id/usage (apps/api/src/rest/sessions-ops.ts), which put main's report in auth's terms and pass it to this op on the caller's seal.",
@@ -2647,7 +2647,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:751",
       check:
         "Usage report: at most MAX_TURNS (20) turns, at most MAX_MODELS (8) models per turn, turn id 1..200 chars, model id 1..100 chars, counts safe non-negative integers (422).",
-      system: "apps/auth/src/usage/usage-ops.ts:47",
+      system: "apps/auth/src/usage/usage-ops.ts:34",
       anchor: "const MAX_MODEL = 100;",
       status: "same",
       how: "Reached over REST by POST /api/v3/users/:agent/sessions/:id/usage and /api/v3/user/sessions/:id/usage (apps/api/src/rest/sessions-ops.ts), which put main's report in auth's terms and pass it to this op on the caller's seal.",
@@ -4696,7 +4696,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:221",
       check:
         'Every issue read route (GET /issues, /issues/:n, /issues/:n/page, /issues/:n/lists, /issues/:n/comments, /issues/comments/:id, reactions lists, /issues/:n/timeline, /labels, /milestones) runs can("issues:read") first: role >= read (visibility floor, grant, token repo list) and a token holding issues:read.',
-      system: "apps/repo/src/issues/issues-http.ts:168",
+      system: "apps/repo/src/issues/issues-http.ts:173",
       anchor: 'const thing = url.searchParams.get("thing");',
       status: "same",
       how: "",
@@ -4708,7 +4708,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:390",
       check:
         'Issue write routes (POST /issues, PATCH /issues/:n, POST /issues/:n/comments, PATCH/DELETE /issues/comments/:id, POST/DELETE reactions) require can("issues:write"): a signed-in caller (anonymous 401) with read role and a token/grant/job holding issues:write.',
-      system: "apps/repo/src/issues/issues-http.ts:164",
+      system: "apps/repo/src/issues/issues-http.ts:169",
       anchor: "access: Repo.ContextAccess,",
       status: "same",
       how: "",
@@ -4913,7 +4913,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:981",
       check:
         "POST /labels and PATCH /labels/:name: name/new_name at most 100 characters, color at most 7, description at most 100.",
-      system: "apps/repo/src/issues/issues-parse.ts:422",
+      system: "apps/repo/src/issues/issues-parse.ts:441",
       anchor: 'name: within(name, "name", MAX_NAME),',
       status: "same",
       how: "",
@@ -4937,7 +4937,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1078",
       check:
         "POST/PATCH /milestones: title at most 255 characters, description at most 65,536, due_on at most 40 characters and ISO 8601.",
-      system: "apps/repo/src/issues/issues-parse.ts:442",
+      system: "apps/repo/src/issues/issues-parse.ts:461",
       anchor: 'title: within(optStr(b["title"], "title"), "title", 255),',
       status: "same",
       how: "",
@@ -4960,7 +4960,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/issues/routes.ts:609",
       check: "PUT /issues/:n/lock: lock_reason at most 40 characters.",
-      system: "apps/repo/src/issues/issues-parse.ts:359",
+      system: "apps/repo/src/issues/issues-parse.ts:377",
       anchor: 'reason: optOneOf(LOCK_REASONS, b["reason"], "reason"),',
       status: "different",
       how: "System accepts only the four GitHub reasons (enum), stricter than a 40-character free string.",
@@ -7044,7 +7044,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:745",
       check:
         "Every collab route mounted from issues/v3.ts (pulls/routes.ts + issues/routes.ts) and overlaps is refused by can(route.action) (issues:read/write/triage, pulls:read/write/triage, contents:read) before its handler runs.",
-      system: "apps/repo/src/issues/issues-http.ts:79",
+      system: "apps/repo/src/issues/issues-http.ts:83",
       anchor: "return actingOf(access, await can(access, action));",
       status: "different",
       how: "The gate moved from the router into each Repo handler, which calls can()/allows() with its action before its transaction (issues-http.ts:74,145,165; pulls-http.ts:75,100; overlap-http.ts:20; record-http.ts:247). As strong where a handler calls it; per-route coverage, and routes never ported, are in the collab-A/B rows.",
@@ -7852,7 +7852,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:831",
       check:
         "POST /users/:agent/sessions/:sid/usage and /user/sessions/:sid/usage (:837) refuse a fine-grained token.",
-      system: "apps/auth/src/usage/usage-ops.ts:188",
+      system: "apps/auth/src/usage/usage-ops.ts:150",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -8304,7 +8304,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:613",
       check:
         "transcript: offset must be a non-negative integer, and a read is at most TRANSCRIPT_BYTES 40,000 bytes.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1454",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1476",
       anchor:
         'if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0)',
       status: "same",
@@ -8316,7 +8316,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/mcp/supervise.ts:522",
       check: "fund: amount_usd must be a number before the route is called.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1603",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1625",
       anchor: "const usd = a.amount_usd;",
       status: "different",
       how: "Stricter: a positive number, and at least one micro-dollar (supervisor-tools.ts:719-723).",
@@ -8496,7 +8496,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:155",
       check:
         "MCP `start_agent / agents / agent / stop_agent / renew_agent / set_goal / budget / fund / retire_agent / transcript` acts as the caller through the sessions, agents, budget and retire routes (runners/sessions-routes.ts, api/agents.ts, runners/budget-routes.ts), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:735",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:757",
       anchor: 'name: "start_agent",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
