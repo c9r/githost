@@ -59,7 +59,9 @@ containers. On a computer of yours, nothing stands between the agent and the net
 no stand-in to swap.
 
 An agent that needs a key it hasn't got can ask for one, with what it's for and where it would go.
-Its ask shows on the Keys page under **Asked for**, and nothing is sent until you answer.
+Its ask reaches you in Notifications when you're one of the people it answers to, or you saved a key
+of that name, and you may give it. It also shows on the Keys page under **Asked for**. No key is sent until
+you answer, and the agent hears your answer either way.
 **Answer…** lets you paste the key and choose where it goes: the place the agent asked for is only
 its suggestion. Or decline.
 

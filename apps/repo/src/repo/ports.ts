@@ -305,6 +305,30 @@ function directoryPort(env: Env): Directory.Port {
         ids,
       };
     },
+    async askHearers(ownerId, agentId, max, saverId) {
+      const [accounts, people] = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          DirectoryRead.accountsByIdsQuery(
+            saverId === null ? [ownerId] : [ownerId, saverId],
+          ),
+          DirectoryRead.peopleAboveQuery(agentId, max),
+        ],
+      );
+      const saver = accounts.find(
+        (a) =>
+          a.id === saverId &&
+          a.type === "User" &&
+          a.revoked === 0 &&
+          a.retired_at === null,
+      );
+      return {
+        owner: accounts.find((a) => a.id === ownerId)?.login ?? null,
+        saver:
+          saver === undefined ? null : { id: saver.id, login: saver.login },
+        people: people.map((p) => ({ id: p.id, login: p.login })),
+      };
+    },
     async siteAdmins(ownerId) {
       const [owners, admins] = await DirectoryRead.batch(
         DirectoryRead.reads(env.directory),

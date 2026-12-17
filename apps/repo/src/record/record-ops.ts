@@ -993,7 +993,20 @@ interface FileTells {
    * comment, by this event's seq, until their Inboxes say they heard it (program#379).
    */
   readonly mentioned: ReadonlyMap<string, readonly Repo.AccountId[]>;
+  /** The comments it added, by id and path: notify quotes them, from their rows (githost#96). */
+  readonly wrote: readonly RecordWrote[];
+  /** The ids of comments it deleted: whoever hasn't heard one yet won't. */
+  readonly unwrote: readonly number[];
 }
+
+/** A comment a diff added: its id (record_comment_ids) and its file's path. */
+type RecordWrote = {
+  readonly id: number;
+  readonly path: string;
+};
+
+/** Comments one file's event names at most, either way: a slot quotes no more (slots-ops WROTE_KEPT). */
+const WROTE_MAX = 20;
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
 const TELL_MAX = 20;
@@ -1035,6 +1048,8 @@ function tellsOf(
     change: NotifyState.Change;
     /** The agents a comment of it told of a mention, by the comment's path. */
     readonly mentioned: Map<string, Repo.AccountId[]>;
+    readonly wrote: RecordWrote[];
+    readonly unwrote: number[];
   }
   const out = new Map<string, Entry>();
   const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
@@ -1049,6 +1064,8 @@ function tellsOf(
       comments: 0,
       change: NotifyState.UNCHANGED,
       mentioned: new Map(),
+      wrote: [],
+      unwrote: [],
     };
     out.set(path, entry);
     return entry;
@@ -1078,6 +1095,9 @@ function tellsOf(
       if (row === undefined) continue;
       const entry = entryOf(on, null);
       entry.comments -= 1;
+      const id = RecordSql.selectCommentId(sql, f.path);
+      if (id !== undefined && entry.unwrote.length < WROTE_MAX)
+        entry.unwrote.push(id);
       const filer = parseWho(row.added_by)?.accountId ?? null;
       for (const id of [
         ...accounts(assigneesOf(frontOf(row.front))),
@@ -1186,7 +1206,14 @@ function tellsOf(
       }
     } else if (was === undefined) {
       // A moved issue's comments come with it: no one wrote them now.
-      if (!moved.has(subject)) entry.comments += 1;
+      if (!moved.has(subject)) {
+        entry.comments += 1;
+        if (entry.wrote.length < WROTE_MAX)
+          entry.wrote.push({
+            id: RecordSql.commentId(sql, f.path),
+            path: f.path,
+          });
+      }
       tell([...holders, ...(filer === null ? [] : [filer])], "comment");
       // A comment githost wrote: how each agent it mentions hears it, as judged then.
       for (const [id, c] of IssuesReach.choicesOf(
@@ -1215,6 +1242,8 @@ function tellsOf(
         own: e.own,
         look,
         mentioned: e.mentioned,
+        wrote: e.wrote,
+        unwrote: e.unwrote,
       });
   }
   return result;
@@ -1265,6 +1294,8 @@ function nextTells(
       own: new Map(),
       look: false,
       mentioned: new Map(),
+      wrote: [],
+      unwrote: [],
     };
     const own = new Map(e.own);
     // A card that led one column and leads another now led all along.
@@ -1457,6 +1488,9 @@ function applyIssues(
             look: t.look,
             // A new comment: notify tells who commented before, a page at a time (notify-record.ts).
             commented: t.comments > 0,
+            // Which comments, never their words: notify reads those from the rows (events/words.ts).
+            ...(t.wrote.length === 0 ? {} : { wrote: t.wrote }),
+            ...(t.unwrote.length === 0 ? {} : { unwrote: t.unwrote }),
           },
         },
         now,

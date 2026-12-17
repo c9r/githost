@@ -42,6 +42,7 @@ import {
   stored,
   subjectOf,
   watchMatchOf,
+  wroteOf,
 } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
 import { NOTHING, narrower, parseScope, withheldBy } from "../inbox-scope.ts";
@@ -126,7 +127,9 @@ function kindOf(reason: string): SettleKind {
     // An agent stopped or goes on by it.
     reason === "budget" ||
     // Theirs to accept or decline: nothing else comes with it.
-    reason === "invitation"
+    reason === "invitation" ||
+    // An agent waits on it: theirs to give or decline.
+    reason === "key_ask"
   )
     return "ask";
   if (
@@ -163,7 +166,33 @@ const FACET_KIND: Readonly<Record<string, SettleKind>> = {
 /** How long a facet waits: an assignee's comments and edits aren't asks, though their reason is. */
 function facetKind(k: string, reason: string): SettleKind {
   const kind = kindOf(reason);
-  return kind === "ask" ? (FACET_KIND[k] ?? kind) : kind;
+  if (kind !== "ask") return kind;
+  return k.startsWith(WROTE) ? "comment" : (FACET_KIND[k] ?? kind);
+}
+
+/** The facets that keep what someone wrote (notify-state.ts `wroteFacet`). */
+const WROTE = "wrote:";
+/** Written texts a slot keeps unheard at most, the latest: the line's comment count says the rest. */
+const WROTE_KEPT = 20;
+
+/**
+ * Drop the words a slot holds that are heard or taken back, and all but the latest WROTE_KEPT still
+ * unheard. A slot keeps someone's words only until they're told, so a busy subject's row doesn't
+ * grow with its comments, and a copy doesn't outlive its purpose.
+ */
+function forgetWords(seen: Held, now: Held): void {
+  const unheard: [string, number][] = [];
+  for (const [k, n] of Object.entries(now)) {
+    if (!k.startsWith(WROTE)) continue;
+    if (n[0] === "" || seen[k]?.[0] === n[0]) {
+      delete now[k];
+      delete seen[k];
+    } else unheard.push([k, n[1]]);
+  }
+  for (const [k] of unheard.toSorted((a, b) => b[1] - a[1]).slice(WROTE_KEPT)) {
+    delete now[k];
+    delete seen[k];
+  }
 }
 
 /**
@@ -357,6 +386,7 @@ function deliverSlot(
     const old = row === undefined ? undefined : stored(row.watch, watchMatchOf);
     watch = old === undefined ? d.watch : widen(old, d.watch);
   }
+  forgetWords(seen, now);
   SlotsSql.upsert(sql, {
     key,
     repoId: d.repo?.repoId ?? null,
@@ -655,7 +685,8 @@ function netChange(
     );
     if (c !== undefined) items.push(c);
   }
-  const words = items.map(say);
+  // What was written goes in the items alone: who wrote it is a login only the front can name.
+  const words = items.flatMap((c) => (c.kind === "wrote" ? [] : [say(c)]));
   return {
     by,
     items,
@@ -737,6 +768,7 @@ function changeFor(
     }
     default:
       if (k.startsWith("said:")) return saidOf(k.slice("said:".length), to);
+      if (k.startsWith("wrote:")) return wroteOf(k, to);
       // A mention with no state of its own (its event is its facet) says what a mention facet does.
       if (reason === "mention" || reason === "team_mention")
         return { kind: "mentioned" };
@@ -819,6 +851,8 @@ function say(c: Inbox.Change): string {
       return c.to === "" ? "goal cleared" : "goal: " + c.to;
     case "message":
       return "message";
+    case "wrote":
+      return flatWords(c.words);
     case "said":
       return (
         "register.ts's hook " +
