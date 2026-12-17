@@ -1186,10 +1186,11 @@ export interface CodeActions {
   };
   /**
    * A page of branches: the default first, then newest commit, then name. The Repo DO picks the
-   * page's tips and the base (the default branch, or `base`).
+   * page's tips and the base (the default branch, or `base`); `q` keeps the branches whose name
+   * contains it, ignoring case.
    */
   branches: {
-    params: { base?: string; page?: number; perPage?: number };
+    params: { base?: string; page?: number; perPage?: number; q?: string };
     answer: CodeBranches;
   };
   /** A page of tags, newest commit first: the branches answer over refs/tags (peeled), no base. */
