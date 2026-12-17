@@ -15,6 +15,7 @@ import migration0006 from "../../migrations/session/0006-waits-until.sql";
 import migration0007 from "../../migrations/session/0007-moment-told.sql";
 import migration0008 from "../../migrations/session/0008-prepare.sql";
 import migration0009 from "../../migrations/session/0009-remote-control.sql";
+import migration0010 from "../../migrations/session/0010-remote-control-url.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -34,12 +35,19 @@ const sessionMigrations: readonly Migration[] = [
     name: "remote-control",
     sql: migration0009,
   },
+  {
+    aspect: "session",
+    version: 10,
+    name: "remote-control-url",
+    sql: migration0010,
+  },
 ];
 
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
-  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil";
+  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil, " +
+  "remoteControlUrl, activity, activitySince, activityAt, metered";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -229,7 +237,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -757,6 +765,24 @@ function setRemoteControl(
   );
 }
 
+/** Note a live session's Remote Control link: whether it's new to it. */
+function setRemoteControlUrl(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  url: string,
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE Session SET remoteControlUrl = ? WHERE accountId = ? AND id = ? " +
+        "AND state != 'ended' AND remoteControlUrl IS NOT ?",
+      url,
+      ref.accountId,
+      ref.id,
+      url,
+    ).rowsWritten > 0
+  );
+}
+
 /** Record what a start by hand was asked (session-ops.ts startKey). */
 function setStartKey(sql: SqlStorage, ref: Session.Ref, key: string): void {
   sql.exec(
@@ -1076,6 +1102,9 @@ export type {
 };
 export type { SessionPrepare as Prepare };
 export {
+  selectLastMetered,
+  setActivity,
+  setRemoteControlUrl,
   deletePrepare,
   selectPrepare,
   selectStartKey,
