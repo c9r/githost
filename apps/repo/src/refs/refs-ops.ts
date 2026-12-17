@@ -207,7 +207,19 @@ function applyRefs(
       (r) => r.ok && r.name.startsWith(HEADS) && !r.name.startsWith(QUEUE_REFS),
     )
   )
-    RecordOps.refsMoved(access, now);
+    RecordOps.refsMoved(
+      access,
+      now,
+      // The default branch rewritten: known only where the push's check walked it (a rule's branch).
+      commands.some(
+        (c, i) =>
+          results[i]?.ok === true &&
+          c.name === HEADS + access.context.entity.defaultBranch &&
+          c.forced === true &&
+          c.old !== ZERO_OID &&
+          c.new !== ZERO_OID,
+      ),
+    );
   // HEAD's branch moved: code search's index follows it (SearchOps.noteTip, a build a little later).
   const head = RefsSql.selectHead(
     access.context.sql,

@@ -8,6 +8,7 @@ import {
   importIssuerKeys,
   requireService,
 } from "@githost/lib/claims";
+import { BACKUP_PURPOSE } from "@githost/lib/backup-run";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { CLAIMS_MS } from "@githost/lib/claims";
@@ -170,6 +171,8 @@ export class BackupEgress extends WorkerEntrypoint<
       mint: () => instanceExportSeal(this.env.SERVICE_KEYS),
       bucket: backupBucket(this.env.backups),
       heard: () => this.env.BackupDomain.getByName(BACKUP_OBJECT).heard(),
+      report: (body) =>
+        this.env.BackupDomain.getByName(BACKUP_OBJECT).report(body),
       send: (r) => fetch(r),
     });
   }
@@ -177,6 +180,8 @@ export class BackupEgress extends WorkerEntrypoint<
 
 /** repo's seal on a planning call (routes.ts). */
 const PLAN = { iss: ["repo"], purpose: "ci.plan" } as const;
+/** api's claim for a site administrator's backup calls (lib's backup-run.ts): api asked auth first. */
+const BACKUP_ADMIN = { iss: ["api"], purpose: BACKUP_PURPOSE } as const;
 
 /**
  * An agent's or a CI job's Container's HTTPS calls to one host its saved keys go to (key-egress.ts): a
@@ -243,7 +248,9 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
 
   override async fetch(req: Request): Promise<Response> {
     try {
-      const [, first, route] = new URL(req.url).pathname.split("/");
+      const url = new URL(req.url);
+      const [, first, route] = url.pathname.split("/");
+      if (first === "backup") return await this.backup(req, url, route);
       if (
         (first !== "packs" && first !== "logs" && first !== "plan") ||
         route === undefined
@@ -314,5 +321,36 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
     } catch (e) {
       return toHttpErrorResponse(e);
     }
+  }
+
+  /**
+   * A site administrator's backup calls, on api's S(api, backup): `GET /backup`, the latest run and its
+   * report (BackupDomain.status); `POST /backup/run`, start one (`?force=1` passes over the schedule,
+   * never over a run that's going). One call to BackupDomain.
+   */
+  private async backup(
+    req: Request,
+    url: URL,
+    route: string | undefined,
+  ): Promise<Response> {
+    const get = route === undefined && req.method === "GET";
+    const run = route === "run" && req.method === "POST";
+    if (!get && !run) {
+      await req.body?.cancel();
+      throw new HttpError({ status: 404, message: "Not found" });
+    }
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    requireService(
+      await getAuthClaims(req, { keys, self: "engine" }),
+      BACKUP_ADMIN,
+    );
+    const domain = this.env.BackupDomain.getByName(BACKUP_OBJECT);
+    const answer = get
+      ? await domain.status()
+      : await domain.run(url.searchParams.get("force") === "1");
+    return Response.json(answer);
   }
 }

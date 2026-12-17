@@ -27,6 +27,9 @@ export interface StubLine {
   change: string;
   range?: { seen: string; now: string; paths: string[] };
   reach?: "now" | "send";
+  /** githost#96: how soon the agent hears it, and what was said. */
+  tier?: "ready_for_you" | "in_it" | "machinery";
+  said?: Record<string, unknown>[];
 }
 
 interface Slot {

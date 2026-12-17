@@ -2,10 +2,13 @@
 //
 // It long-polls githost for what has settled for this agent (requests, what's said
 // to it, watches, you're next) through the session's own `githost` MCP
-// connection, and submits each delivery into the session as one message. The
-// engine labels it "The githost plugin sent a message", so it never reads as the
-// person's words. Each line is a pointer: the subject, why it's yours, the net
-// change, and where to read it. The agent pulls the rest with git or MCP.
+// connection, and keeps it in an inbox (githost#96): what's ready for the agent
+// goes in at once, and the rest waits for a turn that starts anyway, or about a
+// minute. What piled up goes in as one message, which the engine labels "The
+// githost plugin sent a message" (or beside a prompt, framed the same), so it
+// never reads as the person's words. Each line is the subject, why it's yours,
+// the net change and where to read it, with the opening words of what was said,
+// quoted.
 //
 // githost knows the agent from the connection, so the plugin holds no
 // credential and opens no port. githost leases each delivery to one caller and
@@ -93,19 +96,89 @@ export interface Line {
   reach: "now" | "send" | undefined;
   /** The retired agent it was meant for: this one is its nearest active ancestor. */
   meantFor: string | undefined;
-  /** What was written since the agent last looked, oldest first, each by its own author (githost#96). */
-  said: Quote[];
+  /** How soon the agent hears it (githost's `tier`, or the plugin's own from the reason). */
+  tier: Tier;
+  /** What was written, oldest first (githost's `said`); empty when nothing was. */
+  said: Written[];
 }
 
-/** One comment or review, quoted: its opening words, or the passage that mentions the agent. */
-export interface Quote {
-  /** Its author's login; undefined when githost couldn't name them. */
-  author: string | undefined;
+/**
+ * How soon a line reaches the agent (program#396, product-head): **ready for you** at once, starting
+ * a turn if none is running; **in it** at the next turn that starts anyway, or after about a minute;
+ * **machinery** the same, or not at all where the agent's setting drops it.
+ */
+export type Tier = "ready_for_you" | "in_it" | "machinery";
+
+/** One thing written on the subject: a comment or a review, by its own author, its first words. */
+export interface Written {
+  kind: string;
+  author: string;
+  /** At most 280 characters: its opening, or for a mention the passage that names the agent. */
   quote: string;
-  /** It went on past the quote: `url` has the rest. */
+  /** It went on past the quote. */
   more: boolean;
   mentionsYou: boolean;
   url: string;
+}
+
+/**
+ * The tier a reason is in, where githost doesn't say (before #96's `tier` is on the wire). githost's
+ * own wins when it sends one. A reason this version doesn't know is ready for the agent: a new kind
+ * of ask must never wait behind a minute.
+ */
+const TIER_OF: Record<string, Tier> = {
+  mention: "ready_for_you",
+  team_mention: "ready_for_you",
+  assign: "ready_for_you",
+  review_requested: "ready_for_you",
+  delegated: "ready_for_you",
+  message: "ready_for_you",
+  goal: "ready_for_you",
+  goal_closed: "ready_for_you",
+  watch_done: "ready_for_you",
+  next: "ready_for_you",
+  budget: "ready_for_you",
+  invitation: "ready_for_you",
+  ci_activity: "ready_for_you",
+  comment: "in_it",
+  author: "in_it",
+  subscribed: "in_it",
+  manual: "in_it",
+  state_change: "in_it",
+  watch: "in_it",
+  hook: "in_it",
+  account: "machinery",
+};
+
+const isTier = (x: unknown): x is Tier =>
+  x === "ready_for_you" || x === "in_it" || x === "machinery";
+
+/** A mention sent for the agent's next pause waits as what it's in does. */
+function tierOf(x: Obj, reason: string): Tier {
+  if (x.reach === "send") return "in_it";
+  if (isTier(x.tier)) return x.tier;
+  return TIER_OF[reason] ?? "ready_for_you";
+}
+
+function parseSaid(x: unknown): Written[] {
+  if (!Array.isArray(x)) return [];
+  return x.flatMap((s): Written[] => {
+    if (!isObj(s)) return [];
+    const quote = str(s, "quote");
+    const url = str(s, "url");
+    if (quote === undefined || url === undefined) return [];
+    return [
+      {
+        kind: str(s, "kind") ?? "comment",
+        // githost couldn't name them (a deleted account): said so, not guessed.
+        author: str(s, "author") ?? "someone",
+        quote,
+        more: s.more === true,
+        mentionsYou: s.mentions_you === true,
+        url,
+      },
+    ];
+  });
 }
 
 export interface Message {
@@ -177,23 +250,8 @@ function parseLine(x: unknown): Line | undefined {
     meantFor: isObj(x.retired_mention)
       ? str(x.retired_mention, "login")
       : undefined,
-    said: Array.isArray(x.said)
-      ? x.said.flatMap((w) => parseSaid(w) ?? [])
-      : [],
-  };
-}
-
-function parseSaid(x: unknown): Quote | undefined {
-  if (!isObj(x)) return undefined;
-  const quote = str(x, "quote");
-  const url = str(x, "url");
-  if (quote === undefined || url === undefined) return undefined;
-  return {
-    author: str(x, "author"),
-    quote,
-    more: x.more === true,
-    mentionsYou: x.mentions_you === true,
-    url,
+    tier: tierOf(x, reason),
+    said: parseSaid(x.said),
   };
 }
 
@@ -356,9 +414,6 @@ function unbroken(line: string): string {
 /** A watch's answer at most: what happened, and a reason of up to 500 characters. */
 const MAX_ANSWER = 900;
 
-/** The longest quote shown: githost's are ≤ 280 characters, and a mention's passage a little more. */
-const MAX_QUOTE = 400;
-
 export function renderLine(l: Line): string {
   if (l.message !== undefined) return renderMessage(l.message, l.meantFor);
   // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
@@ -379,46 +434,79 @@ export function renderLine(l: Line): string {
   const meant = l.meantFor === undefined ? "" : ` ${forRetired(l.meantFor)}`;
   const at = readAt(l);
   const head = `- ${subjectRef(l.subject)}: ${said}${meant}.${at === "" ? "" : ` Read: ${at}`}`;
-  return [head, ...l.said.flatMap(renderSaid)].join("\n");
+  return [head, ...renderSaid(l.said, flat(l.subject.url, 200))].join("\n");
 }
 
-/** A comment as quoted lines under its line: who wrote it, then its words, then where the rest is. */
-function renderSaid(w: Quote): string[] {
-  const who = w.author === undefined ? "someone" : flat(w.author, 60);
-  const quoted = w.quote
-    .slice(0, MAX_QUOTE)
-    .replace(/\r\n?/g, "\n")
-    .split(/\n|\u2028|\u2029/)
-    .map((line) => `    > ${unbroken(line)}`.trimEnd());
+/** What was said on a subject shown at most: the latest, with how many came before. */
+export const SAID_SHOWN = 3;
+/** A quote at most, as the plugin shows it (githost bounds it at 280). */
+const QUOTE_MAX = 300;
+
+/**
+ * What was said, one quoted line each, by its own author: a preview, like a phone's lock screen.
+ * Quoted, so nothing in it can pass for the plugin's words or the person's.
+ */
+export function renderSaid(said: readonly Written[], thread = ""): string[] {
+  const shown = said.slice(-SAID_SHOWN);
+  const earlier = said.length - shown.length;
+  const at = thread === "" ? "" : `: ${thread}`;
   return [
-    `  ${who}${w.mentionsYou ? ", mentioning you" : ""}:`,
-    ...quoted,
-    ...(w.more ? [`    (more: ${flat(w.url, 200)})`] : []),
+    ...(earlier > 0
+      ? [`  > (${earlier} earlier ${earlier === 1 ? "one" : "ones"}${at})`]
+      : []),
+    ...shown.map((s) => {
+      const who = flat(s.author, 60) + (s.mentionsYou ? ", naming you" : "");
+      const kind = s.kind === "comment" ? "" : ` (${flat(s.kind, 20)})`;
+      // Cut short: its own link has the rest.
+      const words =
+        flat(s.quote, QUOTE_MAX) +
+        (s.more ? ` … (more: ${flat(s.url, 200)})` : "");
+      return `  > ${who}${kind}: ${words}`;
+    }),
   ];
 }
 
-/**
- * A delivery whose every line was only sent (reach "send") waits for the agent's next pause: it
- * neither enters a running turn at its next step nor starts a turn of its own.
- */
-export const forAPause = (d: Delivery): boolean =>
-  d.lines.length > 0 && d.lines.every((l) => l.reach === "send");
-
 /** The message a delivery becomes: a header naming githost and the delivery, then its lines. */
 export function render(d: Delivery): string {
-  const messages = d.lines.filter((l) => l.message !== undefined).length;
-  const n = d.lines.length - messages + d.more;
+  return renderPile([d.id], d.lines, d.more);
+}
+
+/** How one message names every delivery it carries, so a restarted copy finds each in the transcript. */
+export const marks = (ids: readonly string[]): string =>
+  `${mark(ids[0] ?? "")}${ids.length > 1 ? ` (with ${ids.slice(1).join(", ")})` : ""}`;
+
+/**
+ * What piled up, as one message: a header naming githost and the deliveries it carries, then one
+ * line per subject, what's ready for the agent first, each quoting what was said.
+ */
+export function renderPile(
+  ids: readonly string[],
+  lines: readonly Line[],
+  more: number,
+): string {
+  const messages = lines.filter((l) => l.message !== undefined).length;
+  const n = lines.length - messages + more;
   const subjects = `${n} ${n === 1 ? "subject" : "subjects"}`;
   const said = `${messages === 1 ? "a message" : `${messages} messages`} for you`;
+  const quoted = lines.some((l) => l.said.length > 0)
+    ? " What was said is quoted; its link has the rest."
+    : "";
   const head =
     messages === 0
-      ? `${mark(d.id)}: ${subjects} settled for you since you last looked. Opening one (MCP issue or pull_request) marks it read.`
+      ? `${marks(ids)}: ${subjects} settled for you since you last looked.${quoted}`
       : n === 0
-        ? `${mark(d.id)}: ${said}.`
-        : `${mark(d.id)}: ${said}, and ${subjects} settled since you last looked. Opening a subject (MCP issue or pull_request) marks it read.`;
-  const more =
-    d.more > 0 ? [`- and ${d.more} more, in the next delivery.`] : [];
-  return [head, ...d.lines.map(renderLine), ...more].join("\n");
+        ? `${marks(ids)}: ${said}.`
+        : `${marks(ids)}: ${said}, and ${subjects} settled since you last looked.${quoted}`;
+  const tail = more > 0 ? [`- and ${more} more, in the next delivery.`] : [];
+  const rank = (l: Line): number =>
+    l.message !== undefined ? 0 : l.tier === "ready_for_you" ? 1 : 2;
+  const ordered = lines
+    .map((l, i) => ({ l, i }))
+    .toSorted((a, b) =>
+      rank(a.l) === rank(b.l) ? a.i - b.i : rank(a.l) - rank(b.l),
+    )
+    .map(({ l }) => l);
+  return [head, ...ordered.map(renderLine), ...tail].join("\n");
 }
 
 // ---- the session: what it's for (githost's `session` tool) ----
@@ -1420,36 +1508,96 @@ export interface Port {
   log(text: string): void;
 }
 
+/** How long what isn't ready for the agent waits for a turn to start anyway, before the plugin starts one. */
+export const PILE_MS = 60_000;
+
+/** A line waiting in the inbox, and when its subject first came in. */
+interface Waiting {
+  line: Line;
+  at: number;
+}
+
+/**
+ * What piled up, taken out to go into the session: its text, and what to do once it went in or didn't.
+ * Only one is out at a time.
+ */
+export interface Piled {
+  text: string;
+  /** It went in: acknowledge every delivery it carried, and take its lines out of the inbox. */
+  commit(): Promise<void>;
+  /** It didn't: everything stays in the inbox. */
+  release(): void;
+}
+
+/** Two offers of one thread: the newest line, with what was said in both, once each (by its url). */
+function mergedLine(old: Line, now: Line): Line {
+  const said = [...old.said];
+  for (const s of now.said) {
+    const i = s.url === "" ? -1 : said.findIndex((o) => o.url === s.url);
+    if (i < 0) said.push(s);
+    else said[i] = s;
+  }
+  const tier =
+    old.tier === "ready_for_you" || now.tier === "ready_for_you"
+      ? "ready_for_you"
+      : now.tier;
+  return { ...now, tier, said };
+}
+
+/**
+ * The plugin's inbox and its courier (githost#96, program#396). One long-poll at a time takes what
+ * githost published; each line waits in the inbox, keyed by its thread, unacknowledged, until the
+ * session sees it:
+ *
+ * - **ready for you** goes in at once, with everything that piled up: into a running turn at its
+ *   next step, or as a turn of its own;
+ * - **in it** waits for the next turn that starts anyway (the person's or an agent's message, a task
+ *   returning), and goes in beside that prompt as one summary; if none starts for about a minute
+ *   (PILE_MS), the plugin submits it itself;
+ * - **machinery** is dropped where the agent's setting says (the default), else it waits as in it.
+ *
+ * githost keeps each delivery leased for two minutes, longer than anything waits here, and offers it
+ * again if it's never acknowledged: a plugin that dies loses nothing.
+ */
 export class Courier {
-  /** A delivery the session refused (a Stop stands): offered again when a turn ends. */
-  held: Delivery | undefined;
   /** Delivered ids whose ack hasn't reached githost yet, with the tries so far. */
   readonly unacked = new Map<string, number>();
   /** The live session as last read: undefined before the first read, null for none. */
   session: Session | null | undefined;
+  /** Drop machinery (GITHOST_MACHINERY, "drop" unless it says "keep"). */
+  dropMachinery = true;
+  /** What waits for the session, by thread. */
+  readonly inbox = new Map<string, Waiting>();
+  /** The deliveries what waits came in, unacknowledged until it's seen. */
+  private readonly ids = new Set<string>();
+  /** Ready beyond what githost handed over, as it last said. */
+  private more = 0;
+  /** The session refused what piled up (a Stop stands): offered again when a turn ends. */
+  refused = false;
+  /** What piled up is out, going into the session. */
+  private out = false;
   /** The session's goal has been said, or needed no saying, since this copy started. */
   private begun = false;
   /** The session refused the goal (a Stop stands): offered again when a turn ends, not each tick. */
   private goalRefused = false;
   private busy = false;
-  /**
-   * A turn ended and a delivery only sent may go in at this pause: set by turn.complete, cleared
-   * by the next turn.start, honored by the next tick when retry found the courier busy.
-   */
-  pause = false;
   private failures = 0;
   private skip = 0;
   private readonly warned = new Set<string>();
   /** The read `known` started, shared by every model request waiting for it. */
   private reading: Promise<void> | undefined;
+  /** Counts, for measuring (githost#96): what was taken, and how it went in. */
+  readonly counts = { taken: 0, dropped: 0, atOnce: 0, beside: 0, ownTurn: 0 };
 
   private readonly port: Port;
+  private readonly now: () => number;
 
-  constructor(port: Port) {
+  constructor(port: Port, now: () => number = () => Date.now()) {
     this.port = port;
+    this.now = now;
   }
 
-  /** One tick of the loop: settle owed acks, then one long-poll and its delivery. */
+  /** One tick of the loop: settle owed acks, then one long-poll and what it brings. */
   async tick(): Promise<void> {
     if (this.busy) return;
     if (this.skip > 0) {
@@ -1465,11 +1613,6 @@ export class Courier {
       // or nothing it uses would be reported.
       if ((!this.begun || this.session === undefined) && !(await this.begin()))
         return;
-      const sent = this.held;
-      if (this.pause && sent !== undefined && forAPause(sent)) {
-        this.pause = false;
-        await this.deliver(sent, true);
-      }
       const d = parseDelivery(await this.port.take(WAIT_S));
       this.failures = 0;
       if (d === undefined)
@@ -1477,7 +1620,7 @@ export class Courier {
           "shape",
           "take_delivery answered in a shape this plugin doesn't know",
         );
-      else if (d !== null) await this.deliver(d, false);
+      else if (d !== null) await this.receive(d);
     } catch (err) {
       // githost isn't reachable, or the session hasn't connected it yet: back
       // off, doubling to a minute, and try again.
@@ -1488,6 +1631,17 @@ export class Courier {
     } finally {
       this.busy = false;
     }
+  }
+
+  /**
+   * Each second: what has waited about a minute with no turn starting goes in now, as a turn of its
+   * own (or into the running one, at its next step).
+   */
+  async due(): Promise<void> {
+    if (this.refused || this.goalRefused || this.inbox.size === 0) return;
+    const oldest = Math.min(...[...this.inbox.values()].map((w) => w.at));
+    if (this.now() - oldest < PILE_MS) return;
+    if (await this.flush()) this.counts.ownTurn++;
   }
 
   /**
@@ -1544,64 +1698,137 @@ export class Courier {
   }
 
   /**
-   * When a turn ends: say a goal the session refused, and offer a held delivery again (one only
-   * sent, for this pause, goes in now).
+   * When a turn ends: say a goal the session refused, and offer again what piled up if the session
+   * refused it.
    */
   async retry(): Promise<void> {
-    const d = this.held;
-    if ((d === undefined && this.begun) || this.busy) return;
-    this.busy = true;
-    this.pause = false;
     this.goalRefused = false;
-    try {
-      if (!this.begun && !(await this.begin())) return;
-      if (d !== undefined) await this.deliver(d, true);
-    } catch {
-      // Still held, or re-offered by githost once the lease runs out.
-    } finally {
-      this.busy = false;
+    if (!this.begun) {
+      if (this.busy) return;
+      this.busy = true;
+      try {
+        if (!(await this.begin())) return;
+      } catch {
+        return;
+      } finally {
+        this.busy = false;
+      }
+    }
+    // Refused, or ready lines held behind a goal the session refused: they go in now.
+    const ready = [...this.inbox.values()].some(
+      (w) => w.line.tier === "ready_for_you",
+    );
+    if (!this.refused && !ready) return;
+    this.refused = false;
+    await this.flush().catch(() => false);
+  }
+
+  /** A delivery taken: into the inbox, and into the session at once if anything in it is ready. */
+  private async receive(d: Delivery): Promise<void> {
+    this.counts.taken++;
+    // The goal may have changed while this waited: said first, and the rest held until it's taken.
+    const begun = await this.begin();
+    // A copy that restarted after the session took it in, or a re-offer githost made when an ack
+    // was lost: the session has it already, so only acknowledge it.
+    if (await this.port.holds(d.id)) {
+      await this.acknowledge(d.id);
+      return;
+    }
+    // The goal was said from the session itself (or the transcript has it): a goal line would only
+    // repeat it. Kept where the session couldn't be read.
+    let lines = isSession(this.session)
+      ? d.lines.filter((l) => l.reason !== "goal")
+      : d.lines;
+    if (this.dropMachinery) {
+      const kept = lines.filter((l) => l.tier !== "machinery");
+      this.counts.dropped += lines.length - kept.length;
+      lines = kept;
+    }
+    if (lines.length === 0 && d.more === 0) {
+      await this.acknowledge(d.id);
+      return;
+    }
+    for (const l of lines) {
+      const w = this.inbox.get(l.thread);
+      this.inbox.set(
+        l.thread,
+        w === undefined
+          ? { line: l, at: this.now() }
+          : { line: mergedLine(w.line, l), at: w.at },
+      );
+    }
+    this.ids.add(d.id);
+    this.more = d.more;
+    if (!begun) return;
+    if (lines.some((l) => l.tier === "ready_for_you") || this.refused) {
+      this.refused = false;
+      if (await this.flush()) this.counts.atOnce++;
     }
   }
 
-  private async deliver(d: Delivery, pause: boolean): Promise<void> {
-    if (this.held !== undefined && this.held.id !== d.id) this.held = undefined;
-    // Only sent: held, unacknowledged, for the turn's end (retry). githost never wakes the agent
-    // for it, and a re-offer after the lease has the same id, so it stays held, said once.
-    if (!pause && forAPause(d)) {
-      this.held = d;
-      return;
+  /**
+   * What piled up, taken out to go in beside a prompt that's starting a turn anyway; undefined when
+   * nothing waits, or it's already on its way.
+   */
+  pile(): Piled | undefined {
+    if (this.out || this.inbox.size === 0 || this.goalRefused) return undefined;
+    this.out = true;
+    const taken = new Map(this.inbox);
+    const ids = [...this.ids];
+    const text = renderPile(
+      ids,
+      [...taken.values()].map((w) => w.line),
+      this.more,
+    );
+    let settled = false;
+    return {
+      text,
+      commit: async () => {
+        if (settled) return;
+        settled = true;
+        // What changed while it was out stays, to go with the next.
+        for (const [thread, w] of taken)
+          if (this.inbox.get(thread) === w) this.inbox.delete(thread);
+        for (const id of ids) this.ids.delete(id);
+        if (this.inbox.size === 0) this.more = 0;
+        this.out = false;
+        for (const id of ids) this.unacked.set(id, this.unacked.get(id) ?? 0);
+        await this.settleAcks();
+      },
+      release: () => {
+        if (settled) return;
+        settled = true;
+        this.out = false;
+      },
+    };
+  }
+
+  /** Beside a prompt starting a turn anyway: counted for measuring. */
+  beside(): Piled | undefined {
+    const p = this.pile();
+    if (p !== undefined) this.counts.beside++;
+    return p;
+  }
+
+  /** Submits what piled up as the plugin's own message. True once it went in. */
+  private async flush(): Promise<boolean> {
+    const p = this.pile();
+    if (p === undefined) return false;
+    let drop: string | undefined;
+    try {
+      drop = await this.port.submit(p.text);
+    } catch (err) {
+      p.release();
+      throw err;
     }
-    // The goal may have changed while this waited: say it first.
-    if (!(await this.begin())) {
-      this.held = d;
-      return;
-    }
-    // A copy that restarted after submitting, or a re-offer githost made when
-    // an ack was lost: the session has it already, so only acknowledge it.
-    if (await this.port.holds(mark(d.id))) {
-      this.held = undefined;
-      await this.acknowledge(d.id);
-      return;
-    }
-    // The goal was just said (or the transcript has it), from the session itself: a goal line
-    // would only repeat it. Kept where the session couldn't be read.
-    const lines = isSession(this.session)
-      ? d.lines.filter((l) => l.reason !== "goal")
-      : d.lines;
-    if (lines.length === 0 && d.more === 0) {
-      this.held = undefined;
-      await this.acknowledge(d.id);
-      return;
-    }
-    const drop = await this.port.submit(render({ ...d, lines }));
     if (drop !== undefined) {
-      // Not acknowledged: githost keeps it, and this copy offers it again when
-      // a turn ends (or a later copy takes it when the lease runs out).
-      this.held = d;
-      return;
+      // Not acknowledged: kept here, and offered again when a turn ends.
+      p.release();
+      this.refused = true;
+      return false;
     }
-    this.held = undefined;
-    await this.acknowledge(d.id);
+    await p.commit();
+    return true;
   }
 
   private async acknowledge(id: string): Promise<void> {
@@ -1900,6 +2127,10 @@ const CONNECT_MS = 4_000;
 /** The longest the system prompt waits for the session, where the start didn't settle it. */
 const COMPOSE_MS = 3_000;
 
+/** What piled up, beside a prompt: framed as the plugin's, since the engine doesn't frame context. */
+export const besideText = (text: string): string =>
+  `The githost plugin, with what piled up while you worked: ${text}`;
+
 /** The main conversation's event, not a subagent's. */
 const isMain = (e: unknown): boolean => !isObj(e) || e.agentId === undefined;
 
@@ -1951,10 +2182,13 @@ export function register(on: On): void {
           () => callWithin($, ANSWER_MS, SINCE, {}),
           (text) => $.prompt.submit({ text, wait: false }),
         );
+      c.dropMachinery = (await $.env.get("GITHOST_MACHINERY")) !== "keep";
       $.clock.every(TICK_MS, () => {
         // Held until githost answers: ask here, as the long-poll may itself still be waiting.
         if (purse?.waiting === true)
           void c.known().then(() => purse?.meter.flush());
+        // Apart from the long-poll, which may be waiting: what has piled up a minute goes in.
+        void c.due().catch(() => undefined);
         return c.tick();
       });
     }
@@ -1987,11 +2221,30 @@ export function register(on: On): void {
     return { ...composed, sections: [...kept, ...added] };
   });
 
+  // A prompt starting a turn anyway (the person's, an agent's message, a task returning, a schedule),
+  // or entering the running one: what piled up goes in beside it, as one summary the model reads.
+  on("prompt.submit", async (_$, e, next) => {
+    const p = courier?.beside();
+    if (p === undefined || !isObj(e)) return next(e);
+    const context: readonly unknown[] = Array.isArray(e.context)
+      ? e.context
+      : [];
+    let r: unknown;
+    try {
+      r = await next({ ...e, context: [...context, besideText(p.text)] });
+    } catch (err) {
+      p.release();
+      throw err;
+    }
+    if (isObj(r) && typeof r.drop === "string") p.release();
+    else void p.commit().catch(() => undefined);
+    return r;
+  });
+
   on("turn.start", async (_$, e, next) => {
     if (isMain(e)) {
       void purse?.meter.started();
       nudge?.started();
-      if (courier !== undefined) courier.pause = false;
     }
     return next(e);
   });
@@ -2001,7 +2254,6 @@ export function register(on: On): void {
       void purse?.meter.completed();
       nudge?.ended();
       void nudge?.check();
-      if (courier !== undefined) courier.pause = true;
       if (courier !== undefined) void courier.retry();
     }
     return next(e);
