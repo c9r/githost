@@ -129,6 +129,22 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
         sent,
       ),
   },
+  aLeakedHashThatNamesNothingIsCounted: {
+    f: CredentialF.aLeakedHashThatNamesNothingIsCounted,
+    call: (sent) =>
+      CALLS["POST /credential/leaked"](
+        CredentialF.aLeakedHashThatNamesNothingIsCounted,
+        sent,
+      ),
+  },
+  repoEndsLeakedCredentialsThroughAuthService: {
+    f: CredentialF.repoEndsLeakedCredentialsThroughAuthService,
+    call: (sent) =>
+      CALLS["POST /service/credential/leaked"](
+        CredentialF.repoEndsLeakedCredentialsThroughAuthService,
+        sent,
+      ),
+  },
   gitVerifiesAPersonalTokenThroughAuthService: {
     f: CredentialF.gitVerifiesAPersonalTokenThroughAuthService,
     call: (sent) =>
@@ -823,6 +839,14 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   moved: {
     f: SessionF.moved,
     call: (sent) => CALLS["POST /session/moved"](SessionF.moved, sent),
+  },
+  removed: {
+    f: SessionF.removed,
+    call: (sent) => CALLS["POST /session/removed"](SessionF.removed, sent),
+  },
+  removeStranger: {
+    f: SessionF.removeStranger,
+    call: (sent) => CALLS["POST /remove"](SessionF.removeStranger, sent),
   },
   disk: {
     f: SessionF.disk,

@@ -18,6 +18,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import type * as Inbound from "@githost/lib/inbound";
 import * as Queue from "@githost/lib/queue";
+import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
   env,
@@ -194,18 +195,24 @@ const startBody = (
   ...over,
 });
 
-/** The person starts the agent's session: its view. */
+/**
+ * The person starts the agent's session: its view, as the start answered it (202: recorded, still
+ * preparing). Then the agent's queue runs what's due, so its guide is read and its job queued
+ * (session/prepare), as the alarm does moments after.
+ */
 async function start(
   over: Partial<Session.StartBody> = {},
 ): Promise<{ status: number; body: unknown }> {
-  return await call(AGENT, await seal("person"), "POST", "/session", {
+  const answer = await call(AGENT, await seal("person"), "POST", "/session", {
     ...startBody(over),
   });
+  if (answer.status === 202) await runDurableObjectAlarm(stubOf("agent"));
+  return answer;
 }
 
 async function started(over: Partial<Session.StartBody> = {}): Promise<string> {
   const answer = await start(over);
-  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  expect(answer.status, JSON.stringify(answer.body)).toBe(202);
   return text(answer.body, "id");
 }
 
@@ -357,6 +364,36 @@ function endedSession(context: Account.Context, id: string, at: number): void {
     at,
   );
   SessionSql.move(context.sql, ref, "ended", at, { why: "stopped" });
+}
+
+/** What the agent's maker has been told about it, by title. */
+async function makerHeard(): Promise<string[]> {
+  return (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person)))
+    .filter((s) => s.path === "/deliver")
+    .map((s) =>
+      String(
+        Reflect.get(Object(Reflect.get(Object(s.body), "subject")), "title"),
+      ),
+    );
+}
+
+/** The agent's session moments kept for its supervisors, without until. */
+async function startMoments(): Promise<unknown[]> {
+  return await inAccount(AGENT, (context) =>
+    context.sql
+      .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
+      .toArray()
+      .map((r): unknown => JSON.parse(r.event))
+      .filter((e) => Reflect.get(Object(e), "type") === "account/session")
+      .map((e) => {
+        const read = (name: string): unknown => Reflect.get(Object(e), name);
+        return {
+          moment: read("moment"),
+          why: read("why"),
+          detail: read("detail"),
+        };
+      }),
+  );
 }
 
 describe("an agent's own seal at its Account", () => {
@@ -734,7 +771,7 @@ describe("starting", () => {
     await world();
     const words = "Make the login page load in under a second.";
     const answer = await start({ goal: { text: words } });
-    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(202);
     expect(answer.body).toMatchObject({ goal: { text: words } });
     const [job] = await jobs();
     expect(job).toMatchObject({
@@ -792,7 +829,7 @@ describe("starting", () => {
   it("starts on the owner's pick, records it starting, and queues the start on that runner", async () => {
     await world();
     const answer = await start();
-    expect(answer.status).toBe(201);
+    expect(answer.status).toBe(202);
     expect(answer.body).toMatchObject({
       runner: "r1",
       runnerOwnerId: ACCOUNTS.person,
@@ -815,8 +852,15 @@ describe("starting", () => {
     expect(text(job, "spec", "agent", "email")).toMatch(
       new RegExp("^" + String(AGENT) + "\\+mona\\.scout@noreply\\."),
     );
-    // One live session: a second start is busy.
-    expect((await start()).status).toBe(409);
+    // The same start asked again answers the session it started, queueing nothing more; another
+    // start is busy while that one is live.
+    const again = await start();
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({
+      id: text(answer.body, "id"),
+      again: true,
+    });
+    expect((await start({ message: "Another." })).status).toBe(409);
     expect(await jobs()).toHaveLength(1);
   });
 
@@ -825,7 +869,7 @@ describe("starting", () => {
     await inAccount(AGENT, (c) => {
       Money.given(c, 5_000_000);
     });
-    expect((await start()).status).toBe(201);
+    expect((await start()).status).toBe(202);
     expect((await jobs()).at(-1)).toMatchObject({
       spec: { kind: "start", agent: { login: "mona/scout", budget: true } },
     });
@@ -867,30 +911,115 @@ describe("starting", () => {
       "/session",
       startBody(),
     );
-    expect(admin.status).toBe(201);
+    expect(admin.status).toBe(202);
     expect(admin.body).toMatchObject({ startedBy: ACCOUNTS.admin });
   });
 
-  it("is undone when the runner refuses or its queue is down: no session is left, and the next start goes", async () => {
+  it("fails when its runner refuses for good, tries again while it may pass, and never stays starting", async () => {
     await world();
+    // Refused for good: answered 202 as recorded, then its queue fails it, saying why.
     await nextEnqueue({ refuse: "busy" });
     const refused = await start();
-    expect(refused.status).toBe(409);
-    expect(field(refused.body, "type")).toBe("busy");
-    const none = async (): Promise<unknown> =>
-      field(
-        (await call(AGENT, await seal("person"), "GET", "/session/list", null))
-          .body,
-        "sessions",
-      );
-    expect(await none()).toEqual([]);
-    await nextEnqueue("down");
-    expect((await start()).status).toBe(503);
-    expect(await none()).toEqual([]);
+    expect(refused.status).toBe(202);
+    expect(refused.body).toMatchObject({
+      state: "starting",
+      pending: ["runner"],
+      again: false,
+    });
+    expect(await newest()).toMatchObject({
+      id: text(refused.body, "id"),
+      state: "ended",
+      endedWhy: matching(/^failed: /),
+      failed: having({ why: "start" }),
+    });
     await nextEnqueue({ refuse: "wrong-owner" });
-    expect((await start()).status).toBe(422);
-    // Nothing live: the next start goes.
-    expect((await start()).status).toBe(201);
+    expect((await start()).status).toBe(202);
+    expect(await newest()).toMatchObject({ state: "ended" });
+    // Down: still starting, tried again with backoff, and queued once it's back.
+    await nextEnqueue("down");
+    const down = text((await start()).body, "id");
+    expect(await newest()).toMatchObject({ id: down, state: "starting" });
+    const tries = async (): Promise<number> =>
+      (await jobs()).filter((j) => field(j, "spec", "session") === down).length;
+    expect(await tries()).toBe(1);
+    const due = (): Promise<void> =>
+      inAccount(AGENT, (c) => {
+        c.sql.exec(
+          "UPDATE actor_queue SET scheduled = 0 WHERE type = 'session/prepare'",
+        );
+      });
+    await due();
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await tries()).toBe(2);
+    expect(await newest()).toMatchObject({ id: down, state: "starting" });
+    expect(
+      await inAccount(AGENT, (c) =>
+        SessionSql.selectPrepare(c.sql, { accountId: AGENT, id: down }),
+      ),
+    ).toBeUndefined();
+    // The two refused for good were told; the one that got through on a retry tells nobody. (A retry
+    // whose first try reached the queue is answered its job again there: runner-queue-domain.test.)
+    expect(await makerHeard()).toHaveLength(2);
+  });
+
+  it("no start stays starting: one still failing ten minutes on ends failed, its maker hears, and the next start goes", async () => {
+    await world();
+    await nextEnqueue("down");
+    const id = text((await start()).body, "id");
+    expect(await newest()).toMatchObject({ id, state: "starting" });
+    // Ten minutes on, its next try is its last.
+    await nextEnqueue("down");
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE SessionPrepare SET giveUpAt = ?", Date.now());
+      c.sql.exec(
+        "UPDATE actor_queue SET scheduled = 0 WHERE type = 'session/prepare'",
+      );
+    });
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await newest()).toMatchObject({
+      id,
+      state: "ended",
+      endedWhy: "failed: The queue is down",
+    });
+    // Its maker hears, and its supervisors' timeline has it, as a start its runner refuses.
+    expect(await makerHeard()).toEqual([
+      "mona/scout couldn't start: The queue is down",
+    ]);
+    expect(await startMoments()).toEqual([
+      { moment: "failed", why: "start", detail: "The queue is down" },
+    ]);
+    expect(
+      await inAccount(AGENT, (c) => ({
+        prepare: SessionSql.selectPrepare(c.sql, { accountId: AGENT, id }),
+        queued: c.sql
+          .exec(
+            "SELECT messageId FROM actor_queue WHERE type = 'session/prepare'",
+          )
+          .toArray().length,
+      })),
+    ).toEqual({ prepare: undefined, queued: 0 });
+    // A guide that can't be read is the same: the start fails, saying why.
+    await program("down");
+    const role = { role: "lead", program: "mona/program" };
+    const guided = text((await start({ role })).body, "id");
+    // The check passed; the read came back down, and is tried again.
+    expect(await newest()).toMatchObject({ id: guided, state: "starting" });
+    // Nothing live after a failure: the next start goes.
+    await inAccount(AGENT, (c) => {
+      c.sql.exec("UPDATE SessionPrepare SET giveUpAt = ?", Date.now());
+      c.sql.exec(
+        "UPDATE actor_queue SET scheduled = 0 WHERE type = 'session/prepare'",
+      );
+    });
+    await program("down");
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await newest()).toMatchObject({
+      id: guided,
+      state: "ended",
+      endedWhy: matching(/^failed: mona\/program didn't answer/),
+    });
+    expect((await start()).status).toBe(202);
+    expect(await newest()).toMatchObject({ state: "starting" });
   });
 
   it("refuses a start whose agent is revoked or retired during the owner's pick, leaving nothing live", async () => {
@@ -919,11 +1048,17 @@ describe("starting", () => {
     await move(moveOf(first, 1, "running"));
     // A renew needs a live session, on its own runner.
     const renew = await start({ fresh: true, goal: null });
-    expect(renew.status).toBe(201);
+    expect(renew.status).toBe(202);
     const second = text(renew.body, "id");
+    // Its guide is read from its queue: pending in the answer, the session's once read.
     expect(renew.body).toMatchObject({
       renews: first,
       goal: { repo: "mona/site", number: 7 },
+      guide: null,
+      pending: ["guide", "runner"],
+    });
+    expect(await newest()).toMatchObject({
+      id: second,
       guide: { role: "lead", program: "mona/program" },
     });
     const list = await call(
@@ -983,7 +1118,7 @@ describe("starting", () => {
     await move(moveOf(second, 2, "ended", { why: "stopped" }));
     // Resumed: its conversation, on its runner.
     const resumed = await start({ resume: true });
-    expect(resumed.status).toBe(201);
+    expect(resumed.status).toBe(202);
     expect(resumed.body).toMatchObject({ resumes: second, runner: "r1" });
     expect((await jobs()).at(-1)).toMatchObject({
       spec: { kind: "resume", resumes: second, native_id: "n-" + second },
@@ -993,9 +1128,9 @@ describe("starting", () => {
   it("renews a session still starting, whose runner never answered, though a plain start over it is busy", async () => {
     await world();
     const first = await started();
-    expect((await start()).status).toBe(409);
+    expect((await start({ message: "Another." })).status).toBe(409);
     const renew = await start({ fresh: true, goal: null });
-    expect(renew.status, JSON.stringify(renew.body)).toBe(201);
+    expect(renew.status, JSON.stringify(renew.body)).toBe(202);
     const second = text(renew.body, "id");
     expect(renew.body).toMatchObject({
       renews: first,
@@ -1018,15 +1153,25 @@ describe("starting", () => {
       { spec: { kind: "fresh", session: second, ends: first } },
     ]);
     // The new one is live and starting: a plain start over it is still busy.
-    expect((await start()).status).toBe(409);
+    expect((await start({ message: "Another." })).status).toBe(409);
   });
 
   it("an undo of a renew of a session that never started puts it back starting, and a refused renew leaves it so", async () => {
     await world();
     const first = await started();
+    // Refused by its runner, the renew fails, and the session it renewed is put back starting.
     await nextEnqueue({ refuse: "busy" });
-    expect((await start({ fresh: true, goal: null })).status).not.toBe(201);
-    expect(await newest()).toMatchObject({ id: first, state: "starting" });
+    const refused = text((await start({ fresh: true, goal: null })).body, "id");
+    const sessions = async (): Promise<unknown> =>
+      field(
+        (await call(AGENT, await seal("person"), "GET", "/session/list", null))
+          .body,
+        "sessions",
+      );
+    expect(await sessions()).toMatchObject([
+      { id: refused, state: "ended", endedWhy: matching(/^failed: /) },
+      { id: first, state: "starting" },
+    ]);
     const second = text((await start({ fresh: true, goal: null })).body, "id");
     expect(
       (
@@ -1039,15 +1184,9 @@ describe("starting", () => {
         )
       ).status,
     ).toBe(204);
-    const list = await call(
-      AGENT,
-      await seal("person"),
-      "GET",
-      "/session/list",
-      null,
-    );
-    expect(field(list.body, "sessions")).toMatchObject([
+    expect(await sessions()).toMatchObject([
       { id: second, state: "ended" },
+      { id: refused, state: "ended" },
       { id: first, state: "starting" },
     ]);
   });
@@ -1070,7 +1209,7 @@ describe("starting", () => {
       }),
     );
     const resumed = await start({ resume: true });
-    expect(resumed.status).toBe(201);
+    expect(resumed.status).toBe(202);
     expect(resumed.body).toMatchObject({ resumes: first, runner: "r1" });
     expect((await jobs()).at(-1)).toMatchObject({
       spec: { kind: "resume", resumes: first, native_id: "n-" + first },
@@ -1566,25 +1705,34 @@ describe("a renewal that fails while its agent is stopped or ended", () => {
             );
           if (way === "retired") StopOps.putRetired(c, by, now);
         };
-        const queue = c.env.RunnerQueueDomain;
         const access: Account.ContextAccess = {
-          context: {
-            ...c,
-            env: {
-              ...c.env,
-              RunnerQueueDomain: answering(queue, 503, "down", meanwhile),
-            },
-          },
+          context: c,
           caller: { kind: "claims", opened: await open(await seal("person")) },
           rid: "test",
         };
-        await expect(
-          SessionOps.startSession(access, startBody({ fresh: true }), now),
-        ).rejects.toThrow();
-        expect(SessionSql.selectOpen(c.sql, AGENT), way).toMatchObject({
-          id,
-          state: "stopping",
-        });
+        const renew = await SessionOps.startSession(
+          access,
+          startBody({ fresh: true }),
+          now,
+        );
+        // Its job refused by its runner while the agent is stopped or ended meanwhile.
+        const queue = c.env.RunnerQueueDomain;
+        await SessionOps.tellPrepare(
+          {
+            ...c,
+            env: {
+              ...c.env,
+              RunnerQueueDomain: answering(queue, 409, "busy", meanwhile),
+            },
+          },
+          { session: renew.id },
+        );
+        // The session it renewed stays stopping, not put back to work. (The renew's own session,
+        // whose job never reached its runner, is stopped with it.)
+        expect(
+          SessionSql.select(c.sql, { accountId: AGENT, id }),
+          way,
+        ).toMatchObject({ id, state: "stopping" });
         await SessionOps.tellStop(c, { session: id, by: "mona" });
       });
       // A retired agent's is a retire, which ends it as a stop does and then reclaims its folder.
@@ -1738,8 +1886,13 @@ describe("a stopped agent", () => {
     const own = await rawToken("agent", "personal", "agent");
     await as("person", "PUT", "/stop");
     const first = await sealedStop(own);
+    // Its runner refuses the start from the queue: the start fails, and the stop it lifted stands again.
     await nextEnqueue({ refuse: "revoked" });
-    expect((await start()).status).toBe(422);
+    expect((await start()).status).toBe(202);
+    expect(await newest()).toMatchObject({
+      state: "ended",
+      endedWhy: matching(/^failed: /),
+    });
     expect(await sealedStop(own)).toEqual(first);
     await inAccount(AGENT, (c) => {
       const before = StopOps.markOf(c);
@@ -1915,7 +2068,7 @@ describe("a stop that never finishes", () => {
       ),
     ).toBe(0);
     // Nothing live: a start goes.
-    expect((await start()).status).toBe(201);
+    expect((await start()).status).toBe(202);
   });
 });
 
@@ -1986,7 +2139,7 @@ describe("goal and role", () => {
     await move(moveOf(first, 1, "running"));
     await program({ lead: "Lead it well." });
     const renewed = await start({ fresh: true, goal: null });
-    expect(renewed.status).toBe(201);
+    expect(renewed.status).toBe(202);
     expect(await guideText()).toBe("Lead it well.");
     await program({ lead: "Lead it better." });
     const set = await call(
@@ -1996,7 +2149,11 @@ describe("goal and role", () => {
       "/session/role",
       { role: role("lead") },
     );
-    expect(set.status).toBe(200);
+    // Asked now, read from the agent's queue.
+    expect(set.status).toBe(202);
+    expect(set.body).toMatchObject({ pending: ["guide"] });
+    expect(await guideText()).toBe("Lead it well.");
+    await runDurableObjectAlarm(stubOf("agent"));
     expect(await guideText()).toBe("Lead it better.");
   });
 
@@ -2069,7 +2226,7 @@ describe("goal and role", () => {
       env.RepoDomain.getByName("r" + String(PROGRAM)),
       async (_instance, state) => state.storage.delete("kit"),
     );
-    expect((await start({ fresh: true, goal: null })).status).toBe(201);
+    expect((await start({ fresh: true, goal: null })).status).toBe(202);
     expect(kitOfJob((await jobs()).at(-1))).toBeUndefined();
   });
 
@@ -2116,39 +2273,47 @@ describe("goal and role", () => {
         Date.now(),
       );
     });
+    await runDurableObjectAlarm(stubOf("agent"));
     expect(await guideText()).toBe("Scout ahead.");
   });
 
   it("a role that can't be read refuses the start and the recast, saying why, and changes nothing", async () => {
     await world();
+    // A program the starter can't read is refused in the request, saying why.
     const refusals: readonly [
       string,
       { role: string; program: string },
       Parameters<typeof program>[0],
-      number,
       RegExp,
     ][] = [
-      ["no such role", role("ghost"), { lead: "x" }, 422, /roles\/ghost\.md/],
-      ["hidden", role("lead"), "hidden", 422, /mona\/program you can read/],
-      ["down", role("lead"), "down", 503, /try again/],
+      ["hidden", role("lead"), "hidden", /mona\/program you can read/],
       [
         "no such repository",
         { role: "lead", program: "mona/nowhere" },
         { lead: "x" },
-        422,
         /mona\/nowhere you can read/,
       ],
     ];
-    for (const [what, asked, how, status, message] of refusals) {
+    for (const [what, asked, how, message] of refusals) {
       await program(how);
       const answer = await start({ role: asked });
-      expect(answer.status, what).toBe(status);
+      expect(answer.status, what).toBe(422);
       expect(text(answer.body, "message"), what).toMatch(message);
     }
     expect(await jobs()).toEqual([]);
+    // A role that isn't there is found by the read, from the queue: the start fails, saying why.
+    await program({ lead: "x" });
+    const ghost = await start({ role: role("ghost") });
+    expect(ghost.status).toBe(202);
+    expect(await newest()).toMatchObject({
+      id: text(ghost.body, "id"),
+      state: "ended",
+      endedWhy: matching(/^failed: role: .*roles\/ghost\.md/),
+    });
+    expect(await jobs()).toEqual([]);
     await program({ lead: "Lead it." });
     await started({ role: role("lead") });
-    for (const [what, asked, how, status] of refusals) {
+    for (const [what, asked, how] of refusals) {
       await program(how);
       const answer = await call(
         AGENT,
@@ -2157,9 +2322,27 @@ describe("goal and role", () => {
         "/session/role",
         { role: asked },
       );
-      expect(answer.status, what).toBe(status);
+      expect(answer.status, what).toBe(422);
     }
+    // A recast to a role that isn't there is let go from the queue: the role stays as it was.
+    await program({ lead: "Lead it." });
+    const recast = await call(
+      AGENT,
+      await seal("person"),
+      "PUT",
+      "/session/role",
+      { role: role("ghost") },
+    );
+    expect(recast.status).toBe(202);
+    await runDurableObjectAlarm(stubOf("agent"));
     expect(await guideText()).toBe("Lead it.");
+    expect(await newest()).toMatchObject({ state: "starting" });
+    // Whoever made it hears: the 202 was long ago, and nobody else is looking.
+    const heard = await makerHeard();
+    expect(heard[0]).toMatch(/^mona\/scout couldn't start: role: /);
+    expect(heard.at(-1)).toMatch(
+      /^mona\/scout keeps its role: ghost couldn't be read: /,
+    );
   });
 
   it("a role set at the start is set at its startedAt; each recast is strictly later, even in the same ms", async () => {
@@ -2167,26 +2350,28 @@ describe("goal and role", () => {
     const answer = await start({
       role: { role: "lead", program: "mona/program" },
     });
-    expect(answer.status).toBe(201);
+    expect(answer.status).toBe(202);
     const startedAt = num(answer.body, "startedAt");
-    expect(num(answer.body, "guide", "setAt")).toBe(startedAt);
-    const setAts = await inAccount(AGENT, async (context) => {
-      const access = {
-        context,
-        caller: await callerOf(await seal("person")),
-        rid: "test",
-      };
-      const out: number[] = [];
-      for (const role of ["scout", "scout", "lead"]) {
-        const view = await SessionOps.setRole(
+    expect(num(await newest(), "guide", "setAt")).toBe(startedAt);
+    const setAts: number[] = [];
+    for (const role of ["scout", "scout", "lead"]) {
+      await inAccount(AGENT, async (context) => {
+        const access = {
+          context,
+          caller: await callerOf(await seal("person")),
+          rid: "test",
+        };
+        await SessionOps.setRole(
           access,
           { role: { role, program: "mona/program" } },
           startedAt,
         );
-        out.push(view.guide?.setAt ?? -1);
-      }
-      return out;
-    });
+        // Called here, not through the Domain's fetch, which arms the queue's alarm after a request.
+        await QueueOps.scheduleNextAlarm(context, Date.now());
+      });
+      await runDurableObjectAlarm(stubOf("agent"));
+      setAts.push(num(await newest(), "guide", "setAt"));
+    }
     expect(setAts).toEqual([startedAt + 1, startedAt + 2, startedAt + 3]);
     // Cleared.
     const cleared = await call(
@@ -2294,7 +2479,9 @@ describe("goal and role", () => {
         "/session/role",
         { role },
       );
-      expect(answer.status).toBe(200);
+      // Set: its guide read from the queue, then its line. Cleared: done in the request.
+      expect(answer.status).toBe(role === null ? 200 : 202);
+      await runDurableObjectAlarm(stubOf("agent"));
       await runDurableObjectAlarm(stubOf("agent"));
     }
     const roles = (await lines()).slice(1);
@@ -2578,6 +2765,61 @@ describe("a wake its runner refused", () => {
   });
 });
 
+describe("removing a folder from an agent's home", () => {
+  it("is a job on its runner for whoever may stop it, never the agent, and its answer is told", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // The agent itself may not: its permissions are someone's decision.
+    const own = await call(AGENT, await seal("agent"), "POST", "/remove", {
+      path: "program/.git",
+    });
+    expect(own.status).toBe(404);
+    const asked = await call(AGENT, await seal("person"), "POST", "/remove", {
+      path: "program/.git",
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: {
+        kind: "remove",
+        session: id,
+        path: "program/.git",
+        by_id: ACCOUNTS.person,
+      },
+    });
+    // Its answer, from the runner's queue: whoever asked hears it, and the agent.
+    const answer = await call(
+      AGENT,
+      await serviceSeal("auth", "runner-queue/moved", { for: AGENT }),
+      "POST",
+      "/session/removed",
+      {
+        kind: "runner/removed",
+        agentId: AGENT,
+        runner: "r1",
+        job: "j1",
+        by: ACCOUNTS.person,
+        path: "program/.git",
+        ok: true,
+        bytes: 5_000_000_000,
+        saved: false,
+        why: "disk full",
+        at: Date.now(),
+      },
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBe(204);
+    const words =
+      "Removed program/.git from mona/scout's folder, freeing 5.0 GB, but it's not yet out of its saved home (disk full): the next save drops it";
+    for (const to of [ACCOUNTS.person, AGENT])
+      expect(
+        (await sentTo(env.InboxDomain, "i" + String(to)))
+          .filter((m) => m.path === "/deliver")
+          .map((m) => JSON.stringify(m.body))
+          .filter((b) => b.includes("Removed program/.git")),
+      ).toEqual([expect.stringContaining(words)]);
+  });
+});
+
 describe("a container's disk filling", () => {
   it("is told to the agent, so it can free space, and to whoever made it", async () => {
     await world();
@@ -2677,11 +2919,16 @@ describe("a session asleep on its owner's Claude limit", () => {
 });
 
 describe("a session's moments, for its supervisors", () => {
-  /** The moments the agent's stream holds for its home, oldest first. */
-  const moments = async (): Promise<unknown[]> =>
+  /**
+   * The moments the agent's stream holds for its home, oldest first: those after `after` (a mark), as
+   * ones already delivered may have gone.
+   */
+  const moments = async (after = 0): Promise<unknown[]> =>
     await inAccount(AGENT, (context) =>
       context.sql
-        .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
+        .exec<{
+          event: string;
+        }>("SELECT event FROM StreamEvent WHERE seq > ? ORDER BY seq", after)
         .toArray()
         .map((r): unknown => JSON.parse(r.event))
         .filter((e) => Reflect.get(Object(e), "type") === "account/session")
@@ -2694,6 +2941,17 @@ describe("a session's moments, for its supervisors", () => {
             detail: read("detail"),
           };
         }),
+    );
+  /** The stream's newest seq, to read the moments after it. */
+  const mark = async (): Promise<number> =>
+    await inAccount(
+      AGENT,
+      (context) =>
+        context.sql
+          .exec<{
+            seq: number | null;
+          }>("SELECT MAX(seq) AS seq FROM StreamEvent")
+          .one().seq ?? 0,
     );
   const toMaker = async (): Promise<string[]> =>
     (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person)))
@@ -2788,7 +3046,6 @@ describe("a session's moments, for its supervisors", () => {
                 usage: [
                   {
                     model: "claude-opus-5-5",
-                    requests: 1,
                     input: 0,
                     output: 10,
                     cacheCreation: 0,
@@ -2932,10 +3189,12 @@ describe("a session's moments, for its supervisors", () => {
     expect(await toMaker()).toEqual([
       "mona/scout couldn't start: every container is in use",
     ]);
+    // Starting one runs the agent's queue, which may deliver (and so drop) what came before.
     const second = await started();
+    const before = await mark();
     await move(moveOf(second, 1, "running"));
     await move(moveOf(second, 2, "ended", { why: "ended on the runner" }));
-    expect((await moments()).slice(1)).toEqual([
+    expect(await moments(before)).toEqual([
       { moment: "started", why: null, until: null, detail: null },
       {
         moment: "ended",
@@ -2949,13 +3208,14 @@ describe("a session's moments, for its supervisors", () => {
     ]);
     // Its runner refuses a wake: failed, said once.
     const third = await started();
+    const since = await mark();
     await move(moveOf(third, 1, "running"));
     await move(moveOf(third, 2, "asleep"));
     await move(moveOf(third, 3, "running"));
     await move(
       moveOf(third, 4, "asleep", { why: "failed: the disk is nearly full" }),
     );
-    expect((await moments()).slice(3)).toEqual([
+    expect(await moments(since)).toEqual([
       { moment: "started", why: null, until: null, detail: null },
       {
         moment: "failed",
@@ -3768,7 +4028,15 @@ describe("the owner's list, when its push fails", () => {
 
   it("clears the mark only for the generation it told: a change during the push is told next", async () => {
     await world();
-    await started();
+    // Started with its queue not yet run, so the owner hasn't been told.
+    const answer = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/session",
+      startBody(),
+    );
+    expect(answer.status).toBe(202);
     await inAccount(AGENT, async (c) => {
       c.sql
         .exec(
@@ -4311,7 +4579,8 @@ describe("how a session's transcript is kept", () => {
     );
     await world();
     expect(await keptOf(await started())).toBe(undefined);
-  });
+    // Three worlds, each start's queue run: longer than the default under the whole suite.
+  }, 15_000);
 
   it("a renewed session without a new goal keeps its setting", async () => {
     await world();
@@ -4396,17 +4665,9 @@ describe("each route's calls, within its row", () => {
           ).id;
         },
         // The goal's repository and the role's program: each its id from the directory (not a
-        // Domain's call), then its Repo. It's stopped (below), so its home hears the start before
-        // its runner.
-        [
-          home,
-          self,
-          "r" + String(SITE),
-          "r" + String(PROGRAM),
-          owner,
-          home,
-          runner,
-        ],
+        // Domain's call), then its Repo (the program's only asked whether the guide may be read).
+        // It's stopped (below), so its home hears the start; its runner hears from its queue.
+        [home, self, "r" + String(SITE), "r" + String(PROGRAM), owner, home],
       ],
       [
         "PUT /session/goal",
@@ -4428,7 +4689,8 @@ describe("each route's calls, within its row", () => {
             Date.now(),
           );
         },
-        [home, self, "r" + String(PROGRAM), runner],
+        // Whether it may be read; the read, and an asleep session's wake, are its queue's.
+        [home, self, "r" + String(PROGRAM)],
       ],
       [
         "POST /session/wake",
