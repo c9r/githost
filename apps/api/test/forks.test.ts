@@ -72,7 +72,8 @@ describe("forks", () => {
   it("lists the forks as minimal repositories marked fork, each as it is now", async () => {
     // Pin's other forks as the directory has them now, each made under acceptance: a private one
     // transferred to octo-org, a public one transferred to mona and renamed, and a public one made
-    // private since (504, still acceptance's). The caller reads 501 and 503 (repo's readable).
+    // private since (504, still acceptance's), and a private one renamed since (505), which the
+    // parent lists to the caller as its maker. The caller reads 501 and 503 (repo's readable).
     const reads = (
       repoId: number,
       ownerId: number,
@@ -103,6 +104,7 @@ describe("forks", () => {
         { id: 502, owner_id: 3, name: "pin-private" },
         { id: 503, owner_id: 101, name: "renamed" },
         { id: 504, owner_id: 1, name: "pin-hidden" },
+        { id: 505, owner_id: 1, name: "pin-renamed" },
       ],
       service: (s) =>
         s.method === "POST" && s.path === "/reads/readable"
@@ -132,8 +134,10 @@ describe("forks", () => {
         owner: { login: "mona", id: 101 },
         fork: true,
       },
+      // The maker, no longer reading it, sees it as it made it: not the name it has now.
+      { id: 505, full_name: "acceptance/pin-made", private: true, fork: true },
     ]);
-    expect((r.body as unknown[]).length).toBe(2);
+    expect((r.body as unknown[]).length).toBe(3);
     expect(r.headers.get("link")).toBeNull();
     expect(
       (

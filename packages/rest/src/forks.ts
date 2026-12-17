@@ -191,13 +191,12 @@ export async function listForks(
       );
       continue;
     }
+    // Not read now: the parent's grant to its maker, for an agent whose fork landed in an account its
+    // own grant doesn't reach (forks-mine-1). It shows only what the maker knew when it made the fork:
+    // the row's name and owner, never a rename since.
     if (f.visibility === "public" || d.ownerId !== f.ownerId) continue;
     items.push(
-      forkShape(
-        deps,
-        { id: d.ownerId, login: d.owner, type: d.ownerType },
-        { ...f, name: d.name },
-      ),
+      forkShape(deps, { id: d.ownerId, login: d.owner, type: d.ownerType }, f),
     );
   }
   return {
