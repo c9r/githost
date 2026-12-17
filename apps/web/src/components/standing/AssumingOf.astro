@@ -1,0 +1,30 @@
+---
+/**
+ * One agent's beliefs, together: one byline, the card they were said under named once in it, and the
+ * beliefs as a short list in plain ink (design-head: a dotted line on each read as a wall of warnings).
+ * Each belief keeps its own anchor, so a link to one guess still lands on it.
+ *
+ * @example <AssumingOf g={{ agentId: 21, said, card, beliefs }} />
+ */
+import Said from "./Said.astro";
+import type * as Record_ from "@githost/repo/record";
+import type { AgentAssuming } from "../../lib/standing/standing";
+import type { User } from "../../lib/collab";
+interface Props {
+  g: AgentAssuming<Record_.Card>;
+  agent: User;
+  /** The card's page, when the beliefs were said under one. */
+  cardHref: string | undefined;
+}
+const { g, agent, cardHref } = Astro.props;
+const card = g.card !== null && cardHref !== undefined ? { href: cardHref, title: g.card.title } : undefined;
+---
+<Said agent={agent} at={g.said.at} card={card}>
+  <ul class:list={["beliefs", { one: g.beliefs.length === 1 }]}>
+    {g.beliefs.map((b) => <li id={`said-${b.agentId}-${b.said.id}-${b.index}`}>{b.text}</li>)}
+  </ul>
+</Said>
+<style>
+  .beliefs { margin: 0; padding-inline-start: 1.1em; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+  .beliefs.one { list-style: none; padding-inline-start: 0; }
+</style>
