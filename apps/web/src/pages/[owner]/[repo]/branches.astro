@@ -104,7 +104,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
   {(total > 1 || filter !== "") && (
     <form method="get" action={branchesPath(name)} class="br-filter" role="search" aria-label="Branches">
       <Icon name="search" />
-      <input id="branch-q" type="search" name="q" value={filter} placeholder="Find a branch" aria-label="Find a branch by name" autocomplete="off" spellcheck="false" maxlength="100" />
+      <input id="branch-q" type="search" name="q" value={filter} placeholder="Search branches…" aria-label="Search branches" autocomplete="off" spellcheck="false" maxlength="100" />
       <button type="submit" class="btn btn-sm">Find</button>
     </form>
   )}
@@ -243,7 +243,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
     /* A card says only what's there: no "—" against the default for the default, no "no PR". */
     :global(.cards table.data) td.nil { display: none; }
   }
-  /* Find a branch: a field the width of a short name, the search glyph inside its start. */
+  /* Search branches: a field the width of a short name, the search glyph inside its start. */
   .br-filter { position: relative; display: flex; gap: var(--space-2); align-items: center; max-inline-size: 28rem; }
   .br-filter > :global(svg) { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-muted); pointer-events: none; }
   .br-filter > input { flex: 1; min-inline-size: 0; padding-inline-start: calc(var(--space-2) * 2 + 16px); }
