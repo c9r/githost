@@ -12,7 +12,7 @@ import * as Tenant from "@githost/repo/tenant";
 import type { GitEvent, Principal } from "../api";
 import { eventIds, eventRows, type MergedEvent } from "../events/read";
 import { issuePath, pullPath, repoPath } from "../format";
-import { decisionHref, readableRepos } from "../home/read";
+import { decisionHref, readableEntries } from "../home/read";
 import { cardOf, decisionsAsked } from "../inbox/read";
 import { issueFilePath } from "../record";
 import { peopleAndNames } from "../repo/collab";
@@ -183,7 +183,7 @@ export async function agentsAtWork(
     ...(alsoWords?.agents ?? []),
     ...(mineSaid?.agents ?? []).filter((a) => listedHere.has(a.agentId)),
   ];
-  const [{ who, revoked }, repos] = await Promise.all([
+  const [{ who, revoked }, entries] = await Promise.all([
     peopleAndNames(
       s,
       [
@@ -195,7 +195,7 @@ export async function agentsAtWork(
       [],
       "",
     ),
-    readableRepos(s, [
+    readableEntries(s, [
       ...new Set([
         ...cards.map(({ entry }) => entry.repoId),
         ...pulls.map((e) => e.repoId),
@@ -205,6 +205,11 @@ export async function agentsAtWork(
       ]),
     ]),
   ]);
+
+  const repos = new Map([...entries].map(([id, e]) => [id, e.name]));
+  // Nothing in an archived repository is ready for anyone: it's read-only (githost#94).
+  const archived = (repoId: number): boolean =>
+    entries.get(repoId)?.archived === true;
 
   // The viewer answers for an agent of the page's owner, or of the org they own that joins it.
   const answerFor = new Set(
@@ -222,7 +227,7 @@ export async function agentsAtWork(
   const live = (id: number): boolean => who(id).type === "Bot" && !revoked(id);
   const open = openByAgent([
     ...cards.flatMap(({ entry, card }) => {
-      const repo = repos.get(entry.repoId);
+      const repo = archived(entry.repoId) ? undefined : repos.get(entry.repoId);
       const by = card.askedBy;
       const agent =
         by?.login ??
@@ -241,7 +246,7 @@ export async function agentsAtWork(
           ];
     }),
     ...pulls.flatMap((e) => {
-      const repo = repos.get(e.repoId);
+      const repo = archived(e.repoId) ? undefined : repos.get(e.repoId);
       const agent = who(e.authorId).login;
       // Ready for them by the one rule (lib/reviews/ready.ts), by an agent that's still here.
       const why = readyFor(e, s.viewerId, (id) => answers(who(id).login), live);

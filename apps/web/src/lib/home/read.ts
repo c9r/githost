@@ -175,6 +175,21 @@ export async function readableRepos(
   s: Services,
   ids: readonly number[],
 ): Promise<ReadonlyMap<number, string>> {
+  const entries = await readableEntries(s, ids);
+  return new Map([...entries].map(([id, e]) => [id, e.name]));
+}
+
+/** A repository the viewer reads, by its full name, and whether it's archived (githost#94). */
+export interface ReadableRepo {
+  readonly name: string;
+  readonly archived: boolean;
+}
+
+/** readableRepos, with whether each is archived: the same one read. */
+export async function readableEntries(
+  s: Services,
+  ids: readonly number[],
+): Promise<ReadonlyMap<number, ReadableRepo>> {
   if (ids.length === 0) return new Map();
   const found = await s.withSeal(async (on) => {
     s.budget.spend("repo reads readable");
@@ -187,7 +202,10 @@ export async function readableRepos(
   return new Map(
     found.found.map((f) => [
       f.repo.repoId,
-      `${f.repo.ownerLogin}/${f.repo.name}`,
+      {
+        name: `${f.repo.ownerLogin}/${f.repo.name}`,
+        archived: f.repo.archived,
+      },
     ]),
   );
 }
