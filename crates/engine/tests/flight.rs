@@ -236,9 +236,9 @@ fn a_wave_of_clones_builds_each_pack_once_and_bounds_the_builds_it_runs() {
     let tip = commits[7].clone();
     let base = git_in(&src, &["pack-objects", "--all", "--stdout", "-q"], b"");
     let url = gateway(HashMap::from([("r1/0-base.pack".to_owned(), base)]));
-    // A build weighs 100 MiB and 2 KiB an object (about 1 MiB here): 500 MiB of memory gives builds
-    // 250 MiB, two at once.
-    let engine = engine(&dir.join("data"), &url, 500 * MIB);
+    // A build weighs 100 MiB and 2 KiB an object (about 1 MiB here): 600 MiB of memory gives builds
+    // 240 MiB, two at once.
+    let engine = engine(&dir.join("data"), &url, 600 * MIB);
     let packs = "r1/0-base.pack";
 
     // The wave: every clone of the tip at once, cold (the first fills the cache).
@@ -381,7 +381,7 @@ fn a_reader_serves_what_it_is_granted_and_turns_tries_away_when_full() {
         ("r1/1-l.pack".to_owned(), l),
         ("r2/0-slow.pack".to_owned(), k),
     ]));
-    // 100 MiB: builds may hold 50 MiB, so one fill (32 MiB and more) leaves no room for a fetch.
+    // 100 MiB: builds may hold 40 MiB, so one fill (32 MiB and more) leaves no room for a fetch.
     let engine = engine_as(&dir.join("data"), &url, 100 * MIB, &[("GITHOST_ENGINE_READER", "1")]);
 
     // I3: with both packs in its cache, a grant listing K alone is served from K, and a want only L
