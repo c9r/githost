@@ -11,7 +11,10 @@ import {
 } from "../../packages/lib/test/fixtures/keys.ts";
 
 export default defineConfig({
-  test: { testTimeout: 60_000, setupFiles: ["../../packages/lib/test/queue-forget.ts"] },
+  test: {
+    testTimeout: 60_000,
+    setupFiles: ["../../packages/lib/test/queue-forget.ts"],
+  },
   plugins: [
     cloudflareTest({
       main: "./src/index.ts",

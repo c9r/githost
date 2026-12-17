@@ -54,10 +54,15 @@ function meter(storage: DurableObjectStorage): Metered {
       if (key === "setAlarm" || key === "deleteAlarm")
         return async (...args: unknown[]) => {
           alarmWrites++;
-          return (target[key] as (...a: unknown[]) => Promise<void>).apply(target, args);
+          return (target[key] as (...a: unknown[]) => Promise<void>).apply(
+            target,
+            args,
+          );
         };
       const value = Reflect.get(target, key) as unknown;
-      return typeof value === "function" ? (value as () => unknown).bind(target) : value;
+      return typeof value === "function"
+        ? (value as () => unknown).bind(target)
+        : value;
     },
   });
   return {
@@ -76,7 +81,10 @@ function meter(storage: DurableObjectStorage): Metered {
   };
 }
 
-async function withMeter(name: string, fn: (m: Metered) => Promise<void>): Promise<void> {
+async function withMeter(
+  name: string,
+  fn: (m: Metered) => Promise<void>,
+): Promise<void> {
   await runInDurableObject(
     env.RepoDomain.getByName(name),
     async (_instance, state: DurableObjectState) => {
@@ -88,10 +96,14 @@ async function withMeter(name: string, fn: (m: Metered) => Promise<void>): Promi
 }
 
 const enqueue = (m: Metered, n: number, scheduled: number): void => {
-  QueueSql.enqueue<Message>(m.context.sql, { type: "test/work", n }, {
-    priority: Queue.PRIORITY_BACKGROUND,
-    scheduled,
-  });
+  QueueSql.enqueue<Message>(
+    m.context.sql,
+    { type: "test/work", n },
+    {
+      priority: Queue.PRIORITY_BACKGROUND,
+      scheduled,
+    },
+  );
 };
 
 const drain = (m: Metered, now: number): Promise<QueueOps.Drained> =>
@@ -182,13 +194,25 @@ describe("the queue's rows", () => {
       const message = measured["one message, enqueue to ack"];
       expect(message?.read).toBeLessThanOrEqual(3);
       expect(message?.written).toBeLessThanOrEqual(4);
-      expect(measured["per message of twenty, enqueue to ack"]?.read).toBeLessThanOrEqual(3);
-      expect(measured["per message of twenty, enqueue to ack"]?.written).toBeLessThanOrEqual(4);
-      expect(measured["request, nothing queued"]).toEqual({ read: 0, written: 0 });
-      expect(measured["request, twenty waiting"]).toEqual({ read: 0, written: 0 });
+      expect(
+        measured["per message of twenty, enqueue to ack"].read,
+      ).toBeLessThanOrEqual(3);
+      expect(
+        measured["per message of twenty, enqueue to ack"].written,
+      ).toBeLessThanOrEqual(4);
+      expect(measured["request, nothing queued"]).toEqual({
+        read: 0,
+        written: 0,
+      });
+      expect(measured["request, twenty waiting"]).toEqual({
+        read: 0,
+        written: 0,
+      });
       expect(measured["trigger while one like it waits"]?.written).toBe(0);
       expect(measured["alarm with nothing due"]?.read).toBeLessThanOrEqual(3);
-      expect(measured["alarm with nothing due"]?.written).toBeLessThanOrEqual(1);
+      expect(measured["alarm with nothing due"]?.written).toBeLessThanOrEqual(
+        1,
+      );
     });
   });
 });

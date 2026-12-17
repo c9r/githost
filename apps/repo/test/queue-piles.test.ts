@@ -158,7 +158,11 @@ describe("work asked for while it waits", () => {
       expect(QueueSql.drop(sql, last, now + 1)).toBe(false);
       expect(
         sql
-          .exec<{ scheduled: number; attempts: number; heldUntil: number | null }>(
+          .exec<{
+            scheduled: number;
+            attempts: number;
+            heldUntil: number | null;
+          }>(
             "SELECT scheduled, attempts, heldUntil FROM actor_queue WHERE type = 'test/a'",
           )
           .toArray(),
@@ -175,7 +179,11 @@ describe("work asked for while it waits", () => {
     await withSql("queue-piles-enqueue", (sql) => {
       const now = Date.now() + HOUR_MS;
       const ask = (at: number) =>
-        QueueSql.enqueue(sql, { type: "test/t" }, { priority: 1, scheduled: at });
+        QueueSql.enqueue(
+          sql,
+          { type: "test/t" },
+          { priority: 1, scheduled: at },
+        );
       ask(now + 10);
       ask(now + 10);
       ask(now + 30);
@@ -198,8 +206,14 @@ describe("work asked for while it waits", () => {
       QueueSql.ack(sql, second);
       expect(waiting(sql, "test/t")).toEqual([]);
       // Different payloads are different messages: nothing a trigger carries is lost.
-      QueueSql.enqueue(sql, { type: "test/t", n: 1 } as never, { priority: 1, scheduled: now });
-      QueueSql.enqueue(sql, { type: "test/t", n: 2 } as never, { priority: 1, scheduled: now });
+      QueueSql.enqueue(sql, { type: "test/t", n: 1 } as never, {
+        priority: 1,
+        scheduled: now,
+      });
+      QueueSql.enqueue(sql, { type: "test/t", n: 2 } as never, {
+        priority: 1,
+        scheduled: now,
+      });
       expect(waiting(sql, "test/t")).toEqual([now, now]);
     });
   });

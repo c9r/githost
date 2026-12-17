@@ -146,14 +146,17 @@ function askRerun(memory: QueueMemory, ask: QueueRerun, exact: boolean): void {
 /** The queue's next due time, as known, after a row's due time became `scheduled`. */
 function noteDue(memory: QueueMemory, scheduled: number): void {
   if (memory.next !== undefined)
-    memory.next = memory.next === null ? scheduled : Math.min(memory.next, scheduled);
+    memory.next =
+      memory.next === null ? scheduled : Math.min(memory.next, scheduled);
 }
 
 // The join of a trigger with a message waiting like it (?1 type, ?2 payload, ?3 messageId,
 // ?4 priority, ?5 scheduled, ?6 now, ?7 whether a later time is kept). A row that has failed
 // (attempts > 0) keeps every trigger's time as `latest`, so that dropping it runs it once more
 // for the triggers it swallowed. Otherwise:
-// - earlier than a time still ahead: it's brought forward, and (?7) the time it had is kept;
+// - earlier than a time still ahead: it's brought forward, and (?7) the time it had is kept. It
+//   takes its place in line as a new message would: one waiting for later had no place among those
+//   due, and keeping its old one would run it ahead of work queued before it in the same instant;
 // - (?7) later than it will run by, and than any later time kept: kept as `latest`;
 // - otherwise nothing is written.
 const JOIN =
@@ -162,6 +165,8 @@ const JOIN =
   "priority = MIN(priority, excluded.priority), " +
   "scheduled = CASE WHEN attempts = 0 AND excluded.scheduled < scheduled AND scheduled > ?6 " +
   "THEN excluded.scheduled ELSE scheduled END, " +
+  "messageId = CASE WHEN attempts = 0 AND excluded.scheduled < scheduled AND scheduled > ?6 " +
+  "THEN excluded.messageId ELSE messageId END, " +
   "latest = CASE " +
   "WHEN attempts > 0 THEN MAX(COALESCE(latest, excluded.scheduled), excluded.scheduled) " +
   "WHEN NOT ?7 THEN latest " +
@@ -185,7 +190,11 @@ function joinQueueMessage<M extends Queue.Message>(
   const scheduled = params.scheduled ?? now;
   const key = JSON.stringify(message);
   if (isRunning(memory, message.type, key)) {
-    askRerun(memory, { scheduled, latest: scheduled, priority: params.priority }, false);
+    askRerun(
+      memory,
+      { scheduled, latest: scheduled, priority: params.priority },
+      false,
+    );
     return;
   }
   const written = sql
@@ -234,9 +243,10 @@ function ensureQueueMessage<M extends Queue.Message>(
 }
 
 /**
- * Queue `message` for exactly `scheduled`, in place of one like it waiting, in the caller's
- * transaction: for an aspect whose mark says when the next is due, where it may be later than the
- * one waiting. One that failed keeps its backoff, and runs once more if it's dropped.
+ * Queue `message` for exactly `scheduled`, in place of one like it waiting (and in a new message's
+ * place in line), in the caller's transaction: for an aspect whose mark says when the next is due,
+ * where it may be later than the one waiting. One that failed keeps its backoff, and runs once more
+ * if it's dropped.
  */
 function replaceQueueMessage<M extends Queue.Message>(
   sql: SqlStorage,
@@ -248,7 +258,11 @@ function replaceQueueMessage<M extends Queue.Message>(
   const scheduled = params.scheduled ?? now;
   const key = JSON.stringify(message);
   if (isRunning(memory, message.type, key)) {
-    askRerun(memory, { scheduled, latest: scheduled, priority: params.priority }, true);
+    askRerun(
+      memory,
+      { scheduled, latest: scheduled, priority: params.priority },
+      true,
+    );
     return;
   }
   const written = sql
@@ -256,6 +270,7 @@ function replaceQueueMessage<M extends Queue.Message>(
       "INSERT INTO actor_queue (type, payload, messageId, priority, scheduled) VALUES (?1, ?2, ?3, ?4, ?5) " +
         "ON CONFLICT (type, payload) DO UPDATE SET " +
         "scheduled = CASE WHEN attempts = 0 THEN excluded.scheduled ELSE scheduled END, " +
+        "messageId = CASE WHEN attempts = 0 THEN excluded.messageId ELSE messageId END, " +
         "priority = CASE WHEN attempts = 0 THEN excluded.priority ELSE priority END, " +
         "latest = CASE WHEN attempts = 0 THEN NULL " +
         "ELSE MAX(COALESCE(latest, excluded.scheduled), excluded.scheduled) END " +
@@ -269,13 +284,20 @@ function replaceQueueMessage<M extends Queue.Message>(
     )
     .toArray()[0];
   if (written === undefined) return;
-  if (memory.next !== undefined && memory.next !== null && written.scheduled > memory.next)
+  if (
+    memory.next !== undefined &&
+    memory.next !== null &&
+    written.scheduled > memory.next
+  )
     memory.next = undefined; // it may have been the earliest, and is later now
   else noteDue(memory, written.scheduled);
 }
 
 /** The first message of `priority` in order: due time, then enqueue order. */
-function selectQueueHead(sql: SqlStorage, priority: number): QueueRow | undefined {
+function selectQueueHead(
+  sql: SqlStorage,
+  priority: number,
+): QueueRow | undefined {
   return sql
     .exec<QueueRowRecord>(
       "SELECT " +
@@ -310,7 +332,8 @@ function selectNextQueueDue(sql: SqlStorage): number | null {
   let next: number | null = null;
   for (const priority of PRIORITIES) {
     const head = selectQueueHead(sql, priority);
-    if (head !== undefined && (next === null || head.scheduled < next)) next = head.scheduled;
+    if (head !== undefined && (next === null || head.scheduled < next))
+      next = head.scheduled;
   }
   return next;
 }
@@ -383,9 +406,15 @@ function claimQueueMessage<M extends Queue.Message>(
 }
 
 /** What runs the claimed message again: triggers while it ran, and a later time it was asked for. */
-function rerunOf(memory: QueueMemory, claimed: Queue.Claimed<Queue.Message>): QueueRerun | undefined {
+function rerunOf(
+  memory: QueueMemory,
+  claimed: Queue.Claimed<Queue.Message>,
+): QueueRerun | undefined {
   const asked = memory.running?.rerun;
-  const later = claimed.latest !== null && claimed.latest > claimed.claimedAt ? claimed.latest : null;
+  const later =
+    claimed.latest !== null && claimed.latest > claimed.claimedAt
+      ? claimed.latest
+      : null;
   if (later === null) return asked;
   if (asked === undefined)
     return { scheduled: later, latest: later, priority: claimed.priority };
@@ -400,13 +429,20 @@ function rerunOf(memory: QueueMemory, claimed: Queue.Claimed<Queue.Message>): Qu
  * Done: the claimed message goes, or, if it was asked for again while it ran or for a later time,
  * waits for that.
  */
-function ackQueueMessage(sql: SqlStorage, claimed: Queue.Claimed<Queue.Message>): void {
+function ackQueueMessage(
+  sql: SqlStorage,
+  claimed: Queue.Claimed<Queue.Message>,
+): void {
   const memory = queueMemory(sql);
   const rerun = rerunOf(memory, claimed);
   memory.running = undefined;
   if (claimed.heldUntil !== null) memory.held = undefined;
   if (rerun === undefined) {
-    sql.exec("DELETE FROM actor_queue WHERE type = ? AND payload = ?", claimed.type, claimed.key);
+    sql.exec(
+      "DELETE FROM actor_queue WHERE type = ? AND payload = ?",
+      claimed.type,
+      claimed.key,
+    );
     return;
   }
   sql.exec(
@@ -510,7 +546,11 @@ function dropQueueMessage(
     noteDue(memory, again.scheduled);
     return false;
   }
-  sql.exec("DELETE FROM actor_queue WHERE type = ? AND payload = ?", claimed.type, claimed.key);
+  sql.exec(
+    "DELETE FROM actor_queue WHERE type = ? AND payload = ?",
+    claimed.type,
+    claimed.key,
+  );
   return true;
 }
 
@@ -521,7 +561,10 @@ function dropQueueMessage(
 function selectQueuePending(sql: SqlStorage, type: string): boolean {
   return (
     sql
-      .exec<{ one: number }>("SELECT 1 AS one FROM actor_queue WHERE type = ? LIMIT 1", type)
+      .exec<{ one: number }>(
+        "SELECT 1 AS one FROM actor_queue WHERE type = ? LIMIT 1",
+        type,
+      )
       .toArray().length > 0
   );
 }

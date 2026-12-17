@@ -327,6 +327,7 @@ async function drain(stub: DurableObjectStub<RepoDomain>): Promise<void> {
         sql.exec(
           "UPDATE actor_queue SET scheduled = 0, heldUntil = NULL WHERE type != 'repo/purge'",
         );
+        QueueSql.forgetAll();
         await instance.alarm();
       },
     );
@@ -1119,6 +1120,8 @@ describe("Repo shell", () => {
           "UPDATE actor_queue SET attempts = 3, heldUntil = ? WHERE type = 'forks/head-gone'",
           Date.now() + 6 * 3_600_000,
         );
+        // Held behind the queue's back: what the object holds of its lanes in memory is read again.
+        QueueSql.forgetAll();
       },
     );
     for (let i = 0; i < 3; i++)
