@@ -205,11 +205,12 @@ describe("cross-references: out of a public repository", () => {
           repoId: 1001,
           number: issue.number,
           isPull: false,
-          authorId: 11,
           said: {
             title: "Wire it up",
             sentence: "Needs acme/api#7, acme/missing#2 and acme/self#1.",
           },
+          // A public source's writer goes with its words, so the target leaves them out of who hears it.
+          by: owner.actor,
         },
       };
       expect(payloads(access, "issues/xref-send")).toEqual([send]);
@@ -277,12 +278,7 @@ describe("cross-references: out of a public repository", () => {
           type: "issues/xref-send",
           target: 900,
           number: 3,
-          source: {
-            repoId: 1001,
-            number: issue.number,
-            isPull: false,
-            authorId: 11,
-          },
+          source: { repoId: 1001, number: issue.number, isPull: false },
         },
       ]);
     });
@@ -357,7 +353,7 @@ describe("cross-references: within the repository", () => {
           type: "issues/xref-send",
           target: 900,
           number: 7,
-          source: { repoId: 1001, number: full, isPull: false, authorId: 11 },
+          source: { repoId: 1001, number: full, isPull: false },
         },
       ]);
       const own = access.context.entity.name;

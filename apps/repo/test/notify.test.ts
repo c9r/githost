@@ -369,9 +369,11 @@ describe("notify at ingest: the recorder", () => {
           number: 5,
           isPull: false,
           said: { title: "Billing", sentence: "See #1." },
-          authorId: PERSON,
+          by: { accountId: PERSON, ownerId: null },
         },
         T0 + 1,
+        // As POST /issues/:n/cross-references passes it (issues-http.ts).
+        { accountId: PERSON, ownerId: null },
       );
       return recordAll(access, before);
     });

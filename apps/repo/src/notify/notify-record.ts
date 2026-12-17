@@ -39,15 +39,6 @@ function namedOf(event: Events.Val): number | null {
 }
 
 /** Whom an event's text mentions; for an edit, only whom it newly names (its payload's `named`). */
-/**
- * Who wrote what another repository says of this subject (issues.cross_referenced's `authorId`),
- * when it has no actor here: they aren't told of their own words.
- */
-function writerOf(event: Events.Val): number | null {
-  const v = event.payload["authorId"];
-  return typeof v === "number" ? v : null;
-}
-
 function mentionsOf(event: Events.Val): readonly number[] {
   if (event.type !== "issues.edited" && event.type !== "pulls.edited")
     return event.mentions ?? [];
@@ -511,7 +502,7 @@ function deliver(
   const assignees = IssuesSql.selectAssignees(sql, number);
   const input: NotifyRecipients.Input = {
     type: event.type,
-    actorId: event.actor?.accountId ?? writerOf(event),
+    actorId: event.actor?.accountId ?? null,
     authorId: row.authorId,
     assignees,
     mentions: mentionsOf(event),
@@ -598,8 +589,16 @@ function deliver(
       },
     });
   }
-  // The actor's own change is a look: their thread on the item is read up to it.
-  if (event.actor !== null && pass.kind === "all")
+  // The actor's own change is a look: their thread on the item is read up to it. Not a reference
+  // from another repository: its writer acted there, and may not read here (issues-xref.ts).
+  if (
+    event.actor !== null &&
+    pass.kind === "all" &&
+    !(
+      event.type === "issues.cross_referenced" &&
+      event.payload["from"] !== "here"
+    )
+  )
     outbox.put(Notify.inboxDest(event.actor.accountId), {
       type: "inbox/delivery",
       at: event.at,

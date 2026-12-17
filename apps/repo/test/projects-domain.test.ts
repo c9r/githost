@@ -11,6 +11,7 @@ import {
   ownerProjects,
 } from "@githost/directory/project-reads";
 import { reads } from "@githost/directory/d1";
+import type * as Audit from "@githost/lib/audit";
 import type * as Projects from "../src/projects/projects.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
@@ -281,10 +282,18 @@ describe("a Project", () => {
         })
       ).status,
     ).toBe(404);
-    // Only an admin renames it.
+    // Only an admin renames it: its creator is one (githost#133), a member who didn't make it isn't.
     expect(
       (
         await call(projectOf(p.id), await sealOf(MEMBER), "PATCH", "/", {
+          title: "Mine",
+        })
+      ).status,
+    ).toBe(200);
+    const theirs = await makeProject(ORG, "projorg", OWNER, "Owner's board");
+    expect(
+      (
+        await call(projectOf(theirs.id), await sealOf(MEMBER), "PATCH", "/", {
           title: "Mine",
         })
       ).status,
@@ -400,7 +409,8 @@ describe("a Project", () => {
       WRITER,
     ]);
     // A collaborator's role gives an agent no more than its grant's organization_projects: none
-    // without it, read with read, write (not admin) with write.
+    // without it, read with read. Write is the most a grant gives (there's no admin level), so it
+    // leaves the named role whole: admin.
     await ok(
       call(projectOf(p.id), await sealOf(OWNER), "PUT", "/collaborators", {
         collaborators: [NONE, READER, WRITER].map((id) => ({
@@ -419,7 +429,7 @@ describe("a Project", () => {
       ).status;
     expect([await draft(NONE), await rename(NONE)]).toEqual([403, 403]);
     expect([await draft(READER), await rename(READER)]).toEqual([403, 403]);
-    expect([await draft(WRITER), await rename(WRITER)]).toEqual([201, 403]);
+    expect([await draft(WRITER), await rename(WRITER)]).toEqual([201, 200]);
   });
 
   it("gives a collaborator their own role on the Project, higher than their standing, and takes it away", async () => {
@@ -438,14 +448,20 @@ describe("a Project", () => {
     // Only an admin shares it.
     expect((await set(stranger, "write")).status).toBe(404);
     const shared = await ok(set(owner, "read"));
+    // Its creator is its admin, a collaborator like any other (githost#133).
+    const creator = {
+      person: { id: OWNER, login: "p4801", type: "User" },
+      role: "admin",
+    };
     expect(shared.collaborators).toEqual([
+      creator,
       { person: { id: STRANGER, login: "p4803", type: "User" }, role: "read" },
     ]);
     expect([await read(), await draft()]).toEqual([200, 403]);
     await ok(set(owner, "write"));
     expect([await read(), await draft()]).toEqual([200, 201]);
     const gone = await ok(set(owner, "none"));
-    expect([gone.collaborators, await read()]).toEqual([[], 404]);
+    expect([gone.collaborators, await read()]).toEqual([[creator], 404]);
     // At most MAX_COLLABORATORS (100) a call, refused whole.
     const many = Array.from({ length: 101 }, (_, i) => ({
       id: 9000 + i,
@@ -737,12 +753,46 @@ describe("a Project", () => {
       view: ["Alpha task", "Bravo task"],
       found: 1,
     });
-    // Public, the Project is anyone's to read, and its private repositories' items still aren't.
+    // Public, the Project is anyone's to read, and its private repositories' items still aren't,
+    // nor the values the Project holds on them.
+    const { fields } = await ok(
+      call<Projects.Framed>(P, owner, "GET", "/fields"),
+    );
+    const status = fields.find((f) => f.name === "Status");
+    const first = await ok(
+      call<Projects.FramedItems>(P, owner, "GET", "/items?first=1"),
+    );
+    const target = first.page.rows[0];
+    await ok(
+      call(P, owner, "PATCH", "/items/" + String(target?.itemId), {
+        values: [
+          {
+            fieldId: status?.fieldId,
+            value: { optionId: status?.options[0]?.id },
+          },
+        ],
+        expect: target?.updatedAt,
+      }),
+    );
     await ok(call(P, owner, "PATCH", "/", { public: true }));
     const signedOut = await ok(
       call<Projects.FramedItems>(P, undefined, "GET", "/items?first=10"),
     );
     expect(shown(signedOut.page.rows)).toEqual(["Redacted", "Redacted"]);
+    expect(signedOut.page.rows.map((r) => r.values)).toEqual([[], []]);
+    const grid = await ok(
+      call<Projects.Grid>(
+        P,
+        undefined,
+        "GET",
+        "/views/1/grid?filter=status:Todo",
+      ),
+    );
+    expect(grid.total).toBe(0);
+    const ownerSees = await ok(
+      call<Projects.FramedItems>(P, owner, "GET", "/items?first=1"),
+    );
+    expect(ownerSees.page.rows[0]?.values.length).toBeGreaterThan(0);
   });
 });
 
@@ -1837,5 +1887,257 @@ describe("a view's grid", () => {
       "?slice=none&filter=" + encodeURIComponent("-title:Gamma"),
     );
     expect([none.total, none.slice?.values[0]?.count]).toEqual([0, 0]);
+  });
+});
+
+describe("a Project's admins (githost#133)", () => {
+  /** An agent `ORG` owns, its grant as auth replicates it, and a seal for it made by `maker`. */
+  async function orgAgent(
+    id: number,
+    maker: number,
+    scopes: Record<string, "read" | "write">,
+  ): Promise<(stopped?: { at: number; by: string }) => Promise<string>> {
+    await fromAuth(ORG, "/replication/deliver", "replication", {
+      stream: { kind: "account", id },
+      events: [
+        {
+          type: "account/created",
+          seq: 1,
+          at: 0,
+          accountId: id,
+          login: "a" + String(id),
+          kind: "Bot",
+          ownerId: ORG,
+          name: "",
+        },
+        {
+          type: "account/grant",
+          seq: 2,
+          at: 0,
+          accountId: id,
+          version: 0,
+          grant: {
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            makesRepos: false,
+          },
+          stopped: null,
+        },
+      ],
+    });
+    return (stopped) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          kind: "agent",
+          id,
+          login: "a" + String(id),
+          owner: ORG,
+          chain: [maker],
+          token: null,
+          session: null,
+          credential: { kind: "signed-in" },
+          grantVersion: 0,
+          ...(stopped === undefined ? {} : { stopped }),
+        },
+      });
+  }
+
+  const rename = async (pid: number, token: string): Promise<number> =>
+    (
+      await call(projectOf(pid), token, "PATCH", "/", {
+        title: "Renamed " + String(Date.now()),
+      })
+    ).status;
+
+  /** The Project's own audit log, oldest first. */
+  const auditOf = (pid: number): Promise<Audit.Entry[]> =>
+    runInDurableObject(
+      projectOf(pid),
+      (_o, state: DurableObjectState): Audit.Entry[] =>
+        state.storage.sql
+          .exec<{ entry: string }>("SELECT entry FROM audit_log ORDER BY seq")
+          .toArray()
+          // Written by the audit_entry trigger from an Act and a Def.
+          .map((r) => JSON.parse(r.entry) as Audit.Entry),
+    );
+
+  it("makes an agent that creates one its admin, recorded, and its stop still stops it", async () => {
+    const WRITER = 2 ** 40 + 4811;
+    const seal = await orgAgent(WRITER, OWNER, {
+      organization_projects: "write",
+    });
+    const made = await ok(
+      call<Projects.ProjectVal>(
+        tenantOf(ORG),
+        await seal(),
+        "POST",
+        "/projects",
+        {
+          title: "The program's",
+          ownerLogin: "projorg",
+        },
+      ),
+    );
+    // Admin: it renames it, shares it, and links nothing it can't write.
+    expect(await rename(made.id, await seal())).toBe(200);
+    const shared = await ok(
+      call<Projects.FramedCollaborators>(
+        projectOf(made.id),
+        await seal(),
+        "PUT",
+        "/collaborators",
+        {
+          collaborators: [
+            { id: STRANGER, login: "p4803", type: "User", role: "read" },
+          ],
+        },
+      ),
+    );
+    expect(shared.collaborators.map((c) => [c.person.id, c.role])).toEqual([
+      [WRITER, "admin"],
+      [STRANGER, "read"],
+    ]);
+    // Each role given is an entry: the creator's as the Project was made, then the share, by the agent.
+    const entries = await auditOf(made.id);
+    expect(
+      entries.map((e) => [
+        e.what,
+        e.who?.id,
+        e.on.kind,
+        e.after?.["role"],
+        e.from?.why ?? null,
+      ]),
+    ).toEqual([
+      ["role", WRITER, "project", "admin", "project-made"],
+      ["role", STRANGER, "project", "read", null],
+    ]);
+    expect(entries[1]?.by?.id).toBe(WRITER);
+    // Copied to the owner's Tenant, where the organization's audit log reads it.
+    await runDurableObjectAlarm(projectOf(made.id));
+    const log = await ok(
+      call<{ entries: { entry: { on: { kind: string; id: number } } }[] }>(
+        tenantOf(ORG),
+        await sealOf(OWNER),
+        "GET",
+        "/audit?what=role",
+      ),
+    );
+    expect(
+      log.entries.filter(
+        (l) => l.entry.on.kind === "project" && l.entry.on.id === made.id,
+      ).length,
+    ).toBe(2);
+    // Stopped, its admin acts are refused like any write of a stopped agent.
+    const stopped = await seal({ at: Date.now(), by: "p4801" });
+    expect(await rename(made.id, stopped)).toBe(403);
+  });
+
+  it("gives a Project made before the rule its creator as admin, by a migration with an audit act", async () => {
+    const p = await makeProject(ORG, "projorg", MEMBER, "Made before");
+    // As it stood before: no row for its creator, and the migration not yet run.
+    await runInDurableObject(
+      projectOf(p.id),
+      (_o, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        sql.exec("DROP TRIGGER audit_collaborators_ad");
+        sql.exec("DELETE FROM collaborators");
+        sql.exec(
+          "DELETE FROM _migrations WHERE aspect = 'project-audit' AND version = 2",
+        );
+        sql.exec(
+          "CREATE TRIGGER audit_collaborators_ad AFTER DELETE ON collaborators BEGIN " +
+            "INSERT INTO audit_entry SELECT 'role', 'account', old.account_id, 'project', id, " +
+            "json_object('role', old.role), NULL FROM project; END",
+        );
+      },
+    );
+    expect(await rename(p.id, await sealOf(MEMBER))).toBe(200);
+    const entries = await auditOf(p.id);
+    const last = entries.at(-1);
+    expect([
+      last?.who?.id,
+      last?.after?.["role"],
+      last?.by,
+      last?.from?.why,
+    ]).toEqual([MEMBER, "admin", null, "project-creator"]);
+  });
+
+  it("makes the org's admins admins of every Project in it, an agent only when its people are owners", async () => {
+    const p = await makeProject(ORG, "projorg", OWNER, "Everyone's");
+    const share = async (token: string) =>
+      (
+        await call(projectOf(p.id), token, "PUT", "/collaborators", {
+          collaborators: [
+            { id: STRANGER, login: "p4803", type: "User", role: "read" },
+          ],
+        })
+      ).status;
+    const scopes = {
+      administration: "write",
+      organization_projects: "write",
+    } as const;
+    // Made by an owner, with the org's admin rights and Projects write: an admin.
+    const admin = await orgAgent(2 ** 40 + 4812, OWNER, scopes);
+    expect(await share(await admin())).toBe(200);
+    // The same grant, made by a member: a member, so it writes items but isn't an admin.
+    const members = await orgAgent(2 ** 40 + 4813, MEMBER, scopes);
+    expect(await share(await members())).toBe(403);
+    // The org's admin rights without Projects write: not an admin either.
+    const noProjects = await orgAgent(2 ** 40 + 4814, OWNER, {
+      administration: "write",
+      organization_projects: "read",
+    });
+    expect(await share(await noProjects())).toBe(403);
+  });
+
+  it("links a repository only for an admin who writes it", async () => {
+    const p = await makeProject(OWNER, "p4801", OWNER, "Links");
+    const repo = await makeRepo(OWNER);
+    // STRANGER is the Project's admin too, and reads the repository only.
+    await ok(
+      call(projectOf(p.id), await sealOf(OWNER), "PUT", "/collaborators", {
+        collaborators: [
+          { id: STRANGER, login: "p4803", type: "User", role: "admin" },
+        ],
+      }),
+    );
+    const link = async (id: number) =>
+      (
+        await call(
+          projectOf(p.id),
+          await sealOf(id),
+          "PUT",
+          "/links/" + String(repo.id),
+        )
+      ).status;
+    // Not reading it, it's not there for them.
+    expect(await link(STRANGER)).toBe(404);
+    const invited = await ok(
+      call(tenantOf(OWNER), await sealOf(OWNER), "POST", "/reach/invitations", {
+        kind: "repo",
+        repoId: repo.id,
+        inviteeId: STRANGER,
+        role: "read",
+      }),
+    );
+    await ok(
+      call(
+        tenantOf(OWNER),
+        await sealOf(STRANGER),
+        "POST",
+        "/reach/invitations/" +
+          String(Reflect.get(Object(invited), "inviteId")) +
+          "/accept",
+      ),
+    );
+    // Reading it isn't enough: linking takes write on it.
+    expect(await link(STRANGER)).toBe(403);
+    // Its owner writes it, and links it.
+    expect(await link(OWNER)).toBe(204);
   });
 });

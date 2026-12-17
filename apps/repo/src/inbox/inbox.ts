@@ -69,10 +69,20 @@ interface Subject {
   readonly number?: number | undefined;
   /** A File subject's path in the repository. */
   readonly path?: string | undefined;
-  /** A Message subject's id: its thread is keyed by it. */
+  /**
+   * A Message subject's id: its thread is keyed by it. An account notice's: one cause (an incident)
+   * that many of its notices share, which fold into one thread (FoldedNotice).
+   */
   readonly id?: string | undefined;
   readonly title: string;
   readonly url: string;
+  /**
+   * An account notice that folds (it has an `id`): its title once it counts more than one actor,
+   * with `{n}` for how many ("{n} of your agents stopped at once"), and the page for them all.
+   */
+  readonly many?: { readonly title: string; readonly url: string } | undefined;
+  /** A folded notice's actors so far, as the thread keeps them (never on a delivery). */
+  readonly folded?: readonly number[] | undefined;
 }
 
 type Reason =
