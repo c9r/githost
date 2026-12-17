@@ -11,6 +11,11 @@
 //!
 //! The answers are code.rs's, word for word. Whatever this can't answer the same way (an object
 //! it couldn't find or read, a path written unusually) it leaves to the fill, which answers it.
+//!
+//! A fetch with haves is read the same way (`upload_pack`): what a client a few commits behind lacks
+//! is a few thousand objects, near each other in the pack, read ahead a round of gets at a time
+//! (ranged.rs `Store::prefetch`). Before, it waited for every listed pack to be filled whole: on
+//! llvm, 40 s for a pack answered in 0.6 s once filled (githost.ai, 2026-12-17).
 
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
@@ -68,6 +73,45 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
     let how = if out.is_some() { "by range" } else { "filled instead" };
     eprintln!("code {action} {repo}: {how}, packs opened in {opened:?}, {gets} gets of {bytes} bytes, {:?} in all", started.elapsed());
     Ok(out)
+}
+
+/// The most ranged gets one fetch makes. A fetch 145 commits behind on githost (2,258 objects)
+/// made 126, in rounds; past this, it's a client back after months, and the fill answers it.
+const FETCH_GETS: usize = 1_000;
+
+/// upload-pack of a fetch with haves on `keys`, by range → the request, unanswered, when the fill
+/// should answer it (main.rs `upload_pack_from`: anything but a fetch with haves, a pack past its
+/// bounds, a read that failed), before any byte of it is sent.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn upload_pack(cfg: &Cfg, repo: &str, keys: &[String], body: &[u8], v2: bool, tags: &str, not: Option<&str>, readable: Option<&Readable>, follow: bool, req: tiny_http::Request) -> Option<tiny_http::Request> {
+    let started = std::time::Instant::now();
+    // Held while it reads and answers: no pack it lists is deleted or evicted under it.
+    let _using = Using::new(cfg, repo);
+    // Rewritten since the list was read (as View::of skips them): what it alone held is gone.
+    let keys: Vec<String> = keys.iter().filter(|k| cached(cfg, repo, k) || !reclaim::tombstone(cfg, repo, k).exists()).cloned().collect();
+    let packs = match adopt_local(cfg, repo, &keys).and_then(|()| ranged::open(cfg, repo, &keys)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("upload-pack {repo}: packs not opened by range ({e}): filled instead");
+            return Some(req);
+        }
+    };
+    let judge = match readable.map(|r| Judge::of_packs(cfg, repo, &packs, r).map(|j| (j, r.ids.clone()))).transpose() {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!("upload-pack {repo}: readable not judged by range ({e}): filled instead");
+            return Some(req);
+        }
+    };
+    let opened = started.elapsed();
+    let gateway = ranged::Gateway(cfg);
+    let store = Store::new(packs, &gateway, &cfg.fill.1).most_gets(FETCH_GETS);
+    crate::upload_pack_from(cfg, &store, &crate::Objects::Range(&store, opened), repo, body, v2, tags, not, judge.as_ref(), follow, req)
+}
+
+/// Whether an upload-pack body says what the client has: only a fetch with haves is read by range.
+pub(crate) fn has_haves(body: &[u8]) -> bool {
+    body.windows(5).any(|w| w == b"have ")
 }
 
 /// What a path at a commit names here.
