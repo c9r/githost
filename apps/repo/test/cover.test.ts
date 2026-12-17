@@ -471,7 +471,7 @@ describe("a clone's cover", () => {
     const next = lineReader(res);
     expect(await next()).toEqual({ wait: { stream: NEGOTIATED } });
     expect(await next()).toEqual({
-      progress: "githost: building one pack for this repository's clones",
+      progress: "githost: building one pack for this repository's clones\n",
     });
     const rest = await inRepo(951, (c) =>
       CoverSql.selectCoverBuilding(c.sql, "rest"),
@@ -1122,7 +1122,7 @@ describe("a clone's cover", () => {
     // The engine builds this clone's pack instead, under the negotiation already sent.
     const { said, line } = await pastProgress(next);
     expect(said.at(-1)).toBe(
-      "githost: the clone pack couldn't be built (engine: out of disk); building this clone's pack instead",
+      "githost: the clone pack couldn't be built (engine: out of disk); building this clone's pack instead\n",
     );
     expect(line).toMatchObject({ engine: {}, affinity: "r954" });
     await inRepo(954, (c) => {
