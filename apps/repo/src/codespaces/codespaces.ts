@@ -58,6 +58,8 @@ interface SecretVal {
   readonly visibility: Visibility;
   /** Where it may go; null: GitHub's own behavior, its value in the environment. */
   readonly place: KeyPlace.Place | null;
+  /** How many repositories are selected for it (0 at a repository, which selects none). */
+  readonly selectedCount: number;
 }
 
 interface Secrets {
