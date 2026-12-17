@@ -558,7 +558,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:643",
     check:
       "`-o session=<url>` validated; an invalid one refuses the whole push before anything changes.",
-    system: "apps/repo/src/git/git-service.ts:645",
+    system: "apps/repo/src/git/git-service.ts:671",
     anchor: "const session = pushSession(head.options.pushOptions);",
     status: "same",
     how: "[G-git-47] ",
@@ -701,7 +701,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/push-deadline.ts:15",
     check:
       "The push's engine call is held to progress: 10 min with no body chunk taken and no answer ends it with git's report-status \"stalled\", before any ref moves.",
-    system: "apps/repo/src/git/git-service.ts:827",
+    system: "apps/repo/src/git/git-service.ts:853",
     anchor: "const answer = await watched(",
     status: "same",
     how: '[G-git-59] Same since receive-stall-1 (c4dea32f9): the engine call is watched for 10 minutes without a body chunk taken or an answer (ENGINE_STALL_MS), its body then cancelled, and the commit refuses every ref "stalled" in report-status before any ref moves (git-receive.ts). Since push-r2, a pack over 256 KiB is written to R2 under the same watch, and each engine call (up to 3) is watched in turn.',
@@ -750,10 +750,10 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:231",
     check:
       "Streamed clone or fetch only with ≤8 packs, no duplicates, under 2^32 objects, and ≤4 MiB redundant.",
-    system: "apps/repo/src/packs/plan.ts:72",
-    anchor: "if (packs.length > MAX_STREAM_PACKS)",
-    status: "same",
-    how: "[G-git-63] ",
+    system: "apps/repo/src/packs/plan.ts:88",
+    anchor: "if (packs.length <= MAX_CLONE_PACKS) return why;",
+    status: "different",
+    how: "[G-git-63] A full clone streams up to MAX_CLONE_PACKS (48, one concat's gets with no cover) stored packs, a fetch or a cover's packs since up to 8 (MAX_STREAM_PACKS); duplicates, 2^32 objects and the redundant bytes are main's.",
     owner: "plat-d1",
   },
   {
