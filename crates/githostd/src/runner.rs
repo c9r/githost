@@ -1648,14 +1648,22 @@ impl Runner {
     fn launch(&self, s: &Session, prompt: String) -> Res<Launch> {
         if s.agent.remote_control {
             self.ready_for_remote_control(s)?;
-        } else if self.cfg.container.is_some()
-            && !self
+        } else if self.cfg.container.is_some() {
+            // The owner's login here, from a session under Remote Control: an unsandboxed session
+            // could read it. It's given back first (the file gone, the lease let go, spent), and
+            // this launch goes to a new container (rev-auth's reverse case on #56).
+            if self.holds_login() {
+                self.give_back_login();
+                return Err(SPENT.into());
+            }
+            if !self
                 .login
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .others
-        {
-            self.set_login(|l| l.others = true);
+            {
+                self.set_login(|l| l.others = true);
+            }
         }
         let (settings, mcp) = self.files(s)?;
         // Trusting the agents' root covers a folder only while it isn't a git repository: one that
@@ -1778,9 +1786,17 @@ impl Runner {
     /// to a new one, whose start the store gives the login to.
     fn needs_new_container(&self, job: &Job) -> bool {
         if self.cfg.container.is_none()
-            || !job.agent.remote_control
             || !matches!(job.kind.as_str(), "start" | "resume" | "wake" | "fresh")
         {
+            return false;
+        }
+        // Not under Remote Control, where the owner's login is: given back before anything of
+        // the job runs, and the job comes to a new container.
+        if !job.agent.remote_control {
+            if self.holds_login() {
+                self.give_back_login();
+                return true;
+            }
             return false;
         }
         let (spent, others) = {
@@ -1868,6 +1884,16 @@ impl Runner {
         }
     }
 
+    /// Whether the owner's login is here: its lease held, or its file on disk.
+    fn holds_login(&self) -> bool {
+        self.login
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held
+            .is_some()
+            || crate::claude_login::file(&self.person).exists()
+    }
+
     /// Its last refresh kept, the lease given back and the file gone: when the last session under
     /// it ends, and when githostd stops (a container ending with its session asleep gives it back
     /// too, so the next container's start isn't refused while the lease runs out).
@@ -1882,6 +1908,11 @@ impl Runner {
             .held
             .is_some();
         if !holding {
+            // A file without a lease (a githostd started again after losing it): gone too.
+            if crate::claude_login::file(&self.person).exists() {
+                crate::claude_login::remove(&self.person);
+                self.set_login(|l| l.spent = true);
+            }
             return;
         }
         self.keep_login();
@@ -4270,6 +4301,70 @@ mod tests {
         // Kept for a githostd started again in this container start.
         let again = adopt_login(&d.join("githostd"), &r.person);
         assert!(again.others && again.held.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_session_not_under_remote_control_never_starts_beside_the_owners_login() {
+        let d = std::env::temp_dir().join(format!("githostd-reverse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("githostd")).unwrap();
+        std::fs::create_dir_all(d.join("work")).unwrap();
+        let cfg = Config {
+            container: Some(crate::config::Container {
+                gateway: "http://127.0.0.1:9".into(),
+                save_secs: 60,
+                claude_token: false,
+                login_door: String::new(),
+            }),
+            ..Config::default()
+        };
+        let mut r = Runner::new(d.join("githostd"), cfg, "t", None);
+        Arc::get_mut(&mut r).unwrap().person = d.join("person");
+        let held = |r: &Runner| {
+            crate::claude_login::write(
+                &r.person,
+                &json!({ "claudeAiOauth": { "accessToken": "a", "refreshToken": "r", "expiresAt": 5 } }),
+            )
+            .unwrap();
+            r.set_login(|l| {
+                l.held = Some(Held {
+                    known: 5,
+                    generation: 3,
+                    renewed: Instant::now(),
+                });
+                l.spent = false;
+            });
+        };
+        let session: Session = serde_json::from_value(json!({
+            "session": "s1", "agent": { "login": "o/lead", "remote_control": false },
+            "native": { "id": "", "session_id": "n1" }, "nonce": "n",
+            "workdir": d.join("work"), "state": "asleep", "started": 0, "plugin": true
+        }))
+        .unwrap();
+        // A session under Remote Control held the login; its owner turned it off, and it wakes.
+        held(&r);
+        assert_eq!(
+            r.launch(&session, String::new()).err(),
+            Some(SPENT.to_string())
+        );
+        // The file was gone before the launch returned, and nothing is held.
+        assert!(!crate::claude_login::file(&r.person).exists());
+        let l = r.login.lock().unwrap();
+        assert!(l.held.is_none() && l.spent && !l.others);
+        drop(l);
+        // The job's way: given back before the job runs, and it comes to a new container.
+        held(&r);
+        let job: Job = serde_json::from_value(json!({
+            "id": "j", "kind": "wake", "agent": { "login": "o/lead", "remote_control": false }
+        }))
+        .unwrap();
+        assert!(r.needs_new_container(&job));
+        assert!(!crate::claude_login::file(&r.person).exists());
+        // Nothing of the login here: a session not under Remote Control goes ahead.
+        let mut stop = job.clone();
+        stop.kind = "stop".into();
+        assert!(!r.needs_new_container(&stop));
         let _ = std::fs::remove_dir_all(&d);
     }
 
