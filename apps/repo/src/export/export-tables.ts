@@ -64,6 +64,10 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   reactions: { account_id: "account" },
   issue_events: { actor_id: "account", actor_owner_id: "account" },
   issues_versions: { actor: "account" },
+  // Issues imported from issue files: who imported each, and how each part was credited (by the
+  // commit it came from; `part` names a comment or event by its id here, which the restore keeps).
+  issue_imports: { by_id: "account" },
+  issue_import_credits: {},
 
   // Pulls: the pull part, revisions, requested reviewers, reviews, line comments and threads, drafts,
   // sessions and the review id sequences.
