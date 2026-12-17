@@ -1508,7 +1508,8 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
     await tell(stub, MINE, OWNER, { number: 1 }, 50, undefined, [], ABOVE);
     const row = { subject: "#1", agent_id: MINE, owner_id: OWNER, at: 5 };
     expect(await kept(stub)).toEqual([
-      { issue: "#1", agent_id: MINE, micro_usd: 300, turns: 2 },
+      { ...row, budget_id: ABOVE, micro_usd: 50 },
+      { ...row, budget_id: MINE, micro_usd: 300 },
     ]);
   });
 
@@ -1548,8 +1549,12 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
     await runInDurableObject(stub, (_i, state: DurableObjectState) => {
       state.storage.sql.exec(
         "INSERT INTO costs (subject, agent_id, budget_id, owner_id, micro_usd, at) VALUES ('#1', 5, 5, 40, 300, 9), (':issues/x.md', 5, 5, 40, 50, 7)",
+      );
+      state.storage.sql.exec(
         "INSERT INTO costs (subject, agent_id, budget_id, owner_id, micro_usd, at) VALUES ('#1', 6, 5, 40, 900, 8)",
+      );
       // A rule's, and one that spent nothing: no issue's.
+      state.storage.sql.exec(
         "INSERT INTO costs (subject, agent_id, budget_id, owner_id, micro_usd, at) VALUES ('mod/stale', 6, 5, 40, 5000, 8), ('#1', 7, 5, 40, 0, 8)",
       );
     });
@@ -1584,12 +1589,16 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
           {
             issue: { number: 1 },
             agentId: 6,
+            budgetId: 5,
+            ownerId: 40,
             microUsd: 900,
             at: 8,
           },
           {
             issue: { number: 1 },
             agentId: 5,
+            budgetId: 5,
+            ownerId: 40,
             microUsd: 300,
             at: 9,
           },

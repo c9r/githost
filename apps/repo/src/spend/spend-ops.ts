@@ -278,6 +278,7 @@ function listSpend(access: Repo.ContextAccess, q: ListQuery): Spend.Rows {
     rows: rows.slice(0, q.limit).map((r) => ({
       issue: issueOf(r.issue),
       agentId: r.agentId,
+      ownerId: r.ownerId,
       microUsd: r.microUsd,
       turns: r.turns,
       lastAt: r.lastAt,

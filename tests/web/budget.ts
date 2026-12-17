@@ -27,7 +27,11 @@ const PAGES_FORWARD = 3;
 /** Server islands: rendered by the Worker at /_server-islands/<name>, audited by their component
  *  (relative to apps/web/src/pages, as the pages are). */
 const ISLAND_FILE = "../components/docs/DocsHeader.astro";
-const ISLANDS = new Map([["/_server-islands/DocsHeader", ISLAND_FILE]]);
+const SPENT_FILE = "../components/standing/Spent.astro";
+const ISLANDS = new Map([
+  ["/_server-islands/DocsHeader", ISLAND_FILE],
+  ["/_server-islands/Spent", SPENT_FILE],
+]);
 
 /**
  * What a page may cost more on the same URL once there is more to show: a read it makes only when
@@ -215,6 +219,9 @@ export const CEILINGS: Record<string, number> = {
   // The docs' header, a server island the prerendered pages ask for: signed in, the shell's two
   // calls (who, the unread dot); signed out, none.
   [ISLAND_FILE]: 2,
+  // What agents spent on a repository's issues, Standing's island (program #389): the shell's two,
+  // the Repo's rows (1), one readers ask per owner, at most 2, and the agents' names (2).
+  [SPENT_FILE]: 7,
   // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
   "join/claim.astro": 3,
   "join/refused.astro": 2,

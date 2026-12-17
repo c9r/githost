@@ -33,9 +33,6 @@ interface SpendGoalAnswer {
 interface SpendRow extends SpendTold {
   readonly issue: SpendIssue;
   readonly agentId: number;
-  readonly microUsd: number;
-  readonly turns: number;
-  readonly lastAt: number;
 }
 
 /**
