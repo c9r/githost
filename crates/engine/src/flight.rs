@@ -545,6 +545,11 @@ impl Spool {
             h = self.room.wait_timeout(h, KEEPALIVE).unwrap_or_else(|e| e.into_inner()).0;
         }
         h.blocked += t.elapsed();
+        // The whole window at once: grown by doubling, it would hold half again as much while it
+        // moves (rev-eng).
+        if h.data.capacity() == 0 {
+            h.data.reserve_exact(SPOOL as usize);
+        }
         let n = b.len().min((SPOOL - h.data.len() as u64) as usize);
         h.data.extend(&b[..n]);
         let keep = h.tail.len().saturating_add(n).saturating_sub(20).min(h.tail.len());
@@ -1277,7 +1282,15 @@ impl Start {
                     w.flush()?;
                     Ok(())
                 });
-                drop(permit);
+                // A file flight's permit goes with its build. A fileless one's stays until its parts
+                // are stored: its spool still holds up to SPOOL of the pack, let go at the uploads'
+                // pace, and the gate counted that as this permit's (rev-eng on /9).
+                let held = if flight.spool.is_some() {
+                    Some(permit)
+                } else {
+                    drop(permit);
+                    None
+                };
                 // In memory, the build waits on its parts' uploads whenever SPOOL is full: how long,
                 // so a slow egress shows as what it costs the build (rev-eng on /9).
                 if let Some(sp) = &flight.spool {
@@ -1290,6 +1303,7 @@ impl Start {
                 }
                 flight.grew.notify_all();
                 let stored = writer.join().unwrap_or_else(|_| Err("the flight's part writer panicked".into()));
+                drop(held);
                 built.and(stored)
             }),
         }
@@ -1948,8 +1962,27 @@ mod tests {
                 }
             });
             let follower = s.spawn(|| events(&flight, 0));
+            /// The parts, noting whether the permit's spool weight was still held for a part put
+            /// after the build ended (rev-eng on /9: the spool outlives the build).
+            struct Held<'k>(&'k Kept, &'k Flight, std::sync::atomic::AtomicBool);
+            impl Parts for Held<'_> {
+                fn put(&self, repo: &str, hash: &str, part: Part<'_>) -> Res<u64> {
+                    let n = self.0.put(repo, hash, part)?;
+                    if lock(&self.1.state).done.is_some() {
+                        self.2.store(builds().status().held > SPOOL, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Ok(n)
+                }
+                fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()> {
+                    self.0.failed(repo, hash, reason)
+                }
+                fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
+                    self.0.delete(repo, hash, parts)
+                }
+            }
+            let held = Held(&kept, &flight, std::sync::atomic::AtomicBool::new(false));
             start
-                .fly(&kept, size, |w| {
+                .fly(&held, size, |w| {
                     let mut at = 0;
                     while at < total {
                         let chunk: Vec<u8> = (at..total.min(at + MIB)).map(byte).collect();
@@ -1961,6 +1994,7 @@ mod tests {
                 .expect("flown");
             let ev = follower.join().unwrap();
             watch.join().unwrap();
+            assert!(held.2.load(std::sync::atomic::Ordering::Relaxed), "the spool's weight held until its parts are stored");
             let end = ev.last().unwrap();
             assert_eq!(end["done"], true, "{ev:?}");
             assert_eq!((end["total"].as_u64(), end["parts"].as_u64()), (Some(total), Some(3)), "{ev:?}");
