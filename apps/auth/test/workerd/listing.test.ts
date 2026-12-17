@@ -36,7 +36,7 @@ function metered(sql: SqlStorage): {
   const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
   const proxy = new Proxy(sql, {
     get(target, key, receiver) {
-      if (key !== "exec") return Reflect.get(target, key, receiver);
+      if (key !== "exec") return Reflect.get(target, key, receiver) as unknown;
       return (query: string, ...bindings: unknown[]) => {
         const cursor = target.exec(query, ...bindings);
         cursors.push(cursor);
@@ -74,8 +74,7 @@ function seed(sql: SqlStorage, size: number): void {
         : offset <= 4
           ? root
           : root + 1 + Math.floor((offset - 5) / 4);
-    const path =
-      (paths.get(creator) ?? "") + AgentsSql.pathSegment(id);
+    const path = (paths.get(creator) ?? "") + AgentsSql.pathSegment(id);
     paths.set(id, path);
     sql.exec(
       "INSERT INTO OwnedAgent (accountId, name, nameLc, displayName, creatorId, createdAt, made, " +
@@ -175,11 +174,13 @@ describe("the owner's listing row", () => {
         below: AgentsSql.pathSegment(FIRST + 21),
       });
       // The 20 below the second root, in path order, without the root.
-      expect(below.map((l) => l.accountId).sort()).toEqual(
+      expect(below.map((l) => l.accountId).sort((a, b) => a - b)).toEqual(
         Array.from({ length: 20 }, (_, i) => FIRST + 22 + i),
       );
       const paths = below.map((l) => l.path);
-      expect(paths).toEqual([...paths].sort());
+      expect(paths).toEqual(
+        [...paths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      );
       const ready = AgentsSql.pageListing(context.sql, {
         ...base,
         order: "changed",
@@ -231,7 +232,9 @@ describe("the owner's listing row", () => {
       };
       const running = put(told(1, 10, null), 50_000);
       expect(running.kept).toBe(true);
-      expect(AgentsSql.selectListing(context.sql, FIRST + 1)?.listed).toMatchObject({
+      expect(
+        AgentsSql.selectListing(context.sql, FIRST + 1)?.listed,
+      ).toMatchObject({
         session: { state: "running", since: 5, session: "s1" },
         changedAt: 50_000,
         readyForYou: false,
@@ -247,7 +250,9 @@ describe("the owner's listing row", () => {
         70_000,
       );
       expect(stopped.written).toBeLessThanOrEqual(5);
-      expect(AgentsSql.selectListing(context.sql, FIRST + 1)?.listed).toMatchObject({
+      expect(
+        AgentsSql.selectListing(context.sql, FIRST + 1)?.listed,
+      ).toMatchObject({
         stop: { at: 70_000, by: "person", rank: "person", why: "wait" },
         changedAt: 70_000,
         readyForYou: true,
@@ -277,11 +282,11 @@ describe("the owner's listing row", () => {
       );
       return {
         status: response.status,
-        body: (await response.json()) as {
+        body: await response.json<{
           agents?: { key: { accountId: number }; readyForYou: boolean }[];
           next?: string | null;
           total?: number | null;
-        },
+        }>(),
       };
     };
     const ready = await ask("sort=changed&ready=1&limit=2");

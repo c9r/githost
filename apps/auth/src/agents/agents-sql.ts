@@ -464,7 +464,10 @@ function fromListingRow(row: ListingRow): Listing {
 }
 
 /** One of the owner's made agents, live or not, as listed; undefined when none. */
-function selectListing(sql: SqlStorage, accountId: number): Listing | undefined {
+function selectListing(
+  sql: SqlStorage,
+  accountId: number,
+): Listing | undefined {
   const row = sql
     .exec<ListingRow>(
       "SELECT " +
@@ -856,7 +859,8 @@ function markListed(
   if (row === undefined) return undefined;
   if (mark.at <= row.markedAt) return false;
   const retiring = mark.retired && row.retiredAt === null;
-  const moving = !retiring && row.retiredAt === null && mark.creatorId !== row.creatorId;
+  const moving =
+    !retiring && row.retiredAt === null && mark.creatorId !== row.creatorId;
   const revoking = (row.revokedAt !== null) !== mark.revoked;
   sql
     .exec(

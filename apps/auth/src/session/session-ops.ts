@@ -322,7 +322,11 @@ function parseListedStop(value: unknown): Session.ListedStop | null {
     !Session.isRecord(value) ||
     !isTime(value.at) ||
     typeof value.by !== "string" ||
-    !(value.rank === "agent" || value.rank === "person" || value.rank === "owner") ||
+    !(
+      value.rank === "agent" ||
+      value.rank === "person" ||
+      value.rank === "owner"
+    ) ||
     typeof value.why !== "string" ||
     value.why.length > Stop.MAX_WHY
   )

@@ -2132,8 +2132,7 @@ async function listListing(
       : belowId < 0
         ? undefined
         : AgentsSql.selectPath(context.sql, belowId);
-  if (below === undefined)
-    return { agents: [], next: null, total: 0 };
+  if (below === undefined) return { agents: [], next: null, total: 0 };
   const rows = AgentsSql.pageListing(context.sql, {
     order: sort,
     below,
@@ -2152,7 +2151,9 @@ async function listListing(
           : AgentsSql.changedCursor(last)
         : null,
     total:
-      belowId === null && !ready ? AgentsSql.selectLiveCount(context.sql) : null,
+      belowId === null && !ready
+        ? AgentsSql.selectLiveCount(context.sql)
+        : null,
   };
 }
 

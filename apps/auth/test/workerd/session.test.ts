@@ -2089,8 +2089,9 @@ describe("a stop that never finishes", () => {
     });
     await inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
     expect(
-      await inAccount(ACCOUNTS.person, (c) =>
-        AgentsSql.selectListing(c.sql, AGENT)?.listed,
+      await inAccount(
+        ACCOUNTS.person,
+        (c) => AgentsSql.selectListing(c.sql, AGENT)?.listed,
       ),
     ).toMatchObject({ session: { state: "none", session: null } });
     expect(

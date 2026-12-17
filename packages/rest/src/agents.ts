@@ -369,8 +369,7 @@ export function listingAskOf(params: URLSearchParams): ListingAsk | null {
   if (ready !== null && ready !== "true" && ready !== "false")
     throw invalid("ready_for_you: true or false");
   const readyForYou = ready === "true";
-  if (below !== null && sort !== "tree")
-    throw invalid("below: with sort=tree");
+  if (below !== null && sort !== "tree") throw invalid("below: with sort=tree");
   if (readyForYou && sort !== "changed")
     throw invalid("ready_for_you: with sort=changed");
   const name = below === null ? null : (below.split("/").at(-1) ?? "");

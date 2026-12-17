@@ -588,12 +588,7 @@ async function getOrgAgents(
   const page =
     ask === null
       ? await Agents.listOrgAgents(deps, orgLogin, pageQueryOf(call.url))
-      : await Agents.listOrgListing(
-          deps,
-          orgLogin,
-          ask,
-          pageQueryOf(call.url),
-        );
+      : await Agents.listOrgListing(deps, orgLogin, ask, pageQueryOf(call.url));
   return pageResponse(deps.origin, call.url, page);
 }
 
