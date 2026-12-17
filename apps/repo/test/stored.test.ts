@@ -52,6 +52,7 @@ async function repo(failures = 0): Promise<{
         cappedBy: null,
         grantVersion: null,
         grant: null,
+        stopped: null,
         teams: [],
       }),
       grant: () => Promise.reject(new Error("no grant reads here")),

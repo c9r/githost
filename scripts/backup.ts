@@ -257,7 +257,10 @@ export function client(
       }
       if (!ok.includes(r.status)) {
         const t = await r.text();
-        throw new Error(`${method} ${path} → ${r.status} ${t.slice(0, 500)}`);
+        throw new StatusError(
+          r.status,
+          `${method} ${path} → ${r.status} ${t.slice(0, 500)}`,
+        );
       }
       return quiet(r, stop, within(0));
     }
@@ -330,6 +333,31 @@ export function client(
     }
   };
   return { base, req, json };
+}
+
+/** An answer outside what the call takes, with its status, so a caller can tell a 404 from the rest. */
+export class StatusError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "StatusError";
+    this.status = status;
+  }
+}
+
+/**
+ * A repository the run listed that was gone by the time its export started: its export's start
+ * answered 404. Counted apart from the failures, named in the report, and out of the run's N of M
+ * (selfhost-lead: "1 deleted during the run", githost/scratch-size-bar at 11:59 on 2026-12-17).
+ */
+export class RepoGone extends Error {
+  /** The 404's own message, which is the failure if the repository turns out to be listed still. */
+  readonly answer: string;
+  constructor(full: string, answer: string) {
+    super(`${full}: deleted during the run`);
+    this.name = "RepoGone";
+    this.answer = answer;
+  }
 }
 
 /** A body that didn't match the digest it was sent with, kept so its caller can read what's left of it. */
@@ -1490,6 +1518,8 @@ async function startExport(
   try {
     return await c.json<Manifest>("POST", `${api}/export`);
   } catch (e) {
+    if (e instanceof StatusError && e.status === 404)
+      throw new RepoGone(full, e.message);
     if (!(e instanceof DigestMismatch)) throw e;
     // Only an id read from a body that still parses: a changed byte could spell another export's id, a
     // concurrent run's, and deleting that would cost it its run (rev-wire). Otherwise it's left to expire.
@@ -1524,13 +1554,35 @@ export async function exportFresh(
   }
 }
 
-/** Back up every repository the token can see, one at a time. Returns {done, failed}. */
+/** The full names a repository listing answers, a page at a time; a full page links the next (Link: rel="next"). */
+async function* repoPages(c: Client, first: string): AsyncGenerator<string[]> {
+  for (let path: string | null = first; path !== null;) {
+    const r = await c.req("GET", path);
+    const repos = (await r.json()) as { full_name?: string; name: string }[];
+    yield repos.map((repo) => repo.full_name ?? repo.name);
+    const next = /<([^>]+)>;\s*rel="next"/.exec(
+      r.headers.get("link") ?? "",
+    )?.[1];
+    path =
+      next !== undefined
+        ? new URL(next, c.base).pathname + new URL(next, c.base).search
+        : null;
+  }
+}
+
+/** Back up every repository the token can see, one at a time. Returns {done, failed, gone}. */
 export async function backupAll(
   c: Client,
   dir: string,
-): Promise<{ accounts: number | null; done: string[]; failed: Failure[] }> {
+): Promise<{
+  accounts: number | null;
+  done: string[];
+  failed: Failure[];
+  gone: string[];
+}> {
   const done: string[] = [],
-    failed: Failure[] = [];
+    failed: Failure[] = [],
+    gone: string[] = [];
   // The version the instance runs, so the way back is to redeploy it and restore this onto it. An
   // instance too old to say has none.
   const version = await c
@@ -1553,18 +1605,14 @@ export async function backupAll(
     }
   } else log("accounts: skipped (not an administrator's token)");
   // Every repository for an administrator (GET /api/admin/repos, the directory's), else the
-  // caller's own (GET /api/repos); a full page links the next (Link: rel="next").
-  for (
-    let path: string | null =
-      admin.status === 200
-        ? "/api/admin/repos?limit=500"
-        : "/api/repos?limit=500";
-    path !== null;
-  ) {
-    const r = await c.req("GET", path);
-    const repos = (await r.json()) as { full_name?: string; name: string }[];
-    for (const repo of repos) {
-      const name = repo.full_name ?? repo.name;
+  // caller's own (GET /api/repos).
+  const listing =
+    admin.status === 200
+      ? "/api/admin/repos?limit=500"
+      : "/api/repos?limit=500";
+  const answers = new Map<string, string>();
+  for await (const page of repoPages(c, listing))
+    for (const name of page) {
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {
@@ -1576,17 +1624,30 @@ export async function backupAll(
           `${name}: ${Object.values(t.tables).reduce((a, x) => a + x.rows, 0)} rows, ${t.objects.length} objects, ${t.seconds!.toFixed(1)}s`,
         );
       } catch (e) {
-        failed.push({ repo: name, error: (e as Error).message });
-        log(`${name}: FAILED ${(e as Error).message}`);
+        rmSync(tmp, { recursive: true, force: true });
+        if (e instanceof RepoGone) {
+          gone.push(name);
+          answers.set(name, e.answer);
+          log(`${name}: deleted during the run`);
+        } else {
+          failed.push({ repo: name, error: (e as Error).message });
+          log(`${name}: FAILED ${(e as Error).message}`);
+        }
       }
     }
-    const next = /<([^>]+)>;\s*rel="next"/.exec(
-      r.headers.get("link") ?? "",
-    )?.[1];
-    path =
-      next !== undefined
-        ? new URL(next, c.base).pathname + new URL(next, c.base).search
-        : null;
+  // A 404 alone doesn't make a repository gone: a route or a seal at fault would answer it for every
+  // repository, and the run would call itself healthy having saved nothing. So when any answered 404,
+  // the same listing is read again, and one that's still listed is a failure, with its 404.
+  if (gone.length > 0) {
+    const listed = new Set<string>();
+    for await (const page of repoPages(c, listing))
+      for (const name of page) listed.add(name);
+    for (const name of gone.filter((n) => listed.has(n))) {
+      gone.splice(gone.indexOf(name), 1);
+      const error = `listed still, yet its export answered 404: ${answers.get(name) ?? ""}`;
+      failed.push({ repo: name, error });
+      log(`${name}: FAILED ${error}`);
+    }
   }
   writeFileSync(
     join(dir, "backup.json"),
@@ -1598,12 +1659,13 @@ export async function backupAll(
         accounts,
         done,
         failed,
+        gone,
       },
       null,
       2,
     ) + "\n",
   );
-  return { accounts, done, failed };
+  return { accounts, done, failed, gone };
 }
 
 /**

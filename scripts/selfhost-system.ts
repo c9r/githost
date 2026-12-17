@@ -7,6 +7,7 @@
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
 //          [--check-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
+//          [--ref BRANCH|SHA] [--only WORKER]
 //   node scripts/selfhost-system.ts --resume --host githost.ai --prefix gh [--account ID --zone-id ID]
 //   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh] [--account ID]
 //
@@ -49,8 +50,13 @@
 // serves (scripts/selfhost/resume.ts), from a checkout of the commit that was being deployed.
 // --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
 // (scripts/selfhost/remove.ts).
+// --ref deploys a branch or commit instead of this checkout's: from a worktree of it, with the same
+// flags, by its own script (scripts/selfhost/ref.ts), once it's known to hold the rollback floor
+// (config/rollback-floor.ts). --only deploys one Worker (`repo` or `gh-repo`) and leaves the others as
+// they are: with --keep-live only, and its every check, rollback and wait scoped to that Worker.
+// Every deploy refuses a commit below the floor, and below what any live Worker's commit has applied.
 // Secret values are never printed. Node built-ins and the repository's own modules only.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -141,6 +147,20 @@ import {
   tokenListsQueues,
 } from "./selfhost/api-gaps.ts";
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
+import {
+  childArgs,
+  floorProblem,
+  gitIn,
+  liveFloorProblems,
+  parseOnly,
+  recordVersion,
+  REF_ENV,
+  refWorktree,
+  resolveRef,
+  takesHandOver,
+  type LiveTag,
+} from "./selfhost/ref.ts";
+import { ROLLBACK_FLOOR } from "../config/rollback-floor.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
@@ -193,6 +213,8 @@ const { values: flags } = parseArgs({
     "zone-id": { type: "string" },
     "check-repo": { type: "string" },
     resume: { type: "boolean", default: false },
+    ref: { type: "string" },
+    only: { type: "string" },
   },
 });
 
@@ -233,6 +255,41 @@ if (!validHost(host)) fail("--host <hostname> names the instance.");
 const prefix = flags.prefix ?? "";
 if (!/^[a-z][a-z0-9-]{0,20}$/.test(prefix))
   fail("--prefix <name>: lowercase letters, digits and dashes.");
+// --only: one Worker, checked before anything else, so a mistyped one never reaches the account.
+const onlyAsked =
+  flags.only === undefined
+    ? undefined
+    : parseOnly(
+        flags.only,
+        prefix,
+        WORKERS.map((w) => w.role),
+      );
+if (onlyAsked !== undefined && "error" in onlyAsked) fail(onlyAsked.error);
+/** The one Worker this deploy changes, or undefined for all of them. */
+const only: Role | undefined = onlyAsked?.role;
+/** Is `role` one this run deploys? */
+const inScope = (role: Role): boolean => only === undefined || role === only;
+if (only !== undefined) {
+  if (flags.remove) fail("--remove takes the instance down whole: no --only.");
+  if (!flags["keep-live"] && !flags.plan && !flags.resume)
+    fail(
+      "--only deploys one Worker over a live instance, its config from what's live: it goes with --keep-live.",
+    );
+  const keys = RESOURCES[only]("production").containers.map((c) => c.key);
+  const stray = (flags["new-images"] ?? "")
+    .split(",")
+    .filter((k) => k !== "" && !keys.includes(k));
+  if (stray.length > 0)
+    fail(
+      `--new-images ${stray.join(",")}: not ${prefix}-${only}'s images (${keys.length > 0 ? keys.join(", ") : "it runs none"}), and --only deploys ${prefix}-${only} alone.`,
+    );
+}
+// --ref: the deploy runs from a worktree of that commit, by its own script; this run hands over.
+if (flags.ref !== undefined) {
+  if (flags.remove)
+    fail("--remove takes the instance down whatever it runs: no --ref.");
+  handOver(flags.ref);
+}
 
 // --remove: the instance down whole (scripts/selfhost/remove.ts). It needs no secrets or settings,
 // only the account, which it finds as a deploy does: named with --account (a token that may not
@@ -483,8 +540,11 @@ if (keepLive) {
   const notLive: string[] = [];
   for (const w of WORKERS) {
     const live = await readLiveVersion(run, workerName(w.role));
-    if (typeof live === "string") notLive.push(live);
-    else {
+    if (typeof live === "string") {
+      // --only: another Worker's state is its own deploy's business; it only lends its vars here.
+      if (inScope(w.role)) notLive.push(live);
+      else say(`  ${live} (not --only's Worker: left as it is)`);
+    } else {
       liveNow.set(w.role, live);
       say(
         `  ${live.worker}: ${Object.keys(live.vars).length} vars, ${live.secrets.size} secrets kept${Object.keys(live.images).length > 0 ? `, images ${Object.keys(live.images).join(", ")}` : ""}`,
@@ -495,6 +555,42 @@ if (keepLive) {
     fail(
       `--keep-live deploys over a live instance, wholly on one version, and:\n  ${notLive.join("\n  ")}`,
     );
+}
+
+// The rollback floor (config/rollback-floor.ts, scripts/selfhost/ref.ts): this commit must contain the
+// declared floor, and every destructive migration a live Worker's commit has applied. Going below
+// either runs code on tables it doesn't know.
+step("The rollback floor");
+{
+  const git = gitIn(root);
+  const here = git(["rev-parse", "HEAD"]).out;
+  const below = floorProblem(git, here, ROLLBACK_FLOOR);
+  if (below !== undefined) fail(below);
+  const tags: LiveTag[] = [];
+  for (const w of WORKERS) {
+    const name = workerName(w.role);
+    try {
+      const s = await readServing(run, name);
+      for (const v of s.versions)
+        if (v.percentage > 0) tags.push({ worker: name, tag: v.tag });
+    } catch {
+      // Not there yet: nothing of it is live to go below.
+    }
+  }
+  const problems = liveFloorProblems(
+    git,
+    here,
+    tags,
+    (l) => say(`  ${l}`),
+    ROLLBACK_FLOOR.readable,
+  );
+  if (problems.length > 0)
+    fail(
+      `nothing was uploaded: this commit is below what's live.\n  ${problems.join("\n  ")}\nDeploy a commit that has them (land the change that carries them on main, or base the branch on what's live). Only if earlier code reads such a migration's tables as before, list it in config/rollback-floor.ts's readable, saying why.`,
+    );
+  say(
+    `  ${here.slice(0, 12)} holds ${ROLLBACK_FLOOR.commit.slice(0, 12)} and every destructive migration of the ${new Set(tags.map((t) => t.tag)).size} live commit(s)`,
+  );
 }
 
 // --keep-live --account: a token that can't read zones can't list queues or a zone's routes either,
@@ -602,7 +698,9 @@ for (const d of d1s) {
   if (have !== undefined) {
     d1Ids[d.name] = have.uuid;
     say(`  ${d.name} (${d.role}): exists`);
-  } else {
+  } else if (!inScope(d.role))
+    say(`  ${d.name} (${d.role}): missing, left for its own Worker's deploy`);
+  else {
     const r = await create(`D1 ${d.name}`, ["d1", "create", "--name", d.name]);
     d1Ids[d.name] =
       r === undefined
@@ -613,7 +711,11 @@ for (const d of d1s) {
 
 step("R2 buckets");
 const buckets = [
-  ...new Set(WORKERS.flatMap((w) => prod[w.role].r2.map(bucketName))),
+  ...new Set(
+    WORKERS.filter((w) => inScope(w.role)).flatMap((w) =>
+      prod[w.role].r2.map(bucketName),
+    ),
+  ),
 ];
 const newBuckets = new Set<string>();
 for (const b of buckets) {
@@ -733,9 +835,10 @@ for (const w of WORKERS)
     const have = haveKv.get(name);
     if (have !== undefined) {
       kvIds[name] = have;
-      say(`  ${name}: exists`);
+      if (inScope(w.role)) say(`  ${name}: exists`);
       continue;
     }
+    if (!inScope(w.role)) continue;
     const r = await create(`KV ${name}`, [
       "kv",
       "namespaces",
@@ -751,7 +854,7 @@ for (const w of WORKERS)
 
 step("Queues");
 const queueNames = new Set<string>();
-for (const w of WORKERS) {
+for (const w of WORKERS.filter((x) => inScope(x.role))) {
   const q = prod[w.role].queues;
   for (const p of q.producers) queueNames.add(rn(p.queue));
   for (const c of q.consumers) {
@@ -831,6 +934,11 @@ if (newImages.size > 0 && !keepImages)
   for (const w of WORKERS)
     for (const c of prod[w.role].containers) {
       const live = liveNow.get(w.role)?.images[c.key];
+      // --only: another Worker's images are what it runs; its instance entry keeps them.
+      if (!inScope(w.role)) {
+        if (live !== undefined) images[c.key] = live;
+        continue;
+      }
       if (keepImages && live !== undefined && !newImages.has(c.key)) {
         images[c.key] = live;
         say(`  ${c.key}: kept, @${live.split("@")[1]?.slice(0, 19) ?? live}…`);
@@ -874,7 +982,7 @@ if (newImages.size > 0 && !keepImages)
       say(`  ${c.key} ${tag} @${m.digest.slice(0, 19)}…`);
     }
   // A new image restarts its Containers, the engine's emptying its cache: said, so it's no surprise.
-  for (const w of WORKERS)
+  for (const w of WORKERS.filter((x) => inScope(x.role)))
     for (const c of prod[w.role].containers) {
       const was = liveNow.get(w.role)?.images[c.key];
       if (was !== undefined && was !== images[c.key])
@@ -1063,12 +1171,15 @@ const NS: Record<string, number> = {
   VerifyLimiter: 5,
 };
 /** What a deploy would leave a Worker without, or pointing at this machine; all said at once. */
-const problems: string[] = [];
+const allProblems: string[] = [];
 /** A key set only to tell which vars are keys' public halves; its values go nowhere. */
 const keyNames: KeySet = makeKeys();
 const declaredByRole = new Map<Role, string[]>();
 for (const w of WORKERS) {
   const r = prod[w.role];
+  // --only: the other Workers' entries are written as well as what's live allows, and only this
+  // one's gaps stop the deploy, since only it uploads.
+  const problems = inScope(w.role) ? allProblems : [];
   const secrets: Record<string, string> = {};
   for (const s of r.secrets) {
     const v = secretFor(w.role, s);
@@ -1181,8 +1292,8 @@ for (const w of WORKERS) {
     ...(HOSTS[w.role] !== undefined ? { host: HOSTS[w.role] } : {}),
   };
 }
-if (problems.length > 0)
-  fail(`this deploy would be missing:\n  ${problems.join("\n  ")}`);
+if (allProblems.length > 0)
+  fail(`this deploy would be missing:\n  ${allProblems.join("\n  ")}`);
 const instance: Instance = {
   host,
   workers,
@@ -1204,8 +1315,13 @@ for (const w of WORKERS) {
   );
 }
 
-const order = deployOrder();
-say(`  order: ${order.map(workerName).join(" → ")}`);
+const everyWorker = deployOrder();
+const order = everyWorker.filter(inScope);
+say(
+  only === undefined
+    ? `  order: ${order.map(workerName).join(" → ")}`
+    : `  --only ${workerName(only)}: the other ${everyWorker.length - 1} Workers stay as they are`,
+);
 
 // ---- 5. Migrations and deploy ----
 
@@ -1215,6 +1331,17 @@ step("Build every Worker for the instance");
 // Each version carries the commit it's from (its tag, and COMMIT_VAR, which a secret's change keeps),
 // so what serves afterwards can be checked against it. Taken before the build, which bakes in the var.
 const commit = headCommit();
+/** --ref's name for the commit, handed over by the run that made this worktree. */
+const fromRef = process.env[REF_ENV];
+/** What the instance's deploy record calls this deploy: the commit, and --only's Worker and --ref's name. */
+const recorded = recordVersion(commit, only, fromRef);
+/** The same, in words, after a rollback's why. */
+const asked =
+  only === undefined && fromRef === undefined
+    ? ""
+    : ` (${[fromRef !== undefined ? `from ${fromRef}` : "", only !== undefined ? `--only ${workerName(only)}` : ""].filter((x) => x !== "").join(", ")})`;
+if (fromRef !== undefined || only !== undefined)
+  say(`  deploying ${commit}${asked}`);
 // The wasm git and repo load is staged output that `cf build` bundles as it finds it: left from an
 // earlier checkout, its answers don't fit this one's TypeScript, and every push is refused.
 const unlock = await lock();
@@ -1241,7 +1368,8 @@ for (const role of order) {
 step("Each upload against what's live");
 const liveShapes = new Map<string, Shape>();
 const plannedShapes = new Map<string, Shape>();
-for (const role of order) {
+// Every Worker's live side, --only or not: what the others bind is what an upload is checked against.
+for (const role of everyWorker) {
   const name = workerName(role);
   let now: Shape | undefined;
   try {
@@ -1250,6 +1378,7 @@ for (const role of order) {
     fail(`couldn't read what ${name} serves: ${(e as Error).message}`);
   }
   if (now !== undefined) liveShapes.set(name, now);
+  if (!inScope(role)) continue;
   const built = join(
     roleDir(role),
     ".cloudflare/output/v1/workers/default/worker.config.json",
@@ -1262,7 +1391,7 @@ for (const role of order) {
   );
 }
 const refused = uploadProblems(
-  order.map(workerName),
+  everyWorker.map(workerName),
   liveShapes,
   plannedShapes,
 );
@@ -1274,7 +1403,7 @@ if (refused.length > 0) {
     );
 } else
   say(
-    `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
+    `  every upload goes through: ${liveShapes.size} of ${everyWorker.length} Workers live, no Durable Object class dropped while bound`,
   );
 step("A recent backup");
 // A deploy's way back is a whole, verified backup no more than a day old, on any commit; without one
@@ -1368,6 +1497,7 @@ if (plan) {
 
 step("D1 migrations");
 for (const d of d1s) {
+  if (!inScope(d.role)) continue;
   if (!existsSync(d.migrations)) {
     say(`  ${d.name}: no migrations directory`);
     continue;
@@ -1473,7 +1603,7 @@ if (deployed !== undefined) {
   // Rolled back, or stopped partway on two versions: either way the admins hear it.
   if (guardToken !== undefined)
     say(
-      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: deployed.why })}`,
+      `  ${await recordDeploy(host, guardToken, { version: recorded, outcome: "rolled_back", why: `${deployed.why}${asked}` })}`,
     );
   fail(deployed.message);
 }
@@ -1490,7 +1620,7 @@ if (guardToken !== undefined) {
   if (failing !== undefined) {
     const back = await rollBackTo(order.map((role) => workerName(role)));
     say(
-      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so every Worker went back.` })}`,
+      `  ${await recordDeploy(host, guardToken, { version: recorded, outcome: "rolled_back", why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so ${only === undefined ? "every Worker" : workerName(only)} went back.${asked}` })}`,
     );
     fail(
       [
@@ -1518,7 +1648,11 @@ if (notServing.length > 0)
       "Its Workers read each other's seals, and on two versions they may not. Run the same command again.",
     ].join("\n"),
   );
-say(`  ${order.length} Workers, each wholly on ${commit}`);
+say(
+  only === undefined
+    ? `  ${order.length} Workers, each wholly on ${commit}`
+    : `  ${workerName(only)} wholly on ${commit}; the other Workers as they were`,
+);
 // A rotation's step counts from here, when every Worker carries it, not from when it was kept.
 const confirmedNow =
   keys !== undefined
@@ -1537,27 +1671,42 @@ if (confirmedNow.confirmed.length > 0) {
 // (serving.ts waitForObjects), and waits until they run this commit. Only versions that read each
 // other's seals and wire keep the rest of that window from failing requests.
 step("Busy objects on this version");
+// --only: web answers its own tag, and repo's Tenants theirs; another Worker has nothing to wait on here.
+const watch = {
+  web: only === undefined || only === "web",
+  tenant: only === undefined || only === "repo",
+};
 const directoryDb = prod.repo.d1.find((d) => d.binding === "directory");
 if (directoryDb === undefined) fail("repo declares no directory database");
-const orgTenants = orgTenantsOf(
-  await mustJson<unknown>([
-    "d1",
-    "query",
-    d1Ids[rn(directoryDb.name)]!,
-    "--sql",
-    ORG_TENANTS_SQL,
-  ]),
-);
-if (orgTenants.length === 0) say("  no organization yet: nothing to wait for");
-else {
+const orgTenants =
+  !watch.web && !watch.tenant
+    ? []
+    : orgTenantsOf(
+        await mustJson<unknown>([
+          "d1",
+          "query",
+          d1Ids[rn(directoryDb.name)]!,
+          "--sql",
+          ORG_TENANTS_SQL,
+        ]),
+      );
+if (!watch.web && !watch.tenant)
   say(
-    `  waiting until web and ${orgTenants.length} organization Tenant${orgTenants.length === 1 ? "" : "s"} run ${commit} (at most 10 minutes)`,
+    `  --only ${workerName(only ?? "web")}: neither web nor repo's Tenants, so nothing to wait for`,
+  );
+else if (orgTenants.length === 0)
+  say("  no organization yet: nothing to wait for");
+else {
+  const tenantsSaid = `${orgTenants.length} organization Tenant${orgTenants.length === 1 ? "" : "s"}`;
+  say(
+    `  waiting until ${watch.web && watch.tenant ? `web and ${tenantsSaid} run` : watch.web ? `web runs ${commit}, asked about ${tenantsSaid},` : `${tenantsSaid} run`}${watch.web && !watch.tenant ? "" : ` ${commit}`} (at most 10 minutes)`,
   );
   const behindNow = await waitForObjects({
     host,
     tag: commit,
     tenants: orgTenants,
     say,
+    watch,
   });
   if (behindNow.length > 0)
     fail(
@@ -1613,7 +1762,8 @@ step("As an agent: a push, MCP's whoami and a write");
         const stamp = `${commit} ${new Date().toISOString()}`;
         return [
           await checkPush(host, repo, stamp, identity),
-          await checkWhoami(host, token, commit),
+          // mcp names its own commit: with --only another Worker, it's still the one before.
+          await checkWhoami(host, token, inScope("mcp") ? commit : undefined),
           await checkWrite(host, token, repo, stamp),
         ];
       },
@@ -1648,7 +1798,7 @@ step("As an agent: a push, MCP's whoami and a write");
 step("Done");
 if (guardToken !== undefined)
   say(
-    `  the deploy: ${await recordDeploy(host, guardToken, { version: commit, outcome: "held" })}`,
+    `  the deploy: ${await recordDeploy(host, guardToken, { version: recorded, outcome: "held" })}`,
   );
 if (gaps !== undefined && gaps.assumed.length > 0)
   say(
@@ -1684,8 +1834,10 @@ say(
  */
 async function resume(): Promise<void> {
   const target = headCommit();
-  step(`Resuming the deploy of ${target}`);
-  const order = deployOrder();
+  step(
+    `Resuming the deploy of ${target}${only !== undefined ? `, --only ${workerName(only)}` : ""}`,
+  );
+  const order = deployOrder().filter(inScope);
   const standings = await Promise.all(
     order.map(async (role) => {
       const worker = workerName(role);
@@ -1781,4 +1933,48 @@ async function resume(): Promise<void> {
   say(
     `  sign-in held: every Worker is on ${target}. The end check (--check-repo) isn't run by --resume: push to the check repository by hand.`,
   );
+}
+
+/**
+ * --ref (scripts/selfhost/ref.ts): resolve the ref, refuse it below the rollback floor or with a script
+ * that can't take the hand-over, then run the same command from a worktree of it, and end as it does.
+ */
+function handOver(ref: string): never {
+  step(`The commit to deploy (--ref ${ref})`);
+  const git = gitIn(root);
+  const resolved = resolveRef(git, ref);
+  if ("error" in resolved) fail(resolved.error);
+  const { sha, from } = resolved;
+  say(`  ${sha.slice(0, 12)}, ${from}`);
+  const below = floorProblem(git, sha, ROLLBACK_FLOOR);
+  if (below !== undefined) fail(below);
+  say(`  it holds the rollback floor ${ROLLBACK_FLOOR.commit.slice(0, 12)}`);
+  if (!takesHandOver(git, sha))
+    fail(
+      `${sha.slice(0, 12)}'s own scripts/selfhost-system.ts predates --ref, so it can't deploy as asked. Merge main into the branch, or cherry-pick the fix onto a commit that has --ref.`,
+    );
+  let dir: string;
+  try {
+    dir = refWorktree(root, git, sha, say);
+  } catch (e) {
+    fail((e as Error).message);
+  }
+  step(`Handing over to ${relative(root, dir)}'s own pnpm selfhost`);
+  const child = spawnSync(
+    process.execPath,
+    [
+      join(dir, "scripts/selfhost-system.ts"),
+      ...childArgs(process.argv.slice(2), process.cwd(), resolve(flags.config)),
+    ],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        [REF_ENV]: ref,
+        // The Rust builds share this checkout's target folder: only what differs compiles again.
+        CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? join(root, "target"),
+      },
+    },
+  );
+  process.exit(child.status ?? 1);
 }

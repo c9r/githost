@@ -1325,8 +1325,47 @@ async function ownWebSession(call: RestCall, id: string): Promise<Response> {
   );
 }
 
+/**
+ * @route POST /api/v3/user/web-session
+ *
+ * {next?}: a one-time URL (60 s) that signs a browser in as the caller, a person, made with their
+ * own full personal token and nothing else (auth's POST /browser/code decides: 403 otherwise). The
+ * web session it opens ends no later than that token. `next` is a path on this site, "/" when absent; anything else is 422. 201
+ * {url, expires_at}. The URL is shown here once: whoever has it within its minute signs in as them.
+ */
+async function personWebSession(call: RestCall): Promise<Response> {
+  if (call.request.method !== "POST") throw notAllowed();
+  const b = await bodyOf(call.request);
+  const next = b["next"];
+  if (next !== undefined && typeof next !== "string")
+    throw fail(422, "next is a path on this site");
+  const caller = await callerOf(call, WRITE_METER);
+  if (caller.seal === undefined || caller.principal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const minted = await CredentialClient.browserCode(
+    { AccountDomain: call.env.AccountDomain, token: caller.seal },
+    { accountId: caller.principal.id },
+    { session: undefined, next: next ?? "/" },
+  );
+  return json(
+    {
+      url:
+        originOf(call.env, new URL(call.request.url)) +
+        "/signin/session?code=" +
+        encodeURIComponent(minted.code),
+      expires_at: new Date(minted.expiresAt).toISOString(),
+    },
+    201,
+  );
+}
+
 export {
   budgetOut,
+  personWebSession,
   budgetRoute,
   ownUsage,
   ownWebSession,

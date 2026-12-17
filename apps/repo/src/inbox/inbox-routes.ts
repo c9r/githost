@@ -127,7 +127,7 @@ const INBOX_ROUTES: readonly Route[] = [
     path: "/threads/count",
     accepts: [principal, service(FRONTS, "inbox")],
     subrequests: 1,
-    summary: "The unread count.",
+    summary: 'The unread count, to at most 100 (the header\'s dot and "99+").',
   },
   {
     aspect: "threads",
