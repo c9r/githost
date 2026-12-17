@@ -25,18 +25,17 @@ async function call<T>(
   path: string,
   body?: unknown,
 ): Promise<{ status: number; body: T }> {
-  const res = await (
-    env.KeysDomain.getByName(name) as unknown as {
-      fetch(url: string, init: RequestInit): Promise<Response>;
-    }
-  ).fetch("https://keys.local/codespaces" + path, {
-    method,
-    headers: {
-      Authorization: "Bearer " + token,
-      "Content-Type": "application/json",
+  const res = await env.KeysDomain.getByName(name).fetch(
+    "https://keys.local/codespaces" + path,
+    {
+      method,
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  );
   const text = await res.text();
   return {
     status: res.status,
