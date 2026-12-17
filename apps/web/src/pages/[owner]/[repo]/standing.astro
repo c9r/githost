@@ -32,7 +32,7 @@ import {
   repoParam,
 } from "../../../lib/format";
 import { load } from "../../../lib/page";
-import { boardPath, issueFilePath } from "../../../lib/record";
+import { boardPath, issueFilePath, projectsPath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import type { User } from "../../../lib/collab";
 import { readStanding } from "../../../lib/standing/read";
@@ -224,8 +224,8 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           order reads as a page that failed to load it (walker, on githost/githost). */}
       {first === null && tied.length === 0 && rows.length === 0 && unranked === 0 && !nothing && (
         <p class="st-lede ink-links">
-          There's no order here: this repository has no open cards on{" "}
-          <a href={boardPath(name)}>its board</a>. What its agents are on is below.
+          There's no order here yet: no Project gives this work an order.{" "}
+          <a href={projectsPath(name)}>Choose a Project</a>, and its first cards show here. What the agents are on is below.
         </p>
       )}
       {first !== null && unranked > 0 && (
@@ -271,9 +271,9 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
     )}
 
     {nothing && (
-      <Blankslate icon="project" title="Nothing here yet">When there's a card on{" "}
-        <a href={boardPath(name)}>the board</a>, or an agent says what it's on,
-        it shows here.</Blankslate>
+      <Blankslate icon="project" title="Nothing here yet">When a{" "}
+        <a href={projectsPath(name)}>Project</a> gives this work an order, or an
+        agent says what it's on, it shows here.</Blankslate>
     )}
 
     {shown.length > 0 && (

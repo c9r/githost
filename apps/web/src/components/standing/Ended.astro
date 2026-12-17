@@ -2,7 +2,8 @@
 /**
  * Sessions that ended, one to a line, in "Since you were last caught up": what happened and when, the
  * runner's own first line where a turn failed, and "Restart it" where the viewer may (their own
- * agent). The one place Standing says how a session ended, so it's also where to act on it.
+ * agent). The one place Standing says how a session ended, so it's also where to act on it. A line
+ * starts with the agent's name as it's written ("plat-retire was stopped"), never capitalized.
  *
  * @example <Ended ended={[{ agentId: 7, words: "tiler's last turn failed", at, detail: "API Error: 529 overloaded", restart: "/agents/stopped" }]} />
  */
@@ -18,11 +19,10 @@ interface Props {
   }[];
 }
 const { ended } = Astro.props;
-const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 ---
 <ul class="ended ink-links">
   {ended.map((e) => (
-    <li>{capital(e.words)} <Time at={e.at} />{e.detail !== undefined && <>: {e.detail}</>}.{e.restart !== undefined && <> <a href={e.restart}>Restart it</a></>}</li>
+    <li>{e.words} <Time at={e.at} />{e.detail !== undefined && <>: {e.detail}</>}.{e.restart !== undefined && <> <a href={e.restart}>Restart it</a></>}</li>
   ))}
 </ul>
 <style>
