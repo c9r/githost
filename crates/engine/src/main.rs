@@ -4455,7 +4455,7 @@ fn fly(cfg: &Cfg, start: flight::Start, head: &[u8], max: usize, size: u64, req:
     .and_then(|()| socket.flush());
     drop(socket);
     // Built whether or not the head reached its client: a retried head joins this flight.
-    let flown = start.fly(&GatewayParts(cfg), size, build);
+    let flown = start.fly(&GatewayParts(cfg, None), size, build);
     match (headed, flown) {
         (_, Err(e)) => log(&format!("flight {hash} failed: {e}")),
         (Err(e), Ok(())) => log(&format!("flight {hash} stored, its head not sent ({e})")),
@@ -4465,11 +4465,17 @@ fn fly(cfg: &Cfg, start: flight::Start, head: &[u8], max: usize, size: u64, req:
 
 /// An R2 flight's parts through the gateway's egress: `/internal/flights/<repo>/<hash>/<n>`, one put
 /// each (at most PART), streamed from the flight's file; the last says the pack's total and trailer.
-struct GatewayParts<'a>(&'a Cfg);
+/// A cover's (`cover`, its prefix `<repo>/cover-<name>`) go to `/internal/packs/<prefix>/<n>`
+/// instead, lasting: never deleted here, nor failed-marked, since its job reports how it ended and
+/// RepoDomain owns its parts (program cover-flight.md).
+pub(crate) struct GatewayParts<'a>(pub(crate) &'a Cfg, pub(crate) Option<&'a str>);
 
 impl GatewayParts<'_> {
     fn url(&self, repo: &str, hash: &str, name: &str) -> String {
-        format!("{}/internal/flights/{repo}/{hash}/{name}", self.0.gateway)
+        match self.1 {
+            Some(prefix) => format!("{}/internal/packs/{prefix}/{name}", self.0.gateway),
+            None => format!("{}/internal/flights/{repo}/{hash}/{name}", self.0.gateway),
+        }
     }
 }
 
@@ -4516,11 +4522,17 @@ impl flight::Parts for GatewayParts<'_> {
     }
 
     fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()> {
+        if self.1.is_some() {
+            return Ok(());
+        }
         gateway_http().put(self.url(repo, hash, "failed")).header("x-githost-egress", &self.0.egress).send(reason.as_bytes())?;
         Ok(())
     }
 
     fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
+        if self.1.is_some() {
+            return Ok(());
+        }
         for name in (0..parts).map(|n| n.to_string()).chain(std::iter::once("failed".to_owned())) {
             match gateway_http().delete(self.url(repo, hash, &name)).header("x-githost-egress", &self.0.egress).call() {
                 Ok(_) | Err(ureq::Error::StatusCode(404)) => {}
