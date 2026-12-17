@@ -364,15 +364,17 @@ impl Gate {
     }
 
     /// A repack's permit for a merge of `merged` pack bytes and `objects` objects, at its
-    /// [`build_weight`]: a job's, or a request's when the merge is at most [`SMALL_MERGE_BYTES`].
-    /// As a request it queues in turn with clones, and goes in beside a job while the memory holds
-    /// both ([`Self::beside_jobs`]), so it's no way around the memory gate; it waits at most
-    /// [`JOB_WAIT_CAP`], as a job does.
+    /// [`build_weight`]: a job's, or first a request's when the merge is at most
+    /// [`SMALL_MERGE_BYTES`]. As a request it queues in turn with clones, and goes in beside a job
+    /// while the memory holds both ([`Self::beside_jobs`]), so it's no way around the memory gate.
+    /// It's a request for [`WAIT_CAP`] at most, as a clone is, then a job: at the head of the line
+    /// for a job's wait, it would hold every request behind it (eng-flight).
     pub(crate) fn admit_merge(&'static self, merged: u64, objects: u64) -> Result<Permit, Busy> {
+        let weight = build_weight(objects);
         if merged <= SMALL_MERGE_BYTES {
-            self.enter(build_weight(objects), JOB_WAIT_CAP, false)
+            self.enter(weight, WAIT_CAP, false).or_else(|_| self.admit_job(weight))
         } else {
-            self.admit_job(build_weight(objects))
+            self.admit_job(weight)
         }
     }
 
@@ -1846,10 +1848,18 @@ mod tests {
         assert_eq!(g.status().queued, 1, "the large merge waits");
         drop(cover);
         assert_eq!(big.join().unwrap().ok(), Some(true));
-        // Without a memory figure, nothing goes in beside a job, small merge or not.
-        let g = leak(Gate::new("t", 100, 0));
-        let _job = g.admit_job(150).expect("alone");
-        assert!(g.enter(build_weight(1), Duration::from_millis(50), false).is_err());
+        // A small merge that doesn't fit beside the job (here, no memory figure) steps out of the
+        // requests' line after WAIT_CAP and waits as a job, so a request behind it gets in.
+        let g = leak(Gate::new("t", build_weight(1), 0));
+        let cover = g.admit_job(2 * build_weight(1)).expect("alone");
+        let merge = std::thread::spawn(move || g.admit_merge(171, 1).map(|p| p.job));
+        std::thread::sleep(Duration::from_millis(100));
+        let behind = std::thread::spawn(move || g.admit(1, WAIT_CAP * 2).map(|p| p.job));
+        std::thread::sleep(WAIT_CAP + Duration::from_millis(500));
+        assert_eq!(g.status().queued, 2, "the merge as a job, and the request");
+        drop(cover);
+        assert_eq!(behind.join().unwrap().ok(), Some(false), "the request went first");
+        assert_eq!(merge.join().unwrap().ok(), Some(true), "then the merge, as a job");
     }
 
     #[test]
