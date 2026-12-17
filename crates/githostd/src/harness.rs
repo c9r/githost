@@ -276,6 +276,24 @@ pub(crate) fn run_as(
     Ok((status.code().unwrap_or(-1), text(&out), text(&err)))
 }
 
+/// Where Claude Code's daemon writes its lock: in its own folder, `CLAUDE_CONFIG_DIR` when that's
+/// set (in the sessions' environment, else githostd's own), else `~/.claude`. Read from anywhere
+/// else it's another Claude Code's daemon, which githostd must never stop: the tests' fake runs
+/// beside a real one, and reading `~/.claude` there once killed the real one's session.
+fn daemon_lock(env: &[(String, String)]) -> Option<std::path::PathBuf> {
+    let var = |k: &str| {
+        env.iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.clone())
+            .or_else(|| std::env::var(k).ok())
+            .filter(|v| !v.is_empty())
+    };
+    let dir = var("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| var("HOME").map(|h| std::path::Path::new(&h).join(".claude")))?;
+    Some(dir.join("daemon.lock"))
+}
+
 /// How long a finished child's pipes are read for: a process it left running may hold them open.
 const PIPES_AFTER_EXIT: Duration = Duration::from_secs(3);
 
@@ -495,15 +513,10 @@ impl Claude {
     /// without them, but only while no session runs under it, since stopping it stops them all:
     /// otherwise the launch fails, saying why.
     fn daemon_without_caps(&self, env: &[(String, String)]) -> Res<()> {
-        let Some(home) = env
-            .iter()
-            .find(|(k, _)| k == "HOME")
-            .map(|(_, v)| std::path::PathBuf::from(v))
-            .or_else(|| std::env::var_os("HOME").map(Into::into))
-        else {
+        let Some(lock) = daemon_lock(env) else {
             return Ok(());
         };
-        let Some(pid) = std::fs::read(home.join(".claude").join("daemon.lock"))
+        let Some(pid) = std::fs::read(lock)
             .ok()
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
             .and_then(|v| v["pid"].as_i64())
@@ -624,6 +637,26 @@ mod tests {
         assert_eq!(remote_link("see https://claude.ai/settings"), None);
         let long = format!("https://claude.ai/code/{}", "a".repeat(201));
         assert_eq!(remote_link(&long), None);
+    }
+
+    #[test]
+    fn the_daemon_looked_at_is_the_one_in_claude_codes_own_folder() {
+        let e = |kv: &[(&str, &str)]| -> Vec<(String, String)> {
+            kv.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        assert_eq!(
+            daemon_lock(&e(&[("HOME", "/h"), ("CLAUDE_CONFIG_DIR", "/t/claude")])),
+            Some("/t/claude/daemon.lock".into())
+        );
+        assert_eq!(
+            daemon_lock(&e(&[("HOME", "/h"), ("CLAUDE_CONFIG_DIR", "")]))
+                .filter(|_| std::env::var("CLAUDE_CONFIG_DIR").is_err()),
+            std::env::var("CLAUDE_CONFIG_DIR")
+                .is_err()
+                .then(|| "/h/.claude/daemon.lock".into())
+        );
     }
 
     #[test]
