@@ -345,7 +345,7 @@ const opt = (k: string): string | undefined => {
 };
 if (args.includes("--help") || args.includes("-h")) {
   console.log(
-    "usage: node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
+    "usage: node scripts/gate.ts [--all | --only a,b] [--except a,b] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
   );
   console.log(
     "  by default, only the suites the change can reach (scripts/gate-reach.ts); --all runs every one",
@@ -394,6 +394,25 @@ if (only !== undefined) {
     process.exit(2);
   }
   chosen = reachable.filter((s) => names.some((n) => is(s, n)));
+}
+// --except a,b: what's chosen, less these (by name or group): CI's `rest` job runs the gate as it
+// would, reach included, less unit, whose parts run in jobs of their own (gate.yml).
+const except = opt("--except");
+if (except !== undefined) {
+  const names = except
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const unknown = names.filter(
+    (n) => !SUITES.some((s) => s.name === n || s.group === n),
+  );
+  if (unknown.length > 0) {
+    console.error(`error: --except names no suite ${unknown.join(", ")}`);
+    process.exit(2);
+  }
+  chosen = chosen.filter(
+    (s) => !names.some((n) => s.name === n || s.group === n),
+  );
 }
 const cargoJobs = opt("--cargo-jobs");
 // GATE_JOBS: at most this many suites at a time. A finished suite hands its slot to the next waiting one.
