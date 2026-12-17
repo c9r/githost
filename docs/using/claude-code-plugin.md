@@ -93,7 +93,7 @@ the session as the agent's newest live one.
 ## A session started in a role has its guide
 
 A session started with a `role` ([Roles](../api/runners.md#roles)) has a guide: the role's file,
-githost's own section, and the program's `CLAUDE.md`, read at a commit. The plugin keeps the
+githost's own section, and the program's `AGENTS.md`, read at a commit. The plugin keeps the
 guide in the session's system prompt, beside the goal, from the first request and through every
 compaction, which is when an agent most needs it. When someone gives the session a new role, the
 plugin says so once, before anything waiting, and the new guide takes the old one's place.

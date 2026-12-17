@@ -92,6 +92,8 @@ const TOOLS = [
   "timeline",
   "set_goal",
   "stop_agent",
+  "suspend_agent",
+  "lift_suspension",
   "remove_folder",
   "set_grant",
   "renew_agent",
@@ -128,6 +130,8 @@ const WRITES = [
   "start_agent",
   "set_goal",
   "stop_agent",
+  "suspend_agent",
+  "lift_suspension",
   "remove_folder",
   "set_grant",
   "renew_agent",
@@ -961,8 +965,10 @@ export async function run(t: Helpers): Promise<void> {
         body: { name: forkName },
       });
       eq(forked.status, 202, `fork: ${forked.text}`);
-      const forkRepo = `${rd.name}/${forkName}`;
+      // The fork's name, as the answer gives it (an agent's is its owner's: acceptance-agents/…).
+      const forkRepo = (forked.json as { full_name: string }).full_name;
       let only: string | undefined;
+      let lastError = "";
       for (let i = 0; i < 100 && only === undefined; i++) {
         const { out } = await tool<Made>(rd, "commit_files", {
           repo: forkRepo,
@@ -970,13 +976,16 @@ export async function run(t: Helpers): Promise<void> {
           edits: [{ path: "fork-only.md", content: "fork\n", base: null }],
         });
         if (out.isError !== true) only = out.structuredContent.commit;
-        else await new Promise((f) => setTimeout(f, 100));
+        else {
+          lastError = JSON.stringify(out.structuredContent).slice(0, 300);
+          await new Promise((f) => setTimeout(f, 100));
+        }
       }
       eq(
         refused(
           await commitError(w, {
             branch: "from-the-fork",
-            from: must(only, "a commit in the fork"),
+            from: must(only, `a commit in the fork (last: ${lastError})`),
             message: "x",
             edits: x,
           }),
@@ -1893,7 +1902,14 @@ export async function run(t: Helpers): Promise<void> {
     const granted = new Set<string>();
     for (const page of pages.keys()) {
       const rp = new URL(page).pathname.split("/").slice(1, 3).join("/");
-      if (!rp.startsWith("acceptance/") || granted.has(rp)) continue;
+      // The battery's repositories, and its agents' (a fork an agent made is acceptance-agents/…).
+      if (
+        !(
+          rp.startsWith("acceptance/") || rp.startsWith("acceptance-agents/")
+        ) ||
+        granted.has(rp)
+      )
+        continue;
       granted.add(rp);
       await ok(
         "PUT",

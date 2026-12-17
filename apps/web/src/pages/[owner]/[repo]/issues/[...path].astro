@@ -11,7 +11,7 @@
  * that one isn't there (1 more read).
  * Reads: the repository (2), the file's conversation from repo's record (1), who has worked
  * here (1), the people it names (1), its comments' bodies as HTML (at most 3), and the file
- * rendered (1). At most 9.
+ * rendered (1); what agents said they're on about it (1), and their names (1, only when any did). At most 11.
  * A post: which file it is (1), the people a comment names (1), the conversation (1, a close or reopen, for its schema),
  * and at most two writes (a comment, then the close or reopen), made only once both are checked.
  * Each write carries the blob the page showed, so a change made since is refused (409), never
@@ -32,7 +32,8 @@ import { issuePath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { issuePathsFor } from "@githost/lib/record-page";
-import { accountIds, bodies, onRepo, peopleAndNames } from "../../../../lib/repo/collab";
+import { accountIds, bodies, onRepo, people, peopleAndNames } from "../../../../lib/repo/collab";
+import { onIt } from "../../../../lib/repo/on-it";
 import { issueFileNames, issueFileOf, issueFilePeople } from "../../../../lib/repo/issue-file";
 import { projectPeople } from "../../../../lib/repo/record-summary";
 import { repoPage } from "../../../../lib/repo/page";
@@ -184,13 +185,18 @@ const data = await load(Astro, async () => {
     readConversation(),
     onRepo(s, "repo projects", (a) => RecordClient.listProjects(a, found.repoId, "", null)).then((l) => projectPeople(l), () => []),
   ]);
-  const [{ who, named }, html, doc] = await Promise.all([
+  const [{ who, named }, html, doc, said] = await Promise.all([
     peopleAndNames(s, [...issueFilePeople(c), ...worked], issueFileNames(c), name.split("/")[0] ?? ""),
     bodies(s, place, c.comments.map((x) => x.body)),
     // The file rendered from the branch it's read on.
     code.readme(name, { ref: (c.file.branch ?? branch).replace(/^refs\/heads\//, ""), path }).catch(() => null),
+    // Named by number or by path: an agent's status may name the issue either way.
+    onIt(s, found.repoId, c.file.number !== null ? { number: c.file.number, path } : { path }),
   ]);
-  return { conv: issueFileOf(c, who, html), named, doc, oids: new Map([c.file, ...c.comments].map((f): [string, string | null] => [f.path, f.oid])) };
+  // The agents who said something here, named in a batch of their own (the first one's ids came
+  // from the conversation, read before them).
+  const saidWho = said.length > 0 ? await people(s, said.map((x) => x.agentId)) : who;
+  return { conv: issueFileOf(c, who, html), named, doc, said: { items: said, who: saidWho }, oids: new Map([c.file, ...c.comments].map((f): [string, string | null] => [f.path, f.oid])) };
 });
 if (data instanceof Response) return data;
 // A file that isn't an issue file has no issue page.
@@ -200,7 +206,7 @@ const numbered = data.conv.subject.number;
 if (numbered !== null && Astro.request.method !== "POST" && !byNumber) return Astro.redirect(issuePath(name, numbered) + Astro.url.search, 301);
 ---
 <Layout title={`${data.conv.subject.title} · ${repo.name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
-  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} postTo={issueFilePath(name, path)} oids={data.oids} named={data.named} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text}>
+  <IssueFile name={name} repo={repo} conv={data.conv} said={data.said} doc={data.doc} postTo={issueFilePath(name, path)} oids={data.oids} named={data.named} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text}>
     {s.viewerId !== null && <IssueSpent slot="side-end" server:defer repoId={found.repoId} issue={{ path }} />}
   </IssueFile>
 </Layout>

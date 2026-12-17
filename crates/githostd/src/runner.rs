@@ -84,6 +84,10 @@ pub struct Session {
     /// Worked out again at each launch (a respawn keeps it, a resume makes a new one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_control_url: Option<String>,
+    /// Without a link, why not, as its log last said (harness.rs `remote_problem`): reported
+    /// beside the session, so the owner hears that Remote Control didn't start, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_control_problem: Option<String>,
     /// What its role's program gives it (kit.rs), kept for every launch of the session.
     #[serde(default)]
     pub kit: crate::kit::Kit,
@@ -1747,6 +1751,20 @@ impl Runner {
                 json!({ "warning": format!("trusting {}: {e}", s.workdir.display()) }),
             );
         }
+        // The one-time "Enable Remote Control?" can't be asked of a session with no terminal, as
+        // `claude --bg` starts it; the owner said yes by opting the agent in. Only in a container:
+        // on a person's own computer the state file is theirs, and so is the question, for every
+        // session they start there. `state_file` is githostd's own HOME's, which is the sessions'
+        // in a container (they run as githostd's user); a launch as another user would need its own.
+        if s.agent.remote_control
+            && self.cfg.container.is_some()
+            && let Err(e) = crate::trust::consent_to_remote_control(&crate::trust::state_file())
+        {
+            record(
+                &self.home,
+                json!({ "warning": format!("answering Remote Control's question: {e}") }),
+            );
+        }
         Ok(Launch {
             workdir: s.workdir.clone(),
             prompt,
@@ -1832,18 +1850,23 @@ impl Runner {
         }
         let env = self.base_env();
         let began = Instant::now();
-        let url = loop {
-            if let Some(u) = self.claude.remote_url(&s.native, &env) {
-                break Some(u);
-            }
-            if began.elapsed() >= wait {
-                break None;
+        let (url, problem) = loop {
+            let (u, p) = self.claude.remote_url(&s.native, &env);
+            if u.is_some() || began.elapsed() >= wait {
+                break (u, p.map(str::to_string));
             }
             std::thread::sleep(Duration::from_millis(500));
         };
+        if problem.is_some() && problem != s.remote_control_problem {
+            record(
+                &self.home,
+                json!({ "session": session, "agent": s.agent.login, "remote_control": problem }),
+            );
+        }
         self.with_state(|st| {
             if let Some(x) = st.sessions.get_mut(session) {
                 x.remote_control_url = url.clone();
+                x.remote_control_problem = problem.clone();
             }
         });
         url
@@ -2085,6 +2108,25 @@ impl Runner {
         Ok(())
     }
 
+    /// For waking `session`: the others running, not counting it. One still marked running whose
+    /// process is gone (a container that started again holds its state but none of its processes)
+    /// would otherwise take its own place, and a runner of one session, as every container is,
+    /// would refuse to wake the only agent it has.
+    fn at_capacity_besides(&self, session: &str) -> Res<()> {
+        let others = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .values()
+            .filter(|s| s.state == "running" && s.session != session)
+            .count();
+        if others >= self.cfg.capacity {
+            return Err(at_capacity(self.cfg.capacity));
+        }
+        Ok(())
+    }
+
     fn check_disk(&self) -> Res<()> {
         let root = self.root();
         let _ = std::fs::create_dir_all(&root);
@@ -2267,6 +2309,7 @@ impl Runner {
             plugin: self.budget_plugin().is_ok(),
             kit: job.kit.clone().unwrap_or_default(),
             remote_control_url: None,
+            remote_control_problem: None,
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         // Capacity is checked again as the slot is taken: other agents' starts run alongside.
@@ -2720,6 +2763,7 @@ impl Runner {
             plugin,
             kit: job.kit.clone().unwrap_or_default(),
             remote_control_url: None,
+            remote_control_problem: None,
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
@@ -2834,7 +2878,7 @@ impl Runner {
                 job.agent.login
             ));
         }
-        self.at_capacity()?;
+        self.at_capacity_besides(&session)?;
         self.check_disk()?;
         self.token_for(&session)?;
         // Said after what's unheard is noted: it's worked out again at each wake, never repeated.
@@ -3483,6 +3527,9 @@ impl Runner {
                 if let Some(u) = &s.remote_control_url {
                     v["remote_control_url"] = json!(u);
                 }
+                if let Some(p) = &s.remote_control_problem {
+                    v["remote_control_problem"] = json!(p);
+                }
                 v
             })
             .collect();
@@ -3819,6 +3866,7 @@ impl Runner {
                 plugin: false,
                 kit: crate::kit::Kit::default(),
                 remote_control_url: None,
+                remote_control_problem: None,
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(
@@ -4424,6 +4472,40 @@ mod tests {
         // Kept for a githostd started again in this container start.
         let again = adopt_login(&d.join("githostd"), &r.person);
         assert!(again.others && again.held.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_session_marked_running_whose_process_is_gone_can_still_be_woken() {
+        let d = std::env::temp_dir().join(format!("githostd-capacity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("githostd")).unwrap();
+        let cfg = Config {
+            capacity: 1,
+            ..Config::default()
+        };
+        let r = Runner::new(d.join("githostd"), cfg, "t", None);
+        let session = |id: &str, login: &str| -> Session {
+            serde_json::from_value(json!({
+                "session": id, "agent": { "login": login },
+                "native": { "id": "", "session_id": format!("n-{id}") }, "nonce": "n",
+                "workdir": d.join(id), "state": "running", "started": 0, "plugin": true
+            }))
+            .unwrap()
+        };
+        // A container started again: its state says running, and no process is.
+        r.with_state(|st| {
+            st.sessions.insert("s1".into(), session("s1", "o/a"));
+        });
+        assert!(r.at_capacity().is_err(), "a new session has no room");
+        assert!(r.at_capacity_besides("s1").is_ok(), "its own wake does");
+        r.with_state(|st| {
+            st.sessions.insert("s2".into(), session("s2", "o/b"));
+        });
+        assert!(
+            r.at_capacity_besides("s1").is_err(),
+            "another running session still takes the place"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

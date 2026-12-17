@@ -1257,6 +1257,7 @@ function repoAnswer(s: Sent): Answer {
         head: textOr(at(s.body, "expectedHead"), HEAD),
         group: null,
         checks: null,
+        waitingAhead: false,
       } satisfies MergeQueue.EntryVal,
     };
   if (

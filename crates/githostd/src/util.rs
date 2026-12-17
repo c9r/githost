@@ -131,6 +131,7 @@ const ECHOED: &[&str] = &[
     "sessions_left_running",
     "stopped",
     "launching",
+    "remote_control",
     "at",
 ];
 

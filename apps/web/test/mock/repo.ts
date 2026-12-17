@@ -2545,6 +2545,7 @@ export class RepoDomain {
             head: oid(0xa2),
             group: null,
             checks: null,
+            waitingAhead: false,
           },
         ],
       });
