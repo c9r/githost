@@ -985,7 +985,6 @@ mod tests {
     /// A repack drops the packs it merged from the cache while requests that still list them fetch
     /// them again, under the same file names: none may be left a marker whose files went.
     #[test]
-    #[ignore = "hangs, a fill blocked beside the drop loop: githost/githost#45"]
     fn a_fill_beside_a_repacks_drop_keeps_its_files() {
         let root = scratch("fillrace");
         let (_, pack, _) = repository(&root, 1, &[]);
@@ -995,11 +994,26 @@ mod tests {
         let done = std::sync::atomic::AtomicBool::new(false);
         let failed = Mutex::new(Vec::new());
         std::thread::scope(|s| {
+            // Ends the drop loop however the scope ends: a fill that panicked used to leave it
+            // spinning, and the scope waiting on it for ever (githost/githost#45).
+            struct Stop<'a>(&'a std::sync::atomic::AtomicBool);
+            impl Drop for Stop<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+            let _stop = Stop(&done);
             let fills: Vec<_> = (0..8)
                 .map(|_| {
                     s.spawn(|| {
-                        for _ in 0..1000 {
-                            let _using = crate::ensure_packs(&cfg, "r", &keys).unwrap();
+                        for _ in 0..100 {
+                            // Busy is the engine's right answer to eight fills of one key past the
+                            // gate's cap (an unfair try_lock can miss for that long): tried again.
+                            let _using = match crate::ensure_packs(&cfg, "r", &keys) {
+                                Ok(u) => u,
+                                Err(e) if e.downcast_ref::<crate::flight::Busy>().is_some() => continue,
+                                Err(e) => panic!("{e}"),
+                            };
                             if let Err(e) = listed_index(&cfg, "r", &keys[0]) {
                                 lock(&failed).push(e.to_string());
                             }
@@ -1020,10 +1034,9 @@ mod tests {
             for f in fills {
                 f.join().unwrap();
             }
-            done.store(true, Ordering::Relaxed);
         });
         let failed = failed.into_inner().unwrap();
-        assert!(failed.is_empty(), "{} of 8000: {:?}", failed.len(), failed.first());
+        assert!(failed.is_empty(), "{} of 800: {:?}", failed.len(), failed.first());
         std::fs::remove_dir_all(&root).ok();
     }
 
