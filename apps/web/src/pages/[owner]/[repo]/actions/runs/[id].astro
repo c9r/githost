@@ -27,7 +27,7 @@ import { controlRun, runPage, type RunControl } from "../../../../../lib/ci/read
 import { readRepo } from "../../../../../lib/repo/read";
 import { HttpError } from "@githost/lib/http-error";
 import { repoPage } from "../../../../../lib/repo/page";
-import { waitWord } from "../../../../../lib/ci";
+import { waitWhy, waitWord } from "../../../../../lib/ci";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
@@ -103,13 +103,16 @@ const stages: CiJob[][] = [];
 for (const j of jobs) (stages[stage(j)] ??= []).push(j);
 const started = ms(run.run_started_at);
 const fullName = ciApiPath(name).slice("/api/v3/repos/".length);
+// The run's title says what it ran (the commit's subject, or the pull request's title), as GitHub's
+// does; the workflow's name and the run's number are the line under it.
+const title = run.display_title !== undefined && run.display_title !== "" && run.display_title !== run.name ? run.display_title : `${run.name} #${run.run_number}`;
 const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 ---
-<Layout title={`${run.name} #${run.run_number} · Actions · ${name}`} repo={{ name, tab: "actions", detail: repo, openPulls: found.openPulls }}>
+<Layout title={`${title} · ${run.name} #${run.run_number} · Actions · ${name}`} repo={{ name, tab: "actions", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <div class="stack">
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-      <div class="run-head"><PageHeader title={`${run.name} #${run.run_number}`}>
+      <div class="run-head"><PageHeader title={title}>
         <StateLabel kind="run" slot="status" state={waiting ? "waiting" : approved ? "queued" : st} label={waiting ? "not yet approved" : approved ? "queued" : ciWord(st)} />
         <Fragment slot="actions">
           {writer && !attempt && !approved && (
@@ -129,7 +132,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
             </div>
           )}
         </Fragment>
-        <Fragment slot="description"><a class="run-path mono" href={actionsPath(name, { workflow: run.workflow_id })}>{run.path}</a></Fragment>
+        <Fragment slot="description"><a class="run-workflow" href={actionsPath(name, { workflow: run.workflow_id })} title={run.path}>{run.name}</a> <span class="muted">run {run.run_number}</span></Fragment>
       </PageHeader></div>
       {waiting && (
         <Flash variant="attention" title="This run needs approval and hasn't started.">
@@ -173,7 +176,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                     <li class:list={["job-card", `jc-${lookOf(js, "run").v}`]}>
                       <span class="jc-state" title={ciWord(js)}><Icon name={lookOf(js, "run").icon} /><span class="sr-only">{ciWord(js)}:</span></span>
                       <a class="job-name" href={jobPath(name, j.id)}>{j.name}</a>
-                      <span class="small muted">{j.waits_for ? waitWord(j.waits_for) : j.status === "queued" ? "queued" : j.conclusion === "skipped" ? "" : tookOf(j.started_at, j.completed_at, j.status === "completed", j.conclusion)}</span>
+                      <span class="small muted" title={j.waits_for ? waitWhy(j.waits_for) : undefined}>{j.waits_for ? waitWord(j.waits_for) : j.status === "queued" ? "queued" : j.conclusion === "skipped" ? "" : tookOf(j.started_at, j.completed_at, j.status === "completed", j.conclusion)}</span>
                       {(() => {
                         // Where it failed: the first step that didn't succeed (the job's steps are on the response).
                         const at = js === "failure" || js === "timed_out" || js === "cancelled" ? settledSteps(j).find((x) => x.conclusion === "failure" || x.conclusion === "timed_out" || x.conclusion === "cancelled") : null;
@@ -209,7 +212,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         {data.artifacts.total > data.artifacts.listed.length && <p class="small muted">The newest {data.artifacts.listed.length}. The rest: <code class="api-call">GET {ciApiPath(name)}/actions/runs/{run.id}/artifacts?page=2</code></p>}
       </section>
     )}
-    <section aria-labelledby="agents-h" class="for-agents panel">
+    <section aria-labelledby="agents-h" class="for-agents">
       {/* The run's id is in the URL, the gh line and the API URL: a field holding one digit said it a fourth time. */}
       <h2 id="agents-h">API</h2>
       <div class="stack-sm agent-ids" data-copy-scope>
@@ -236,10 +239,10 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
   /* After a banner (an earlier attempt, a run waiting for approval), the stack's room, which margin 0 took. */
   :global(.flash) + .sum { margin-top: var(--space-4); }
   .sum .num { font-variant-numeric: tabular-nums; }
-  .run-path { color: var(--fg-muted); font-size: var(--text-meta); text-decoration-line: underline; text-decoration-color: var(--border-default); }
-  .run-path:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
+  .run-workflow { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .run-workflow:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
   /* For agents: the run's ids, quieter, after the jobs. */
-  .for-agents { padding: var(--space-4) var(--card-pad); }
+  .for-agents { padding: var(--space-4) var(--head-inset) 0; border-top: 1px solid var(--border-muted); }
   .for-agents h2 { margin: 0 0 var(--space-3); font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
   .jc-state { display: inline-flex; flex: none; color: var(--fg-muted); }
   .jc-success .jc-state { color: var(--fg-success); }

@@ -2261,7 +2261,7 @@ jobs:
       for (const [path, why] of [
         [
           `/acceptance/atlas/actions/runs/${waits}`,
-          "waits for its concurrency group",
+          "waits for another run to finish",
         ],
         [
           `/acceptance/atlas/actions/jobs/${job}`,
