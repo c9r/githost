@@ -31,6 +31,58 @@ const MOST_GETS: usize = 1000;
 /// Most covers a tail is built beyond: a base and its rest.
 const MAX_EXCLUDE: usize = 2;
 
+/// Most bytes a tail is written to when its caller names fewer or none (engine.ts MAX_TAIL_BYTES).
+/// A tail is a few pushes past its cover; one past this is a cover fallen far behind, and the
+/// engine's build of the clone (its fallback) costs no more than writing it would, so it stops here.
+const MAX_TAIL_BYTES: u64 = 256 << 20;
+
+/// How long a tail may take to write: its caller gives up at 30 s (engine-client.ts
+/// CONCAT_TAIL_ANSWER_MS) and builds the clone instead, so a tail still writing then is stopped,
+/// never left to run beside that build. Checked as it writes, not while it counts.
+const TAIL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(25);
+
+/// A tail refused as too large (past its caller's bound, or [`MAX_TAIL_BYTES`]) or too slow (past
+/// [`TAIL_DEADLINE`]): the route answers 413, and the clone is built by the engine.
+#[derive(Debug)]
+pub(crate) struct TooLarge(String);
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
+/// A writer that stops past `left` bytes or `until`, saying which in `over` (the pack writer's own
+/// error is only an io::Error).
+struct Bounded<W> {
+    inner: W,
+    left: u64,
+    until: std::time::Instant,
+    over: Option<String>,
+}
+
+impl<W: Write> Write for Bounded<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() as u64 > self.left {
+            self.over = Some("past its bound".to_owned());
+        } else if std::time::Instant::now() > self.until {
+            self.over = Some(format!("not written in {TAIL_DEADLINE:?}"));
+        }
+        if let Some(why) = &self.over {
+            return Err(std::io::Error::other(format!("the tail is {why}")));
+        }
+        let n = self.inner.write(buf)?;
+        self.left -= n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 #[derive(Deserialize)]
 struct TailReq {
     /// The packs an ordinary fetch by this reader would read (RepoDomain's, never wider).
@@ -42,6 +94,9 @@ struct TailReq {
     haves: Vec<String>,
     /// The cover's keys, base first: each has its index stored beside it (cover.rs store_index).
     exclude: Vec<String>,
+    /// Most bytes the tail may be (EngineService's room for it), within [`MAX_TAIL_BYTES`].
+    #[serde(default)]
+    most: Option<u64>,
 }
 
 fn oids(hex: &[String], what: &str) -> Res<Vec<ObjectId>> {
@@ -55,8 +110,8 @@ fn oids(hex: &[String], what: &str) -> Res<Vec<ObjectId>> {
 }
 
 /// `POST /repos/<repo>/tail`: the tail's pack, whole (header, entries, trailer), in a file already
-/// unlinked from the disk (it goes when the answer drops it), or an error: the gate's `Busy`, a read
-/// by range that failed.
+/// unlinked from the disk (it goes when the answer drops it), or an error: [`TooLarge`], the gate's
+/// `Busy`, a read by range that failed.
 pub(crate) fn tail(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<std::fs::File> {
     let r: TailReq = serde_json::from_slice(body)?;
     if r.exclude.is_empty() || r.exclude.len() > MAX_EXCLUDE {
@@ -81,25 +136,38 @@ pub(crate) fn tail(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<std::fs::File> {
     let _permit = flight::fetches().admit(flight::FETCH_WEIGHT, cfg.wait)?;
     let mut built = crate::Built { admitted: Some((flight::FETCH_WEIGHT, cfg.wait)), ..Default::default() };
     // Only the packs listed, either way: the view and the store hold nothing else this engine has.
-    // All in the cache: read from it. Else by range (ranged.rs), never filled: a cold engine's fill
-    // is the whole repository (llvm's 2 GiB, 40 s), and the tail reads only what its walk touches,
-    // the pushes since the cover and the commits down to its heads.
     let tmp = cfg.data.join("tmp");
     std::fs::create_dir_all(&tmp)?;
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let path = tmp.join(format!("tail-{}-{}.pack", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     // Removed on every way out; the answer reads it through the handle opened below.
     let _cleanup = crate::RemoveOnDrop(path.clone());
+    let most = r.most.unwrap_or(MAX_TAIL_BYTES).min(MAX_TAIL_BYTES);
+    let mut file = Bounded {
+        inner: std::io::BufWriter::new(std::fs::File::create(&path)?),
+        left: most,
+        until: t + TAIL_DEADLINE,
+        over: None,
+    };
+    // All in the cache: read from it. Else by range (ranged.rs), never filled: a cold engine's fill
+    // is the whole repository (llvm's 2 GiB, 40 s), and the tail reads only what its walk touches,
+    // the pushes since the cover and the commits down to its heads.
     let how = {
-        let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
         let how = if r.packs.iter().all(|k| crate::cached(cfg, repo, k)) {
             let view = View::of(cfg, repo, &r.packs)?;
-            tail_pack(&view.odb()?, wants, haves, &held, &mut file, &mut built)?;
+            let out = tail_pack(&view.odb()?, wants, haves, &held, &mut file, &mut built);
+            if let Some(why) = file.over.take() {
+                return Err(Box::new(TooLarge(format!("the tail is {why} ({most} bytes) in {:?}", t.elapsed()))));
+            }
+            out?;
             "from the cache".to_owned()
         } else {
             let gateway = ranged::Gateway(cfg);
             let store = ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1).most_gets(MOST_GETS);
             let out = tail_pack(&&store, wants, haves, &held, &mut file, &mut built);
+            if let Some(why) = file.over.take() {
+                return Err(Box::new(TooLarge(format!("the tail is {why} ({most} bytes) in {:?}", t.elapsed()))));
+            }
             // A read that failed is never taken for an answer: the walk would hide less, or count less.
             if let Some(f) = store.failure() {
                 return Err(format!("a read by range failed: {f}").into());
@@ -157,6 +225,21 @@ mod tests {
 
     fn id(hex: &str) -> ObjectId {
         ObjectId::from_hex(hex.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_tail_stops_past_its_bound_or_its_deadline_and_says_which() {
+        let now = std::time::Instant::now();
+        let mut w = super::Bounded { inner: Vec::new(), left: 10, until: now + super::TAIL_DEADLINE, over: None };
+        w.write_all(b"PACK\0\0\0\x02").unwrap();
+        assert!(w.write_all(b"more than two").is_err());
+        assert_eq!(w.over.as_deref(), Some("past its bound"));
+        assert_eq!(w.inner.len(), 8);
+        let mut late = super::Bounded { inner: Vec::new(), left: 1 << 20, until: now, over: None };
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(late.write_all(b"PACK").is_err());
+        assert!(late.over.as_deref().is_some_and(|w| w.starts_with("not written in")));
+        assert!(late.inner.is_empty());
     }
 
     /// The tail's pack, written into memory.

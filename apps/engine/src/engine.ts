@@ -2055,7 +2055,20 @@ export interface TailRequest extends Granted {
   haves: string[];
   /** The covers it streams, base first: 1 or 2 keys under the grant's repository. */
   exclude: string[];
+  /**
+   * Most bytes the tail may be, within MAX_TAIL_BYTES (EngineService's room for it): past it, or
+   * past 25 s of writing, the engine stops and refuses (413 `tail-too-large`).
+   */
+  most?: number | undefined;
 }
+
+/**
+ * Most bytes a clone's tail is written to (the engine's tail.rs MAX_TAIL_BYTES). Nothing holds a
+ * tail whole (EngineService streams it), so this bounds the engine's work, not memory: a tail past
+ * it is a cover fallen far behind, and the engine's build of the clone, its fallback, costs no more
+ * (rev-eng: unbounded, it was written whole and then built again beside the fallback).
+ */
+export const MAX_TAIL_BYTES = 256 * 2 ** 20;
 
 /**
  * POST /packs/delete: collection, of keys under the grant's write prefix only. ≤ 1,000: packs

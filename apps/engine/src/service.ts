@@ -15,6 +15,7 @@ import type { IssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import {
   type ListPage,
+  MAX_TAIL_BYTES,
   type PartedPack,
   type Purpose,
   type TailPack,
@@ -121,6 +122,9 @@ interface Tail {
   cancel(reason: unknown): Promise<void>;
 }
 
+/** How long a streaming tail may send nothing before it fails: the engine wrote it whole first. */
+const TAIL_IDLE_MS = 30_000;
+
 /** `a` then `b`, copied into one array. */
 function joined(a: Uint8Array, b: Uint8Array): Uint8Array {
   const out = new Uint8Array(a.byteLength + b.byteLength);
@@ -137,6 +141,7 @@ function joined(a: Uint8Array, b: Uint8Array): Uint8Array {
 async function streamedTail(
   body: ReadableStream<Uint8Array>,
   bytes: number,
+  idleMs = TAIL_IDLE_MS,
 ): Promise<Tail> {
   const reader = body.getReader();
   const hash = new crypto.DigestStream("SHA-1");
@@ -149,7 +154,24 @@ async function streamedTail(
   let held: Uint8Array = new Uint8Array(0);
   let read = 0;
   const more = async (): Promise<boolean> => {
-    const r = await reader.read();
+    // A hop that stalls (an engine restarted, an object reset) never holds the clone: past
+    // TAIL_IDLE_MS with no chunk the tail fails, and concatenated logs it.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const idle = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(
+          new Error(
+            `The tail sent nothing for ${String(idleMs)} ms, after ${String(read)} of its ${String(bytes)} bytes`,
+          ),
+        );
+      }, idleMs);
+    });
+    let r: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      r = await Promise.race([reader.read(), idle]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
     if (r.done) return false;
     read += r.value.byteLength;
     if (read > bytes)
@@ -234,8 +256,10 @@ async function tailOfRequest(
     !isStrings(exclude)
   )
     throw bad("A tail's request is a TailRequest");
+  // The engine stops past it: twice its bytes (hashed twice as they pass) fit the room.
+  const most = Math.min(Math.floor(room / 2), MAX_TAIL_BYTES);
   return {
-    request: { grant, scope: granted.scope, wants, haves, exclude },
+    request: { grant, scope: granted.scope, wants, haves, exclude, most },
     room,
   };
 }

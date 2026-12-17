@@ -72,7 +72,7 @@ before(async () => {
               await env.PACKS.put(packKey(url.searchParams.get("key")), await request.arrayBuffer());
               return new Response("ok");
             }
-            const { keys, objects, tail, said } = await request.json();
+            const { keys, objects, tail, said, stall } = await request.json();
             const sizes = [];
             for (const k of keys)
               sizes.push(typeof k === "string" ? (await env.PACKS.head(packKey(k))).size : k.total);
@@ -84,13 +84,15 @@ before(async () => {
               let at = 0;
               const body = new ReadableStream({
                 pull(c) {
+                  // Stalled halfway, as a hop that stops sending would: no chunk, no end.
+                  if (stall === true && at >= whole.length / 2) return new Promise(() => {});
                   if (at >= whole.length) return c.close();
                   c.enqueue(whole.slice(at, at + 7));
                   at += 7;
                 },
               });
               try {
-                t = await streamedTail(body, said ?? whole.length);
+                t = await streamedTail(body, said ?? whole.length, stall === true ? 50 : undefined);
               } catch (e) {
                 return new Response(e.message, { status: 400 });
               }
@@ -259,10 +261,16 @@ void describe("the concat's length, in the Workers runtime", () => {
     assert.match(await res.text(), /version 2 pack/);
   });
 
-  void it("fails a tail corrupted, cut short or too long as it streams, and logs the repository and why", async () => {
+  void it("fails a tail corrupted, cut short, too long or stalled as it streams, and logs the repository and why", async () => {
     const bad = third.bytes.slice();
     bad[bad.length - 1] = (bad[bad.length - 1] ?? 0) ^ 1;
-    const cases: { tail: Uint8Array; said?: number; why: RegExp }[] = [
+    const cases: {
+      tail: Uint8Array;
+      said?: number;
+      stall?: boolean;
+      why: RegExp;
+    }[] = [
+      { tail: third.bytes, stall: true, why: /sent nothing for 50 ms/ },
       { tail: bad, why: /trailer isn't its checksum/ },
       {
         tail: third.bytes,
@@ -275,7 +283,7 @@ void describe("the concat's length, in the Workers runtime", () => {
         why: /longer than its \d+ bytes/,
       },
     ];
-    for (const { tail, said, why } of cases) {
+    for (const { tail, said, stall, why } of cases) {
       const res = await mf.dispatchFetch("http://concat/concat", {
         method: "POST",
         body: JSON.stringify({
@@ -283,6 +291,7 @@ void describe("the concat's length, in the Workers runtime", () => {
           objects: objects - third.objects,
           tail: b64(tail),
           said,
+          stall,
         }),
       });
       assert.equal(res.status, 502);
