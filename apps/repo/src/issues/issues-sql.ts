@@ -3081,12 +3081,46 @@ function withMentioned<T extends Issues.CommentVal>(
   });
 }
 
+/** An issue's page with the agents each of its timeline's comments mentions, and when each heard it. */
+function withMentionedPage<
+  P extends { readonly timeline: Issues.TimelineWindow },
+>(sql: SqlStorage, page: P): P {
+  const t = page.timeline;
+  const all = [...t.head, ...(t.middle?.items ?? []), ...t.tail];
+  const heard = selectMentionsHeard(
+    sql,
+    all.flatMap((i) => (i.kind === "comment" ? [i.comment.commentId] : [])),
+  );
+  if (heard.size === 0) return page;
+  const items = (list: readonly Issues.TimelineItem[]) =>
+    list.map((i): Issues.TimelineItem => {
+      if (i.kind !== "comment") return i;
+      const mentioned = heard.get(i.comment.commentId);
+      return mentioned === undefined
+        ? i
+        : { kind: "comment", comment: { ...i.comment, mentioned } };
+    });
+  return {
+    ...page,
+    timeline: {
+      ...t,
+      head: items(t.head),
+      middle:
+        t.middle === null
+          ? null
+          : { ...t.middle, items: items(t.middle.items) },
+      tail: items(t.tail),
+    },
+  };
+}
+
 export type { MentionHeard };
 export {
   selectFilePaths,
   insertMentioned,
   insertMentionsHeard,
   withMentioned,
+  withMentionedPage,
   selectMentionsHeard,
   selectRepoComments,
   countRepoComments,
