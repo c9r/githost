@@ -81,11 +81,11 @@ const reading = !noBranch && summary !== null && summary.pending;
         {Astro.locals.me !== null && <p class="stands small ink-links"><a href={`${repoPath(name)}/standing`}>Where the work stands</a>: what comes first, who's on it and what's open.</p>}
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {missing !== undefined && <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} />}
-        {leading !== null && <RepoReadme name={name} ref={ref} readme={leading} />}
+        {leading !== null && <RepoReadme name={name} ref={ref} readme={leading} fold />}
       </Fragment>
       <RepoSide slot="side" {...side} />
       <Fragment slot="after">
-        {readme !== null && leading === null && missing === undefined && <RepoReadme name={name} ref={ref} readme={readme} />}
+        {readme !== null && leading === null && missing === undefined && <RepoReadme name={name} ref={ref} readme={readme} fold />}
         <RepoPulls name={name} openPulls={data.openPulls} />
       </Fragment>
     </RecordHome>
@@ -94,7 +94,7 @@ const reading = !noBranch && summary !== null && summary.pending;
       <div class="stack-lg main">
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {reading && <p class="small muted reading" role="status">Reading the status and projects from the latest push: reload in a moment.</p>}
-        {noBranch ? <RepoStart name={name} repo={repo} url={url} /> : missing !== undefined ? <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} /> : readme !== null ? <RepoReadme name={name} ref={ref} readme={readme} /> : (
+        {noBranch ? <RepoStart name={name} repo={repo} url={url} /> : missing !== undefined ? <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} /> : readme !== null ? <RepoReadme name={name} ref={ref} readme={readme} fold /> : (
           <p class="muted no-readme">No README yet. A README.md at the top says what {repo.name} is, and shows here. <a href={treePath(name, ref)}>Browse the files</a></p>
         )}
         <RepoPulls name={name} openPulls={data.openPulls} />
