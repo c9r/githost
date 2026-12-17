@@ -47,7 +47,9 @@ const heard = runner?.lastCall != null && runner.lastCall >= halt.at;
 const quietSince = heard ? (runner?.lastCall ?? halt.at) : halt.at;
 const silent = stopping && now - quietSince >= QUIET_MS;
 // An agent githost didn't start is stopped on githost only: the heading claims no more than that.
-const heading = !stopping ? (hadSession ? "Stopped" : "Stopped on githost") : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
+// Stopped is the agent's state the moment it's said (githost#145, #146): what its machine is doing is
+// githost's, said below only where the person can do something about it.
+const heading = hadSession ? "Stopped" : "Stopped on githost";
 const byYou = halt.by === viewer;
 const left = halt.left;
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;

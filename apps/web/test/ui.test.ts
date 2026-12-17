@@ -717,8 +717,9 @@ void describe("server rendering", () => {
       after.html.indexOf('id="halt-h"'),
       after.html.indexOf("</section>", after.html.indexOf('id="halt-h"')),
     );
-    // Its session is still running here: githost is asking its computer to stop it.
-    assert.match(panel, /Asking [^<]+ to stop\./);
+    // Its session is still ending on its computer, but it's stopped the moment it's said: the
+    // heading is the agent's state, never the machine's (githost#145).
+    assert.match(panel, /id="halt-h"[^>]*>Stopped\.</);
     assert.match(
       panel,
       /You stopped it <time[^>]*>[^<]*<\/time>: “looping”\. It does nothing on githost now\./,

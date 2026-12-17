@@ -167,3 +167,38 @@ export function agentState(f: AgentStateFacts): AgentState {
     next: e.next,
   };
 }
+
+/**
+ * The one set of agent-state words (githost#145, projects/design/agent-state.md), for a line with
+ * less to go on than the agent's own page: an agent's compact state, whether its budget is spent,
+ * whether someone stopped it, and whether it has done anything yet. A StateLabel `session` state and
+ * its word.
+ */
+export function stateWords(
+  compact: string,
+  o: {
+    readonly exhausted: boolean;
+    readonly stopped: boolean;
+    readonly hadWork: boolean;
+  },
+): { readonly state: string; readonly label: string | undefined } {
+  if (o.stopped) return { state: "none", label: "Stopped" };
+  if (o.exhausted && compact !== "none")
+    return { state: "exhausted", label: undefined };
+  switch (compact) {
+    case "running":
+    case "starting":
+      return { state: "running", label: "Working" };
+    case "unheard":
+      return { state: "unheard", label: "Not getting messages" };
+    case "failed":
+      return { state: "failed", label: "Failed" };
+    case "none":
+      return o.hadWork
+        ? { state: "done", label: undefined }
+        : { state: "none", label: "Not started" };
+    default:
+      // Asleep, stopping, ended: between turns, whatever its machine is doing.
+      return { state: "done", label: undefined };
+  }
+}
