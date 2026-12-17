@@ -209,6 +209,21 @@ function refusalOf(why: string): Omit<SessionFailed, "at"> {
     : { why: "wake-refused", detail: wordsOf(text) };
 }
 
+/**
+ * Whether a live session is asleep only for want of budget: its last turn, or a wake, was refused
+ * because the budget was spent (claude-ops' SPENT, as a container's turn fails on it). Funding it, or
+ * starting it again once funded, wakes it where it stopped (githost#126).
+ */
+function waitsOnBudget(
+  session: Pick<SessionView, "state" | "wakeRefused">,
+): boolean {
+  return (
+    session.state === "asleep" &&
+    session.wakeRefused !== null &&
+    /budget is spent/i.test(session.wakeRefused)
+  );
+}
+
 /** What a session can't get past by itself, while that lasts (SessionView.failed). */
 function failedOf(
   session: Pick<
@@ -398,6 +413,21 @@ type SessionToken =
   | { readonly token: string; readonly expiresAt: number }
   | { readonly refused: "no-session" | "ended" };
 
+/**
+ * GET /session/start-of, at the agent, for its owner's POST /runner/start-secrets: what decides which
+ * codespace secrets its container's start gets (program projects/keys/notebooks/codespace-secrets.md).
+ */
+interface SessionStartOf {
+  /** The person it answers to: the top of its chain, else its owner (ending-ops' personOf). */
+  readonly personId: number;
+  /** Who caps its role, nearest first, as its seals carry them (AgentsSql's tree). */
+  readonly chain: readonly number[];
+  /** The repository its open session's goal names, `owner/name`; null for words alone. */
+  readonly repo: string | null;
+  readonly remoteControl: boolean;
+  readonly remoteControlBy: number | null;
+}
+
 /** GET /session/ends's answer, to its owner's runner: since when the agent shouldn't be running, each null if it may. */
 interface SessionEnds {
   readonly revokedAt: number | null;
@@ -413,6 +443,11 @@ interface SessionEnds {
   readonly remoteControlBy: number | null;
   /** Whether its Remote Control is on: `remoteControlBy !== null`. */
   readonly remoteControl: boolean;
+  /**
+   * The person it answers to: the top of its chain, else its owner. Its Remote Control login is that person's
+   * user secret (REMOTE_CONTROL_CREDENTIALS_JSON), given only when `remoteControlBy` is this person too.
+   */
+  readonly personId: number;
 }
 
 /** POST /session/moved: the queue message, as the consumer passes it on. */
@@ -1146,6 +1181,7 @@ export type {
   SessionDoing as Doing,
   SessionToken as Token,
   SessionEnds as Ends,
+  SessionStartOf as StartOf,
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
@@ -1176,7 +1212,7 @@ export type {
 };
 
 export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };
-export { MAX_FAILED_DETAIL, failedOf, refusalOf, wordsOf };
+export { MAX_FAILED_DETAIL, failedOf, refusalOf, waitsOnBudget, wordsOf };
 export {
   NO_SESSION,
   compactOfRow,

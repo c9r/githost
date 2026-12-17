@@ -384,6 +384,7 @@ const ends = {
     spentAt: null,
     remoteControl: false,
     remoteControlBy: null,
+    personId: ACCOUNTS.person,
   },
   match: [
     "revokedAt",

@@ -4,6 +4,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as Credential from "../credential/credential.ts";
+import * as StartSecretsOps from "./start-secrets-ops.ts";
 import * as RunnerOps from "./runner-ops.ts";
 
 /** POST /runners: register a runner; its credential is answered once. */
@@ -91,6 +92,13 @@ async function postContainer(access: Account.ContextAccess): Promise<Response> {
   return AccountOps.json(await RunnerOps.verifyContainer(access, Date.now()));
 }
 
+/** POST /runner/start-secrets: what the engine's container's start gets codespace secrets by. */
+async function postStartSecrets(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  return AccountOps.json(await StartSecretsOps.startSecrets(access));
+}
+
 /** POST /runners/pick: the runner an owned agent's session goes to. */
 async function postPick(
   access: Account.ContextAccess,
@@ -107,6 +115,7 @@ export {
   getRunner,
   getRunners,
   postContainer,
+  postStartSecrets,
   postPick,
   postRunners,
   postVerify,

@@ -89,7 +89,23 @@ function deliverIn(
     MentionsOps.pend(context, key, d);
     return;
   }
-  // An account notice is its own thread, keyed by its event.
+  // An account notice is its own thread, keyed by its event; one that names its cause (`id`) folds
+  // with the others of that cause into one (foldNotice).
+  if (d.subject.id !== undefined) {
+    ThreadsSql.foldNotice(sql, {
+      key: "account|" + d.subject.type + "|" + d.subject.id,
+      repo: null,
+      subject: d.subject,
+      reason: d.reason,
+      at: d.at,
+      actor: d.actor,
+      relation: null,
+      role: null,
+      retiredMentionId: d.retiredMentionId,
+      watch: null,
+    });
+    return;
+  }
   ThreadsSql.insertNotice(sql, {
     key: "account|" + d.subject.type + "|" + d.event,
     repo: null,

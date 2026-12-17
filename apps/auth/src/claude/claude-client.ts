@@ -70,77 +70,36 @@ async function loginHolding(
   return response.json<Claude.LoginHolding>();
 }
 
-/** `POST /claude-login`: the owner's sign-in, sealed, for the container the engine's claim names. */
-async function askLogin(
+/** `POST /claude-login/standing`: may the container's agent hold its person's login, and (with carry) the old one. */
+async function loginStanding(
   access: Client.AccountAccess,
   ref: Account.Ref,
-  body: Claude.LoginAsk,
-): Promise<Claude.LoginGiven> {
+  body: Claude.LoginStandingAsk,
+): Promise<Claude.LoginStanding> {
   const response = await Client.callAccount(
     access,
     ref,
     "POST",
-    "/claude-login",
-    {
-      json: body,
-    },
-  );
-  return response.json<Claude.LoginGiven>();
-}
-
-/** `PUT /claude-login`: a refreshed pair, sealed, from the holder. */
-async function putLogin(
-  access: Client.AccountAccess,
-  ref: Account.Ref,
-  body: Claude.LoginPut,
-): Promise<Claude.LoginHeld> {
-  const response = await Client.callAccount(
-    access,
-    ref,
-    "PUT",
-    "/claude-login",
-    {
-      json: body,
-    },
-  );
-  return response.json<Claude.LoginHeld>();
-}
-
-/** `POST /claude-login/lease`: the holder, still there. */
-async function renewLogin(
-  access: Client.AccountAccess,
-  ref: Account.Ref,
-  body: Claude.LoginRenew,
-): Promise<Claude.LoginHeld> {
-  const response = await Client.callAccount(
-    access,
-    ref,
-    "POST",
-    "/claude-login/lease",
+    "/claude-login/standing",
     { json: body },
   );
-  return response.json<Claude.LoginHeld>();
+  return response.json<Claude.LoginStanding>();
 }
 
-/** `DELETE /claude-login/lease`: let it go. */
-async function releaseLogin(
+/** `DELETE /claude-login/old`: the old store's login was carried; forget it. */
+async function forgetOldLogin(
   access: Client.AccountAccess,
   ref: Account.Ref,
-  body: { readonly boot: string },
 ): Promise<void> {
-  await Client.callAccount(access, ref, "DELETE", "/claude-login/lease", {
-    json: body,
-  });
+  await Client.callAccount(access, ref, "DELETE", "/claude-login/old", null);
 }
 
 export {
-  askLogin,
+  forgetOldLogin,
   getKey,
   loginHolding,
+  loginStanding,
   putKey,
-  putLogin,
-  releaseLogin,
   removeKey,
-  renewLogin,
   spend,
 };

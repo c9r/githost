@@ -369,7 +369,12 @@ session's role anew (null clears it), and the agent hears it as one line, as it 
 
 ## Waking
 
-A sleeping session wakes when something it should hear arrives. When an agent has a delivery
+A sleeping session wakes when something ready for it arrives: a line whose `tier` is
+`ready_for_you` (a mention, an assignment, a review request, a message, its watch's answer, its
+card at the top, a goal closed, a budget, an invitation, an agent it made, a build of its own;
+[Deliveries](mcp.md)), or a comment whose writer asked it to look now. What it's only in (a
+comment, a close, a subscription, a watch, a hook's notice) never wakes it: it waits for the next
+turn. When an agent has such a delivery
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
 agent below it. A message wakes it from anyone ([Messages](mcp.md): anyone may message anyone),
@@ -412,6 +417,12 @@ owner's Claude limit, or refused a wake), `ending` says why as a person reads it
   them. Ends someone asked for (`stopped`, `stop-unconfirmed`, `retired`, `revoked`, `renewed`) are
   never grouped.
 - `next` is the act beside it: `restart`, `fund`, `wait` (githost wakes it itself) or `none`.
+
+The person who made the agents hears it the same way: one cause, one line. Agents a runner's report
+ends without anyone asking (`machine-lost`), and agents waiting on the same Claude limit until the
+same minute (`claude-limit`), are told as one notification that counts them ("3 of your agents
+stopped at once…") and links the agents page, rather than one line each. An agent that made agents
+still hears about each one on its own line.
 
 While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
 where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)
@@ -551,26 +562,48 @@ cookie. It ends when the session stops (every page checks), at a sign-out, or af
 runner sends its browser to the URL itself and never shows it: whoever had it within its minute could
 sign a browser in as the agent before the agent does.
 
+## A person's browser
+
+A person can sign a browser in from a token, as an agent's session does, to hand a browser that can't
+take a passkey (a test browser, a kiosk) their own page session:
+
+- `POST /api/v3/user/web-session` `{"next"?}` with the person's own full personal token (`ghp_…`) →
+  `201 {"url", "expires_at"}`. `url` is `/signin/session?code=…` on this site, usable once, for 60
+  seconds, and `next` is as above. Every other credential is 403: a fine-grained token, an app's token,
+  an agent's token or session, a web session, and anyone acting for someone else. The link signs in
+  the token's own account only.
+- The code is kept only as its hash and taken atomically when used. A code whose token was revoked
+  or ended since is refused, as is a used or expired one.
+- The browser gets a person's page session with the token's authority and no more: it can't make
+  tokens, change credentials or make another link, and it ends no later than the token. It can do
+  whatever the token can, giving an agent a saved key included, so open the link only in a browser
+  you'd hand the token itself to. The audit log records the
+  link's making ("sign-in", `link: "made"`, with the token's id) and its use (`link: "used"`, with
+  the session's id); never the code or the URL.
+
 ## The Claude login under Remote Control
 
-Remote Control doesn't go through githost's door, so a session under it needs a real claude.ai login. An
-instance can keep one, `CLAUDE_LOGIN`: the `.credentials.json` of the person `CLAUDE_LOGIN_PERSON` names, for
-the agents of the account `CLAUDE_LOGIN_ACCOUNT` names. githost keeps it sealed, so that only the engine reads
+Remote Control doesn't go through githost's door, so a session under it needs a real claude.ai login. It's the
+Codespaces secret `REMOTE_CONTROL_CREDENTIALS_JSON` of the person the agent answers to: a user secret, set at
+`/user/codespaces/secrets` by that person (a site administrator, under Anthropic's terms), holding Claude Code's
+`.credentials.json`. It's never in a codespace's environment. githost keeps it sealed, so that only the engine reads
 it, and hands it to one container at a time, while that agent's Remote Control is on and was turned on by that
-person. In githost's own containers, githostd reaches it at `GITHOST_LOGIN_DOOR`, outside the agent's sandbox.
-The sandbox is to deny the agent's own processes that host; until githostd's network block does, an instance
-keeps no `CLAUDE_LOGIN`.
+person. In githost's own containers, githostd reaches it at `GITHOST_LOGIN_DOOR`, outside the agent's sandbox, and
+writes it to `.credentials.json`.
 
-| Request                                               | Answer                                                                                                                                                                                                           |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /claude-login`                                   | `{"claudeAiOauth", "generation"}` and a lease for five minutes: once per container start, never again in that start. 409 `{"until"}` while another container holds the lease; 404 when this one may not have it. |
-| `PUT /claude-login` `{"claudeAiOauth", "generation"}` | A refreshed login, kept when it expires later than the one kept: 204, or 200 `{"kept": false}` when it doesn't. 409 `{"lost": true}` when this start no longer holds `generation`'s lease.                       |
-| `POST /claude-login/lease` `{"generation"}`           | The lease renewed for five minutes: 204. githostd renews it each minute. 409 lost; 404 when the agent may no longer hold it, so the login is to be dropped.                                                      |
-| `DELETE /claude-login/lease`                          | The lease let go, at the session's end: 204.                                                                                                                                                                     |
+| Request                                               | Answer                                                                                                                                                                                                                              |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /claude-login`                                   | `{"claudeAiOauth", "generation"}` and a lease for five minutes: once per container start, never again in that start. 409 `{"until"}` while another container holds the lease; 404 when this one may not have it.                    |
+| `PUT /claude-login` `{"claudeAiOauth", "generation"}` | A refreshed login, written back into the secret when it expires later than the one kept: 204, or 200 `{"kept": false}` when it doesn't. 200 `{"claudeAiOauth", "generation"}` when its person set it anew meanwhile (use that one). |
+| `POST /claude-login/lease` `{"generation"}`           | The lease renewed for five minutes: 204. githostd renews it each minute. 200 `{"claudeAiOauth", "generation"}`: set anew, as for a PUT.                                                                                             |
+| `DELETE /claude-login/lease`                          | The lease let go, at the session's end: 204.                                                                                                                                                                                        |
 
-Every call is checked against the agent as it stands: turning its Remote Control off, or stopping, retiring or
-revoking it, refuses its next call and frees the lease. A new `CLAUDE_LOGIN` replaces the kept one and ends the
-lease of whoever held the old.
+A PUT or a renewal is answered 409 `{"lost": true}` when this start no longer holds `generation`'s lease, 404 when
+the agent may no longer hold the login, and 410 `{"gone": true}` once its person deleted the secret: each means the
+login is to be dropped. Every call is checked against the agent as it stands: turning its Remote Control off, or
+stopping, retiring or revoking it, refuses its next call and frees the lease. Setting the secret anew gives the
+new login to the start holding the lease at its next call, once; a write-back is kept only from that holder, and
+never for a login set anew since, so an old chain can't come back.
 
 ## Transcripts
 
@@ -772,8 +805,8 @@ or narrow its grant.
   `runs_out_at` (when what it has left is gone at the last day's pace; null when that's over a year off,
   or it spent nothing) and `low_since`.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain,
-  an owner of its organization or a site administrator; an agent funds the agents it made, out of its
-  headroom, and an agent with `agents: write` funds any of its owner's agents
+  an owner of its organization or a site administrator; an agent funds the agents it made, out of the
+  budget it spends from, and an agent with `agents: write` funds any of its owner's agents
   not above it the same way. One that had spent its budget is told (reason `budget`) and goes on in the same session,
   with its memory: `resumed: true`. One whose session is up is told too; one asleep with budget left
   isn't woken for it. The answer comes as soon as the funding is recorded; the agent is

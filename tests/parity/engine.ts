@@ -719,7 +719,7 @@ const ENGINE: readonly Row[] = [
     "size",
     "index.ts:609",
     "Each invocation's subrequests are within a fixed budget, for Engine and EngineEgress.",
-    "apps/engine/src/routes.ts:37",
+    "apps/engine/src/routes.ts:49",
     "same",
     "",
   ),

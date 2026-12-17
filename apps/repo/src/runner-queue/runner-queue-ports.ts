@@ -102,9 +102,45 @@ async function boot(env: Env, runner: Ctx.Boot): Promise<Ctx.Booted> {
   }
 }
 
+/** A person's call into an agent's machine, carried to its container under repo's seal (machine-door.ts). */
+async function machine(
+  env: Env,
+  runner: { readonly runnerId: string; readonly agentId: number },
+  op: string,
+  request: Request,
+): Promise<Response> {
+  const seal = await mintRepoSeal(env.SERVICE_KEYS, {
+    sub: { kind: "service", purpose: "container.machine", for: runner.agentId },
+    aud: ["engine"],
+    rid: crypto.randomUUID(),
+  });
+  const url = new URL(request.url);
+  const headers = new Headers({ authorization: "Bearer " + seal });
+  for (const name of [
+    "upgrade",
+    "content-type",
+    "content-length",
+    "if-none-match",
+    // Who auth let in, for the container's own check (a machine holding a person's secrets).
+    "x-githost-by",
+  ]) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  return await env.ContainerDomain.getByName(runner.runnerId).fetch(
+    "https://container/machine/" + encodeURIComponent(op) + url.search,
+    {
+      method: request.method,
+      headers,
+      ...(request.method === "PUT" ? { body: request.body } : {}),
+    },
+  );
+}
+
 function portsFromEnv(env: Env): Ctx.Ports {
   return {
     boot: (runner) => boot(env, runner),
+    machine: (runner, op, request) => machine(env, runner, op, request),
     forget: (runner) => forget(env, runner),
     async sendMoves(messages) {
       await env.SessionMovedQueue.sendBatch(messages.map((body) => ({ body })));

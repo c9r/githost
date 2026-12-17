@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { CLAUDE_FIXTURES } from "../fixtures/claude.ts";
+import { CODESPACES_FIXTURES } from "../fixtures/codespaces.ts";
 import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
 import { CAPS_FIXTURES } from "../fixtures/caps.ts";
@@ -385,6 +386,7 @@ const FIXTURES: readonly AnyFixture[] = [
   ...Object.values(ACCOUNT_FIXTURES),
   ...Object.values(CREDENTIAL_FIXTURES),
   ...Object.values(CLAUDE_FIXTURES),
+  ...Object.values(CODESPACES_FIXTURES),
   ...Object.values(RATELIMIT_FIXTURES),
   ...Object.values(CAPS_FIXTURES),
   ...Object.values(AGENTS_FIXTURES),

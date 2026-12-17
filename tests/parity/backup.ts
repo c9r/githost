@@ -242,7 +242,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:93",
       check:
         "GET /api/v3/admin/accounts/:login/plan is for site administrators only (404).",
-      system: "apps/api/src/admin/admin-account-backup.ts:228",
+      system: "apps/api/src/admin/admin-account-backup.ts:240",
       anchor: "async function getAdminPlan(",
       status: "same",
       how: "siteAdminOr404 turns the site-administrator refusal into 404, as main answers, so the export reads it as plans off and continues; the plan and its assignment come from the Account object on the administrator's seal (test/admin.test.ts).",
@@ -254,7 +254,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:102",
       check:
         "PUT /api/v3/admin/accounts/:login/plan (a restore adds source and changed_at) is for site administrators only (404).",
-      system: "apps/api/src/admin/admin-account-backup.ts:243",
+      system: "apps/api/src/admin/admin-account-backup.ts:255",
       anchor: "async function putAdminPlan(",
       status: "different",
       how: "The same 404 for anyone not a site administrator, and a restore keeps its reason and changed_at; but the assignment is always recorded as the administrator's, whatever its source was, because a plan bought through billing on one instance isn't billed on another, so claiming that source would misstate who pays (test/admin.test.ts).",
@@ -266,7 +266,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:797",
       check:
         "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403), with the CSRF check for a cookie.",
-      system: "apps/api/src/admin/admin-account-backup.ts:290",
+      system: "apps/api/src/admin/admin-account-backup.ts:302",
       anchor: "async function patchRateLimit(",
       status: "same",
       how: "siteAdmin answers 403 for anyone not a site administrator before the Account object is touched; caps that aren't positive whole numbers are 422. There's no CSRF check because api takes bearer credentials only, never a cookie, so the cross-site request it guards against can't carry one (test/admin.test.ts).",
@@ -290,7 +290,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1393",
       check:
         "PUT /api/admin/accounts/:login/grant (an agent's grant, by repository name) is for administrators only, and never a fine-grained token's (403).",
-      system: "apps/api/src/admin/admin-accounts.ts:285",
+      system: "apps/api/src/admin/admin-accounts.ts:341",
       anchor: "const { caller, req } = await siteAdmin(call);",
       status: "different",
       how: "api's PUT /api/admin/accounts/:login/grant (admin/admin-accounts.ts) asks auth's site-admin (403) after adminCaller refuses an agent, a connector or a fine-grained token (403), as main. It takes main's grant shape (422 with main's words), resolves its repositories by name on the directory's primary (422 for one not here), and the agent's Account sets it on PUT /grant with S(api, admin) only: once, while it has the restore's empty grant (409 after); unlike main, the creator's grant doesn't bound it (githost#105: grants don't nest) (test/admin.test.ts, auth test/workerd/agents.test.ts).",
@@ -314,7 +314,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1445",
       check:
         "DELETE /api/principals/:name/token (revoke an account and the agents it made; backup.ts restores a revoked account with it) is for administrators only (403). Main's POST on the same path (rotation: administrators or the principal itself, never a fine-grained token) is no longer called by backup.ts, which restores with `token: false`.",
-      system: "apps/api/src/admin/admin-accounts.ts:162",
+      system: "apps/api/src/admin/admin-accounts.ts:172",
       anchor: "const { caller } = await siteAdmin(call);",
       status: "different",
       how: "api's DELETE /api/principals/:name/token (a person's login, or an agent's `owner%2Fname`) asks auth's site-admin first (403), since the Account's own POST /revoke also admits an agent's owner; then the account from the directory's primary (404) and its Account's POST /revoke on the caller's seal, which asks the caller's Account again and marks the revoke an administrator's (only one undoes it) before the saga revokes the agents below. Stronger than main: an agent, a connector or a fine-grained token is refused on sight (adminCaller). One edge is weaker: an administrator who is also the agent's person owner revokes it at the owner's rank, so the owner (themselves) can undo it. Main's POST rotation isn't served here; GitHub's token route (POST /api/v3/admin/users/:u/authorizations) makes a person's token in its place, for themselves, on their own session (test/principals.test.ts).",

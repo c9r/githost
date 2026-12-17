@@ -205,9 +205,9 @@ const ADMIN_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/api/admin/accounts/:login/grant",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{grant: {permissions, repositories, refs?, paths?, expires_at?}}: a restored agent's grant (an agent as `owner%2Fname`), once its repositories are back (scripts/backup.ts's regrantAgents). After the caller and auth's site-admin (1): the agent on the directory's primary (1), its repositories by name in one batch (≤1), its Account's PUT /grant with S(api, admin) (1), which sets it only while it has the restore's empty grant (409). 200 {login, grant}; 404 no such agent; 422 a grant malformed or naming a repository not here.",
+      "{grant: {permissions, repositories, refs?, paths?, expires_at?}, chosen?: {by, at, grant}}: a restored agent's grant (an agent as `owner%2Fname`), once its repositories are back (scripts/backup.ts's regrantAgents), with the choice a person made of it (#105). After the caller and auth's site-admin (1): the agent and the chooser on the directory's primary (1), both grants' repositories by name in one batch (≤1), the agent's GET /tree when the chooser is a person but not its owner (≤1: one outside its chain gives way to its owner if a person, else the administrator), its Account's PUT /grant with S(api, admin) (1), which sets it only while it has the restore's empty grant (409). 200 {login, grant, chosen}; 404 no such agent; 422 a grant or choice malformed or naming a repository not here.",
   },
   {
     aspect: "admin",
@@ -469,6 +469,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS,
     summary:
       "The API's root, as GitHub's: where its main resources are. gh reads it for the credential's headers (gh auth status).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/meta",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS,
+    summary:
+      "The instance's meta, in GitHub's shape: verifiable_password_authentication false, and githost's own githost_version (the commit deployed, VERSION's tag, no call), never GHES's installed_version, which clients parse as a release. GitHub.com's address ranges and SSH keys have no counterpart here.",
   },
   {
     aspect: "rest",
@@ -4642,6 +4651,211 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/codespaces/secrets",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {total_count, secrets}: names, dates, visibility and githost's `where`, never a value (the person itself, on a full credential): auth's POST /codespaces/claim, which decides (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/codespaces/secrets/public-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {key_id, key}: this level's libsodium key, as gh secret set --app codespaces seals to: auth's claim (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/codespaces/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One secret, never its value: auth's claim (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/user/codespaces/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{encrypted_value, key_id} or {value}, selected_repository_ids, githost's `where`: kept sealed to the engine. 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: auth's claim (1), the repositories checked in the directory (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/user/codespaces/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "Forget it. 204: auth's claim (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/codespaces/secrets/:secret_name/repositories",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's {total_count, repositories} it's selected for: auth's claim (1), the keys object (1), the directory's repositories (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/user/codespaces/secrets/:secret_name/repositories",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{selected_repository_ids}: exactly these. 204: auth's claim (1), the directory (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/user/codespaces/secrets/:secret_name/repositories/:repository_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Add one. 204: auth's claim (1), the directory (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/user/codespaces/secrets/:secret_name/repositories/:repository_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "Remove one. 204: auth's claim (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/codespaces/secrets",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's {total_count, secrets}: names, dates, visibility and githost's `where`, never a value (an org owner, on a full credential): the org's id from the directory (1), auth's POST /codespaces/claim, which decides (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/codespaces/secrets/public-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's {key_id, key}: this level's libsodium key, as gh secret set --app codespaces seals to: the org's id from the directory (1), auth's claim (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/codespaces/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One secret, never its value: the org's id from the directory (1), auth's claim (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/codespaces/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{encrypted_value, key_id} or {value}, visibility, selected_repository_ids, githost's `where`: kept sealed to the engine. 201 new, 204 changed; CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator: the org's id from the directory (1), auth's claim (1), the repositories checked in the directory (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/codespaces/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Forget it. 204: the org's id from the directory (1), auth's claim (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/codespaces/secrets/:secret_name/repositories",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "GitHub's {total_count, repositories} it's selected for: the org's id from the directory (1), auth's claim (1), the keys object (1), the directory's repositories (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/codespaces/secrets/:secret_name/repositories",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{selected_repository_ids}: exactly these. 204: the org's id from the directory (1), auth's claim (1), the directory (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/codespaces/secrets/:secret_name/repositories/:repository_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Add one. 204: the org's id from the directory (1), auth's claim (1), the directory (1), the keys object (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/codespaces/secrets/:secret_name/repositories/:repository_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Remove one. 204: the org's id from the directory (1), auth's claim (1), the keys object (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/codespaces/secrets",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {total_count, secrets}: names, dates and githost's `where`, never a value (secrets:write): directory repoByName (1), the Repo, which decides (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/codespaces/secrets/public-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {key_id, key}: the repository's Codespaces libsodium key: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/codespaces/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One secret, never its value (secrets:write): directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/codespaces/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{encrypted_value, key_id} or {value}, githost's `where`: kept sealed to the engine (secrets:write, a person who chose to). 201 new, 204 changed; 422 for CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON, an account's only: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/codespaces/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Forget it (secrets:write, a person who chose to). 204: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/user/claude-key",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
@@ -4710,6 +4924,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and records it, its guide read and its runner's job queued from the agent's queue, the names (1). 202 with `pending`; 200 for the same start asked again while its session is live.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One of the agent's sessions, as the list shows it: the agent by login (1), auth's GET /session/:id at its Account on the caller's seal (1), the people's names (1). auth decides who may read, as for the list. 404 for one it hasn't.",
   },
   {
     aspect: "principals",
@@ -4782,6 +5005,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 1,
     summary:
       "{next?}: a one-time URL (60 s) that signs the caller's container browser in as the agent, for pages only (docs/api/runners.md): auth's POST /browser/code at its own Account (1), which admits only the agent on that session's token while the session runs. 201 {url, expires_at}.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/web-session",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{next?}: a one-time URL (60 s) that signs a browser in as the caller, a person, made with their own full personal token alone: auth's POST /browser/code at their Account (1), which refuses any other credential. The web session ends no later than the token. 201 {url, expires_at}.",
   },
   {
     aspect: "principals",
@@ -5279,9 +5511,18 @@ const RUNNER_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/runner/claude",
     accepts: [raw],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The engine asking whether a container's agent may call Claude now, on its claim for that container alone, naming the call if it's a message ({call}; none to start a container): auth's POST /claude/spend at the owner (1), which answers the owner's key sealed to the engine, or why not.",
+      "The engine asking whether a container's agent may call Claude now, on its claim for that container alone, naming the call if it's a message ({call}; none to start a container): auth's POST /claude/spend at the owner (1), and beside it the owner's own codespace secret, CLAUDE_CODE_OAUTH_TOKEN else ANTHROPIC_API_KEY, from the owner's keys object (1), used only when auth's answer names the same owner. Answers the credential's box sealed to the engine and its name, and whose budget lets the call go (budgetId), or why not. Until cs-2b the old Claude key is the fallback. Or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/secrets",
+    accepts: [raw],
+    subrequests: 6,
+    summary:
+      "The codespace secrets an agent's container start gets, on the engine's claim for that container alone (codespace-secrets.md): auth's POST /runner/start-secrets at the owner (1; the agent, the person it answers to, its goal's repository, Remote Control), the directory for that repository (1), the repository's Repo (1; it counts only if the agent may write it as it stands), and the keys objects of the person, of the repository's organization and of the repository (1 each), the nearer level's name winning. {secrets: [{name, level, scope, box | null, standIn | null}], more}. A badly signed claim charges the limiter instead of the keys objects.",
   },
   {
     aspect: "runner",
@@ -5297,36 +5538,54 @@ const RUNNER_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/runner/claude-login",
     accepts: [raw],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The owner's Claude sign-in, sealed to the engine, for a container start that hasn't had it, and the lease. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+      "The person's Remote Control login (their REMOTE_CONTROL_CREDENTIALS_JSON, sealed to the engine) for a container start that hasn't had it, and the lease, on the engine's claim for that container alone: auth's standing at the owner (1), then the person's keys object (1). {kind: given, box, generation, until, personId}, held {until}, refused, or carry (the old store's login is to be moved first). Or the limiter (1) for a claim that doesn't verify.",
   },
   {
     aspect: "runner",
     method: "PUT",
     path: "/api/runner/claude-login",
     accepts: [raw],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "A refreshed sign-in, sealed, from the lease's holder: kept if it's later. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's PUT /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+      "A refreshed pair, sealed by the engine to the person's secret, from the lease's holder ({boot, generation, box, expiresAt}): written back into REMOTE_CONTROL_CREDENTIALS_JSON if later, keeping its version. auth's standing (1), then the person's keys object (1): held {until, kept}, reseeded {box, generation}, lost, gone, refused or carry. Or the limiter (1).",
   },
   {
     aspect: "runner",
     method: "POST",
     path: "/api/runner/claude-login/lease",
     accepts: [raw],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The sign-in's holder, still there: its lease renewed. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+      "The login's holder, still there ({boot, generation}): its lease renewed. auth's standing (1), then the person's keys object (1): held, reseeded (its person set it anew: the new login, once), lost, gone, refused (the lease let go) or carry. Or the limiter (1).",
   },
   {
     aspect: "runner",
     method: "DELETE",
     path: "/api/runner/claude-login/lease",
     accepts: [raw],
+    subrequests: 3,
+    summary:
+      "The login's holder lets its lease go ({boot}): auth's standing (1), then the person's keys object (1). Or the limiter (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude-login/carry",
+    accepts: [raw],
     subrequests: 2,
     summary:
-      "The sign-in's holder lets its lease go. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's DELETE /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+      "The one-time carry, step one ({boot}): the login auth's old store holds, sealed under the Claude ring, for the engine to re-seal into the person's secret, with whose it is (personId). Only while that person is a site administrator: auth's standing with carry (1). Or the limiter (1).",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/claude-login/carry",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "The one-time carry, step two ({boot, box}): the re-sealed login kept as the person's REMOTE_CONTROL_CREDENTIALS_JSON only when they keep none, at its old generation, with its lease when the caller's start holds it; then the old row forgotten. auth's standing with carry (1), the keys object's carry (1), auth's DELETE /claude-login/old (1). A refused claim stops at the first, with the limiter (1).",
   },
   {
     aspect: "runner",

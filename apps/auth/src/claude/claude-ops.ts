@@ -327,14 +327,21 @@ async function spend(
     Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, owner.accountId)
   )
     return { may: true, ownerId: owner.accountId, box: null, budgetId };
+  // No old key either: api refuses with this unless the owner has a codespace secret, which it reads beside this.
   if (key === undefined)
-    return refused(
-      "no-key",
-      "There's no Claude API key for this agent to run on: " +
+    return {
+      may: true,
+      ownerId: owner.accountId,
+      box: null,
+      budgetId,
+      noKey:
+        "There's no Claude credential for this agent to run on: " +
         (owner.type === "Organization"
-          ? "an owner of " + owner.login + " can add one in its settings"
-          : owner.login + " can add one in their settings"),
-    );
+          ? "an owner of " + owner.login
+          : owner.login) +
+        " can set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY as a Codespaces secret of " +
+        owner.login,
+    };
   return { may: true, ownerId: owner.accountId, box: key.box, budgetId };
 }
 

@@ -81,13 +81,6 @@ const spend = {
   match: ["may", "why"],
 } satisfies Fixture<null, Claude.Spend>;
 
-/** A stand-in seed: CLAUDE_LOGIN's digest, and a box that is no real seal. */
-const LOGIN_SEED = {
-  seed: "a".repeat(64),
-  box: "stand-in-box",
-  expiresAt: 1_000,
-} as const;
-
 const LOGIN_BOOT = "11111111-1111-4111-8111-111111111111";
 
 /** The engine's claim for the person's agent, which has no container runner in the replay. */
@@ -98,63 +91,31 @@ const ENGINE = {
   for: "agent",
 } as const;
 
-const loginAsk = {
-  name: "an agent with no container here isn't given the Claude login",
+const loginStanding = {
+  name: "an agent with no container here may not hold its person's login",
   method: "POST",
-  route: "/claude-login",
-  path: "/claude-login",
+  route: "/claude-login/standing",
+  path: "/claude-login/standing",
   account: "person",
   caller: ENGINE,
-  body: { seed: LOGIN_SEED, boot: LOGIN_BOOT },
+  body: { carry: false, boot: LOGIN_BOOT },
   status: 200,
-  answer: { kind: "refused" },
-  match: ["kind"],
-} satisfies Fixture<Claude.LoginAsk, Claude.LoginGiven>;
+  answer: { may: false, agent: null },
+  match: ["may", "agent"],
+} satisfies Fixture<Claude.LoginStandingAsk, Claude.LoginStanding>;
 
-const loginPut = {
-  name: "an agent with no container here can't put a refreshed Claude login",
-  method: "PUT",
-  route: "/claude-login",
-  path: "/claude-login",
-  account: "person",
-  caller: ENGINE,
-  body: {
-    seed: LOGIN_SEED,
-    boot: LOGIN_BOOT,
-    generation: 1,
-    box: "stand-in-box-refreshed",
-    expiresAt: 2_000,
-  },
-  status: 200,
-  answer: { kind: "refused" },
-  match: ["kind"],
-} satisfies Fixture<Claude.LoginPut, Claude.LoginHeld>;
-
-const loginRenew = {
-  name: "an agent with no container here can't renew the Claude login's lease",
-  method: "POST",
-  route: "/claude-login/lease",
-  path: "/claude-login/lease",
-  account: "person",
-  caller: ENGINE,
-  body: { seed: LOGIN_SEED, boot: LOGIN_BOOT, generation: 1 },
-  status: 200,
-  answer: { kind: "refused" },
-  match: ["kind"],
-} satisfies Fixture<Claude.LoginRenew, Claude.LoginHeld>;
-
-const loginRelease = {
-  name: "letting go of a Claude login lease nobody holds is no error",
+const loginForgetOld = {
+  name: "an agent with no container here can't forget the old store's login",
   method: "DELETE",
-  route: "/claude-login/lease",
-  path: "/claude-login/lease",
+  route: "/claude-login/old",
+  path: "/claude-login/old",
   account: "person",
   caller: ENGINE,
-  body: { boot: LOGIN_BOOT },
-  status: 204,
-  answer: null,
-  match: [],
-} satisfies Fixture<{ readonly boot: string }, null>;
+  body: null,
+  status: 403,
+  answer: { type: "forbidden" },
+  match: ["type"],
+} satisfies Fixture<null, unknown>;
 
 const loginHolding = {
   name: "a person with no Claude login kept is told so, and of no holder",
@@ -176,10 +137,8 @@ const CLAUDE_FIXTURES = {
   remove,
   spend,
   loginHolding,
-  loginAsk,
-  loginPut,
-  loginRenew,
-  loginRelease,
+  loginStanding,
+  loginForgetOld,
 };
 
 export { CLAUDE_FIXTURES };

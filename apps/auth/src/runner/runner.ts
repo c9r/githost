@@ -162,6 +162,21 @@ interface RunnerCapacity {
 }
 
 /** POST /runner/verify's answer: runner claims for its RunnerQueue, and whose it is. */
+/**
+ * POST /runner/start-secrets's answer, to api for the engine: the agent the container's claim names, its
+ * owner, and what its start's codespace secrets are chosen by (Session.StartOf, read at the agent now).
+ */
+interface RunnerStartSecrets {
+  readonly agentId: number;
+  readonly ownerId: number;
+  readonly personId: number;
+  /** Who caps its role, nearest first (Session.StartOf). */
+  readonly chain: readonly number[];
+  readonly repo: string | null;
+  readonly remoteControl: boolean;
+  readonly remoteControlBy: number | null;
+}
+
 interface RunnerVerified {
   /** The runner claims (lib's claims, iss auth), audience the runner's RunnerQueue. */
   readonly seal: string;
@@ -314,6 +329,7 @@ export type {
   RunnerCreateBody as CreateBody,
   RunnerCreated as Created,
   RunnerCapacity as Capacity,
+  RunnerStartSecrets as StartSecrets,
   RunnerVerified as Verified,
   RunnerContainer as Container,
   RunnerPickBody as PickBody,

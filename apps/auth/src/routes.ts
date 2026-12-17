@@ -145,7 +145,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 0,
     summary:
-      "{session, next?}: a one-time code (60 s) for the agent's own running session to sign its container's browser in with (docs/api/runners.md). Only the agent itself on that session's token (credential `session`). {code, expiresAt}; 403 anyone else, 409 a session that isn't running, 422 a `next` that isn't a path on this site.",
+      "{session, next?}: a one-time code (60 s) for the agent's own running session to sign its container's browser in with (docs/api/runners.md). Only the agent itself on that session's token (credential `session`). {code, expiresAt}; 403 anyone else, 409 a session that isn't running, 422 a `next` that isn't a path on this site. With no session: a person's own web sign-in link, made with their full personal token on their own bare seal and nothing else (403), bound to that token; `next` as for an agent: a path on this site, \"/\" when absent, else 422. Its making is in the audit log.",
   },
   {
     aspect: "credential",
@@ -510,7 +510,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 3,
     summary:
-      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2), or one with an allotment to a `to` with no budget of its own. Its grant stays; once it arrives, `to`'s choice, if a person made one, reaches it. Its allotment goes with it: this account's totals and headroom stay as they are. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
+      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2). Its grant stays; once it arrives, `to`'s choice, if a person made one, reaches it. A budget of its own goes with it; without one, it spends from `to`'s from then on. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
   },
   {
     aspect: "tree",
@@ -556,7 +556,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["mcp"], "agents"), service(["api"], "admin")],
     subrequests: 3,
     summary:
-      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside; a person's grant is their choice (#105), recorded with it, which holds against every agent's write after it and reaches the agents it made (tree/narrow). Or an agent above it in its chain (its Account, 1), or another agent of its owner with agents: write (DeputyOps: its Tenant and Account, 2), on its full credential or a session's: grants don't nest, so it narrows or widens past its own, adding only what lies within the choice a person made for this agent and for itself, if any (403 `chosen`). Never the agent itself, a person's session token or a connector. Recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
+      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside; a person's grant is their choice (#105), recorded with it, which holds against every agent's write after it and reaches the agents it made (tree/narrow). Or an agent above it in its chain (its Account, 1), or another agent of its owner with agents: write (DeputyOps: its Tenant and Account, 2), on its full credential or a session's: grants don't nest, so it narrows or widens past its own, adding only what lies within the choice a person made for this agent and for itself, if any (403 `chosen`). Never the agent itself, a person's session token or a connector. Recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after), with `chosen`, the person's choice the backup kept, put back as it was; `chosen` from anyone else is 422. The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",
@@ -691,6 +691,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "The engine's claim for one agent's container, signed for this call, to runner claims for its RunnerQueue.",
   },
   {
+    aspect: "codespaces",
+    method: "POST",
+    path: "/codespaces/claim",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "{write, name?}: may the caller read or change this account's Codespaces secrets: the person itself or an org owner, on a full credential (whichMembers, 1); CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON only from a site administrator (their Account, 1), the second only at a person's account. {token, by}: auth's `codespaces` claim for this account, for its keys object.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runner/start-secrets",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "What the container's start gets codespace secrets by, for api on the engine's claim for that container alone: the agent, its owner, and at the agent (GET /session/start-of, 1) the person it answers to, its goal's repository and Remote Control. 404 unless it's this account's own live agent with a container runner, live and not stopped.",
+  },
+  {
     aspect: "claude",
     method: "PUT",
     path: "/claude-key",
@@ -738,38 +756,20 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "claude",
     method: "POST",
-    path: "/claude-login",
+    path: "/claude-login/standing",
     accepts: [service(["engine"], "container")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The owner's claude.ai sign-in (sealed to the engine), for the engine's claim for one opted-in agent's container, once per container start ({seed, boot}), with a 5-minute lease: {kind: given, box, generation, until}. The agent's standing is read at it (GET /session/ends, 1): its own account's, live, a container runner, not stopped or retired, Remote Control on. {kind: held, until} while another container start holds it, the same agent's included (never who); {kind: refused} otherwise, or for a boot given it already. A new CLAUDE_LOGIN (seed's digest) re-seeds first: the pair replaced, a new generation, the lease let go.",
-  },
-  {
-    aspect: "claude",
-    method: "PUT",
-    path: "/claude-login",
-    accepts: [service(["engine"], "container")],
-    subrequests: 1,
-    summary:
-      "A refreshed pair from the container start holding `generation`'s lease ({seed, boot, generation, box, expiresAt}), kept only if it expires later; the lease renewed: {kind: held, until, kept}. Standing as POST /claude-login (GET /session/ends, 1). {kind: lost} when the caller doesn't hold that generation's lease; {kind: refused} when it may not hold the sign-in, which lets its lease go.",
-  },
-  {
-    aspect: "claude",
-    method: "POST",
-    path: "/claude-login/lease",
-    accepts: [service(["engine"], "container")],
-    subrequests: 1,
-    summary:
-      "The container start holding `generation`'s lease, still there ({seed, boot, generation}): its lease renewed, {kind: held, until, kept: false}. Standing as POST /claude-login (GET /session/ends, 1), so a stop or Remote Control turned off cuts the holder here: {kind: refused}, its lease let go. {kind: lost} after a re-seed or once another agent took the lapsed lease.",
+      "May the agent the engine's claim names hold its person's Remote Control login now ({carry, boot}): its own account's, live, a container runner, not stopped or retired, and its Remote Control turned on by the person it answers to (GET /session/ends, 1). {may: true, agentId, personId, old, carry} or {may: false, agent: {agentId, personId} | null}. With `carry` and this account's old store holding a login: that login, sealed under the Claude ring, its generation, and its lease when the caller's start holds it, only while its person is a site administrator (isSiteAdminId, 1).",
   },
   {
     aspect: "claude",
     method: "DELETE",
-    path: "/claude-login/lease",
+    path: "/claude-login/old",
     accepts: [service(["engine"], "container")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The container start in the body ({boot}) of the agent the engine's claim names lets go of the sign-in's lease, if it holds it; 204 either way.",
+      "The old store's login, once carried into its person's codespace secret, is forgotten: for the container agent that may hold it (GET /session/ends, 1); 403 otherwise. 204.",
   },
   {
     aspect: "runner",
@@ -845,6 +845,33 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "GET",
+    path: "/machine/:op",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 4,
+    summary:
+      "A person in the agent's machine (program#394): whoever may steer it (mayRun, an administrator's check 1), a person only, and only the login's person where it runs on a Claude login; its running session's runner's queue carries it to the container (1). A shell is a WebSocket passed through as it comes.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/machine/wake",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 3,
+    summary:
+      "Wake an asleep agent's machine for a visit, not the agent (program#394): by GET /machine's rule (an administrator's check never: chain membership 1), its runner's queue gets an `open` job (1), which boots its container and serves githostd's door without starting a session. 202.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
+    path: "/machine/file",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 4,
+    summary:
+      "A file put into the agent's machine, by the same rule: its body streamed through its runner's queue (1).",
+  },
+  {
+    aspect: "session",
     method: "POST",
     path: "/session/wake",
     accepts: [principal, service(FRONTS, "session")],
@@ -903,6 +930,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [runner],
     subrequests: 0,
     summary: "The live session's token, for the runner that holds it.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/start-of",
+    accepts: [service(["auth"], "start-secrets")],
+    subrequests: 0,
+    summary:
+      "For its owner's POST /runner/start-secrets alone: the person the agent answers to, its open session's goal repository and Remote Control (Session.StartOf). 404 when revoked, retired, stopped or with no session open.",
   },
   {
     aspect: "session",
@@ -1526,7 +1562,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     subrequests: 2,
     redirects: ["/signin"],
     summary:
-      "The agent's browser sign-in, from that page only (Origin): the code traded at the agent's Account (POST /browser/sessions, 1) for a browser session, the session cookie set (its credential `browser`, pages only, while the session runs, at most 12 hours), and the browser on to the code's `next`. A used, expired or stopped code goes to /signin?error=agent_code; a post from elsewhere, /signin?error=cross_site.",
+      "A browser sign-in, from that page only (Origin): the code traded at its Account (POST /browser/sessions, 1) for a session (a person's: a web session opened by the token that made the link, ending with it), the session cookie set (its credential `browser`, pages only, while the session runs, at most 12 hours), and the browser on to the code's `next`. A used, expired or stopped code goes to /signin?error=agent_code; a post from elsewhere, /signin?error=cross_site.",
   },
   {
     method: "GET",

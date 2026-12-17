@@ -90,15 +90,38 @@ export interface KeySet {
   readonly shared: Readonly<Record<string, string>>;
 }
 
-export function makeKeys(): KeySet {
+/**
+ * A seal key's id. Without an instance, `k<n>` (local runs and tests). For an instance, `k<n>_<instance>_<8
+ * hex>`: unique to the generation that made it, so a seal signed by another instance's keys, or by a
+ * stray plan's, is refused as "The seal's key isn't one this Worker lists", which says what happened,
+ * rather than "The seal's signature doesn't verify", which reads as a forgery (githost.ai, 2026-12-17
+ * 11:08). Within CLAIMS_KID: `[A-Za-z0-9._-]`, at most 64 characters.
+ */
+export function sealKid(n: number, instance?: string): string {
+  if (instance === undefined) return `k${String(n)}`;
+  const name = instance.replace(/[^A-Za-z0-9.-]/g, "-").slice(0, 40);
+  return `k${String(n)}_${name}_${randomBytes(4).toString("hex")}`;
+}
+
+/** A seal kid's number and instance, or undefined for a kid of neither form. */
+export function readSealKid(
+  kid: string,
+): { n: number; instance: string | undefined } | undefined {
+  const m = /^k(\d+)(?:_([A-Za-z0-9.-]+)_[0-9a-f]{8})?$/.exec(kid);
+  if (m === null) return undefined;
+  return { n: Number(m[1]), instance: m[2] };
+}
+
+/** The key set. `instance` names the instance a plan makes it for: its seal kids say so (sealKid). */
+export function makeKeys(instance?: string): KeySet {
   const service: Partial<Record<Role, string>> = {};
   const servicePublic: Partial<Record<Role, Record<string, PublicJwk>>> = {};
   for (const r of ISSUERS) {
-    const k = ed25519Ring();
+    const k = ed25519Ring(sealKid(1, instance));
     service[r] = JSON.stringify(k.ring);
     servicePublic[r] = k.public;
   }
-  const principal = ed25519Ring();
+  const principal = ed25519Ring(sealKid(1, instance));
   const vapid = vapidKeysSync();
   const claude = x25519Ring();
   const saved = x25519Ring();

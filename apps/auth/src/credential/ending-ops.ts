@@ -418,6 +418,7 @@ export {
   carryStep,
   hear,
   list,
+  personOf,
   schedule,
   tell,
   wake,

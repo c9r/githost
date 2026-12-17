@@ -37,6 +37,7 @@ import * as BillingSql from "../billing/billing-sql.ts";
 import * as BudgetDomain from "../budget/budget-domain.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as ClaudeDomain from "../claude/claude-domain.ts";
+import * as CodespacesOps from "../codespaces/codespaces-ops.ts";
 import * as ClaudeSql from "../claude/claude-sql.ts";
 import * as ConnectorDomain from "../connector/connector-domain.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
@@ -407,6 +408,15 @@ class AccountDomain extends DurableObject<Env> {
         return await RunnerDomain.postVerify(access);
       case "POST /runner/container":
         return await RunnerDomain.postContainer(access);
+      case "POST /codespaces/claim":
+        return AccountOps.json(
+          await CodespacesOps.claim(
+            access,
+            CodespacesOps.parseClaim(await AccountOps.readJson(request)),
+          ),
+        );
+      case "POST /runner/start-secrets":
+        return await RunnerDomain.postStartSecrets(access);
       case "PUT /claude-key":
         return await ClaudeDomain.putKey(access, request);
       case "GET /claude-key":
@@ -417,14 +427,10 @@ class AccountDomain extends DurableObject<Env> {
         return await ClaudeDomain.postSpend(access, request);
       case "GET /claude-login":
         return await ClaudeDomain.getLogin(access);
-      case "POST /claude-login":
-        return await ClaudeDomain.postLogin(access, request);
-      case "PUT /claude-login":
-        return await ClaudeDomain.putLogin(access, request);
-      case "POST /claude-login/lease":
-        return await ClaudeDomain.renewLogin(access, request);
-      case "DELETE /claude-login/lease":
-        return await ClaudeDomain.releaseLogin(access, request);
+      case "POST /claude-login/standing":
+        return await ClaudeDomain.postLoginStanding(access, request);
+      case "DELETE /claude-login/old":
+        return await ClaudeDomain.deleteOldLogin(access);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":
@@ -439,6 +445,12 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.putGoal(access, request);
       case "PUT /session/role":
         return await SessionDomain.putRole(access, request);
+      case "GET /machine/:op":
+        return await SessionDomain.machine(access, params["op"] ?? "", request);
+      case "PUT /machine/file":
+        return await SessionDomain.machine(access, "file", request);
+      case "POST /machine/wake":
+        return await SessionDomain.postMachineWake(access);
       case "POST /session/wake":
         return await SessionDomain.postWake(access);
       case "POST /session/undo":
@@ -457,6 +469,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postMod(access, request);
       case "GET /session/ends":
         return SessionDomain.getEnds(access);
+      case "GET /session/start-of":
+        return SessionDomain.getStartOf(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
       case "POST /session/disk":
