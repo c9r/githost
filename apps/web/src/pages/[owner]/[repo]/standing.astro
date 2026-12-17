@@ -19,21 +19,55 @@ import Said from "../../../components/standing/Said.astro";
 import Spent from "../../../components/standing/Spent.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { titleOf } from "../../../lib/board-order";
-import { agentShown, issuePath, plural, pullPath, relativeWords, repoParam } from "../../../lib/format";
+import {
+  agentShown,
+  issuePath,
+  plural,
+  pullPath,
+  relativeWords,
+  repoParam,
+} from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { boardPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import type { User } from "../../../lib/collab";
 import { readStanding } from "../../../lib/standing/read";
 import { runOf } from "../../../lib/standing/run";
-import { orderWords, type NamedIssue } from "../../../lib/standing/standing";
+import {
+  awayGroups,
+  orderWords,
+  type NamedIssue,
+} from "../../../lib/standing/standing";
 
 const name = repoParam(Astro.params);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
-const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? ""));
+const data = await load(Astro, () =>
+  readStanding(Astro.locals.services, found, name.split("/")[0] ?? ""),
+);
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, pulls, who, named, mayRead, closedCard, asked, issueTitle } = data;
+const {
+  first,
+  tied,
+  rows,
+  also,
+  quiet,
+  revoked,
+  away,
+  assuming,
+  assumingYours,
+  words,
+  putBy,
+  putByViewer,
+  unranked,
+  pulls,
+  who,
+  named,
+  mayRead,
+  closedCard,
+  asked,
+  issueTitle,
+} = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -44,55 +78,144 @@ const ON_CARD = 2;
 const ALSO = 4;
 const OPEN = 4;
 /** Who's in a fold, by name, so nobody is only a number. */
-const names = (ids: readonly number[]) => [...new Set(ids.map((id) => { const u = who(id); return u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login) : u.login; }))].join(", ");
+const names = (ids: readonly number[]) =>
+  [
+    ...new Set(
+      ids.map((id) => {
+        const u = who(id);
+        return u.type === "Bot"
+          ? agentShown(u.login, u.agent_owner?.login)
+          : u.login;
+      }),
+    ),
+  ].join(", ");
 
 const folded = assuming.slice(OPEN);
 /** Of what the viewer asked, how many show before the rest fold. */
 const ASKED = 3;
-const askedShown = (a: (typeof asked)[number]) => ({ asked: a, href: issuePath(name, a.issue), title: issueTitle(a.issue), agents: a.agents.map(({ agentId, ...x }) => ({ agent: who(agentId), ...x })), restart: (u: User) => (u.agent_owner?.login !== undefined && u.agent_owner.login === Astro.locals.me?.name ? "/agents/stopped" : undefined) });
+const askedShown = (a: (typeof asked)[number]) => ({
+  asked: a,
+  href: issuePath(name, a.issue),
+  title: issueTitle(a.issue),
+  agents: a.agents.map(({ agentId, ...x }) => ({ agent: who(agentId), ...x })),
+  restart: (u: User) =>
+    u.agent_owner?.login !== undefined &&
+    u.agent_owner.login === Astro.locals.me?.name
+      ? "/agents/stopped"
+      : undefined,
+});
 
+/** The viewer's own agents counted nowhere else here, by where they say they are; a few, then the Agents page. */
+const AWAY = 8;
+const elsewhere = awayGroups(
+  away
+    .slice(0, AWAY)
+    .map((a) => ({
+      name: agentShown(who(a.agentId).login, who(a.agentId).agent_owner?.login),
+      repo: a.repo,
+    })),
+);
 /** How much of the board is in order, whenever some open card isn't. */
 const inOrder = orderWords(rows.length, rows.length + unranked);
-const by = putBy === null || putBy.who === null ? null : putByViewer ? "You" : putBy.who.login;
+const by =
+  putBy === null || putBy.who === null
+    ? null
+    : putByViewer
+      ? "You"
+      : putBy.who.login;
 const ready = pulls.length;
 /** The board's open cards, keyed as the Repo keeps what was spent on each. */
-const spendCards = rows.map((r) => ({ key: `:${r.card.path}`, title: r.card.title, path: r.card.path }));
+const spendCards = rows.map((r) => ({
+  key: `:${r.card.path}`,
+  title: r.card.title,
+  path: r.card.path,
+}));
 const signedIn = Astro.locals.services.viewerId !== null;
-const nothing = rows.length === 0 && also.length === 0 && quiet.length === 0 && revoked.length === 0 && ready === 0 && asked.length === 0;
+const nothing =
+  rows.length === 0 &&
+  also.length === 0 &&
+  quiet.length === 0 &&
+  revoked.length === 0 &&
+  ready === 0 &&
+  asked.length === 0;
 /** Where a status's issue is read, and what to call it; null when the viewer can't read it. */
 const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   if (i === null || !mayRead(i.repoId)) return null;
   const where = i.repoId === found.repoId ? name : i.repo;
   const done = closedCard(i);
   return "path" in i
-    ? { href: issueFilePath(where, i.path), text: title ?? done?.title ?? i.path.slice(i.path.lastIndexOf("/") + 1), where: where === name ? null : where, closed: done !== undefined }
-    : { href: issuePath(where, i.number), text: title ?? done?.title ?? `#${i.number}`, where: where === name ? null : where, closed: done !== undefined };
+    ? {
+        href: issueFilePath(where, i.path),
+        text: title ?? done?.title ?? i.path.slice(i.path.lastIndexOf("/") + 1),
+        where: where === name ? null : where,
+        closed: done !== undefined,
+      }
+    : {
+        href: issuePath(where, i.number),
+        text: title ?? done?.title ?? `#${i.number}`,
+        where: where === name ? null : where,
+        closed: done !== undefined,
+      };
 };
 ---
-<Layout title={`Where the work stands · ${found.detail.name}`} repo={{ name, tab: "overview", detail: found.detail, openPulls: found.openPulls }}>
+
+<Layout
+  title={`Where the work stands · ${found.detail.name}`}
+  repo={{
+    name,
+    tab: "overview",
+    detail: found.detail,
+    openPulls: found.openPulls,
+  }}
+>
   <div class="st">
     <header class="st-head">
       <h1>Where the work stands</h1>
       {first !== null && (
         <p class="st-lede ink-links">
-          {by !== null && putBy !== null
-            ? <>{by} put <a href={issueFilePath(name, first.path)}>{first.title}</a> first, {relativeWords(putBy.at)}.</>
-            : <>First on the board is <a href={issueFilePath(name, first.path)}>{first.title}</a>.</>}
+          {by !== null && putBy !== null ? (
+            <>
+              {by} put{" "}
+              <a href={issueFilePath(name, first.path)}>{first.title}</a> first,{" "}
+              {relativeWords(putBy.at)}.
+            </>
+          ) : (
+            <>
+              First on the board is{" "}
+              <a href={issueFilePath(name, first.path)}>{first.title}</a>.
+            </>
+          )}
           {inOrder !== null && <> {inOrder}</>}
           {words !== null && <> {words}</>}
         </p>
       )}
       {first !== null && unranked > 0 && (
-        <p class="st-order ink-links"><a href={boardPath(name)}>Change the order on the board</a>.</p>
+        <p class="st-order ink-links">
+          <a href={boardPath(name)}>Change the order on the board</a>.
+        </p>
       )}
       {tied.length > 0 && (
-        <p class="st-lede ink-links">{tied.map((c, i) => <>{i > 0 && (i === tied.length - 1 ? " and " : ", ")}<a href={issueFilePath(name, c.path)}>{c.title}</a></>)} share first place on the board.</p>
+        <p class="st-lede ink-links">
+          {tied.map((c, i) => (
+            <>
+              {i > 0 && (i === tied.length - 1 ? " and " : ", ")}
+              <a href={issueFilePath(name, c.path)}>{c.title}</a>
+            </>
+          ))}{" "}
+          share first place on the board.
+        </p>
       )}
-      {data.pending && <p class="hint" role="status">The latest push is still being read. Reload in a moment.</p>}
+      {data.pending && (
+        <p class="hint" role="status">
+          The latest push is still being read. Reload in a moment.
+        </p>
+      )}
     </header>
 
     {nothing && (
-      <Blankslate icon="project" title="Nothing here yet">When there's a card on <a href={boardPath(name)}>the board</a>, or an agent says what it's on, it shows here.</Blankslate>
+      <Blankslate icon="project" title="Nothing here yet">When there's a card on{" "}
+        <a href={boardPath(name)}>the board</a>, or an agent says what it's on,
+        it shows here.</Blankslate>
     )}
 
     {shown.length > 0 && (
@@ -102,44 +225,118 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           {shown.map((r) => (
             <li class="st-card">
               <div class="st-card-head">
-                <a class="item-title" href={issueFilePath(name, r.card.path)}>{r.card.title}</a>
+                <a class="item-title" href={issueFilePath(name, r.card.path)}>
+                  {r.card.title}
+                </a>
                 <span class="st-state">{titleOf(r.card.column)}</span>
               </div>
-              {r.on.slice(0, ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} run={runOf(o.said)} />)}
+              {r.on.slice(0, ON_CARD).map((o) => (
+                <Said
+                  agent={who(o.agentId)}
+                  text={o.said.text}
+                  at={o.said.at}
+                  run={runOf(o.said)}
+                />
+              ))}
               {r.on.length > ON_CARD && (
                 <details class="st-rest">
-                  <summary>{r.on.length - ON_CARD} more on it: {names(r.on.slice(ON_CARD).map((o) => o.agentId))}</summary>
-                  <div class="st-rest-in">{r.on.slice(ON_CARD).map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} run={runOf(o.said)} />)}</div>
+                  <summary>
+                    {r.on.length - ON_CARD} more on it:{" "}
+                    {names(r.on.slice(ON_CARD).map((o) => o.agentId))}
+                  </summary>
+                  <div class="st-rest-in">
+                    {r.on.slice(ON_CARD).map((o) => (
+                      <Said
+                        agent={who(o.agentId)}
+                        text={o.said.text}
+                        at={o.said.at}
+                        run={runOf(o.said)}
+                      />
+                    ))}
+                  </div>
                 </details>
               )}
               {r.assigned.length > 0 && (
-                <p class="meta-line">Assigned to {r.assigned.map((a, i) => { const account = named(a); return <>{i > 0 && ", "}<Who name={account?.login ?? a} kind={account?.kind ?? "unknown"} link={account !== undefined} saidFor={account?.kind === "agent" ? account.login.split("/")[0] : undefined} size={16} /></>; })}</p>
+                <p class="meta-line">
+                  Assigned to{" "}
+                  {r.assigned.map((a, i) => {
+                    const account = named(a);
+                    return (
+                      <>
+                        {i > 0 && ", "}
+                        <Who
+                          name={account?.login ?? a}
+                          kind={account?.kind ?? "unknown"}
+                          link={account !== undefined}
+                          saidFor={
+                            account?.kind === "agent"
+                              ? account.login.split("/")[0]
+                              : undefined
+                          }
+                          size={16}
+                        />
+                      </>
+                    );
+                  })}
+                </p>
               )}
             </li>
           ))}
         </ol>
-        {unlisted > 0 && <p class="st-more"><a href={boardPath(name)}>{plural(unlisted, "more card")} on the board</a></p>}
+        {unlisted > 0 && (
+          <p class="st-more">
+            <a href={boardPath(name)}>
+              {plural(unlisted, "more card")} on the board
+            </a>
+          </p>
+        )}
       </section>
     )}
 
     {assuming.length > 0 && (
       <section class="st-sec" aria-labelledby="assuming-h">
-        <h2 id="assuming-h">{assumingYours ? "What your agents are assuming" : "What the agents are assuming"}</h2>
+        <h2 id="assuming-h">
+          {assumingYours
+            ? "What your agents are assuming"
+            : "What the agents are assuming"}
+        </h2>
         <ul class="sheet">
           {assuming.slice(0, OPEN).map((a) => (
-            <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}>
+            <li
+              class="st-card"
+              id={`said-${a.agentId}-${a.said.id}-${a.index}`}
+            >
               <Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>
-                {a.card !== null && <p class="meta-line ink-links">For <a href={issueFilePath(name, a.card.path)}>{a.card.title}</a></p>}
+                {a.card !== null && (
+                  <p class="meta-line ink-links">
+                    For{" "}
+                    <a href={issueFilePath(name, a.card.path)}>
+                      {a.card.title}
+                    </a>
+                  </p>
+                )}
               </Said>
             </li>
           ))}
         </ul>
         {assuming.length > OPEN && (
           <details class="st-rest">
-            <summary>{folded.length} more, from {names(folded.map((a) => a.agentId))}</summary>
+            <summary>
+              {folded.length} more, from {names(folded.map((a) => a.agentId))}
+            </summary>
             <ul class="sheet">
               {folded.map((a) => (
-                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed /></li>
+                <li
+                  class="st-card"
+                  id={`said-${a.agentId}-${a.said.id}-${a.index}`}
+                >
+                  <Said
+                    agent={who(a.agentId)}
+                    text={a.text}
+                    at={a.said.at}
+                    assumed
+                  />
+                </li>
               ))}
             </ul>
           </details>
@@ -151,18 +348,35 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
       <section class="st-sec" aria-labelledby="asked-h">
         <h2 id="asked-h">What you asked them</h2>
         <ul class="sheet">
-          {asked.slice(0, ASKED).map((a) => <li class="st-card"><Asked {...askedShown(a)} /></li>)}
+          {asked.slice(0, ASKED).map((a) => (
+            <li class="st-card">
+              <Asked {...askedShown(a)} />
+            </li>
+          ))}
         </ul>
         {asked.length > ASKED && (
           <details class="st-rest">
             <summary>{asked.length - ASKED} more</summary>
-            <ul class="sheet">{asked.slice(ASKED).map((a) => <li class="st-card"><Asked {...askedShown(a)} /></li>)}</ul>
+            <ul class="sheet">
+              {asked.slice(ASKED).map((a) => (
+                <li class="st-card">
+                  <Asked {...askedShown(a)} />
+                </li>
+              ))}
+            </ul>
           </details>
         )}
       </section>
     )}
     {/* Money is a second question about the same work: after the board and the guesses (design-head). */}
-    {signedIn && <Spent server:defer repoId={found.repoId} name={name} cards={spendCards} />}
+    {signedIn && (
+      <Spent
+        server:defer
+        repoId={found.repoId}
+        name={name}
+        cards={spendCards}
+      />
+    )}
 
     {ready > 0 && (
       <section class="st-sec" aria-labelledby="ready-h">
@@ -170,9 +384,30 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
         <ul class="sheet">
           {pulls.map((p) => (
             <li class="st-card">
-              <a class="item-title" href={pullPath(name, p.number)}>{p.title}</a>
-              <p class="meta-line"><Who name={p.author.login} kind={p.author.type} size={16} forWhom={p.author.agent_owner?.login} /> · <Time at={p.updatedAt} /> · ready to review</p>
-              {p.assuming.length > 0 && <p class="st-rests">{agentShown(p.author.login, p.author.agent_owner?.login)} is assuming: {p.assuming.map((a, i) => <>{i > 0 && " "}<Belief text={a.text} /></>)}</p>}
+              <a class="item-title" href={pullPath(name, p.number)}>
+                {p.title}
+              </a>
+              <p class="meta-line">
+                <Who
+                  name={p.author.login}
+                  kind={p.author.type}
+                  size={16}
+                  forWhom={p.author.agent_owner?.login}
+                />{" "}
+                · <Time at={p.updatedAt} /> · ready to review
+              </p>
+              {p.assuming.length > 0 && (
+                <p class="st-rests">
+                  {agentShown(p.author.login, p.author.agent_owner?.login)} is
+                  assuming:{" "}
+                  {p.assuming.map((a, i) => (
+                    <>
+                      {i > 0 && " "}
+                      <Belief text={a.text} />
+                    </>
+                  ))}
+                </p>
+              )}
             </li>
           ))}
         </ul>
@@ -184,39 +419,140 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
         <h2 id="also-h">{shown.length > 0 ? "Also under way" : "Under way"}</h2>
         {also.length > 0 && (
           <ul class="sheet">
-            {also.slice(0, ALSO).map((a) => { const to = linkOf(a.said.issue, a.card?.title); return (
-              <li class="st-card">
-                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at} run={runOf(a.said)}>
-                  {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}{to.closed && ", which is closed"}</p>}
-                </Said>
-              </li>
-            ); })}
+            {also.slice(0, ALSO).map((a) => {
+              const to = linkOf(a.said.issue, a.card?.title);
+              return (
+                <li class="st-card">
+                  <Said
+                    agent={who(a.agentId)}
+                    text={a.said.text}
+                    at={a.said.at}
+                    run={runOf(a.said)}
+                  >
+                    {to !== null && (
+                      <p class="meta-line ink-links">
+                        <a href={to.href}>{to.text}</a>
+                        {to.where !== null && <> in {to.where}</>}
+                        {to.closed && ", which is closed"}
+                      </p>
+                    )}
+                  </Said>
+                </li>
+              );
+            })}
           </ul>
         )}
         {also.length > ALSO && (
           <details class="st-rest">
-            <summary>{also.length - ALSO} more, from {names(also.slice(ALSO).map((a) => a.agentId))}</summary>
+            <summary>
+              {also.length - ALSO} more, from{" "}
+              {names(also.slice(ALSO).map((a) => a.agentId))}
+            </summary>
             <ul class="sheet">
-            {also.slice(ALSO).map((a) => { const to = linkOf(a.said.issue, a.card?.title); return (
-              <li class="st-card">
-                <Said agent={who(a.agentId)} text={a.said.text} at={a.said.at} run={runOf(a.said)}>
-                  {to !== null && <p class="meta-line ink-links"><a href={to.href}>{to.text}</a>{to.where !== null && <> in {to.where}</>}{to.closed && ", which is closed"}</p>}
-                </Said>
-              </li>
-            ); })}
+              {also.slice(ALSO).map((a) => {
+                const to = linkOf(a.said.issue, a.card?.title);
+                return (
+                  <li class="st-card">
+                    <Said
+                      agent={who(a.agentId)}
+                      text={a.said.text}
+                      at={a.said.at}
+                      run={runOf(a.said)}
+                    >
+                      {to !== null && (
+                        <p class="meta-line ink-links">
+                          <a href={to.href}>{to.text}</a>
+                          {to.where !== null && <> in {to.where}</>}
+                          {to.closed && ", which is closed"}
+                        </p>
+                      )}
+                    </Said>
+                  </li>
+                );
+              })}
             </ul>
           </details>
         )}
         {quiet.length > 0 && (
-          <p class="st-quiet">No word yet from {quiet.map((a, i) => { const u = who(a.agentId); return <>{i > 0 && ", "}<Who name={u.login} kind={u.type} size={16} saidFor={u.agent_owner?.login} /></>; })}.</p>
+          <p class="st-quiet">
+            No word yet from{" "}
+            {quiet.map((a, i) => {
+              const u = who(a.agentId);
+              return (
+                <>
+                  {i > 0 && ", "}
+                  <Who
+                    name={u.login}
+                    kind={u.type}
+                    size={16}
+                    saidFor={u.agent_owner?.login}
+                  />
+                </>
+              );
+            })}
+            .
+          </p>
         )}
-        {revoked.map((a) => { const u = who(a.agentId); return (
-          <p class="st-quiet ink-links"><Who name={u.login} kind={u.type} size={16} saidFor={u.agent_owner?.login} /> is revoked, and {a.cards.length > ON_CARD ? <>{a.cards.length} open cards are</> : <>{a.cards.map((c, i) => <>{i > 0 && " and "}<a href={issueFilePath(name, c.path)}>{c.title}</a></>)} {a.cards.length === 1 ? "is" : "are"}</>} still assigned to it.</p>
-        ); })}
+        {revoked.map((a) => {
+          const u = who(a.agentId);
+          return (
+            <p class="st-quiet ink-links">
+              <Who
+                name={u.login}
+                kind={u.type}
+                size={16}
+                saidFor={u.agent_owner?.login}
+              />{" "}
+              is revoked, and{" "}
+              {a.cards.length > ON_CARD ? (
+                <>{a.cards.length} open cards are</>
+              ) : (
+                <>
+                  {a.cards.map((c, i) => (
+                    <>
+                      {i > 0 && " and "}
+                      <a href={issueFilePath(name, c.path)}>{c.title}</a>
+                    </>
+                  ))}{" "}
+                  {a.cards.length === 1 ? "is" : "are"}
+                </>
+              )}{" "}
+              still assigned to it.
+            </p>
+          );
+        })}
       </section>
     )}
 
-    <p class="st-more ink-links"><a href="/agents">Agents</a>, and what each one is doing.</p>
+    {elsewhere.length > 0 && (
+      <p class="st-more ink-links">
+        Your other agents aren't on this board:{" "}
+        {elsewhere.map((g, i) => (
+          <>
+            {i > 0 && "; "}
+            {g.names.map((n, j) => (
+              <>
+                {j > 0 && (j === g.names.length - 1 ? " and " : ", ")}
+                {n}
+              </>
+            ))}
+            {g.repo === null ? (
+              g.names.length === 1 ? (
+                ", which hasn't named an issue"
+              ) : (
+                ", which haven't named an issue"
+              )
+            ) : (
+              <>, in {g.repo}</>
+            )}
+          </>
+        ))}
+        {away.length > AWAY && <>, and {away.length - AWAY} more</>}.
+      </p>
+    )}
+    <p class="st-more ink-links">
+      <a href="/agents">Agents</a>, and what each one is doing.
+    </p>
   </div>
 </Layout>
 <style>
