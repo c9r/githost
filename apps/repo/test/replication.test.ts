@@ -462,6 +462,7 @@ describe("replication: recording", () => {
         "refs/land/lock",
         "refs/land/queue/001797492570882-githost-plat-record",
         "refs/locks/battery-large",
+        "refs/heads/ended/githost/zones/20261217T101508Z",
         "refs/heads/main",
         "refs/tags/v1",
       ])

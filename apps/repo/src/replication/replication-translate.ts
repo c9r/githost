@@ -64,13 +64,15 @@ const OPEN_PULL_EVENTS: ReadonlySet<Events.Def["type"]> = new Set([
 ]);
 
 /**
- * Whether a push to `ref` goes to the feed: a branch or a tag. Migrations feed/0006 and views/0012
- * took the rest out of the rows from before, in the same terms.
+ * Whether a push to `ref` goes to the feed: a branch or a tag, but not the runner's ended/* branches,
+ * where it keeps a stopped session's unpushed work. Migrations feed/0006 and views/0012, then
+ * feed/0007 and views/0013, took the rest out of the rows from before, in the same terms.
  */
 function feedRef(ref: unknown): boolean {
   return (
     typeof ref === "string" &&
-    (ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/"))
+    ((ref.startsWith("refs/heads/") && !ref.startsWith("refs/heads/ended/")) ||
+      ref.startsWith("refs/tags/"))
   );
 }
 

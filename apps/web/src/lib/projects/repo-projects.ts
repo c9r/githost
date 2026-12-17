@@ -23,6 +23,7 @@ import * as ProjectsClient from "@githost/repo/projects-client";
 import * as RecordClient from "@githost/repo/record-client";
 import * as TenantClient from "@githost/repo/tenant";
 import { viewerCan } from "../can";
+import { projectHref } from "../format";
 import { failure } from "../collab-forms";
 import { cursorAt, type CursorAt } from "../cursor-trail";
 import { load } from "../page";
@@ -77,11 +78,8 @@ export function tabHref(repo: string, text: string): string {
     : `${projectsPath(repo)}?${new URLSearchParams({ query: t })}`;
 }
 
-/** A Project's page: GitHub's, under its owner's kind. */
-export const projectHref = (
-  p: Pick<DirectoryProject, "ownerType" | "ownerLogin" | "number">,
-): string =>
-  `/${p.ownerType === "Organization" ? "orgs" : "users"}/${encodeURIComponent(p.ownerLogin)}/projects/${p.number}`;
+/** A Project's page (lib/format.ts), where the Projects tab has always found it. */
+export { projectHref };
 
 /** The folder a Project is the board of, when it's in this repository: its path; else undefined. */
 export function folderHere(

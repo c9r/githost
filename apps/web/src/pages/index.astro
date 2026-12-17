@@ -17,7 +17,7 @@ import Who from "../components/Who.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
 import type { AskedDecisions, GitEvent } from "../lib/api";
-import { HOME_PULLS, firstRunOf, readHome } from "../lib/home/read";
+import { firstRunOf, readHome } from "../lib/home/read";
 import type { AgentSaid } from "../lib/home/agents";
 import { onCard } from "../lib/home/order";
 import type { HomeRow } from "../lib/home/row";
@@ -37,15 +37,30 @@ const home = await readHome(services);
 type Row = HomeRow;
 const rows: Row[] = [...home.rows];
 
-// Ready for you: a pull request you may review, not yours, that waits on a review rather than its
-// author; then what you approved and may merge. Drafts, conflicts and failing checks are their
-// authors' to see to, so they aren't here (the pull request list has them).
+// Ready for you, newest first and a few at most: what was asked of you (a review requested, a
+// mention: the decisions asked), what you approved and may merge, and a pull request that waits on
+// a review, by an agent you answer for or in a repository you work in. Not every pull request you
+// could review: someone who reads every repository would get every scratch trial (walker,
+// 2026-12-17). Drafts, conflicts and failing checks are their authors' to see to, so they aren't
+// here (the pull request list has them).
 const canDecide = (r: Row) => me !== null && r.author !== me.name && (me.admin || me.kind === "admin" || r.canReview);
 const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
 const merges = (r: Row) => r.mergeable === "clean" || r.mergeable === "fast-forward";
 const open = rows.filter((r) => r.queue === null && !r.draft && r.mergeable !== "conflict" && failingRequired(r).length === 0);
-const toMerge = open.filter((r) => merges(r) && r.state === "approved" && r.myVerdict === "approve" && canDecide(r));
-const toReview = open.filter((r) => !toMerge.includes(r) && r.myVerdict !== "reject" && r.waitingOn?.kind !== "author" && canDecide(r));
+const READY_SHOWN = 6;
+const myAgents = new Set(home.agents.map((a) => home.who(a.agentId).login));
+// The repositories the person works in: those their agents' words name, and those where they or
+// their agents acted in the feed Home reads. A scratch repository nobody here touched isn't one.
+const worksIn = new Set([
+  ...home.agents.flatMap((a) => (a.said?.issue !== undefined && a.said.issue !== null ? [a.said.issue.repo] : [])),
+  ...home.events.filter((e) => e.agent === me?.name || myAgents.has(e.agent)).map((e) => e.repo),
+]);
+const byNewest = (a: Row, b: Row) => b.updatedAt - a.updatedAt;
+const mergeable = open.filter((r) => merges(r) && r.state === "approved" && r.myVerdict === "approve" && canDecide(r)).sort(byNewest);
+const reviewable = open.filter((r) => !mergeable.includes(r) && (myAgents.has(r.author) || worksIn.has(r.repo)) && r.myVerdict !== "reject" && r.waitingOn?.kind !== "author" && canDecide(r)).sort(byNewest);
+const toMerge = mergeable.slice(0, READY_SHOWN);
+const toReview = reviewable.slice(0, Math.max(0, READY_SHOWN - toMerge.length));
+const readyMore = mergeable.length + reviewable.length - toMerge.length - toReview.length;
 const asked: AskedDecisions = home.asked;
 const readyCount = asked.total + toReview.length + toMerge.length;
 
@@ -100,6 +115,8 @@ function stateOf(now: AgentSaid["now"]): { words: string; tone: "quiet" | "atten
 const AGENTS_SHOWN = 20;
 const byLogin = new Map<string, GitEvent[]>();
 for (const e of events) if (e.kind === "agent") byLogin.set(e.agent, [...(byLogin.get(e.agent) ?? []), e]);
+/** An agent's owner from its login (`owner/name`), where nothing else says it: one rule for every row. */
+const ownerOfLogin = (login: string): string | undefined => (login.includes("/") ? login.slice(0, login.indexOf("/")) : undefined);
 type AgentRow = { login: string; owner: string | undefined; said: AgentSaid["said"]; now: AgentSaid["now"]; acts: ReturnType<typeof actsOf>; repos: string[]; last: number };
 const listed = new Set<string>();
 const agentRows: AgentRow[] = [];
@@ -109,12 +126,12 @@ for (const a of home.agents) {
   listed.add(u.login);
   const mine = byLogin.get(u.login) ?? [];
   const last = Math.max(a.said?.at ?? 0, ...mine.map((e) => e.at));
-  agentRows.push({ login: u.login, owner: u.agent_owner?.login, said: a.said, now: a.now, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last });
+  agentRows.push({ login: u.login, owner: u.agent_owner?.login ?? ownerOfLogin(u.login), said: a.said, now: a.now, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last });
 }
 for (const [login, mine] of byLogin) {
   if (listed.has(login)) continue;
   const owner = mine.map((e) => (e as GitEvent & { on_behalf_of?: { login: string } | string | null }).on_behalf_of).map((o) => (typeof o === "string" ? o : o?.login)).find((o) => o !== undefined);
-  agentRows.push({ login, owner, said: null, now: null, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last: Math.max(...mine.map((e) => e.at)) });
+  agentRows.push({ login, owner: owner ?? ownerOfLogin(login), said: null, now: null, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last: Math.max(...mine.map((e) => e.at)) });
 }
 const moved = (r: AgentRow) => (r.said !== null && since(r.said.at)) || r.acts.length > 0 || (r.now !== null && since(r.now.at) && stateOf(r.now) !== null);
 // Every agent that has said what it's on stays, so each row carries its status in its own words; what's
@@ -122,7 +139,7 @@ const moved = (r: AgentRow) => (r.said !== null && since(r.said.at)) || r.acts.l
 const active = agentRows.filter((r) => r.said !== null || r.acts.length > 0 || moved(r)).sort((a, b) => (moved(a) !== moved(b) ? Number(moved(b)) - Number(moved(a)) : b.last - a.last));
 const shown = active.slice(0, AGENTS_SHOWN);
 /** The agents whose newest words are about a card of the order: who's on it, in their own words below. */
-const onIt = (repoId: number, c: Parameters<typeof onCard>[2]) => agentRows.filter((r) => onCard(r.said, repoId, c));
+const onIt = (c: Parameters<typeof onCard>[1]) => agentRows.filter((r) => onCard(r.said, c));
 // Whom an agent acts for, said only where it isn't obvious (lib/format.ts ownerObvious): an agent of
 // githost's, working in githost's repositories, is its name alone.
 const saidFor = (r: AgentRow) => (r.owner === undefined || ownerObvious(r.owner, r.said?.issue?.repo ?? r.repos[0], me) || r.repos.every((x) => ownerObvious(r.owner ?? "", x, me)) ? undefined : r.owner);
@@ -235,19 +252,19 @@ const back = "/";
               </li>
             ))}
           </ul>
-          {(asked.total > asked.items.length || home.truncated) && <p class="hint">Showing the first of them; <a href={pullsPath()}>all pull requests</a> has every one{home.truncated ? ` (Home reads the ${HOME_PULLS} waiting longest)` : ""}.</p>}
+          {(asked.total > asked.items.length || readyMore > 0) && <p class="hint">Showing the newest; <a href={pullsPath()}>all pull requests</a> has every one.</p>}
         </section>
       )}
 
       {home.orders.map((o) => (
-        <section aria-labelledby={`order-${o.repoId}`} class="hm-sec">
-          <div class="sec-head"><h2 id={`order-${o.repoId}`}>What comes first{home.orders.length > 1 && <span class="hm-in"> in {o.repo}</span>}</h2><a class="see-all" href={`${repoPath(o.repo)}/standing`}>{home.orders.length > 1 ? "Where it stands" : `Where ${o.repo} stands`}</a></div>
+        <section aria-labelledby={`order-${o.key}`} class="hm-sec">
+          <div class="sec-head"><h2 id={`order-${o.key}`}>What comes first{home.orders.length > 1 && <span class="hm-in"> in {o.name}</span>}</h2><a class="see-all" href={o.href}>{home.orders.length > 1 ? "The whole order" : `The whole order in ${o.name}`}</a></div>
           <ol class="sheet hm-order">
-            {o.cards.map((c, i) => { const on = onIt(o.repoId, c); return (
+            {o.cards.map((c, i) => { const on = onIt(c); return (
               <li class="item-row hm-card">
                 <span class="hm-rank" aria-hidden="true">{i + 1}</span>
                 <div class="item-main">
-                  <p class="hm-card-head"><a class="item-title" href={c.number !== null ? issuePath(o.repo, c.number) : issueFilePath(o.repo, c.path)}>{c.title}</a>{c.state !== null && <span class="hm-card-state">{c.state}</span>}</p>
+                  <p class="hm-card-head"><a class="item-title" href={c.href}>{c.title}</a>{c.state !== undefined && <span class="hm-card-state">{c.state}</span>}</p>
                   <p class="meta-line">{on.length > 0
                     ? <>{on.map((r, j) => <>{j > 0 && ", "}<a class="hm-on" href={accountPath(r.login, "agent")} title={r.login}>{agentShown(r.login, r.owner)}</a></>)} {on.length === 1 ? "is" : "are"} on it</>
                     : c.assignees.length > 0 ? <>Assigned to {c.assignees.map((a) => a.split("/").at(-1) ?? a).join(", ")}</> : <>Nobody's on this yet</>}</p>
@@ -255,7 +272,7 @@ const back = "/";
               </li>
             ); })}
           </ol>
-          {o.more > 0 && <p class="hint">{plural(o.more, "more open card")} in the order. <a href={`${repoPath(o.repo)}/standing`}>See the whole order</a>.</p>}
+          {o.more !== undefined && o.more > 0 && <p class="hint">{plural(o.more, "more open card")} in the order. <a href={o.href}>See the whole order</a>.</p>}
         </section>
       ))}
 

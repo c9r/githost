@@ -1,4 +1,4 @@
-// Home's reads: the open pull requests (longest waiting first) across every repository the viewer reads, the feed since
+// Home's reads: the open pull requests (newest first) across every repository the viewer reads, the feed since
 // they last looked, and their feed marker, on repo's merged reads and the Inbox; what the agents the
 // viewer answers for said last (./agents.ts); and the people and repositories these name, from the
 // directory in one batch each.
@@ -6,7 +6,7 @@
 // Bounds, in subrequests: 6 (reviews, events, the marker, the decisions asked; people,
 // repositories), plus 1 when decisions are asked (which of their repositories the viewer still
 // reads: a card from one they've lost isn't shown, as main's list skipped it), plus at most
-// 1 + HOME_OWNERS for the agents' words, plus ORDER_REPOS boards for the top of the order, plus 2 on a first run (the viewer's repositories and
+// 1 + HOME_OWNERS for the agents' words, plus ORDER_REPOS + ORDERS_SHOWN for the top of the order (./order.ts: which Projects the named issues are on, then each order read), plus 2 on a first run (the viewer's repositories and
 // agents), asked only when nothing is ready for them; then the feed's older pages, back toward the
 // marker (./feed.ts): at most 4, and only as many as the page's budget leaves after what's still
 // to come. The depth gives way, never the budget.
@@ -23,7 +23,13 @@ import {
 } from "../events/read";
 import { HOME_EVENTS, feedSince } from "./feed";
 import { agentsSaid, HOME_OWNERS, type AgentSaid } from "./agents";
-import { ORDER_REPOS, orderRepos, readOrders, type Order } from "./order";
+import {
+  ORDER_REPOS,
+  ORDERS_SHOWN,
+  orderRepos,
+  readOrders,
+  type Order,
+} from "./order";
 import { homeRow, type HomeRow } from "./row";
 import {
   cardOf,
@@ -92,7 +98,8 @@ export async function readHome(s: Services): Promise<Home> {
       q: null,
       cursor: null,
       limit: HOME_PULLS,
-      sort: "waiting",
+      // Newest first: Ready for you shows a few, the newest (index.astro).
+      sort: "updated",
     }),
     readEvents(s, ask),
     feedSeen(s),
@@ -109,7 +116,13 @@ export async function readHome(s: Services): Promise<Home> {
   });
   const askedIn = [...new Set(held.map(({ entry }) => entry.repoId))];
   const after =
-    2 + (askedIn.length > 0 ? 1 : 0) + 1 + HOME_OWNERS + ORDER_REPOS + 2;
+    2 +
+    (askedIn.length > 0 ? 1 : 0) +
+    1 +
+    HOME_OWNERS +
+    ORDER_REPOS +
+    ORDERS_SHOWN +
+    2;
   const feed = await feedSince(
     first,
     seen,

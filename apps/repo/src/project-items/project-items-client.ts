@@ -6,7 +6,14 @@ import type { DomainStub } from "@githost/lib/domain-fetch";
 import { fetchDomain, formatAuthorization } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import type * as Projects from "../projects/projects.ts";
-import type * as ProjectItemsSql from "./project-items-sql.ts";
+import {
+  PROJECTS_OF_MAX,
+  type ItemStatus,
+  type Listed,
+  type ListedPage,
+  type Membership,
+  type ProjectHolding,
+} from "./project-items.ts";
 
 interface ProjectItemsAccess {
   readonly RepoDomain: { getByName(name: string): DomainStub };
@@ -19,7 +26,7 @@ async function join(
   access: ProjectItemsAccess,
   repoId: number,
   number: number,
-  m: ProjectItemsSql.Membership,
+  m: Membership,
 ): Promise<Projects.JoinAnswer> {
   const res = await fetchDomain(
     access.RepoDomain.getByName("r" + String(repoId)),
@@ -45,7 +52,7 @@ async function status(
   m: {
     readonly projectId: number;
     readonly itemId: number;
-    readonly status: ProjectItemsSql.ItemStatus;
+    readonly status: ItemStatus;
   },
 ): Promise<void> {
   const res = await fetchDomain(
@@ -76,7 +83,7 @@ async function list(
   repoId: number,
   number: number,
   q: { readonly first: number; readonly after: number },
-): Promise<ProjectItemsSql.ListedPage> {
+): Promise<ListedPage> {
   const res = await fetchDomain(
     access.RepoDomain.getByName("r" + String(repoId)),
     "https://repo.local/project-items/" +
@@ -88,7 +95,25 @@ async function list(
     { method: "GET", headers: formatAuthorization(access.token) },
   );
   if (!res.ok) throw await fromHttpErrorResponse(res);
-  return res.json<ProjectItemsSql.ListedPage>();
+  return res.json<ListedPage>();
+}
+
+/** `GET /project-items/projects`: which Projects the issues `numbers` (≤ 20) are items of, most first. */
+async function projectsOf(
+  access: {
+    readonly RepoDomain: { getByName(name: string): DomainStub };
+    readonly token: string | undefined;
+  },
+  repoId: number,
+  numbers: readonly number[],
+): Promise<readonly ProjectHolding[]> {
+  const res = await fetchDomain(
+    access.RepoDomain.getByName("r" + String(repoId)),
+    "https://repo.local/project-items/projects?numbers=" + numbers.join(","),
+    { method: "GET", headers: formatAuthorization(access.token) },
+  );
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  return (await res.json<{ projects: readonly ProjectHolding[] }>()).projects;
 }
 
 /** `PUT` (a folder `path`) or `DELETE` (null) `/project-items/folders/:projectId`. */
@@ -150,8 +175,19 @@ async function leave(
   await res.text();
 }
 
-type Listed = ProjectItemsSql.Listed;
-type ListedPage = ProjectItemsSql.ListedPage;
-
-export type { ProjectItemsAccess as Access, Listed, ListedPage };
-export { folder, join, leave, list, status, writes };
+export type {
+  ProjectItemsAccess as Access,
+  Listed,
+  ListedPage,
+  ProjectHolding,
+};
+export {
+  PROJECTS_OF_MAX,
+  folder,
+  join,
+  leave,
+  list,
+  projectsOf,
+  status,
+  writes,
+};
