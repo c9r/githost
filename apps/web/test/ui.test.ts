@@ -2746,7 +2746,8 @@ void describe("server rendering", () => {
     // An agent with whom it acts for after it reads by its own name (design-head); alone, as an
     // assignee, by its full one.
     assert.match(page, />builder-1<\/a>/);
-    assert.match(page, /Assigned to builder-1 for ada\./);
+    // Whom it's assigned to is the sidebar's: the head no longer says it again under "Next".
+    assert.doesNotMatch(page, /Assigned to builder-1 for ada\./);
     // Participants says whom the agent acts for below its name, so the name is its own too.
     assert.match(
       page,

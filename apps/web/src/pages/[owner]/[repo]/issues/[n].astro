@@ -33,11 +33,28 @@ import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as name
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
+import * as SaidClient from "@githost/repo/said-client";
+import Said from "../../../../components/standing/Said.astro";
 import { commitPath, issuePath, newIssuePath, plural, pullPath, repoParam, repoPath } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { linkedPulls } from "../../../../lib/linked";
 import TitleText from "../../../../components/TitleText.astro";
+
+/** What agents said on this issue: how many are read, and how many agents are shown. */
+const SAID_READ = 30;
+const SAID_SHOWN = 4;
+/** Each agent's newest status on the issue, newest first, never a removed one. */
+function onIt(list: { readonly statuses: readonly { readonly agentId: number; readonly at: number; readonly text: string; readonly assuming: readonly string[]; readonly removed: unknown }[] } | null) {
+  const seen = new Set<number>();
+  return (list?.statuses ?? [])
+    .filter((x) => {
+      const newest = !seen.has(x.agentId);
+      seen.add(x.agentId);
+      return newest && x.removed === null && x.text !== "";
+    })
+    .slice(0, SAID_SHOWN);
+}
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
@@ -71,9 +88,14 @@ const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER))
 // (…/issues/:n/page, 1); each menu narrowed by what was typed in its filter (…/issues/:n/lists, 1
 // each, only then); then, in parallel, the people it names (1), its bodies as HTML (at most 3), and
 // which other repositories its cross-references come from the viewer reads (1, only when there
-// are any). At most 10.
+// are any). Beside the conversation, what agents said they were on that named this issue (1), so
+// the reader meets who is on it in their own words, one step from a status to its issue. At most 11.
 const data = await load(Astro, async () => {
-  const page = await onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter }));
+  const [page, said] = await Promise.all([
+    onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter })),
+    // The page stands without them: a refusal or a failure leaves the section out.
+    onRepo(s, "repo issue statuses", (a) => SaidClient.list(a, found.repoId, { of: { kind: "issue", number: num }, before: null, limit: SAID_READ })).catch(() => null),
+  ]);
   if (page.issue.isPull) return pullPath(name, num);
   // An issue file's number: the file's page, drawn here at its number, as a numbered issue's is.
   if (page.issue.file !== undefined) return { file: page.issue.file.path };
@@ -83,7 +105,7 @@ const data = await load(Astro, async () => {
   const byMilestone = menuQ.milestones === menuQ.labels ? byLabel : byOther;
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
   const [who, html, readable] = await Promise.all([
-    named(s, [...issueIds(page.issue), ...timelineIds(page.timeline)]),
+    named(s, [...issueIds(page.issue), ...timelineIds(page.timeline), ...onIt(said).map((x) => x.agentId)]),
     bodies(s, place, [page.issue.body, ...comments.map((c) => c.body)]),
     readableNames(s, sourceRepoIds(page.timeline, found.repoId)),
   ]);
@@ -95,6 +117,7 @@ const data = await load(Astro, async () => {
     readable,
     html: new Map(comments.map((c, i): [number, string | undefined] => [c.commentId, html[i + 1]])),
     issueHtml: html[0],
+    said: onIt(said),
   };
 });
 if (data instanceof Response) return data;
@@ -186,16 +209,26 @@ const open = issue.state === "open";
             <NextBand tone="progress" icon="git-pull-request">
               <span>Linked pull request: <a href={pullPath(name, moving[0].src.number)}>{moving[0].src.title} <span class="muted">#{moving[0].src.number}</span></a> by {moving[0].by}.{alsoMoving !== undefined ? <> Also mentioned in #{alsoMoving.src.number} by {alsoMoving.by}.</> : moving.length > 2 ? <> {moving.length - 1} more pull requests mention it.</> : null}</span>
             </NextBand>
-          ) : assigned.length ? (
-            <NextBand tone="author" icon="person"><span>Assigned to {names(issue.assignees.map(said))}.</span></NextBand>
-          ) : (
-            <NextBand tone="idle" icon="issue-opened"><span>No one assigned.</span></NextBand>
-          ))}
+          ) : null)}
           <div class="btn-group item-head-acts">
             {can.can_edit.ok && <Button size="sm" href={`${here}?edit=1`}>Edit</Button>}
             {me !== null && <Button size="sm" href={newIssuePath(name)}>New issue</Button>}
           </div>
         </div>
+      )}
+      {data.said.length > 0 && (
+        <section class="on-it" aria-labelledby="on-it-h">
+          <h2 id="on-it-h" class="on-it-h">What they say they're on</h2>
+          <ul class="on-it-list">
+            {data.said.map((x) => (
+              <li>
+                <Said agent={data.who(x.agentId)} text={x.text} at={x.at}>
+                  {x.assuming.length > 0 && <p class="on-it-assuming"><span class="muted">Assuming:</span> {x.assuming.join("; ")}</p>}
+                </Said>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     </header>
@@ -234,3 +267,11 @@ const open = issue.state === "open";
     </div>
   </div>
 </Layout>
+<style>
+  /* Who is on it, in their own words: under the title, before the conversation, quiet enough that the
+     words lead. Each agent's newest status that named this issue, with its age. */
+  .on-it { display: grid; gap: var(--space-2); }
+  .on-it-h { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .on-it-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); max-width: 48rem; }
+  .on-it-assuming { font-size: var(--text-sm); overflow-wrap: anywhere; }
+</style>
