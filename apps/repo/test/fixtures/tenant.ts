@@ -37,6 +37,7 @@ const personRepoEntry: Directory.RepoEntry = {
   lastPush: null,
   refs: 0,
   openPulls: 0,
+  archived: false,
   role: null,
 };
 
@@ -439,6 +440,7 @@ const TENANT_FIXTURES = {
           lastPush: null,
           refs: 0,
           openPulls: 0,
+          archived: false,
           role: "read",
         },
       ],

@@ -105,6 +105,7 @@ function entry(
         : { accountId: r.lastPushId, ref: r.lastPushRef },
     refs: r.refs,
     openPulls: r.openPulls,
+    archived: r.archived === 1,
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
 }

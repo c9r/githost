@@ -328,6 +328,7 @@ void describe("a public repository's entry", () => {
     lastPush: { accountId: 5, ref: "refs/heads/main" },
     refs: 2,
     openPulls: 1,
+    archived: false,
   };
   const stored = (d1: SqliteD1): unknown => {
     const [r] = d1.db
@@ -342,8 +343,10 @@ void describe("a public repository's entry", () => {
     const { d1, w } = fresh();
     await indexFacts(w, [{ ...base, entry }]);
     assert.deepEqual(stored(d1), entry);
-    await indexFacts(w, [{ ...base, stateV: 2, entry: { ...entry, refs: 3 } }]);
-    assert.deepEqual(stored(d1), { ...entry, refs: 3 });
+    await indexFacts(w, [
+      { ...base, stateV: 2, entry: { ...entry, refs: 3, archived: true } },
+    ]);
+    assert.deepEqual(stored(d1), { ...entry, refs: 3, archived: true });
     await indexFacts(w, [{ ...base, stateV: 3, visSeq: 3, public: false }]);
     assert.equal(stored(d1), null);
     await indexFacts(w, [{ ...base, stateV: 4, visSeq: 4, entry }]);

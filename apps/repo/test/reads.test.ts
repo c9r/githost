@@ -337,6 +337,7 @@ describe("the merged reads", () => {
           lastPush: null,
           refs: 0,
           openPulls: 0,
+          archived: false,
         },
       ]);
     };
@@ -385,6 +386,7 @@ describe("the merged reads", () => {
           lastPush: { accountId: A.member, ref: "refs/heads/main" },
           refs: 1,
           openPulls: 0,
+          archived: false,
         },
       ]);
     };
@@ -1469,6 +1471,7 @@ describe("the merged reads", () => {
       lastPush: null,
       refs: 1,
       openPulls: 0,
+      archived: false,
     });
     // The newer push leads within a tier, whichever Tenant holds it.
     await deliver(A.member, { kind: "repo", id: 611 }, [facts(611, 100, null)]);
@@ -1653,6 +1656,7 @@ describe("a search ranked by relevance (rank=bm25)", () => {
       lastPush: null,
       refs: 1,
       openPulls: 0,
+      archived: false,
     },
   });
 
@@ -1748,6 +1752,7 @@ describe("the merge", () => {
     lastPush: null,
     refs: 0,
     openPulls: 0,
+    archived: false,
     role: "read" as const,
   });
 

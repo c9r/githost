@@ -399,12 +399,14 @@ function entryOf(text: string | null): PublicEntry | null {
   const lastPush: unknown = Reflect.get(v, "lastPush");
   const refs: unknown = Reflect.get(v, "refs");
   const openPulls: unknown = Reflect.get(v, "openPulls");
+  const archived: unknown = Reflect.get(v, "archived");
   if (
     !isInt(ownerId) ||
     !(parentId === null || isInt(parentId)) ||
     !isInt(updatedAt) ||
     !isInt(refs) ||
-    !isInt(openPulls)
+    !isInt(openPulls) ||
+    !(archived === undefined || typeof archived === "boolean")
   )
     return null;
   let push: PublicEntry["lastPush"] = null;
@@ -415,5 +417,14 @@ function entryOf(text: string | null): PublicEntry | null {
       return null;
     push = { accountId, ref };
   }
-  return { ownerId, parentId, updatedAt, lastPush: push, refs, openPulls };
+  // Absent from a row written before the store kept it: not archived, as the Tenant's default.
+  return {
+    ownerId,
+    parentId,
+    updatedAt,
+    lastPush: push,
+    refs,
+    openPulls,
+    archived: archived ?? false,
+  };
 }

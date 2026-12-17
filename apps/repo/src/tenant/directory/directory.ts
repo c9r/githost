@@ -39,6 +39,11 @@ interface RepoEntry {
   /** How many of its pull requests are open. */
   readonly openPulls: number;
   /**
+   * Archived (Repo's settings.archived, from repo/facts): read-only, and nobody is to be asked
+   * anything there, a review or otherwise. False until facts say otherwise.
+   */
+  readonly archived: boolean;
+  /**
    * The reader's role by the one rule: the lowest over the principal and each link of its chain,
    * before an agent's grant narrows what it may do. Null for a service reading every repository,
    * and for a signed-out reader.

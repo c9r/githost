@@ -9900,6 +9900,7 @@ describe("repository facts, and the updated and pushed orders", () => {
     lastPush: null,
     refs: 0,
     openPulls: 0,
+    archived: false,
   });
 
   /** The names of person's page of the org's repositories, and its next cursor. */
@@ -10048,6 +10049,26 @@ describe("repository facts, and the updated and pushed orders", () => {
     ).toEqual({ acked: 3, refused: [] });
     expect((await page("sort=pushed")).ids).toEqual([]);
   });
+
+  it("marks an entry archived when the repository is archived, and clears it when it's unarchived", async () => {
+    const stream = { kind: "repo" as const, id: REPOS.orgRepo };
+    expect((await page("sort=pushed")).first).toMatchObject({
+      repoId: REPOS.orgRepo,
+      archived: false,
+    });
+    await deliver(t(), stream, [
+      { ...facts(2, REPOS.orgRepo, null, 10), archived: true },
+    ]);
+    expect((await page("sort=pushed")).first).toMatchObject({
+      repoId: REPOS.orgRepo,
+      archived: true,
+    });
+    await deliver(t(), stream, [facts(3, REPOS.orgRepo, null, 11)]);
+    expect((await page("sort=pushed")).first).toMatchObject({
+      repoId: REPOS.orgRepo,
+      archived: false,
+    });
+  });
 });
 
 describe("search facts", () => {
@@ -10088,6 +10109,7 @@ describe("search facts", () => {
     lastPush: null,
     refs: 1,
     openPulls: 0,
+    archived: false,
   });
 
   it("writes a Tenant's public repositories to its fact store, and follows them", async () => {

@@ -290,6 +290,8 @@ interface RepoFactsEvent extends StreamEventBase {
   readonly refs: number;
   /** How many pull requests are open. */
   readonly openPulls: number;
+  /** Repo's settings.archived; an event recorded before Repo sent it reads false (ingest-ops). */
+  readonly archived: boolean;
 }
 
 /**

@@ -388,6 +388,33 @@ describe("replication: recording", () => {
     ]);
   });
 
+  it("sends the facts with archived after archiving, and cleared after unarchiving", async () => {
+    const out = await withRepo((access) => {
+      const { sql } = access.context;
+      const edit = (archived: boolean): void => {
+        const current = RepoSql.select(sql);
+        if (current === undefined) throw new Error("no repository");
+        RepoSql.update(sql, current, { settings: { archived } }, T0);
+        RecordEvent.event(
+          access.context,
+          {
+            type: "repo.edited",
+            actor: null,
+            subject: { kind: "repo", id: String(repo.repoId) },
+            payload: {},
+          },
+          T0,
+        );
+      };
+      edit(true);
+      edit(false);
+      return ReplicationSql.selectPending(sql, DEST, 0, parseEvent);
+    });
+    expect(
+      out.map((e) => (e.type === "repo/facts" ? e.archived : e.type)),
+    ).toEqual([true, false]);
+  });
+
   it("sends the facts from the ref-write door for every writer, the merge queue's too, and pushed_at only for a push", async () => {
     const out = await withRepo((access) => {
       const A = "a".repeat(40);

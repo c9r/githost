@@ -375,6 +375,7 @@ const entry = (
   lastPush: null,
   refs: 0,
   openPulls: 0,
+  archived: false,
   role,
 });
 
