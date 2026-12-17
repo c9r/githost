@@ -751,8 +751,17 @@ export async function agentProfile(
     });
   /** Its activity: its home's where the home answers the viewer, the merged reads' otherwise. */
   const feedOf = async (cursor: string | null): Promise<FeedRead> => {
+    if (cursor === null && tab === "overview") {
+      // The overview's newest page shows its work, with no live feed to follow, so it needs no tail:
+      // its home's alone, the merged reads' only where the home refuses the viewer (1, or 2).
+      const h = await unlessRefused(homeActivity(null));
+      if (h !== null)
+        return { events: h.events, cursor: h.cursor, tail: null, home: true };
+      const m = await mergedActivity(null);
+      return { events: m.events, cursor: m.cursor, tail: null, home: false };
+    }
     if (cursor === null) {
-      // The newest page: both at once, the merged reads' for its tail.
+      // The Activity tab's newest page: both at once, the merged reads' for its live tail.
       const [h, m] = await Promise.all([
         unlessRefused(homeActivity(null)),
         mergedActivity(null),
