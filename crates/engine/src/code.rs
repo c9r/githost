@@ -187,13 +187,39 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
                         None | Some(Value::Null) => vec![],
                         Some(v) => serde_json::from_value(v.clone())?,
                     };
-                    let fenced = if unreadable.is_empty() {
+                    // In a fork, packs borrowed from a repository its writer can't read: fenced out too,
+                    // but for what the fork's last scan reached (`reach`), its own history.
+                    let lent: Vec<String> = match o.get("lent") {
+                        None | Some(Value::Null) => vec![],
+                        Some(v) => serde_json::from_value(v.clone())?,
+                    };
+                    let view_without = |out: &dyn Fn(&String) -> bool| -> Res<View> {
+                        let others: Vec<String> = packs.iter().filter(|k| !out(k)).cloned().collect();
+                        View::of(cfg, repo, &others)
+                    };
+                    let fenced = if unreadable.is_empty() && lent.is_empty() {
                         None
                     } else {
-                        let others: Vec<String> = packs.iter().filter(|k| !unreadable.contains(k)).cloned().collect();
-                        Some(View::of(cfg, repo, &others)?)
+                        Some(view_without(&|k| unreadable.contains(k) || lent.contains(k))?)
                     };
                     let fence = fenced.as_ref().map(|v| api::open(v.dir())).transpose()?;
+                    let reach = match o.get("reach").and_then(Value::as_str) {
+                        Some(k) if !lent.is_empty() => Some(k.to_owned()),
+                        _ => None,
+                    };
+                    let wider = match (&reach, &fenced) {
+                        (Some(_), Some(_)) => Some(view_without(&|k| unreadable.contains(k))?),
+                        _ => None,
+                    };
+                    let judge = match (&reach, &fenced) {
+                        (Some(k), Some(v)) => Some(Judge::of(cfg, repo, v, &Readable { reach: Some(k.clone()), fresh: Vec::new(), ids: Vec::new() })?),
+                        _ => None,
+                    };
+                    let wide = wider.as_ref().map(|v| api::open(v.dir())).transpose()?;
+                    let lent_reach = match (&wide, &judge) {
+                        (Some(w), Some(j)) => Some((w, j)),
+                        _ => None,
+                    };
                     api::refused_for_tokens(super::make::make(cfg, repo, &g, fence.as_ref(), lent_reach, o))?
                 } else {
                     api::refused_for_tokens(api::merge(cfg, repo, g, o, max_objects))?
@@ -279,7 +305,7 @@ fn view_for(cfg: &Cfg, repo: &str, action: &str, o: &Value, packs: &[String], la
 /// Every full object id a code body names, outside the fields that aren't the read's (its packs,
 /// grants and write key). Actions take ids whole (`ObjectId::from_hex`), never by prefix.
 fn named_ids(o: &Value, out: &mut Vec<ObjectId>) {
-    const NOT_READ: [&str; 7] = ["packs", "lazy", "unreadable", "egress_grants", "write", "key", "repo"];
+    const NOT_READ: [&str; 9] = ["packs", "lazy", "unreadable", "lent", "reach", "egress_grants", "write", "key", "repo"];
     match o {
         Value::String(s) if s.len() == 40 => {
             if let Ok(id) = ObjectId::from_hex(s.as_bytes()) {

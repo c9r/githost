@@ -1417,7 +1417,7 @@ function ask(
   access: Keys.ContextAccess,
   body: Keys.AskBody & Keys.Owner,
   now: number,
-): Keys.Ask {
+): Keys.Asked {
   const { context } = access;
   const { sql, storage } = context;
   const agentId = actingFor(access);
@@ -1448,7 +1448,7 @@ function ask(
           String(Keys.MAX_ASKS) +
           " asks waiting already: ask again once one is answered",
       );
-    return KeysSql.putAsk(sql, {
+    const asked = KeysSql.putAsk(sql, {
       agentId,
       ownerId: body.ownerId,
       name: body.name,
@@ -1456,6 +1456,26 @@ function ask(
       why: body.why,
       askedAt: now,
     });
+    return {
+      ask: asked,
+      again,
+      // A person's key of that name: they're the first to ask. An agent's is given only by that agent.
+      saver:
+        held !== undefined && held.saverHome === null ? held.savedBy : null,
+    };
+  });
+}
+
+/** PUT /asks/:id/told: who Repo told of the ask, kept so its answer settles their lines. */
+function told(
+  access: Keys.ContextAccess,
+  id: number,
+  people: readonly Keys.Told[],
+): void {
+  const { sql, storage } = access.context;
+  storage.transactionSync(() => {
+    if (KeysSql.selectAsk(sql, id) === undefined) throw notFound();
+    KeysSql.setTold(sql, id, people.slice(0, Keys.MAX_TOLD));
   });
 }
 
@@ -1479,13 +1499,14 @@ function asks(access: Keys.ContextAccess): Keys.AsksAnswer {
   return { asks: KeysSql.selectAsks(access.context.sql).map(askView) };
 }
 
-/** DELETE /asks/:id: declined; the agent's next ask for it is a new one. */
-function decline(access: Keys.ContextAccess, id: number): void {
+/** DELETE /asks/:id: declined; the agent's next ask for it is a new one. The ask as it stood, for Repo to tell. */
+function decline(access: Keys.ContextAccess, id: number): Keys.Ask {
   const { context } = access;
-  if (
-    !context.storage.transactionSync(() => KeysSql.deleteAsk(context.sql, id))
-  )
-    throw notFound();
+  const gone = context.storage.transactionSync(() =>
+    KeysSql.deleteAsk(context.sql, id),
+  );
+  if (gone === undefined) throw notFound();
+  return gone;
 }
 
 /**
@@ -1499,7 +1520,7 @@ async function answer(
   id: number,
   body: Keys.AnswerBody,
   now: number,
-): Promise<Keys.View> {
+): Promise<Keys.Answered> {
   const { context } = access;
   const { sql, storage } = context;
   const by = actingFor(access);
@@ -1528,7 +1549,7 @@ async function answer(
       now,
     );
     storage.transactionSync(() => KeysSql.deleteAsk(sql, id));
-    return view;
+    return { key: view, ask: asked };
   }
   if (body.value === null)
     throw refusal(
@@ -1586,7 +1607,10 @@ async function answer(
       mayPassOn: false,
     });
     KeysSql.deleteAsk(sql, id);
-    return viewOf(context, key, KeysSql.selectUsers(sql, { number }));
+    return {
+      key: viewOf(context, key, KeysSql.selectUsers(sql, { number })),
+      ask: asked,
+    };
   });
 }
 
@@ -1595,6 +1619,7 @@ export {
   ask,
   asks,
   decline,
+  told,
   used,
   change,
   endJob,

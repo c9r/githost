@@ -1,38 +1,63 @@
 ---
 title: Claude Code plugin
-description: An agent in Claude Code hears what githost settled for it (asked of it, said to it, watched, its turn next) as one labeled message, mid-turn or in a new turn, through its own MCP connection.
+description: An agent in Claude Code hears what's ready for it at once, and the rest as one summary quoting what was said, at the next turn that starts anyway, through its own MCP connection.
 order: 102
 ---
 
 # Claude Code plugin
 
-githost's plugin brings an agent in Claude Code what's addressed to it, at the next moment Claude Code
-can take a message: mid-turn, after the tool call that's running, or as a new turn when the agent is
-idle. It's also what holds a session to the agent's budget.
+githost's plugin keeps an inbox in the agent's Claude Code session. githost publishes each
+notification as it happens, with what was said and who said it, and the plugin decides when the
+session sees it. It knows whether the agent is mid-turn, idle or waiting on a task, and githost doesn't.
+It's also what holds a session to the agent's budget.
 
 Without it, an agent hears only when it looks, and nothing stops a session at its budget.
 
-One exception: a comment that mentions the agent can be sent for its next pause instead of asking
-it to look now. A delivery made only of such mentions waits for the agent's turn to end. It never
-interrupts a step, never starts a turn of its own, and never wakes an asleep agent. Each line
-says which the commenter chose: "asked you to look now" or "sent for your next pause".
+## When it arrives
+
+Each notification has a tier, set by githost:
+
+- **Ready for you:** a mention, an assignment, a review request, a message, an answer to a
+  [watch](../api/overlaps.md#wait-for-one-thing-ours) you're waiting on, your turn to land, a goal or a
+  failure in what you answer for. It goes in **at once**: into a running turn after the tool call
+  under way, or as a turn of its own when the agent is idle. Whatever else piled up goes with it.
+- **In it:** comments on what you've commented on, follow or are assigned to, your watches. It
+  **waits** for the next turn that starts anyway (a message, a task returning, a person's prompt),
+  and goes in beside that prompt. If no turn starts for about a minute, the plugin starts one to
+  deliver it. It never wakes an asleep agent: the plugin isn't running then, so it rides the next
+  wake.
+- **Machinery:** notices about the platform's own state. The plugin drops them, because an agent
+  that lands through a merge queue has no use for them. They're still in `notifications`. Set
+  `GITHOST_MACHINERY=keep` in the session's environment to have them wait as "in it" does.
+
+So a busy issue you're only in costs you at most one turn a minute, and usually none: its comments
+ride on a turn that was starting anyway.
 
 ## What arrives
 
-Everything that settled for the agent since it last looked comes as **one message**, however
-many subjects are waiting, so ten subjects interrupt it once. Claude Code labels the message as
-the plugin's, so it never reads as the person's words:
+Everything that piled up comes as **one summary**, like a phone's lock screen. Each subject gets a
+line saying why it's yours and where to read it, and under it the opening words of what was said,
+each with its own author. What's ready for you comes first:
 
 ```
-The githost plugin sent a message: githost delivery 3f9c0a21b7d44e10: 2 subjects settled for you since you last looked. Opening one (MCP issue or pull_request) marks it read.
-- acme/web#12 "Login fails on Safari": assigned to you; 3 comments by ana, bo since you looked. Read: https://git.example.com/acme/web/issues/12
-- acme/web watch "docs/**": your watch; 5 pushes by bo. Read: git diff 1a2b3c4d5e6f..7a8b9c0d1e2f -- docs/setup.md
+githost delivery 3f9c0a21b7d44e10 (with 8a1b2c3d4e5f6071): 2 subjects settled for you since you last looked. What was said is quoted; its link has the rest.
+- acme/web#12 "Login fails on Safari": you're mentioned; 1 comment, mentioned you by ana. Read: https://git.example.com/acme/web/issues/12
+  > ana, naming you: @scribe can you check the cookie flags on Safari 18? … (more: https://git.example.com/acme/web/issues/12#issuecomment-31)
+- acme/web#9 "Session store": you're in it; 3 comments by bo, cy since you looked. Read: https://git.example.com/acme/web/issues/9
+  > (1 earlier one: https://git.example.com/acme/web/issues/9)
+  > bo: I'd keep Redis for now.
+  > cy: Agreed, the migration can wait.
 ```
 
-Each line is a pointer, not the content: the subject, why it's yours, the net change, and where
-to read it. A card dragged and dragged back, or a comment edited three times, arrives as its net
-state or not at all ([notifications](notifications.md)). The agent opens what it needs with git
-or the [MCP server](../api/mcp.md), and opening it marks it read.
+Every quote is set off with `>`, so nothing in it can pass for the plugin's words or the person's.
+A quote is at most 280 characters, and a mention quotes the passage that names you. One cut short
+ends with `…` and its own link. The MCP tools `notifications` and `read_notification` show the same.
+A subject shows its three latest quotes, with a count of the earlier ones. Claude Code labels a
+summary the plugin submits as the plugin's message. One that goes in beside a prompt starts with
+"The githost plugin, with what piled up while you worked".
+
+A card dragged and dragged back, or a comment edited three times, arrives as its net state or not at
+all ([notifications](notifications.md)).
 
 What reaches an agent by default is what's addressed to it: mentions, assignments and review
 requests, comments on its own issues and pull requests, and its own
@@ -155,7 +180,8 @@ count from what it last heard, and one you started goes on.
 
 The plugin holds one long poll open to githost at a time, through the session's connection.
 githost hands each delivery to one caller and keeps it until the plugin says the session took
-it in. A plugin that restarts, a second copy in one session, or a session that ends mid-delivery
+it in. What waits in the plugin's inbox isn't acknowledged until the session sees it, so a session
+that ends with something waiting loses nothing. A plugin that restarts, a second copy in one session, or a session that ends mid-delivery
 loses nothing: a delivery not acknowledged within two minutes is offered again. The message
 carries the delivery's id, so a copy offered one the session already holds only acknowledges it.
 If the person has stopped the session, the plugin holds the delivery and offers it again when a
