@@ -15,7 +15,6 @@ import Time from "./Time.astro";
 import Who from "./Who.astro";
 import * as Inbox from "../lib/inbox/read";
 import { notificationsPath } from "../lib/format";
-import { plain } from "../lib/record";
 
 interface Props {
   thread: Inbox.Thread;
@@ -25,8 +24,15 @@ interface Props {
   whose: (actor: { readonly login: string; readonly owner?: string | undefined }) => { forWhom?: string; saidFor?: string };
   /** Offer Mute: for what's only information, never for what's ready for you. */
   mutable?: boolean;
+  /** Older threads the same as this one (the same subject's title, in the same place): one line. */
+  also?: readonly Inbox.Thread[];
+  /** The reader's own agents by their short names, in words githost wrote ("scout", not "ines/scout"). */
+  short?: (text: string) => string;
 }
-const { thread: t, back, whose, mutable = false } = Astro.props;
+const { thread: t, back, whose, mutable = false, also = [], short = (x: string) => x } = Astro.props;
+/** Done takes this many of a folded line's threads at once, newest first: a fixed number of calls. */
+const DONE_AT_ONCE = 6;
+const times = also.length + 1;
 
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
 const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
@@ -81,15 +87,19 @@ const HAPPENED: Record<string, string> = {
 };
 // A hook's notice is named for its hook, which only the whole summary says.
 const changed = t.reason === "hook" ? t.summary : t.changed;
-const what =
+const said =
   t.tier === "ready_for_you"
     ? (ASKS[t.reason] ?? t.summary ?? null)
     : changed !== null && changed !== ""
-      ? changed.charAt(0).toUpperCase() + changed.slice(1)
+      ? short(changed.charAt(0).toUpperCase() + changed.slice(1))
       : (HAPPENED[t.reason] ?? null);
+// The same thing again and again is one line that says how often: "A build of yours failed 3 times".
+const what = said !== null && times > 1 ? `${said} ${times} times` : said;
 
-/** Markdown as words: plain()'s pass, then what a cut line leaves unpaired (a "**" or tick). */
-const asWords = (md: string): string => plain(md).replace(/\*\*|__|`/g, "");
+const asWords = Inbox.asWords;
+
+/** A message's words without its sender's name at their start: the name is beside them. */
+const unsigned = (text: string): string => (t.subject.type === "Message" ? Inbox.unsigned(text, t.actor?.login) : text);
 
 /** One line of what was said: the passage that names you, else the newest words; a message's text. */
 function quoted(): string {
@@ -101,13 +111,20 @@ function quoted(): string {
     return m.startsWith(first) ? m.slice(first.length) : m;
   })();
   // Agents write Markdown; a line of it reads as words, never asterisks and ticks.
-  const one = asWords(text.replace(/\s+/g, " ").trim());
+  const one = unsigned(asWords(text.replace(/\s+/g, " ").trim()));
   return one.length > 200 ? `${one.slice(0, 199).trimEnd()}…` : one;
 }
 const quote = quoted();
 const href = `${notificationsPath()}/${encodeURIComponent(t.id)}`;
 // A message's title is its first line, as its sender wrote it: Markdown and all.
-const label = t.subject.type === "Message" ? asWords(t.subject.title) : t.subject.title;
+// What githost wrote about an agent names the reader's own by their short names.
+const label =
+  t.subject.type === "Message"
+    ? unsigned(asWords(t.subject.title))
+    : t.repository === null
+      ? short(t.subject.title)
+      : t.subject.title;
+const ids = [t, ...also].slice(0, DONE_AT_ONCE).map((x) => x.id).join(",");
 const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
 ---
 <li class:list={["nt-row", { unread: t.unread }]}>
@@ -126,9 +143,9 @@ const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
   <div class="n-actions">
     <form method="post" action={back}>
       <input type="hidden" name="action" value="done" />
-      <input type="hidden" name="id" value={t.id} />
+      <input type="hidden" name="id" value={ids} />
       <input type="hidden" name="title" value={label} />
-      <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${label}”`}><span class="n-act-words">Done</span></Button>
+      <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${label}”${times > 1 ? `, all ${times}` : ""}`}><span class="n-act-words">Done</span></Button>
     </form>
     {mutable && (
       <form method="post" action={back}>

@@ -204,6 +204,25 @@ function sentence(
   }
 }
 
+/** Causes whose sentence says no more than "it failed": the runner's own words say more. */
+const UNSAID: ReadonlySet<Cause> = new Set([
+  "start-failed",
+  "wake-refused",
+  "ended",
+]);
+
+/**
+ * What a runner's text says went wrong, in plain words ("its machine isn't signed in to Claude"),
+ * for a line a person reads (a notice to whoever answers for the agent); null when the text names
+ * no cause this table knows, and its own words are all there is.
+ */
+function plainWhy(text: string): string | null {
+  const cause = causeOfText(text);
+  return cause === null || UNSAID.has(cause)
+    ? null
+    : sentence(cause, null, text, cause === "claude-limit");
+}
+
 function nextOf(cause: Cause, waking: boolean): Next {
   if (ASKED.has(cause)) return "none";
   if (cause === "budget") return "fund";
@@ -390,4 +409,5 @@ export {
   folds,
   isCause,
   momentEnding,
+  plainWhy,
 };

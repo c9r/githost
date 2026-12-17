@@ -11,6 +11,7 @@ import {
   endingOf,
   folds,
   momentEnding,
+  plainWhy,
 } from "../src/session/ending.ts";
 
 const ended = (endedWhy: string, by: string | null = null): EndingFacts => ({
@@ -293,5 +294,19 @@ void describe("ending: who ended it", () => {
       endedOf("renewed", "ada", null)?.why,
       "ended for a fresh session by ada",
     );
+  });
+});
+
+void describe("ending: a runner's text in a notice, in plain words", () => {
+  void it("says the cause it names, and nothing for one it doesn't", () => {
+    assert.equal(
+      plainWhy("claude: not logged in on this machine"),
+      "its machine isn't signed in to Claude",
+    );
+    assert.equal(
+      plainWhy("its last turn failed: You've hit your weekly limit"),
+      "out of Claude usage",
+    );
+    assert.equal(plainWhy("The queue is down"), null);
   });
 });

@@ -20,6 +20,7 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
+import * as Ending from "./ending.ts";
 import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -1563,15 +1564,17 @@ async function failPrepare(
       access,
       agent,
       agent.login +
-        " couldn't start" +
-        (session.cause === null
-          ? ""
-          : " (hook " +
-            session.cause.hook +
-            " in " +
-            session.cause.repo.name +
-            " asked)") +
-        (moment.detail === null ? "" : ": " + moment.detail),
+        failedWords(
+          " couldn't start" +
+            (session.cause === null
+              ? ""
+              : " (hook " +
+                session.cause.hook +
+                " in " +
+                session.cause.repo.name +
+                " asked)"),
+          moment.detail,
+        ),
       "ended",
       now,
     );
@@ -2870,7 +2873,8 @@ async function tellWakeRefused(
   await tellMaker(
     access,
     agent,
-    agent.login + " couldn't be woken: " + why.replace(/^failed: /, ""),
+    agent.login +
+      failedWords(" couldn't be woken", why.replace(/^failed: /, "")),
     "wake-refused",
     now,
   );
@@ -3057,6 +3061,21 @@ async function tellMaker(
 
 /** What tellAbout says that asks nothing of a person: it reaches them as information. */
 const INFORMATION: ReadonlySet<string> = new Set(["resumed", "waiting"]);
+
+/**
+ * What went wrong after the agent's name, in plain words: " couldn't start: its machine isn't signed
+ * in to Claude", or " couldn't fetch its repository" where the cause says it whole.
+ */
+function failedWords(what: string, detail: string | null): string {
+  if (detail === null) return what;
+  const plain = Ending.plainWhy(detail);
+  if (plain === null) return what + ": " + detail;
+  // "couldn't start: couldn't read its role" says it twice: the cause alone says it.
+  return (what === " couldn't start" || what === " couldn't be woken") &&
+    plain.startsWith("couldn't")
+    ? " " + plain
+    : what + ": " + plain;
+}
 
 /** One delivery to `to` about the agent: its maker, or the agent itself (1); a failure is logged. */
 async function tellAbout(
@@ -3457,10 +3476,12 @@ async function sessionMoved(
       access,
       context.entity,
       context.entity.login +
-        (moment.why === "start"
-          ? " couldn't start"
-          : " stopped without being asked") +
-        (moment.detail === null ? "" : ": " + moment.detail),
+        failedWords(
+          moment.why === "start"
+            ? " couldn't start"
+            : " stopped without being asked",
+          moment.detail,
+        ),
       "ended",
       now,
     );

@@ -303,8 +303,11 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     actor,
     /** Ours: what changed since you last saw it, in the words a push uses; null once read. */
     summary: facts === null ? null : notificationSummary(facts, actor?.login),
-    /** Ours: only what changed (changeWords), for a line that says why it's yours elsewhere. */
-    changed: facts === null ? null : changeWords(facts, actor?.login),
+    /**
+     * Ours: what changed, the first change alone (changeWords), for a line that says one thing and
+     * says why it's yours elsewhere.
+     */
+    changed: facts === null ? null : changeWords(facts, actor?.login, 1),
     /** Ours: what was written since you last saw it, each by its own author, quoted (githost#96). */
     ...(said.length === 0 ? {} : { said }),
     /** Ours: a message's whole text; its sender is `actor`. */
@@ -990,11 +993,16 @@ export function notificationSummary(s: SummaryFacts, shown?: string): string {
  * more than the reason. A person's Notifications leads with this for what's only for their
  * information: why they follow a thread is the Participating view's business.
  */
-export function changeWords(s: SummaryFacts, shown?: string): string {
+export function changeWords(
+  s: SummaryFacts,
+  shown?: string,
+  /** How many changes to say: a line that says one reason (Notifications) asks for 1. */
+  most = 2,
+): string {
   const said = s.change.items
     .map((c) => changeOf(c, s.reason, s.repoName))
     .filter((p): p is string => p !== undefined)
-    .slice(0, 2);
+    .slice(0, most);
   // Comments alone: no more names than comments (one comment has one author).
   const counted = s.change.items.flatMap((c) =>
     c.kind === "comments" ? [c.count] : [],

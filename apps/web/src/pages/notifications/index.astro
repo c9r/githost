@@ -21,7 +21,6 @@ import Layout from "../../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbox from "../../lib/inbox/read";
 import { myOrgs } from "../../lib/account/orgs";
-import { plain } from "../../lib/record";
 import { notificationsPath, ownerObvious } from "../../lib/format";
 import { flash, load } from "../../lib/page";
 
@@ -55,7 +54,9 @@ if (Astro.request.method === "POST") {
       await Inbox.markRead(s, id);
       done = `Marked “${title}” read.`;
     } else if (action === "done" && id !== "") {
-      await Inbox.markDone(s, id);
+      // A folded line's threads, a few at a time (NoticeRow's DONE_AT_ONCE): a fixed number of calls.
+      const ids = id.split(",").slice(0, 6);
+      await Promise.all(ids.map((x) => Inbox.markDone(s, x)));
       done = `Done with “${title}”. It comes back if something new happens.`;
     } else if (action === "mute" && id !== "") {
       await Inbox.mute(s, id);
@@ -147,6 +148,32 @@ const whose = (actor: { readonly login: string; readonly owner?: string | undefi
   return obvious ? { saidFor: owner } : { forWhom: owner };
 };
 
+/**
+ * The reader's own agents by their short names in what githost wrote ("scout used up its budget",
+ * "2 new comments from builder-7"), as "for X" is left off for them: an `owner/name` whose owner is
+ * the reader or one of their orgs, never a repository's (`owner/name#12`).
+ */
+const short = (text: string): string =>
+  text.replace(/\b([A-Za-z0-9][\w.-]*)\/([A-Za-z0-9][\w.-]*)(?![\w.#/-])/g, (all, owner: string, name: string) =>
+    mine.has(owner.toLowerCase()) || ownerObvious(owner, undefined, me) ? name : all,
+  );
+
+/**
+ * The same thing again and again, one line (design-head: three "Links workflow run failed" in a
+ * row): threads with the same subject title in the same place fold into the newest, which says how
+ * many. In order of each line's newest.
+ */
+function fold(list: readonly Inbox.Thread[]): [Inbox.Thread, Inbox.Thread[]][] {
+  const lines = new Map<string, [Inbox.Thread, Inbox.Thread[]]>();
+  for (const t of list) {
+    const key = `${t.repository?.full_name ?? ""}\u0000${t.subject.type}\u0000${t.subject.title}`;
+    const line = lines.get(key);
+    if (line === undefined) lines.set(key, [t, []]);
+    else line[1].push(t);
+  }
+  return [...lines.values()];
+}
+
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
 const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
 
@@ -223,7 +250,7 @@ const self = here();
             <span class="nt-group-n">{ready.length}</span>
           </div>
           <ul class="nt-rows">
-            {ready.map((t) => <NoticeRow thread={t} back={self} whose={whose} />)}
+            {fold(ready).map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} />)}
           </ul>
         </section>
       )}
@@ -244,10 +271,10 @@ const self = here();
                       <span class="nt-sender-who">{actor !== null ? <Who name={actor.login} kind={actor.type === "Bot" ? "Bot" : "User"} size={20} link={false} {...whose(actor)} /> : "Someone"}</span>
                       <span class="nt-sender-n">{m.list.length === 1 ? "1 message" : `${m.list.length} messages`}{m.unread > 0 && m.unread < m.list.length ? `, ${m.unread} unread` : ""}</span>
                       {newest !== undefined && newest.updated_at !== null && <span class="nt-sender-at"><Time at={Date.parse(newest.updated_at)} /></span>}
-                      {newest !== undefined && <span class="nt-sender-last">{plain(newest.subject.title).replace(/\*\*|__|`/g, "")}</span>}
+                      {newest !== undefined && <span class="nt-sender-last">{Inbox.unsigned(Inbox.asWords(newest.subject.title), newest.actor?.login)}</span>}
                     </summary>
                     <ul class="nt-rows">
-                      {m.list.map((t) => <NoticeRow thread={t} back={self} whose={whose} />)}
+                      {m.list.map((t) => <NoticeRow thread={t} back={self} whose={whose} short={short} />)}
                     </ul>
                   </details>
                 </li>
@@ -263,7 +290,7 @@ const self = here();
             <span class="nt-group-n">{info.length}</span>
           </div>
           <ul class="nt-rows">
-            {info.map((t) => <NoticeRow thread={t} back={self} whose={whose} mutable={t.repository !== null} />)}
+            {fold(info).map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} mutable={t.repository !== null} />)}
           </ul>
         </section>
       )}

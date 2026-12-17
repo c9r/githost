@@ -22,6 +22,7 @@ import {
 } from "../format";
 import { FEED_MARK } from "../page";
 import { filePathOf } from "./subject";
+import { plain } from "../record";
 
 export { filePathOf };
 import type { Services } from "../services/request";
@@ -108,6 +109,24 @@ export function actOf(t: Thread): string {
     if (named !== undefined) return localOf(named.url);
   }
   return page;
+}
+
+/** Markdown as words for one line: plain()'s pass, then what a cut line leaves unpaired. */
+export const asWords = (md: string): string =>
+  plain(md).replace(/\*\*|__|`/g, "");
+
+/**
+ * A message's words without its sender's name at the start ("keys-lead: the carry-across…" from
+ * keys-lead), since the name is beside them; they go on with a capital.
+ */
+export function unsigned(text: string, login: string | undefined): string {
+  const name = login?.split("/").at(-1) ?? "";
+  if (name === "" || !text.toLowerCase().startsWith(name.toLowerCase()))
+    return text;
+  const sep = /^\s*[,:]\s*/.exec(text.slice(name.length));
+  if (sep === null) return text;
+  const words = text.slice(name.length + sep[0].length);
+  return words === "" ? text : words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** The most threads one read lists (GitHub's default page of notifications). */
