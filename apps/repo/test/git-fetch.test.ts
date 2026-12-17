@@ -570,7 +570,7 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: true, moved: false },
+          { kept: ["a".repeat(40)], moved: false },
           Date.now(),
         );
       },
@@ -582,7 +582,7 @@ describe("RepoService POST /git/fetch", () => {
       (_: RepoDomain, state: DurableObjectState) => {
         ReclaimOps.noteHidden(
           state.storage.sql,
-          { kept: false, moved: true },
+          { kept: [], moved: true },
           Date.now(),
         );
       },
