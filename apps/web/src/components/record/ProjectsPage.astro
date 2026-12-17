@@ -321,7 +321,9 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
     )}
     {/* What agents spent on these issues, beside the order they're in: whether the spend went where
         the order says it should. Money only for someone signed in, read in an island of its own. */}
-    {signedIn && board !== null && (
+    {/* With no board here, every issue's spend is "on other issues": a repository's numbered issues
+        are counted too, so what was spent here is never only on each issue's own page. */}
+    {signedIn && (
       <Spent server:defer repoId={p.repoId} name={name} cards={[...ordered, ...openIssues.filter((c) => !ordered.includes(c))].map((c) => ({ key: `:${c.path}`, title: c.title, path: c.path }))} />
     )}
 

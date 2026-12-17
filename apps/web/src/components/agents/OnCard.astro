@@ -67,8 +67,10 @@ const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issue
 const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
 // What went wrong is fixed from here, in one step: a failed or stopped one started again, an
 // exhausted one funded. The Sessions tab has the forms.
+// Where the header shows its state (showState false), the header has the act too, and its label
+// says "Out of budget": the card says neither again. A failure's why stays: only the card says it.
 const next =
-  !canAct ? null
+  !canAct || !showState ? null
   : shown.next === "fund" ? { label: "Fund…", href: `${sessionsPath(login, { fund: "1" })}#fund` }
   : shown.next === "restart" ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
   : null;
@@ -92,7 +94,7 @@ const next =
   ) : (
     <p class="on-none">{short} hasn't said what it's on yet.</p>
   )}
-  {shown.why !== null && <p class="on-why">{shown.why}.</p>}
+  {shown.why !== null && (showState || !unfunded) && <p class="on-why">{shown.why}.</p>}
   {notes.length > 0 && (
     <ul class="on-notes" aria-label={`Said to ${short} lately`}>
       {notes.map((n) => (

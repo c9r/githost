@@ -34,7 +34,9 @@ import {
 } from "../events/read";
 import { exactly, type Paged } from "../paging";
 import { people } from "../repo/collab";
-import { namedOf, repoNames } from "../reviews/read";
+import { namedOf, readReviews, repoNames } from "../reviews/read";
+import { PULLS_READ, pullOf, type AgentPull } from "./agent-pulls";
+import { readSaidTo, type SaidTo } from "../said-to";
 import type {
   AgentSession,
   Compact,
@@ -439,6 +441,13 @@ export interface AgentProfile {
    * viewer its whole timeline (only those it answers to read it).
    */
   readonly stream: AgentStream | null;
+  /**
+   * What the viewer said to it lately in comments that mention it, with whether it heard
+   * (lib/said-to.ts), newest first; null when the read failed.
+   */
+  readonly saidTo: readonly SaidTo[] | null;
+  /** Its pull requests the viewer reads, newest updated first (agent-pulls.ts); null off the overview. */
+  readonly pulls: readonly AgentPull[] | null;
   /** The agents it made and still has, with their state, spend and newest words; overview only. */
   readonly started: readonly StartedAgent[];
   /** What it may use: the keys it was given and whether it holds its owner's Claude login (agent-keys.ts). */
@@ -742,8 +751,17 @@ export async function agentProfile(
     });
   /** Its activity: its home's where the home answers the viewer, the merged reads' otherwise. */
   const feedOf = async (cursor: string | null): Promise<FeedRead> => {
+    if (cursor === null && tab === "overview") {
+      // The overview's newest page shows its work, with no live feed to follow, so it needs no tail:
+      // its home's alone, the merged reads' only where the home refuses the viewer (1, or 2).
+      const h = await unlessRefused(homeActivity(null));
+      if (h !== null)
+        return { events: h.events, cursor: h.cursor, tail: null, home: true };
+      const m = await mergedActivity(null);
+      return { events: m.events, cursor: m.cursor, tail: null, home: false };
+    }
     if (cursor === null) {
-      // The newest page: both at once, the merged reads' for its tail.
+      // The Activity tab's newest page: both at once, the merged reads' for its live tail.
       const [h, m] = await Promise.all([
         unlessRefused(homeActivity(null)),
         mergedActivity(null),
@@ -773,10 +791,10 @@ export async function agentProfile(
     repos,
     feedRead,
     made,
-    left,
     streamRead,
     spentOn,
     uses,
+    pullsRead,
   ] = await Promise.all([
     onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
     onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
@@ -841,15 +859,6 @@ export async function agentProfile(
           ),
         )
       : Promise.resolve(null),
-    // What a stop put down: its home answers 404 unless it's stopped, so the overview asks.
-    tab === "overview"
-      ? unlessRefused(
-          s.withSeal(async (on) => {
-            s.budget.spend("tenant stop left");
-            return Tenant.stopLeft(await tenantAccess(s, on), home, agent.id);
-          }),
-        )
-      : Promise.resolve(null),
     // Its stream, for the overview's note box: its home shows it whole to those it answers to.
     tab === "overview"
       ? unlessRefused(
@@ -876,7 +885,22 @@ export async function agentProfile(
       : Promise.resolve(null),
     // What it may use, the header's on every tab: its keys and whether it holds the owner's Claude login (2).
     readAgentKeys(s, { id: agent.id, ownerId: agent.ownerId }),
+    // Its pull requests, open and closed (lib/account/agent-pulls.ts): the overview's Ready for you,
+    // Going wrong and Landed. 1, in the repositories the viewer reads.
+    tab === "overview"
+      ? readReviews(s, {
+          filter: "all",
+          state: "all",
+          kind: "pull",
+          repoId: null,
+          q: null,
+          narrow: { authorId: agent.id },
+          cursor: null,
+          limit: PULLS_READ,
+        })
+      : Promise.resolve(null),
   ]);
+  const pullEntries = pullsRead?.reviews ?? [];
   const chain = [...tree.chain];
   const kept =
     feedRead === null
@@ -888,6 +912,17 @@ export async function agentProfile(
   const creatorLeft =
     tree.stopped?.reason === "creator_left" ? tree.stopped : null;
   const halted = tree.stopped?.reason === "stopped" ? tree.stopped : null;
+  // What a stop put down, read once the tree says it's stopped: its home answers 404 otherwise, so
+  // asking every time spent a call on nothing (the page's 20 now buys its pull requests).
+  const left =
+    halted !== null && tab === "overview"
+      ? await unlessRefused(
+          s.withSeal(async (on) => {
+            s.budget.spend("tenant stop left");
+            return Tenant.stopLeft(await tenantAccess(s, on), home, agent.id);
+          }),
+        )
+      : null;
   const narrowed = tree.narrowed ?? [];
   const sessions = list?.sessions ?? [];
   const ledger = tab === "sessions" ? (budget?.ledger ?? []) : [];
@@ -925,6 +960,7 @@ export async function agentProfile(
     ...(tab === "sessions" && budget !== null
       ? budget.funded.flatMap((f) => (f.by === null ? [] : [f.by]))
       : []),
+    ...pullEntries.flatMap((e) => e.pull?.waitingOn.accounts ?? []),
   ];
   const [who, repo, started] = await Promise.all([
     people(s, ids),
@@ -935,6 +971,7 @@ export async function agentProfile(
       ...(left?.pulls ?? []).map((p) => p.repoId),
       ...(left?.runs ?? []).map((r) => r.repoId),
       ...saidOn.flatMap((st) => (st.issue === null ? [] : [st.issue.repoId])),
+      ...pullEntries.map((e) => e.repoId),
     ]),
     // A stopped agent's page says which of the agents it started still work.
     halted !== null && tab === "overview" && made === null
@@ -983,6 +1020,19 @@ export async function agentProfile(
     });
   const leftPulls = named(left?.pulls ?? []);
   const leftRuns = named(left?.runs ?? []);
+  // What the viewer said to it in the repository its newest status names (lib/said-to.ts): 1, the
+  // overview's, beside the last round's.
+  const saidWhere = (() => {
+    const on = latestRead?.issue ?? null;
+    const name = on === null ? undefined : repo(on.repoId);
+    return on === null || name === undefined
+      ? null
+      : { repoId: on.repoId, repo: name };
+  })();
+  const saidToRead =
+    tab === "overview" && saidWhere !== null
+      ? readSaidTo(s, agent.id, saidWhere)
+      : Promise.resolve([]);
   const readable = await readableOf(s, [
     ...(feedRead?.home === true ? rows.map((r) => r.repo) : []),
     ...repoRows.map((r) => r.name),
@@ -996,6 +1046,7 @@ export async function agentProfile(
       return name === undefined ? [] : [name];
     }),
   ]);
+  const saidToIt = await saidToRead;
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
   const statusOf = (
@@ -1177,6 +1228,16 @@ export async function agentProfile(
             // Who said something lately first, then the rest by name.
             .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
     uses,
+    saidTo: saidToIt === null ? null : saidToIt.filter((x) => reads(x.repo)),
+    pulls:
+      pullsRead === null
+        ? null
+        : pullEntries.flatMap((e) => {
+            const name = repo(e.repoId);
+            const p =
+              name === undefined ? null : pullOf(e, name, loginOf, s.viewerId);
+            return p === null ? [] : [p];
+          }),
     stream:
       streamRead === null
         ? null
