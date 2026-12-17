@@ -62,6 +62,8 @@ interface RepoEnv {
    * Vitest pool binds none; `GET /version` answers null then.
    */
   readonly VERSION?: WorkerVersionMetadata | undefined;
+  /** The commit a deploy uploaded from, as a plain variable a secret's change keeps when the version loses its tag (lib's code-version.ts). */
+  readonly GITHOST_COMMIT?: string | undefined;
 
   /** repo's own Ed25519 ring (secrets.md): service claims, grants, job tokens. */
   readonly SERVICE_KEYS: string;
