@@ -197,3 +197,14 @@ void test("an instance's seal kids name it, and a rotation keeps the name with a
   assert.equal(nextKid(["k1"]), "k2");
   assert.equal(sealKid(1), "k1");
 });
+
+void test("a long instance name is cut so the kid stays within 64", () => {
+  const host = `${"very-long-subdomain-name.".repeat(4)}example.com`;
+  const kid = sealKid(12, host);
+  assert.ok(kid.length <= 64, kid);
+  assert.match(
+    kid,
+    /^k12_very-long-subdomain-name\.[A-Za-z0-9.-]*_[0-9a-f]{8}$/,
+  );
+  assert.match(nextKid([kid]), /^k13_/);
+});
