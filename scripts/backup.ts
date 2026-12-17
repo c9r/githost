@@ -1331,6 +1331,27 @@ export async function regrant(
 }
 
 /** Back up every repository the token can see, one at a time. Returns {done, failed}. */
+/**
+ * exportRepo, and once more on a fresh export if the first was dropped under it (`no such export`).
+ * A deploy that changes the repo Worker drops every snapshot an upgrade outlives (export-upgrade), so
+ * without this a run that spans a deploy loses every repository still downloading, and the largest
+ * always is one. Only once: a second drop means a second deploy or something else, and the
+ * repository is recorded as failed, as before.
+ */
+export async function exportFresh(
+  c: Client,
+  full: string,
+  dir: string,
+): Promise<Contents> {
+  try {
+    return await exportRepo(c, full, dir);
+  } catch (e) {
+    if (!(e as Error).message.includes("no such export")) throw e;
+    log(`${full}: its export was dropped mid-run; once more on a fresh one`);
+    return await exportRepo(c, full, dir);
+  }
+}
+
 export async function backupAll(
   c: Client,
   dir: string,
@@ -1374,7 +1395,7 @@ export async function backupAll(
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {
-        const t = await exportRepo(c, name, tmp);
+        const t = await exportFresh(c, name, tmp);
         rmSync(target, { recursive: true, force: true });
         renameSync(tmp, target);
         done.push(name);
