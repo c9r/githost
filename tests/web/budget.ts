@@ -95,7 +95,12 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/projects/index.astro": 9,
   "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), what someone said to a guess (only when someone has) and the one just sent, plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
-  "[owner]/[repo]/issues/[...path].astro": 9, // an issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare assignee is), the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
+  // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
+  // assignee is), the file rendered, plus the shell's fixed calls: 9. A post that's made redirects (the
+  // entry and the state). A refused comment, edit, close or reopen draws the page again from the post's
+  // own read, with what was typed kept: the page's 9, plus the people its comment names (1) and the
+  // refused write (1). A refused delete or Convert redirects.
+  "[owner]/[repo]/issues/[...path].astro": 11,
   // The older board address: a 301, or the board (9, above) of a folder named board or overview.
   "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
