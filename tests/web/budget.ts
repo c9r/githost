@@ -30,11 +30,13 @@ const ISLAND_FILE = "../components/docs/DocsHeader.astro";
 const SPENT_FILE = "../components/standing/Spent.astro";
 const ISSUE_SPENT_FILE = "../components/standing/IssueSpent.astro";
 const SINCE_FILE = "../components/standing/SinceCaughtUp.astro";
+const ORDER_LINE_FILE = "../components/record/OrderLine.astro";
 const ISLANDS = new Map([
   ["/_server-islands/DocsHeader", ISLAND_FILE],
   ["/_server-islands/Spent", SPENT_FILE],
   ["/_server-islands/IssueSpent", ISSUE_SPENT_FILE],
   ["/_server-islands/SinceCaughtUp", SINCE_FILE],
+  ["/_server-islands/OrderLine", ORDER_LINE_FILE],
 ]);
 
 /**
@@ -248,7 +250,10 @@ export const CEILINGS: Record<string, number> = {
   // The docs' header, a server island the prerendered pages ask for: signed in, the shell's two
   // calls (who, the unread dot); signed out, none.
   [ISLAND_FILE]: 2,
-  // What agents spent on a repository's issues, Standing's island (program #389): the shell's two,
+  // Who put a project's first issue first, its page's island: the shell's two, the issue's history
+  // (1), and who that was (1).
+  [ORDER_LINE_FILE]: 4,
+  // What agents spent on a repository's issues, under a project's views (program #389): the shell's two,
   // the Repo's rows (1), one readers ask per owner, at most 2, and the agents' names (2).
   [SPENT_FILE]: 7,
   // "Spent on this" in an issue's sidebar, the same reads for one issue: the shell's two, its rows

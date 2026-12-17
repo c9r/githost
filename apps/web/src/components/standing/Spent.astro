@@ -1,14 +1,14 @@
 ---
 /**
- * What agents spent on this repository's issues (program #389), on "Where the work stands". It's a
- * server island: the page loads it as a request of its own, with its own subrequest budget, so the
- * page keeps its 15 (product-head, on githost#51). Only agents whose budget the viewer may read are
+ * What agents spent on this repository's issues (program #389), under a project's issues, in the
+ * order they're in (components/record/ProjectsPage.astro). It's a server island: the page loads it as
+ * a request of its own, with its own subrequest budget (product-head, on githost#51). Only agents whose budget the viewer may read are
  * counted (lib/standing/spend.ts), and the section says "of what you can see" when any were left
  * out.
  *
- * What it says: the total, then the board's cards that something was spent on, each with its agents'
- * shares (largest first, at most SHARES, then "and N more": more reads as a table nobody asked for, design-head), then "Spent elsewhere": issues here that aren't open
- * cards on the board. Missing: what agents spent on goals given in words, or with no goal said. auth
+ * What it says: the total, then the project's open issues that something was spent on, each with its agents'
+ * shares (largest first, at most SHARES, then "and N more": more reads as a table nobody asked for, design-head), then "On other issues": issues here that aren't
+ * this project's open ones. Missing: what agents spent on goals given in words, or with no goal said. auth
  * keeps those per agent and doesn't yet give a repository's view of them.
  *
  * Subrequests, at most 7: the shell's two, the Repo's rows (1), one ask per owner (2), and the
@@ -26,7 +26,7 @@ interface Props {
   repoId: number;
   /** owner/name. */
   name: string;
-  /** The board's open cards, in its order, each keyed as the Repo keeps spend ("#12" or ":path"). */
+  /** The project's open issues, in its order, each keyed as the Repo keeps spend ("#12" or ":path"). */
   cards: readonly { key: string; title: string; path: string }[];
 }
 const { repoId, name, cards } = Astro.props;
@@ -53,7 +53,7 @@ const linkOf = (i: IssueSpent) =>
     <h2 id="spent-h">What the agents spent</h2>
     <p class="sp-lede">
       <strong class="sp-sum">{dollars(spent.total)}</strong> spent so far on issues here{spent.withheld ? ", of what you can see" : ""}.
-      {onBoard.length > 0 && elsewhereTotal > 0 && <> {dollars(spent.total - elsewhereTotal)} of it on the board.</>}
+      {onBoard.length > 0 && elsewhereTotal > 0 && <> {dollars(spent.total - elsewhereTotal)} of it on the open issues here.</>}
     </p>
     {onBoard.length > 0 && (
       <ul class="sheet">
@@ -75,7 +75,7 @@ const linkOf = (i: IssueSpent) =>
     )}
     {elsewhere.length > 0 && (
       <>
-        <h3 class="sp-sub sp-row"><span>Spent elsewhere</span> <span class="sp-amount">{dollars(elsewhereTotal)}</span></h3>
+        <h3 class="sp-sub sp-row"><span>On other issues</span> <span class="sp-amount">{dollars(elsewhereTotal)}</span></h3>
         <ul class="sp-else">
           {elsewhere.map((i) => { const to = linkOf(i); const top = i.shares[0]; const u = top === undefined ? null : who(top.agentId); return (
             <li class="sp-row ink-links"><span><a href={to.href}>{to.text}</a>{u !== null && <span class="sp-when"> · most by {agentShown(u.login, u.agent_owner?.login)}{i.shares.length > 1 ? ` and ${plural(i.shares.length - 1, "other")}` : ""}</span>}</span> <span class="sp-amount">{dollars(i.microUsd)}</span></li>
@@ -86,8 +86,8 @@ const linkOf = (i: IssueSpent) =>
   </section>
 )}
 <style>
-  /* As the page's own sections (standing.astro), whose styles are scoped to it. */
-  .sp-sec { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+  /* A column that reads down, under the project's views, as wide as a letter. */
+  .sp-sec { max-width: 44rem; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   .sp-sec > h2 { margin: 0; font-size: var(--text-lg); letter-spacing: var(--tracking-tight); padding-inline: var(--head-inset); }
   .sp-lede, .sp-sub, .sp-else { padding-inline: var(--head-inset); }
   .sp-lede { margin: 0; color: var(--fg-muted); text-wrap: pretty; }
