@@ -2503,7 +2503,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1833",
+      system: "apps/auth/src/session/session-ops.ts:1854",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2526,7 +2526,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:1121",
+      system: "apps/auth/src/session/session-ops.ts:1140",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2599,7 +2599,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/guide.ts:127",
       check:
         "A role on start/renew/PATCH is read from its program repository as the caller: refused 422 unless the caller can contents:read that repository and roles/<role>.md exists on its default branch (sessions-routes.ts:171-198).",
-      system: "apps/auth/src/session/session-ops.ts:917",
+      system: "apps/auth/src/session/session-ops.ts:933",
       anchor: "async function readGuide(",
       status: "different",
       how: "The start, the renew and PATCH read the role from its program on the starter's own seal (the Repo's GET /record/guide: can() contents:read, then the role's file, githost's section and CLAUDE.md with its imports), and refuse 422 when the caller can't read the repository or there's no such role, naming it. Different: a repository that doesn't answer refuses with 503, and a config that doesn't parse refuses with 422 and its line, since it may name another roles folder. tests/system/session-start.test.ts.",
@@ -2754,7 +2754,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2683",
+      system: "apps/auth/src/session/session-ops.ts:2702",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -5933,7 +5933,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/automerge.ts:94",
       check:
         "Enabling auto-merge refuses a merged, closed or draft pull (422).",
-      system: "apps/repo/src/merge/merge-ops.ts:556",
+      system: "apps/repo/src/merge/merge-ops.ts:572",
       anchor: 'invalid("this pull request is closed");',
       status: "different",
       how: "Merged/closed are refused the same; a draft is accepted, but the gate's unskippable draft blocker (merge-gate.ts:142) keeps it from merging while it is a draft, so the same end holds.",
@@ -5995,7 +5995,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:958",
       check:
         "A push to a pull's head by someone who can't merge into its base turns its auto-merge off (GitHub's rule).",
-      system: "apps/repo/src/merge/merge-ops.ts:405",
+      system: "apps/repo/src/merge/merge-ops.ts:412",
       anchor: "PullsOps.mayJudge(by, pull.baseRef)",
       status: "different",
       how: "Stronger: the enabler's own push and a writer's who may land on the base keep it. Any other turns it off, including a writer held to other branches, a proposal past its pusher's paths, and anyone but the enabler pushing from a fork, whose role here isn't read.",
@@ -6018,7 +6018,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/store.ts:1214",
       check: "Closing a pull turns its auto-merge off.",
-      system: "apps/repo/src/merge/merge-ops.ts:365",
+      system: "apps/repo/src/merge/merge-ops.ts:372",
       anchor:
         'disableAutoMerge(access, null, number, "the pull request was closed", now);',
       status: "same",
@@ -6354,8 +6354,8 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:778",
       check:
         "GET board (api.ts:778), legacy record/conversation (:834), decisions/<path> decision file (:849), projects list and page (:871) and legacy record summary (:898) each require contents:read (need()).",
-      system: "apps/repo/src/record/record-http.ts:611",
-      anchor: 'const reader = await can(access, "contents:read");',
+      system: "apps/repo/src/record/record-http.ts:637",
+      anchor: ': await can(access, "contents:read");',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6366,8 +6366,8 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:814",
       check:
         "GET issues/schema (api.ts:814) and GET issues/counts (api.ts:824) require contents:read.",
-      system: "apps/repo/src/record/record-http.ts:611",
-      anchor: 'const reader = await can(access, "contents:read")',
+      system: "apps/repo/src/record/record-http.ts:637",
+      anchor: ': await can(access, "contents:read")',
       status: "same",
       how: "Same since rev-git's collab-counts-1: api serves GET /api/repos/:o/:r/issues/schema and /issues/counts (rest getIssueSchema, getValueCounts), and the Repo's GET /record/schema and /record/counts decide contents:read at the one can() every record read passes. Counts come from the issue index in one bounded DO SQL read of the project's first 2,000 issue files (issues_complete false past that), where main counted every issue from tables it kept; keys and values capped at 50 as main's were.",
       owner: "rev-git",
@@ -6378,8 +6378,8 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:779",
       check:
         "GET /conversations/:subject on a file subject (an issue file's thread) requires contents:read, else 404.",
-      system: "apps/repo/src/record/record-http.ts:611",
-      anchor: 'const reader = await can(access, "contents:read");',
+      system: "apps/repo/src/record/record-http.ts:637",
+      anchor: ': await can(access, "contents:read");',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6390,8 +6390,8 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:766",
       check:
         "GET /conversations?similar= (titles of open issue files) answers an empty list unless the caller has contents:read.",
-      system: "apps/repo/src/record/record-http.ts:611",
-      anchor: 'const reader = await can(access, "contents:read");',
+      system: "apps/repo/src/record/record-http.ts:637",
+      anchor: ': await can(access, "contents:read");',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6523,7 +6523,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:1033",
+      system: "apps/repo/src/record/record-http.ts:1064",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -6535,7 +6535,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:767",
       check:
         "GET /conversations?similar= cuts the title it matches on to 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:715",
+      system: "apps/repo/src/record/record-http.ts:744",
       anchor: '(url.searchParams.get("title") ?? "").slice(0, 256),',
       status: "same",
       how: "",
@@ -7055,8 +7055,8 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:251",
       check:
         "The legacy /api/repos/:repo mount first requires metadata:read on the repository (401 anonymous / 404 otherwise) for every collab call.",
-      system: "apps/repo/src/record/record-http.ts:611",
-      anchor: 'const reader = await can(access, "contents:read");',
+      system: "apps/repo/src/record/record-http.ts:637",
+      anchor: ': await can(access, "contents:read");',
       status: "different",
       how: "No mount-level gate; each Repo handler's own can() (contents:read and up) implies the repository is visible, and can() answers 404 when the role is null (apps/repo/src/repo/can.ts:671).",
       owner: "collab-port",

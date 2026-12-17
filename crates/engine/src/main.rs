@@ -774,6 +774,9 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             }
         }
         let (key, started) = (r.key.clone(), std::time::Instant::now());
+        // The refs it asks to update, for the done line: a push that moves refs and stores no pack
+        // (a lock's heartbeat, a queue's place) is counted from the log directly.
+        let refs = refs_said(commands.as_ref().map_or(&[][..], |c| &c.commands[..]));
         eprintln!("receive {repo} {key}: start, {} live packs, body {:?} bytes", r.packs.len(), r.body_len);
         // No commands and nothing after them (a lone flush: git with nothing to update): nothing to
         // receive or check, so no fill of the repository's packs either. A cold engine filled
@@ -781,7 +784,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         let empty = !r.stored && commands.as_ref().is_some_and(|c| c.commands.is_empty()) && r.body_len == Some(r.skip_parsed);
         let res = if empty { Ok(ReceiveRes::default()) } else { receive(cfg, &repo, r, req.as_reader()) };
         match &res {
-            Ok(r) => eprintln!("receive {repo} {key}: done in {:?}, {} objects{}", started.elapsed(), r.objects, r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))),
+            Ok(r) => eprintln!(
+                "receive {repo} {key}: done in {:?}, {} objects, {}; refs {refs}{}",
+                started.elapsed(),
+                r.objects,
+                if r.stored { "a pack stored" } else { "no pack stored" },
+                r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))
+            ),
             Err(e) => eprintln!("receive {repo} {key}: failed in {:?}: {}", started.elapsed(), chain(&**e)),
         }
         // A refusal can come before the whole pack was read (past the engine's class, an invalid
@@ -2144,6 +2153,22 @@ struct ReceiveReq {
     /// there, never uploaded, never deleted here (the Repo marks a pack no ref took as garbage), and
     /// the same answer however often it's asked, so a call cut short is retried from R2.
     stored: bool,
+}
+
+/// Most refs a receive's done line names; past it, how many more.
+const REFS_SAID: usize = 8;
+
+/// A push's refs as its done line names them: `refs/heads/main, refs/tags/v1` and "+N more" past
+/// REFS_SAID, or "none" for a push that names none.
+fn refs_said(commands: &[githost_wire::Command]) -> String {
+    if commands.is_empty() {
+        return "none".to_owned();
+    }
+    let mut said = commands.iter().take(REFS_SAID).map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+    if commands.len() > REFS_SAID {
+        said.push_str(&format!(" +{} more", commands.len() - REFS_SAID));
+    }
+    said
 }
 
 #[derive(Serialize, Default)]
@@ -4411,6 +4436,14 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // Built alone (no room for a flight's file, even after eviction): streamed in the answer as
     // before flights, with no flight header, which RepoService reads as a stream.
     if follow && !matches!(start, flight::Start::Alone(..)) {
+        // A side-band client is told where the time went before the pack, as a streamed answer's
+        // Opening tells it; the first byte's time is RepoService's to say, as it follows the parts.
+        let mut head = head;
+        if max > 0 {
+            let mut band = vec![2u8];
+            band.extend_from_slice(format!("{}; pack followed from storage\n", engine_line(&start, view, waited, "")).as_bytes());
+            githost_wire::push_pkt(&mut head, &band);
+        }
         return fly(cfg, start, &head, max, size, req, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built), |built_line| {
             let (wants, common) = (spec.wants.len(), spec.common.len());
             eprintln!("upload-pack {repo}: {built_line}, {wants} wants, {common} common, in {:?}: view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}; {}", timer.elapsed(), view.took, flight::line());
@@ -4424,22 +4457,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // here, chunk by chunk, and memory holds one 64 KiB chunk. Its head waits for the pack's first
     // byte (the count, a second or two, or a flight's leader's), so that a side-band client is told,
     // before the pack, where this request's time went (`Opening`).
-    let line = (max > 0).then(|| {
-        let alone = match &start {
-            flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({})", unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())),
-            flight::Start::Alone(_, why) => format!("alone ({why})"),
-            flight::Start::Lead(..) => "led".to_owned(),
-            flight::Start::Follow(_) => "joined".to_owned(),
-        };
-        let took = view.took.as_secs_f64();
-        let cache = match view.fetched {
-            // Waited on another request's fill of the same packs (their fill locks).
-            0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
-            0 => "warm".to_owned(),
-            n => format!("filled {n} of its packs in {took:.1} s"),
-        };
-        format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
-    });
+    let line = (max > 0).then(|| engine_line(&start, view, waited, unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())));
     let opening = Opening::new(writer(req), head, max, line, waiting + waited);
     let (ran, bytes) = std::thread::scope(|s| {
         // Past OPEN_AFTER with no pack byte (a long count, a leader still in the gate), the answer
@@ -4468,6 +4486,25 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
             opening.end(false);
         }
     }
+}
+
+/// What a side-band client is told of where its request's time went before the pack: the cache's
+/// fill, the gate, and the flight (`unshared`: why an unshared build is alone).
+fn engine_line(start: &flight::Start, view: &View, waited: std::time::Duration, unshared: &str) -> String {
+    let alone = match start {
+        flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({unshared})"),
+        flight::Start::Alone(_, why) => format!("alone ({why})"),
+        flight::Start::Lead(..) => "led".to_owned(),
+        flight::Start::Follow(_) => "joined".to_owned(),
+    };
+    let took = view.took.as_secs_f64();
+    let cache = match view.fetched {
+        // Waited on another request's fill of the same packs (their fill locks).
+        0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
+        0 => "warm".to_owned(),
+        n => format!("filled {n} of its packs in {took:.1} s"),
+    };
+    format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
 }
 
 /// Why a pack isn't one a flight shares (`shares_a_flight`), in the progress line's words.
@@ -6363,6 +6400,16 @@ mod merge_fetch_tests {
         let sent: HashSet<&str> = listed.lines().filter_map(|l| l.split_whitespace().next().filter(|id| id.len() == 40)).collect();
         assert!(sent.contains(keep.as_str()), "the empty blob in entries/ is sent");
         assert_eq!(sent.len(), 3 + 4 + 3, "3 commits, 4 trees, 3 blobs: {sent:?}");
+    }
+
+    #[test]
+    fn a_receives_done_line_names_its_refs_and_how_many_past_the_cap() {
+        let c = |n: &str| githost_wire::Command { old: "0".repeat(40), new: "1".repeat(40), name: n.to_owned() };
+        assert_eq!(refs_said(&[]), "none");
+        assert_eq!(refs_said(&[c("refs/heads/main"), c("refs/tags/v1")]), "refs/heads/main, refs/tags/v1");
+        let many: Vec<_> = (0..REFS_SAID + 3).map(|i| c(&format!("refs/heads/q{i}"))).collect();
+        let said = refs_said(&many);
+        assert!(said.ends_with("refs/heads/q7 +3 more"), "{said}");
     }
 
     /// Only a whole clone with no restricted reader shares a flight: anything that narrows or thins

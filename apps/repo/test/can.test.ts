@@ -35,6 +35,7 @@ import {
   type Params,
 } from "../src/repo/can.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import { guideReaderOf } from "../src/record/record-http.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -303,6 +304,27 @@ async function decideCounted(
               { ...act, credential: { ...act.credential, ...c.armed } },
               c.action,
               c.params,
+            );
+            return { ok: true, role: a.role, bypass: a.bypass };
+          }
+          if (by === "guide") {
+            // A session's guide read from auth's queue (record-http guideReaderOf): auth's claim
+            // acting for the starter by id, and its owner in the query.
+            if (c.claims === undefined || c.claims.kind !== "agent")
+              throw new Error("guide cases are an agent's");
+            const q = new URLSearchParams({ role: "lead" });
+            if (c.claims.owner !== null) q.set("owner", String(c.claims.owner));
+            const a = await guideReaderOf(
+              {
+                context,
+                claims: {
+                  kind: "service",
+                  purpose: "session",
+                  acting: { kind: "for", id: c.claims.id },
+                },
+                iss: "auth",
+              },
+              new URL("https://repo/record/guide?" + q.toString()),
             );
             return { ok: true, role: a.role, bypass: a.bypass };
           }
@@ -1212,6 +1234,27 @@ describe("can: an agent's grant", () => {
     expect(
       await writes({ refs: [["refs/heads/*"], ["refs/heads/agent/*"]] }),
     ).toMatchObject({ ok: false });
+  });
+
+  it("reads a session's guide from auth's queue as its agent starter, as the starter stands now (guideReaderOf)", async () => {
+    // auth's claim acting for the starter by id says nothing of its owner: without the owner auth
+    // records, every agent's start was refused (no-role, 2026-12-17).
+    const read = (visibility: "public" | "private", g = grant()) =>
+      decideCounted(
+        {
+          claims: agent(g, AGENT_OWNER, 4),
+          action: "contents:read",
+          reach: { role: "read", grantVersion: 4 },
+        },
+        "guide",
+        visibility,
+      ).then((d) => d.outcome);
+    expect(await read("private")).toMatchObject({ ok: true });
+    expect(await read("public")).toMatchObject({ ok: true });
+    // Narrowed since it started the session: refused as queued work is.
+    expect(await read("private", grant({ repos: [2] }))).toEqual(
+      refused(404, "not-found"),
+    );
   });
 
   it("refuses an agent whose owner isn't known, whose grant can't be read, however it arrives", async () => {
