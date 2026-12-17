@@ -244,6 +244,7 @@ async function role(
       home === null || home.grant === null
         ? null
         : { ...home.grant, version: home.version },
+    stopped: home?.stopped ?? null,
     teams:
       context.entity.kind === "Organization"
         ? ReachSql.teamsOf(sql, q.accountId)

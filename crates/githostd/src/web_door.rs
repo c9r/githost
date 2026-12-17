@@ -147,7 +147,7 @@ fn same_origin_path(p: &str) -> bool {
 }
 
 /// `%XX` and `+` decoded; None for a broken escape or bytes that aren't UTF-8.
-fn decode(s: &str) -> Option<String> {
+pub(crate) fn decode(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
