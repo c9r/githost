@@ -272,9 +272,15 @@ describe("an organization's agent with agents: write", () => {
     const other = await sealOf(c);
     expect((await send(a.id, other, "GET", "/budget")).status).toBe(403);
     expect((await send(a.id, other, "GET", "/session/list")).status).toBe(404);
+    // GET /budget/reader says the same, rather than refusing: a page of agents' spend asks it (program #389).
+    const reader = async (id: number, seal: string): Promise<unknown> =>
+      (await send(id, seal, "GET", "/budget/reader")).body;
+    expect(await reader(c.id, deputy)).toEqual({ reader: true });
+    expect(await reader(a.id, other)).toEqual({ reader: false });
     // Nor once its person no longer owns the organization.
     await setMembers("org", ["stranger"], ["person"]);
     expect((await send(c.id, deputy, "GET", "/budget")).status).toBe(403);
+    expect(await reader(c.id, deputy)).toEqual({ reader: false });
   });
 
   it("reads a sibling's grant it may set, and widens it within its own: lead's case, live", async () => {

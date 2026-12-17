@@ -29,7 +29,29 @@ interface SpendGoalAnswer {
   readonly accepted: boolean;
 }
 
+/** One agent's totals on one issue here, as GET /spend answers them. */
+interface SpendRow extends SpendTold {
+  readonly issue: SpendIssue;
+  readonly agentId: number;
+  readonly microUsd: number;
+  readonly turns: number;
+  readonly lastAt: number;
+}
+
+/**
+ * GET /spend: the largest rows, largest first. Unfiltered: who may see each agent's money is auth's
+ * to say (requireBudgetReader), and the reader filters these before showing any. `more` when rows
+ * were left out past the limit.
+ */
+interface SpendRows {
+  readonly rows: readonly SpendRow[];
+  readonly more: boolean;
+}
+
 export type {
+  SpendRow as Row,
+  SpendRows as Rows,
+  SpendTold as Told,
   SpendGoalAnswer as GoalAnswer,
   SpendGoalBody as GoalBody,
   SpendSpentBody as SpentBody,
