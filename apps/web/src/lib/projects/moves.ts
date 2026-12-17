@@ -73,7 +73,20 @@ export function keyName(field: FieldVal | undefined, key: string): string {
   if (option !== undefined) return option.name;
   const iteration = field.iteration?.iterations.find((i) => i.id === key);
   if (iteration !== undefined) return iteration.title;
+  if (/^d:\d{4}-\d{2}-\d{2}$/.test(key)) return dayName(key.slice(2));
   return /^[tnd]:/.test(key) ? key.slice(2) : key;
+}
+
+/** A date value as people say it: "Dec 17", with the year when it isn't this one ("Jan 4, 2027"). */
+export function dayName(iso: string, now: Date = new Date()): string {
+  const day = new Date(iso + "T00:00:00Z");
+  const sameYear = day.getUTCFullYear() === now.getUTCFullYear();
+  return day.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
 }
 
 /** An item's title: its issue's or pull request's, or a draft's own; a redacted item says it's one. */
