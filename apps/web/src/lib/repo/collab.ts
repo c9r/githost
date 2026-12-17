@@ -17,6 +17,7 @@ import {
   isAgentId,
 } from "@githost/directory/read";
 import { bodiesHtml, candidates } from "@githost/rest/bodies";
+import { NOBODY } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as PullsClient from "@githost/repo/pulls-client";
@@ -241,7 +242,8 @@ export function userOf(named: Names, id: number): User {
       agent_owner: { login: g.owner, type: g.ownerType },
       ...(g.placeholder ? { imported: true as const } : {}),
     };
-  return { login: String(id), type: "User" };
+  // Nobody (an import githost couldn't tie to an account) is GitHub's "ghost", never the id 0.
+  return { login: id === NOBODY ? "ghost" : String(id), type: "User" };
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -456,25 +458,48 @@ export function pullOf(
   };
 }
 
-/** A database issue as a row of the Issues list (the gateway's conversations subject). */
-export function subjectOf(i: Issues.Val, who: People): Subject {
+/**
+ * Who opened an issue, as a row names them. Credited to nobody (an issue file's author with no
+ * account here, or an import githost couldn't tie to one), it's the name its commit wrote, unlinked,
+ * never the account id 0.
+ */
+function openerOf(i: Issues.Val, who: People): Subject["author"] {
+  if (i.author.accountId === NOBODY) {
+    const named =
+      i.file?.author ??
+      i.importedFrom?.identity.replace(/\s*<[^>]*>$/, "") ??
+      null;
+    return { login: null, name: named ?? "ghost", kind: null, pushed_by: null };
+  }
   const author = who(i.author.accountId);
+  return {
+    login: author.login,
+    name: author.login,
+    kind: author.type === "Bot" ? "agent" : "user",
+    pushed_by: null,
+  };
+}
+
+/**
+ * An issue as a row of the Issues list (the gateway's conversations subject): a database issue, or,
+ * from the list's `files` read, an issue file, under the number it's reached by either way.
+ */
+export function subjectOf(i: Issues.Val, who: People): Subject {
   return {
     id: `issue:${i.number}`,
     kind: "issue",
     diverged: false,
     title: i.title,
     state: i.state,
-    column: null,
+    // An issue file's board column, as its front matter says it.
+    column: i.file?.column ?? null,
     rank: null,
-    assignees: i.assignees.map((id) => who(id).login),
+    // A file's assignees as its front matter writes them, so one with no account here still shows.
+    assignees:
+      i.file?.assignees.map((a) => a.replace(/^@/, "")) ??
+      i.assignees.map((id) => who(id).login),
     labels: i.labels.map((l) => l.name),
-    author: {
-      login: author.login,
-      name: author.login,
-      kind: author.type === "Bot" ? "agent" : "user",
-      pushed_by: null,
-    },
+    author: openerOf(i, who),
     created: writtenAt(i.createdAt),
     updated: writtenAt(i.updatedAt),
     comments: i.comments,

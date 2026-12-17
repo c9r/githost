@@ -2762,12 +2762,13 @@ void describe("server rendering", () => {
       ).text();
     const open = await get("");
     assert.match(open, /href="\/acceptance\/atlas\/issues\/5"/);
-    // atlas keeps a record: its open issue files join the issues, each linked to its file, and
-    // both states count them; the closed one is listed with the closed issues.
+    // atlas keeps a record: repo's merged list has its open issue files among the issues, each
+    // linked by its number, never its path; the closed one is listed with the closed issues.
     assert.match(
       open,
-      /href="\/acceptance\/atlas\/issues\/csv\/quoting\.md"[^>]*>Quote-aware fields</,
+      /href="\/acceptance\/atlas\/issues\/32"[^>]*>Quote-aware fields</,
     );
+    assert.doesNotMatch(open, /issues\/csv\/quoting\.md/);
     assert.match(open, /Backslash escapes/);
     assert.doesNotMatch(open, /Skip a BOM/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);

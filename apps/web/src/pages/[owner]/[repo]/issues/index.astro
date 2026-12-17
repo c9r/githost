@@ -1,6 +1,7 @@
 ---
-// A repository's issues, issue files and database issues together (GET …/conversations): open or
-// closed, filtered by label, assignee, milestone and opener (each a link, so every view has a URL),
+// A repository's issues, issue files and database issues together, as one list (repo's GET /issues
+// with `files`, which the API and MCP read too: an imported file is the issue it became, once, and
+// every row is reached by its number): open or closed, filtered by label, assignee, milestone and opener (each a link, so every view has a URL),
 // 50 to a page, newest activity first. Pull requests have their own tab.
 import Blankslate from "../../../../components/Blankslate.astro";
 import Button from "../../../../components/Button.astro";
@@ -21,14 +22,11 @@ import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms } from "../../../../lib/collab";
 import { issuePath, newIssuePath, repoIssuesPath, type ListFilter, repoParam } from "../../../../lib/format";
 import { titleOf } from "../../../../lib/board-order";
-import { issueFilePath, recordPath } from "../../../../lib/record";
 import { flash, load } from "../../../../lib/page";
 import { menuQuery, menusOf } from "../../../../lib/paging";
 import { cursorAt, cursorLinks, withCursor } from "../../../../lib/cursor-trail";
 import type { User } from "../../../../lib/collab";
 import { assignable } from "../../../../lib/repo/assignable";
-import { fileRowOf, fileRowPeople } from "../../../../lib/repo/issue-file";
-import * as RecordClient from "@githost/repo/record-client";
 import { accountIds, labelOf, milestoneOf, onRepo, people as named, issueIds, subjectOf } from "../../../../lib/repo/collab";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -50,33 +48,30 @@ const cursor = pageAt.cursor;
 const PER = 50;
 
 // The repository (2); the logins the filters name, as ids (1, only when filtered by someone); a
-// page of issues with both states' counts, the labels and the milestones, each its first 100 or
-// those matching what was typed in its filter (`labels_q`, …), and on the first page of a
-// repository that keeps a record, its issue files of the state shown (4, in parallel); the people
-// the rows name (1). At most 8, whatever the repository's size.
+// page of issues, issue files among them where the repository keeps a record, with both states'
+// counts, the labels and the milestones, each its first 100 or those matching what was typed in its
+// filter (`labels_q`, …) (3, in parallel); the people the rows name (1). At most 7, whatever the
+// repository's size.
 const menuQ = menuQuery(Astro.url);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
 const someone = (x: string | undefined) => (x !== undefined && x !== "none" && x !== "*" ? [x] : []);
 const data = await load(Astro, async () => {
-  const ids = await accountIds(s, [...someone(f.author), ...someone(f.assignee)]);
-  const idOf = (login: string) => ids.get(login.toLowerCase());
+  // A name written bare (`builder`, as issue files name agents) is also asked as the owner's agent.
+  const owned = (x: string) => (x.includes("/") ? [x] : [x, `${name.split("/")[0]}/${x}`]);
+  const ids = await accountIds(s, [...someone(f.author), ...someone(f.assignee)].flatMap(owned));
+  const idOf = (login: string) => owned(login).map((l) => ids.get(l.toLowerCase())).find((id) => id !== undefined);
   // A filter naming no one matches nothing: no list call.
   const author = f.author === undefined ? undefined : idOf(f.author);
   const assignee = f.assignee === undefined ? undefined : f.assignee === "none" ? ("none" as const) : f.assignee === "*" ? ("any" as const) : idOf(f.assignee);
   const nobody = (f.author !== undefined && author === undefined) || (f.assignee !== undefined && assignee === undefined);
   const milestone = f.milestone === undefined ? undefined : f.milestone === "none" ? ("none" as const) : Number(f.milestone);
-  // Issue files join the first page of the list, filtered by the same label, assignee and opener
-  // (repo matches them in its one read, counts too). No issue file has a milestone.
-  // An issue file names its assignees as written (an agent bare or by login), so a name that isn't
-  // an account still filters them; only an opener has to be one.
-  const withFiles = repo.record === true && cursor === undefined && !f.milestone && !(f.author !== undefined && author === undefined);
-  const [list, labels, milestones, files] = await Promise.all([
+  const [list, labels, milestones] = await Promise.all([
     nobody || (milestone !== undefined && !Number.isInteger(milestone))
       ? { items: [], next: null, counts: { open: 0, closed: 0 } }
       : onRepo(s, "repo issues", (a) =>
-          IssuesClient.list(a, found.repoId, { state, labels: f.label === undefined ? undefined : [f.label], assignee, author, milestone, sort: "updated", direction: "desc", cursor, limit: PER }),
+          IssuesClient.list(a, found.repoId, { state, labels: f.label === undefined ? undefined : [f.label], assignee, author, milestone, files: repo.record === true ? true : undefined, sort: "updated", direction: "desc", cursor, limit: PER }),
         ),
     onRepo(s, "repo labels", (a) =>
       menuQ.labels !== ""
@@ -89,25 +84,16 @@ const data = await load(Astro, async () => {
           IssuesClient.listMilestones(a, found.repoId, "all", { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
         )
       : onRepo(s, "repo milestones", (a) => IssuesClient.pickMilestones(a, found.repoId, menuQ.milestones, 100, "all")),
-    withFiles
-      ? onRepo(s, "repo record files", (a) => RecordClient.listRecordFiles(a, found.repoId, { kind: "issue", is: state === "all" ? undefined : state, label: f.label, assignee: f.assignee, author, perPage: PER }))
-      : null,
   ]);
-  const who = await named(s, [...list.items.flatMap(issueIds), ...fileRowPeople(files?.items ?? [])]);
-  return { list, labels, milestones, files, who };
+  const who = await named(s, list.items.flatMap(issueIds));
+  return { list, labels, milestones, who };
 });
 if (data instanceof Response) return data;
-const issues = data.list.items.map((i) => subjectOf(i, data.who));
-// The record's issue files join the first page, newest activity first with the issues; both
-// states counted. Past the first PER of them, the record lists the rest.
-const files = data.files?.items.map((i) => fileRowOf(i, data.who)) ?? [];
-const newest = (x: { updated: string | null }) => x.updated ?? "";
 const list = {
-  subjects: [...issues, ...files].sort((a, b) => newest(b).localeCompare(newest(a))),
+  subjects: data.list.items.map((i) => subjectOf(i, data.who)),
   next: data.list.next,
-  counts: { open: data.list.counts.open + (data.files?.counts.open ?? 0), closed: data.list.counts.closed + (data.files?.counts.closed ?? 0) },
+  counts: data.list.counts,
 };
-const moreFiles = data.files !== null && data.files.next !== null ? recordPath(name) : null;
 // A menu's list as menusOf reads it: one page, with its total when repo gives one.
 const menuList = <T,>(m: { items: readonly T[]; total?: number | undefined }) => ({ items: [...m.items], page: 1, next: m.total === undefined ? 2 : null, last: 1, ...(m.total === undefined ? {} : { total: m.total }) });
 const labels = { items: data.labels.items.map(labelOf) };
@@ -137,8 +123,7 @@ const kindFor = (login: string) => {
   const u = rowPeople.get(login.toLowerCase()) ?? people.items.find((p) => p.login.toLowerCase() === login.toLowerCase());
   return u === undefined ? null : kindOf(u);
 };
-const hrefOf = (i: (typeof list.subjects)[number]) =>
-  i.kind === "file" && i.path !== null ? issueFilePath(name, i.path) : issuePath(name, i.number ?? 0);
+const hrefOf = (i: (typeof list.subjects)[number]) => issuePath(name, i.number ?? 0);
 const note = flash(Astro.url);
 const at = (g: Partial<ListFilter>) => repoIssuesPath(name, { ...f, ...g });
 const paging = cursorLinks(pageAt, list.next, (c, t) => withCursor(repoIssuesPath(name, f), c, t));
@@ -203,9 +188,9 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         <ListRow kind="issue" class="issue-row" state={i.state} href={hrefOf(i)} title={i.title}>
           <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={labelNamed(l)} href={at({ label: l })} />)}</Fragment>
           <Fragment slot="meta">
-            <span>{i.kind === "file" ? i.path : `#${i.number ?? 0}`}</span>
+            <span>#{i.number ?? 0}</span>
             {/* An open issue file's board column, as its page and its parent's children say it. */}
-            {i.kind === "file" && i.state === "open" && i.column !== null && <><span class="sep" aria-hidden="true">·</span><span>{titleOf(i.column)}</span></>}
+            {i.state === "open" && i.column !== null && <><span class="sep" aria-hidden="true">·</span><span>{titleOf(i.column)}</span></>}
             {i.author !== null && (i.created !== null || i.author.login !== null) && <><span class="sep" aria-hidden="true">·</span>
               {/* One phrase, so the meta line's separator spacing doesn't open a gap before "by". */}
               <span class="opened-by">opened{i.created !== null && <> <Time at={ms(i.created)} /></>} by {i.author.login !== null ? <Who name={i.author.login} kind={i.author.kind ?? undefined} size={16} /> : i.author.name}</span></>}
@@ -219,7 +204,6 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         </ListRow>
       ))}
     </ListSheet>
-    {moreFiles !== null && <p class="small">More issue files are listed in <a href={moreFiles}>the record</a>.</p>}
     <Pagination label="Issue pages" newest={paging.newest} newer={paging.newer} older={paging.older} />
   </div>
 </Layout>

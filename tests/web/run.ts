@@ -6780,11 +6780,16 @@ jobs:
         counted(r.html, "Open", 3) && counted(r.html, "Closed", 1),
         `both states counted: ${(r.html.match(/(Open|Closed)(?:<\/span>)?<span class="counter">.{0,60}/g) ?? []).join(" | ")}`,
       );
+      // Each issue once, by the number it's reached by, a file's as a database issue's.
       expect(
-        /href="\/acceptance\/isl\/issues\/projects\/web\/issues\/tabs\.md"/.test(
+        /href="\/acceptance\/isl\/issues\/\d+"[^>]*>Underline the current tab</.test(
           r.html,
-        ) && /href="\/acceptance\/isl\/issues\/1"/.test(r.html),
-        "an issue file links its issue page, a database issue its page",
+        ) &&
+          /href="\/acceptance\/isl\/issues\/\d+"[^>]*>A database issue beside them</.test(
+            r.html,
+          ) &&
+          !r.html.includes("issues/projects/web/issues/tabs.md"),
+        "an issue file links its numbered page, as a database issue does",
       );
       expect(
         /class="label issue-label"[^>]*>(<span[^>]*><\/span>)?ui</.test(
@@ -6793,10 +6798,10 @@ jobs:
         "a file's labels and assignees show",
       );
       expect(
-        /tabs\.md<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
+        /#\d+<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
           r.html,
         ),
-        `an open issue file says its board column after its path: ${/tabs\.md<\/span>[\s\S]{0,160}/.exec(r.html)?.[0] ?? "no path"}`,
+        `an open issue file says its board column after its number: ${/Underline the current tab[\s\S]{0,400}/.exec(r.html)?.[0] ?? "no row"}`,
       );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
@@ -6811,8 +6816,10 @@ jobs:
         ["Underline the current tab"],
         ["Page the list by cursor", "A database issue beside them"],
       );
+      // By login, as the Assignee menu links it (a bare name is taken as the repository owner's
+      // agent, and builder is acceptance-agents', not acceptance's); the file names it bare.
       await only(
-        "assignee=builder",
+        "assignee=acceptance-agents/builder",
         ["Underline the current tab"],
         ["Page the list by cursor"],
       );
