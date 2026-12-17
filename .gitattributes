@@ -1,0 +1,4 @@
+# CHANGELOG.md takes one-line entries, each added at the top of "Unreleased": two branches that
+# each add one merge by keeping both (union), where a plain merge conflicted on every landing.
+# A union merge also keeps both sides of an entry both edited, so read the merged section.
+CHANGELOG.md merge=union

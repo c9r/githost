@@ -1243,6 +1243,20 @@ describe("a view's grid", () => {
     expect(more.groups[0]?.rows.map((x) => [x.itemId, x.start])).toEqual([
       [c, null],
     ]);
+    // Unsaved markers: a milestone line only, so no iterations and no marker dates.
+    const m = await read("?markers=milestone");
+    expect([
+      m.applied.markers,
+      m.iterations.length,
+      m.groups[0]?.rows[0]?.dates,
+    ]).toEqual([[{ kind: "milestone" }], 1, {}]);
+    const bad = await call(
+      P,
+      owner,
+      "GET",
+      "/views/" + n + "/roadmap?markers=date:" + String(sprint.fieldId),
+    );
+    expect(bad.status).toBe(422);
     // An unsaved target field, and one that can't be a bar's end.
     const o = await read("?targetField=" + String(launch.fieldId));
     expect(o.groups[0]?.span).toEqual({

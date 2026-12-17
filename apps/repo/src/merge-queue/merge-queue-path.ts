@@ -30,6 +30,8 @@ type GroupAnswer =
   | {
       readonly ok: true;
       readonly oid: Repo.Oid;
+      /** The enqueuer's login, as the directory named it for the build: the group ref's ref log names them. */
+      readonly login: string | null;
     }
   | { readonly ok: false; readonly conflict: readonly string[] }
   | {
@@ -91,7 +93,8 @@ interface QueuePath {
   writeRefs(
     access: Repo.ContextAccess,
     writes: readonly RefWrite[],
-    by: Repo.Actor,
+    /** The enqueuer's, with the login the build found. */
+    act: Acts.Def,
   ): void;
 }
 
@@ -115,8 +118,8 @@ const domainPath: QueuePath = {
   group: (access, ask) => MergePath.queueGroup(access, ask),
   prepareLand: (access, ask) => MergePath.queuePrepareLand(access, ask),
   applyLand: (access, ask) => MergePath.queueApplyLand(access, ask),
-  writeRefs: (access, writes, by) => {
-    MergePath.queueWriteRefs(access, writes, by);
+  writeRefs: (access, writes, by, login) => {
+    MergePath.queueWriteRefs(access, writes, by, login);
   },
 };
 
