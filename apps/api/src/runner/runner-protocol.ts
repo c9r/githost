@@ -38,7 +38,7 @@
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
-import type * as Claude from "@githost/auth/claude";
+import * as Claude from "@githost/auth/claude";
 import * as ClaudeClient from "@githost/auth/claude-client";
 import * as RunnerClient from "@githost/auth/runner-client";
 import * as SessionClient from "@githost/auth/session-client";
@@ -161,6 +161,58 @@ async function claude(call: ProtocolCall): Promise<Response> {
     return answer(
       await ClaudeClient.spend(container.access, container.ref, asked),
     );
+  } catch (error) {
+    if (isRefusedCredential(error)) throw await badCredential(call);
+    throw error;
+  }
+}
+
+/**
+ * The owner's Claude sign-in for a container's agent under Remote Control (auth's /claude-login routes, at the
+ * owner; claude-login.md), on the engine's claim for that container alone: one call each. The bodies are boxes
+ * and digests the engine made, read here as auth reads them; nothing here can open a box.
+ */
+async function claudeLogin(
+  call: ProtocolCall,
+  action: "ask" | "put" | "renew" | "release",
+): Promise<Response> {
+  const container = containerOf(call, credentialOf(call));
+  if (container === undefined) throw refuse(404, "Not Found");
+  const { access, ref } = container;
+  try {
+    switch (action) {
+      case "ask":
+        return answer(
+          await ClaudeClient.askLogin(
+            access,
+            ref,
+            Claude.parseLoginAsk(await bodyOf(call.request)),
+          ),
+        );
+      case "put":
+        return answer(
+          await ClaudeClient.putLogin(
+            access,
+            ref,
+            Claude.parseLoginPut(await bodyOf(call.request)),
+          ),
+        );
+      case "renew":
+        return answer(
+          await ClaudeClient.renewLogin(
+            access,
+            ref,
+            Claude.parseLoginRenew(await bodyOf(call.request)),
+          ),
+        );
+      case "release":
+        await ClaudeClient.releaseLogin(
+          access,
+          ref,
+          Claude.parseLoginRelease(await bodyOf(call.request)),
+        );
+        return new Response(null, { status: 204 });
+    }
   } catch (error) {
     if (isRefusedCredential(error)) throw await badCredential(call);
     throw error;
@@ -318,6 +370,7 @@ function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
     ok: b["ok"],
     native_id: str(b["native_id"]),
     workdir: str(b["workdir"], 1000),
+    remote_control_url: linkOf(b["remote_control_url"]),
     error: str(b["error"], 2000),
     resumed: typeof resumed === "boolean" ? resumed : undefined,
     why: str(b["why"], 500),
@@ -326,6 +379,10 @@ function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
     reclaimed,
   };
 }
+
+/** A session's Remote Control link, or undefined for none or anything that isn't one (dropped, never refused). */
+const linkOf = (value: unknown): string | undefined =>
+  RunnerQueueClient.isRemoteControlUrl(value) ? value : undefined;
 
 /** A report, checked as main checked it: 413 past the caps, 422 for a session or folder misshapen. */
 function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
@@ -360,6 +417,7 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
         agent,
         state,
         native_id: str(o["native_id"]),
+        remote_control_url: linkOf(o["remote_control_url"]),
         why: str(o["why"], 500),
       };
     }),
@@ -740,6 +798,18 @@ async function dispatch(
     m === "POST"
   )
     return await claudeUsed(call);
+  if (parts.length === 1 && parts[0] === "claude-login") {
+    if (m === "POST") return await claudeLogin(call, "ask");
+    if (m === "PUT") return await claudeLogin(call, "put");
+  }
+  if (
+    parts.length === 2 &&
+    parts[0] === "claude-login" &&
+    parts[1] === "lease"
+  ) {
+    if (m === "POST") return await claudeLogin(call, "renew");
+    if (m === "DELETE") return await claudeLogin(call, "release");
+  }
   const isEnded = parts.length === 1 && parts[0] === "ended" && m === "POST";
   const isRan = parts.length === 1 && parts[0] === "ran" && m === "POST";
   if ((isEnded || isRan) && containerOf(call, credentialOf(call)) === undefined)

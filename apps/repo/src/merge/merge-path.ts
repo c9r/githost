@@ -483,6 +483,13 @@ async function engineMerge(
     },
   );
   if (!r.ok) {
+    const leaked = Leaked.foundIn(r.detail);
+    if (leaked !== null)
+      return refused(
+        422,
+        "credentials",
+        (await Leaked.refusal(access, leaked, "a merge")).message,
+      );
     return refused(
       r.status === 422 || r.status === 409 ? r.status : 503,
       "unavailable",
@@ -653,6 +660,7 @@ function apply(
           "push",
           fullRef(pre.baseRef),
         );
+      if (made.method === "squash") ProvenanceSql.markSquashed(sql, made.oid);
       RefsOps.recordPushed(
         access,
         { ref: fullRef(pre.baseRef), old: tip ?? ZERO_OID, new: made.oid },
@@ -829,9 +837,14 @@ async function queueGroup(
         message: r.message,
       });
     }
+    const leaked = Leaked.foundIn(r.detail);
+    const credentials =
+      leaked === null
+        ? null
+        : (await Leaked.refusal(access, leaked, "a merge")).message;
     return end(
-      { ok: false, failed: r.message },
-      "merge refused",
+      { ok: false, failed: credentials ?? r.message },
+      credentials !== null ? "githost credentials found" : "merge refused",
     );
   }
   const out = r.value;
@@ -914,7 +927,7 @@ async function queueGroup(
       },
       at,
     );
-    return { ok: true, oid: out.oid };
+    return { ok: true, oid: out.oid, login: logins.get(by) ?? null };
   });
 }
 
@@ -1030,6 +1043,7 @@ function queueApplyLand(
     "push",
     fullRef(ask.base),
   );
+  if (ask.method === "squash") ProvenanceSql.markSquashed(sql, ask.groupHead);
   // Before the push is recorded, as every other landing does: its own `push` hooks hear it.
   const pull = PullsSql.selectRow(sql, ask.number);
   if (hooks !== null)
@@ -1067,7 +1081,7 @@ function queueApplyLand(
 function queueWriteRefs(
   access: Repo.ContextAccess,
   writes: readonly QueuePath.RefWrite[],
-  by: Repo.Actor,
+  act: Acts.Def,
 ): void {
   if (writes.length === 0) return;
   const results = RefsOps.apply(
@@ -1079,8 +1093,7 @@ function queueWriteRefs(
       forced: true,
     })),
     {
-      by,
-      kind: by.ownerId === null ? "user" : "agent",
+      act,
       reason: "queue",
       session: null,
     },

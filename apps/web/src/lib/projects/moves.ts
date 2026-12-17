@@ -1,0 +1,328 @@
+// What a Project view's writes say (program projects/design/projects-ux/VIEWS.md, "Writes"), apart
+// from making them: a heading's key as the value a write sets, a key's name, a posted form read,
+// and the outcome a write's redirect carries back to the page (with Undo's before state in it, not
+// in server memory).
+//
+// A key is the Grid's (projects-grid.ts keysOf): an option's or iteration's id, `t:`/`n:`/`d:` and a
+// custom field's text, number or date, "none" for "No <field>". Assignees, labels, repositories,
+// milestones, types and parents (`u:`, `l:`, `r:`, `m:`, `y:`, `p:`) come from the issue itself, so
+// no Project write sets them: a lane by one of those takes no drop from another lane.
+
+import type { FieldVal, ItemVal, ValueSet } from "@githost/repo/projects";
+
+/** One field's value a form sets, by the Grid's key for it. */
+export interface KeySet {
+  readonly fieldId: number;
+  readonly key: string;
+}
+
+const FROM_ISSUE = /^[ulrmyp]:/;
+
+/** Whether a write can set a field to the value its heading's key names. */
+export const settable = (key: string): boolean =>
+  key !== "all" && !FROM_ISSUE.test(key);
+
+/** A heading's key as the value a write sets; undefined for one no Project write sets. */
+export function valueOfKey(key: string): ValueSet["value"] | undefined {
+  if (!settable(key)) return undefined;
+  if (key === "none") return null;
+  if (key.startsWith("t:")) return { text: key.slice(2) };
+  if (key.startsWith("d:")) return { date: key.slice(2) };
+  if (key.startsWith("n:")) {
+    const n = Number(key.slice(2));
+    return key.length > 2 && Number.isFinite(n) ? { number: n } : undefined;
+  }
+  // An option's or an iteration's id: the Domain reads it by the field's kind.
+  return key === "" ? undefined : { raw: key };
+}
+
+/** The key a value has as a heading: what a write's `before` puts back, as a form carries it. */
+export function keyOfValue(v: ValueSet["value"]): string {
+  if (v === null) return "none";
+  if ("optionId" in v) return v.optionId;
+  if ("iterationId" in v) return v.iterationId;
+  if ("text" in v) return "t:" + v.text;
+  if ("number" in v) return "n:" + String(v.number);
+  if ("date" in v) return "d:" + v.date;
+  return String(v.raw);
+}
+
+/** A field's value on an item, as its heading's key ("none" for none). */
+export function keyOn(item: ItemVal, fieldId: number): string {
+  const v = item.values.find((x) => x.fieldId === fieldId);
+  if (v === undefined) return "none";
+  switch (v.kind) {
+    case "option":
+      return v.optionId;
+    case "iteration":
+      return v.iterationId;
+    case "text":
+      return "t:" + v.text;
+    case "number":
+      return "n:" + String(v.number);
+    case "date":
+      return "d:" + v.date;
+  }
+}
+
+/** A key as a heading names it: an option's name, an iteration's title, "No Status", the value. */
+export function keyName(field: FieldVal | undefined, key: string): string {
+  if (field === undefined) return key;
+  if (key === "none") return "No " + field.name;
+  const option = field.options.find((o) => o.id === key);
+  if (option !== undefined) return option.name;
+  const iteration = field.iteration?.iterations.find((i) => i.id === key);
+  if (iteration !== undefined) return iteration.title;
+  return /^[tnd]:/.test(key) ? key.slice(2) : key;
+}
+
+/** An item's title: its issue's or pull request's, or a draft's own; a redacted item says it's one. */
+export const itemTitle = (item: ItemVal): string =>
+  item.content.type === "DraftIssue"
+    ? item.content.draft.title
+    : item.content.type === "Redacted"
+      ? "Redacted item"
+      : item.content.facts.title;
+
+// ---- A posted form.
+
+const ID = /^[1-9]\d{0,15}$/;
+const id = (s: string): number | undefined =>
+  ID.test(s) ? Number(s) : undefined;
+
+/** `<fieldId>:<key>`: a key may hold ":" (a text value's), a field id doesn't. */
+export function keySetOf(s: string): KeySet | undefined {
+  const at = s.indexOf(":");
+  if (at < 0) return undefined;
+  const fieldId = id(s.slice(0, at));
+  const key = s.slice(at + 1);
+  return fieldId === undefined || key === "" ? undefined : { fieldId, key };
+}
+
+export const keySetText = (k: KeySet): string =>
+  String(k.fieldId) + ":" + k.key;
+
+/** Where a move puts the item in the Project's one order; undefined keeps its place. */
+export type Place =
+  | { readonly at: "top" }
+  | { readonly at: "bottom"; readonly after: number }
+  | { readonly at: "after"; readonly after: number };
+
+export interface MoveForm {
+  readonly op: "move";
+  readonly item: number;
+  readonly expect: number | undefined;
+  readonly place: Place | undefined;
+  /** The values it sets: the column's and the lane's, or Undo's. */
+  readonly values: readonly KeySet[];
+  /** The board's column field, which the outcome names the item's place by. */
+  readonly field: number | undefined;
+  readonly undo: boolean;
+}
+
+/** One field's value as `op=set` posts it: `value:<fieldId>=<value>`, read by the field's kind; null clears it. */
+export interface RawSet {
+  readonly fieldId: number;
+  readonly raw: string | null;
+}
+
+/**
+ * `op=set`, as roadmap-ux's RoadmapLayout and a table's cell post it: one `value:<fieldId>` per
+ * field (a date YYYY-MM-DD, an option's or iteration's id, a number, text; empty clears it), and
+ * `clear=1` to clear every field the form names.
+ */
+export interface SetForm {
+  readonly op: "set";
+  readonly item: number;
+  readonly expect: number | undefined;
+  readonly values: readonly RawSet[];
+}
+
+/**
+ * Adding an item. Only a draft by its title for now; an issue or pull request picked by `#` or a
+ * pasted URL (VIEWS.md AddItem) becomes another `what` here, made by ProjectsClient.addItem.
+ */
+export interface AddForm {
+  readonly op: "add";
+  readonly what: { readonly draft: string };
+  /** Preset to the column and lane it was added in. */
+  readonly values: readonly KeySet[];
+  readonly field: number | undefined;
+}
+
+export type WriteForm = MoveForm | SetForm | AddForm;
+
+/** The most values one form sets: a column and a lane, or a roadmap bar's two ends. */
+const MAX_VALUES = 8;
+/** GitHub's longest draft title. */
+const MAX_TITLE = 256;
+
+/** The pairs a form names: `v=<fieldId>:<key>`, `field`+`to` (the column), `laneField`+`lane`. */
+function keySetsOf(
+  get: (k: string) => string,
+  all: (k: string) => string[],
+): KeySet[] | undefined {
+  const out: KeySet[] = [];
+  for (const v of all("v")) {
+    const k = keySetOf(v);
+    if (k === undefined) return undefined;
+    out.push(k);
+  }
+  for (const [f, k] of [
+    ["field", "to"],
+    ["laneField", "lane"],
+  ] as const) {
+    const key = get(k);
+    if (key === "") continue;
+    const fieldId = id(get(f));
+    if (fieldId === undefined) return undefined;
+    out.push({ fieldId, key });
+  }
+  if (out.length > MAX_VALUES) return undefined;
+  // One value per field: the last a form names wins, as a form's own order says.
+  return [...new Map(out.map((k) => [k.fieldId, k])).values()];
+}
+
+/** A posted write, or a reason it can't be read (a form this page never draws). */
+export function writeFormOf(
+  form: FormData,
+): WriteForm | { readonly bad: string } {
+  const get = (k: string): string => {
+    const v = form.get(k);
+    return typeof v === "string" ? v : "";
+  };
+  const all = (k: string): string[] =>
+    form.getAll(k).filter((v): v is string => typeof v === "string");
+  const op = get("op");
+  const values = keySetsOf(get, all);
+  if (values === undefined)
+    return { bad: "the form's values aren't ones this page sets" };
+  const field = id(get("field"));
+  if (op === "add") {
+    const title = get("title").trim();
+    if (title === "") return { bad: "a draft needs a title" };
+    if (title.length > MAX_TITLE)
+      return { bad: `a title is at most ${MAX_TITLE} characters` };
+    return { op, what: { draft: title }, values, field };
+  }
+  const item = id(get("item"));
+  if (item === undefined) return { bad: "the form names no item" };
+  const expectRaw = get("expect");
+  const expect = expectRaw === "" ? undefined : id(expectRaw);
+  if (expectRaw !== "" && expect === undefined)
+    return { bad: "the form's expect isn't a time" };
+  if (op === "set") {
+    const clear = get("clear") === "1";
+    const sets: RawSet[] = [];
+    for (const [k, v] of form.entries()) {
+      if (!k.startsWith("value:") || typeof v !== "string") continue;
+      const fieldId = id(k.slice("value:".length));
+      if (fieldId === undefined)
+        return { bad: "the form's values aren't fields" };
+      const raw = v.trim();
+      sets.push({ fieldId, raw: clear || raw === "" ? null : raw });
+    }
+    if (sets.length === 0) return { bad: "the form sets nothing" };
+    if (sets.length > MAX_VALUES)
+      return { bad: "the form sets too many values" };
+    return {
+      op,
+      item,
+      expect,
+      values: [...new Map(sets.map((x) => [x.fieldId, x])).values()],
+    };
+  }
+  if (op !== "move") return { bad: "the form names no write" };
+  let place: Place | undefined;
+  if (form.has("bottom")) {
+    const after = id(get("bottom"));
+    if (after === undefined) return { bad: "the form's bottom isn't an item" };
+    place = { at: "bottom", after };
+  } else if (form.has("after")) {
+    const raw = get("after");
+    const after = raw === "" ? undefined : id(raw);
+    if (raw !== "" && after === undefined)
+      return { bad: "the form's after isn't an item" };
+    place = after === undefined ? { at: "top" } : { at: "after", after };
+  }
+  if (place !== undefined && place.at !== "top" && place.after === item)
+    place = undefined;
+  if (place === undefined && values.length === 0)
+    return { bad: "the form doesn't say where to" };
+  return { op, item, expect, place, values, field, undo: get("undo") === "1" };
+}
+
+// ---- The outcome, as the redirect's address carries it back to the page.
+
+/** What Undo posts: the place and values the item had before the move. */
+export interface UndoState {
+  /** The item it came after; null at the top. */
+  readonly after: number | null;
+  /** The item's updatedAt after the move: Undo's own `expect`. */
+  readonly expect: number;
+  readonly values: readonly KeySet[];
+}
+
+export type OutcomeKind = "moved" | "set" | "added" | "conflict" | "refused";
+
+export interface Outcome {
+  readonly kind: OutcomeKind;
+  /** The item it's about, marked on the board; undefined when there's none to mark. */
+  readonly item: number | undefined;
+  /** What happened, in a sentence. */
+  readonly said: string;
+  readonly undo: UndoState | undefined;
+}
+
+/**
+ * The address's parameter that carries the outcome, whole: `done`, which githost's redirect stamps
+ * (lib/flash.ts), so no link from elsewhere can put words or an Undo on the page.
+ */
+export const OUTCOME_KEY = "done";
+
+const KINDS: readonly OutcomeKind[] = [
+  "moved",
+  "set",
+  "added",
+  "conflict",
+  "refused",
+];
+const MAX_SAID = 400;
+
+/** The outcome as the redirect's `done` value: its own small query, `k=moved&item=…&said=…`. */
+export function outcomeParam(o: Outcome): string {
+  const p = new URLSearchParams({ k: o.kind, said: o.said.slice(0, MAX_SAID) });
+  if (o.item !== undefined) p.set("item", String(o.item));
+  if (o.undo !== undefined) {
+    p.set("ua", o.undo.after === null ? "" : String(o.undo.after));
+    p.set("ue", String(o.undo.expect));
+    for (const v of o.undo.values) p.append("uv", keySetText(v));
+  }
+  return p.toString();
+}
+
+/** The outcome an address carries; undefined for none, or one this page didn't write. */
+export function outcomeOf(url: URLSearchParams): Outcome | undefined {
+  const done = url.get(OUTCOME_KEY);
+  if (done === null || done === "") return undefined;
+  const q = new URLSearchParams(done);
+  const kind = KINDS.find((k) => k === q.get("k"));
+  const said = q.get("said") ?? "";
+  if (kind === undefined || said === "" || said.length > MAX_SAID)
+    return undefined;
+  const item = id(q.get("item") ?? "");
+  const ua = q.get("ua");
+  // The item it came after: null at the top; undefined when the address names none (no Undo).
+  const after = ua === null ? undefined : ua === "" ? null : id(ua);
+  const expect = id(q.get("ue") ?? "");
+  const values = q.getAll("uv").map(keySetOf);
+  const undo =
+    kind === "moved" &&
+    item !== undefined &&
+    after !== undefined &&
+    expect !== undefined &&
+    values.every((v) => v !== undefined)
+      ? { after, expect, values }
+      : undefined;
+  return { kind, item, said, undo };
+}

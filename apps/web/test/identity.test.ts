@@ -222,6 +222,31 @@ void test("a cookie holding a token that isn't a session is dropped", async () =
   });
 });
 
+void test("a 401 that isn't auth's word on the credential keeps the cookie, and nothing is charged", async () => {
+  for (const type of [
+    "claims-invalid",
+    "claims-missing",
+    "raw-token",
+    undefined,
+  ]) {
+    const w = world(() =>
+      Response.json(
+        {
+          ...(type === undefined ? {} : { type }),
+          message: "refused on the way",
+        },
+        { status: 401 },
+      ),
+    );
+    assert.deepEqual(
+      await identify(page(mint("s", 101)), w.deps),
+      { kind: "anonymous", dropCookie: false },
+      String(type),
+    );
+    assert.deepEqual(w.charged, [], String(type));
+  }
+});
+
 void test("over the account's own limit: a 429 with verify's Retry-After", async () => {
   const limited: Credential.Verified = {
     ...sessionAnswer(false),

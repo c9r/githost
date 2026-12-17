@@ -527,6 +527,12 @@ type IssueEventData =
     }
   | { readonly event: "head_ref_deleted" | "head_ref_restored" }
   | {
+      /** A review thread settled or reopened (PullsOps.resolveThread), by the event's actor. */
+      readonly event: "review_thread_resolved" | "review_thread_unresolved";
+      /** The thread: its first comment's id, as the threads routes name it. */
+      readonly threadId: number;
+    }
+  | {
       readonly event: "review_requested" | "review_request_removed";
       /** A person or agent, or a team: exactly one is set. */
       readonly reviewer: Repo.AccountId | null;
@@ -653,6 +659,8 @@ interface IssueSource {
   readonly state: IssueState | null;
   readonly draft: boolean | null;
   readonly mergedAt: Repo.Millis | null;
+  /** When it was closed; null while open, or when it's another repository's. */
+  readonly closedAt: Repo.Millis | null;
   /** The sentence that named this one (EventData's sourceSentence); null where none was kept. */
   readonly sentence: string | null;
 }

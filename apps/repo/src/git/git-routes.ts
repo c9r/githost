@@ -204,9 +204,18 @@ function waitLines(
   // Read through a call: the loop's own test would narrow it for the TypeScript checker.
   const isGone = (): boolean => gone.signal.aborted;
   const run = async (): Promise<void> => {
-    await put({ wait: { stream: first.wait.stream } });
+    // With its follow, when the cover is built as a flight: RepoService then follows it and reads
+    // no more of these lines (cover-flight.md).
     await put({
-      progress: "githost: building one pack for this repository's clones",
+      wait: {
+        stream: first.wait.stream,
+        ...(first.wait.follow === undefined
+          ? {}
+          : { follow: first.wait.follow }),
+      },
+    });
+    await put({
+      progress: "githost: building one pack for this repository's clones\n",
     });
     let jobId = first.wait.jobId;
     for (let builds = 1; !isGone(); builds++) {
@@ -214,7 +223,7 @@ function waitLines(
         const tick = setInterval(() => {
           const s = Math.round((Date.now() - started) / 1000);
           void put({
-            progress: `githost: building one pack for this repository's clones, ${String(s)} s so far`,
+            progress: `githost: building one pack for this repository's clones, ${String(s)} s so far\r`,
           });
         }, PROGRESS_MS);
         try {
@@ -244,8 +253,8 @@ function waitLines(
         await put({
           progress:
             failed === undefined
-              ? "githost: this repository moved on while its clone pack was built; building this clone's pack instead"
-              : `githost: the clone pack couldn't be built (${failed}); building this clone's pack instead`,
+              ? "githost: this repository moved on while its clone pack was built; building this clone's pack instead\n"
+              : `githost: the clone pack couldn't be built (${failed}); building this clone's pack instead\n`,
         });
       await put(
         ("stream" in plan && plan.concat !== null) ||

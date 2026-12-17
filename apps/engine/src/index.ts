@@ -18,6 +18,7 @@ import type * as AgentGithost from "./agent-githost.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import { BACKUP_OBJECT } from "./backup-domain.ts";
 import { backupEgress } from "./backup-egress.ts";
+import { backupBucket } from "./backup-r2.ts";
 import { githostOf } from "./container-domain.ts";
 import { egress, type EgressProps } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
@@ -86,6 +87,8 @@ export class JobEgress extends WorkerEntrypoint<EngineEnv, JobEgressProps> {
 /** What ContainerDomain gives each Container start: whose it is. */
 interface ContainerEgressProps {
   readonly of?: AgentGithost.Of | undefined;
+  /** This start of the container (ContainerDomain's), which the sign-in is given to once (agent-login.ts). */
+  readonly boot?: string | undefined;
 }
 
 /** An agent's Container's calls to gateway.internal (agent-egress.ts). */
@@ -95,14 +98,15 @@ export class ContainerEgress extends WorkerEntrypoint<
 > {
   override async fetch(req: Request): Promise<Response> {
     try {
-      const { of } = this.ctx.props;
-      if (of === undefined)
+      const { of, boot } = this.ctx.props;
+      if (of === undefined || boot === undefined)
         throw new HttpError({
           status: 403,
           message: "No container calls this",
         });
       return await agentEgress(req, {
         of,
+        boot,
         githost: githostOf(this.env),
         folders: this.env.folders,
         afterwards: (work) => {
@@ -143,7 +147,7 @@ async function instanceExportSeal(serviceKeys: string): Promise<string> {
   );
 }
 
-/** The backup Container's calls to githost.internal (backup-egress.ts): per request, the call, and telling BackupDomain. */
+/** The backup Container's calls to githost.internal (backup-egress.ts): per request, the call or the bucket's, and telling BackupDomain. */
 export class BackupEgress extends WorkerEntrypoint<
   EngineEnv,
   BackupEgressProps
@@ -152,7 +156,10 @@ export class BackupEgress extends WorkerEntrypoint<
     return backupEgress(req, {
       run: this.ctx.props.run === true,
       gateway: this.env.RUNNER_GATEWAY,
+      // As backupStart names the instance to the Container (BACKUP_HOST).
+      host: new URL(this.env.RUNNER_GATEWAY).host,
       mint: () => instanceExportSeal(this.env.SERVICE_KEYS),
+      bucket: backupBucket(this.env.backups),
       heard: () => this.env.BackupDomain.getByName(BACKUP_OBJECT).heard(),
       send: (r) => fetch(r),
     });

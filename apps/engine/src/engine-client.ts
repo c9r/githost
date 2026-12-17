@@ -13,7 +13,7 @@ import { unb64url } from "@githost/lib/bytes";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { MAX_PACK_HEAD, splitAt } from "./split-stream.ts";
 import { LAST_CHOICE } from "./engine.ts";
-import { PART_MAX_BYTES, PARTS_MAX } from "./flight-bounds.ts";
+import { PARTS_MAX } from "./flight-bounds.ts";
 import type {
   CodeRequest,
   EngineReaderClient,
@@ -59,6 +59,7 @@ import type {
   ImportRequest,
   ImportResult,
   ReceiveResult,
+  TokensFound,
   AdoptRequest,
   AdoptResult,
 } from "./engine.ts";
@@ -241,9 +242,23 @@ export function received(
     paths: optional(v.paths, listOf(isPaths)),
     hooks: optional(v.hooks, isHooks),
     paths_outside: optional(v.paths_outside, listOf(isOutside)),
+    tokens: optional(v.tokens, listOf(isTokensFound)),
+    tokens_more: v.tokens_more === true ? true : undefined,
     forgotten,
   };
 }
+
+/** One githost token found (leaked.rs Found): its holder, its hash and where, never its text. */
+const isTokensFound = (v: unknown): v is TokensFound =>
+  isRecord(v) &&
+  typeof v.account === "number" &&
+  Number.isSafeInteger(v.account) &&
+  v.account > 0 &&
+  typeof v.hash === "string" &&
+  /^[0-9a-f]{64}$/.test(v.hash) &&
+  typeof v.object === "string" &&
+  (v.commit === undefined || typeof v.commit === "string") &&
+  (v.path === undefined || typeof v.path === "string");
 
 /** carried_by: a list of command indexes, -1 for none. */
 const isIndexes = (v: unknown): v is number[] =>
@@ -331,7 +346,7 @@ function flightOf(headers: Headers): FlightPlan | undefined {
     .map(Number);
   const [part0, size, count] = plan;
   const part = (n: number | undefined): n is number =>
-    n !== undefined && Number.isSafeInteger(n) && n > 0 && n <= PART_MAX_BYTES;
+    n !== undefined && Number.isSafeInteger(n) && n > 0;
   if (
     !/^[0-9a-f]{64}$/.test(hash) ||
     plan.length !== 3 ||

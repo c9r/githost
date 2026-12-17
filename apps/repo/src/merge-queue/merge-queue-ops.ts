@@ -462,9 +462,7 @@ function invalidateFrom(
   for (const d of dropped) {
     const by = entries.find((e) => e.groupRef === d.ref)?.by;
     if (by !== undefined)
-      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by, {
-        kind: "readable",
-      });
+      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by);
     CiDispatchOps.groupGone(access, d.ref, now);
   }
 }
@@ -662,7 +660,7 @@ function built(
       path.writeRefs(
         access,
         [{ ref: groupRef, old: null, new: answer.oid }],
-        e.enqueuer,
+        { ...e.by, login: answer.login ?? e.by.login },
       );
       MergeQueueSql.markBuilt(
         sql,
@@ -1048,6 +1046,7 @@ function land(
         [{ ref: e.groupRef, old: ask.groupHead, new: null }],
         e.enqueuer,
         { kind: "readable" },
+        null,
       );
       CiDispatchOps.groupGone(access, e.groupRef, now);
     }

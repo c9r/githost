@@ -20,6 +20,20 @@ import * as StreamSql from "./stream-sql.ts";
 /** The first retry waits this long, doubling to RETRY_CAP_MS. */
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 10 * 60_000;
+/**
+ * A delivery carrying an agent's grant (its version and its stop) is tried at least this often:
+ * until the home has it, a seal names a version the home doesn't hold, and the agent may do almost
+ * nothing. At the general cap, a home that refused for a few minutes while a deploy changed over
+ * left one waiting 25 (githost#77).
+ */
+const GRANT_RETRY_CAP_MS = 30_000;
+
+/** One try: how it went; on a failure, whether it carried a grant, and how long the home asked to wait. */
+interface Tried {
+  readonly result: Stream.Delivered;
+  readonly carriesGrant: boolean;
+  readonly retryAfterMs: number | undefined;
+}
 
 /** The account's home Tenant: its owner's for an agent, its own for a person or an organization. */
 function homeOf(entity: Account.Val): number {
@@ -40,10 +54,23 @@ async function deliver(
   context: Account.Context,
   rid: string,
 ): Promise<Stream.Delivered> {
+  return (await tryDelivery(context, rid)).result;
+}
+
+async function tryDelivery(
+  context: Account.Context,
+  rid: string,
+): Promise<Tried> {
   const { sql, entity, env } = context;
   const before = StreamSql.selectCursor(sql);
-  if (before.acked >= before.lastSeq) return "done";
+  const done = (result: Stream.Delivered): Tried => ({
+    result,
+    carriesGrant: false,
+    retryAfterMs: undefined,
+  });
+  if (before.acked >= before.lastSeq) return done("done");
   const events = StreamSql.selectPending(sql, before.acked);
+  const carriesGrant = events.some((e) => e.type === "account/grant");
   let answer: TenantClient.Ingest.DeliverAnswer;
   try {
     const token = await signService({
@@ -62,7 +89,14 @@ async function deliver(
     if (!(error instanceof HttpError) || error.status >= 500)
       console.error("stream: delivery failed", error);
     else console.error("stream: delivery refused", error.status, error.type);
-    return "failed";
+    return {
+      result: "failed",
+      carriesGrant,
+      retryAfterMs:
+        error instanceof HttpError && error.retryAfter !== undefined
+          ? error.retryAfter * 1000
+          : undefined,
+    };
   }
   if ("resendFrom" in answer) {
     const oldest = StreamSql.selectOldestSeq(sql);
@@ -75,14 +109,14 @@ async function deliver(
           answer.resendFrom +
           ", which this account no longer holds",
       );
-      return "failed";
+      return { result: "failed", carriesGrant, retryAfterMs: undefined };
     }
-    return "more";
+    return done("more");
   }
   if (answer.refused.length > 0)
     console.error("stream: the Tenant refused events", answer.refused);
   const acked = StreamSql.ackThrough(sql, answer.acked);
-  return acked < StreamSql.selectCursor(sql).lastSeq ? "more" : "done";
+  return done(acked < StreamSql.selectCursor(sql).lastSeq ? "more" : "done");
 }
 
 /**
@@ -111,9 +145,19 @@ function schedulePending(context: Account.Context, now: number): void {
   if (acked < lastSeq) scheduleDelivery(context, now, 0);
 }
 
-/** When the next try after `attempt` failed tries is due. */
-function retryAt(now: number, attempt: number): number {
-  return now + Math.min(RETRY_BASE_MS * 2 ** attempt, RETRY_CAP_MS);
+/**
+ * When the next try after `attempt` failed tries is due: doubling, to GRANT_RETRY_CAP_MS for a
+ * grant and RETRY_CAP_MS otherwise, and never sooner than the home asked (Retry-After), up to
+ * RETRY_CAP_MS.
+ */
+function retryAt(now: number, attempt: number, tried: Tried): number {
+  const backoff = Math.min(
+    RETRY_BASE_MS * 2 ** attempt,
+    tried.carriesGrant ? GRANT_RETRY_CAP_MS : RETRY_CAP_MS,
+  );
+  return (
+    now + Math.min(Math.max(backoff, tried.retryAfterMs ?? 0), RETRY_CAP_MS)
+  );
 }
 
 /**
@@ -124,11 +168,12 @@ async function deliverNow(
   context: Account.Context,
   rid: string,
 ): Promise<Stream.Delivered> {
-  const result = await deliver(context, rid);
+  const tried = await tryDelivery(context, rid);
   const now = Date.now();
-  if (result === "more") scheduleDelivery(context, now, 0);
-  if (result === "failed") scheduleDelivery(context, retryAt(now, 0), 1);
-  return result;
+  if (tried.result === "more") scheduleDelivery(context, now, 0);
+  if (tried.result === "failed")
+    scheduleDelivery(context, retryAt(now, 0, tried), 1);
+  return tried.result;
 }
 
 /** The queued delivery: clear the mark, deliver, and queue the next if anything is left. */
@@ -137,14 +182,16 @@ async function deliverQueued(
   attempt: number,
 ): Promise<void> {
   StreamSql.setDue(context.sql, null);
-  const result = await deliver(context, crypto.randomUUID());
+  const tried = await tryDelivery(context, crypto.randomUUID());
   const now = Date.now();
-  if (result === "more") scheduleDelivery(context, now, 0);
-  if (result === "failed")
-    scheduleDelivery(context, retryAt(now, attempt), attempt + 1);
+  if (tried.result === "more") scheduleDelivery(context, now, 0);
+  if (tried.result === "failed")
+    scheduleDelivery(context, retryAt(now, attempt, tried), attempt + 1);
 }
 
 export {
+  GRANT_RETRY_CAP_MS,
+  RETRY_CAP_MS,
   deliver,
   deliverNow,
   deliverQueued,

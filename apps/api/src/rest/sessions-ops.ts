@@ -1,12 +1,12 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
-//   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
-//   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
-//   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
+//   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping: that session alone
+//   POST  /api/v3/users/:agent/stop                     202, the agent suspended, session or not
+//   DELETE /api/v3/users/:agent/stop                    204, its suspension lifted
 //   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
@@ -28,6 +28,7 @@
 // stop 2, remove 2, wake 2, transcript 1, usage 1.
 import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
+import * as Ending from "@githost/auth/ending";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
 import * as CredentialClient from "@githost/auth/credential-client";
@@ -187,6 +188,43 @@ function failedOut(
     : { why: f.why, detail: f.detail, at: new Date(f.at).toISOString() };
 }
 
+/**
+ * Why it isn't working, in a person's words (@githost/auth/ending), or null while it is. The
+ * session's own record only: an agent whose budget is spent says so on the agent, not here.
+ */
+function endingOut(
+  s: Session.View | Session.Detail,
+  login: (id: number | null) => string | null,
+): {
+  cause: string;
+  why: string;
+  until: string | null;
+  detail: string | null;
+  next: string;
+} | null {
+  const renewer =
+    "renewedBy" in s && s.renewedBy !== null
+      ? login(s.renewedBy.startedBy)
+      : null;
+  const e = Ending.endingOf({
+    state: s.state,
+    endedWhy: s.endedWhy,
+    wakeRefused: s.wakeRefused,
+    waitsUntil: s.waitsUntil ?? null,
+    exhausted: false,
+    by: renewer ?? login(s.endedBy),
+  });
+  return e === null
+    ? null
+    : {
+        cause: e.cause,
+        why: e.why,
+        until: iso(e.until),
+        detail: e.detail,
+        next: e.next,
+      };
+}
+
 function sessionOut(
   agent: string,
   s: Session.View | Session.Detail,
@@ -243,7 +281,11 @@ function sessionOut(
     unheard_since: iso(s.unheardAt),
     // Absent from an auth older than them: none.
     waiting_until: iso(s.waitsUntil ?? null),
+    // Whether it runs under Remote Control; its link only for the person whose login it runs on.
+    remote_control: s.remoteControl,
+    remote_control_url: s.remoteControlUrl,
     failed: failedOut(s.failed),
+    ending: endingOut(s, login),
     role: s.guide?.role ?? null,
     guide:
       s.guide === null
@@ -379,6 +421,17 @@ function freshOf(b: Record<string, unknown>): boolean {
   throw fail(422, "fresh is true or false");
 }
 
+/**
+ * Whether its sessions run under Remote Control from this start on: only its owner, a person, may say
+ * (auth refuses anyone else); left out, it keeps what it has.
+ */
+function remoteControlOf(b: Record<string, unknown>): boolean | undefined {
+  const v = b["remote_control"];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === "boolean") return v;
+  throw fail(422, "remote_control is true or false");
+}
+
 /** Its container's image from this start on (lib's agent-image.ts); left out, it keeps the one it has. */
 function imageOf(b: Record<string, unknown>): AgentImage | undefined {
   const v = b["image"];
@@ -476,6 +529,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const repos = reposOf(b);
   const size = sizeOf(b);
   const image = imageOf(b);
+  const remoteControl = remoteControlOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
@@ -487,6 +541,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
     resume: !fresh,
     ...(size === undefined ? {} : { size }),
     ...(image === undefined ? {} : { image }),
+    ...(remoteControl === undefined ? {} : { remoteControl }),
   });
   return await startedOut(call, r, s);
 }

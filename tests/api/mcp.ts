@@ -7,7 +7,7 @@
 //   (the old gateway's check that an MCP call costs exactly its route's subrequests is retired: the
 //   system sends no x-githost-subrequests header, and tests/system/subrequests.ts counts them);
 // - commit_files commits as the agent, refuses readers, and reports a stale base with what's there;
-// - project and board are their record routes (the decision tools are gone: back-word 34edaa379);
+// - project and board are their record routes;
 // - the transport refuses what the spec says to: no token (401 with WWW-Authenticate), a foreign
 //   Origin, batches, GET, mismatched headers, unsupported versions, unknown tools.
 import {
@@ -59,6 +59,8 @@ const TOOLS = [
   "compare",
   "search",
   "commit_files",
+  "archived_refs",
+  "remove_archived",
   "board",
   "schema",
   "promote",
@@ -90,9 +92,13 @@ const TOOLS = [
   "timeline",
   "set_goal",
   "stop_agent",
+  "suspend_agent",
+  "lift_suspension",
+  "remove_folder",
   "set_grant",
   "renew_agent",
   "retire_agent",
+  "reassign",
   "transcript",
   "budget",
   "fund",
@@ -108,6 +114,7 @@ const WRITES = [
   "delete_comment",
   "create_repository",
   "commit_files",
+  "remove_archived",
   "promote",
   "open_pull_request",
   "update_pull_request",
@@ -123,9 +130,13 @@ const WRITES = [
   "start_agent",
   "set_goal",
   "stop_agent",
+  "suspend_agent",
+  "lift_suspension",
+  "remove_folder",
   "set_grant",
   "renew_agent",
   "retire_agent",
+  "reassign",
   "fund",
   "set_budget",
 ];
@@ -501,8 +512,6 @@ export async function run(t: Helpers): Promise<void> {
     });
     expect(c0.isError !== true, `config: ${c0.content[0]?.text}`);
 
-    // Retired: ask_decision's decision file and the record's open decisions. The decision tools are
-    // gone (back-word 34edaa379, parity A-714/A-715): a question is a comment on an issue.
     // The board is MCP's to read (docs/api/issues.md): its tool, as the reader.
     await poll(
       async () => (await tool<Board>(rd, "board", { repo })).out,
@@ -650,8 +659,7 @@ export async function run(t: Helpers): Promise<void> {
       (o: Page) => [o.project?.path, o.status?.markdown],
       (j: Page) => [j.project?.path, j.status?.markdown],
     );
-    // Retired: "board" and "decision" against `${R}/record/board` and `${R}/decisions/<path>`. Those
-    // routes aren't served: MCP's tools are the readers (docs/api/issues.md, docs/api/decisions.md).
+    // The board is read by MCP's tool (docs/api/issues.md), not a record route.
     const titles = (b: Board) =>
       b.columns.flatMap((c) => c.top.map((k) => k.title));
     const alpha = await tool<Board>(rd, "board", {
@@ -669,9 +677,6 @@ export async function run(t: Helpers): Promise<void> {
       pj.page.endsWith(`/acceptance/${name}/record`),
       `the root's page ${pj.page}`,
     );
-
-    // Retired: the refusals and answers of ask_decision, record_reported_decision and decide
-    // (parity A-714, A-715): those tools are gone with the decision files.
   });
 
   await check(
@@ -960,8 +965,10 @@ export async function run(t: Helpers): Promise<void> {
         body: { name: forkName },
       });
       eq(forked.status, 202, `fork: ${forked.text}`);
-      const forkRepo = `${rd.name}/${forkName}`;
+      // The fork's name, as the answer gives it (an agent's is its owner's: acceptance-agents/…).
+      const forkRepo = (forked.json as { full_name: string }).full_name;
       let only: string | undefined;
+      let lastError = "";
       for (let i = 0; i < 100 && only === undefined; i++) {
         const { out } = await tool<Made>(rd, "commit_files", {
           repo: forkRepo,
@@ -969,13 +976,16 @@ export async function run(t: Helpers): Promise<void> {
           edits: [{ path: "fork-only.md", content: "fork\n", base: null }],
         });
         if (out.isError !== true) only = out.structuredContent.commit;
-        else await new Promise((f) => setTimeout(f, 100));
+        else {
+          lastError = JSON.stringify(out.structuredContent).slice(0, 300);
+          await new Promise((f) => setTimeout(f, 100));
+        }
       }
       eq(
         refused(
           await commitError(w, {
             branch: "from-the-fork",
-            from: must(only, "a commit in the fork"),
+            from: must(only, `a commit in the fork (last: ${lastError})`),
             message: "x",
             edits: x,
           }),
@@ -1892,7 +1902,14 @@ export async function run(t: Helpers): Promise<void> {
     const granted = new Set<string>();
     for (const page of pages.keys()) {
       const rp = new URL(page).pathname.split("/").slice(1, 3).join("/");
-      if (!rp.startsWith("acceptance/") || granted.has(rp)) continue;
+      // The battery's repositories, and its agents' (a fork an agent made is acceptance-agents/…).
+      if (
+        !(
+          rp.startsWith("acceptance/") || rp.startsWith("acceptance-agents/")
+        ) ||
+        granted.has(rp)
+      )
+        continue;
       granted.add(rp);
       await ok(
         "PUT",

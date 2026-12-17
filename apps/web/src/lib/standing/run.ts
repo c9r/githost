@@ -5,7 +5,13 @@
 
 /** A session's newest moment, as the agent's home keeps it (repo's Status.SessionNow). */
 export interface Moment {
-  readonly moment: "started" | "resumed" | "waiting" | "failed" | "ended";
+  readonly moment:
+    | "started"
+    | "resumed"
+    | "waiting"
+    | "failed"
+    | "remote-control"
+    | "ended";
   readonly why: string | null;
   readonly until: number | null;
   readonly detail: string | null;
@@ -43,7 +49,10 @@ export type Run =
     };
 
 const live = (m: Moment): boolean =>
-  m.moment === "started" || m.moment === "resumed" || m.moment === "waiting";
+  m.moment === "started" ||
+  m.moment === "resumed" ||
+  m.moment === "waiting" ||
+  m.moment === "remote-control";
 
 /** Whether its words still say what it's on: not once its session is over, or it has moved on. */
 export const speaksNow = (r: Run): boolean =>
@@ -116,4 +125,20 @@ function overWords(m: Moment): string {
     default:
       return "its session ended";
   }
+}
+
+/**
+ * What happened to an agent whose words no longer say what it's on, as a clause after its name: "tiler's
+ * last turn failed", "indexer was stopped", "pricer is at work again without saying on what". Undefined
+ * for a run whose words still stand. `name` "It" reads as the pronoun.
+ */
+export function notNowWords(name: string, r: Run): string | undefined {
+  if (r.kind === "back")
+    return `${name} is at work again without saying on what`;
+  if (r.kind !== "over") return undefined;
+  // "It", after the agent's name in the same breath: "Its last turn failed".
+  if (r.words.startsWith("its "))
+    return `${name === "It" ? "Its" : `${name}'s`} ${r.words.slice(4)}`;
+  if (r.words === "out of budget") return `${name} is out of budget`;
+  return `${name} was ${r.words}`;
 }

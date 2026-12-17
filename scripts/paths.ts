@@ -87,3 +87,14 @@ export function checkPaths(root: string, base = "origin/main"): string[] {
   }
   return out;
 }
+
+// Run alone (`node scripts/paths.ts [base]`, land.ts's paths check): the hits, and exit 1 when there are any.
+if (import.meta.main) {
+  const hits = checkPaths(process.cwd(), process.argv[2] ?? "origin/main");
+  if (hits.length > 0) {
+    console.error(
+      `machine paths (use a placeholder such as <checkout> or $ROOT, or mark a line that must show one with paths-ok):\n  ${hits.slice(0, 50).join("\n  ")}`,
+    );
+    process.exit(1);
+  }
+}

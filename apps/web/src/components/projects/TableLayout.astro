@@ -10,13 +10,20 @@
  * A board view shown as a table (`layout=table`) keeps its columns in the Grid: their rows follow
  * one another, column by column, each with its own Load more.
  *
- * Read-only in this increment.
+ * For someone who may write (lib/projects/steer.ts): a first column with each row's Move menu;
+ * a single select's cell as a native `<select>` in a form posting `op=set` (on change, with
+ * JavaScript; by its Set button without), its option's dot beside it (ProjectDrag keeps it with the
+ * selection); an Add item row ending each group. In a table view (one
+ * column), rows drag by pointer, touch and keys (ProjectDrag): within their group while no sort
+ * applies, and to another group when a write can set the groups' field. A board view shown as a
+ * table moves by the Move menu only. A reader sees none of it.
  *
  * @example <TableLayout project={p} view={v} read={grid} href={href} can={can} gap={undefined} />
  */
 import type { FieldVal, Grid, GridRow } from "@githost/repo/projects";
+import { movesOf, steerOf } from "../../lib/projects/steer";
 import type { LayoutProps } from "../../lib/projects/layout";
-import { fieldsById, rowHref, rowRef, spansRepos } from "../../lib/projects/rows";
+import { colorClass, fieldsById, rowHref, rowRef, spansRepos } from "../../lib/projects/rows";
 import { PER_CELL } from "../../lib/projects/view-href";
 import IdentityMark from "../IdentityMark.astro";
 import Label from "../Label.astro";
@@ -24,9 +31,12 @@ import TitleText from "../TitleText.astro";
 import FieldValue from "./FieldValue.astro";
 import HeadingName from "./HeadingName.astro";
 import ItemState from "./ItemState.astro";
+import AddItem from "./AddItem.astro";
+import MoveMenu from "./MoveMenu.astro";
+import OptionDot from "./OptionDot.astro";
 
 type Props = LayoutProps<Grid>;
-const { view, read: grid, href, gap } = Astro.props;
+const { view, read: grid, href, gap, can, marked } = Astro.props;
 const fields = fieldsById(grid.fields);
 const spans = spansRepos(grid);
 // Title first, always; then the view's other visible fields, in its order.
@@ -36,24 +46,46 @@ const others = view.visibleFields.flatMap((id) => {
   return f === undefined || f.dataType === "TITLE" ? [] : [f];
 });
 const columns: readonly FieldVal[] = title === undefined ? others : [title, ...others];
-const span = Math.max(columns.length, 1);
+const moves = can.write ? movesOf(grid, href) : undefined;
+// Rows drag in a table view, whose one column is "all"; a board shown as a table moves by its menu.
+const drags = moves !== undefined && grid.columns.length === 1 && grid.columns[0]?.key === "all";
+const span = Math.max(columns.length, 1) + (moves === undefined ? 0 : 1);
+const optionKey = (r: GridRow, f: FieldVal): string => {
+  const v = r.values.find((x) => x.fieldId === f.fieldId);
+  return v?.kind === "option" ? v.optionId : "none";
+};
 const only = grid.groups[0];
 const grouped = !(grid.groups.length === 1 && only !== undefined && only.key === "all");
 const columnName = (key: string): string => grid.columns.find((c) => c.key === key)?.name ?? key;
 const several = grid.columns.filter((c) => !c.hidden).length > 1;
 const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === f.fieldId);
 ---
-<div class="pj-table-wrap" role="region" aria-label={`${view.name}, a table`} tabindex="0">
+<div
+  class="pj-table-wrap"
+  role="region"
+  aria-label={`${view.name}, a table`}
+  tabindex="0"
+  {...(moves === undefined
+    ? {}
+    : {
+        "data-pj-board": "table",
+        "data-action": moves.action,
+        "data-manual": moves.manual ? "1" : "0",
+        "data-field": moves.field === undefined ? "" : String(moves.field.fieldId),
+        "data-lane-field": moves.lane === undefined ? "" : String(moves.lane.fieldId),
+      })}
+>
   <table class="pj-table">
     <caption class="sr-only">{view.name}</caption>
     <thead>
       <tr>
+        {moves !== undefined && <th scope="col" class="pj-t-move"><span class="sr-only">Move</span></th>}
         {columns.map((f) => <th scope="col" class:list={{ "pj-t-title": f.dataType === "TITLE", "pj-t-num": f.dataType === "NUMBER" || f.dataType === "SUB_ISSUES_PROGRESS" }}>{f.name}</th>)}
         {columns.length === 0 && <th scope="col">Title</th>}
       </tr>
     </thead>
     {grid.groups.map((g) => (
-      <tbody class="pj-g">
+      <tbody class="pj-g" {...(drags ? { "data-pj-list": "", "data-col": "all", "data-lane": g.key, "data-name": grouped ? g.name : view.name } : {})}>
         {grouped && (
           <tr class="pj-ghead">
             <th scope="rowgroup" colspan={span}><HeadingName heading={g} count={g.count} /></th>
@@ -70,7 +102,8 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                 return (
                   <>
                     {ri === gapAt && <tr class="pj-gap"><td colspan={span} class="small muted">Earlier items here are on the page before. <a href={href.with({})}>Back to the first ones</a></td></tr>}
-                    <tr class="pj-row" data-item={r.itemId}>
+                    <tr class:list={["pj-row", { "pj-landed": r.itemId === marked }]} data-item={r.itemId} {...(drags ? { "data-pj-item": "", "data-title": r.title, "data-expect": String(r.itemUpdatedAt) } : {})}>
+                      {moves !== undefined && <td class="pj-t-move"><MoveMenu steer={steerOf(moves, g, c, r)} /></td>}
                       {columns.map((f) => {
                         if (f.dataType === "TITLE")
                           return (
@@ -95,6 +128,24 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                         if (f.dataType === "PARENT_ISSUE") return <td>{r.parent === null ? "" : (r.parent.title ?? `#${r.parent.number}`)}</td>;
                         if (f.dataType === "SUB_ISSUES_PROGRESS") return <td class="pj-t-num">{r.subIssues.total > 0 ? `${r.subIssues.completed} of ${r.subIssues.total}` : ""}</td>;
                         if (f.dataType === "ISSUE_TYPE") return <td>{r.issueType ?? ""}</td>;
+                        if (f.dataType === "SINGLE_SELECT" && moves !== undefined) {
+                          const now = optionKey(r, f);
+                          return (
+                            <td class="pj-t-set">
+                              <form method="post" action={moves.action} class="pj-set" data-pj-op="set" data-pj-set={`${r.itemId}:${f.fieldId}`}>
+                                <input type="hidden" name="op" value="set" />
+                                <input type="hidden" name="item" value={r.itemId} />
+                                <input type="hidden" name="expect" value={r.itemUpdatedAt} />
+                                <span class="pj-set-dot" hidden={now === "none"} data-pj-dot><OptionDot color={f.options.find((o) => o.id === now)?.color ?? "GRAY"} /></span>
+                                <select name={`value:${f.fieldId}`} class="pj-set-s" aria-label={`${f.name} of “${r.title}”`}>
+                                  <option value="" selected={now === "none"}>No {f.name}</option>
+                                  {f.options.map((o) => <option value={o.id} selected={now === o.id} data-color={colorClass(o.color)}>{o.name}</option>)}
+                                </select>
+                                <button type="submit" class="btn btn-sm pj-set-go">Set<span class="sr-only"> {f.name}</span></button>
+                              </form>
+                            </td>
+                          );
+                        }
                         const v = valueOf(r, f);
                         return <td class:list={{ "pj-t-num": f.dataType === "NUMBER" }}>{v !== undefined && <FieldValue value={v} field={f} />}</td>;
                       })}
@@ -103,7 +154,7 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
                 );
               })}
               {c.after !== null && (
-                <tr class="pj-more">
+                <tr class="pj-more" data-list-end>
                   <td colspan={span} class="small">
                     <a href={href.loadMore({ group: g.key, column: c.column, after: c.after })}>Load more<span class="sr-only">{grouped ? ` in ${g.name}` : ""}{several ? ` in ${columnName(c.column)}` : ""}</span></a>
                     <span class="muted"> · {c.rows.length} of {c.count}{several ? ` in ${columnName(c.column)}` : ""}</span>
@@ -113,13 +164,20 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
             </>
           );
         })}
+        {moves !== undefined && (
+          <tr class="pj-add-tr" data-list-end>
+            <td colspan={span}>
+              <AddItem row action={moves.action} where={grouped ? g.name : undefined} presets={moves.lane !== undefined && g.key !== "none" ? [{ fieldId: moves.lane.fieldId, key: g.key }] : []} field={moves.field?.fieldId} slot={`all ${g.key}`} />
+            </td>
+          </tr>
+        )}
       </tbody>
     ))}
   </table>
 </div>
 {grid.groupsMore > 0 && <p class="small muted">{grid.groupsMore === 1 ? "1 more group" : `${grid.groupsMore} more groups`} not shown.</p>}
 <style>
-  .pj-table-wrap { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); overflow-x: auto; overscroll-behavior-x: contain; }
+  .pj-table-wrap { position: relative; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); overflow-x: auto; overscroll-behavior-x: contain; }
   .pj-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-sm); }
   .pj-table :is(th, td) { padding: var(--space-2) var(--space-3); text-align: start; vertical-align: middle; border-top: 1px solid var(--border-muted); font-weight: var(--fw-normal); }
   .pj-table thead th { position: sticky; top: 0; z-index: 2; border-top: 0; min-height: 36px; background: var(--bg-subtle); color: var(--fg-muted); font-weight: var(--fw-semibold); white-space: nowrap; }
@@ -138,4 +196,18 @@ const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === 
   .pj-t-person { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
   .pj-t-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); }
   .pj-gap td { border-top-style: dashed; }
+  /* Writing: the Move menu's narrow first column, a single select's cell as a select, Add item. */
+  .pj-table .pj-t-move { width: 1%; padding-inline: var(--space-1) 0; }
+  .pj-t-set { padding-block: var(--space-1) !important; }
+  .pj-set { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
+  .pj-set-dot { display: inline-flex; padding-inline-start: var(--space-1); }
+  /* No option: its room kept, so every row's value starts at the same edge. */
+  .pj-set-dot[hidden] { display: inline-flex; visibility: hidden; }
+  /* Quiet as the cell's text it stands for, its chevron always there; its edge shows on hover and focus. */
+  .pj-set-s { width: auto; min-width: 9rem; max-width: 14rem; min-height: 28px; padding-block: 0; padding-inline-start: var(--space-2); border-color: transparent; background-color: transparent; }
+  .pj-row:hover .pj-set-s, .pj-set-s:hover { border-color: var(--border-control); background-color: var(--bg-canvas); }
+  @media (pointer: coarse) { .pj-set-s { min-height: 44px; } }
+  :global(html.pj-js) .pj-set-go { display: none; }
+  .pj-add-tr td { padding-block: var(--space-1); }
+  .pj-row.pj-landed > :first-child { box-shadow: inset 3px 0 0 var(--fg-accent); }
 </style>

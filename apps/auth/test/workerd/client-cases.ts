@@ -655,6 +655,11 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.rebuild,
     call: (sent) => CALLS["POST /agents/restore"](AgentsF.rebuild, sent),
   },
+  placeholder: {
+    f: AgentsF.placeholder,
+    call: (sent) =>
+      CALLS["POST /agents/placeholders"](AgentsF.placeholder, sent),
+  },
   list: {
     f: AgentsF.list,
     call: (sent) => CALLS["GET /agents"](AgentsF.list, sent),
@@ -800,6 +805,23 @@ const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
   remove: {
     f: ClaudeF.remove,
     call: (sent) => CALLS["DELETE /claude-key"](ClaudeF.remove, sent),
+  },
+  loginAsk: {
+    f: ClaudeF.loginAsk,
+    call: (sent) => CALLS["POST /claude-login"](ClaudeF.loginAsk, sent),
+  },
+  loginPut: {
+    f: ClaudeF.loginPut,
+    call: (sent) => CALLS["PUT /claude-login"](ClaudeF.loginPut, sent),
+  },
+  loginRenew: {
+    f: ClaudeF.loginRenew,
+    call: (sent) => CALLS["POST /claude-login/lease"](ClaudeF.loginRenew, sent),
+  },
+  loginRelease: {
+    f: ClaudeF.loginRelease,
+    call: (sent) =>
+      CALLS["DELETE /claude-login/lease"](ClaudeF.loginRelease, sent),
   },
   spend: {
     f: ClaudeF.spend,

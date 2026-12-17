@@ -14,7 +14,7 @@ interface DirectoryCodeOwners {
     readonly login: string;
     readonly organization: boolean;
   } | null;
-  /** `login` names to accounts, `owner/name` names to owned agents. Retired agents are left out. */
+  /** `login` names to accounts, `owner/name` names to owned agents, retired ones too (a login is never freed). */
   readonly ids: ReadonlyMap<string, number>;
 }
 
@@ -53,6 +53,15 @@ interface DirectoryPort {
     ownerId: number,
     names: readonly string[],
   ): Promise<DirectoryCodeOwners>;
+  /**
+   * The owner's imported identities (placeholder agents) among bare `names`, by name lowercased, in
+   * one D1 query, at most MAX_OWNER_NAMES names (@githost/directory/read placeholdersByNames). Only
+   * placeholders, never a real agent of the name: what an import credits an old author to.
+   */
+  placeholders(
+    ownerId: number,
+    names: readonly string[],
+  ): Promise<ReadonlyMap<string, number>>;
   /**
    * Logins by account id (a person's or an organization's login, an agent's `owner/name`), in one
    * D1 batch: what a commit's git identity names (MergePath's squash author). An id not found is

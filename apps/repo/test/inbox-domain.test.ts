@@ -45,6 +45,9 @@ import {
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { acting, withCollab } from "./fixtures/collab-world.ts";
 import { addAccount } from "./directory.ts";
+import { answersFor, reads } from "@githost/directory/read";
+import { noGrant } from "../src/tenant/reach/reach-grant.ts";
+import * as HeldOps from "../src/inbox/held/held-ops.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -154,6 +157,8 @@ interface Fake {
   mentionsHeard: { repoId: number; heard: readonly unknown[] }[];
   /** recordMessages fails: as a home that's down (500) or refuses (404); null answers. */
   recordFails: number | null;
+  /** The agent's home holds no grant for it (403 `no-grant`). */
+  noGrant: boolean;
 }
 
 const freshFake = (): Fake => ({
@@ -179,6 +184,7 @@ const freshFake = (): Fake => ({
   recorded: [],
   mentionsHeard: [],
   recordFails: null,
+  noGrant: false,
 });
 
 let fake: Fake = freshFake();
@@ -234,6 +240,18 @@ const ports: Ctx.Ports = {
       );
     },
   },
+  held: {
+    async answersFor(agent, recipient) {
+      fake.calls.push("answersFor");
+      return answersFor(reads(env.directory), agent, recipient);
+    },
+    async take(agent) {
+      fake.calls.push("held");
+      await InboxClient.held(await forwardAccess("i" + String(agent)), {
+        accountId: agent,
+      });
+    },
+  },
   repo: {
     async mentionsHeard(repoId, heard) {
       fake.mentionsHeard.push({ repoId, heard });
@@ -242,6 +260,7 @@ const ports: Ctx.Ports = {
   tenant: {
     async grant(_homeId, accountId) {
       fake.calls.push("grant");
+      if (fake.noGrant) noGrant();
       return {
         accountId,
         version: fake.grantVersion,
@@ -2866,80 +2885,6 @@ describe("taking without the channel, and a narrowed token", () => {
     expect(threads).toMatchObject([
       { reason: "watch_done", change: { items: [{ kind: "done", ...done }] } },
     ]);
-  });
-
-  it("gathers replies to an answer in one thread, the one that asks something first", async () => {
-    const name = await fresh("person");
-    const subject = {
-      type: "File" as const,
-      path: "decisions/pause.md",
-      title: "Pausing ends an outage",
-      url: "/mona/kiosk/decisions/decisions/pause.md",
-    };
-    const reply = (id: number, text: string, question: string | null) =>
-      delivery(1, {
-        event: "r" + String(id),
-        reason: "reply",
-        subject,
-        state: {
-          v: id,
-          now: {
-            ["replied:" + String(id)]: JSON.stringify({
-              byId: A.agent,
-              text,
-              question,
-            }),
-          },
-          was: { ["replied:" + String(id)]: "" },
-        },
-      });
-    await deliver(name, reply(1, "I told joss about #5.", null));
-    await deliver(
-      name,
-      reply(2, "I fixed #4.", "Should the monthly totals change too?"),
-    );
-    await settle(name);
-    const { threads } = await threadsOf(name, "person");
-    expect(threads).toHaveLength(1);
-    expect(threads[0]?.reason).toBe("reply");
-    expect(threads[0]?.change?.items.map((c) => c.kind)).toEqual([
-      "replied",
-      "replied",
-    ]);
-    expect(threads[0]?.change?.text).toBe(
-      'asks you: "Should the monthly totals change too?", replied: "I told joss about #5."',
-    );
-  });
-
-  it("tells whoever answered nothing of a reply in a private repository they can no longer read", async () => {
-    const name = await fresh("stranger");
-    const secret: Inbox.RepoRef = {
-      ...personRepo,
-      repoId: 779,
-      visibility: "private",
-    };
-    fake.readable.set(779, false);
-    await deliver(
-      name,
-      delivery(1, {
-        event: "gone-1",
-        repo: secret,
-        reason: "reply",
-        state: {
-          v: 1,
-          now: {
-            "replied:1": JSON.stringify({
-              byId: A.agent,
-              text: "I looked.",
-              question: "Change the totals too?",
-            }),
-          },
-          was: { "replied:1": "" },
-        },
-      }),
-    );
-    await settle(name);
-    expect(await unread(name, "stranger")).toBe(0);
   });
 
   it("keeps a waiting answer when its repository is muted, and lets nothing else named like one through", async () => {

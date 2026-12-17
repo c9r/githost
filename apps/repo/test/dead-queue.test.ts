@@ -51,6 +51,12 @@ const usage: Inbound.UsageNoticeMessage = {
   plan: "PRIVATE plan",
   at: 1,
 };
+const leaked: Inbound.CredentialLeakedMessage = {
+  kind: "credential-leaked",
+  accountId: 9,
+  hashes: ["a".repeat(64)],
+  where: "in a push to PRIVATE/repo",
+};
 const delivery: Webhooks.DeliveryMessage = {
   repoId: 12,
   webhookId: 3,
@@ -67,6 +73,10 @@ const KNOWN: readonly (readonly [unknown, string])[] = [
   [moved, "a session's move to asleep: agent 41"],
   [left, "a member's leaving: organization 9, member 7"],
   [usage, "a usage notice: account 9, ci 80%"],
+  [
+    leaked,
+    `githost credentials NOT ENDED: account 9, hashes ${"a".repeat(64)}`,
+  ],
   [
     delivery,
     "a webhook delivery: repository 12, webhook 3, push, delivery 5f0c1a2e-0000-4000-8000-000000000001",
@@ -127,6 +137,6 @@ describe("githost-dead", () => {
     expect(lines[0]).toBe(
       "githost-dead: a wake: agent 41 (message m0, sent 2026-12-15T10:00:00.000Z)",
     );
-    expect(lines.at(-1)).toContain("a message of no known shape (message m12");
+    expect(lines.at(-1)).toContain("a message of no known shape (message m13");
   });
 });

@@ -723,9 +723,11 @@ within 6 hours fails, saying why.
 - A job that nothing is heard from for 15 minutes fails with "The runner stopped answering". The
   run's other jobs go on.
 - **A failed run notifies** (reason `ci_activity`, in `GET /api/v3/notifications`) whoever
-  triggered it, even though they are the actor, and for a pull request also its author. The
-  thread's subject is the run's check suite: "<workflow> #<n> failed on <branch>" (or `#<PR>`;
-  "timed out" for a run that did). Successful and cancelled runs notify nobody.
+  triggered it, even though they are the actor: whoever re-ran it, for a re-run. No one else hears,
+  a pull request's author included, as on GitHub. The thread's subject is the run's check suite,
+  titled as GitHub titles it, "<workflow> workflow run failed for <branch> branch" (its head branch,
+  for a pull request's run too; "failed" for a run that timed out as well). Its `subject.url` is
+  null, as GitHub sends a check suite's, and `subject.html_url` is the run's page. Successful and cancelled runs notify nobody.
 
 ### Logs
 

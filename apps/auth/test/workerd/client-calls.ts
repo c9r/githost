@@ -397,6 +397,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.createAgent(access, ref, f.body);
   },
+  "POST /agents/placeholders": (
+    f: Fixture<Agents.PlaceholderBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.makePlaceholder(access, ref, f.body);
+  },
   "POST /agents/restore": (
     f: Fixture<Agents.RebuildBody, unknown>,
     sent: Sent[],
@@ -568,6 +576,18 @@ const CALLS = {
     ClaudeClient.getKey(account(f, sent), refOf(f)),
   "DELETE /claude-key": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.removeKey(account(f, sent), refOf(f)),
+  "POST /claude-login": (f: Fixture<Claude.LoginAsk, unknown>, sent: Sent[]) =>
+    ClaudeClient.askLogin(account(f, sent), refOf(f), f.body),
+  "PUT /claude-login": (f: Fixture<Claude.LoginPut, unknown>, sent: Sent[]) =>
+    ClaudeClient.putLogin(account(f, sent), refOf(f), f.body),
+  "POST /claude-login/lease": (
+    f: Fixture<Claude.LoginRenew, unknown>,
+    sent: Sent[],
+  ) => ClaudeClient.renewLogin(account(f, sent), refOf(f), f.body),
+  "DELETE /claude-login/lease": (
+    f: Fixture<{ readonly boot: string }, unknown>,
+    sent: Sent[],
+  ) => ClaudeClient.releaseLogin(account(f, sent), refOf(f), f.body),
   "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (

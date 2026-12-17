@@ -36,6 +36,9 @@ import { outline } from "../../lib/doc";
 import { nested } from "../../lib/nest";
 import { boardPath, issueFilePath, shortRef, type ConversationWho, type FileConversation, type FileEvent } from "../../lib/record";
 import TitleText from "../TitleText.astro";
+import OnIt from "../collab/OnIt.astro";
+import type { People } from "../../lib/repo/collab";
+import type { OnIt as Said } from "../../lib/repo/on-it";
 
 interface Props {
   name: string;
@@ -53,8 +56,10 @@ interface Props {
   draft?: string | undefined;
   /** Where its forms post: the file's own route, which writes it (the page itself is at its number). */
   postTo?: string | undefined;
+  /** What agents said they're on about it (lib/repo/on-it.ts), named by `who`. */
+  said?: { readonly items: readonly Said[]; readonly who: People } | undefined;
 }
-const { name, repo, conv, doc, oids = new Map<string, string | null>(), named: accountNamed, note, draft = "", postTo } = Astro.props;
+const { name, repo, conv, doc, oids = new Map<string, string | null>(), named: accountNamed, note, draft = "", postTo, said } = Astro.props;
 const baseOf = (file: string) => oids.get(file) ?? undefined;
 const path = conv.subject.path ?? "";
 const { subject, parent, children, viewer } = conv;
@@ -181,11 +186,7 @@ const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map
         </p>
         {subject.state === "open" && (assignedToMe ? (
           <NextBand tone="author" icon="person" mine><strong>Assigned to you.</strong>{others.length > 0 && <> With {names(others)}.</>}<a slot="action" class="btn btn-sm" href="#new-comment">Comment</a></NextBand>
-        ) : subject.assignees.length > 0 ? (
-          <NextBand tone="author" icon="person"><span>Assigned to {names(subject.assignees.map(saidAs))}.</span></NextBand>
-        ) : (
-          <NextBand tone="idle" icon="issue-opened"><span>No one assigned.</span></NextBand>
-        ))}
+        ) : null)}
         {subject.diverged && (subject.branch !== null
           ? <p class="issue-diverged small">Changed on {branch} and on {base} too: <a href={blobPath(name, base, path)}>{base}’s version</a>.</p>
           : <p class="issue-diverged small">Deleted on its branch, changed on {base}.</p>)}
@@ -194,6 +195,7 @@ const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map
         </div>
       </div>
       {contents.length > 0 && <Outline id="issue-outline" heads={contents} />}
+      {said !== undefined && <OnIt said={said.items} who={said.who} />}
     </header>
 
     {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
@@ -262,7 +264,11 @@ const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map
               {baseOf(path) !== undefined && <input type="hidden" name="base" value={baseOf(path)} />}
             </Composer>
           </div>
-        ) : signedIn === null ? <Composer noun="issue" state={subject.state} can={can} /> : null}
+        ) : signedIn === null ? (
+          // Signed out, "Sign in to comment" keeps the gutter too, so the rail ends at the last
+          // comment rather than running through it.
+          <div class="gutter-item"><span class="gutter-mark" aria-hidden="true"></span><Composer noun="issue" state={subject.state} can={can} /></div>
+        ) : null}
       </div>
 
       <aside class="side stack issue-side" aria-label="Details">
@@ -281,6 +287,8 @@ const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map
           <h2 id="side-board" class="side-h">Board</h2>
           <p class="small"><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p>
         </section>
+        {/* What the agents spent on it, from the page (an island of its own: components/standing/IssueSpent.astro). */}
+        <slot name="side-end" />
       </aside>
     </div>
   </article>

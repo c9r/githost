@@ -3,7 +3,8 @@
  * A Project's view page (VIEWS.md): the app's frame at its full page width, as the current board
  * has it; the Project's title and short description; the views and the filter (ViewBar); then the
  * view in its layout, drawn from the page's one read (lib/projects/project-page.ts). A layout reads
- * nothing.
+ * nothing. Above the view, what the viewer's last write did (ProjectFlash); for someone who may
+ * write, the drag (ProjectDrag). An empty Project still draws its layout for them, to add to.
  *
  * @example <ProjectView page={page} base="/orgs/acme/projects/1" />
  */
@@ -14,6 +15,8 @@ import BoardLayout from "./BoardLayout.astro";
 import TableLayout from "./TableLayout.astro";
 import RoadmapLayout from "./RoadmapLayout.astro";
 import ViewBar from "./ViewBar.astro";
+import ProjectFlash from "./ProjectFlash.astro";
+import ProjectDrag from "./ProjectDrag.astro";
 import type { ProjectPage } from "../../lib/projects/project-page";
 import type { LayoutProps } from "../../lib/projects/layout";
 import type { Grid } from "@githost/repo/projects";
@@ -27,7 +30,9 @@ interface Props {
 const { page: p, base } = Astro.props;
 const { project, view, frame } = p;
 const owner = project.ownerLogin;
-const props = (read: Grid): LayoutProps<Grid> => ({ project, view, read, href: p.href, can: p.can, gap: p.gap });
+const props = (read: Grid): LayoutProps<Grid> => ({ project, view, read, href: p.href, can: p.can, gap: p.gap, marked: p.outcome?.item });
+// The board's column field, which the outcome names an item's place by (a table's one column, and a roadmap, have none).
+const columnField = p.grid === undefined || p.grid.columns.some((c) => c.key === "all") ? undefined : p.grid.applied.verticalGroupBy[0];
 const filtered = (frame.applied.filter ?? "") !== "";
 // A roadmap with no items still draws: its date fields, markers and today are worth seeing.
 const empty = frame.total === 0 && p.layout !== "roadmap";
@@ -39,7 +44,8 @@ const empty = frame.total === 0 && p.layout !== "roadmap";
       {project.shortDescription !== null && project.shortDescription !== "" && <p class="pj-desc muted">{project.shortDescription}</p>}
     </header>
     <ViewBar views={p.views} current={view.number} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={frame.applied.filter} errors={frame.filterErrors} shown={frame.total} />
-    {empty ? (
+    <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={columnField} />
+    {empty && !(p.can.write && !filtered) ? (
       filtered ? (
         <Blankslate level={2} icon="filter" title="No items match this filter">Change the filter, or <a href={p.href.with({ filter: "" })}>clear it</a>.</Blankslate>
       ) : (
@@ -53,6 +59,7 @@ const empty = frame.total === 0 && p.layout !== "roadmap";
       <TableLayout {...props(p.grid)} />
     ) : null}
   </div>
+  {p.can.write && <ProjectDrag />}
 </Layout>
 <style>
   .pj-head { display: grid; gap: var(--space-1); }

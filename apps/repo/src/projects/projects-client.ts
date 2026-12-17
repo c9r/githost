@@ -376,11 +376,33 @@ function roadmapParams(q: Projects.RoadmapQuery): URLSearchParams {
   const p = gridParams(q);
   if (q.startField !== null) p.set("startField", String(q.startField));
   if (q.targetField !== null) p.set("targetField", String(q.targetField));
+  if (q.markers !== null)
+    p.set(
+      "markers",
+      q.markers
+        .map((m) =>
+          m.kind === "milestone" ? m.kind : m.kind + ":" + String(m.fieldId),
+        )
+        .join(","),
+    );
   if (q.window !== null) {
     p.set("from", q.window.from);
     p.set("to", q.window.to);
   }
   return p;
+}
+
+/** updateProjectV2Collaborators (PUT /collaborators): every collaborator after it. */
+async function updateCollaborators(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  sets: readonly Projects.CollaboratorSet[],
+): Promise<Projects.FramedCollaborators> {
+  return (
+    await callProject(access, projectId, "PUT", "/collaborators", {
+      collaborators: sets.map((s) => ({ ...s.person, role: s.role })),
+    })
+  ).json<Projects.FramedCollaborators>();
 }
 
 /** A view page (GET /views/:n/page): the roadmap or the grid, by the applied layout. */
@@ -441,6 +463,7 @@ export type { ItemWrite };
 export {
   gridOf as grid,
   pageOf as page,
+  updateCollaborators,
   roadmapOf as roadmap,
   viewItems,
   createView,

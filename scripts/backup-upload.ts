@@ -226,14 +226,183 @@ export function s3Target(config: S3Config): Target {
 }
 
 /**
- * The bucket named by the environment: BACKUP_R2_ENDPOINT (R2's S3 API for the account, or any S3
- * endpoint), BACKUP_R2_BUCKET, BACKUP_R2_ACCESS_KEY_ID and BACKUP_R2_SECRET_ACCESS_KEY (a token for
- * that bucket alone), and BACKUP_R2_REGION ("auto", R2's, if unset). The names it lacks, or the
- * bucket.
+ * The most one write to a binding target carries: an object put whole, or each part of one put in
+ * parts (every part but the last exactly this). BackupEgress's PART_BYTES (apps/engine/src/backup-egress.ts),
+ * which refuses more: a Container's outbound handler takes a body of at most 100 MiB.
+ */
+export const PART_BYTES = 32 * 2 ** 20;
+
+/**
+ * The bucket through BackupEgress (apps/engine/src/backup-egress.ts), which holds the engine's binding to
+ * it: `base` is http://githost.internal/bucket, and the backup Container carries no credential for the
+ * bucket at all. A file larger than PART_BYTES goes in parts, one request each, so no request carries
+ * more. A 5xx or a dropped connection is tried again, up to five times, as s3Target's are.
+ */
+export function bindingTarget(base: string): Target {
+  const root = base.replace(/\/$/, "");
+  const encodeKey = (k: string): string =>
+    k.split("/").map(encodeURIComponent).join("/");
+
+  async function send(
+    method: "GET" | "HEAD" | "PUT" | "POST" | "DELETE",
+    key: string,
+    query: string,
+    body?: { stream: () => Readable; size: number; type?: string },
+    bytes = body?.size ?? 0,
+  ): Promise<Response> {
+    const url = `${root}/${encodeKey(key)}${query}`;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const init: RequestInit & { duplex?: "half" } = {
+          method,
+          signal: AbortSignal.timeout(60_000 + Math.ceil(bytes / 65536) * 1000),
+        };
+        if (body !== undefined) {
+          const headers: Record<string, string> = {
+            "content-length": String(body.size),
+          };
+          if (body.type !== undefined) headers["content-type"] = body.type;
+          init.headers = headers;
+          init.body = Readable.toWeb(
+            body.stream(),
+          ) as ReadableStream<Uint8Array>;
+          init.duplex = "half";
+        }
+        const r = await fetch(url, init);
+        if (r.status >= 500 && attempt < 5) {
+          await r.arrayBuffer();
+          throw new Error(`${method} ${key}: ${r.status}`);
+        }
+        return r;
+      } catch (e) {
+        if (attempt >= 5) throw e;
+        await new Promise((d) => setTimeout(d, 250 * 2 ** attempt));
+      }
+    }
+  }
+
+  const refused = async (r: Response, what: string): Promise<never> => {
+    throw new Error(`${what}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+  };
+  const json = (value: unknown) => {
+    const bytes = Buffer.from(JSON.stringify(value));
+    return {
+      stream: () => Readable.from([bytes]),
+      size: bytes.length,
+      type: "application/json",
+    };
+  };
+
+  /** A file past PART_BYTES: begun, sent a part at a time, completed; dropped if a part can't be sent. */
+  async function putParts(
+    key: string,
+    file: string,
+    size: number,
+  ): Promise<void> {
+    const begun = await send("POST", key, "?uploads");
+    if (begun.status !== 200) await refused(begun, `POST ${key}?uploads`);
+    const { uploadId } = (await begun.json()) as { uploadId: string };
+    const id = `?uploadId=${encodeURIComponent(uploadId)}`;
+    const parts: { partNumber: number; etag: string }[] = [];
+    try {
+      for (let n = 1, at = 0; at < size; n++, at += PART_BYTES) {
+        const end = Math.min(at + PART_BYTES, size);
+        const r = await send("PUT", key, `${id}&partNumber=${String(n)}`, {
+          stream: () => createReadStream(file, { start: at, end: end - 1 }),
+          size: end - at,
+        });
+        if (r.status !== 200) await refused(r, `PUT ${key} part ${String(n)}`);
+        parts.push((await r.json()) as { partNumber: number; etag: string });
+      }
+      const done = await send("POST", key, id, json({ parts }));
+      if (done.status !== 200) await refused(done, `POST ${key} (complete)`);
+      await done.arrayBuffer();
+    } catch (e) {
+      await send("DELETE", key, id).then(
+        (r) => r.arrayBuffer(),
+        () => undefined,
+      );
+      throw e;
+    }
+  }
+
+  return {
+    async head(key) {
+      const r = await send("HEAD", key, "");
+      if (r.status === 404) return null;
+      if (r.status !== 200) return refused(r, `HEAD ${key}`);
+      // The egress's OBJECT_SIZE (apps/engine/src/backup-egress.ts): a HEAD's content-length
+      // needn't survive workerd. Missing or unreadable fails, rather than reading as 0 and
+      // sending a locked object again.
+      const size = Number(r.headers.get("x-object-size") ?? "");
+      if (!Number.isSafeInteger(size) || size < 0)
+        throw new Error(`HEAD ${key}: no object size in the answer`);
+      return size;
+    },
+    async put(key, file) {
+      const size = statSync(file).size;
+      if (size > PART_BYTES) return putParts(key, file, size);
+      const r = await send("PUT", key, "", {
+        stream: () => createReadStream(file),
+        size,
+      });
+      if (r.status !== 200) await refused(r, `PUT ${key}`);
+      await r.arrayBuffer();
+    },
+    async getJson<T>(key: string): Promise<T | null> {
+      const r = await send("GET", key, "");
+      if (r.status === 404) {
+        await r.arrayBuffer();
+        return null;
+      }
+      if (r.status !== 200) return refused(r, `GET ${key}`);
+      return (await r.json()) as T;
+    },
+    async putJson(key, value) {
+      const bytes = Buffer.from(JSON.stringify(value, null, 2) + "\n");
+      const r = await send("PUT", key, "", {
+        stream: () => Readable.from([bytes]),
+        size: bytes.length,
+        type: "application/json",
+      });
+      if (r.status !== 200) await refused(r, `PUT ${key}`);
+      await r.arrayBuffer();
+    },
+    async download(key, file, size) {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const r = await send("GET", key, "", undefined, size ?? 0);
+          if (r.status !== 200) return await refused(r, `GET ${key}`);
+          mkdirSync(dirname(file), { recursive: true });
+          await pipeline(
+            Readable.fromWeb(r.body as WebReadableStream),
+            createWriteStream(file),
+          );
+          const got = statSync(file).size;
+          if (size !== undefined && got !== size)
+            throw new Error(`GET ${key}: ${got} bytes, expected ${size}`);
+          return got;
+        } catch (e) {
+          if (attempt >= 5) throw e;
+          await new Promise((d) => setTimeout(d, 250 * 2 ** attempt));
+        }
+      }
+    },
+  };
+}
+
+/**
+ * The bucket named by the environment: BACKUP_BUCKET_URL, the scheduled backup's, through BackupEgress
+ * (bindingTarget); or else BACKUP_R2_ENDPOINT (R2's S3 API for the account, or any S3 endpoint),
+ * BACKUP_R2_BUCKET, BACKUP_R2_ACCESS_KEY_ID and BACKUP_R2_SECRET_ACCESS_KEY (a token for that bucket
+ * alone), and BACKUP_R2_REGION ("auto", R2's, if unset), an operator's own copy. The names it lacks,
+ * or the bucket.
  */
 export function targetFromEnv(
   get: (name: string) => string | undefined,
 ): Target | string[] {
+  const through = get("BACKUP_BUCKET_URL");
+  if (through !== undefined && through !== "") return bindingTarget(through);
   const names = [
     "BACKUP_R2_ENDPOINT",
     "BACKUP_R2_BUCKET",
@@ -405,8 +574,9 @@ export interface Downloaded {
 }
 
 /**
- * Bring a backup out of `target` into `dir`: the newest verified one without failures, or the one
- * whose folder is `chosen`. A file already in `dir` at its size is kept, so an interrupted download
+ * Bring a backup out of `target` into `dir`: the newest verified one, or the one whose folder is
+ * `chosen`. One in which some repositories failed is still the newest copy of every other one, so it
+ * isn't passed over for an older one; `entry.failed` says how many it lacks, named in its backup.json. A file already in `dir` at its size is kept, so an interrupted download
  * resumes. Every repository is checked with `verify` after; restore it on githost `entry.sha`.
  */
 export async function download(
@@ -422,12 +592,12 @@ export async function download(
   if (index === null) throw new Error(`${host} has no backups in this bucket`);
   const entry =
     chosen === undefined
-      ? index.backups.find((e) => e.verified && e.failed === 0)
+      ? index.backups.find((e) => e.verified)
       : index.backups.find((e) => e.dir === chosen);
   if (entry === undefined)
     throw new Error(
       chosen === undefined
-        ? `${host} has no verified backup without failures`
+        ? `${host} has no verified backup`
         : `${host} has no backup ${chosen}`,
     );
   const list = await target.getJson<FileList>(

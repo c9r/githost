@@ -132,7 +132,6 @@ async function withRepo<T>(
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
             removeStatus: () => Promise.resolve(),
-            markAnswered: () => Promise.resolve(),
             audit: () => Promise.resolve(),
             unlist: () => Promise.reject(new Error("unused")),
             usage: () =>
@@ -173,6 +172,7 @@ async function withRepo<T>(
             takenNames: () => Promise.reject(new Error("unused")),
             ids: () => Promise.reject(new Error("unused")),
             rename: () => Promise.resolve("renamed" as const),
+            placeholders: () => Promise.resolve(new Map()),
             codeOwners: () => Promise.reject(new Error("unused")),
             logins: async () => new Map(),
           },
@@ -441,6 +441,51 @@ describe("replication: recording", () => {
       lastPush: { accountId: OWNER, ref: "refs/tags/v1" },
       pushedAt: T0 + 3,
     });
+  });
+
+  it("sends a push to the feed only for a branch or a tag: other refs are machinery", async () => {
+    const out = await withRepo((access) => {
+      const pushed = (ref: string): Events.Def => ({
+        type: "refs.pushed",
+        actor: { accountId: AGENT, ownerId: OWNER },
+        subject: { kind: "ref", id: ref },
+        payload: {
+          ref,
+          old: "0".repeat(40),
+          new: "a".repeat(40),
+          forced: true,
+        },
+      });
+      for (const ref of [
+        "refs/land/lock",
+        "refs/land/queue/001797492570882-githost-plat-record",
+        "refs/locks/battery-large",
+        "refs/heads/main",
+        "refs/tags/v1",
+      ])
+        RecordEvent.event(
+          access.context,
+          pushed(ref),
+          T0,
+          byOf(access.context.sql),
+        );
+      return ReplicationSql.selectPending(
+        access.context.sql,
+        DEST,
+        0,
+        (v: unknown) =>
+          isObject(v) && isStr(v.type)
+            ? v.type +
+              (isObject(v.payload) && isStr(v.payload.ref)
+                ? " " + v.payload.ref
+                : "")
+            : null,
+      );
+    });
+    expect(out).toEqual([
+      "feed/event refs/heads/main",
+      "feed/event refs/tags/v1",
+    ]);
   });
 
   it("clears a pack's stray tip when a ref reaches it, but not for a merge queue group's own ref", async () => {
@@ -737,14 +782,14 @@ describe("replication: the feed", () => {
       RecordEvent.event(
         access.context,
         {
-          type: "answers.told",
+          type: "record.file_changed",
           actor: { accountId: OWNER, ownerId: null },
-          subject: { kind: "file", id: "decisions/ship.md" },
+          subject: { kind: "file", id: "issues/ship.md" },
           payload: {
-            path: "decisions/ship.md",
+            path: "issues/ship.md",
             title: "Ship?",
             number: null,
-            tell: [{ accountId: AGENT, reason: "answer", reach: "send" }],
+            tell: [{ accountId: AGENT, reason: "comment", reach: "send" }],
             own: { [String(AGENT)]: { why: "It reads acme/secret#12." } },
           },
         },
@@ -759,8 +804,8 @@ describe("replication: the feed", () => {
       ).findLast((e) => isObject(e) && e.type === "feed/event");
     });
     expect(out).toMatchObject({
-      kind: "answers.told",
-      payload: { path: "decisions/ship.md", title: "Ship?", number: null },
+      kind: "record.file_changed",
+      payload: { path: "issues/ship.md", title: "Ship?", number: null },
     });
     expect(JSON.stringify(out)).not.toMatch(/tell|own|secret/);
   });

@@ -34,6 +34,7 @@ import type {
   RepoName,
 } from "../packs/packs.ts";
 import {
+  type CoverFollow,
   type FetchPlan,
   GIT_FETCH,
   GIT_PUSH,
@@ -68,7 +69,7 @@ import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
 import { SKIP_OPTION } from "../pushhooks/pushhooks.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
 import { answer, answerAfter, type Part } from "./git-answer.ts";
-import { followAnswer } from "./follow.ts";
+import { flightPrefix, followAnswer, orElse } from "./follow.ts";
 import { HEAD_CALLS } from "@githost/engine/flights";
 import { Lines, LINES } from "./git-lines.ts";
 import {
@@ -179,15 +180,54 @@ async function postFetch(
   const first =
     lines === null ? await planned.json<FetchPlan>() : await lines.next();
   const service = { EngineService: env.EngineService };
-  if (lines !== null && isWait(first))
-    return answer([
-      line({ stream: first.wait.stream }),
-      waited(
-        lines,
+  if (lines !== null && isWait(first)) {
+    const cover = first.wait.follow;
+    if (cover === undefined)
+      return answer([
+        line({ stream: first.wait.stream }),
+        waited(
+          lines,
+          (c) => engine.service.concat(service, c),
+          (p) => builtPack(env, engine, storageKey(repoId), p, rest),
+        ),
+      ]);
+    // The cover is written as a flight (cover-flight.md): followed as the engine writes it, as a
+    // clone's flight is, so the clone's first byte comes after one count, not after the whole build.
+    // RepoDomain's lines say nothing the follow doesn't.
+    await lines.cancel("followed").catch(() => undefined);
+    // A follow that ends before the pack's first byte (the cover failed, the engine never knew its
+    // flight, or lost it) asks RepoDomain again, without lines: its plan now is the cover if it's
+    // ready, or the engine's pack for this clone, served under the negotiation already sent.
+    const replanned = async (): Promise<ReadableStream<Uint8Array>> => {
+      const again = await env.RepoDomain.getByName(storageKey(repoId)).fetch(
+        "https://repo/git/fetch",
+        {
+          method: "POST",
+          headers: {
+            Authorization: request.headers.get("Authorization") ?? "",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(head),
+        },
+      );
+      if (!again.ok) throw await fromHttpErrorResponse(again);
+      const plan = await again.json<FetchPlan>();
+      const body = new Response(`${JSON.stringify(plan)}\n`).body;
+      if (body === null) throw new Error("an empty replan");
+      return waited(
+        new Lines(body),
         (c) => engine.service.concat(service, c),
         (p) => builtPack(env, engine, storageKey(repoId), p, rest),
+      );
+    };
+    return answer([
+      line({ stream: first.wait.stream }),
+      orElse(
+        coverFollowed(env, engine.domain, storageKey(repoId), cover),
+        replanned,
       ),
     ]);
+  }
   if (!isPlan(first)) throw new Error("repo's fetch answer has no plan");
   const plan = first;
   if ("refused" in plan || "error" in plan) return answer([line(plan)]);
@@ -234,7 +274,7 @@ async function built(
   env: Env,
   engine: EnginePort,
   repo: string,
-  plan: { engine: UploadPackHead; affinity: string },
+  plan: EnginePlan,
   rest: ReadableStream<Uint8Array>,
 ): Promise<Part[]> {
   const head: UploadPackHead = { ...plan.engine, follow: true };
@@ -252,7 +292,24 @@ async function built(
     r.lines,
   ];
   if (r.kind === "stream") return [...lines, line({ pack: true }), r.pack];
-  return [...lines, flightPack(env, engine, repo, head, b.served, r.flight)];
+  return [
+    ...lines,
+    flightPack(env, engine, repo, followHead(head, plan), b.served, r.flight),
+  ];
+}
+
+/** A plan for the engine's build, with the follow grant its flight's follow opens with, if any. */
+type EnginePlan = Extract<FetchPlan, { engine: unknown }>;
+
+/**
+ * The head a flight's follow opens with: under the plan's `follow` grant where it has one, which
+ * lasts the whole follow (FOLLOW_CAP_MS), so a reopen late in a long build is let in; else the
+ * call's own, 10 minutes (cover-flight.md, "A follow past ten minutes").
+ */
+function followHead(head: UploadPackHead, plan: EnginePlan): UploadPackHead {
+  return plan.follow === undefined
+    ? head
+    : { ...head, grant: plan.follow.grant, scope: plan.follow.scope };
 }
 
 /**
@@ -278,10 +335,17 @@ function flightPack(
           from,
         });
   return followAnswer(
-    { bucket: env.packs, repo, plan: flight, open },
+    {
+      bucket: env.packs,
+      repo,
+      prefix: flightPrefix(repo, flight.hash),
+      plan: flight,
+      open,
+    },
     {
       progress: (text) => line({ progress: text }),
       pack: line({ pack: true }),
+      timed: true,
     },
   );
 }
@@ -315,22 +379,55 @@ async function builtPack(
   env: Env,
   engine: EnginePort,
   repo: string,
-  plan: { engine: UploadPackHead; affinity: string },
+  plan: EnginePlan,
   rest: ReadableStream<Uint8Array>,
 ): Promise<ReadableStream<Uint8Array> | { error: string }> {
   const head: UploadPackHead = { ...plan.engine, follow: true };
   const b = await build(env, engine, { ...plan, engine: head }, rest);
   if (b === "busy") return { error: READERS_FULL };
   const r = b.result;
-  if (r.kind === "whole") {
-    await r.body.cancel().catch(() => undefined);
-    return {
-      error:
-        "githost: the engine answered this clone whole, after its negotiation; try again",
-    };
-  }
+  if (r.kind === "whole") return { error: await wholeError(r.body) };
   if (r.kind === "stream") return prefixed(packLine(undefined), r.pack);
-  return flightPack(env, engine, repo, head, b.served, r.flight);
+  return flightPack(
+    env,
+    engine,
+    repo,
+    followHead(head, plan),
+    b.served,
+    r.flight,
+  );
+}
+
+/** Most of a whole answer read for its refusal: an ERR line is short. */
+const WHOLE_PEEK = 4096;
+
+/**
+ * What a clone that waited is told when the engine answered it whole: the engine's own refusal (its
+ * `ERR` line, "busy … try again in a minute" when it was busy), or, past a negotiation already
+ * sent, that its answer can't be used. Never "try again" unless the engine said so (plat-fetch's
+ * llvm clone, 2026-12-17: a busy engine read as a whole answer, told to try again for the same).
+ */
+async function wholeError(body: ReadableStream<Uint8Array>): Promise<string> {
+  const { head, rest } = await peek(body, WHOLE_PEEK);
+  await rest.cancel().catch(() => undefined);
+  const said = errLine(head);
+  return (
+    said ??
+    "githost: the engine answered this clone with a pack of its own after the negotiation, which can't be sent; this is githost's bug"
+  );
+}
+
+/** The message of the first pkt-line of `bytes` when it's an `ERR` line, else undefined. */
+function errLine(bytes: Uint8Array): string | undefined {
+  if (bytes.byteLength < 4) return undefined;
+  const size = Number.parseInt(
+    new TextDecoder().decode(bytes.subarray(0, 4)),
+    16,
+  );
+  if (!Number.isSafeInteger(size) || size <= 4 || size > bytes.byteLength)
+    return undefined;
+  const line = new TextDecoder().decode(bytes.subarray(4, size)).trimEnd();
+  return line.startsWith("ERR ") ? line.slice(4) : undefined;
 }
 
 /**
@@ -366,7 +463,7 @@ function cutHead(e: unknown): boolean {
 async function build(
   env: Env,
   engine: EnginePort,
-  plan: { engine: UploadPackHead; affinity: string },
+  plan: EnginePlan,
   rest: ReadableStream<Uint8Array>,
 ): Promise<
   { result: UploadPackResult & Forgotten; served: string | null } | "busy"
@@ -435,7 +532,13 @@ function packLine(bytes: number | undefined): Uint8Array {
 }
 
 /** RepoDomain's first line when a full clone waits for its cover: the negotiation, sent now. */
-type WaitLine = { wait: { stream: StreamLine["stream"] } };
+/** RepoDomain's own wait line (git.ts FetchWait); its `follow`'s prefix is checked where it's read. */
+type WaitLine = {
+  wait: {
+    stream: StreamLine["stream"];
+    follow?: CoverFollow | undefined;
+  };
+};
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null;
@@ -449,6 +552,40 @@ function isPlan(v: unknown): v is FetchPlan {
   return (
     isObject(v) &&
     ("refused" in v || "error" in v || "stream" in v || "engine" in v)
+  );
+}
+
+/**
+ * A waiting clone's cover, followed from its parts (follow.ts): the engine's count while it counts,
+ * then the pack line and the pack. The parts' prefix is checked as this repository's own before any
+ * read, so a wait line can't point the follow elsewhere.
+ */
+export function coverFollowed(
+  env: Pick<Env, "packs" | "EngineDomain">,
+  domain: Pick<EnginePort["domain"], "follow">,
+  repo: string,
+  cover: CoverFollow,
+): ReadableStream<Uint8Array> {
+  return followAnswer(
+    {
+      bucket: env.packs,
+      repo,
+      prefix: cover.prefix,
+      plan: cover.plan,
+      once: true,
+      open: (from) =>
+        // `wait`: a follow opened before the cover job reaches the engine waits for its flight
+        // rather than 404ing (plat-pack's EngineDomain follow).
+        domain.follow({ EngineDomain: env.EngineDomain }, cover.head, {
+          hash: cover.plan.hash,
+          from,
+          wait: true,
+        }),
+    },
+    {
+      progress: (text) => line({ progress: text }),
+      pack: line({ pack: true }),
+    },
   );
 }
 
@@ -885,6 +1022,8 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     sessionsTruncated: a.sessions_truncated ?? false,
     sessionsIgnored: a.sessions_ignored ?? 0,
     githost: a.hooks?.githost?.ref ?? null,
+    tokens: a.tokens ?? [],
+    tokensMore: a.tokens_more ?? false,
   };
 }
 
@@ -998,6 +1137,7 @@ async function readJson(request: Request): Promise<unknown> {
 }
 
 export {
+  wholeError,
   watched,
   STALLED,
   routeGitService,

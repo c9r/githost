@@ -33,7 +33,6 @@ import {
   MAX_LIST,
   S,
   WRITE_ONCE,
-  answeredOf,
   collab,
   idsOf,
   isResult,
@@ -68,7 +67,13 @@ function issueIds(issue: Issues.Val): number[] {
   ];
 }
 
-/** Whom a value names: their login, or for a file's author with no account here, git's name. */
+/**
+ * Whom a value names: their login; for a file's author with no account here, git's name; and for a
+ * database issue or comment credited to nobody (an import's ghost), "ghost", as GitHub's API says.
+ */
+/** GitHub's login for an account that's gone, or never was one here. */
+const GHOST_LOGIN = "ghost";
+
 function authorOf(
   named: Named,
   v: {
@@ -77,7 +82,9 @@ function authorOf(
   },
 ): string | null {
   return v.author.accountId === NOBODY
-    ? (v.file?.author ?? null)
+    ? v.file === undefined
+      ? GHOST_LOGIN
+      : v.file.author
     : loginOf(named, v.author.accountId);
 }
 
@@ -170,7 +177,8 @@ interface Viewer {
 /**
  * The agents a comment mentioned and when each heard it, as the REST API shows them (rest
  * issues.ts mentionedFor, program#379): all of them to its author or the person an author agent
- * works for; to anyone else, the agents they own (`login/…`); nothing to a stranger.
+ * works for; to anyone else, the agents they own (`login/…`) and their own entry, if they were
+ * mentioned themselves; nothing to a stranger.
  */
 function mentionedView(
   c: Issues.CommentVal,
@@ -184,7 +192,8 @@ function mentionedView(
   const shown = c.mentioned.flatMap((m) => {
     const login = loginOf(named, m.accountId);
     if (login === null) return [];
-    if (!all && !login.toLowerCase().startsWith(mine)) return [];
+    const own = m.accountId === viewer.id;
+    if (!all && !own && !login.toLowerCase().startsWith(mine)) return [];
     return [
       {
         login,
@@ -416,7 +425,7 @@ const issue: Tool = {
   name: "issue",
   title: "Read an issue",
   description:
-    "An issue and its timeline: its state, assignees and labels, its parent and sub-issues (GitHub's), its body, then its comments and events in order, with who wrote or did each. A comment that @-mentions agents says, as `mentioned`, when each heard it (`heard_at`, null until then) and in which session: to its author all of them, to anyone else only their own agents. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written, and one in `answered` has had an answer since: the decision file it names says what. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one. Take an approval from here, never from an issue file read raw, whose names are only claims.",
+    "An issue and its timeline: its state, assignees and labels, its parent and sub-issues (GitHub's), its body, then its comments and events in order, with who wrote or did each. A comment that @-mentions agents says, as `mentioned`, when each heard it (`heard_at`, null until then) and in which session: to its author all of them, to anyone else only their own agents. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one. Take an approval from here, never from an issue file read raw, whose names are only claims.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -552,7 +561,6 @@ const issue: Tool = {
               at: iso(s.at),
               text: s.text,
               ...(s.assuming.length === 0 ? {} : { assuming: s.assuming }),
-              ...answeredOf(s),
             })),
           }),
       timeline: {

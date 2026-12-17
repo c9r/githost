@@ -14,7 +14,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { createHash } from "node:crypto";
 import {
   answerWithin,
   client,
@@ -347,5 +348,136 @@ void test("an export dropped mid-run (a deploy's upgrade) is tried once more on 
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("a body that isn't JSON says which call answered it, and how", async () => {
+  // githost.ai 2026-12-17 03:21: an export's manifest arrived missing its start, and the error
+  // named neither the call nor the answer.
+  const s = await serve((_n, _b, res) => {
+    res
+      .writeHead(201, { "content-type": "application/json" })
+      .end('ory builds its own when a clone asks"}');
+  });
+  try {
+    await assert.rejects(
+      client(s.base, "t").json("POST", "/api/repos/o%2Fn/export"),
+      (e: Error) => {
+        assert.match(
+          e.message,
+          /^POST \/api\/repos\/o%2Fn\/export → 201, 38 bytes/,
+        );
+        assert.match(e.message, /content-length (38|unset)/);
+        assert.match(e.message, /: SyntaxError$/);
+        // Never the page's own text.
+        assert.ok(!e.message.includes("ory builds"));
+        return true;
+      },
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+/** RFC 9530's sha-256 Content-Digest of `body`. */
+const digestOf = (body: string): string =>
+  `sha-256=:${createHash("sha256").update(body).digest("base64")}:`;
+
+void test("a page that doesn't match its digest is fetched once more, and the second answer is the one read", async () => {
+  // r112's commit_pushes page, 2026-12-17: its full length, and not JSON.
+  const good = '{"columns":["oid"],"rows":[["cad0aeb895"]],"next":null}';
+  const bad = good.replace('["cad0', "[ cad0");
+  const s = await serve((n, _b, res) => {
+    res
+      .writeHead(200, {
+        "content-type": "application/json",
+        "content-digest": digestOf(good),
+      })
+      .end(n === 1 ? bad : good);
+  });
+  const said: string[] = [];
+  const write = mock.method(process.stderr, "write", (line: string) => {
+    said.push(line);
+    return true;
+  });
+  try {
+    assert.deepEqual(
+      await client(s.base, "t").json(
+        "GET",
+        "/api/repos/o%2Fn/export/x/tables/t",
+      ),
+      JSON.parse(good),
+    );
+  } finally {
+    write.mock.restore();
+    await s.close();
+  }
+  assert.equal(s.seen.length, 2);
+  // Counts only: never the page's own bytes.
+  assert.match(
+    said[0] ?? "",
+    /digest .{12}… sent, .{12}… arrived; fetching it again/,
+  );
+  assert.match(
+    said[1] ?? "",
+    new RegExp(
+      `first differed from it at byte ${String(good.indexOf('["cad0') + 1)} of ${String(good.length)}`,
+    ),
+  );
+  assert.ok(!said.join("").includes("cad0"));
+});
+
+void test("a page that misses its digest twice fails, and a start that misses it isn't asked again", async () => {
+  const s = await serve((_n, _b, res) => {
+    res
+      .writeHead(200, {
+        "content-type": "application/json",
+        "content-digest": digestOf("{}"),
+      })
+      .end('{"a":1}');
+  });
+  const write = mock.method(process.stderr, "write", () => true);
+  try {
+    await assert.rejects(
+      client(s.base, "t").json("GET", "/api/repos/o%2Fn/export/x"),
+      /digest .* sent, .* arrived$/,
+    );
+    assert.equal(s.seen.length, 2);
+    await assert.rejects(
+      client(s.base, "t").json("POST", "/api/repos/o%2Fn/export"),
+      /digest .* sent, .* arrived$/,
+    );
+    assert.equal(s.seen.length, 3);
+  } finally {
+    write.mock.restore();
+    await s.close();
+  }
+});
+
+void test("an answer that comes in pieces, a pause between, is read whole from its first byte", async () => {
+  // 2026-12-17 03:21: an answer arrived missing its start. The client's own part in reading a body is
+  // quiet()'s stall watch; this rules it out: a first chunk alone, a pause, then the rest.
+  const manifest = JSON.stringify({
+    id: "x",
+    skipped: "a restored repository builds its own when a clone asks",
+    pad: "y".repeat(200_000),
+  });
+  const s = await serve((_n, _b, res) => {
+    res.writeHead(201, { "content-type": "application/json" });
+    res.write(manifest.slice(0, 1));
+    setTimeout(() => {
+      res.write(manifest.slice(1, 40));
+      setTimeout(() => res.end(manifest.slice(40)), 300);
+    }, 300);
+  });
+  try {
+    const got = await client(s.base, "t").json<{ id: string; pad: string }>(
+      "POST",
+      "/api/repos/o%2Fn/export",
+    );
+    assert.equal(got.id, "x");
+    assert.equal(got.pad.length, 200_000);
+  } finally {
+    await s.close();
   }
 });

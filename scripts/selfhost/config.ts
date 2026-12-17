@@ -35,6 +35,7 @@ export interface Config {
   /**
    * The gateway's optional settings, as Worker vars (docs/selfhost/deploy.md, "Optional
    * settings"): PLANS, CI_MAX_INFLIGHT_DISPATCHES, ENGINE_IDLE_MS and the like. Never a secret.
+   * With --keep-live, each one listed here wins over the value the Worker has live.
    */
   vars?: Record<string, string>;
   [other: string]: unknown;

@@ -42,6 +42,17 @@ function describe(body: unknown): string {
       return `a member's leaving: organization ${id("orgId")}, member ${id("memberId")}`;
     case "usage-notice":
       return `a usage notice: account ${id("tenantId")}, ${name("metric")} ${id("level")}%`;
+    case "credential-leaked": {
+      // Never ended: live tokens someone handled. Their hashes (never a token) say which, so an
+      // operator can end them by hand at the account (POST /credential/leaked).
+      const hashes = get("hashes");
+      const listed = Array.isArray(hashes)
+        ? hashes.map((h: unknown) =>
+            typeof h === "string" && /^[0-9a-f]{64}$/.test(h) ? h : "?",
+          )
+        : [];
+      return `githost credentials NOT ENDED: account ${id("accountId")}, hashes ${listed.join(",")}`;
+    }
   }
   if (typeof get("webhookId") === "number")
     return `a webhook delivery: repository ${id("repoId")}, webhook ${id("webhookId")}, ${name("event")}, delivery ${name("guid")}`;

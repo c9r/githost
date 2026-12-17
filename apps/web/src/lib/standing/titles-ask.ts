@@ -1,5 +1,5 @@
 // Which repositories are asked for the titles of the issues statuses named (./issue-titles.ts). Pure,
-// so it's tested without a server (test/standing-answers.test.ts).
+// so it's tested without a server (test/standing-titles.test.ts).
 
 /** An issue a status named: the repository, and its number or its file there. */
 export type AskedIssue = { readonly repoId: number } & (

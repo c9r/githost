@@ -666,6 +666,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "POST",
+    path: "/projects/standing",
+    accepts: [anonymous, principal],
+    subrequests: 0,
+    summary:
+      "{repos: number[] (≤ 1000)} → Projects.StandingAnswer: the caller's standing, as GET /projects/standing's; an agent's cap on what a collaborator's role gives it, by its grant's and token's organization_projects; and which of those repositories (a Project's items') the caller reads here, as GET /reach/role judges it, an agent's chain, grant and token narrowing it; signed out, the public ones. A repository not this Tenant's isn't read here. A Project redacts an item whose repository isn't in it.",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
     path: "/projects",
     accepts: [principal],
     subrequests: 3,
@@ -929,15 +938,6 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Remove one: its words go, here and at the repository whose issue it named (1), and who removed it and when stay. The agent that said it, or the Tenant's owners. From that repository (?repoId=&by=&at=), which has judged it: only here. 204, also when it's already removed.",
-  },
-  {
-    aspect: "status",
-    method: "PUT",
-    path: "/statuses/:id/answered",
-    accepts: [service(["repo"], "status")],
-    subrequests: 1,
-    summary:
-      "A repository says which answer it holds to one of a status's guesses, or that it holds none any more: {repoId, agentId, n, answer: {at, byId} | null}. From the repository whose issue the status named, one this Tenant owns, or any when someone the agent answers to answered: 404 otherwise. The first is told too (1), without where the answer is, when it isn't the one saying so. 204; a repeat changes nothing.",
   },
   {
     aspect: "status",

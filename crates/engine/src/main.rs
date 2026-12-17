@@ -68,10 +68,12 @@ mod config;
 mod mirror;
 mod push;
 mod reclaim;
+mod rehead;
 mod reaches;
 mod cover;
 mod flight;
 mod readable;
+mod leaked;
 mod logzip;
 mod jobs;
 mod evict;
@@ -81,7 +83,9 @@ mod maintenance_bench;
 mod upload_bench;
 
 use gix::ObjectId;
-use gix::objs::{Exists, Find, FindExt, Kind};
+use gix::objs::{Find, FindExt, Kind};
+#[cfg(test)]
+use gix::objs::Exists;
 use serde::Serialize;
 
 type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -629,15 +633,25 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     {
         let (hash, query) = rest.split_once('?').unwrap_or((rest, ""));
         let from = query.split('&').find_map(|p| p.strip_prefix("from=")).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
-        let Some(flight) = flight::find(repo, hash) else {
+        // `wait`: a cover's follow, opened as its clone is told to wait, before its job has reached
+        // this engine or begun its flight. Held open (keepalives) until the flight is known, at most
+        // COVER_FOLLOW_WAIT, then ended with nothing said, which the follow takes as a cut and opens
+        // again (follow.ts, FOLLOW_OPENS): one request whatever the wait.
+        let wait = query.split('&').any(|p| p == "wait");
+        let found = flight::find(repo, hash);
+        if found.is_none() && !wait {
             return respond_json(req, 404, &serde_json::json!({"type": "unknown-flight", "error": "this engine doesn't know that flight"}));
-        };
+        }
         drain(&mut req);
         let mut socket = writer(req);
         if write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").is_err() {
             return;
         }
         let mut out = Chunked::buffered(socket);
+        let Some(flight) = found.or_else(|| awaited_flight(repo, hash, &mut out)) else {
+            Chunked::end(out, true);
+            return;
+        };
         let followed = flight::follow_events(&flight, from, &mut out);
         Chunked::end(out, followed.is_ok());
         return;
@@ -762,6 +776,9 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             }
         }
         let (key, started) = (r.key.clone(), std::time::Instant::now());
+        // The refs it asks to update, for the done line: a push that moves refs and stores no pack
+        // (a lock's heartbeat, a queue's place) is counted from the log directly.
+        let refs = refs_said(commands.as_ref().map_or(&[][..], |c| &c.commands[..]));
         eprintln!("receive {repo} {key}: start, {} live packs, body {:?} bytes", r.packs.len(), r.body_len);
         // No commands and nothing after them (a lone flush: git with nothing to update): nothing to
         // receive or check, so no fill of the repository's packs either. A cold engine filled
@@ -769,7 +786,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         let empty = !r.stored && commands.as_ref().is_some_and(|c| c.commands.is_empty()) && r.body_len == Some(r.skip_parsed);
         let res = if empty { Ok(ReceiveRes::default()) } else { receive(cfg, &repo, r, req.as_reader()) };
         match &res {
-            Ok(r) => eprintln!("receive {repo} {key}: done in {:?}, {} objects{}", started.elapsed(), r.objects, r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))),
+            Ok(r) => eprintln!(
+                "receive {repo} {key}: done in {:?}, {} objects, {}; refs {refs}{}",
+                started.elapsed(),
+                r.objects,
+                stored_said(r),
+                r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))
+            ),
             Err(e) => eprintln!("receive {repo} {key}: failed in {:?}: {}", started.elapsed(), chain(&**e)),
         }
         // A refusal can come before the whole pack was read (past the engine's class, an invalid
@@ -791,6 +814,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
                 let n = tiny_http::Header::from_bytes("x-githost-needs-objects", needs.to_string()).unwrap();
                 answer(req, tiny_http::Response::from_data(body).with_status_code(400).with_header(h).with_header(n));
+            }
+            Err(e) if e.downcast_ref::<leaked::TokensFound>().is_some() => {
+                // Refused, and nothing stored: Repo has them revoked and words it.
+                let (tokens, more) = e.downcast_ref::<leaked::TokensFound>().map(|t| (t.found.clone(), t.more)).unwrap_or_default();
+                respond_json(req, 200, &ReceiveRes { error: Some(e.to_string()), tokens, tokens_more: more, commands, ..Default::default() })
             }
             Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(chain(&*e)), commands, ..Default::default() }),
         }
@@ -843,6 +871,46 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             {
                 eprintln!("engine: upload-pack {repo}: no send timeout set on the connection from {peer}");
             }
+            let v2 = header(&req, "x-githost-protocol") == Some("2");
+            let tags = header(&req, "x-githost-tags").unwrap_or("").to_owned();
+            let not = header(&req, "x-githost-deepen-not").map(str::to_owned);
+            let follow = header(&req, "x-githost-follow") == Some("1");
+            // A fetch with haves on a cache that lacks a listed pack reads what it needs by range
+            // (by_range.rs), never waiting on a whole fill, its own or another request's; what it
+            // leaves (anything else, a fetch past its bounds) the fill answers below.
+            let req = if keys.iter().all(|k| cached(cfg, &repo, k)) || !by_range::has_haves(&body) {
+                req
+            } else {
+                match by_range::upload_pack(cfg, &repo, &keys, &body, v2, &tags, not.as_deref(), readable.as_ref(), follow, req) {
+                    None => {
+                        // The cache filled behind it, as the fetch would have: the next request, of
+                        // any kind, finds it warm. A fill already running for a key is waited on
+                        // here, off any request's path.
+                        // One a repository: the fetches beside this one leave it to this one's
+                        // (rev-eng).
+                        static FILLING: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
+                        let filling = FILLING.get_or_init(Mutex::default);
+                        if filling.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.clone()) {
+                            let (cfg, repo) = (cfg.clone(), repo.clone());
+                            thread::spawn(move || {
+                                // Let go however the fill ends, a panic too (rev-eng).
+                                struct Done<'a>(&'a Mutex<HashSet<String>>, String);
+                                impl Drop for Done<'_> {
+                                    fn drop(&mut self) {
+                                        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+                                    }
+                                }
+                                let _done = Done(filling, repo.clone());
+                                if let Err(e) = ensure_packs_filled(&cfg, &repo, &keys) {
+                                    eprintln!("fill {repo}: behind a fetch by range: {e}");
+                                }
+                            });
+                        }
+                        return;
+                    }
+                    Some(req) => req,
+                }
+            };
             // Held while the response streams: no pack it lists is deleted under it.
             let view = match View::of(cfg, &repo, &keys) {
                 Ok(v) => v,
@@ -853,14 +921,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                     return;
                 }
             };
-            let v2 = header(&req, "x-githost-protocol") == Some("2");
-            let tags = header(&req, "x-githost-tags").unwrap_or("").to_owned();
-            let not = header(&req, "x-githost-deepen-not").map(str::to_owned);
             let judge = match readable.as_ref().map(|r| readable::Judge::of(cfg, &repo, &view, r)).transpose() {
                 Ok(j) => j.map(|j| (j, readable.map(|r| r.ids).unwrap_or_default())),
                 Err(e) => return respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
             };
-            let follow = header(&req, "x-githost-follow") == Some("1");
             upload_pack(cfg, &view, &repo, &body, v2, &tags, not.as_deref(), judge.as_ref(), follow, req);
         }
         "adopt" => match forks::adopt(cfg, &repo, &body) {
@@ -931,7 +995,7 @@ pub(crate) fn valid_cover_key(key: &str, repo: &str) -> bool {
 }
 
 /// Pack keys look like `<repo>/<name>.pack`, with a URL- and path-safe name.
-fn valid_key(key: &str, repo: &str) -> bool {
+pub(crate) fn valid_key(key: &str, repo: &str) -> bool {
     key.strip_prefix(repo).and_then(|k| k.strip_prefix('/')).and_then(|k| k.strip_suffix(".pack")).is_some_and(|n| {
         !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     })
@@ -1144,9 +1208,24 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
 /// their count, read from the pack's header as the stream begins: forty fills at once were part of
 /// what OOM-killed the container (program #372). The stream stays open while it waits, at most
 /// `until`. (A ranged get of the header first cost a round trip a fill: 100 ms each in the tests.)
-fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> Res<gix_pack::bundle::write::Outcome> {
+fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant, room: &Room) -> Res<gix_pack::bundle::write::Outcome> {
     let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, key), key).call()?;
-    let mut body = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
+    // Its length, where the answer says it (a whole get does), claimed before any of it is written.
+    // Unknown (chunked): claimed as nothing, so room is still made before the first byte lands.
+    let len = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
+    room.claim(key, len)?;
+    /// The body, its bytes told to a flight's fill as they're read (flight.rs `Filling`).
+    struct Told<R>(R, Option<Arc<flight::Filling>>);
+    impl<R: Read> Read for Told<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            if let Some(f) = &self.1 {
+                f.fetched(n as u64);
+            }
+            Ok(n)
+        }
+    }
+    let mut body = BufReader::with_capacity(1 << 20, Told(resp.into_body().into_reader(), flight::filling()));
     let objects = body.fill_buf()?.get(8..12).and_then(|n| n.try_into().ok()).map_or(0, |n| u64::from(u32::from_be_bytes(n)));
     let permit = flight::builds().admit(flight::index_weight(objects), until.saturating_duration_since(std::time::Instant::now()))?;
     let o = index_into(cfg, repo, &mut body);
@@ -1206,7 +1285,7 @@ impl Drop for FillStream {
 /// What's checked: the index's own checksum, the pack's length against every range's, and the
 /// pack's header (its object count) and trailer (its checksum) against the index. A range cut short
 /// fails the fill.
-fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> Res<Option<gix_pack::bundle::write::Outcome>> {
+fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant, room: &Room) -> Res<Option<gix_pack::bundle::write::Outcome>> {
     use std::os::unix::fs::FileExt;
     let Some(idx_key) = ranged::index_key(key) else { return Ok(None) };
     let pack_dir = objects_dir(cfg, repo).join("pack");
@@ -1216,6 +1295,8 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> 
     // One range, at `start`, written where it goes → the pack's length, from its content-range.
     let file = std::fs::File::options().read(true).write(true).create_new(true).open(&tmp_pack.0)?;
     let size = FILL_PART.load(std::sync::atomic::Ordering::Relaxed);
+    // A flight's fill hears each range's bytes as they land (flight.rs `Filling`).
+    let shown = flight::filling();
     let part = |start: u64| -> Res<u64> {
         let _stream = fill_stream(until)?;
         let end = start + size;
@@ -1246,6 +1327,9 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> 
             let n = n.min(usize::try_from(start + want - at)?);
             file.write_all_at(&buf[..n], at)?;
             at += n as u64;
+            if let Some(f) = &shown {
+                f.fetched(n as u64);
+            }
         }
         if at != start + want {
             return Err(format!("{key}: {} of {want} bytes at {start}", at - start).into());
@@ -1275,6 +1359,7 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> 
     let Some(idx) = idx? else { return Ok(None) };
     let data_hash = idx.pack_checksum().to_owned();
     let len = first?;
+    room.claim(key, len)?;
     let rest: Vec<u64> = (1..len.div_ceil(size)).map(|i| i * size).collect();
     for r in ranged::each(&rest.iter().collect::<Vec<_>>(), FILL_PARTS, |s| part(*s)) {
         r?;
@@ -1894,6 +1979,50 @@ fn adopt_local(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<()> {
     Ok(())
 }
 
+/// The disk one fill may take: what the engine's disk holds, less the margin and the repository's
+/// packs already cached, claimed as each pack's length becomes known (its first range). A fill that
+/// can never fit is refused at its first claim past the limit, before its packs are downloaded:
+/// a repository larger than the disk evicted every other repository, filled until ENOSPC and failed
+/// minutes in (program cover-flight.md, "the disk ceiling"). Room is made (eviction) at the first
+/// claim that fits, so a single pack too large for the disk evicts nothing.
+pub(crate) struct Room<'a> {
+    cfg: &'a Cfg,
+    repo: &'a str,
+    /// None: the disk's size can't be read, and nothing is refused.
+    limit: Option<u64>,
+    /// Each pack's length by key: a pack fetched again (its fill's retry) is claimed once.
+    claimed: Mutex<HashMap<String, u64>>,
+    made: std::sync::Once,
+}
+
+impl<'a> Room<'a> {
+    fn new(cfg: &'a Cfg, repo: &'a str) -> Room<'a> {
+        let disk = flight::disk_bytes(&cfg.data);
+        let held = flight::pack_bytes(&objects_dir(cfg, repo).join("pack"));
+        let limit = (disk > 0).then(|| disk.saturating_sub(flight::disk_margin()).saturating_sub(held));
+        Room { cfg, repo, limit, claimed: Mutex::default(), made: std::sync::Once::new() }
+    }
+
+    /// The pack under `key`, of `bytes`, is coming: refused when the fill can't fit on the disk
+    /// whatever leaves it.
+    fn claim(&self, key: &str, bytes: u64) -> Res<()> {
+        let claimed: u64 = {
+            let mut c = self.claimed.lock().unwrap_or_else(|e| e.into_inner());
+            c.insert(key.to_owned(), bytes);
+            c.values().sum()
+        };
+        if let Some(limit) = self.limit
+            && claimed > limit
+        {
+            return Err(format!("githost: {} needs more than {claimed} bytes on this engine's disk, which holds at most {limit} for it; it can be cloned only from a ready cover, and none is ready now", self.repo).into());
+        }
+        self.made.call_once(|| {
+            evict::make_room(self.cfg, self.repo);
+        });
+        Ok(())
+    }
+}
+
 pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], filled: &mut Filled) -> Res<Using> {
     let using = Using::new(cfg, repo);
     if keys.iter().all(|k| cached(cfg, repo, k)) {
@@ -1902,14 +2031,26 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     // The keys a few at a time (FILLS), each under its own fill lock: one after another, a cold
     // engine's fill of githost/program was its packs' downloads end to end.
     let missing: Vec<&String> = keys.iter().filter(|k| !cached(cfg, repo, k) && !reclaim::tombstone(cfg, repo, k).exists()).collect();
-    if !missing.is_empty() {
-        evict::make_room(cfg, repo);
-    }
+    let room = Room::new(cfg, repo);
     // One deadline for the whole fill, the gate's cap (flight.rs): waiting on another request's
     // fill of a key counts against it as much as waiting for the gate, so a third request on one
     // cold key is answered busy in time, not after two others' caps.
     let until = std::time::Instant::now() + cfg.wait;
-    for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k, until)) {
+    // A flight's fill says how far it is to the flight's followers (flight.rs `Filling`).
+    let shown = flight::filling();
+    if let Some(f) = &shown {
+        f.of(missing.len());
+    }
+    let one_filled = |k: &String| -> Res<Filled> {
+        // On this pack's thread too: its fetch adds its bytes as they arrive.
+        let _shown = shown.as_ref().map(flight::Preparing::set);
+        let one = fill_one(cfg, repo, k, until, &room)?;
+        if let Some(f) = &shown {
+            f.filled();
+        }
+        Ok(one)
+    };
+    for one in ranged::each(&missing, FILLS, one_filled) {
         let one = one?;
         filled.waited += one.waited;
         filled.fetched += one.fetched;
@@ -1927,7 +2068,7 @@ const FILLS: usize = 16;
 
 /// Fill key `k` into the cache, under its fill lock, by `until` (else busy) → what it cost, as a
 /// `Filled` of its own.
-fn fill_one(cfg: &Cfg, repo: &str, k: &str, until: std::time::Instant) -> Res<Filled> {
+fn fill_one(cfg: &Cfg, repo: &str, k: &str, until: std::time::Instant, room: &Room) -> Res<Filled> {
     let mut filled = Filled::default();
     {
         let lock = fill_lock(cfg, repo, k);
@@ -1970,13 +2111,13 @@ fn fill_one(cfg: &Cfg, repo: &str, k: &str, until: std::time::Instant) -> Res<Fi
             loop {
                 // The index stored beside the pack, else (a pack stored before indexes were) the
                 // pack indexed here as it arrives.
-                let o = match fetch_stored(cfg, repo, k, until)? {
+                let o = match fetch_stored(cfg, repo, k, until, room)? {
                     Some(o) => o,
                     None => {
                         // Logged: which repositories still need their indexes backfilled.
                         eprintln!("fill {repo}: {k} has no stored index: indexed as it arrives");
                         filled.indexed += 1;
-                        let o = fetch_and_index(cfg, repo, k, until)?;
+                        let o = fetch_and_index(cfg, repo, k, until, room)?;
                         // Healed as it's filled: the index just made is stored beside the pack, so the
                         // next cold fill reads it. Only the repository's own packs: a fork's base's
                         // aren't this engine's to write. Best effort, as store_index is.
@@ -2052,6 +2193,43 @@ struct ReceiveReq {
     stored: bool,
 }
 
+/// Whether a receive stored a pack, for its done line, and if so whether a clone can stream it
+/// beside others: its duplicates (objects earlier packs hold; never streamed, since git's strict
+/// index-pack refuses an object twice) and its cut (cut.rs; none, it's left to the engine's fetches).
+fn stored_said(r: &ReceiveRes) -> String {
+    if !r.stored {
+        return "no pack stored".into();
+    }
+    match (&r.cut, r.duplicates) {
+        (Some(c), _) => format!("a pack stored, cut on {} heads {} bottoms", c.heads.len(), c.bottom.len()),
+        (None, 0) => "a pack stored, no cut".into(),
+        (None, d) => format!("a pack stored, {d} duplicates, no cut"),
+    }
+}
+
+/// Most refs a receive's done line names; past it, how many more.
+const REFS_SAID: usize = 8;
+
+/// Most characters of one ref name the done line keeps (rev-auth): a hostile name can't bloat the log.
+const REF_SAID_CHARS: usize = 100;
+
+/// A push's refs as its done line names them: `refs/heads/main, refs/tags/v1` and "+N more" past
+/// REFS_SAID, or "none" for a push that names none. A name past REF_SAID_CHARS ends in "…".
+fn refs_said(commands: &[githost_wire::Command]) -> String {
+    if commands.is_empty() {
+        return "none".to_owned();
+    }
+    let name = |n: &str| match n.char_indices().nth(REF_SAID_CHARS) {
+        Some((cut, _)) => format!("{}…", &n[..cut]),
+        None => n.to_owned(),
+    };
+    let mut said = commands.iter().take(REFS_SAID).map(|c| name(&c.name)).collect::<Vec<_>>().join(", ");
+    if commands.len() > REFS_SAID {
+        said.push_str(&format!(" +{} more", commands.len() - REFS_SAID));
+    }
+    said
+}
+
 #[derive(Serialize, Default)]
 struct ReceiveRes {
     error: Option<String>,
@@ -2084,6 +2262,13 @@ struct ReceiveRes {
     sessions_truncated: bool,
     #[serde(skip_serializing_if = "is_zero")]
     sessions_ignored: usize,
+    /// A push refused for holding githost's own tokens (leaked.rs Found: account, hash, where; never a
+    /// token), at most leaked::MAX_TOKENS, and whether there were more. Nothing of it was stored; the Repo
+    /// has them revoked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tokens: Vec<leaked::Found>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tokens_more: bool,
     /// The command list, when the engine parsed it (`parse`).
     #[serde(skip_serializing_if = "Option::is_none")]
     commands: Option<githost_wire::Commands>,
@@ -2243,6 +2428,52 @@ struct Found {
     sessions: Vec<String>,
     sessions_truncated: bool,
     sessions_ignored: usize,
+    /// githost's own tokens in any of the pack's objects (leaked.rs): by hash, bounded.
+    tokens: leaked::Seen,
+}
+
+/// A pack the engine made (a merge's, a suggestion's, the git database API's), looked through whole before any of
+/// it is stored, as receive looks through a push: githost's own tokens always (leaked.rs). Indexed into `scratch`
+/// and decoded once. Found clean, `clean` runs (the
+/// pack's upload, so the cache never holds what isn't stored), then its pack and index move into `into`, the
+/// repository's pack folder, and the outcome names them there: indexed once, not again to store it (rev-eng's
+/// note on scan-writes). Refused, or `clean` failing, they're removed with `scratch`.
+fn look_made(
+    scratch: &Path,
+    pack: &Path,
+    into: &Path,
+    clean: impl FnOnce() -> Res<()>,
+) -> Res<gix_pack::bundle::write::Outcome> {
+    struct Gone<'a>(&'a Path);
+    impl Drop for Gone<'_> {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(self.0).ok();
+        }
+    }
+    std::fs::remove_dir_all(scratch).ok();
+    let _gone = Gone(scratch);
+    let mut out = index_in(&scratch.join("pack"), &mut std::io::BufReader::new(std::fs::File::open(pack)?))?;
+    let (Some(idx_path), Some(data_path)) = (out.index_path.clone(), out.data_path.clone()) else {
+        clean()?;
+        return Ok(out);
+    };
+    let found = references(&idx_path, &data_path)?;
+    let db = gix::odb::at(scratch, gix::hash::Kind::Sha1)?;
+    let commits: Vec<ObjectId> = found.commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
+    if !found.tokens.is_empty() {
+        return Err(Box::new(leaked::TokensFound { found: found.tokens.found(&db, &commits)?, more: found.tokens.more }));
+    }
+    clean()?;
+    // The data first, then the index that makes a reader see it, as indexing in place writes them. Both under
+    // the data folder, so each is a rename.
+    std::fs::create_dir_all(into)?;
+    let named = |p: &Path| into.join(p.file_name().unwrap_or_default());
+    let (data_to, idx_to) = (named(&data_path), named(&idx_path));
+    std::fs::rename(&data_path, &data_to)?;
+    std::fs::rename(&idx_path, &idx_to)?;
+    out.data_path = Some(data_to);
+    out.index_path = Some(idx_to);
+    Ok(out)
 }
 
 /// Decode every object of a pack once, in parallel, walking its delta trees (each base is
@@ -2259,11 +2490,18 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     // At most MAX_DISTINCT + 1 URLs at any time (the largest is dropped past it), so memory is
     // flat in the number of commits, and which ones are kept doesn't depend on thread order.
     let sessions = Arc::new(Mutex::new((session::Distinct::default(), 0usize)));
+    let tokens = Arc::new(Mutex::new(leaked::Seen::default()));
     let processor = {
-        let (refs, links, commits, failed, sessions) = (refs.clone(), links.clone(), commits.clone(), failed.clone(), sessions.clone());
+        let (refs, links, commits, failed, sessions, tokens) =
+            (refs.clone(), links.clone(), commits.clone(), failed.clone(), sessions.clone(), tokens.clone());
         let mut local = Vec::<ObjectId>::new();
         move |kind: Kind, data: &[u8], entry: &gix_pack::index::Entry, _: &dyn gix::progress::Progress| {
             local.clear();
+            // Every object, whatever its kind: a token in a message, a file's name or its contents. The lock
+            // is taken only for a match, which almost no object has.
+            if leaked::tokens(data).next().is_some() {
+                tokens.lock().unwrap().look(data, entry.oid);
+            }
             let decoded = gix::objs::ObjectRef::from_bytes(data, kind, gix::hash::Kind::Sha1);
             match (kind, decoded) {
                 (Kind::Blob, _) => return Ok(()),
@@ -2322,7 +2560,8 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     let commits = std::mem::take(&mut *commits.lock().unwrap());
     let (sessions, sessions_ignored) = std::mem::take(&mut *sessions.lock().unwrap());
     let sessions_truncated = sessions.truncated;
-    Ok(Found { refs, links, commits, sessions: sessions.into_vec(), sessions_truncated, sessions_ignored })
+    let tokens = std::mem::take(&mut *tokens.lock().unwrap());
+    Ok(Found { refs, links, commits, sessions: sessions.into_vec(), sessions_truncated, sessions_ignored, tokens })
 }
 
 /// The indexes of every live (accepted) pack of a repository.
@@ -2409,7 +2648,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let _using = Using::new(cfg, repo);
     adopt_local(cfg, repo, &r.packs)?;
     let gateway = ranged::Gateway(cfg);
-    let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1)) };
+    let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open_listed(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1)) };
     sweep_staging(cfg, repo);
     timing!("receive {repo}: packs ready {:?}", t0.elapsed());
     let mut client = BufReader::with_capacity(1 << 20, body);
@@ -2540,6 +2779,11 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             Some(s) => (s, s.packs.iter().map(|p| &p.idx).collect()),
             None => (&cache, cache_idx.iter().collect()),
         };
+        // The key of each of `live_idx`, which may leave a listed one out (ranged::open).
+        let live_keys: Vec<String> = match &away {
+            Some(s) => s.packs.iter().map(|p| p.key().to_owned()).collect(),
+            None => r.packs.clone(),
+        };
         let new_idx = match &new_pack {
             Some((_, o, _)) => Some(gix_pack::index::File::at(o.index_path.as_ref().ok_or("no index path")?, gix::hash::Kind::Sha1)?),
             None => None,
@@ -2587,6 +2831,12 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             // Counted against the live store, so a byte-identical repeat push counts fully.
             if !live_idx.is_empty() {
                 duplicates = idx.iter().filter(|e| in_live(&e.oid)).count() as u32;
+            }
+            // A listed pack left out (replaced and forgotten as the push began: ranged::open) wasn't
+            // counted against, and its rewrite's output may share objects with this pack: never
+            // streamed beside it, so never 0, and no cut.
+            if live_idx.len() < r.packs.len() {
+                duplicates = duplicates.max(1);
             }
             timing!(
                 "receive {repo}: traversed {} objects, {} references, in {:?}",
@@ -2711,7 +2961,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         if let Some(e) = away.as_ref().and_then(|s| s.failure()) {
             return Err(e.into());
         }
-        used = relied.take().into_iter().filter_map(|p| r.packs.get(p).cloned()).collect();
+        used = relied.take().into_iter().filter_map(|p| live_keys.get(p).cloned()).collect();
         Ok(tips)
     })();
     timing!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
@@ -2934,7 +3184,7 @@ struct Shallow {
     unshallow: Vec<ObjectId>,
 }
 
-fn peel_to_commit(db: &gix::odb::Handle, mut id: ObjectId, buf: &mut Vec<u8>) -> Res<Option<ObjectId>> {
+fn peel_to_commit(db: &impl Odb, mut id: ObjectId, buf: &mut Vec<u8>) -> Res<Option<ObjectId>> {
     loop {
         let o = db.find(&id, buf).map_err(|_| format!("not our ref {id}"))?;
         match o.kind {
@@ -2953,7 +3203,7 @@ const SHALLOW_HISTORY_MAX: usize = 200_000;
 
 /// The commits a shallow client has: `haves` and their ancestors, down to its `shallow` commits,
 /// whose parents it doesn't have. Commits only, a set of ids; at most SHALLOW_HISTORY_MAX of them.
-fn shallow_history(db: &gix::odb::Handle, haves: &[ObjectId], shallow: &HashSet<ObjectId>, buf: &mut Vec<u8>) -> Res<HashSet<ObjectId>> {
+fn shallow_history(db: &impl Odb, haves: &[ObjectId], shallow: &HashSet<ObjectId>, buf: &mut Vec<u8>) -> Res<HashSet<ObjectId>> {
     let mut has = HashSet::new();
     let mut queue: Vec<ObjectId> = haves.to_vec();
     while let Some(id) = queue.pop() {
@@ -2969,18 +3219,18 @@ fn shallow_history(db: &gix::odb::Handle, haves: &[ObjectId], shallow: &HashSet<
     Ok(has)
 }
 
-fn commit_parents(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Vec<ObjectId>> {
+fn commit_parents(db: &impl Odb, id: &ObjectId, buf: &mut Vec<u8>) -> Res<Vec<ObjectId>> {
     let c = db.find(id, buf)?.decode()?.into_commit().ok_or("not a commit")?;
     Ok(c.parents().collect())
 }
 
-fn commit_time(db: &gix::odb::Handle, id: &ObjectId, buf: &mut Vec<u8>) -> Res<i64> {
+fn commit_time(db: &impl Odb, id: &ObjectId, buf: &mut Vec<u8>) -> Res<i64> {
     let c = db.find(id, buf)?.decode()?.into_commit().ok_or("not a commit")?;
     Ok(c.committer()?.seconds())
 }
 
 /// Breadth-first from `starts` (generation 1); commits at generation `limit` are not expanded.
-fn generations(db: &gix::odb::Handle, starts: &[ObjectId], limit: u32, buf: &mut Vec<u8>) -> Res<Vec<(ObjectId, u32)>> {
+fn generations(db: &impl Odb, starts: &[ObjectId], limit: u32, buf: &mut Vec<u8>) -> Res<Vec<(ObjectId, u32)>> {
     let mut best: std::collections::HashMap<ObjectId, u32> = Default::default();
     let mut queue: std::collections::VecDeque<(ObjectId, u32)> = starts.iter().map(|c| (*c, 1)).collect();
     let mut order = Vec::new();
@@ -3002,7 +3252,7 @@ fn generations(db: &gix::odb::Handle, starts: &[ObjectId], limit: u32, buf: &mut
 
 /// Commits to send for a deepening fetch, the new shallow boundary among them, and the
 /// shallow/unshallow lines for the client.
-fn shallow_walk(db: &gix::odb::Handle, spec: &FetchSpec, deepen: &Deepen) -> Res<Shallow> {
+fn shallow_walk(db: &impl Odb, spec: &FetchSpec, deepen: &Deepen) -> Res<Shallow> {
     let mut buf = Vec::new();
     let mut tips = Vec::new();
     for w in &spec.wants {
@@ -3115,8 +3365,23 @@ fn shallow_walk(db: &gix::odb::Handle, spec: &FetchSpec, deepen: &Deepen) -> Res
     Ok(out)
 }
 
+/// What a fetch's pack is built from: the view's object database (the packs in the cache), or the
+/// listed packs read by range (ranged.rs `Store`, as `&Store`), when the cache doesn't hold them.
+pub(crate) trait Odb: gix::objs::Find + gix::objs::FindHeader + gix::objs::Exists + gix_pack::Find + Clone + Send {
+    /// Read ahead what reading `ids` will need, where reading one at a time costs a round trip each.
+    fn prefetch(&self, _ids: &[ObjectId]) {}
+}
+
+impl Odb for gix::odb::Handle {}
+
+impl Odb for &ranged::Store<'_> {
+    fn prefetch(&self, ids: &[ObjectId]) {
+        ranged::Store::prefetch(self, ids);
+    }
+}
+
 fn count(
-    db: &gix::odb::Handle,
+    db: &impl Odb,
     ids: Vec<ObjectId>,
     mode: gix_pack::data::output::count::objects::ObjectExpansion,
 ) -> Res<Vec<gix_pack::data::output::Count>> {
@@ -3163,51 +3428,81 @@ impl gix::Count for CountStep {
 /// already had: on githost/program, whose main is merges of project branches, a fetch a few
 /// commits behind on every branch got 750-900 MB of history it held. Per path, as git's own
 /// walk and gix's: an object the client has elsewhere (a moved file) may still be sent.
-fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId]) -> Res<Vec<ObjectId>> {
-    use gix::objs::FindExt;
-    let (mut buf, mut pbuf) = (Vec::new(), Vec::new());
+fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId], prefetch: &dyn Fn(&[ObjectId])) -> Res<Vec<ObjectId>> {
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut out = Vec::new();
-    for c in commits {
-        let commit = db.find_commit(c, &mut buf)?;
-        let tree = commit.tree();
-        let parents: Vec<ObjectId> = commit.parents().collect();
-        let mut added: Option<HashSet<ObjectId>> = None;
-        if parents.is_empty() {
-            let mut all = HashSet::new();
-            tree_additions(db, None, tree, &mut all)?;
-            added = Some(all);
-        }
-        for p in parents {
-            let base = db.find_commit(&p, &mut pbuf)?.tree();
-            let mut these = HashSet::new();
-            tree_additions(db, Some(base), tree, &mut these)?;
-            added = Some(match added {
-                None => these,
-                Some(mut so_far) => {
-                    so_far.retain(|id| these.contains(id));
-                    so_far
-                }
-            });
-            if added.as_ref().is_some_and(HashSet::is_empty) {
-                break;
+    // A batch at a time: a merge's comparison with its other side holds all that side changed, which
+    // is never sent, so every commit's at once held far more than the fetch is weighed at (rev-eng).
+    for batch in commits.chunks(NEW_OBJECTS_BATCH) {
+        for (c, added) in batch.iter().zip(batch_additions(db, batch, prefetch)?) {
+            if seen.insert(*c) {
+                out.push(*c);
             }
-        }
-        if seen.insert(*c) {
-            out.push(*c);
-        }
-        for id in added.unwrap_or_default() {
-            if seen.insert(id) {
-                out.push(id);
+            for id in added {
+                if seen.insert(id) {
+                    out.push(id);
+                }
             }
         }
     }
     Ok(out)
 }
 
-/// The trees and blobs `new` holds that `old` doesn't hold at the same path (`new` itself
-/// included when it differs), into `out`. Submodule entries (commits) are never objects here.
-fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>) -> Res<()> {
+/// Commits `new_objects` compares at once.
+const NEW_OBJECTS_BATCH: usize = 256;
+
+/// What each of `commits` adds (`new_objects`): each against each of its parents (none: a root,
+/// against nothing), compared a level of the trees at a time across all of them, so that each
+/// level's trees are read ahead together (`prefetch`): read by range, one tree after another was a
+/// round trip each.
+fn batch_additions(db: &impl gix::objs::Find, commits: &[ObjectId], prefetch: &dyn Fn(&[ObjectId])) -> Res<Vec<HashSet<ObjectId>>> {
+    use gix::objs::FindExt;
+    let mut buf = Vec::new();
+    prefetch(commits);
+    let mut pairs: Vec<(usize, Option<ObjectId>, ObjectId)> = Vec::new();
+    let mut parents = Vec::new();
+    for (i, c) in commits.iter().enumerate() {
+        let commit = db.find_commit(c, &mut buf)?;
+        let ps: Vec<ObjectId> = commit.parents().collect();
+        parents.extend(ps.iter().map(|p| (i, commit.tree(), *p)));
+        if ps.is_empty() {
+            pairs.push((i, None, commit.tree()));
+        }
+    }
+    let ids: Vec<ObjectId> = parents.iter().map(|(_, _, p)| *p).collect();
+    prefetch(&ids);
+    for (i, tree, p) in parents {
+        pairs.push((i, Some(db.find_commit(&p, &mut buf)?.tree()), tree));
+    }
+    let mut adds: Vec<HashSet<ObjectId>> = vec![HashSet::new(); pairs.len()];
+    let mut level: Vec<(usize, Option<ObjectId>, ObjectId)> = pairs.iter().enumerate().map(|(j, (_, old, new))| (j, *old, *new)).collect();
+    while !level.is_empty() {
+        let ids: Vec<ObjectId> = level.iter().filter(|(_, old, new)| *old != Some(*new)).flat_map(|(_, old, new)| old.iter().copied().chain([*new])).collect();
+        prefetch(&ids);
+        let mut next = Vec::new();
+        for (j, old, new) in level {
+            tree_step(db, old, new, &mut adds[j], &mut |sub, id| next.push((j, sub, id)))?;
+        }
+        level = next;
+    }
+    // A commit adds what it adds against every parent.
+    let mut added: Vec<Option<HashSet<ObjectId>>> = vec![None; commits.len()];
+    for ((i, _, _), these) in pairs.iter().zip(adds) {
+        added[*i] = Some(match added[*i].take() {
+            None => these,
+            Some(mut so_far) => {
+                so_far.retain(|id| these.contains(id));
+                so_far
+            }
+        });
+    }
+    Ok(added.into_iter().map(Option::unwrap_or_default).collect())
+}
+
+/// One level of a tree comparison: `new` itself when it differs from `old`, the blobs it holds that
+/// `old` doesn't hold at the same path, into `out`, and each subtree that differs to `deeper`, with
+/// the tree `old` holds at its path, if any. Submodule entries (commits) are never objects here.
+fn tree_step(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>, deeper: &mut dyn FnMut(Option<ObjectId>, ObjectId)) -> Res<()> {
     use gix::objs::FindExt;
     if old == Some(new) {
         return Ok(());
@@ -3230,8 +3525,7 @@ fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectI
             continue;
         }
         if mode.is_tree() {
-            let sub = before.filter(|(m, _)| m.is_tree()).map(|(_, b)| *b);
-            tree_additions(db, sub, id, out)?;
+            deeper(before.filter(|(m, _)| m.is_tree()).map(|(_, b)| *b), id);
         } else {
             out.insert(id);
         }
@@ -3241,7 +3535,7 @@ fn tree_additions(db: &impl gix::objs::Find, old: Option<ObjectId>, new: ObjectI
 
 /// Write a pack with everything reachable from the wants that the client lacks, cut at the
 /// shallow boundary and thinned by the filter.
-fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write, built: &mut Built) -> Res<()> {
+fn write_pack(db: &impl Odb, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write, built: &mut Built) -> Res<()> {
     write_pack_with(db, spec, shallow, None, None, out, built).map(|_| ())
 }
 
@@ -3249,7 +3543,7 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
 /// this one (a clone's base cover: cover.rs), and listing each entry into `index` for a pack index.
 /// → the pack's checksum.
 pub(crate) fn write_pack_with(
-    db: &gix::odb::Handle,
+    db: &impl Odb,
     spec: &FetchSpec,
     shallow: Option<&Shallow>,
     skip: Option<&dyn Fn(&ObjectId) -> bool>,
@@ -3360,7 +3654,7 @@ pub(crate) fn write_pack_with(
         }
         let mut edge_roots = Vec::with_capacity(edges.len());
         for e in edges {
-            if let Some(o) = db.try_find(&e, &mut buf)? {
+            if let Some(o) = gix::objs::Find::try_find(db, &e, &mut buf)? {
                 edge_roots.extend(o.decode()?.into_commit().map(|c| c.tree()));
             }
         }
@@ -3386,7 +3680,9 @@ pub(crate) fn write_pack_with(
             count(db, additions.into_iter().chain(trees).collect(), TreeContents)?
         } else if opens {
             let mut c = count(db, full.into_iter().chain(trees).collect(), TreeContents)?;
-            c.extend(count(db, new_objects(db, &additions)?, AsIs)?);
+            let added = new_objects(db, &additions, &|ids| db.prefetch(ids))?;
+            db.prefetch(&added);
+            c.extend(count(db, added, AsIs)?);
             c
         } else {
             // Nothing below a commit passes (tree:0, object:type=commit or tag): trees go unread.
@@ -3411,7 +3707,6 @@ pub(crate) fn write_pack_with(
         counts.retain(|c| !drop.contains(&c.id));
     }
     if !f.is_none() && f.depth().is_none() {
-        use gix::objs::FindHeader;
         let mut keep = Vec::with_capacity(counts.len());
         for c in counts {
             if explicit.contains(&c.id) {
@@ -3491,8 +3786,7 @@ impl std::fmt::Display for Built {
     }
 }
 
-fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
-    use gix::objs::FindHeader;
+fn blob_size(db: &impl Odb, id: &ObjectId) -> Res<u64> {
     Ok(db.try_header(id)?.ok_or("missing object")?.size)
 }
 
@@ -4035,12 +4329,48 @@ fn parse_oids(list: &[String]) -> Vec<ObjectId> {
 /// this request's packs don't list (the hidden ones, unless a want or a shallow may need them).
 /// The ones skipped are logged: the have walk can't stop at a boundary it can't see, so it walks
 /// on below it (bounded by SHALLOW_HISTORY_MAX) and may send what the client already holds.
-fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId> {
+fn client_shallows(db: &impl Odb, lines: &[String]) -> HashSet<ObjectId> {
     let (here, gone): (Vec<ObjectId>, Vec<ObjectId>) = parse_oids(lines).into_iter().partition(|id| db.exists(id));
     if let Some(first) = gone.first() {
         eprintln!("upload-pack: {} of the client's shallow commits aren't in this view, skipped (first {first})", gone.len());
     }
     here.into_iter().collect()
+}
+
+/// How long a cover's follow waits for its flight to be known before ending, to be opened again.
+#[cfg(not(test))]
+const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(test)]
+const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// A cover's flight once it's known, saying `{}` while it isn't (the follow's silence is a cut), or
+/// None after COVER_FOLLOW_WAIT, once the follower has gone, or once it's said the flight's job
+/// failed before it began (`{"failed"}`).
+fn awaited_flight(repo: &str, hash: &str, out: &mut dyn Write) -> Option<Arc<flight::Flight>> {
+    use std::time::Instant;
+    let t = Instant::now();
+    let mut said = Instant::now();
+    loop {
+        if let Some(f) = flight::find(repo, hash) {
+            return Some(f);
+        }
+        // Its job failed before the flight began: said as the flight's own failure would be.
+        if let Some(why) = flight::unflown_why(repo, hash) {
+            let line = serde_json::json!({"failed": true, "reason": why});
+            out.write_all(format!("{line}\n").as_bytes()).and_then(|()| out.flush()).ok();
+            return None;
+        }
+        if t.elapsed() >= COVER_FOLLOW_WAIT {
+            return None;
+        }
+        if said.elapsed() >= flight::KEEPALIVE {
+            if out.write_all(b"{}\n").and_then(|()| out.flush()).is_err() {
+                return None;
+            }
+            said = Instant::now();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 10 } else { 200 }));
+    }
 }
 
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
@@ -4050,14 +4380,71 @@ fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId>
 /// one that fails is refused as one no pack holds.
 #[allow(clippy::too_many_arguments)]
 fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, judge: Option<&(readable::Judge, Vec<String>)>, follow: bool, req: tiny_http::Request) {
+    let db = match view.odb() {
+        Ok(db) => db,
+        Err(e) => return respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+    };
+    // The cache answers everything it's asked.
+    if let Some(req) = upload_pack_from(cfg, db, &Objects::Cache(view), repo, body, v2, tags, not, judge, follow, req) {
+        respond_json(req, 500, &serde_json::json!({"error": "upload-pack left a request from the cache unanswered"}));
+    }
+}
+
+/// Where an upload-pack's objects are read from.
+pub(crate) enum Objects<'a> {
+    /// The view's packs, in the cache.
+    Cache(&'a View),
+    /// The listed packs, by range (by_range.rs `upload_pack`): the cache doesn't hold them all, and
+    /// a fetch with haves reads far less than they hold. How long opening their indexes took.
+    Range(&'a ranged::Store<'a>, std::time::Duration),
+}
+
+impl Objects<'_> {
+    /// How long the objects took to be ready: the fill, or the indexes' opening.
+    fn took(&self) -> std::time::Duration {
+        match self {
+            Objects::Cache(v) => v.took,
+            Objects::Range(_, opened) => *opened,
+        }
+    }
+
+    /// What a side-band client is told of the cache.
+    fn said(&self) -> String {
+        match self {
+            Objects::Cache(v) => {
+                let took = v.took.as_secs_f64();
+                match v.fetched {
+                    // Waited on another request's fill of the same packs (their fill locks).
+                    0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
+                    0 => "warm".to_owned(),
+                    n => format!("filled {n} of its packs in {took:.1} s"),
+                }
+            }
+            Objects::Range(store, opened) => {
+                let (gets, bytes) = store.cost();
+                format!("cold, read by range ({gets} gets of {} KiB, indexes in {:.1} s)", bytes >> 10, opened.as_secs_f64())
+            }
+        }
+    }
+}
+
+/// upload-pack from `objects` → the request, unanswered, when the objects are read by range and
+/// this request is one the fill answers instead (anything but a fetch with haves, a build past its
+/// bounds, a read that failed), before any byte of it is sent.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn upload_pack_from(cfg: &Cfg, db: impl Odb, objects: &Objects, repo: &str, body: &[u8], v2: bool, tags: &str, not: Option<&str>, judge: Option<&(readable::Judge, Vec<String>)>, follow: bool, req: tiny_http::Request) -> Option<tiny_http::Request> {
     // Timed from here, after the view's fill (logged by ensure_packs when it cost anything).
     let timer = std::time::Instant::now();
-    let fail = |req: tiny_http::Request, status: u16, e: String| respond_json(req, status, &serde_json::json!({"error": e}));
+    let fail = |req: tiny_http::Request, status: u16, e: String| {
+        respond_json(req, status, &serde_json::json!({"error": e}));
+        None
+    };
     // A request git's own server refuses gets its `ERR` line, which git prints as
     // "remote error: <msg>".
     let refuse = |req: tiny_http::Request, msg: &str| {
         let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
         answer(req, tiny_http::Response::from_data(githost_wire::pkt(format!("ERR {msg}\n").as_bytes())).with_header(ctype));
+        None
     };
     let parsed = if v2 {
         githost_wire::v2_request(body).and_then(|r| githost_wire::upload_request_v2(&r.args))
@@ -4067,10 +4454,6 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     let parsed = match parsed {
         Ok(p) => p,
         Err(e) => return fail(req, 400, e.to_string()),
-    };
-    let db = match view.odb() {
-        Ok(db) => db,
-        Err(e) => return fail(req, 500, e.to_string()),
     };
     let caps: HashSet<&str> = parsed.capabilities.iter().map(String::as_str).collect();
     let detailed = caps.contains("multi_ack_detailed");
@@ -4137,6 +4520,16 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         filter,
         tags,
     };
+    // By range, a fetch with haves and nothing narrower: it reads what the client lacks, mostly a few
+    // commits'. A clone reads every object (stored packs and covers serve those), and a deepening,
+    // a filter or a shallow client's history walk reads further than its haves suggest.
+    let ranged = match objects {
+        Objects::Cache(_) => None,
+        Objects::Range(store, _) => Some(*store),
+    };
+    if ranged.is_some() && (spec.common.is_empty() || spec.deepen.is_some() || !spec.filter.is_none() || !spec.client_shallow.is_empty()) {
+        return Some(req);
+    }
     let mut built = Built::default();
     let walking = std::time::Instant::now();
     let shallow = match &spec.deepen {
@@ -4193,7 +4586,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         if !parsed.negotiating {
             let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
             answer(req, tiny_http::Response::from_data(head).with_header(ctype));
-            return;
+            return None;
         }
         for (i, id) in spec.common.iter().enumerate() {
             if detailed {
@@ -4220,36 +4613,71 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
     if !send_pack {
         answer(req, tiny_http::Response::from_data(head).with_header(ctype));
-        return;
+        return None;
+    }
+    // By range, the pack is built whole before anything is answered, under a fetch's permit, so that
+    // one that can't be (past FETCH_BYTES, past its store's gets, a get that failed) is still the
+    // fill's to answer. It's a few commits' objects: a fetch's own memory, and its weight in the
+    // permit.
+    let mut prebuilt: Option<(Vec<u8>, flight::Permit)> = None;
+    if let Some(store) = ranged {
+        let permit = match flight::fetches().admit(flight::FETCH_WEIGHT, cfg.wait) {
+            Ok(p) => p,
+            Err(busy) => {
+                eprintln!("engine: upload-pack {repo}: {busy}; {}", flight::line());
+                return refuse(req, &busy.to_string());
+            }
+        };
+        let mut out = Capped(Vec::new(), FETCH_BYTES_BY_RANGE);
+        let made = write_pack(&db, &spec, None, &mut out, &mut built);
+        match (made, store.failure()) {
+            (Ok(()), None) => prebuilt = Some((out.0, permit)),
+            (made, failed) => {
+                let why = failed.map(str::to_owned).or_else(|| made.err().map(|e| e.to_string())).unwrap_or_default();
+                let (gets, bytes) = store.cost();
+                eprintln!("upload-pack {repo}: not by range ({why}; {gets} gets of {bytes} bytes, {:?}): filled instead", timer.elapsed());
+                return Some(req);
+            }
+        }
     }
     // The gate and the flights (flight.rs), before any byte of the answer: a request the gate turns
     // away still gets git's own refusal. A whole clone that no path-restricted reader asks for
     // shares its build with every other of the same wants from the same packs (the view's names:
     // what the pack holds). Anything that narrows or thins the pack builds alone.
-    let pack_dir = view.objects().join("pack");
+    let pack_dir = match objects {
+        Objects::Cache(v) => Some(v.objects().join("pack")),
+        Objects::Range(..) => None,
+    };
+    let clone = spec.common.is_empty();
     // Borrowed grants (a fork's base's packs) read under this request's own grant: never shared.
     let whole = shares_a_flight(&spec, judge.is_some() || !cfg.grants.is_empty());
     let plan = flight::Plan {
         repo: repo.to_owned(),
         r2: follow,
-        key: whole.then(|| flight::key(repo, &view_packs(&pack_dir), &spec.wants, &spec.tags)),
-        weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
-        bytes: flight::pack_bytes(&pack_dir),
+        key: pack_dir.as_deref().filter(|_| whole).map(|d| flight::key(repo, &view_packs(d), &spec.wants, &spec.tags)),
+        // Built already, its memory held by its own permit: the pack, its size known.
+        weight: match (&prebuilt, &pack_dir) {
+            (Some(_), _) => 0,
+            (None, Some(d)) if clone => flight::build_weight(flight::objects_in(d)),
+            _ => flight::FETCH_WEIGHT,
+        },
+        bytes: match (&prebuilt, &pack_dir) {
+            (Some((p, _)), _) => p.len() as u64,
+            (None, Some(d)) if clone => flight::pack_bytes(d),
+            _ => flight::FETCH_BYTES,
+        },
         cap: cfg.wait,
-        fetch: !spec.common.is_empty(),
+        fetch: !clone,
     };
-    // Followed from R2 (program clone-via-r2.md): the parts are planned from the estimate, and a
-    // pack past what they hold is refused now, in git's words, rather than cut at the 40th part.
-    if plan.fetch {
+    if plan.fetch && prebuilt.is_none() {
         built.admitted = Some((plan.weight, cfg.wait));
     }
+    // Followed from R2 (program clone-via-r2.md): the parts are planned from the estimate, with no
+    // ceiling (flight.rs part_size): a pack of any size is 40 parts at most.
     let size = flight::part_size(plan.bytes);
-    if follow && plan.bytes > flight::capacity(size) {
-        return refuse(req, &format!("githost: this repository's pack (about {} bytes) is larger than githost can serve in one fetch ({} bytes)", plan.bytes, flight::capacity(size)));
-    }
     // A flight's file needs its pack's bytes on the disk beside the cache: other repositories'
-    // folders go first (least recently used), so it needn't be built alone, its permit held at
-    // its client's pace.
+    // folders go first (least recently used), so it needn't be built in memory (an R2 flight, at
+    // its uploads' pace) or alone (a local one, its permit held at its client's pace).
     // One that will join a flight already held needs none (eng-load).
     if (plan.r2 || plan.key.is_some()) && !plan.key.as_deref().is_some_and(|k| flight::held(k, plan.r2)) {
         evict::make_room_to(cfg, repo, Some(flight::room_for(plan.bytes)));
@@ -4267,10 +4695,32 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // Built alone (no room for a flight's file, even after eviction): streamed in the answer as
     // before flights, with no flight header, which RepoService reads as a stream.
     if follow && !matches!(start, flight::Start::Alone(..)) {
-        return fly(cfg, start, &head, max, size, req, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built), |built_line| {
-            let (wants, common) = (spec.wants.len(), spec.common.len());
-            eprintln!("upload-pack {repo}: {built_line}, {wants} wants, {common} common, in {:?}: view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}; {}", timer.elapsed(), view.took, flight::line());
-        });
+        // A side-band client is told where the time went before the pack, as a streamed answer's
+        // Opening tells it; the first byte's time is RepoService's to say, as it follows the parts.
+        let mut head = head;
+        if max > 0 {
+            let mut band = vec![2u8];
+            band.extend_from_slice(format!("{}; pack followed from storage\n", engine_line(&start, &objects.said(), waited, "")).as_bytes());
+            githost_wire::push_pkt(&mut head, &band);
+        }
+        let said = objects.said();
+        fly(
+            cfg,
+            start,
+            &head,
+            max,
+            size,
+            req,
+            |w| match &prebuilt {
+                Some((pack, _)) => Ok(w.write_all(pack)?),
+                None => write_pack(&db, &spec, shallow.as_ref(), w, &mut built),
+            },
+            |built_line| {
+                let (wants, common) = (spec.wants.len(), spec.common.len());
+                eprintln!("upload-pack {repo}: {built_line}, {wants} wants, {common} common, in {:?}: view {:?} ({said}), gate {waited:?}, {how}, shallow {shallow_walked:?}; {}", timer.elapsed(), objects.took(), flight::line());
+            },
+        );
+        return None;
     }
 
     // The pack streams back in this response as it is written, after the protocol lines before it
@@ -4280,22 +4730,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // here, chunk by chunk, and memory holds one 64 KiB chunk. Its head waits for the pack's first
     // byte (the count, a second or two, or a flight's leader's), so that a side-band client is told,
     // before the pack, where this request's time went (`Opening`).
-    let line = (max > 0).then(|| {
-        let alone = match &start {
-            flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({})", unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())),
-            flight::Start::Alone(_, why) => format!("alone ({why})"),
-            flight::Start::Lead(..) => "led".to_owned(),
-            flight::Start::Follow(_) => "joined".to_owned(),
-        };
-        let took = view.took.as_secs_f64();
-        let cache = match view.fetched {
-            // Waited on another request's fill of the same packs (their fill locks).
-            0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
-            0 => "warm".to_owned(),
-            n => format!("filled {n} of its packs in {took:.1} s"),
-        };
-        format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
-    });
+    let line = (max > 0).then(|| engine_line(&start, &objects.said(), waited, unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())));
     let opening = Opening::new(writer(req), head, max, line, waiting + waited);
     let (ran, bytes) = std::thread::scope(|s| {
         // Past OPEN_AFTER with no pack byte (a long count, a leader still in the gate), the answer
@@ -4303,7 +4738,12 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         s.spawn(|| opening.open_after(OPEN_AFTER));
         let mut out = Tally(&opening, 0);
         // Run even when the answer can't be written: a flight this request leads has readers of its own.
-        let ran = start.run(&mut out, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built)).and_then(|()| Ok(out.flush()?));
+        let ran = start
+            .run(&mut out, |w| match &prebuilt {
+                Some((pack, _)) => Ok(w.write_all(pack)?),
+                None => write_pack(&db, &spec, shallow.as_ref(), w, &mut built),
+            })
+            .and_then(|()| Ok(out.flush()?));
         opening.finish();
         (ran, out.1)
     });
@@ -4313,7 +4753,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // fails (githost.ai, 2026-12-16: githost/program's clones queued for minutes with no line at
     // all), and a slow one says which part was slow.
     let (wants, common) = (spec.wants.len(), spec.common.len());
-    let phases = format!("view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}, {built}, {bytes} bytes; {}", view.took, flight::line());
+    let phases = format!("view {:?} ({}), gate {waited:?}, {how}, shallow {shallow_walked:?}, {built}, {bytes} bytes; {}", objects.took(), objects.said(), flight::line());
     match sent {
         Ok(()) => {
             eprintln!("upload-pack {repo}: sent, {wants} wants, {common} common, in {:?}: {phases}", timer.elapsed());
@@ -4324,6 +4764,39 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
             opening.end(false);
         }
     }
+    None
+}
+
+/// The most a fetch built by range may be: past it, the fill answers (the pack is held whole in
+/// memory before it's answered, under a fetch's weight).
+const FETCH_BYTES_BY_RANGE: usize = flight::FETCH_BYTES as usize;
+
+/// A pack built in memory, at most its bound: a write past it fails.
+struct Capped(Vec<u8>, usize);
+
+impl Write for Capped {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if self.0.len() + b.len() > self.1 {
+            return Err(std::io::Error::other(format!("a pack past {} bytes", self.1)));
+        }
+        self.0.extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What a side-band client is told of where its request's time went before the pack: the cache's
+/// fill, the gate, and the flight (`unshared`: why an unshared build is alone).
+fn engine_line(start: &flight::Start, cache: &str, waited: std::time::Duration, unshared: &str) -> String {
+    let alone = match start {
+        flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({unshared})"),
+        flight::Start::Alone(_, why) => format!("alone ({why})"),
+        flight::Start::Lead(..) => "led".to_owned(),
+        flight::Start::Follow(_) => "joined".to_owned(),
+    };
+    format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
 }
 
 /// Why a pack isn't one a flight shares (`shares_a_flight`), in the progress line's words.
@@ -4496,7 +4969,7 @@ fn fly(cfg: &Cfg, start: flight::Start, head: &[u8], max: usize, size: u64, req:
     .and_then(|()| socket.flush());
     drop(socket);
     // Built whether or not the head reached its client: a retried head joins this flight.
-    let flown = start.fly(&GatewayParts(cfg), size, build);
+    let flown = start.fly(&GatewayParts(cfg, None), size, build);
     match (headed, flown) {
         (_, Err(e)) => log(&format!("flight {hash} failed: {e}")),
         (Err(e), Ok(())) => log(&format!("flight {hash} stored, its head not sent ({e})")),
@@ -4505,31 +4978,37 @@ fn fly(cfg: &Cfg, start: flight::Start, head: &[u8], max: usize, size: u64, req:
 }
 
 /// An R2 flight's parts through the gateway's egress: `/internal/flights/<repo>/<hash>/<n>`, one put
-/// each (at most PART), streamed from the flight's file; the last says the pack's total and trailer.
-struct GatewayParts<'a>(&'a Cfg);
+/// each, or past PART a multipart upload of PART pieces (`…/<n>/uploads`), streamed from the
+/// flight's file; the last says the pack's total and trailer.
+/// A cover's (`cover`, its prefix `<repo>/cover-<name>`) go to `/internal/packs/<prefix>/<n>`
+/// instead, lasting: never deleted here, nor failed-marked, since its job reports how it ended and
+/// RepoDomain owns its parts (program cover-flight.md).
+pub(crate) struct GatewayParts<'a>(pub(crate) &'a Cfg, pub(crate) Option<&'a str>);
 
 impl GatewayParts<'_> {
     fn url(&self, repo: &str, hash: &str, name: &str) -> String {
-        format!("{}/internal/flights/{repo}/{hash}/{name}", self.0.gateway)
+        match self.1 {
+            Some(prefix) => format!("{}/internal/packs/{prefix}/{name}", self.0.gateway),
+            None => format!("{}/internal/flights/{repo}/{hash}/{name}", self.0.gateway),
+        }
     }
 }
 
 impl flight::Parts for GatewayParts<'_> {
-    fn put(&self, repo: &str, hash: &str, part: flight::Part<'_>) -> Res<()> {
-        use std::os::unix::fs::FileExt;
-        let flight::Part { n, file, start, len, last } = part;
-        let send = || -> Res<()> {
-            let mut r = gateway_http().put(self.url(repo, hash, &n.to_string())).header("x-githost-egress", &self.0.egress).header("content-length", &len.to_string());
-            if let Some(f) = last {
-                r = r.header("x-githost-flight-total", &f.total.to_string()).header("x-githost-flight-trailer", &f.trailer);
-            }
-            let mut body = At { file, at: start, left: len };
-            r.send(ureq::SendBody::from_reader(&mut body))?;
-            Ok(())
+    fn put(&self, repo: &str, hash: &str, part: flight::Part<'_>) -> Res<u64> {
+        let flight::Part { n, body: src, start, len, last, growing } = part;
+        let base = self.url(repo, hash, &n.to_string());
+        let egress = |r: ureq::RequestBuilder<ureq::typestate::WithBody>| r.header("x-githost-egress", &self.0.egress);
+        // The last part says the pack's total and trailer, for its followers: on its put, or on the
+        // start of its multipart upload, whose metadata the object keeps.
+        let finish = |r: ureq::RequestBuilder<ureq::typestate::WithBody>| match last {
+            Some(f) => r.header("x-githost-flight-total", &f.total.to_string()).header("x-githost-flight-trailer", &f.trailer),
+            None => r,
         };
-        /// The file from `at`, `left` bytes of it.
+        /// The pack from `at`, `left` bytes of it: a part's or a piece's range, streamed from the
+        /// flight's file or (fileless) its spool.
         struct At<'f> {
-            file: &'f std::fs::File,
+            src: &'f flight::Body<'f>,
             at: u64,
             left: u64,
         }
@@ -4539,7 +5018,7 @@ impl flight::Parts for GatewayParts<'_> {
                 if take == 0 {
                     return Ok(0);
                 }
-                let n = self.file.read_at(&mut buf[..take], self.at)?;
+                let n = self.src.read_at(&mut buf[..take], self.at)?;
                 if n == 0 {
                     return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
@@ -4548,21 +5027,103 @@ impl flight::Parts for GatewayParts<'_> {
                 Ok(n)
             }
         }
-        // Once more on a failure that may pass: one put in forty shouldn't cost the clone.
-        match send() {
-            Err(e) if e.downcast_ref::<ureq::Error>().is_some_and(|u| matches!(u, ureq::Error::StatusCode(s) if *s < 500)) => Err(e),
-            Err(_) => send(),
-            Ok(()) => Ok(()),
+        // Once more, after a pause, on a failure that may pass: one put in forty shouldn't cost the
+        // clone. A fileless flight's piece is still held for it: let go only once it's stored.
+        fn once_more<T>(send: impl Fn() -> Res<T>) -> Res<T> {
+            match send() {
+                Err(e) if e.downcast_ref::<ureq::Error>().is_some_and(|u| matches!(u, ureq::Error::StatusCode(s) if *s < 500)) => Err(e),
+                Err(_) => {
+                    thread::sleep(std::time::Duration::from_secs(1));
+                    send()
+                }
+                Ok(t) => Ok(t),
+            }
         }
+        let put = |url: &str, at: u64, left: u64| -> Res<String> {
+            let r = egress(gateway_http().put(url)).header("content-length", &left.to_string());
+            let r = if url == base { finish(r) } else { r };
+            Ok(r.send(ureq::SendBody::from_reader(&mut At { src, at, left }))?.body_mut().read_to_string()?)
+        };
+        if !growing && len <= flight::PIECE {
+            return once_more(|| put(&base, start, len)).map(|_| len);
+        }
+        // Past one request's body: one object still, a multipart upload of PIECE pieces, each read
+        // from the file as it goes up (flight.rs PIECE). Aborted on a failure; R2's lifecycle rule
+        // takes one a crash left.
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Started {
+            upload_id: String,
+        }
+        let started: Started = serde_json::from_str(&once_more(|| Ok(finish(egress(gateway_http().post(format!("{base}/uploads")))).send_empty()?.body_mut().read_to_string()?))?)?;
+        let up = format!("{base}/uploads/{}", started.upload_id);
+        let stored = (|| -> Res<u64> {
+            let (mut pieces, mut off): (Vec<serde_json::Value>, u64) = (Vec::new(), 0);
+            // PIECE each, the rest last (R2's rule). Growing, each once it's built: the build's end
+            // makes the piece it's in the last, and the part that long.
+            while off < len {
+                let want = flight::PIECE.min(len - off);
+                let have = if growing { src.wait(start + off + want)? - (start + off) } else { want };
+                if have == 0 {
+                    break;
+                }
+                let url = format!("{up}/{}", pieces.len() + 1);
+                pieces.push(serde_json::from_str(&once_more(|| put(&url, start + off, have))?)?);
+                src.release(start + off + have);
+                off += have;
+                if have < want {
+                    break;
+                }
+            }
+            if off == 0 {
+                return Err(format!("part {n} is empty").into());
+            }
+            let len = off;
+            // With the part's length, so a retry whose first try completed but lost its answer
+            // finds the stored object and succeeds (egress.ts objectCall).
+            let body = serde_json::to_vec(&pieces)?;
+            once_more(|| {
+                let r = egress(gateway_http().post(format!("{up}/complete"))).header("content-type", "application/json");
+                Ok(r.header("x-githost-length", &len.to_string()).send(&body[..])?)
+            })?;
+            Ok(len)
+        })();
+        if stored.is_err() {
+            gateway_http().delete(&up).header("x-githost-egress", &self.0.egress).call().ok();
+        }
+        stored
     }
 
     fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()> {
+        if self.1.is_some() {
+            return Ok(());
+        }
         gateway_http().put(self.url(repo, hash, "failed")).header("x-githost-egress", &self.0.egress).send(reason.as_bytes())?;
         Ok(())
     }
 
+    fn end(&self, repo: &str, hash: &str, f: &flight::Finish) -> Res<()> {
+        // A cover's clones take its end from its report (RepoDomain), never from R2.
+        if self.1.is_some() {
+            return Ok(());
+        }
+        let body = serde_json::json!({"total": f.total, "trailer": f.trailer, "parts": f.parts}).to_string();
+        let put = || -> Res<()> {
+            let r = gateway_http().put(self.url(repo, hash, "end")).header("x-githost-egress", &self.0.egress);
+            r.header("x-githost-flight-total", &f.total.to_string()).header("x-githost-flight-trailer", &f.trailer).send(body.as_bytes())?;
+            Ok(())
+        };
+        put().or_else(|_| {
+            thread::sleep(std::time::Duration::from_secs(1));
+            put()
+        })
+    }
+
     fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
-        for name in (0..parts).map(|n| n.to_string()).chain(std::iter::once("failed".to_owned())) {
+        if self.1.is_some() {
+            return Ok(());
+        }
+        for name in (0..parts).map(|n| n.to_string()).chain(["failed".to_owned(), "end".to_owned()]) {
             match gateway_http().delete(self.url(repo, hash, &name)).header("x-githost-egress", &self.0.egress).call() {
                 Ok(_) | Err(ureq::Error::StatusCode(404)) => {}
                 Err(e) => return Err(e.into()),
@@ -5513,6 +6074,80 @@ pub(crate) mod upload_tests {
         Cfg { data: std::env::temp_dir(), gateway: gateway.to_owned(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP }
     }
 
+    /// A flight's part past one request's body goes up as a multipart upload of PIECE pieces, read
+    /// from the file, the last part's total and trailer on its start; a piece that fails aborts it
+    /// (the size bar, /8). And a part that fits is one put, as before.
+    #[test]
+    fn a_large_flight_part_is_a_multipart_upload_and_a_failed_piece_aborts_it() {
+        use crate::flight::{Finish, Part, Parts, PIECE};
+        // (method, path, body length, the flight-total header): and a piece numbered `fail` refused.
+        type Seen = Arc<Mutex<Vec<(String, String, u64, Option<String>)>>>;
+        let serve = |fail: Option<&'static str>| -> (String, Seen) {
+            let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+            let seen: Seen = Arc::default();
+            let log = seen.clone();
+            std::thread::spawn(move || {
+                for mut req in server.incoming_requests() {
+                    let n = std::io::copy(req.as_reader(), &mut std::io::sink()).unwrap();
+                    let (method, path) = (req.method().to_string(), req.url().to_owned());
+                    let total = req.headers().iter().find(|h| h.field.equiv("x-githost-flight-total")).map(|h| h.value.to_string());
+                    log.lock().unwrap().push((method.clone(), path.clone(), n, total));
+                    let (code, answer) = if path.ends_with("/uploads") {
+                        (201, r#"{"uploadId":"u1"}"#.to_owned())
+                    } else if method == "PUT" && path.contains("/uploads/") {
+                        let k = path.rsplit('/').next().unwrap().to_owned();
+                        if Some(k.as_str()) == fail { (400, String::new()) } else { (200, format!(r#"{{"partNumber":{k},"etag":"e{k}"}}"#)) }
+                    } else {
+                        (201, String::new())
+                    };
+                    req.respond(tiny_http::Response::from_string(answer).with_status_code(code)).ok();
+                }
+            });
+            (url, seen)
+        };
+        // A sparse file: the part's bytes cost no disk.
+        let path = std::env::temp_dir().join(format!("large-part-{}", crate::unique_id()));
+        let file = std::fs::File::options().read(true).write(true).create_new(true).open(&path).unwrap();
+        file.set_len(PIECE + 7 + 100).unwrap();
+        let last = Finish { total: PIECE + 107, trailer: "ab".repeat(20), parts: 3 };
+        let body = crate::flight::file_body(file, PIECE + 107);
+        let part = |len: u64| Part { n: 2, body: &body, start: 100, len, last: Some(&last), growing: false };
+        let hash = "c".repeat(64);
+
+        let (url, seen) = serve(None);
+        let c = cfg(&url);
+        super::GatewayParts(&c, None).put("r", &hash, part(PIECE + 7)).expect("stored");
+        let base = format!("/internal/flights/r/{hash}/2");
+        let got = seen.lock().unwrap().clone();
+        let total = Some((PIECE + 107).to_string());
+        assert_eq!(
+            got.iter().map(|(m, p, n, t)| (m.as_str(), p.as_str(), *n, t.clone())).collect::<Vec<_>>(),
+            [
+                ("POST", format!("{base}/uploads").as_str(), 0, total.clone()),
+                ("PUT", format!("{base}/uploads/u1/1").as_str(), PIECE, None),
+                ("PUT", format!("{base}/uploads/u1/2").as_str(), 7, None),
+                ("POST", format!("{base}/uploads/u1/complete").as_str(), got[3].2, None),
+            ]
+        );
+
+        // A piece refused: the upload is aborted, and the put fails.
+        let (url, seen) = serve(Some("2"));
+        let c = cfg(&url);
+        assert!(super::GatewayParts(&c, None).put("r", &hash, part(PIECE + 7)).is_err());
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got.last().map(|(m, p, ..)| (m.as_str(), p.as_str())), Some(("DELETE", format!("{base}/uploads/u1").as_str())));
+        assert!(!got.iter().any(|(_, p, ..)| p.ends_with("/complete")));
+
+        // A part that fits one request: one put, with the total.
+        let (url, seen) = serve(None);
+        let c = cfg(&url);
+        super::GatewayParts(&c, None).put("r", &hash, part(PIECE)).expect("stored");
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got, [("PUT".to_owned(), base.clone(), PIECE, total)]);
+        std::fs::remove_file(&path).ok();
+    }
+
     /// (method, path, body length) of each request so far.
     fn calls(seen: &Mutex<Vec<Call>>) -> Vec<(String, String, usize)> {
         seen.lock().unwrap().iter().map(|(m, p, b)| (m.clone(), p.clone(), b.len())).collect()
@@ -6076,6 +6711,18 @@ mod merge_fetch_tests {
         assert_eq!(sent.len(), 3 + 4 + 3, "3 commits, 4 trees, 3 blobs: {sent:?}");
     }
 
+    #[test]
+    fn a_receives_done_line_names_its_refs_and_how_many_past_the_cap() {
+        let c = |n: &str| githost_wire::Command { old: "0".repeat(40), new: "1".repeat(40), name: n.to_owned() };
+        assert_eq!(refs_said(&[]), "none");
+        assert_eq!(refs_said(&[c("refs/heads/main"), c("refs/tags/v1")]), "refs/heads/main, refs/tags/v1");
+        let many: Vec<_> = (0..REFS_SAID + 3).map(|i| c(&format!("refs/heads/q{i}"))).collect();
+        let said = refs_said(&many);
+        assert!(said.ends_with("refs/heads/q7 +3 more"), "{said}");
+        let long = format!("refs/heads/{}", "x".repeat(500));
+        assert_eq!(refs_said(&[c(&long)]), format!("{}…", &long[..REF_SAID_CHARS]));
+    }
+
     /// Only a whole clone with no restricted reader shares a flight: anything that narrows or thins
     /// the pack, or a reader whose wants are judged, builds its own.
     #[test]
@@ -6180,6 +6827,89 @@ mod fill_tests {
         (pack.with_extension(""), git(dir, &["rev-parse", "HEAD"]))
     }
 
+    /// A fetch with haves on a cold cache is answered by range, without waiting on a fill, and the
+    /// cache fills behind it; a clone on a cold cache is left to the fill, whole.
+    #[test]
+    fn a_fetch_with_haves_on_a_cold_cache_reads_by_range() {
+        let root = std::env::temp_dir().join(format!("fetch-by-range-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (remote, src) = (root.join("remote"), root.join("src"));
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        let (pack, tip) = packed(&src, 5);
+        let have = git(&src, &["rev-parse", "HEAD~2"]);
+        // Two repositories of the same pack: one fetched with haves, one cloned.
+        for r in ["r", "q"] {
+            std::fs::copy(pack.with_extension("pack"), remote.join(format!("{r}_p0.pack"))).unwrap();
+            std::fs::copy(pack.with_extension("idx"), remote.join(format!("{r}_p0.idx"))).unwrap();
+        }
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), inbound: "s".into(), ..crate::upload_tests::cfg(&url) };
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let addr = server.server_addr().to_ip().unwrap();
+        let serving = cfg.clone();
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                let cfg = serving.clone();
+                thread::spawn(move || handle(&cfg, req));
+            }
+        });
+        let pkt = |s: &str| format!("{:04x}{s}", s.len() + 4);
+        let ask = |repo: &str, have: &str| -> Vec<u8> {
+            let body = pkt(&format!("want {tip} ofs-delta side-band-64k\n")) + "0000" + &pkt(&format!("have {have}\n")) + &pkt("done\n");
+            let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
+            let mut res = agent.post(format!("http://{addr}/repos/{repo}/upload-pack")).header("x-githost-secret", "s").header("x-githost-packs", &format!("{repo}/p0.pack")).send(body.as_bytes()).unwrap();
+            res.body_mut().read_to_vec().unwrap()
+        };
+        // The pack's object count: its header, at the start of the first side-band data packet.
+        let objects = |body: &[u8]| {
+            let at = body.windows(4).position(|w| w == b"PACK").expect("a pack");
+            u32::from_be_bytes(body[at + 8..at + 12].try_into().unwrap())
+        };
+        let fetched = ask("r", &have);
+        assert!(String::from_utf8_lossy(&fetched).contains("cache cold, read by range"), "{}", String::from_utf8_lossy(&fetched));
+        // Two commits' objects, each a commit, a tree and a file.
+        assert_eq!(objects(&fetched), 6, "the objects the client lacks");
+        let filled = std::time::Instant::now();
+        while !cached(&cfg, "r", "r/p0.pack") {
+            assert!(filled.elapsed() < std::time::Duration::from_secs(10), "the cache never filled behind the fetch");
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Haves none of it holds: by range leaves it before a byte is sent, and the fill answers it.
+        let cloned = ask("q", &"1".repeat(40));
+        assert!(String::from_utf8_lossy(&cloned).contains("cache filled 1 of its packs"), "{}", String::from_utf8_lossy(&cloned));
+        assert_eq!(objects(&cloned), 15, "the whole history");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A page of history on a cold cache is read by range, nothing filled, as the filled cache
+    /// answers it; a file's history fills.
+    #[test]
+    fn a_log_on_a_cold_cache_reads_by_range() {
+        let root = std::env::temp_dir().join(format!("log-by-range-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (remote, src) = (root.join("remote"), root.join("src"));
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        let (pack, tip) = packed(&src, 6);
+        let hide = git(&src, &["rev-parse", "HEAD~4"]);
+        std::fs::copy(pack.with_extension("pack"), remote.join("r_p0.pack")).unwrap();
+        std::fs::copy(pack.with_extension("idx"), remote.join("r_p0.idx")).unwrap();
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys = vec!["r/p0.pack".to_owned()];
+        let o = serde_json::json!({"start": [tip], "hide": [hide], "limit": 3});
+        let Some(api::Out::Json(200, cold)) = by_range::read(&cfg, "r", "log", &o, &keys).unwrap() else { panic!("not answered by range") };
+        assert!(!cached(&cfg, "r", "r/p0.pack"), "a log filled the cache");
+        assert_eq!(cold.as_array().map(Vec::len), Some(3), "{cold}");
+        assert!(by_range::read(&cfg, "r", "log", &serde_json::json!({"start": [tip], "path": "f0.bin"}), &keys).unwrap().is_none(), "a file's history fills");
+        let view = View::of(&cfg, "r", &keys).unwrap();
+        let Ok(api::Out::Json(200, filled)) = api::log(&api::open(view.dir()).unwrap(), &o) else { panic!("the filled log failed") };
+        assert_eq!(cold, filled);
+        drop(view);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// The packs come into the cache with the indexes stored beside them, in many ranges and
     /// several at once; one with no stored index is indexed as it arrives, and one whose stored
     /// index isn't its own fails the fill.
@@ -6234,8 +6964,49 @@ mod fill_tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// A fill that can never fit on the engine's disk is refused at its first range, before the
+    /// pack is downloaded: here a pack R2 says is 2^60 bytes long.
+    #[test]
+    fn a_fill_larger_than_the_disk_is_refused_before_it_downloads() {
+        let root = std::env::temp_dir().join(format!("fill-fits-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let (pack, _) = packed(&src, 1);
+        let idx = std::fs::read(pack.with_extension("idx")).unwrap();
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let gets = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        thread::spawn({
+            let gets = gets.clone();
+            move || {
+                for req in server.incoming_requests() {
+                    gets.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if req.url().ends_with(".idx") {
+                        req.respond(tiny_http::Response::from_data(idx.clone())).ok();
+                        continue;
+                    }
+                    // The first range of a pack far larger than any disk.
+                    let part = FILL_PART.load(std::sync::atomic::Ordering::Relaxed);
+                    let range = tiny_http::Header::from_bytes("content-range", format!("bytes 0-{}/{}", part - 1, 1u64 << 60)).unwrap();
+                    req.respond(tiny_http::Response::from_data(vec![0u8; usize::try_from(part).unwrap()]).with_header(range)).ok();
+                }
+            }
+        });
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let t = std::time::Instant::now();
+        let e = ensure_packs_counted(&cfg, "r", &["r/huge.pack".to_owned()], &mut Filled::default()).err().unwrap().to_string();
+        assert!(e.contains("only from a ready cover"), "{e}");
+        assert_eq!(gets.load(std::sync::atomic::Ordering::Relaxed), 2, "the index and the first range, nothing more");
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+        assert!(!cached(&cfg, "r", "r/huge.pack"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// A cold fill of many small packs is about one round trip, not two per pack in waves of a few:
-    /// the packs go at once, and each one's index and first range together.
+    /// the packs go at once, and each one's index and first range together. Judged by the gets in
+    /// flight at once, not the time: under the whole suite's load the time said nothing (2.6 s for
+    /// what takes 0.25 s alone).
     #[test]
     fn a_cold_fill_of_many_small_packs_takes_about_one_round_trip() {
         let root = std::env::temp_dir().join(format!("fill-wide-{}", std::process::id()));
@@ -6251,15 +7022,61 @@ mod fill_tests {
             std::fs::copy(pack.with_extension("idx"), remote.join(format!("r_p{i}.idx"))).unwrap();
         }
         let rtt = std::time::Duration::from_millis(200);
-        let url = gateway(remote, Net { rtt, mbps: None }, Arc::default());
+        let (url, peak) = crate::upload_bench::gateway_peak(remote, Net { rtt, mbps: None });
         let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
         let keys: Vec<String> = (0..n).map(|i| format!("r/p{i}.pack")).collect();
-        let (t, mut filled) = (std::time::Instant::now(), Filled::default());
+        let mut filled = Filled::default();
         drop(ensure_packs_counted(&cfg, "r", &keys, &mut filled).unwrap());
-        let took = t.elapsed();
         assert_eq!(filled.fetched, n, "{filled}");
-        // Four at a time, index then range, was 4 waves of 2 round trips: 1.6 s here.
-        assert!(took < rtt * 4, "{took:?} for {n} packs at {rtt:?} a get");
+        // Every pack at once, its index beside its first range: up to 2n. Four packs at a time,
+        // index then range, was 4. The ranges share the process's FILL_STREAMS with whatever else
+        // runs, so only the indexes are sure to be in flight together, and not all n of them: on
+        // CI's one loaded core the packs' threads start more than a round trip apart (12 of 16,
+        // run 674). Half of them is still twice what the waves allowed.
+        let most = peak.1.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(n / 2 > 4, "too few packs for half of them to tell a wide fill from waves of 4");
+        assert!(most >= n / 2, "{most} gets in flight at once for {n} packs");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A flight's fill tells it the packs missing, each one filled, and the bytes as they arrive,
+    /// fetched with a stored index (in ranges) or without one (indexed as read): what its
+    /// followers hear before the build (flight.rs `Filling`). No flight, nothing told.
+    #[test]
+    fn a_flights_fill_tells_it_the_bytes_as_they_arrive() {
+        let root = std::env::temp_dir().join(format!("fill-told-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let remote = root.join("remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        let (mut bytes, mut second) = (0, 0);
+        for i in 0..2 {
+            let src = root.join(format!("src{i}"));
+            std::fs::create_dir_all(&src).unwrap();
+            let (pack, _) = packed(&src, i + 2);
+            std::fs::copy(pack.with_extension("pack"), remote.join(format!("r_p{i}.pack"))).unwrap();
+            let len = std::fs::metadata(pack.with_extension("pack")).unwrap().len();
+            bytes += len;
+            second = len;
+            // The second without its index: fetched whole and indexed as it's read.
+            if i == 0 {
+                std::fs::copy(pack.with_extension("idx"), remote.join(format!("r_p{i}.idx"))).unwrap();
+            }
+        }
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys: Vec<String> = (0..2).map(|i| format!("r/p{i}.pack")).collect();
+        let filling = Arc::new(flight::Filling::default());
+        {
+            let _shown = flight::Preparing::set(&filling);
+            drop(ensure_packs_counted(&cfg, "r", &keys, &mut Filled::default()).unwrap());
+        }
+        assert!(flight::filling().is_none());
+        // Every byte fetched, and as much of the second's first range, fetched beside its index's
+        // 404 and dropped, as arrived before the drop: bytes fetched, not bytes kept. How much that
+        // is is a race (none, 4 KiB or all of it, on a loaded machine), so any of it is right.
+        let (packs, of, got) = filling.get();
+        assert_eq!((packs, of), (2, 2), "both packs");
+        assert!((bytes..=bytes + second).contains(&got), "every byte fetched: {got} of {bytes} (+{second})");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -6334,5 +7151,103 @@ mod fill_tests {
         assert!(e.contains("failed its checksum"), "{e}");
         assert!(!cached(&cfg, "r", &keys[0]));
         std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+mod leaked_tests {
+    use super::ref_delta_tests::git;
+    use super::*;
+
+    // Made up: a token's shape, no real one.
+    fn token(account: u64, fill: char) -> String {
+        format!("ghp_{}.1.{account}", fill.to_string().repeat(43))
+    }
+
+    /// A pushed pack's tokens are seen in the one pass that reads its objects: in a file, traced to its
+    /// commit and path, and in a commit's message, as that commit. Never their text in what's answered.
+    #[test]
+    fn a_push_answers_its_tokens_by_hash_commit_and_path() {
+        let root = std::env::temp_dir().join(format!("leaked-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let (in_file, in_message) = (token(101, 'A'), token(202, 'B'));
+        let blob = git(&src, &["hash-object", "-w", "--stdin"], &format!("GITHOST_TOKEN={in_file}\n"));
+        let clean = git(&src, &["hash-object", "-w", "--stdin"], "nothing here\n");
+        let sub = git(&src, &["mktree"], &format!("100644 blob {blob}\tenv.txt\n"));
+        let tree = git(&src, &["mktree"], &format!("040000 tree {sub}\tconfig\n100644 blob {clean}\tREADME\n"));
+        let commit = git(&src, &["commit-tree", &tree, "-m", &format!("oops {in_message}")], "");
+        let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
+        let pack = src.join("objects/pack");
+        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack"))).unwrap();
+        assert!(!found.tokens.more);
+        let db = gix::odb::at(src.join("objects"), gix::hash::Kind::Sha1).unwrap();
+        let ids: Vec<ObjectId> = found.commits.iter().map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
+        let mut tokens = found.tokens.found(&db, &ids).unwrap();
+        tokens.sort_by_key(|t| t.account);
+        assert_eq!(tokens.len(), 2, "{tokens:?}");
+        assert_eq!((tokens[0].account, tokens[0].hash.as_str()), (101, leaked::hash(in_file.as_bytes()).as_str()));
+        assert_eq!((tokens[0].commit.as_deref(), tokens[0].path.as_deref()), (Some(commit.as_str()), Some("config/env.txt")));
+        assert_eq!((tokens[1].account, tokens[1].commit.as_deref(), tokens[1].path.as_deref()), (202, Some(commit.as_str()), None));
+        let answered = serde_json::to_string(&tokens).unwrap();
+        assert!(!answered.contains(&in_file[4..47]) && !answered.contains(&in_message[4..47]), "never a token's text");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+mod by_range_fetch_bench {
+    use super::*;
+    use std::os::unix::fs::FileExt;
+
+    /// A pack's ranges from its file, each read after a round trip of `rtt`.
+    struct Slow {
+        path: PathBuf,
+        rtt: std::time::Duration,
+    }
+
+    impl ranged::Ranges for Slow {
+        fn read(&self, _: &str, start: u64, end: u64) -> Res<(Vec<u8>, u64)> {
+            thread::sleep(self.rtt);
+            let f = std::fs::File::open(&self.path)?;
+            let len = f.metadata()?.len();
+            let mut out = vec![0; (end.min(len) - start) as usize];
+            f.read_exact_at(&mut out, start)?;
+            Ok((out, len))
+        }
+    }
+
+    /// A fetch with haves, built from a pack read by range against the same from its file: the gets
+    /// and time it costs. BENCH_PACK (a .pack with its .idx), BENCH_WANT, BENCH_HAVE, BENCH_RTT_MS.
+    #[test]
+    #[ignore]
+    fn a_fetch_with_haves_by_range() {
+        let pack = PathBuf::from(std::env::var("BENCH_PACK").unwrap());
+        let want = ObjectId::from_hex(std::env::var("BENCH_WANT").unwrap().as_bytes()).unwrap();
+        let have = ObjectId::from_hex(std::env::var("BENCH_HAVE").unwrap().as_bytes()).unwrap();
+        let rtt = std::time::Duration::from_millis(std::env::var("BENCH_RTT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+        let spec = || FetchSpec { wants: vec![want], common: vec![have], client_shallow: HashSet::new(), deepen: None, filter: filter::Filter::default(), tags: Vec::new() };
+
+        let t = std::time::Instant::now();
+        let db = odb_at(pack.parent().unwrap().parent().unwrap()).unwrap();
+        let mut local = Vec::new();
+        let mut built = Built::default();
+        write_pack_with(&db, &spec(), None, None, None, &mut local, &mut built).unwrap();
+        eprintln!("from the file: {} bytes in {:?}: {built}", local.len(), t.elapsed());
+
+        let t = std::time::Instant::now();
+        let idx = gix_pack::index::File::at(pack.with_extension("idx"), gix::hash::Kind::Sha1).unwrap();
+        let ranges = Slow { path: pack.clone(), rtt };
+        let cache = ranged::Cache::default();
+        let store = ranged::Store::new(vec![ranged::Pack::new("r/p.pack", idx, None)], &ranges, &cache);
+        let mut remote = Vec::new();
+        let mut built = Built::default();
+        write_pack_with(&&store, &spec(), None, None, None, &mut remote, &mut built).unwrap();
+        let (gets, bytes) = store.cost();
+        eprintln!("by range (rtt {rtt:?}): {} bytes in {:?}, {gets} gets of {bytes} bytes: {built}", remote.len(), t.elapsed());
+        assert!(local == remote, "the same pack, byte for byte");
     }
 }

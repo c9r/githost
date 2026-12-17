@@ -50,6 +50,16 @@ const MAX_DEPTH: usize = 4096;
 /// Indexes fetched at once.
 const FETCHES: usize = 8;
 
+/// How far before a delta's base a prefetch reads (`Store::prefetch`).
+const BEHIND: u64 = 512 << 10;
+
+/// Gets a prefetch makes at once (`Store::prefetch`).
+const PREFETCHES: usize = 32;
+
+/// Most bytes one prefetch reads: half what the cache keeps, so what it reads is still there when
+/// it's asked for.
+const PREFETCH_MOST: u64 = (KEPT / 2) as u64;
+
 /// Cached indexes of packs no receive listed for this long are deleted.
 const INDEX_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
@@ -64,7 +74,7 @@ pub(crate) struct Pack {
     /// Where the last get ended, in blocks, and how many it read ahead.
     last: Mutex<(u64, u64)>,
     /// Every entry's offset, sorted, once a copy needs where one ends (`end`).
-    offsets: OnceLock<Vec<u64>>,
+    offsets: OnceLock<Arc<[u64]>>,
 }
 
 impl Pack {
@@ -98,18 +108,52 @@ impl<V> Default for Kept<V> {
 
 impl<V: Clone> Kept<V> {
     fn put(&mut self, at: At, v: V, size: usize) {
-        if size > KEPT / 4 || self.map.contains_key(&at) {
+        self.put_within(at, v, size, KEPT);
+    }
+
+    /// `put`, keeping at most `most` bytes.
+    fn put_within(&mut self, at: At, v: V, size: usize, most: usize) {
+        if size > most / 4 || self.map.contains_key(&at) {
             return;
         }
         self.map.insert(at.clone(), v);
         self.order.push_back((at, size));
         self.bytes += size;
-        while self.bytes > KEPT {
+        while self.bytes > most {
             let Some((old, n)) = self.order.pop_front() else { break };
             self.map.remove(&old);
             self.bytes -= n;
         }
     }
+}
+
+/// Most bytes of packs' sorted offsets the process keeps (`sorted_offsets`): a 25th of the
+/// container's memory (about 490 MiB on standard-4's 12 GiB, 41 MiB on basic's 1 GiB), memory no
+/// permit weighs, kept small beside them (rev-eng); 64 MiB where the limit isn't known.
+fn offsets_kept() -> usize {
+    static MOST: OnceLock<usize> = OnceLock::new();
+    *MOST.get_or_init(|| match crate::flight::container().limit {
+        0 => 64 << 20,
+        l => usize::try_from(l / 25).unwrap_or(usize::MAX),
+    })
+}
+
+/// A pack's entries' offsets, sorted: where each entry ends. Kept for the process by key, as its
+/// index is (a pack's bytes never change under its key): made per request, llvm's 4M were 32 MB and
+/// a sort on every cold fetch, beside its weight (rev-eng).
+fn sorted_offsets(key: &Arc<str>, idx: &gix_pack::index::File) -> Arc<[u64]> {
+    static KEPT_OFFSETS: OnceLock<Mutex<Kept<Arc<[u64]>>>> = OnceLock::new();
+    let kept = KEPT_OFFSETS.get_or_init(Mutex::default);
+    // With the pack's checksum: a key names one pack's bytes on githost.ai, but tests (and a
+    // pack stored again under a key) needn't.
+    let sum = idx.pack_checksum();
+    let at: At = (key.clone(), u64::from_be_bytes(sum.as_bytes()[..8].try_into().unwrap_or_default()));
+    if let Some(o) = lock(kept).map.get(&at) {
+        return o.clone();
+    }
+    let o: Arc<[u64]> = idx.sorted_offsets().into();
+    lock(kept).put_within(at, o.clone(), o.len() * 8, offsets_kept());
+    o
 }
 
 /// What receives have read by range, shared by all of them: pushes at once start from the same few
@@ -237,17 +281,26 @@ impl<'a> Store<'a> {
             *l = (last + 1 + ahead, ahead);
             l.0
         };
-        if self.gets.load(Ordering::Relaxed) >= self.most {
+        let from = first * BLOCK;
+        let (bytes, len) = self.get(p, first, until)?;
+        if from + (bytes.len() as u64) < end.min(len) {
+            return Err(format!("{}: {} bytes at {from}, of {len}", pack.key, bytes.len()).into());
+        }
+        Ok(cut(&bytes, from))
+    }
+
+    /// One ranged get of pack `p`'s blocks `first..until`, kept in the cache → its bytes, and the
+    /// pack's length.
+    fn get(&self, p: usize, first: u64, until: u64) -> Res<(Vec<u8>, u64)> {
+        let pack = &self.packs[p];
+        if self.gets.fetch_add(1, Ordering::Relaxed) >= self.most {
+            self.gets.fetch_sub(1, Ordering::Relaxed);
             return Err(format!("past {} gets", self.most).into());
         }
         let from = first * BLOCK;
         let (bytes, len) = self.ranges.read(&pack.key, from, until * BLOCK)?;
-        self.gets.fetch_add(1, Ordering::Relaxed);
         self.got.fetch_add(bytes.len() as u64, Ordering::Relaxed);
         let len = *pack.len.get_or_init(|| len);
-        if from + (bytes.len() as u64) < end.min(len) {
-            return Err(format!("{}: {} bytes at {from}, of {len}", pack.key, bytes.len()).into());
-        }
         let mut k = lock(&self.cache.blocks);
         for (i, b) in bytes.chunks(BLOCK as usize).enumerate() {
             let at = from + i as u64 * BLOCK;
@@ -257,17 +310,99 @@ impl<'a> Store<'a> {
             }
         }
         drop(k);
-        Ok(cut(&bytes, from))
+        Ok((bytes, len))
+    }
+
+    /// Read ahead what reading `ids` will need: the blocks of their entries, and of their delta
+    /// bases, a round of gets at once (PREFETCHES) for each step down the chains. Read one at a
+    /// time, a fetch's few thousand objects were hundreds of gets one after another, each a round
+    /// trip to R2 (60-120 ms on githost.ai): longer than filling the whole pack. Best effort: what
+    /// it doesn't read (past PREFETCH_MOST, a get that failed) is read when it's asked for.
+    pub(crate) fn prefetch(&self, ids: &[gix::ObjectId]) {
+        let mut budget = PREFETCH_MOST;
+        let mut frontier: Vec<(usize, u64)> = ids.iter().filter_map(|id| self.locate(id)).collect();
+        for round in 0..=MAX_DEPTH {
+            frontier.sort_unstable();
+            frontier.dedup();
+            // Entries decoded already need nothing; a file's need no gets.
+            frontier.retain(|&(p, o)| self.packs[p].file.is_none() && !lock(&self.cache.objects).map.contains_key(&(self.packs[p].key.clone(), o)));
+            if frontier.is_empty() {
+                return;
+            }
+            // The blocks the entries lie in, those not held, as runs of neighbors per pack.
+            let mut want: Vec<(usize, u64)> = Vec::new();
+            // Past the first round these are delta bases, and a base is mostly a little before its
+            // delta (git writes it first, within its window): read from BEHIND before each, so the
+            // steps after it are mostly read already.
+            let behind = if round == 0 { 0 } else { BEHIND };
+            for &(p, o) in &frontier {
+                let Ok(end) = self.end(p, o) else { continue };
+                for b in o.saturating_sub(behind) / BLOCK..=(end.max(o + 1) - 1) / BLOCK {
+                    want.push((p, b));
+                }
+            }
+            want.sort_unstable();
+            want.dedup();
+            {
+                let k = lock(&self.cache.blocks);
+                want.retain(|(p, b)| !k.map.contains_key(&(self.packs[*p].key.clone(), *b)));
+            }
+            let mut runs: Vec<(usize, u64, u64)> = Vec::new();
+            // A gap of a block between two is read with them: one get, not two.
+            for (p, b) in want {
+                if let Some(r) = runs.last_mut()
+                    && r.0 == p
+                    && b <= r.2 + 1
+                    && b - r.1 < AHEAD_MAX
+                {
+                    r.2 = b + 1;
+                    continue;
+                }
+                runs.push((p, b, b + 1));
+            }
+            let bytes: u64 = runs.iter().map(|(_, f, u)| (u - f) * BLOCK).sum();
+            if bytes > budget {
+                return;
+            }
+            budget -= bytes;
+            let refs: Vec<&(usize, u64, u64)> = runs.iter().collect();
+            each(&refs, PREFETCHES, |&(p, first, until)| self.get(p, first, until).is_ok());
+            // Down each delta chain as far as the blocks now held go: the next round reads the first
+            // base past them.
+            let held_base = |(p, o): (usize, u64)| -> Option<(usize, u64)> {
+                let end = self.end(p, o).ok()?;
+                let head = self.cache.held(&self.packs[p].key, o, end.min(o + 64))?;
+                let e = gix_pack::data::Entry::from_bytes(&head, o, gix::hash::Kind::Sha1).ok()?;
+                self.base((p, o), &e).ok().flatten()
+            };
+            let held_whole = |(p, o): (usize, u64)| self.end(p, o).ok().and_then(|end| self.cache.held(&self.packs[p].key, o, end)).is_some();
+            frontier = frontier
+                .iter()
+                .filter_map(|&at| {
+                    let mut base = held_base(at)?;
+                    for _ in 0..MAX_DEPTH {
+                        if !held_whole(base) {
+                            return Some(base);
+                        }
+                        base = held_base(base)?;
+                    }
+                    None
+                })
+                .collect();
+        }
     }
 
     /// The entry at `offset` of pack `p`, and the first `most` bytes of its data, inflated.
     fn entry(&self, (p, offset): (usize, u64), most: u64) -> Res<(gix_pack::data::Entry, Vec<u8>)> {
         // An entry's length isn't in the index. Deflate rarely makes data longer, so its inflated
         // size bounds what to read; a client may have deflated it badly, so more is read if not.
-        let mut want = 4 << 10;
+        // Never past the entry's end, where its length is known: a read that ran into the next
+        // block cost a get of its own after a prefetch had read the entry's.
+        let most_bytes = self.end(p, offset).ok().map(|e| e.saturating_sub(offset)).filter(|n| *n > 0);
+        let mut want = most_bytes.map_or(4 << 10, |n| n.min(4 << 10));
         loop {
             let bytes = self.bytes(p, offset, offset + want)?;
-            let whole = (bytes.len() as u64) < want;
+            let whole = (bytes.len() as u64) < want || most_bytes == Some(want);
             let e = gix_pack::data::Entry::from_bytes(&bytes, offset, gix::hash::Kind::Sha1)?;
             let size = e.decompressed_size.min(most);
             let mut out = Vec::new();
@@ -279,6 +414,9 @@ impl<'a> Store<'a> {
                 return Err(format!("{}: entry at {offset} inflates to {} of {size} bytes: {read:?}", self.packs[p].key, out.len()).into());
             }
             want = (want * 2).max(size + size / 1024 + 64);
+            if let Some(n) = most_bytes {
+                want = want.min(n.max(1));
+            }
         }
     }
 
@@ -286,7 +424,7 @@ impl<'a> Store<'a> {
     /// pack's checksum does.
     fn end(&self, p: usize, offset: u64) -> Res<u64> {
         let pack = &self.packs[p];
-        let all = pack.offsets.get_or_init(|| pack.idx.sorted_offsets());
+        let all = pack.offsets.get_or_init(|| sorted_offsets(&pack.key, &pack.idx));
         if let Some(next) = all.get(all.partition_point(|o| *o <= offset)) {
             return Ok(*next);
         }
@@ -620,6 +758,19 @@ pub(crate) fn each<K: Sync + ?Sized, T: Send>(keys: &[&K], at_once: usize, f: im
 /// their files, the rest through their indexes. A key a rewrite replaced (reclaim.rs `forget`) is
 /// never read from R2: its dropped objects must not vouch for a push.
 pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
+    opened(cfg, repo, keys, false)
+}
+
+/// open, but a key a rewrite replaced and this engine forgot before the request held the packs
+/// (its marker gone, no in-use record: a list made before the Repo DO's swap) is left out rather
+/// than failing, never read from R2. Only for a caller that accounts for it (receive): the packs
+/// may be fewer than `keys`, and each says its key. A repack or a fork's copy, which leaves out
+/// what a kept pack holds, or slices by position, uses `open`, which fails (rev-eng).
+pub(crate) fn open_listed(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
+    opened(cfg, repo, keys, true)
+}
+
+fn opened(cfg: &Cfg, repo: &str, keys: &[String], leave_forgotten: bool) -> Res<Vec<Pack>> {
     let t = std::time::Instant::now();
     sweep(cfg, repo);
     let away = |k: &str| !super::cached(cfg, repo, k) && !reclaim::tombstone(cfg, repo, k).exists();
@@ -646,14 +797,21 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
             }
         });
     }
+    // A key a rewrite replaced, forgotten here before this request held the packs (so no in-use
+    // record of its marker): the caller's list predates the Repo DO's swap. Left out when asked
+    // (open_listed), as View::of does, never read from R2.
     let packs = keys
         .iter()
-        .map(|k| match found.remove(k.as_str()) {
-            Some(i) => Ok(Pack::new(k, i, None)),
-            None => {
-                let (name, i) = listed_index(cfg, repo, k)?;
-                Ok(Pack::new(k, i, Some(objects_dir(cfg, repo).join("pack").join(format!("pack-{name}.pack")))))
-            }
+        .filter_map(|k| match found.remove(k.as_str()) {
+            Some(i) => Some(Ok(Pack::new(k, i, None))),
+            None => match listed_index(cfg, repo, k) {
+                Ok((name, i)) => Some(Ok(Pack::new(k, i, Some(objects_dir(cfg, repo).join("pack").join(format!("pack-{name}.pack")))))),
+                Err(_) if leave_forgotten && reclaim::tombstone(cfg, repo, k).exists() => {
+                    eprintln!("packs {repo}: {k} was replaced and forgotten before this request: left out");
+                    None
+                }
+                Err(e) => Some(Err(e)),
+            },
         })
         .collect();
     if !remote.is_empty() {
@@ -1047,6 +1205,122 @@ mod tests {
         let filled = filled.into_inner();
         assert!(filled >= 400, "only {filled} of 800 fills weren't busy");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A whole cover built as a flight (cover.rs `flown`): its parts stored at `<prefix>/<n>` as a
+    /// flight stores them, as many as it reports, and joined they are its pack, which git takes; a
+    /// small one the flight would keep inline is still stored, as one part.
+    #[test]
+    fn a_cover_built_as_a_flight_is_its_parts_and_git_takes_them_joined() {
+        for (name, blobs) in [("coverflight-big", 3usize), ("coverflight-small", 0)] {
+            let root = scratch(name);
+            let src = root.join("src");
+            std::fs::create_dir_all(&src).unwrap();
+            git(&src, &["init", "-q", "--bare"], b"");
+            let mut x = 11u64;
+            let mut entries = String::new();
+            for b in 0..blobs {
+                let noise: Vec<u8> = (0..600_000)
+                    .map(|_| {
+                        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        (x >> 33) as u8
+                    })
+                    .collect();
+                let id = line(&src, &["hash-object", "-w", "--stdin"], &noise);
+                entries.push_str(&format!("100644 blob {id}\tnoise{b}.bin\n"));
+            }
+            let small = line(&src, &["hash-object", "-w", "--stdin"], b"small\n");
+            entries.push_str(&format!("100644 blob {small}\tsmall.txt\n"));
+            let tree = line(&src, &["mktree"], entries.as_bytes());
+            let tip = line(&src, &["commit-tree", &tree, "-m", "c"], b"");
+            let packed = line(&src, &["pack-objects", "--revs", "-q", root.join("p").to_str().unwrap()], format!("{tip}\n").as_bytes());
+            let pack = std::fs::read(root.join(format!("p-{packed}.pack"))).unwrap();
+            let (url, _, stored) = gateway(HashMap::from([("r/p.pack".to_owned(), pack)]));
+            let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+            let prefix = format!("r/cover-1-{name}");
+            let body = serde_json::json!({
+                "packs": ["r/p.pack"], "roots": [tip], "key": "r/cover-unused.pack",
+                "flight": {"prefix": prefix, "size": 256 * 1024},
+            });
+            let got = crate::cover::cover(&cfg, "r", body.to_string().as_bytes()).unwrap();
+            let parts = u32::try_from(got["parted"]["parts"].as_u64().unwrap()).unwrap();
+            let total = got["parted"]["total"].as_u64().unwrap();
+            assert_eq!(got["key"], prefix);
+            assert_eq!(got["objects"], 3 + blobs);
+            if blobs == 0 {
+                assert_eq!(parts, 1, "a small cover is still stored");
+            } else {
+                assert!(parts >= 4, "1 MiB, then 256 KiB parts: {parts}");
+            }
+            let st = lock(&stored);
+            let mut joined = Vec::new();
+            for n in 0..parts {
+                joined.extend_from_slice(st.get(&format!("{prefix}/{n}")).unwrap_or_else(|| panic!("part {n} of {parts}")));
+            }
+            assert!(!st.contains_key(&format!("{prefix}/{parts}")), "no more parts than reported");
+            drop(st);
+            assert_eq!(joined.len() as u64, total);
+            // Its flight is followed on its repository, by the hash RepoDomain planned (`<prefix>\nr2`),
+            // and a follow that waits for it finds it at once, saying nothing first.
+            let hash = crate::flight::sha256_hex(&format!("{prefix}\nr2"));
+            assert!(crate::flight::find("r", &hash).is_some(), "the cover's flight is the repository's");
+            let mut said = Vec::new();
+            assert!(crate::awaited_flight("r", &hash, &mut said).is_some());
+            assert!(said.is_empty());
+            let into = root.join("clone");
+            git(&root, &["init", "-q", "--bare", into.to_str().unwrap()], b"");
+            git(&into, &["index-pack", "--strict", "--stdin"], &joined);
+            git(&into, &["rev-list", "--objects", &tip], b"");
+            // Asked again for the same prefix: built already, never twice into the same parts.
+            assert!(crate::cover::cover(&cfg, "r", body.to_string().as_bytes()).is_err());
+            std::fs::remove_dir_all(&root).ok();
+        }
+    }
+
+    /// A cover's flight begins before its fill: a fill that fails (a pack R2 doesn't have) is the
+    /// flight's own failure, which its followers hear, never a flight that was never known.
+    #[test]
+    fn a_cover_flights_failed_fill_is_its_failure_to_every_follower() {
+        let root = scratch("coverflight-fill");
+        let (url, _, _) = gateway(HashMap::new());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let prefix = "rf/cover-1-fill";
+        let body = serde_json::json!({
+            "packs": ["rf/missing.pack"], "roots": ["a".repeat(40)], "key": "rf/cover-unused.pack",
+            "flight": {"prefix": prefix, "size": 256 * 1024, "objects": 10, "bytes": 1000},
+        });
+        assert!(crate::cover::cover(&cfg, "rf", body.to_string().as_bytes()).is_err());
+        // The fill is the flight's prepare (begin_after): one attached while it ran hears `failed`
+        // (flight.rs's own test); one that comes after hears it too, at once, rather than wait.
+        let hash = crate::flight::sha256_hex(&format!("{prefix}\nr2"));
+        assert!(crate::flight::find("rf", &hash).is_none(), "out of the map");
+        let mut said = Vec::new();
+        assert!(crate::awaited_flight("rf", &hash, &mut said).is_none());
+        let lines = String::from_utf8(said).unwrap();
+        assert!(lines.contains("\"failed\":true"), "{lines}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A cover's follow opened before its flight is known says `{}` while it waits, and ends with
+    /// nothing more once the wait is over: the follow opens it again.
+    #[test]
+    fn a_follow_that_waits_for_an_unknown_flight_keeps_alive_then_ends() {
+        let mut said = Vec::new();
+        assert!(crate::awaited_flight("r", &"f".repeat(64), &mut said).is_none());
+        let lines = String::from_utf8(said).unwrap();
+        assert!(lines.lines().count() >= 2 && lines.lines().all(|l| l == "{}"), "{lines}");
+    }
+
+    /// A cover whose job failed before its flight began is said failed to a follow that waits for
+    /// it, at once, so its clone falls back rather than wait out its opens.
+    #[test]
+    fn a_follow_waiting_for_a_cover_that_failed_before_its_flight_hears_it() {
+        let hash = "e".repeat(64);
+        crate::flight::note_unflown("r-unflown", &hash, "busy: builds");
+        let mut said = Vec::new();
+        assert!(crate::awaited_flight("r-unflown", &hash, &mut said).is_none());
+        let line: serde_json::Value = serde_json::from_slice(said.trim_ascii_end()).unwrap();
+        assert_eq!(line, serde_json::json!({"failed": true, "reason": "busy: builds"}));
     }
 
     /// A repack on a cold cache fetches what it merges, and of the pack it keeps only the index,

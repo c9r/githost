@@ -186,10 +186,6 @@ type CollabEventType =
   | "decisions.restored"
   // The record (record-ops.ts): a diff changed an issue file or its comments; tells whom it names.
   | "record.file_changed"
-  // Answers (answers-ops.ts tell): someone passed a decision's answer on to whoever's work it may reach.
-  | "answers.told"
-  // Answers (answers-ops.ts reply): someone said something back about an answer, to whoever gave it.
-  | "answers.replied"
   // Provenance (provenance-http.ts): a session attached to commits by API, its own audit trail.
   | "provenance.session_attached"
   // Spend (spend-ops.ts tellSpent): the budget an agent worked on an issue here from is used up.

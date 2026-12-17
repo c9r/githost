@@ -74,6 +74,18 @@ void describe("issues", () => {
     );
   });
 
+  void it("adds the body as HTML when it's asked for, an empty one without rendering", async () => {
+    const { deps, counts } = world(mona);
+    const one = await getIssue(deps, "mona", "kiosk", 1, true);
+    assert.equal(one.body ?? "", "");
+    assert.equal(one.body_html, "");
+    assert.equal(counts.code, 0);
+    assert.equal(
+      "body_html" in (await getIssue(deps, "mona", "kiosk", 1)),
+      false,
+    );
+  });
+
   void it("reads and edits an issue: state and state_reason in GitHub's words", async () => {
     const { deps, collabCalls } = world(mona);
     const got = await getIssue(deps, "mona", "kiosk", 1);
@@ -96,7 +108,7 @@ void describe("issues", () => {
     );
   });
 
-  void it("shows whom a comment mentioned and whether each heard it to its author, each agent to its owner, and none to anyone else", async () => {
+  void it("shows whom a comment mentioned and whether each heard it to its author, each agent to its owner and itself, and none to anyone else", async () => {
     const heard = {
       login: "mona/helper",
       type: "Bot",
@@ -129,6 +141,14 @@ void describe("issues", () => {
       5,
     );
     assert.equal("mentioned" in stranger, false);
+    // The mentioned agent sees its own entry, and only its own (githost#70).
+    const itself = await getComment(
+      world({ accountId: AGENT }).deps,
+      "mona",
+      "kiosk",
+      5,
+    );
+    assert.deepEqual(itself.mentioned, [heard]);
     assert.equal(MONA, mona.accountId);
   });
 

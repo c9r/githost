@@ -20,7 +20,11 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
 import { errorResponse } from "../error-response.ts";
 import * as AuditSql from "@githost/lib/audit-sql";
-import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import {
+  applyAspectMigrations,
+  hasTable,
+  type Migration,
+} from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { Env } from "../cloudflare.ts";
@@ -169,12 +173,16 @@ class AccountDomain extends DurableObject<Env> {
   /**
    * The Context if constructed, else undefined. Reads the row afresh each time, so a route that
    * awaited sees what another request wrote meanwhile. A fresh object has no tables, and reading
-   * none writes none.
+   * none writes none. A constructed one is brought up to this code's schema before its row is read:
+   * the row's columns are this code's, and an object made by older code lacks the newer ones until
+   * it's migrated.
    */
   initContext(): Account.Context | undefined {
-    const entity = AccountSql.select(this.ctx.storage.sql);
-    if (entity === undefined) return undefined;
+    const { sql } = this.ctx.storage;
+    if (!hasTable(sql, "Account")) return undefined;
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    const entity = AccountSql.select(sql);
+    if (entity === undefined) return undefined;
     if (this.context !== undefined) {
       this.context.entity = entity;
       return this.context;
@@ -323,6 +331,8 @@ class AccountDomain extends DurableObject<Env> {
         return await AgentsDomain.postAgents(access, request);
       case "POST /agents/restore":
         return await AgentsDomain.postAgentRestore(access, request);
+      case "POST /agents/placeholders":
+        return await AgentsDomain.postPlaceholders(access, request);
       case "POST /acceptance/agents":
         return await AgentsDomain.postAcceptanceAgents(access, request);
       case "GET /agents":
@@ -405,6 +415,14 @@ class AccountDomain extends DurableObject<Env> {
         return await ClaudeDomain.deleteKey(access);
       case "POST /claude/spend":
         return await ClaudeDomain.postSpend(access, request);
+      case "POST /claude-login":
+        return await ClaudeDomain.postLogin(access, request);
+      case "PUT /claude-login":
+        return await ClaudeDomain.putLogin(access, request);
+      case "POST /claude-login/lease":
+        return await ClaudeDomain.renewLogin(access, request);
+      case "DELETE /claude-login/lease":
+        return await ClaudeDomain.releaseLogin(access, request);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":
@@ -643,13 +661,20 @@ class AccountDomain extends DurableObject<Env> {
     PlanOps.recordLimits(context, now);
     if (body.type === "Bot") {
       // Made, with its first grant, in its audit log as its creator's (known here by id: their
-      // object's call, the creator's own act).
+      // object's call, the creator's own act). A placeholder's, as whoever made it, at the time it
+      // really was: its `createdAt` is its identity's, shown only.
       const creator = body.creatorId;
+      const placeholder = body.placeholder;
       AuditActs.act(
         context,
         {
           actor: {
-            by: { kind: "account", id: creator, owner: null, chain: [] },
+            by: {
+              kind: "account",
+              id: placeholder?.by ?? creator,
+              owner: null,
+              chain: [],
+            },
             through: null,
             login: null,
           },
@@ -667,7 +692,10 @@ class AccountDomain extends DurableObject<Env> {
               creator,
               chain: body.chain,
               revokedAt: null,
-              retiredAt: null,
+              retiredAt: entity.retiredAt,
+              ...(placeholder === undefined
+                ? {}
+                : { placeholder: true, shownCreatedAt: entity.createdAt }),
             },
           });
           AgentsOps.constructGrant(context, body.grant, now);
@@ -696,6 +724,14 @@ class AccountDomain extends DurableObject<Env> {
         },
         now,
       );
+      // A placeholder is retired from the start: its home hears so, and never assigns it or asks it
+      // anything (its roles leave it out).
+      if (entity.placeholder)
+        StreamOps.record(
+          context,
+          { type: "account/retired", accountId: entity.accountId },
+          now,
+        );
     }
     // Delivered now; if the home Tenant doesn't take it, it's queued. Until it arrives, repo
     // refuses the agent (no-grant), so a late delivery fails closed.

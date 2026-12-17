@@ -167,6 +167,7 @@ export async function peopleAndNames(
         login: `${x.owner}/${x.name}`,
         owner: x.owner,
         ownerType: x.owner_type,
+        placeholder: x.placeholder === 1,
       });
       if (x.revoked === 1) revoked.add(x.id);
     } else accounts.set(x.id, { login: x.login, type: x.type });
@@ -196,6 +197,8 @@ interface NamedAgent {
   readonly login: string;
   readonly owner: string;
   readonly ownerType: "User" | "Organization";
+  /** An imported identity (the directory's placeholder): its bylines read "imported". */
+  readonly placeholder: boolean;
 }
 /** Who a page's ids name, as userOf reads them. */
 export interface Names {
@@ -216,6 +219,7 @@ export function userOf(named: Names, id: number): User {
       login: g.login,
       type: "Bot",
       agent_owner: { login: g.owner, type: g.ownerType },
+      ...(g.placeholder ? { imported: true as const } : {}),
     };
   return { login: String(id), type: "User" };
 }
@@ -1322,7 +1326,7 @@ export function decisionOf(d: Decisions.Read, who: People): Decision {
   const v = d.viewer;
   return {
     id: d.id,
-    kind: d.kind === "ask" ? "merge" : d.kind,
+    kind: d.kind,
     state: d.state,
     subject: { type: "pull_request", number: d.subject },
     ...(v === null

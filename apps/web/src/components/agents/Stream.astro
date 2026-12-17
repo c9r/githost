@@ -43,6 +43,8 @@ const moment = (e: Session): { icon: IconName; words: string; tone: "quiet" | "a
       return { icon: "play", words: "Back at work", tone: "quiet" };
     case "waiting":
       return { icon: "clock", words: "Waiting for its Claude usage limit to reset", tone: "quiet" };
+    case "remote-control":
+      return { icon: "device-mobile", words: "Under Remote Control: its person can talk to it live in the Claude app", tone: "quiet" };
     // A stop someone chose is a plain fact, as quiet as a start; attention for what nobody chose (its
     // budget, a start or wake that didn't happen, a lost computer), red only for a fault in its work.
     case "failed":
@@ -103,7 +105,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
             <div class="sx-assuming">
               <p class="sx-label" id={`${e.id}-a`}>Assuming</p>
               <ul aria-labelledby={`${e.id}-a`}>
-                {e.assuming.map((g, i) => <li>{g}{e.answered.includes(i + 1) && <> <Label size="sm" variant="success">answered</Label></>}</li>)}
+                {e.assuming.map((g) => <li>{g}</li>)}
               </ul>
             </div>
           )}

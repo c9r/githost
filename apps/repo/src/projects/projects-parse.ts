@@ -402,6 +402,36 @@ function parseViewCreate(b: Json): Projects.ViewCreate {
   };
 }
 
+/**
+ * PUT /collaborators: `{collaborators: [{id, login, type: "User" | "Bot", role: "read" | "write" |
+ * "admin" | "none"}]}`, at most MAX_COLLABORATORS, the front having resolved each account.
+ */
+function parseCollaborators(b: Json): readonly Projects.CollaboratorSet[] {
+  const list = b["collaborators"];
+  if (!Array.isArray(list) || list.length > Projects.MAX_COLLABORATORS)
+    return contract(
+      `collaborators must be a list of at most ${String(Projects.MAX_COLLABORATORS)}`,
+    );
+  return list.map((c: unknown): Projects.CollaboratorSet => {
+    if (!isObject(c)) return contract("a collaborator must be an object");
+    const type = c["type"];
+    const role = c["role"];
+    if (type !== "User" && type !== "Bot")
+      return contract("a collaborator's type is User or Bot");
+    if (
+      role !== "read" &&
+      role !== "write" &&
+      role !== "admin" &&
+      role !== "none"
+    )
+      return contract("a collaborator's role is read, write, admin or none");
+    return {
+      person: { id: id(c["id"], "id"), login: str(c["login"], "login"), type },
+      role,
+    };
+  });
+}
+
 function parseViewPatch(b: Json): Projects.ViewPatch {
   const slice = b["sliceBy"];
   return {
@@ -500,7 +530,7 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * GET /views/:n/page's query: the grid's (parseGridQuery), with a roadmap's `startField` and
- * `targetField` overrides and `from`/`to` (YYYY-MM-DD, together) for its milestones' window, unused
+ * `targetField` overrides, `markers` (`milestone,iteration:12,date:13`; empty: none) and `from`/`to` (YYYY-MM-DD, together) for its milestones' window, unused
  * by a board or a table.
  */
 function parseViewPageQuery(url: URL): Projects.RoadmapQuery {
@@ -515,8 +545,23 @@ function parseViewPageQuery(url: URL): Projects.RoadmapQuery {
     return contract("from and to give the window together");
   if (from !== null && to !== null && (!DAY_RE.test(from) || !DAY_RE.test(to)))
     return contract("from and to are YYYY-MM-DD");
+  const m = p.get("markers");
   return {
     ...parseGridQuery(url),
+    markers:
+      m === null
+        ? null
+        : m === ""
+          ? []
+          : m.split(",").map((x): Projects.RoadmapMarker => {
+              if (x === "milestone") return { kind: "milestone" };
+              const [kind, f] = x.split(":");
+              if (kind === "iteration" || kind === "date")
+                return { kind, fieldId: id(Number(f), "markers") };
+              return contract(
+                "markers are milestone, iteration:<fieldId> or date:<fieldId>, comma-separated",
+              );
+            }),
     startField: field("startField"),
     targetField: field("targetField"),
     window: from !== null && to !== null ? { from, to } : null,
@@ -543,6 +588,7 @@ function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
 
 export {
   parseGridQuery,
+  parseCollaborators,
   parseRoadmapQuery,
   parseViewPageQuery,
   parseViewItemsQuery,

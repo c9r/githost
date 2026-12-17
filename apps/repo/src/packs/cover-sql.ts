@@ -24,8 +24,14 @@ interface CoverVal {
   readonly clearedSeq: number | null;
   /** A ready rest's: suspended while a reach check covers the ref_log rows up to this one (0015). */
   readonly checkingSeq: number | null;
-  /** Where the engine stores it: `<repo>/cover-<name>.pack`. */
+  /** Where the engine stores it: `<repo>/cover-<name>.pack`, or built as a flight, its parts' prefix. */
   readonly key: string;
+  /** Built as a flight (0016): its parts after the first are this many bytes; null stored whole. */
+  readonly flightSize: number | null;
+  /** Built as a flight and ready: how many parts it has. */
+  readonly parts: number | null;
+  /** Re-headed from its `packs`, the visible ones (0017): it holds all they do. */
+  readonly reheaded: boolean;
   /** The live keys it was built from. */
   readonly packs: readonly string[];
   /** ref_log's last seq as its roots were read. */
@@ -52,6 +58,9 @@ type CoverRow = {
   readonly cleared_seq: number | null;
   readonly checking_seq: number | null;
   readonly key: string;
+  readonly flight_size: number | null;
+  readonly parts: number | null;
+  readonly reheaded: number;
   readonly packs: string;
   readonly log_seq: number;
   readonly objects: number | null;
@@ -63,7 +72,7 @@ type CoverRow = {
 };
 
 const COLUMNS =
-  "id, job_id, kind, state, ref, tip, base_id, rest_floor, cleared_seq, checking_seq, key, packs, log_seq, objects, bytes, started_at, deadline, result, error";
+  "id, job_id, kind, state, ref, tip, base_id, rest_floor, cleared_seq, checking_seq, key, flight_size, parts, reheaded, packs, log_seq, objects, bytes, started_at, deadline, result, error";
 
 const coverOf = (r: CoverRow): CoverVal => ({
   id: r.id,
@@ -77,6 +86,9 @@ const coverOf = (r: CoverRow): CoverVal => ({
   clearedSeq: r.cleared_seq,
   checkingSeq: r.checking_seq,
   key: r.key,
+  flightSize: r.flight_size,
+  parts: r.parts,
+  reheaded: r.reheaded === 1,
   packs: JSON.parse(r.packs) as string[],
   logSeq: r.log_seq,
   objects: r.objects,
@@ -130,6 +142,8 @@ function insertCover(
     readonly tip: string | null;
     readonly baseId: number | null;
     readonly key: string;
+    readonly flightSize: number | null;
+    readonly reheaded: boolean;
     readonly packs: readonly string[];
     readonly logSeq: number;
     readonly startedAt: number;
@@ -139,13 +153,15 @@ function insertCover(
 ): number {
   const { id } = sql
     .exec<{ id: number }>(
-      "INSERT INTO pack_covers (job_id, kind, ref, tip, base_id, state, key, packs, log_seq, started_at, deadline) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?) RETURNING id",
+      "INSERT INTO pack_covers (job_id, kind, ref, tip, base_id, state, key, flight_size, reheaded, packs, log_seq, started_at, deadline) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?) RETURNING id",
       def.jobId,
       def.kind,
       def.ref,
       def.tip,
       def.baseId,
       def.key,
+      def.flightSize,
+      def.reheaded ? 1 : 0,
       JSON.stringify(def.packs),
       def.logSeq,
       def.startedAt,
@@ -188,11 +204,13 @@ function setCoverReady(
   id: number,
   objects: number,
   bytes: number,
+  parts: number | null = null,
 ): void {
   sql.exec(
-    "UPDATE pack_covers SET state = 'ready', objects = ?, bytes = ?, result = NULL WHERE id = ?",
+    "UPDATE pack_covers SET state = 'ready', objects = ?, bytes = ?, parts = ?, result = NULL WHERE id = ?",
     objects,
     bytes,
+    parts,
     id,
   );
 }

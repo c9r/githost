@@ -5,17 +5,33 @@
 // Each pack records its cut (the engine's cut.rs): `bottom`, commits outside it whose history holds
 // everything its objects point to, proved at receive; and `heads`, the ref values it holds. A set
 // of live packs can be streamed when:
-// - every pack in it has a cut, no duplicates (no object twice) and no stray tip (a refused ref's);
+// - every pack in it has a cut, no duplicates (no object twice) and no mark a reader can't read past
+//   (holdsUnreadable: a refused ref's tip, or what nobody can name);
 // - none is hidden (what only kept tips, drafts, decisions and the queue reach: clone-carries.md);
 // - each pack's bottom is a `have`, or a head of a pack in the set;
 // - every `want` is a head of the set.
 // Then everything the wants reach is in the set or in the client's history. Packs outside the set
 // don't matter: a merge on another branch, which has no cut, doesn't stop a fetch of this one.
-import { MAX_STREAM_BYTES } from "@githost/engine/contract";
-import type * as PacksSql from "./packs-sql.ts";
+import {
+  MAX_CONCAT,
+  MAX_CONCAT_GETS,
+  MAX_STREAM_BYTES,
+} from "@githost/engine/contract";
+import * as PacksSql from "./packs-sql.ts";
 
-/** The most packs one fetch streams: one ranged R2 get each, one after another (≤ 6 connections). */
-const MAX_STREAM_PACKS = 8;
+/**
+ * The most packs one fetch streams beside what it has, or beside a cover: one ranged R2 get each,
+ * one after another (≤ 6 connections), within the concat's MAX_CONCAT beside a cover's parts.
+ */
+const MAX_STREAM_PACKS = MAX_CONCAT;
+
+/**
+ * The most packs a full clone streams as they're stored, with no cover: one get each, so as many
+ * as one concat's gets (MAX_CONCAT_GETS, its route's declared subrequests), not MAX_STREAM_PACKS,
+ * whose 8 leave room for a cover's parts. A repository pushed in a few dozen steps (llvm in about
+ * 30) is then cloned cold from its packs at once, with no build.
+ */
+const MAX_CLONE_PACKS = MAX_CONCAT_GETS;
 
 /**
  * Bytes of streamed packs a client may already hold part of (a pack with a head it has: a repack's
@@ -33,13 +49,27 @@ interface StreamPlan {
   readonly common: readonly string[];
 }
 
-/** Whether a pack may hold commits no ref reaches (a push's refused refs): never handed out whole. */
+/** Whether a pack is marked at all: it may hold commits no ref reaches. A hidden pack's test, and a fork's. */
 const isStray = (p: PacksSql.Val): boolean =>
   p.stray !== undefined && p.stray.length > 0;
 
 /**
+ * Whether a visible pack may hold what a reader of this repository mayn't be given: a mark other than
+ * a move's (PacksSql.isMoveMark), such as a refused ref's tip or UNKNOWN_TIP (an administrator's
+ * removal of a kept tip, a rewrite's doubt). Never handed out whole. A move's mark alone isn't: it
+ * says only that a deletion or forced update left its old tip reached by its kept tip, and every
+ * object a kept tip reaches may be read by id by any reader of the repository (selectReadable), who
+ * is the only one a fetch here serves. Handing such a pack out whole then gives that reader nothing
+ * it can't already fetch, and costs only the bytes of what no ref reaches. Without this, on a
+ * repository that deletes or force-pushes every few minutes, almost no pack was ever streamed.
+ */
+const holdsUnreadable = (p: PacksSql.Val): boolean =>
+  p.stray !== undefined && p.stray.some((t) => !PacksSql.isMoveMark(t));
+
+/**
  * Why a full clone isn't streamed from the stored packs as they are, or undefined when it is: the
- * engine (or a cover) must build its pack when there are too many packs, a duplicate, a stray tip,
+ * engine (or a cover) must build its pack when there are too many packs, a duplicate, a pack that
+ * holds what a reader mayn't be given (holdsUnreadable),
  * nothing stored, or more than a stream carries; or when a ref may reach into a hidden pack (one
  * marked since a ref moved), since the packs streamed would then lack what it needs. Logged with
  * each clone that isn't streamed (git-fetch.ts), so a slow first byte says why.
@@ -54,18 +84,47 @@ function cloneDeclined(all: readonly PacksSql.Val[]): string | undefined {
     return `a hidden pack is marked (${marked.key}): a ref may reach into it`;
   const packs = all.filter((p) => !p.hidden);
   if (packs.length === 0) return "nothing stored";
-  if (packs.length > MAX_STREAM_PACKS)
-    return `${String(packs.length)} packs, more than ${String(MAX_STREAM_PACKS)}`;
+  const why = streamDeclined(packs);
+  if (packs.length <= MAX_CLONE_PACKS) return why;
+  // Past the cap, the next reason too: whether merging them would be enough.
+  const over = `${String(packs.length)} packs, more than ${String(MAX_CLONE_PACKS)}`;
+  return why === undefined ? over : `${over}; and ${why}`;
+}
+
+/** Why `packs`, visible and any number, aren't one stream as they are, or undefined. */
+function streamDeclined(packs: readonly PacksSql.Val[]): string | undefined {
   const duplicated = packs.filter((p) => p.duplicates !== 0);
   if (duplicated.length > 0)
     return `${String(duplicated.length)} packs hold duplicates (${duplicated[0]?.key ?? "?"})`;
-  const stray = packs.filter(isStray);
+  const stray = packs.filter(holdsUnreadable);
   if (stray.length > 0)
-    return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.join(",") ?? ""})`;
+    return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.slice(0, 3).join(",") ?? ""})`;
   if (objectsOf(packs) >= MAX_PACK_OBJECTS)
     return `${String(objectsOf(packs))} objects, more than a pack holds`;
   if (bytesOf(packs) > MAX_STREAM_BYTES)
     return `${String(bytesOf(packs))} bytes, more than a stream carries`;
+  return undefined;
+}
+
+/**
+ * Why a whole cover isn't re-headed from the stored packs (the engine's rehead.rs: every visible pack
+ * back to back under one header, duplicates dropped), or undefined when it is. It holds everything
+ * every visible pack holds, so it rests on what planClone's stream rests on: no hidden pack a ref may
+ * reach into, and no visible pack holding what a reader mayn't be given (holdsUnreadable: a refused
+ * ref's tip, or a removed secret's UNKNOWN_TIP; a move's mark isn't). Unlike a stream, any number of
+ * packs and duplicates are fine; the flight's own bounds cap its size.
+ */
+function reheadDeclined(all: readonly PacksSql.Val[]): string | undefined {
+  const marked = all.find((p) => p.hidden && isStray(p));
+  if (marked !== undefined)
+    return `a hidden pack is marked (${marked.key}): a ref may reach into it`;
+  const packs = all.filter((p) => !p.hidden);
+  if (packs.length === 0) return "nothing stored";
+  const stray = packs.filter(holdsUnreadable);
+  if (stray.length > 0)
+    return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.slice(0, 3).join(",") ?? ""})`;
+  if (objectsOf(packs) >= MAX_PACK_OBJECTS)
+    return `${String(objectsOf(packs))} objects, more than a pack holds`;
   return undefined;
 }
 
@@ -90,7 +149,7 @@ function planStream(
   const byHead = new Map<string, PacksSql.Val & { cut: PacksSql.Cut }>();
   for (const p of packs) {
     const cut = p.cut;
-    if (cut !== null && p.duplicates === 0 && !isStray(p) && !p.hidden)
+    if (cut !== null && p.duplicates === 0 && !holdsUnreadable(p) && !p.hidden)
       for (const h of cut.heads) byHead.set(h, { ...p, cut });
   }
   const chosen = new Map<string, PacksSql.Cut>();
@@ -200,21 +259,38 @@ function repackPlan(
 
 /**
  * The cut of a repack's output (the gateway's fetch/plan.ts): the merged packs' bottoms, less the
- * heads among them, and their heads. Only when nothing is dropped from the merge (no live pack
- * holds duplicates, so no object of the merge is in a kept pack) and every merged pack has a cut;
- * else none.
+ * heads among them, and their heads. Only when the merge dropped nothing, since it leaves out what
+ * a kept pack holds, and a head with an object left out isn't whole beside a cover; and every merged
+ * pack has a cut. Else none.
+ *
+ * Nothing is dropped when no visible pack it kept shares an object with a merged one (hidden packs
+ * aren't given to a merge: jobs-ops start). A pair of packs that share one has `duplicates > 0` on
+ * one side (insertPack counts a new pack against all listed, a merge's and a rewrite's output hold
+ * none an older pack does): on the newer, in `packs` order, once a scan has settled both
+ * (`settled`, pack_live's keys; replaceLive), and on either before, as a push listed while a merge
+ * ran sits before the merge's output. So none is dropped when every merged pack has none, and
+ * every kept visible pack with some is settled and older than every merged pack: its overlap is
+ * then with a pack older still. An old pack full of duplicates no longer denies every merge a cut.
  */
 function mergedCut(
   packs: readonly PacksSql.Val[],
   merge: ReadonlySet<string>,
+  settled: ReadonlySet<string>,
 ): PacksSql.Cut | null {
-  if (packs.some((p) => p.duplicates > 0)) return null;
+  const first = packs.findIndex((p) => merge.has(p.key));
   const cuts: PacksSql.Cut[] = [];
-  for (const p of packs) {
-    if (!merge.has(p.key)) continue;
-    if (p.cut === null) return null;
-    cuts.push(p.cut);
+  for (const [i, p] of packs.entries()) {
+    if (merge.has(p.key)) {
+      if (p.cut === null || p.duplicates > 0) return null;
+      cuts.push(p.cut);
+    } else if (
+      !p.hidden &&
+      p.duplicates > 0 &&
+      (i > first || !settled.has(p.key))
+    )
+      return null;
   }
+  if (cuts.length === 0) return null;
   const heads = new Set(cuts.flatMap((c) => c.heads));
   const bottom = new Set(
     cuts.flatMap((c) => c.bottom).filter((b) => !heads.has(b)),
@@ -309,8 +385,10 @@ function reclaimPick(
 
 export type { PackLive, StreamPlan };
 export {
+  MAX_CLONE_PACKS,
   MAX_STREAM_PACKS,
   cloneDeclined,
+  holdsUnreadable,
   isStray,
   RECLAIM_DUP_FLOOR,
   REPACK_MAX_BYTES,
@@ -319,5 +397,6 @@ export {
   planClone,
   planStream,
   reclaimPick,
+  reheadDeclined,
   repackPlan,
 };

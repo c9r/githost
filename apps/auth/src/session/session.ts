@@ -155,6 +155,13 @@ interface SessionView {
    * then to carry on. Null otherwise.
    */
   readonly waitsUntil: number | null;
+  /** Whether it runs under Remote Control: its runner has said its link. */
+  readonly remoteControl: boolean;
+  /**
+   * Its Remote Control link (`https://claude.ai/code/…`), only for the person whose Claude login it
+   * runs on, the one person it opens for (session-ops.ts withLink). Null for anyone else, or without one.
+   */
+  readonly remoteControlUrl: string | null;
   /**
    * What it can't get past by itself, while that lasts: its last turn failed for good (`turn`), its
    * runner refused to wake it (`wake-refused`), or it never got going (`start`), with the runner's own
@@ -254,6 +261,15 @@ interface SessionStartBody {
    * keeps the image it has, the standard one for a new one. Refused for a start on a computer.
    */
   readonly image?: AgentImage | undefined;
+  /**
+   * Whether the agent's sessions run under Remote Control, so its owner can talk to it live from the
+   * Claude app, from this start on: true turns it on, false off. Left out, it keeps what it has (off
+   * for a new one). Only the person whose Claude login it runs on turns it on; any person who may start
+   * the agent turns it off. Such a session runs on that login rather than through githost's door, so
+   * its spend is counted from its usage reports, after the fact: a turn can go past the budget before
+   * it's stopped.
+   */
+  readonly remoteControl?: boolean | undefined;
 }
 
 /** What a start or recast still has to do from the agent's queue: its role's guide to read, its runner's job to queue. */
@@ -389,6 +405,14 @@ interface SessionEnds {
   readonly stoppedAt: number | null;
   /** Its budget ran out, and hasn't been added to since. */
   readonly spentAt: number | null;
+  /**
+   * Who turned its Remote Control on (SessionStartBody.remoteControl), as of now; null while it's off.
+   * The Claude login store asks on every call and gives the login only when this is the login's own
+   * person, so turning it off, or a login seeded by someone else, cuts it at once.
+   */
+  readonly remoteControlBy: number | null;
+  /** Whether its Remote Control is on: `remoteControlBy !== null`. */
+  readonly remoteControl: boolean;
 }
 
 /** POST /session/moved: the queue message, as the consumer passes it on. */
@@ -415,12 +439,14 @@ interface SessionWakeCheckBody {
   readonly asked: SessionWakeAsked | null;
 }
 
-/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, and whether it has a budget. */
+/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, whether it has a budget, and whether it runs under Remote Control. */
 interface SessionJobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
   readonly budget: boolean;
+  /** Its sessions run under Remote Control (SessionStartBody.remoteControl); absent: they don't. */
+  readonly remote_control?: true | undefined;
 }
 
 /** POST /session/wake-check's answer. */
@@ -685,6 +711,11 @@ type SessionRow = {
   readonly wakeRefused: string | null;
   readonly cause: string | null;
   readonly waitsUntil: number | null;
+  readonly remoteControlUrl: string | null;
+  readonly activity: string | null;
+  readonly activitySince: number | null;
+  readonly activityAt: number | null;
+  readonly metered: number;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -698,6 +729,8 @@ type SessionRow = {
 /** A session as kept: its view, and the last move seq applied to it. */
 interface SessionVal extends SessionView {
   readonly accountId: number;
+  /** Its Remote Control link as kept, whoever reads: the view's is only for the login's person. */
+  readonly link: string | null;
   readonly lastMoveSeq: number;
   /** What it's doing, as last heard; null: nothing heard yet. */
   readonly doing: SessionDoing | null;
@@ -901,6 +934,9 @@ function fromSessionRow(row: SessionRow): SessionVal {
     unheardAt: row.unheardAt,
     wakeRefused: row.wakeRefused,
     waitsUntil: row.waitsUntil,
+    remoteControl: row.remoteControlUrl !== null,
+    remoteControlUrl: null,
+    link: row.remoteControlUrl,
     goalSetAt: row.goalSetAt,
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
@@ -950,6 +986,8 @@ function viewOfSession(session: SessionVal): SessionView {
     unheardAt: session.unheardAt,
     wakeRefused: session.wakeRefused,
     waitsUntil: session.waitsUntil,
+    remoteControl: session.remoteControl,
+    remoteControlUrl: session.remoteControlUrl,
     failed: session.failed,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,

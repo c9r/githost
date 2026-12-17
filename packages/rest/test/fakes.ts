@@ -201,6 +201,10 @@ function seedDirectory(d1: SqliteD1): void {
       `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1), ` +
       `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1), ` +
       `(${String(BLANK)}, ${String(HUBBER)}, 'blank', 'blank', 1, 'ready', 1), ` +
+      // hubber/web's public fork in Mona's account (the forks list's 4001; 4002's owner is gone).
+      "(4001, " +
+      String(MONA) +
+      ", 'web', 'web', 1, 'ready', 1), " +
       // Deleted within the window: listed only to their owner (deleted.ts).
       `(${String(DELETED.monaSite)}, ${String(MONA)}, 'site', 'site', 1, 'deleted', 1000), ` +
       `(${String(DELETED.orgOld)}, ${String(ORG)}, 'old', 'old', 1, 'deleted', 1500), ` +
@@ -252,12 +256,26 @@ function stub(object: string, handler: Handler, count: () => void) {
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
+/** Mona's retired agent, mona/old (the directory's display copy names it), and when it retired. */
+export const RETIRED_AGENT = AGENT + 2;
+export const RETIRED_AT = 1_700_000_000_000;
+
 // auth: profiles from auth's fixtures, and the one agent Mona owns.
 const personVal = ACCOUNT_FIXTURES.theAccountItselfSeesEverything.answer;
 const profiles = new Map<number, AccountView>([
   [MONA, ACCOUNT_FIXTURES.anyoneSeesThePublicProfile.answer],
   [ORG, ACCOUNT_FIXTURES.constructAnOrganizationWithItsFirstOwner.answer],
   [AGENT, ACCOUNT_FIXTURES.constructAnAgentWithItsOwner.answer],
+  // mona/old, retired: its profile stays, as auth keeps it.
+  [
+    RETIRED_AGENT,
+    {
+      ...ACCOUNT_FIXTURES.constructAnAgentWithItsOwner.answer,
+      accountId: RETIRED_AGENT,
+      login: "mona/old",
+      retiredAt: RETIRED_AT,
+    },
+  ],
   [
     STRANGER,
     { ...personVal, accountId: STRANGER, login: "stranger", name: "" },
@@ -308,6 +326,12 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
       return AGENT_KEY;
     if (method === "GET" && url.pathname === "/tree" && id === AGENT)
       return treeFor(viewer, near);
+    if (method === "GET" && url.pathname === "/tree" && id === RETIRED_AGENT)
+      return {
+        ...AGENTS_FIXTURES.treeFar.answer,
+        accountId: RETIRED_AGENT,
+        retired: { at: RETIRED_AT, by: "mona", returned: null },
+      } satisfies Tree;
     throw notFound();
   };
 }
@@ -392,6 +416,8 @@ function tenantHandler(
   method: string,
   url: URL,
   body: unknown,
+  viewer: Viewer | undefined,
+  options: WorldOptions | undefined,
 ): unknown {
   const id = Number(object.slice(1));
   const path = method + " " + url.pathname;
@@ -541,6 +567,16 @@ function tenantHandler(
         : [];
     const active =
       id === ORG ? orgMembers.filter((m) => m.state === "active") : [];
+    // As the Tenant answers a principal: 404 to anyone outside, and how the caller stands to
+    // anyone inside: a member by its row, an agent by the Tenant's judgment (insideAgent).
+    const row = active.find((m) => m.accountId === viewer?.accountId);
+    const caller =
+      row !== undefined
+        ? row.role
+        : options?.insideAgent === true && id === ORG
+          ? "member"
+          : null;
+    if (caller === null) throw notFound();
     return {
       members: active
         .filter((m) => asked.includes(m.accountId))
@@ -548,6 +584,7 @@ function tenantHandler(
       owners: active
         .filter((m) => m.role === "owner" && asked.includes(m.accountId))
         .map((m) => m.accountId),
+      caller,
     } satisfies Reach.WhichAnswer;
   }
   if (path === "GET /reach/members" && id === ORG) {
@@ -644,6 +681,7 @@ const READABLE: ReadonlyMap<number, Directory.RepoEntry> = new Map([
   [WEB, entry(WEB, "web", HUBBER, "hubber", "public")],
   [DOCS, entry(DOCS, "docs", ORG, "octo-org", "private")],
   [BLANK, entry(BLANK, "blank", HUBBER, "hubber", "private")],
+  [4001, entry(4001, "web", MONA, "mona", "public")],
 ]);
 
 /** Each merged search read's URL, in order: what a test's search asked. */
@@ -1292,6 +1330,28 @@ function collabHandler(calls: CollabCall[]): Handler {
         url.pathname === "/releases/tags/" + v1.tag)
     )
       return v1;
+    // An upload in parts: asset 7 of release 1, begun and completed.
+    const parted = {
+      repoId: v1.repoId,
+      releaseId: 1,
+      assetId: 7,
+      name: "big.bin",
+      label: null,
+      contentType: "application/octet-stream",
+      bytes: 9,
+      state: "uploading",
+      uploader: { accountId: MONA, ownerId: null },
+      downloads: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    if (method === "POST" && url.pathname === "/releases/1/assets/uploads")
+      return { asset: parted, partSize: 64 * 1024 ** 2 };
+    if (
+      method === "POST" &&
+      url.pathname === "/releases/assets/7/parts/complete"
+    )
+      return { ...parted, state: "uploaded" };
     if (url.pathname.startsWith("/releases/")) throw notFound();
     // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
     if (method === "GET" && url.pathname === "/log")
@@ -1624,6 +1684,11 @@ export interface TenantCall {
 export interface WorldOptions {
   /** The agent's tree for those near it, in place of auth's near fixture. */
   readonly nearTree?: Tree | undefined;
+  /**
+   * The org's Tenant judges the agent viewer inside (isInside: its grant reads every repository and
+   * the org or an active member owns it), so it reads as a member does.
+   */
+  readonly insideAgent?: boolean | undefined;
 }
 
 /** A fresh world for one test, as `viewer` (undefined: anonymous). */
@@ -1667,7 +1732,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
             (object, method, url, body) => {
               if (method !== "GET")
                 tenantCalls.push({ path: method + " " + url.pathname, body });
-              return tenantHandler(object, method, url, body);
+              return tenantHandler(object, method, url, body, viewer, options);
             },
             () => {
               counts.tenant++;

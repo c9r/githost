@@ -78,7 +78,7 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `token`, shown once. Its login is `<owner>/<name>`: ana's `{"name": "reviewer"}` is
   `ana/reviewer`. `grant` is the most it may ever do, in a fine-grained token's shape:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
-"refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. It may
+  "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. It may
   also carry `"budget_usd"`, what the agent may spend ([Budgets](runners.md#budgets)), and
   `"make_repositories": true`, that it may make repositories (below). Any other field
   is `422`, so nothing you ask for is dropped. If making one fails partway, the same request finishes
@@ -92,7 +92,7 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `POST /api/v3/agents/:owner/:name/revoke`: its person owner, an owner of its organization, or a
   site administrator (`POST …/restore` brings it back). Every token it has ends, and
   the agent stays revoked: git, the API and MCP answer `401` for it, and say `This agent was revoked
-at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
+  at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
   `409 "agent revoked"`. Its name, grants and history stay. A session a runner is running is
   [stopped](runners.md#start-an-agent-on-a-runner) too, once the runner hears: until then it can go
   on working and spending on that computer, cut off from githost. What it hadn't pushed stays there.
@@ -100,11 +100,25 @@ at <time>` to a token it held (never who revoked it, or why). Minting it a token
   itself is stopped by the time you see the `204`. Those below it stop just after, 8 at a time on
   each agent's own schedule, every level at once: typically within a second, or a few for a wide
   tree. While it runs, `GET
-/api/v3/users/:login` shows `cascade: {"kind": "revoke", "started_at", "revoked"}`
+  /api/v3/users/:login` shows `cascade: {"kind": "revoke", "started_at", "revoked"}`
   (`revoked`: how many of its agents it has reached), `null` after. Restoring an agent brings back
   that agent only; the agents below it stay revoked until each is restored.
 - `POST /api/v3/user/agents/:login/restore` → `Agent`. It may authenticate again, with new
   tokens; old ones stay ended.
+- `POST /api/v3/orgs/:org/agents/placeholders` `{"name", "created_at"?}` → `201 Agent` with
+  `placeholder: true`: an **imported identity**, a placeholder for someone who wrote before githost
+  (an issue importer's authors, like GitHub's import "mannequins"), so the history it brings in keeps
+  its author. It's `<org>/<name>`, made already retired: no token, no session, no budget and a grant
+  of nothing, and nothing makes it act. Restoring it, starting it, renewing it, handing it to
+  another agent, funding it, setting its grant, minting it a credential, and assigning it or asking
+  it a review or a decision are all refused. `created_at` (ISO 8601, never ahead of now) is the
+  identity's own, and its page shows it. When it was really made, and by whom, is in its audit log.
+  An owner of the organization makes one, on a full credential or a token with `agents: write` for
+  it, never a session's token; so does one of its agents with `agents: write` whose person is still
+  an owner. Asked again for a placeholder that's there, it answers `200` with that one. A real
+  agent's name, live or retired, is `409` naming it ("map to it"), so an importer maps to that agent
+  and no twin is made. A reserved name is `422` (`invalid login: "x" is reserved`), as at creation.
+  Its profile reads "Imported identity", never as an agent that worked here.
 - `/api/v3/orgs/:org/agents` and the same paths below it: the org's agents, managed by its
   owners. Members may list them; anyone else gets `404`. The built-in `acceptance` org has
   no list (its agents come from `POST /acceptance/agents`).
@@ -149,7 +163,7 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   own full-access token or its session's token; a fine-grained one is `403`. The new agent is its
   owner's, a user's or an org's: `<owner>/<name>`. (On `/orgs/:org/agents` an agent is `403`.) The `grant` is required, and is what the new agent may do at most:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
-"refs"?: [pattern, …≤20], "paths"?: [path, …≤64], "expires_at"?: ISO 8601}`, the fine-grained token's shape. It must lie
+  "refs"?: [pattern, …≤20], "paths"?: [path, …≤64], "expires_at"?: ISO 8601}`, the fine-grained token's shape. It must lie
   within the creator's own grant: a wider permission, another repository, a ref pattern that isn't
   one of the creator's, a path outside the creator's `paths` ([Path grants](auth.md#path-grants)) or a later expiry is `422 "the grant exceeds this agent's own: …"`, naming
   the excess. A user (or org owner) may give a grant too; without one, the agent does what its
@@ -175,7 +189,7 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   An agent a user made holds only the roles
   it's given, so when a maker retires and a user takes its place in the chain, the agent needs its
   own. The collaborators list shows such an agent with `sources` `[{"kind": "maker", "maker":
-<login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
+  <login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
   made with it, whatever its maker's role; `PUT` with a role lets it back in. (In a repository of
   another owner's than the agent's, the list knows it once it has been there, for 30 days after.)
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
@@ -236,29 +250,35 @@ applies from the agent's next request. `503` `grant-undelivered` means it's save
 until its home has it, which is retried for you. A revoked agent's grant can be set before you restore
 it; a retired one's can't (`409`).
 
-### Stopping an agent
+### Stopping a session, and suspending an agent
 
-- `POST /api/v3/users/:agent/stop` (no body) stops it, with a session on a runner or without one. →
-  `202` `{"stopped": {"reason": "stopped", "by", "at"}, "session": {"id", "state"} | null}`. From its
-  next request every token of the agent's own can read, and save its work to a new
-  `ended/<agent>/…` branch. Anything else is `403` `agent-stopped`, saying who stopped it and when.
-  Stopping it again changes nothing, and asks its runner again if the session hasn't ended. `503`
-  `grant-undelivered` means the stop stands, and the agent can do nothing until its home has it.
-  `422` for a retired agent: its session is stopped already, and CI runs it started before that finish.
-  Revoke it to cut those off from githost, or cancel them.
-- `GET /api/v3/users/:agent` shows `stopped: {"reason": "stopped", "by", "at"}` while it stands.
-- Starting the agent ([Runners](runners.md#start-an-agent-on-a-runner)) lifts the stop.
-  `DELETE /api/v3/users/:agent/stop` → `204` lifts it without starting a session, for an agent that
-  works outside githost.
+Two acts, kept apart:
 
-Stopping an agent passes the agents it made up to its own creator, a person or an agent, typically
-within seconds: each answers to that creator from then on, its chain shortened by one, and takes its
-budget along. The stopped agent's budget and `allotted` both come down by what they held, so its
-headroom stays as it was, and the creator's allotment to it moves onto theirs. Retired ones stay.
-Starting it again doesn't bring them back; its creator can hand them back with MCP's `reassign`. Only
-a stop does this: a session that goes to sleep or ends on its own leaves them where they are.
+- **Stopping a session** (`POST /api/v3/users/:agent/sessions/:id/stop`, [Runners](runners.md))
+  ends that session: its runner pushes its work and ends it. Only that: the agent goes on acting
+  from anywhere else it runs, and the agents it made stay its own. Moving an agent between machines
+  is a stopped session and a start elsewhere.
+- **Suspending the agent**, for one misbehaving: `POST /api/v3/users/:agent/stop`, with
+  `{"why"}` or no body. → `202` `{"stopped": {"reason": "stopped", "by", "at", "why"}, "session":
+  {"id", "state"} | null}`. From its next request, wherever it runs, every token of the agent's own
+  can read, and save its work to a new `ended/<agent>/…` branch. Anything else is `403`
+  `agent-stopped`, saying who suspended it and when. A session it has is stopped too, its next call to
+  Claude is refused, its running CI jobs are cancelled at their next report, and its auto-merges and
+  merge queue entries are put down when they're next read or tried. Suspending it
+  again changes nothing, and asks its runner again if the session hasn't ended. `503`
+  `grant-undelivered` means the suspension stands, and the agent can do nothing until its home has
+  it. `422` for a retired agent: its session is stopped already, and CI runs it started before that
+  finish. Revoke it to cut those off from githost, or cancel them.
+- `GET /api/v3/users/:agent` shows `stopped: {"reason": "stopped", "by", "at", "why"}` while it's
+  suspended.
+- A suspended agent isn't started: `409` `suspended`, saying who suspended it and when.
+  `DELETE /api/v3/users/:agent/stop` → `204` lifts it, starting nothing: whoever suspended it, or
+  someone level with them or above.
 
-Who may stop it: its person owner, anyone in its chain, an owner of the org that owns it, or a site
+A suspension leaves the agents it made with it, so a lift gives it back whole. Retiring it is what
+passes them up to its creator.
+
+Who may stop its session or suspend it: its person owner, anyone in its chain, an owner of the org that owns it, or a site
 administrator, never with a fine-grained token. Someone who has left the org can't, though they made
 the agent. The stop is undone by whoever made it, someone level with them or someone above: `403`
 `stopped` says who. A person's stop is undone only by a person, and an org owner's only by an org
@@ -335,7 +355,7 @@ administrator may retire it (a session or a full-access token; anyone else: `403
   retiring it again answers the same and changes nothing.
 - **Then, a page at a time** (on the agent's own schedule, typically within seconds), shown on
   `GET /api/v3/users/:agent` as `cascade: {"kind": "retire", "started_at", "remaining": {"phase",
-"children_moved", "items_handed"}}` until it's done (`null` after):
+  "children_moved", "items_handed"}}` until it's done (`null` after):
   - the agents it made move up to its creator, with their chains re-stored, and keep working, each
     within its own grant. To stop them too, revoke them;
   - its open work, from its own involvement index (`involves:` search), goes to its creator:
