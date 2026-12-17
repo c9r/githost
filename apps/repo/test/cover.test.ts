@@ -226,21 +226,35 @@ function lineReader(res: Response): () => Promise<unknown> {
   };
 }
 
-/** The engine's report of cover job `jobId`, through the report route's ops, then its swap. */
+/**
+ * The engine's report of cover job `jobId`, through RepoDomain's report route (POST /packs/jobs/:id,
+ * whose parse is what production's reports pass), then its swap.
+ */
 async function finish(
   repoId: number,
   jobId: string,
   result: PackJobReport["result"],
 ): Promise<void> {
+  const token = await testSeal({
+    iss: "repo",
+    key: TEST_KEYS.repoPrivate,
+    sub: { kind: "service", purpose: "pack-jobs", anonymous: true },
+  });
+  const res = await stub(repoId).fetch(`https://repo/packs/jobs/${jobId}`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + token,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      repo: "r" + String(repoId),
+      job_id: jobId,
+      kind: "cover",
+      result,
+    }),
+  });
+  expect(res.status, await res.clone().text()).toBeLessThan(300);
   await inRepo(repoId, (context) => {
-    context.storage.transactionSync(() =>
-      CoverOps.recordReport(context.sql, jobId, {
-        repo: "r" + String(repoId),
-        job_id: jobId,
-        kind: "cover",
-        result,
-      }),
-    );
     CoverOps.swap(context, { type: "packs/cover-swap", jobId });
   });
 }

@@ -1365,8 +1365,31 @@ function applyIssues(
       RecordSql.metaGet(sql, "issues_from") ?? null,
     );
     assignedByOf(sql, i.files, moved, who);
+    // Read-your-writes across a diff that's behind: githost's own commit (record-writes note) may
+    // have moved the branch past the tip this diff read, its row already in. Where that row differs
+    // from what the diff read, it's newer: it stays, and stays noted, for the pass that reaches the
+    // tip (as swapNext keeps one across a rebuild). A diff at the tip has read every commit: it wins.
+    const tip = RefsSql.select(
+      sql,
+      "refs/heads/" + context.entity.defaultBranch,
+    )?.oid;
+    const newer = (f: CodeRecordFile): boolean =>
+      tip !== i.built_from &&
+      RecordSql.selectNotedWas(sql, f.path) !== undefined &&
+      RecordSql.selectFileRow(sql, "record_files", f.path)?.oid !==
+        ("deleted" in f ? undefined : "oid" in f ? f.oid : null);
+    const kept = new Set(i.files.filter(newer).map((f) => f.path));
     for (const f of i.files)
-      if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
+      if (kept.has(f.path))
+        // What the pass that reaches the write compares with: the file as this diff read it.
+        RecordSql.setNotedWas(
+          sql,
+          f.path,
+          "deleted" in f
+            ? null
+            : rowOf(sql, "record_files", f, i.built_from, who),
+        );
+      else if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
       else put(sql, "record_files", f, i.built_from, who, now);
     RecordSql.settleParents(sql);
     // `next`: each board the diff can move, its tops before and after (one query a board).
@@ -1454,7 +1477,7 @@ function applyIssues(
     RecordEvents.queue(sql, happened(), now);
     RecordSql.clearNoted(
       sql,
-      i.files.map((f) => f.path),
+      i.files.filter((f) => !kept.has(f.path)).map((f) => f.path),
     );
     // After the files: one the diff just read has its own commits, and found leaves it alone.
     applyFound(sql, ask, i.found ?? {}, who);

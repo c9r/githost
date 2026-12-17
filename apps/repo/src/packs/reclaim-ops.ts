@@ -38,7 +38,7 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import {
-  JOB_DEADLINE_MS,
+  jobDeadlineMs,
   type ReclaimMessage,
   type SwapMessage,
 } from "./jobs.ts";
@@ -509,13 +509,12 @@ async function reclaim(context: Repo.Context): Promise<void> {
     // The job's roots, an object of their own (engine.ts Job), garbage once the job can't run any
     // more: collect deletes it a grace after the deadline.
     const rootsKey = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.roots`;
-    PacksSql.insertGarbage(
-      sql,
-      rootsKey,
-      "a job's roots",
-      now + JOB_DEADLINE_MS,
-    );
     const packs = PacksSql.select(sql);
+    // Grown with what the job reads, as the Engine DO works it out from the same Sizing (startJob's
+    // bytes): a flat 30 minutes refused every scan of githost/githost just before it ended.
+    const deadline =
+      now + jobDeadlineMs(packs.reduce((n, p) => n + p.bytes, 0));
+    PacksSql.insertGarbage(sql, rootsKey, "a job's roots", deadline);
     let collect = PacksSql.selectCollect(sql);
     const stale = collect === undefined ? undefined : staleOf(packs, collect);
     if (collect !== undefined && stale !== undefined) {
@@ -555,7 +554,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
         sql,
         reach.key,
         "a scan's reachable set",
-        now + JOB_DEADLINE_MS,
+        deadline,
       );
     const job: Job =
       pick === undefined
@@ -581,7 +580,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
       inputs: pick === undefined ? [] : [pick],
       outputKey: job.kind === "rewrite" ? job.key : null,
       startedAt: now,
-      deadline: now + JOB_DEADLINE_MS,
+      deadline,
       reach,
     };
     PacksSql.insertJob(sql, def);
