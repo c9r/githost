@@ -11,30 +11,24 @@ import {
   roadmapOf,
   scheduledAt,
   type Iteration,
-  type RoadmapItem,
-  type RoadmapRead,
+  type ReadOf,
   type RoadmapSettings,
+  type RowFacts,
 } from "../src/lib/project-roadmap.ts";
 import { dayOf, windowOf } from "../src/lib/roadmap.ts";
 
-const item = (over: Partial<RoadmapItem>): RoadmapItem => ({
-  id: 1,
+const item = (over: Partial<RowFacts>): RowFacts => ({
+  itemId: 1,
   title: "Warm the tile cache",
-  number: 7,
-  repo: "acme/plans",
-  kind: "issue",
-  state: "open",
   start: null,
   target: null,
   dates: {},
-  milestone: null,
-  updatedAt: "2026-12-01T00:00:00Z",
   ...over,
 });
-const read = (items: RoadmapItem[], over: Partial<RoadmapRead> = {}): RoadmapRead => ({
-  groups: [{ key: null, name: "No Status", count: items.length, span: null, sums: {}, items, cursor: null }],
-  sorted: false,
-  truncated: false,
+const read = (rows: RowFacts[], over: Partial<ReadOf<RowFacts>> = {}): ReadOf<RowFacts> => ({
+  groups: [{ key: "all", name: "", count: rows.length, span: null, rows, after: null }],
+  manualOrder: true,
+  groupsMore: 0,
   iterations: [],
   milestones: [],
   ...over,
@@ -66,10 +60,10 @@ test("an iteration as a date spans the iteration; one date alone is a single day
 test("bars are placed in the window and clipped at its edges", () => {
   const m = roadmapOf(
     read([
-      item({ id: 1, start: { date: "2026-12-14" }, target: { date: "2026-12-15" } }),
-      item({ id: 2, start: { date: "2025-01-01" }, target: { date: "2026-12-16" } }),
-      item({ id: 3, start: { date: "2030-01-01" }, target: { date: "2030-02-01" } }),
-      item({ id: 4 }),
+      item({ itemId: 1, start: { date: "2026-12-14" }, target: { date: "2026-12-15" } }),
+      item({ itemId: 2, start: { date: "2025-01-01" }, target: { date: "2026-12-16" } }),
+      item({ itemId: 3, start: { date: "2030-01-01" }, target: { date: "2030-02-01" } }),
+      item({ itemId: 4 }),
     ]),
     settings,
     { zoom: "month", at: undefined, today: "2026-12-16" },
@@ -98,7 +92,7 @@ test("a row's name says its dates in words", () => {
 
 test("markers: the view's milestones, iterations and item dates in the window, with today", () => {
   const w = windowOf("month", dayOf("2026-12-16"));
-  const r = read([item({ dates: { 9: "2027-01-20" } }), item({ id: 2, dates: { 9: "2027-01-20" } })], {
+  const r = read([item({ dates: { "9": "2027-01-20" } }), item({ itemId: 2, dates: { "9": "2027-01-20" } })], {
     milestones: [
       { title: "GA release", dueOn: "2027-01-05", repo: "acme/plans" },
       { title: "Long ago", dueOn: "2020-01-01", repo: "acme/plans" },

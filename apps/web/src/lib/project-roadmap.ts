@@ -11,79 +11,24 @@
  *   const m = roadmapOf(read, view.roadmap, { zoom: "month", at: today, today });
  *   m.groups[0].rows[0].bar // { s, e, left, width, clipStart, clipEnd, ... }
  */
+import type * as Projects from "@githost/repo/projects";
 import { dayOf, isDate, isoOf, windowOf, type Window, type Zoom } from "./roadmap.ts";
 
-// ---- the read (idb-projects' 4c). These name its shape until its types land, then become imports.
-// It's JSON from the Project, so absence is its null; the model below speaks undefined. ----
+// ---- the read: idb-projects' Roadmap (GET /views/:n/roadmap). It's JSON from the Project, so absence is
+// its null; the model below speaks undefined. The model takes only the parts it reads, so a test can hand
+// it a few rows and the layout hands it the whole answer. ----
 
-/** One iteration of an iteration field: GitHub's ProjectV2IterationFieldIteration. */
-export type Iteration = {
-  id: string;
-  title: string;
-  /** YYYY-MM-DD. */
-  startDate: string;
-  /** Days. */
-  duration: number;
+export type Iteration = Projects.FieldIteration;
+export type DateValue = Projects.RoadmapEnd;
+/** What the model reads of a row; the layout's rows are whole RoadmapRows. */
+export type RowFacts = Pick<Projects.RoadmapRow, "itemId" | "title" | "start" | "target" | "dates">;
+export type GroupOf<R extends RowFacts> = Pick<Projects.RoadmapGroup, "key" | "name" | "count" | "span" | "after"> & {
+  readonly rows: readonly R[];
 };
-
-/** A date field's or an iteration field's value on an item. */
-export type DateValue =
-  | { date: string }
-  | { iteration: Iteration }
-  | null;
-
-export type RoadmapItem = {
-  id: number;
-  title: string;
-  /** The issue's or pull request's number; null for a draft. */
-  number: number | null;
-  /** "owner/name"; null for a draft. */
-  repo: string | null;
-  kind: "issue" | "pull_request" | "draft";
-  state: "open" | "closed" | "merged";
-  start: DateValue;
-  target: DateValue;
-  /** Values of the date fields the view's markers name, by field id. */
-  dates: Record<number, string | null>;
-  milestone: { title: string; dueOn: string | null } | null;
-  updatedAt: string;
+export type ReadOf<R extends RowFacts> = Pick<Projects.Roadmap, "iterations" | "milestones" | "manualOrder" | "groupsMore"> & {
+  readonly groups: readonly GroupOf<R>[];
 };
-
-export type RoadmapGroup = {
-  /** The group's value as the read keys it; null for the items without one ("No Status"). */
-  key: string | null;
-  name: string;
-  count: number;
-  /** Over the whole group, not its page. */
-  span: { start: string | null; target: string | null } | null;
-  sums: Record<number, number>;
-  items: RoadmapItem[];
-  /** The rest of the group's items, a page at a time. */
-  cursor: string | null;
-};
-
-export type RoadmapRead = {
-  groups: RoadmapGroup[];
-  /** The view has a sort: rows can't be reordered by hand (GitHub's rule). */
-  sorted: boolean;
-  truncated: boolean;
-  /** Each iteration field the view's dates or markers name, with its iterations. */
-  iterations: { fieldId: number; name: string; iterations: Iteration[] }[];
-  /** The milestones of items in the window, with their due dates. */
-  milestones: { title: string; dueOn: string; repo: string }[];
-};
-
-export type RoadmapMarkerSetting =
-  | { kind: "iteration"; fieldId: number }
-  | { kind: "milestone" }
-  | { kind: "date"; fieldId: number };
-
-export type RoadmapSettings = {
-  startField: number | null;
-  targetField: number | null;
-  zoom: Zoom;
-  markers: RoadmapMarkerSetting[];
-};
+export type RoadmapSettings = Projects.RoadmapSettings;
 
 // ---- the model ----
 
@@ -104,22 +49,23 @@ export type Bar = {
   outside: "before" | "after" | undefined;
 };
 
-export type Row = {
-  item: RoadmapItem;
+export type Row<R extends RowFacts> = {
+  item: R;
   bar: Bar | undefined;
   /** "Fix the cache: Dec 3 to Dec 21, 2026, 19 days" — what a sighted reader takes from position. */
   label: string;
 };
 
-export type GroupModel = {
-  key: string | null;
+export type GroupModel<R extends RowFacts> = {
+  /** The read's key: an option's or iteration's id, "none" for "No <field>", "all" ungrouped. */
+  key: string;
   name: string;
   count: number;
-  sums: Record<number, number>;
   /** The group's span, drawn on its head. */
   span: Bar | undefined;
-  rows: Row[];
-  cursor: string | null;
+  rows: Row<R>[];
+  /** The group's next page, when it has more rows than this one. */
+  after: string | undefined;
 };
 
 export type Marker = {
@@ -135,13 +81,15 @@ export type Marker = {
   stack: number;
 };
 
-export type RoadmapModel = {
+export type RoadmapModel<R extends RowFacts> = {
   window: Window;
   today: number;
-  groups: GroupModel[];
+  groups: GroupModel<R>[];
   markers: Marker[];
-  sorted: boolean;
-  truncated: boolean;
+  /** No sort applies: rows reorder by hand (GitHub's rule). */
+  manualOrder: boolean;
+  /** Groups past this answer's page. */
+  groupsMore: number;
   /** The view has no date fields yet: the layout asks for them. */
   unset: boolean;
 };
@@ -205,7 +153,7 @@ const said = (d: number): string => {
 };
 
 /** A row's accessible name: its title, then its dates and length in words. */
-export function labelOf(item: RoadmapItem, d: Days | undefined): string {
+export function labelOf(item: Pick<RowFacts, "title">, d: Days | undefined): string {
   if (d === undefined) return `${item.title}: no dates`;
   if (d.has === "start") return `${item.title}: starts ${said(d.s)}, no target date`;
   if (d.has === "target") return `${item.title}: target ${said(d.e)}, no start date`;
@@ -218,7 +166,7 @@ const LABEL_PX = 96;
 
 /** The view's markers inside the window, and today, in day order, stacked where they crowd. */
 export function markersOf(
-  read: RoadmapRead,
+  read: ReadOf<RowFacts>,
   settings: RoadmapSettings,
   w: Window,
   today: number,
@@ -245,8 +193,8 @@ export function markersOf(
       // Item dates: one line per distinct date of that field among the items read.
       const seen = new Set<number>();
       for (const g of read.groups)
-        for (const it of g.items) {
-          const v = it.dates[m.fieldId];
+        for (const it of g.rows) {
+          const v = it.dates[String(m.fieldId)];
           if (v === null || v === undefined || !isDate(v)) continue;
           const d = dayOf(v);
           if (!inside(d) || seen.has(d)) continue;
@@ -272,15 +220,15 @@ export function markersOf(
 }
 
 /** The roadmap of a view's read, at a zoom, around a day. */
-export function roadmapOf(
-  read: RoadmapRead,
+export function roadmapOf<R extends RowFacts>(
+  read: ReadOf<R>,
   settings: RoadmapSettings,
   opts: { zoom: Zoom; at: string | undefined; today: string },
-): RoadmapModel {
+): RoadmapModel<R> {
   const today = dayOf(opts.today);
   const at = isDate(opts.at) ? dayOf(opts.at) : today;
   const w = windowOf(opts.zoom, at);
-  const groups = read.groups.map((g): GroupModel => {
+  const groups = read.groups.map((g): GroupModel<R> => {
     const span =
       g.span === null
         ? undefined
@@ -292,13 +240,12 @@ export function roadmapOf(
       key: g.key,
       name: g.name,
       count: g.count,
-      sums: g.sums,
       span: span === undefined ? undefined : place(span, w),
-      rows: g.items.map((item): Row => {
+      rows: g.rows.map((item): Row<R> => {
         const d = daysOf(item.start, item.target);
         return { item, bar: d === undefined ? undefined : place(d, w), label: labelOf(item, d) };
       }),
-      cursor: g.cursor,
+      after: g.after ?? undefined,
     };
   });
   return {
@@ -306,8 +253,8 @@ export function roadmapOf(
     today,
     groups,
     markers: markersOf(read, settings, w, today),
-    sorted: read.sorted,
-    truncated: read.truncated,
+    manualOrder: read.manualOrder,
+    groupsMore: read.groupsMore,
     unset: settings.startField === null && settings.targetField === null,
   };
 }
