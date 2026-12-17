@@ -147,7 +147,8 @@ function insertRepo(sql: SqlStorage, r: RepoInsert, now: number): Repo.Val {
  */
 function tellWiki(sql: SqlStorage, row: Repo.Val, now: number): void {
   if (row.wikiId === null) return;
-  QueueSql.enqueue(
+  // Coalesced: while one waits, another change writes nothing; it tells the row as it is when it runs.
+  QueueSql.ensure(
     sql,
     { type: "wiki/sync" },
     { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },

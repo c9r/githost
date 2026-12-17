@@ -112,7 +112,7 @@ async function make(access: Repo.ContextAccess): Promise<Wiki.Made> {
 }
 
 function enqueueSync(context: Repo.Context, now: number): void {
-  QueueSql.enqueue(
+  QueueSql.ensure(
     context.sql,
     { type: "wiki/sync" } satisfies WikiSyncMessage,
     { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },

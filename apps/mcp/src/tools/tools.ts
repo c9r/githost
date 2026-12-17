@@ -63,7 +63,7 @@ import {
 } from "./code-tools.ts";
 import { archivedRefs, removeArchived } from "./archived-tools.ts";
 import { commitFiles } from "./commit-tools.ts";
-import { saveWikiPage } from "./wiki-tools.ts";
+import { saveWikiPage, wikiPages } from "./wiki-tools.ts";
 import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
 import { showOpen, showProject, viewMarkSeen } from "./view-tools.ts";
@@ -92,6 +92,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   search,
   commitFiles,
   saveWikiPage,
+  wikiPages,
   archivedRefs,
   removeArchived,
   board,

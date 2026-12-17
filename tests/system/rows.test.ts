@@ -1,6 +1,8 @@
 // Rows read and written per use, held (tests/system/rows.ts). Two agents on a counting serve do a
 // round of what a program's agents do all day: push, fetch, list refs, and the MCP tools they call
-// most (whoami, record, read_file, issues, issue, open_issue, comment, notifications, take_delivery).
+// most (whoami, record, read_file, issues, issue, open_issue, comment, notifications, take_delivery),
+// and the repository's wiki: a page saved, the same page saved by another from the same base (merged
+// three ways), its pages listed, and its git repository fetched.
 // Not yet: messages between agents (`send` needs agents a person made, which acceptance agents
 // aren't), and a runner's session reports and usage, which need a runner.
 // The round runs on a fresh repository, then again after the repository's history and its issues
@@ -199,6 +201,49 @@ interface World {
   readonly copy: string;
   /** The issue each round comments on. */
   readonly issue: number;
+  /** A clone of the repository's wiki, `<repo>.wiki.git`, by the reader. */
+  readonly wikiCopy: string;
+  /** The wiki's Home as last saved: its lines and blob, what the next save's base is. */
+  readonly home: { lines: string[]; blob: string };
+}
+
+let saves = 0;
+/** Home saved by `who` as `lines` with line `at` changed, against `base` (the blob it read). */
+async function saveHome(
+  w: World,
+  who: Agent,
+  lines: string[],
+  at: number,
+  base: string,
+): Promise<{ blob: string; merged: boolean }> {
+  saves++;
+  lines[at] = `line ${String(at)}, edit ${String(saves)}`;
+  const out = await tool(who, "save_wiki_page", {
+    repo: w.repo,
+    page: "Home",
+    content: lines.join("\n") + "\n",
+    base,
+  });
+  const blob = field(out, "blob");
+  ok(
+    field(out, "saved") === true && typeof blob === "string",
+    JSON.stringify(out),
+  );
+  return { blob, merged: field(out, "merged") === true };
+}
+
+/** The wiki's uses: a save, another from the same base on another line (merged), the index, a fetch. */
+async function wikiRound(w: World): Promise<void> {
+  const { blob: base, lines } = w.home;
+  const theirs = [...lines];
+  const ours = [...lines];
+  await saveHome(w, w.writer, theirs, 0, base);
+  const second = await saveHome(w, w.reader, ours, lines.length - 1, base);
+  ok(second.merged, "the second save, from the same base, is merged");
+  w.home.lines = [theirs[0] ?? "", ...lines.slice(1, -1), ours.at(-1) ?? ""];
+  w.home.blob = second.blob;
+  await tool(w.reader, "wiki_pages", { repo: w.repo });
+  await git(w.wikiCopy, "fetch", "-q", "origin");
 }
 
 let pushes = 0;
@@ -237,6 +282,7 @@ async function round(w: World): Promise<void> {
   await tool(w.writer, "notifications", {});
   await tool(w.writer, "take_delivery", { wait: 0 });
   await tool(w.reader, "take_delivery", { wait: 0 });
+  await wikiRound(w);
 }
 
 /** Rows of `rounds` rounds, after a warm-up round whose first-use costs (a session's start) aren't held. */
@@ -312,7 +358,29 @@ void describe("rows read and written per use", () => {
       body: "x",
     });
     const issue = Number(field(opened, "number"));
-    world = { writer, reader, repo, url, work, copy, issue };
+    // The wiki, made by its first page, then cloned as git sees it.
+    const lines = Array.from({ length: 8 }, (_, i) => `line ${String(i)}`);
+    const made = await tool(writer, "save_wiki_page", {
+      repo,
+      page: "Home",
+      content: lines.join("\n") + "\n",
+      base: null,
+    });
+    const blob = field(made, "blob");
+    ok(typeof blob === "string", JSON.stringify(made));
+    const wikiCopy = join(tmp, "wiki");
+    await git(tmp, "clone", "-q", as(reader, url.replace(/\.git$/, ".wiki.git")), wikiCopy);
+    world = {
+      writer,
+      reader,
+      repo,
+      url,
+      work,
+      copy,
+      issue,
+      wikiCopy,
+      home: { lines, blob },
+    };
 
     freshUses = await measure(world, 3);
     fresh = summarize(freshUses);
@@ -328,12 +396,16 @@ void describe("rows read and written per use", () => {
         number: issue,
         markdown: `history ${String(i)}`,
       });
+      // The wiki's history grows too: a save of Home each time.
+      world.home.blob = (
+        await saveHome(world, writer, world.home.lines, 1 + (i % 6), world.home.blob)
+      ).blob;
     }
     await alarmsQuiet(base);
     grownUses = await measure(world, 3);
     grown = summarize(grownUses);
     console.log(
-      `fresh repository:\n${table(fresh)}\n\nafter ${String(HISTORY)} pushes, issues and comments:\n${table(grown)}`,
+      `fresh repository:\n${table(fresh)}\n\nafter ${String(HISTORY)} pushes, issues, comments and wiki saves:\n${table(grown)}`,
     );
   });
 

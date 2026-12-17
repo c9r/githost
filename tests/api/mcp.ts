@@ -60,6 +60,7 @@ const TOOLS = [
   "search",
   "commit_files",
   "save_wiki_page",
+  "wiki_pages",
   "archived_refs",
   "remove_archived",
   "board",
@@ -1088,6 +1089,7 @@ export async function run(t: Helpers): Promise<void> {
       expect(f1.isError !== true, `a page in a folder ${f1.content[0]?.text}`);
       const { out: f2 } = await tool<{
         saved: boolean;
+        blob: string;
         path: string;
         page: string;
       }>(w, "save_wiki_page", {
@@ -1108,6 +1110,27 @@ export async function run(t: Helpers): Promise<void> {
           `/${repo}/wiki/Plan-Of-Record`,
         ],
         "a name finds its page's file wherever it is",
+      );
+      // The index reads them by name, as the wiki's own pages do, each with its blob to save against.
+      const { out: idx } = await tool<{
+        pages: { name: string; path: string; blob: string }[];
+      }>(rd, "wiki_pages", { repo });
+      eq(
+        idx.structuredContent.pages
+          .map((p) => [p.name, p.path, p.blob])
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+        [
+          ["Plan-Of-Record", "product/Plan-Of-Record.md", f2.structuredContent.blob],
+          ["Product-Status", "Product-Status.md", s2.structuredContent.blob],
+        ],
+        "wiki_pages lists each page by name, with its file and blob, to a reader",
+      );
+      const { out: none } = await tool<{ pages: unknown[] }>(w, "wiki_pages", {
+        repo: repo + "-none",
+      });
+      expect(
+        none.isError !== true && none.structuredContent.pages.length === 0,
+        "a repository with no wiki has no pages",
       );
       const { out: s3 } = await tool<ToolError>(rd, "save_wiki_page", {
         repo,

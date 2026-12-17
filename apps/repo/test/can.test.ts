@@ -2062,5 +2062,3 @@ describe("can: a wiki (program#395)", () => {
     expect(asked).toEqual([]);
   });
 });
-  });
-});

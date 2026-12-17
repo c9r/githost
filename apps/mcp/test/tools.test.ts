@@ -197,6 +197,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       content: "# Kiosk",
       base: null,
     },
+    wiki_pages: { repo: "mona/kiosk" },
     archived_refs: { repo: "mona/kiosk", ref: "refs/heads/scratch" },
     remove_archived: {
       repo: "mona/kiosk",

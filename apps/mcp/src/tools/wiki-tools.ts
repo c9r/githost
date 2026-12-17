@@ -1,4 +1,5 @@
-// save_wiki_page (program#395): one wiki page saved as one commit by the caller. A repository's wiki
+// wiki_pages and save_wiki_page (program#395). wiki_pages: a wiki's pages by name, as its pages list
+// them (the wiki's `GET /wiki/pages`). save_wiki_page: one wiki page saved as one commit by the caller. A repository's wiki
 // is the repository `<owner>/<name>.wiki`, which read_file, list_tree, log and search read like any
 // other; this is its write, through the parent's `POST /wiki` (the wiki, made on its first page) and
 // the wiki's `POST /wiki/pages`, both on the caller's seal. A page that moved since `base` is
@@ -14,7 +15,14 @@ import {
   repoName,
   resolve,
 } from "./collab-kit.ts";
-import { badArguments, object, str, toolResult, type Tool } from "./tool.ts";
+import {
+  READ,
+  badArguments,
+  object,
+  str,
+  toolResult,
+  type Tool,
+} from "./tool.ts";
 
 const OID = /^[0-9a-f]{40}$/;
 
@@ -111,4 +119,39 @@ const saveWikiPage: Tool = {
   },
 };
 
-export { saveWikiPage };
+const wikiPages: Tool = {
+  name: "wiki_pages",
+  title: "A wiki's pages",
+  description:
+    'A repository\'s wiki, page by page: each page\'s name (what its URL and `[[links]]` say, as on GitHub), its file in the wiki\'s repository "owner/name.wiki", its blob (save_wiki_page\'s `base`) and size, and the wiki\'s _Sidebar and _Footer files. Read a page with read_file on "owner/name.wiki" at its `path`. A repository whose wiki has no page yet answers no pages.',
+  inputSchema: object({ repo: S.repo }, ["repo"]),
+  annotations: { title: "A wiki's pages", ...READ },
+  purpose: COLLAB_PURPOSE,
+  // The directory batch, the wiki's index.
+  bound: 2,
+  write: false,
+  async handler(a, ctx) {
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    // The wiki is a repository of its own, found by its name; none yet is a wiki with no page.
+    const names = await resolve(ctx, r.owner, r.name + ".wiki", []);
+    const wiki = r.owner + "/" + r.name + ".wiki";
+    if (isResult(names))
+      return toolResult(
+        false,
+        { wiki, commit: null, pages: [], sidebar: null, footer: null, truncated: false },
+        "no page yet: save_wiki_page makes the wiki with its first",
+      );
+    const index = await ctx.call("repo", (token) =>
+      WikiClient.pages(collab(ctx, token), names.repo.id),
+    );
+    const at = ctx.links + "/" + r.owner + "/" + r.name + "/wiki/";
+    return toolResult(false, {
+      wiki,
+      ...index,
+      pages: index.pages.map((p) => ({ ...p, page: at + encodeURIComponent(p.name) })),
+    });
+  },
+};
+
+export { saveWikiPage, wikiPages };
