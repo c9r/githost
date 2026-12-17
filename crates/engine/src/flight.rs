@@ -706,12 +706,46 @@ impl std::fmt::Debug for Start {
 /// Admit a pack request: join the flight already building its pack, or lead a new one, or build
 /// alone; each waiting at most its plan's cap for the gate.
 pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
+    start(plan, || Ok::<(), std::convert::Infallible>(())).map_err(|e| match e {
+        Refused::Busy(b) => b,
+        Refused::Prepare(never) => match never {},
+    })
+}
+
+/// [`begin`], with `prepare` run before the gate: a leader's flight is known first (a follow finds
+/// it and hears it's alive), then prepared, then admitted. For work a pack needs that holds no
+/// memory of its own worth a permit, and that may take permits of its own: a cover's fill, whose
+/// packs that come without a stored index are indexed under an index permit in the builds' lane.
+/// Run after the admission, that would be a second permit taken while the first is held, in one
+/// lane: a request queued between them, waiting for the first's room, holds up the second, and
+/// nothing moves until the cap (rev-eng, platform-lead on plat-pack's flight-first). A failed
+/// `prepare` fails the flight, as a busy gate does, and its followers hear why. A joiner runs no
+/// `prepare`: the flight it joins was prepared by its leader. A joiner's wait for the admission
+/// (its plan's cap, and 5 s) counts the leader's `prepare` too.
+#[cfg_attr(not(test), expect(dead_code, reason = "plat-pack's flight-first calls it for a cover's fill; drop this then"))]
+pub(crate) fn begin_after(plan: Plan, prepare: impl FnOnce() -> Res<()>) -> Res<Start> {
+    start(plan, prepare).map_err(|e| match e {
+        Refused::Busy(b) => b.into(),
+        Refused::Prepare(e) => e,
+    })
+}
+
+/// Why [`start`] admitted nothing: the gate, or the work before it.
+enum Refused<E> {
+    Busy(Busy),
+    Prepare(E),
+}
+
+fn start<E: std::fmt::Display>(plan: Plan, prepare: impl FnOnce() -> Result<(), E>) -> Result<Start, Refused<E>> {
     let lane = if plan.fetch { fetches() } else { builds() };
-    let built_alone = |why: Alone| lane.admit(plan.weight, plan.cap).map(|p| Start::Alone(p, why));
+    let built_alone = |why: Alone, prepare: Box<dyn FnOnce() -> Result<(), E> + '_>| {
+        prepare().map_err(Refused::Prepare)?;
+        lane.admit(plan.weight, plan.cap).map(|p| Start::Alone(p, why)).map_err(Refused::Busy)
+    };
     let own = plan.r2 && plan.key.is_none();
     let key = match (plan.key, plan.r2) {
         (Some(k), false) => k,
-        (None, false) => return built_alone(Alone::Unshared),
+        (None, false) => return built_alone(Alone::Unshared, Box::new(prepare)),
         // R2 flights are apart from local ones: a local reader tails the file, which an R2 flight
         // drops once its parts are stored.
         (Some(k), true) => format!("{k}\nr2"),
@@ -728,7 +762,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
             drop(s);
             drop(map);
             f.joined.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return follow(flight, plan.cap);
+            return follow(flight, plan.cap).map_err(Refused::Busy);
         }
         drop(s);
         map.remove(&key);
@@ -747,7 +781,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         // Built alone, an R2 one too: streamed in its answer, with its permit held while the
         // client reads it. Slower to free than a flight, and rare (main.rs made room first), but
         // a slow clone beats a refused one.
-        return built_alone(Alone::Disk);
+        return built_alone(Alone::Disk, Box::new(prepare));
     }
     // At most one finished flight a repository: an older one nobody reads goes. The plan's repo, not
     // the key's first line, which for a cover's flight is its parts' prefix (`<repo>/cover-…`): find
@@ -757,23 +791,30 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
     let path = dir.join(format!("{}.pack", crate::unique_id()));
     if std::fs::File::create(&path).is_err() {
         drop(map);
-        return built_alone(Alone::File);
+        return built_alone(Alone::File, Box::new(prepare));
     }
     let hash = sha256_hex(&key);
     let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone: own, path, bytes: plan.bytes, counted: Arc::default(), state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
     map.insert(key.clone(), flight.clone());
     drop(map);
     f.led.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    match lane.admit(plan.weight, plan.cap) {
+    let admitted = match prepare() {
+        Ok(()) => lane.admit(plan.weight, plan.cap).map_err(Refused::Busy),
+        Err(e) => Err(Refused::Prepare(e)),
+    };
+    match admitted {
         Ok(p) => {
             lock(&flight.state).started = true;
             flight.grew.notify_all();
             Ok(Start::Lead(flight, p))
         }
-        Err(busy) => {
+        Err(refused) => {
             {
                 let mut s = lock(&flight.state);
-                s.done = Some(Err(busy.to_string()));
+                s.done = Some(Err(match &refused {
+                    Refused::Busy(b) => b.to_string(),
+                    Refused::Prepare(e) => e.to_string(),
+                }));
                 s.readers -= 1;
             }
             flight.grew.notify_all();
@@ -782,7 +823,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
                 map.remove(&key);
             }
             std::fs::remove_file(&flight.path).ok();
-            Err(busy)
+            Err(refused)
         }
     }
 }
@@ -920,31 +961,44 @@ pub(crate) struct Part<'a> {
 
 /// The first part: small, so the first pack bytes reach git once 1 MiB is built.
 pub(crate) const PART0: u64 = MIB;
-/// The most one part holds: the gateway's request body (main.rs PART).
-pub(crate) const PART_MAX: u64 = 64 * MIB;
-/// The parts planned from the estimate; past them each doubles, to PART_MAX.
+/// The most one request to the gateway carries (main.rs PART): a part up to it is one put; a larger
+/// one is an R2 multipart upload of pieces this size, still one object, which a follower reads with
+/// one get (main.rs GatewayParts). R2's pieces are 5 MiB to 5 GiB, equal but the last.
+pub(crate) const PIECE: u64 = 64 * MIB;
+/// R2's most pieces in one multipart upload: a part's ceiling is PIECE times this, 625 GiB.
+pub(crate) const PIECES_MAX: u64 = 10_000;
+/// The parts planned from the estimate; past them each doubles.
 pub(crate) const PARTS_PLANNED: u32 = 32;
-/// The most parts a flight has: the Worker reads each with one R2 get (program clone-via-r2.md).
+/// The most parts a flight has: the Worker reads each with one R2 get (program clone-via-r2.md),
+/// so this, not a part's size, is what a follow's subrequests count.
 pub(crate) const PARTS_MAX: u32 = 40;
 
-/// The size of parts 1.. for a pack of about `estimate` bytes: the rest over the planned parts,
-/// 8 MiB at least, PART_MAX at most.
+/// The size of parts 1.. for a pack of about `estimate` bytes: the rest over the planned parts, 8 MiB
+/// at least and no most. A flight has no size ceiling of its own: its parts grow with the pack, each
+/// past PIECE a multipart object, so the Worker's counts stay fixed (program cover-flight.md, the
+/// size bar). What bounds a flight is elsewhere: R2's 625 GiB a part, the follow's time (a follower's
+/// wait for the build, FOLLOW_CAP_MS in flight-bounds.ts), and this engine's disk, which holds the
+/// flight's file (`begin` builds alone, streamed, a pack the disk can't hold beside its flights).
+/// A follower reads a part only once it's stored, so a part's size is also the gap between the
+/// parts it hears: about the pack over 31, a part's build at the build's rate.
 pub(crate) fn part_size(estimate: u64) -> u64 {
-    estimate.saturating_sub(PART0).div_ceil(u64::from(PARTS_PLANNED - 1)).clamp(8 * MIB, PART_MAX)
+    estimate.saturating_sub(PART0).div_ceil(u64::from(PARTS_PLANNED - 1)).max(8 * MIB)
 }
 
-/// Part `n`'s length, `size` the plan's: part 0 is PART0; past the planned parts each doubles.
+/// The pieces a part of `len` bytes goes up in, each `(offset in the part, length)`: one when it fits
+/// one request; otherwise PIECE each and the rest last, as R2's multipart upload asks.
+pub(crate) fn pieces(len: u64) -> impl Iterator<Item = (u64, u64)> {
+    (0..len.div_ceil(PIECE)).map(move |k| (k * PIECE, PIECE.min(len - k * PIECE)))
+}
+
+/// Part `n`'s length, `size` the plan's: part 0 is PART0; past the planned parts each doubles (the
+/// estimate was low). The 40th takes the rest, whatever it is.
 pub(crate) fn part_len(size: u64, n: u32) -> u64 {
     match n {
         0 => PART0,
         n if n < PARTS_PLANNED => size,
-        n => size.saturating_mul(1u64 << (n - PARTS_PLANNED + 1).min(16)).min(PART_MAX),
+        n => size.saturating_mul(1u64 << (n - PARTS_PLANNED + 1).min(16)),
     }
-}
-
-/// The most bytes a flight's parts hold, `size` the plan's.
-pub(crate) fn capacity(size: u64) -> u64 {
-    (0..PARTS_MAX).map(|n| part_len(size, n)).sum()
 }
 
 /// The plan as `x-githost-flight-plan` says it: `<part0>,<size>,<planned>`.
@@ -1036,12 +1090,18 @@ fn store_parts(flight: &Flight, parts: &dyn Parts, size: u64) -> Res<()> {
             let end = if ended { written.min(start.saturating_add(want)) } else { start + want };
             let last = ended && end == written;
             let finish = if last { Some(Finish { total: written, trailer: trailer(&file, written)?, parts: n + 1 }) } else { None };
+            // A pack past twice its estimate put most of itself in the doubled parts and the 40th:
+            // long gaps for its followers. Said, so the estimates (RepoDomain's bytes for a cover,
+            // pack_bytes for a clone) can be checked against what was built (rev-eng on /8).
+            if last && flight.bytes > 0 && written > 2 * flight.bytes {
+                eprintln!("flight {} {}: {written} bytes built, {:.1}x its estimate of {}; {} parts", flight.repo, flight.hash, written as f64 / flight.bytes as f64, flight.bytes, n + 1);
+            }
             if last && n == 0 && written <= PART0 {
                 // Small enough to go inline in the follow: nothing in R2.
                 return Ok(Finish { parts: 0, ..finish.unwrap_or_else(|| unreachable!("the last part has its finish")) });
             }
-            if end - start > PART_MAX {
-                return Err(format!("the pack is past the {} bytes a followed pack can hold", capacity(size)).into());
+            if end - start > PIECE * PIECES_MAX {
+                return Err(format!("part {n} is past the {} bytes R2 holds in one object", PIECE * PIECES_MAX).into());
             }
             parts.put(&flight.repo, &flight.hash, Part { n, file: &file, start, len: end - start, last: finish.as_ref() })?;
             lock(&flight.state).stored = n + 1;
@@ -1483,7 +1543,7 @@ mod tests {
         fn put(&self, repo: &str, hash: &str, part: Part<'_>) -> Res<()> {
             use std::os::unix::fs::FileExt;
             let Part { n, file, start, len, last } = part;
-            // As the egress: a part is 1..PART_MAX bytes.
+            // As the egress: a part is never empty.
             if len == 0 {
                 return Err(format!("part {n} is empty").into());
             }
@@ -1591,6 +1651,49 @@ mod tests {
         assert!(held(&key, true));
         assert!(!held(&key, false), "a keyed flight and an R2 one of the same key are two");
         drop(lead);
+    }
+
+    /// A prepared flight is known before its admission, prepared with no permit held, then admitted;
+    /// a failed `prepare` fails it, and a follower hears why (rev-eng, platform-lead: a cover's fill).
+    #[test]
+    fn a_flight_is_known_while_it_prepares_and_a_failed_prepare_fails_it() {
+        let repo = format!("prep-{}", crate::unique_id());
+        let key = format!("{repo}/cover-1\n");
+        let hash = sha256_hex(&format!("{key}\nr2"));
+        let lead = begin_after(r2_plan(&repo, Some(key.clone()), 1), || {
+            let flight = find(&repo, &hash).expect("known while it prepares");
+            assert!(!lock(&flight.state).started, "admitted only after prepare");
+            Ok(())
+        })
+        .expect("led");
+        assert!(matches!(lead, Start::Lead(..)), "{lead:?}");
+        drop(lead);
+
+        let repo = format!("prep-{}", crate::unique_id());
+        let key = format!("{repo}/cover-2\n");
+        let hash = sha256_hex(&format!("{key}\nr2"));
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (seen, saw) = std::sync::mpsc::channel::<Arc<Flight>>();
+        std::thread::scope(|s| {
+            let (repo, hash) = (&repo, &hash);
+            let follower = s.spawn(move || {
+                let flight = saw.recv().unwrap();
+                go.send(()).unwrap();
+                events(&flight, 0)
+            });
+            let e = begin_after(r2_plan(repo, Some(key.clone()), 1), || {
+                seen.send(find(repo, hash).expect("known")).unwrap();
+                wait.recv().unwrap();
+                Err("fill: r/p.pack is missing".into())
+            })
+            .expect_err("a failed prepare fails the flight");
+            assert!(e.to_string().contains("r/p.pack is missing"), "{e}");
+            let ev = follower.join().unwrap();
+            let end = ev.last().expect("an end");
+            assert_eq!(end["failed"], true, "{ev:?}");
+            assert!(end["reason"].as_str().is_some_and(|r| r.contains("r/p.pack is missing")), "{ev:?}");
+        });
+        assert!(find(&repo, &hash).is_none(), "a failed flight leaves the map");
     }
 
     fn r2_plan(repo: &str, key: Option<String>, bytes: u64) -> Plan {
@@ -1774,15 +1877,35 @@ mod tests {
         assert_eq!(events(&flight, 0)[0]["failed"], true);
     }
 
+    /// Parts are bounded in count, never in size: a pack of any size fits its 40, about a 31st each
+    /// (the size bar: llvm-project at 3.9 GiB, past the 2.5 GiB that 64 MiB parts held).
     #[test]
-    fn parts_are_bounded_in_count_and_size() {
+    fn parts_are_bounded_in_count_not_size() {
+        let holds = |size: u64| -> u64 { (0..PARTS_PLANNED).map(|n| part_len(size, n)).sum() };
         assert_eq!(part_size(0), 8 * MIB);
-        assert_eq!(part_size(10 << 30), PART_MAX);
-        let s = part_size(1300 << 20);
-        assert!(capacity(s) >= 1300 << 20);
-        assert!((0..PARTS_MAX).all(|n| part_len(s, n) <= PART_MAX));
-        // The most any flight holds: 1 MiB and 39 parts of 64 MiB.
-        assert_eq!(capacity(part_size(u64::MAX)), PART0 + 39 * PART_MAX);
+        for estimate in [1300 << 20, 3900 << 20, 10u64 << 30, 100u64 << 30] {
+            let s = part_size(estimate);
+            assert!(holds(s) >= estimate, "{estimate}: the planned parts hold it");
+            assert!(s <= estimate / 30, "{estimate}: about a 31st a part, {s}");
+        }
+        assert_eq!(part_size(3900 << 20), 131_883_801, "llvm-project: about 126 MiB a part");
+        // An estimate too low: past the planned parts each doubles, and the 40th takes the rest.
+        let s = part_size(100 << 20);
+        assert_eq!(part_len(s, PARTS_PLANNED), 2 * s);
+        assert_eq!(part_len(s, PARTS_MAX - 1), 256 * s);
+        assert_eq!(part_len(u64::MAX / 2, PARTS_MAX - 1), u64::MAX, "saturates, never wraps");
+    }
+
+    #[test]
+    fn a_large_part_goes_up_in_equal_pieces_but_the_last() {
+        assert_eq!(pieces(1).collect::<Vec<_>>(), [(0, 1)]);
+        assert_eq!(pieces(PIECE).collect::<Vec<_>>(), [(0, PIECE)]);
+        assert_eq!(pieces(PIECE + 1).collect::<Vec<_>>(), [(0, PIECE), (PIECE, 1)]);
+        let p: Vec<_> = pieces(5 * PIECE + 7).collect();
+        assert_eq!(p.len(), 6);
+        assert!(p[..5].iter().all(|&(_, l)| l == PIECE));
+        assert_eq!(p[5], (5 * PIECE, 7));
+        assert_eq!(pieces(PIECE * PIECES_MAX).count() as u64, PIECES_MAX);
     }
 
     /// A client that reads 4 KiB and goes.

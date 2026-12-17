@@ -10,8 +10,9 @@ export function readerMay(method: string, pathname: string): boolean {
       pathname.startsWith("/internal/packs/") &&
       !pathname.includes("/uploads")) ||
     // The parts of the flights it builds (crates/engine flight.rs): written nowhere a repository
-    // lists, and only under the token's own repository (egress.ts flightEgress).
-    ((method === "PUT" || method === "DELETE") &&
+    // lists, and only under the token's own repository (egress.ts flightEgress); a part past one
+    // request's body is a multipart upload, started and completed by POST.
+    ((method === "PUT" || method === "DELETE" || method === "POST") &&
       pathname.startsWith("/internal/flights/"))
   );
 }

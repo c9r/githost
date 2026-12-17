@@ -381,7 +381,7 @@ describe("a clone's cover", () => {
       CoverSql.selectCoverBuilding(c.sql, "rest"),
     );
     if (whole === undefined) throw new Error("no whole cover asked for");
-    expect(whole).toMatchObject({ kind: "rest", baseId: null });
+    expect(whole).toMatchObject({ kind: "rest", baseId: null, reheaded: true });
     expect(whole.key).toMatch(/^r951\/cover-\d+-[0-9a-f-]+$/);
     expect(whole.flightSize).toBe(8 << 20);
     const waited = (await first()) as {
@@ -437,7 +437,15 @@ describe("a clone's cover", () => {
       {
         kind: "cover",
         key: whole.key + ".pack",
-        flight: { prefix: whole.key, size: 8 << 20 },
+        // Its packs clean: re-headed from them, oldest first, rather than counted (rehead.rs).
+        flight: {
+          prefix: whole.key,
+          size: 8 << 20,
+          sources: [
+            { key: "r951/1700000000001-p1.pack", bytes: 1000 },
+            { key: "r951/1700000000002-p2.pack", bytes: 2000 },
+          ],
+        },
       },
       { kind: "cover", key: base.key, index: true },
     ]);
@@ -1546,6 +1554,146 @@ describe("a whole cover built as a flight", () => {
       expect(keys).toHaveLength(40);
       expect(keys).toContain(prefix + "/0");
       expect(keys).toContain(prefix + "/39");
+    });
+  });
+});
+
+describe("a whole cover re-headed from the stored packs", () => {
+  /** Pack `n` of the repository marked: hidden, or stray at `tip`. */
+  const mark = (
+    c: Repo.Context,
+    repoId: number,
+    n: number,
+    how: { hidden?: true; stray?: string },
+  ): void => {
+    const key = pack(repoId, n, null).key;
+    if (how.hidden === true)
+      c.sql.exec("UPDATE packs SET hidden = 1 WHERE key = ?", key);
+    if (how.stray !== undefined)
+      c.sql.exec("UPDATE packs SET stray = ? WHERE key = ?", how.stray, key);
+  };
+
+  it("is counted, not re-headed, while a visible pack is stray or a hidden one is marked", async () => {
+    await messy(991, []);
+    await inRepo(991, (c) => {
+      mark(c, 991, 2, { stray: NEXT });
+    });
+    const w = await asked(991);
+    const cover = await inRepo(991, (c) =>
+      CoverSql.selectCoverByJob(c.sql, w.jobId),
+    );
+    expect(cover?.reheaded).toBe(false);
+    expect(w.flight).toBeDefined();
+
+    await messy(992, []);
+    await inRepo(992, (c) => {
+      mark(c, 992, 2, { hidden: true, stray: NEXT });
+    });
+    const h = await asked(992);
+    expect(
+      (await inRepo(992, (c) => CoverSql.selectCoverByJob(c.sql, h.jobId)))
+        ?.reheaded,
+    ).toBe(false);
+  });
+
+  it("copies only the visible packs, the grant lending exactly those", async () => {
+    const started: JobRequest[] = [];
+    await messy(993, started);
+    await inRepo(993, (c) => {
+      mark(c, 993, 2, { hidden: true });
+    });
+    const w = await asked(993);
+    const cover = await inRepo(993, (c) =>
+      CoverSql.selectCoverByJob(c.sql, w.jobId),
+    );
+    expect(cover).toMatchObject({
+      reheaded: true,
+      packs: [pack(993, 1, null).key],
+    });
+    await inRepo(993, (c) =>
+      CoverOps.start(c, { type: "packs/cover", jobId: w.jobId }),
+    );
+    const [job] = started;
+    expect(job?.job).toMatchObject({
+      flight: { sources: [{ key: pack(993, 1, null).key, bytes: 1000 }] },
+    });
+  });
+
+  it("is never made ready once a pack it copied is hidden while it's built, and isn't re-headed again after a failed one", async () => {
+    await messy(994, []);
+    const w = await asked(994);
+    await inRepo(994, (c) => {
+      mark(c, 994, 2, { hidden: true });
+    });
+    await finish(994, w.jobId, {
+      ok: true,
+      kind: "cover",
+      value: {
+        key: w.flight?.prefix ?? "",
+        objects: 30,
+        bytes: 3000,
+        parted: { prefix: w.flight?.prefix ?? "", parts: 1, total: 3000 },
+      },
+    });
+    const after = await inRepo(994, (c) =>
+      CoverSql.selectCoverByJob(c.sql, w.jobId),
+    );
+    expect(after?.state).toBe("failed");
+    expect(after?.error).toContain("is hidden");
+    // The next whole cover is counted: a re-head that fails isn't tried on every clone.
+    const next = await asked(994);
+    expect(next.jobId).not.toBe(w.jobId);
+    expect(
+      (await inRepo(994, (c) => CoverSql.selectCoverByJob(c.sql, next.jobId)))
+        ?.reheaded,
+    ).toBe(false);
+  });
+
+  it("answers to every ref's move away, not only a clone ref's, checked against every advertised tip", async () => {
+    await messy(995, []);
+    await inRepo(995, (c) => {
+      c.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/for/x', ?, NULL)",
+        NEXT,
+      );
+    });
+    const w = await asked(995);
+    await inRepo(995, (c) => {
+      forced(c, "refs/for/y");
+      CoverOps.refsMoved(c, Date.now());
+    });
+    // No clone joins it now, and stored, it's suspended for the reach check.
+    expect(await asked(995)).toEqual({
+      jobId: w.jobId,
+      waits: false,
+      flight: undefined,
+    });
+    reaching(995, true, []);
+    await built(995, w.jobId, 30, 3000);
+    await inRepo(995, async (c) => {
+      expect(
+        CoverSql.selectCoverByJob(c.sql, w.jobId)?.checkingSeq,
+      ).not.toBeNull();
+      await CoverOps.reach(c, { type: "packs/cover-reach", jobId: w.jobId });
+      expect(CoverSql.selectCoverByJob(c.sql, w.jobId)?.checkingSeq).toBeNull();
+    });
+    expect(reaches.get(995)?.asked).toEqual([BASE]);
+  });
+
+  it("is dropped when a pack it copied is replaced, by a merge or a rewrite", async () => {
+    await messy(996, []);
+    const w = await asked(996);
+    await built(996, w.jobId, 30, 3000);
+    await inRepo(996, (c) => {
+      c.storage.transactionSync(() =>
+        CoverOps.replaced(
+          c.sql,
+          [pack(996, 1, null).key],
+          ["r996/1700000000009-p9.pack"],
+          Date.now(),
+        ),
+      );
+      expect(CoverSql.selectCoverByJob(c.sql, w.jobId)?.state).toBe("dropped");
     });
   });
 });
