@@ -128,14 +128,14 @@ const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
       <input type="hidden" name="action" value="done" />
       <input type="hidden" name="id" value={t.id} />
       <input type="hidden" name="title" value={label} />
-      <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${label}”`}>Done</Button>
+      <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${label}”`}><span class="n-act-words">Done</span></Button>
     </form>
     {mutable && (
       <form method="post" action={back}>
         <input type="hidden" name="action" value="mute" />
         <input type="hidden" name="id" value={t.id} />
         <input type="hidden" name="title" value={label} />
-        <Button type="submit" size="sm" variant="invisible" icon="bell-slash" aria-label={`Mute “${label}”`}>Mute</Button>
+        <Button type="submit" size="sm" variant="invisible" icon="bell-slash" aria-label={`Mute “${label}”`}><span class="n-act-words">Mute</span></Button>
       </form>
     )}
   </div>
@@ -243,14 +243,18 @@ const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
   .n-actions :global(.btn-invisible:is(:hover, :focus-visible)) {
     color: var(--fg-default);
   }
-  /* Narrow: Done goes under the meta, so the words keep the width. */
+  /* Narrow: Done and Mute keep their place at the row's end as their icons alone (each named for
+     a screen reader by its label), so a line isn't a line taller for them. */
   @media (max-width: 599.98px) {
     .nt-row {
-      grid-template-columns: 1.25rem minmax(0, 1fr);
       padding: var(--space-3) var(--space-4);
+      gap: var(--space-1) var(--space-2);
     }
     .n-actions {
-      grid-column: 2;
+      flex-direction: column;
+    }
+    .n-act-words {
+      display: none;
     }
   }
 </style>

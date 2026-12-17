@@ -21,6 +21,7 @@ import Layout from "../../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbox from "../../lib/inbox/read";
 import { myOrgs } from "../../lib/account/orgs";
+import { plain } from "../../lib/record";
 import { notificationsPath, ownerObvious } from "../../lib/format";
 import { flash, load } from "../../lib/page";
 
@@ -243,6 +244,7 @@ const self = here();
                       <span class="nt-sender-who">{actor !== null ? <Who name={actor.login} kind={actor.type === "Bot" ? "Bot" : "User"} size={20} link={false} {...whose(actor)} /> : "Someone"}</span>
                       <span class="nt-sender-n">{m.list.length === 1 ? "1 message" : `${m.list.length} messages`}{m.unread > 0 && m.unread < m.list.length ? `, ${m.unread} unread` : ""}</span>
                       {newest !== undefined && newest.updated_at !== null && <span class="nt-sender-at"><Time at={Date.parse(newest.updated_at)} /></span>}
+                      {newest !== undefined && <span class="nt-sender-last">{plain(newest.subject.title).replace(/\*\*|__|`/g, "")}</span>}
                     </summary>
                     <ul class="nt-rows">
                       {m.list.map((t) => <NoticeRow thread={t} back={self} whose={whose} />)}
@@ -353,6 +355,11 @@ const self = here();
     display: grid;
     gap: var(--space-5);
   }
+  /* A group never grows past its column for a line of words that doesn't wrap (a quote, a
+     sender's newest message): those cut with an ellipsis instead. */
+  .nt-main > * {
+    min-width: 0;
+  }
   .nt-group {
     border: 1px solid var(--border-surface); border-radius: var(--radius-container);
     background: var(--bg-canvas);
@@ -409,6 +416,20 @@ const self = here();
   }
   .nt-sender-at {
     margin-inline-start: auto;
+  }
+  /* The newest message's first line, under who and how many: what the fold holds, at a glance. */
+  .nt-sender-last {
+    flex-basis: 100%;
+    min-width: 0;
+    padding-inline-start: 1.35em;
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nt-sender details[open] .nt-sender-last {
+    display: none;
   }
   .nt-sender details[open] > .nt-rows {
     border-top: 1px solid var(--border-muted);
