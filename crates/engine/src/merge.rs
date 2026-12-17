@@ -367,10 +367,10 @@ fn renames_matter(g: &gix::Repository, base: ObjectId, ours: ObjectId, theirs: O
         if c.entry_mode().is_tree() {
             continue;
         }
-        let (path, deleted) = match &c {
-            C::Deletion { location, .. } => (location.as_ref(), true),
-            C::Addition { location, .. } | C::Modification { location, .. } => (location.as_ref(), false),
-            C::Rewrite { location, .. } => (location.as_ref(), false),
+        let (path, deleted, added) = match &c {
+            C::Deletion { location, .. } => (location.as_ref(), true, false),
+            C::Addition { location, .. } => (location.as_ref(), false, true),
+            C::Modification { location, .. } | C::Rewrite { location, .. } => (location.as_ref(), false, false),
         };
         let was = entry(&base, path)?;
         let now = entry(&ours, path)?;
@@ -382,8 +382,28 @@ fn renames_matter(g: &gix::Repository, base: ObjectId, ours: ObjectId, theirs: O
         if deleted && now != was {
             return Ok(true);
         }
+        // Directory renames (gix-merge's DirectoryRenames, on as git's `Conflict`: a directory gone
+        // from one side, the other adding inside it, relocated and reported). The commit adds under
+        // a directory ours removed; or it deletes from a directory ours changed anything under (it
+        // may be moving the directory, and ours's addition would follow). Both only ever say yes.
+        for dir in ancestors(path) {
+            let was = entry(&base, dir)?.filter(|(m, _)| m.is_tree());
+            if was.is_none() {
+                continue;
+            }
+            let on_ours = entry(&ours, dir)?;
+            if (added && on_ours.is_none()) || (deleted && on_ours != was) {
+                return Ok(true);
+            }
+        }
     }
     Ok(false)
+}
+
+/// The directories `path` is in, nearest first: "a/b/c" → "a/b", "a".
+fn ancestors(path: &gix::bstr::BStr) -> impl Iterator<Item = &gix::bstr::BStr> {
+    use gix::bstr::ByteSlice;
+    std::iter::successors(Some(path), |p| p.rfind_byte(b'/').map(|i| p[..i].as_bstr())).skip(1)
 }
 
 /// Cherry-pick each commit onto the moving tip: merge_trees(base = the commit's parent tree,
@@ -670,24 +690,56 @@ pub(crate) mod tests {
         let main = r.commit("keep.txt", "k2\n", "main renames both");
         let g = r.open();
         let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        // A step merged with rename search on or off: (conflicted, tree).
+        let step = |base: ObjectId, ours: ObjectId, theirs: ObjectId, renames: bool| {
+            let opts = g.tree_merge_options().unwrap();
+            let opts = if renames { opts } else { opts.with_rewrites(None) };
+            let mut out = g.merge_trees(tree(base), tree(ours), tree(theirs), labels(), opts).unwrap();
+            (out.has_unresolved_conflicts(how()), out.tree.write().unwrap().detach())
+        };
+        // Sound: where the check says renames can't matter, leaving them out merges the same.
+        let sound = |base: ObjectId, ours: ObjectId, theirs: ObjectId| {
+            let matters = renames_matter(&g, tree(base), tree(ours), tree(theirs)).unwrap();
+            assert!(matters || step(base, ours, theirs, false) == step(base, ours, theirs, true), "{base} {ours} {theirs}");
+            matters
+        };
         // The commit edits what main moved: renames matter, and the edit follows the file.
-        assert!(renames_matter(&g, tree(base), tree(main), tree(topic)).unwrap());
+        assert!(sound(base, main, topic));
         let (t, _) = created(run(&g, main, topic, &opts(Method::Rebase)).unwrap());
         assert_eq!(r.file(t, "renamed.txt"), format!("{body}topic"));
         assert!(r.git(&["ls-tree", "--name-only", &t.to_string()]).lines().all(|p| p != "moved.txt"));
         // A commit touching neither moved file: no search for renames, and the same tree as with one.
         r.git(&["checkout", "-q", "-b", "aside", &base.to_string()]);
         let aside = r.commit("new.txt", "n\n", "aside adds a file");
-        assert!(!renames_matter(&g, tree(base), tree(main), tree(aside)).unwrap());
+        assert!(!sound(base, main, aside));
         let (t, _) = created(run(&g, main, aside, &opts(Method::Rebase)).unwrap());
         assert_eq!(r.file(t, "new.txt"), "n");
         assert_eq!(r.file(t, "renamed.txt"), body.trim_end());
+        // Main moved a whole directory; a commit adding inside the old one: a directory rename,
+        // which git and gix merge as a conflict, so renames matter (and the check finds it).
+        r.git(&["checkout", "-q", "-b", "dirs", &base.to_string()]);
+        r.write("dir/one.txt", &body);
+        let with_dir = r.commit("dir/two.txt", &body.replace("line", "item"), "add dir");
+        r.git(&["checkout", "-q", "-b", "dir-moved"]);
+        r.git(&["mv", "dir", "folder"]);
+        r.git(&["commit", "-q", "-m", "move dir"]);
+        let moved = r.head();
+        r.git(&["checkout", "-q", "-b", "dir-add", &with_dir.to_string()]);
+        let adds = r.commit("dir/three.txt", "3\n", "add inside dir");
+        assert!(sound(with_dir, moved, adds));
+        assert_ne!(step(with_dir, moved, adds, false), step(with_dir, moved, adds, true));
+        assert!(matches!(run(&g, moved, adds, &opts(Method::Rebase)).unwrap(), Outcome::Conflict { .. }));
+        // And the other way: the commit moves the directory, main added inside it.
+        r.git(&["checkout", "-q", "-b", "dir-main-adds", &with_dir.to_string()]);
+        let main_adds = r.commit("dir/four.txt", "4\n", "main adds inside dir");
+        assert!(sound(with_dir, main_adds, moved));
+        assert_ne!(step(with_dir, main_adds, moved, false), step(with_dir, main_adds, moved, true));
         // The commit deletes what main changed: renames matter (it may have moved it).
         r.git(&["checkout", "-q", "-b", "gone", &base.to_string()]);
         r.git(&["rm", "-q", "keep.txt"]);
         r.git(&["commit", "-q", "-m", "drop keep"]);
         let gone = r.head();
-        assert!(renames_matter(&g, tree(base), tree(main), tree(gone)).unwrap());
+        assert!(sound(base, main, gone));
     }
 
     #[test]
