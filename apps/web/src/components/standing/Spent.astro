@@ -99,6 +99,8 @@ const linkOf = (i: IssueSpent) =>
   .sp-card > .meta-line { margin: 0; }
   .sp-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); }
   .sp-shares, .sp-else { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+  /* After the reset above: the list lines up with its heading, as the page's words do. */
+  .sp-else { padding-inline: var(--head-inset); }
   .sp-sub { margin: 0; font-weight: var(--fw-medium); }
   /* Amounts at the right edge, in tabular figures, so a column of them reads down. */
   .sp-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); min-width: 0; }
