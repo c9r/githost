@@ -2728,7 +2728,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/api/src/runner/runner-protocol.ts:274",
+    system: "apps/api/src/runner/runner-protocol.ts:408",
     anchor: "const v = await RunnerClient.verifyRunner(",
     status: "same",
     how: "[G-ci-60] The runner protocol asks auth's verifyRunner, which takes only a runner's credential of this version and account; 401 otherwise.",
@@ -2752,7 +2752,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:62",
     check:
       "a runner credential that fails to verify counts against the caller's IP limit (limitIp); 429 past it.",
-    system: "apps/api/src/runner/runner-protocol.ts:124",
+    system: "apps/api/src/runner/runner-protocol.ts:128",
     anchor: "return (await chargeVerify(call.env.VerifyLimiter, ip))",
     status: "same",
     how: "[G-ci-62] A runner credential that doesn't verify charges the address's verify key on VerifyLimiter; past it, 429.",
