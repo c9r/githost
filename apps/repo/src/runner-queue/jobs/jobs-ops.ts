@@ -37,7 +37,11 @@ function full(
 const STOP_BOUND_MS = 25 * 60_000;
 
 /** The jobs that open a session. */
-const OPENS: ReadonlySet<RunnerQueue.JobKind> = new Set(["start", "resume", "fresh"]);
+const OPENS: ReadonlySet<RunnerQueue.JobKind> = new Set([
+  "start",
+  "resume",
+  "fresh",
+]);
 
 /** A stop or retire not done STOP_BOUND_MS after it was queued fails, as an unanswered one (1 move). */
 function settleOverdue(
