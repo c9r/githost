@@ -1119,6 +1119,29 @@ mod tests {
         }
     }
 
+    /// A cover's flight begins before its fill: a fill that fails (a pack R2 doesn't have) is the
+    /// flight's own failure, which its followers hear, never a flight that was never known.
+    #[test]
+    fn a_cover_flight_is_known_before_its_fill_and_a_failed_fill_is_its_failure() {
+        let root = scratch("coverflight-fill");
+        let (url, _, _) = gateway(HashMap::new());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let prefix = "rf/cover-1-fill";
+        let body = serde_json::json!({
+            "packs": ["rf/missing.pack"], "roots": ["a".repeat(40)], "key": "rf/cover-unused.pack",
+            "flight": {"prefix": prefix, "size": 256 * 1024, "objects": 10, "bytes": 1000},
+        });
+        assert!(crate::cover::cover(&cfg, "rf", body.to_string().as_bytes()).is_err());
+        let hash = crate::flight::sha256_hex(&format!("{prefix}\nr2"));
+        assert!(crate::flight::unflown_why("rf", &hash).is_none(), "it began");
+        let mut said = Vec::new();
+        let flight = crate::awaited_flight("rf", &hash, &mut said).expect("its flight is known");
+        crate::flight::follow_events(&flight, 0, &mut said).unwrap();
+        let lines = String::from_utf8(said).unwrap();
+        assert!(lines.contains("\"failed\":true"), "{lines}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// A cover's follow opened before its flight is known says `{}` while it waits, and ends with
     /// nothing more once the wait is over: the follow opens it again.
     #[test]
