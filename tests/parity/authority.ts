@@ -1847,7 +1847,7 @@ export const area: Area = {
       main: "apps/gateway/src/plans/plans-ops.ts:301",
       check:
         "A push is refused once the owner's storage is past the plan's refusal point, and its pack may add only the bytes left.",
-      system: "apps/repo/src/git/git-receive.ts:422",
+      system: "apps/repo/src/git/git-receive.ts:511",
       anchor:
         'report: refusedAll(req.commands, refused, "atomic push failed"),',
       status: "same",

@@ -177,7 +177,8 @@ interface Viewer {
 /**
  * The agents a comment mentioned and when each heard it, as the REST API shows them (rest
  * issues.ts mentionedFor, program#379): all of them to its author or the person an author agent
- * works for; to anyone else, the agents they own (`login/…`); nothing to a stranger.
+ * works for; to anyone else, the agents they own (`login/…`) and their own entry, if they were
+ * mentioned themselves; nothing to a stranger.
  */
 function mentionedView(
   c: Issues.CommentVal,
@@ -191,7 +192,8 @@ function mentionedView(
   const shown = c.mentioned.flatMap((m) => {
     const login = loginOf(named, m.accountId);
     if (login === null) return [];
-    if (!all && !login.toLowerCase().startsWith(mine)) return [];
+    const own = m.accountId === viewer.id;
+    if (!all && !own && !login.toLowerCase().startsWith(mine)) return [];
     return [
       {
         login,
