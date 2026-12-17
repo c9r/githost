@@ -154,7 +154,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}{live && <a class="link" href={here}>Reload</a>}</dd></div>
         </>}
         {run.conclusion === "cancelled" && run.canceled !== null && (
-          <div><dt>Canceled</dt><dd>{run.canceled.kind === "person" ? (run.canceled.by === null ? "by a workflow's token" : <>by <Who name={run.canceled.by.login} kind={run.canceled.by.type === "Bot" ? "Bot" : "User"} forWhom={run.canceled.by.agent_owner?.login} /></>) : run.canceled.kind === "replaced" ? <>for <a href={runPath(name, String(run.canceled.run))}>a newer run</a> of its group</> : "its merge group went"}</dd></div>
+          <div><dt>Canceled</dt><dd>{run.canceled.kind === "asked" ? (run.canceled.by === null ? "by a workflow's token" : <>by <Who name={run.canceled.by.login} kind={run.canceled.by.type === "Bot" ? "Bot" : "User"} forWhom={run.canceled.by.agent_owner?.login} /></>) : run.canceled.kind === "replaced" ? <>for <a href={runPath(name, String(run.canceled.run))}>a newer run</a> of its group</> : "its merge group went"}</dd></div>
         )}
         <div><dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd></div>
         <div><dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd></div>

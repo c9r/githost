@@ -912,7 +912,7 @@ describe("a job and the agent that set its run going", () => {
     expect(state?.canceled).toBe(state?.failing);
     // And the run keeps who asked: here, no one's account.
     expect(await runNow(w)).toMatchObject({
-      canceled: { kind: "person", by: null },
+      canceled: { kind: "asked", by: null },
     });
   });
 

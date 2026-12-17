@@ -202,7 +202,7 @@ type RunRow = {
   readonly conclusion: Ci.Conclusion | null;
   readonly suiteId: number;
   readonly cancelRequested: number;
-  readonly canceledWhy: "person" | "replaced" | "group" | null;
+  readonly canceledWhy: "asked" | "replaced" | "group" | null;
   readonly canceledById: number | null;
   readonly canceledByOwnerId: number | null;
   readonly canceledForRun: number | null;
@@ -242,9 +242,9 @@ const numbers = (json: string): number[] => {
 
 function cancelWhyOf(r: RunRow): Ci.CancelWhy | null {
   switch (r.canceledWhy) {
-    case "person":
+    case "asked":
       return {
-        kind: "person",
+        kind: "asked",
         by:
           r.canceledById === null
             ? null
@@ -878,7 +878,6 @@ function startAttempt(
   );
 }
 
-/** Run `runId` was asked to stop (ci-cancel-ops.ts stops its jobs). */
 /** Mark run `runId` canceled, saying why: the first reason given stands. */
 function requestCancel(
   sql: SqlStorage,
@@ -886,7 +885,7 @@ function requestCancel(
   now: number,
   why: Ci.CancelWhy,
 ): void {
-  const by = why.kind === "person" ? why.by : null;
+  const by = why.kind === "asked" ? why.by : null;
   sql.exec(
     "UPDATE ci_runs SET cancel_requested = 1, version = version + 1, updated_at = ?1, " +
       "canceled_why = COALESCE(canceled_why, ?2), " +
