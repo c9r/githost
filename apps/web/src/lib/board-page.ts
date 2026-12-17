@@ -522,6 +522,8 @@ type StartForm = {
 
 export type BoardPage = {
   name: string;
+  /** The repository's id, for the page's islands (the order's line, what agents spent). */
+  repoId: number;
   project: string;
   projectName: string;
   repo: FoundRepo["detail"];
@@ -1493,6 +1495,7 @@ export async function boardPage(
 
   return {
     name,
+    repoId,
     project,
     projectName:
       current !== undefined && current.name !== "" && project !== ""
