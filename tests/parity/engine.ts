@@ -121,7 +121,7 @@ const ADMIN: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1695",
     check: "Restoring a collaborator's grant is for administrators only (403).",
-    system: "apps/api/src/admin/admin-grants.ts:137",
+    system: "apps/api/src/admin/admin-grants.ts:129",
     anchor: "const { caller, req } = await siteAdmin(call);",
     status: "different",
     how: "Stronger: a person on their own full credential (agents, connectors and tokens 403 first), whom auth's GET /service/site-admin says is one (403); and only api's S(api, admin) opens the Tenant's PUT /reach/restore. apps/api/test/admin.test.ts, apps/repo/test/tenant-domain.test.ts",
@@ -133,7 +133,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:240",
     check:
       "An admin repository route's name must parse (404), the caller is authorized for metadata:read with a write asked fresh (401 on bad credentials, 404 when it can't read).",
-    system: "apps/api/src/admin/admin-grants.ts:138",
+    system: "apps/api/src/admin/admin-grants.ts:130",
     anchor: "const named = repoNameOf(full);",
     status: "different",
     how: "For the grants restore: the name must be owner/name (404) and name a ready repository on the directory's primary (404); the caller is a site administrator (E-9) rather than one authorized for metadata:read, which is stricter. The other /api/admin/repos/:r routes are E-13..E-20's. apps/api/test/admin.test.ts",
@@ -145,7 +145,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1698",
     check:
       "A restored grant's role, ref patterns and paths are parsed and refused when malformed (400).",
-    system: "apps/api/src/admin/admin-grants.ts:140",
+    system: "apps/api/src/admin/admin-grants.ts:132",
     anchor: "const grant = await readGrant(call.request);",
     status: "different",
     how: "400 for a role outside the five (reader and writer still taken), refs not a list of ref patterns, or malformed paths, checked before any read; the Tenant parses them again (400). Stricter in one case: an empty refs list is refused, as the Tenant refuses it everywhere, where main stored it. apps/api/test/admin.test.ts",
@@ -157,7 +157,7 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1703",
     check:
       "A restored grant's grantee must exist and not be an organization (404).",
-    system: "apps/api/src/admin/admin-grants.ts:163",
+    system: "apps/api/src/admin/admin-grants.ts:155",
     anchor:
       'if (grantee === undefined) return notFound("no such user or agent");',
     status: "different",
