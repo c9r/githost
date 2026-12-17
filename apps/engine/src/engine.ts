@@ -1946,13 +1946,16 @@ export interface DeleteRequest extends Granted {
 }
 
 /**
- * POST /packs/put (framed: this head, then the pack's `bytes` bytes): a pack Repo built itself (a
- * server-side commit's, commit.wasm), stored at `key` under the push grant's write prefix. Never
- * over an existing object: a second put of the key is 409.
+ * POST /packs/put (framed: this head, then the index's `index` bytes if it has one, then the pack's
+ * `bytes` bytes): a pack Repo built itself (a server-side commit's, commit.wasm), stored at `key`
+ * under the push grant's write prefix, with its index beside it. Never over an existing object: a
+ * second put of the key is 409.
  */
 export interface PutRequest extends Granted {
   key: string;
   bytes: number;
+  /** The pack's version 2 index's length (service.ts MIN_INDEX..MAX_INDEX): a job's roots have none. */
+  index?: number | undefined;
 }
 
 /**
@@ -2201,11 +2204,12 @@ export interface EngineServiceClient {
     req: DeleteRequest,
   ): Promise<{ deleted: number }>;
   list(access: ServiceAccess, req: ListRequest): Promise<ListPage>;
-  /** POST /packs/put: `pack` stored at `req.key`. */
+  /** POST /packs/put: `pack` stored at `req.key`, and its `index` beside it when it has one. */
   put(
     access: ServiceAccess,
-    req: Omit<PutRequest, "bytes">,
+    req: Omit<PutRequest, "bytes" | "index">,
     pack: Uint8Array,
+    index?: Uint8Array,
   ): Promise<{ key: string; bytes: number }>;
   /**
    * POST /packs/put, streamed: `body`, `req.bytes` long, stored at `req.key` (a reclaim job's

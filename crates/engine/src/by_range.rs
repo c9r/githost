@@ -163,11 +163,16 @@ fn blob(store: &Store, o: &Value) -> Res<Option<Out>> {
     if size > MAX_BLOB {
         return Ok(Some(Out::Json(413, json!({"error": "blob too large", "size": size, "oid": id.to_string()}))));
     }
+    // A large read counts against the builds' memory until it's answered (flight.rs), as api.rs's.
+    let permit = match crate::flight::blob_permit(size, false) {
+        Ok(p) => p,
+        Err(busy) => return Ok(Some(api::busy_answer(&busy))),
+    };
     let Some(mut data) = bytes_of(store, &id)? else { return Ok(None) };
     let size = data.len();
     let n = o.get("head").and_then(Value::as_u64).map_or(size, |h| (h as usize).min(size));
     data.truncate(n);
-    Ok(Some(Out::Blob { data, oid: id.to_string(), size }))
+    Ok(Some(Out::Blob { data, oid: id.to_string(), size, permit }))
 }
 
 /// code.rs `contents`, of a file, a symlink or a submodule; a directory's is the fill's.

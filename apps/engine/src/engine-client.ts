@@ -643,9 +643,22 @@ export const engineService: Pick<
     if (!res.ok) throw await fromHttpErrorResponse(res);
     return res.json<ListPage>();
   },
-  async put(access: ServiceAccess, req: Omit<PutRequest, "bytes">, pack) {
-    const head: PutRequest = { ...req, bytes: pack.byteLength };
-    const body = framed(head, pack);
+  async put(access: ServiceAccess, req, pack, index) {
+    const head: PutRequest = {
+      ...req,
+      bytes: pack.byteLength,
+      ...(index === undefined ? {} : { index: index.byteLength }),
+    };
+    // The index first (service.ts putRoute), so the pack streams on to R2 after it.
+    const both =
+      index === undefined
+        ? pack
+        : new Uint8Array(index.byteLength + pack.byteLength);
+    if (index !== undefined) {
+      both.set(index, 0);
+      both.set(pack, index.byteLength);
+    }
+    const body = framed(head, both);
     const res = await post(access.EngineService, "/packs/put", body);
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const v: unknown = await res.json();
