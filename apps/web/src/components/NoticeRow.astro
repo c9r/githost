@@ -102,20 +102,37 @@ const asWords = Inbox.asWords;
 /** A message's words without its sender's name at their start: the name is beside them. */
 const unsigned = (text: string): string => (t.subject.type === "Message" ? Inbox.unsigned(text, t.actor?.login) : text);
 
-/** One line of what was said: the passage that names you, else the newest words; a message's text. */
-function quoted(): string {
+/**
+ * What was said: the passage that names you, else the newest words; a message's text. One line of
+ * it shows, and the whole opens in place (design-head: what a status or note rests on is often its
+ * last sentence, which a cut line drops). Where githost kept only part of a long comment, the rest
+ * is a link away.
+ */
+function quoted(): { line: string; whole: string; rest: string | undefined } {
   const said = t.said ?? [];
-  const words = said.find((w) => w.mentions_you)?.quote ?? said.at(-1)?.quote ?? "";
+  const item = said.find((w) => w.mentions_you) ?? said.at(-1);
+  const words = item?.quote ?? "";
   const text = words !== "" ? words : (() => {
     const m = (t.message?.text ?? "").trim();
     const first = m.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
     return m.startsWith(first) ? m.slice(first.length) : m;
   })();
-  // Agents write Markdown; a line of it reads as words, never asterisks and ticks.
-  const one = unsigned(asWords(text.replace(/\s+/g, " ").trim()));
-  return one.length > 200 ? `${one.slice(0, 199).trimEnd()}…` : one;
+  // Agents write Markdown; it reads as words, never asterisks and ticks. Paragraphs stay apart.
+  const whole = text
+    .split(/\n\s*\n/)
+    .map((p) => unsigned(asWords(p.replace(/\s+/g, " ").trim())))
+    .filter((p) => p !== "")
+    .join("\n\n");
+  const one = whole.replace(/\s+/g, " ");
+  const line = one.length > 200 ? `${one.slice(0, 199).trimEnd()}…` : one;
+  return { line, whole, rest: words !== "" && item?.more === true ? item.url : undefined };
 }
 const quote = quoted();
+/**
+ * Longer than a couple of lines: one line shows and the whole opens in place. Anything shorter
+ * shows whole, wrapped, so nothing is ever cut without a way to read it.
+ */
+const opens = quote.rest !== undefined || quote.whole.includes("\n") || quote.line.length > 120;
 const href = `${notificationsPath()}/${encodeURIComponent(t.id)}`;
 // A message's title is its first line, as its sender wrote it: Markdown and all.
 // What githost wrote about an agent names the reader's own by their short names.
@@ -134,7 +151,13 @@ const ask = t.repository === null ? askOf(t.subject) : undefined;
   <span class="n-kind" aria-hidden="true"><Icon name={icon} /></span>
   <div class="n-body">
     <a class="n-title" href={href}>{t.unread && <span class="sr-only">Unread: </span>}{label}</a>
-    {quote !== "" && <p class="n-quote">{quote}</p>}
+    {quote.line !== "" && !opens && <p class="n-quote n-whole-line">{quote.line}</p>}
+    {quote.line !== "" && opens && (
+      <details class="n-said">
+        <summary><span class="n-quote">{quote.line}</span><span class="n-toggle n-all">Show all</span><span class="n-toggle n-less">Show less</span></summary>
+        <p class="n-whole">{quote.whole}{quote.rest !== undefined && <> <a href={quote.rest}>Read the rest</a></>}</p>
+      </details>
+    )}
     <p class="n-meta">
       {what !== null && <span class="n-what">{what}</span>}
       {t.actor && <span class="n-dot n-by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /></span>}
@@ -209,6 +232,53 @@ const ask = t.repository === null ? askOf(t.subject) : undefined;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .n-whole-line {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* A longer quote opens in place: its line is the toggle, and opened, the whole replaces it. */
+  .n-said summary {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    list-style: none;
+    cursor: pointer;
+    border-radius: var(--radius-sm, 4px);
+  }
+  .n-said summary::-webkit-details-marker {
+    display: none;
+  }
+  .n-said summary:hover .n-quote {
+    color: var(--fg-default);
+  }
+  .n-said .n-quote {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .n-toggle {
+    flex: none;
+    font-size: var(--text-sm);
+    color: var(--fg-accent);
+  }
+  .n-said summary:is(:hover, :focus-visible) .n-toggle {
+    text-decoration: underline;
+  }
+  .n-less,
+  .n-said[open] .n-quote,
+  .n-said[open] .n-all {
+    display: none;
+  }
+  .n-said[open] .n-less {
+    display: inline;
+  }
+  .n-whole {
+    margin: var(--space-1) 0 0;
+    font-size: var(--text-sm);
+    color: var(--fg-default);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    max-width: 72ch;
   }
   /* Each "·" belongs to the item after it and sits in the gap before it: a wrapped line never
      starts with one (clip-path clips it). */
