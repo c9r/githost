@@ -12,11 +12,26 @@
 // - every `want` is a head of the set.
 // Then everything the wants reach is in the set or in the client's history. Packs outside the set
 // don't matter: a merge on another branch, which has no cut, doesn't stop a fetch of this one.
-import { MAX_STREAM_BYTES } from "@githost/engine/contract";
+import {
+  MAX_CONCAT,
+  MAX_CONCAT_GETS,
+  MAX_STREAM_BYTES,
+} from "@githost/engine/contract";
 import * as PacksSql from "./packs-sql.ts";
 
-/** The most packs one fetch streams: one ranged R2 get each, one after another (≤ 6 connections). */
-const MAX_STREAM_PACKS = 8;
+/**
+ * The most packs one fetch streams beside what it has, or beside a cover: one ranged R2 get each,
+ * one after another (≤ 6 connections), within the concat's MAX_CONCAT beside a cover's parts.
+ */
+const MAX_STREAM_PACKS = MAX_CONCAT;
+
+/**
+ * The most packs a full clone streams as they're stored, with no cover: one get each, so as many
+ * as one concat's gets (MAX_CONCAT_GETS, its route's declared subrequests), not MAX_STREAM_PACKS,
+ * whose 8 leave room for a cover's parts. A repository pushed in a few dozen steps (llvm in about
+ * 30) is then cloned cold from its packs at once, with no build.
+ */
+const MAX_CLONE_PACKS = MAX_CONCAT_GETS;
 
 /**
  * Bytes of streamed packs a client may already hold part of (a pack with a head it has: a repack's
@@ -69,8 +84,15 @@ function cloneDeclined(all: readonly PacksSql.Val[]): string | undefined {
     return `a hidden pack is marked (${marked.key}): a ref may reach into it`;
   const packs = all.filter((p) => !p.hidden);
   if (packs.length === 0) return "nothing stored";
-  if (packs.length > MAX_STREAM_PACKS)
-    return `${String(packs.length)} packs, more than ${String(MAX_STREAM_PACKS)}`;
+  const why = streamDeclined(packs);
+  if (packs.length <= MAX_CLONE_PACKS) return why;
+  // Past the cap, the next reason too: whether merging them would be enough.
+  const over = `${String(packs.length)} packs, more than ${String(MAX_CLONE_PACKS)}`;
+  return why === undefined ? over : `${over}; and ${why}`;
+}
+
+/** Why `packs`, visible and any number, aren't one stream as they are, or undefined. */
+function streamDeclined(packs: readonly PacksSql.Val[]): string | undefined {
   const duplicated = packs.filter((p) => p.duplicates !== 0);
   if (duplicated.length > 0)
     return `${String(duplicated.length)} packs hold duplicates (${duplicated[0]?.key ?? "?"})`;
@@ -346,6 +368,7 @@ function reclaimPick(
 
 export type { PackLive, StreamPlan };
 export {
+  MAX_CLONE_PACKS,
   MAX_STREAM_PACKS,
   cloneDeclined,
   holdsUnreadable,
