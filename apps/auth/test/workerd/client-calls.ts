@@ -584,18 +584,12 @@ const CALLS = {
     ClaudeClient.removeKey(account(f, sent), refOf(f)),
   "GET /claude-login": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.loginHolding(account(f, sent), refOf(f)),
-  "POST /claude-login": (f: Fixture<Claude.LoginAsk, unknown>, sent: Sent[]) =>
-    ClaudeClient.askLogin(account(f, sent), refOf(f), f.body),
-  "PUT /claude-login": (f: Fixture<Claude.LoginPut, unknown>, sent: Sent[]) =>
-    ClaudeClient.putLogin(account(f, sent), refOf(f), f.body),
-  "POST /claude-login/lease": (
-    f: Fixture<Claude.LoginRenew, unknown>,
+  "POST /claude-login/standing": (
+    f: Fixture<Claude.LoginStandingAsk, unknown>,
     sent: Sent[],
-  ) => ClaudeClient.renewLogin(account(f, sent), refOf(f), f.body),
-  "DELETE /claude-login/lease": (
-    f: Fixture<{ readonly boot: string }, unknown>,
-    sent: Sent[],
-  ) => ClaudeClient.releaseLogin(account(f, sent), refOf(f), f.body),
+  ) => ClaudeClient.loginStanding(account(f, sent), refOf(f), f.body),
+  "DELETE /claude-login/old": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.forgetOldLogin(account(f, sent), refOf(f)),
   "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (

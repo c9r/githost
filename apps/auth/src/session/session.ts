@@ -413,6 +413,11 @@ interface SessionEnds {
   readonly remoteControlBy: number | null;
   /** Whether its Remote Control is on: `remoteControlBy !== null`. */
   readonly remoteControl: boolean;
+  /**
+   * The person it answers to: the top of its chain, else its owner. Its Remote Control login is that person's
+   * user secret (REMOTE_CONTROL_CREDENTIALS_JSON), given only when `remoteControlBy` is this person too.
+   */
+  readonly personId: number;
 }
 
 /** POST /session/moved: the queue message, as the consumer passes it on. */

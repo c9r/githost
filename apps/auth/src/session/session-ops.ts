@@ -2845,6 +2845,9 @@ function endedOf(
     revokedAt: agent.revokedAt,
     retiredAt: agent.retiredAt,
     stoppedAt: StopSql.selectMark(context.sql, agent.accountId)?.at ?? null,
+    personId:
+      AgentsSql.selectTree(context.sql, agent.accountId)?.chain.at(-1) ??
+      agent.ownerId,
   };
 }
 

@@ -129,6 +129,34 @@ function writeBack(
   );
 }
 
+/**
+ * The one-time carry of a live login from auth's old Claude store (codespaces-claude-ops carry): inserted at its
+ * old generation as its version, and only when there's none already, so a person's own secret always wins.
+ */
+function insertCarried(
+  sql: SqlStorage,
+  w: {
+    readonly name: string;
+    readonly box: string;
+    readonly version: number;
+    readonly now: number;
+    readonly by: number;
+  },
+): boolean {
+  return (
+    sql.exec(
+      `INSERT INTO codespaces_secrets (name, box, version, place, visibility, created_at, updated_at, updated_by)
+       VALUES (?, ?, ?, NULL, 'all', ?, ?, ?) ON CONFLICT (name) DO NOTHING`,
+      w.name,
+      w.box,
+      w.version,
+      w.now,
+      w.now,
+      w.by,
+    ).rowsWritten > 0
+  );
+}
+
 /** Whether there was one; its selections go with it. */
 function deleteSecret(sql: SqlStorage, name: string): boolean {
   sql.exec("DELETE FROM codespaces_selected WHERE name = ?", name);
@@ -286,4 +314,5 @@ export {
   selectSelected,
   setSelected,
   writeBack,
+  insertCarried,
 };
