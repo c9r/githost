@@ -3154,7 +3154,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:111",
       check:
         "POST /users/:login/messages: a revoked recipient, or one that is not a person or agent, is refused 404.",
-      system: "packages/directory/src/read.ts:648",
+      system: "packages/directory/src/read.ts:618",
       anchor: "(a.revoked = 0 OR a.retired_at IS NOT NULL)",
       status: "same",
       how: "",
