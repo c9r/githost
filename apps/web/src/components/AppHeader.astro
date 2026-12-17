@@ -144,7 +144,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
               <Icon name="x" size={12} />
             </label>
           )}
-          <input id="global-search" name="q" type="search" value={q} placeholder={repo ? `Search ${scopeName}` : "Search or jump to…"} data-global="Search or jump to…" data-scoped={repo ? `Search ${scopeName}` : undefined} autocomplete="off" aria-keyshortcuts="/" />
+          <input id="global-search" name="q" type="search" value={q} placeholder={repo ? "Search" : "Search or jump to…"} data-global="Search or jump to…" data-scoped={repo ? "Search" : undefined} autocomplete="off" aria-keyshortcuts="/" />
           <kbd class="search-key" aria-hidden="true">/</kbd>
         </form>
         <a class="icon-btn search-link" href={repo ? repoSearchPath(repo.name) : searchPath()} aria-label={repo ? `Search ${repo.full}` : "Search"}><Icon name="search" /></a>
