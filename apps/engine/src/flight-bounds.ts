@@ -21,8 +21,8 @@ export const PARTS_PLANNED = 32;
  * A part has no size limit of its own: one larger than a request's body (PIECE_BYTES) is stored as
  * an R2 multipart upload of PIECE_BYTES pieces, still one object, so a follower or a concat reads
  * it with one GET whatever its size, and every count here stays fixed. R2's 10,000 pieces of 64 MiB
- * put a part's ceiling at 625 GiB; what binds first is the follow's time (FOLLOW_CAP_MS, the head's
- * grant) and the engine's disk, which holds the flight's file (flight.rs, Alone(Disk) past it).
+ * put a part's ceiling at 625 GiB; what binds first is the follow's time (FOLLOW_CAP_MS of waiting on
+ * the build, its `follow` grant as long) and the engine's disk, which holds the flight's file (flight.rs, Alone(Disk) past it).
  */
 export const PIECE_BYTES = 64 * 2 ** 20;
 
@@ -35,8 +35,22 @@ export const FOLLOW_OPENS = 5;
 /** R2 HEADs looking for a part once the follow can't be reopened, before the band-3 error. */
 export const PART_LOOKS = 8;
 
-/** How long a request follows one build, from the head's answer: then the band-3 error. */
-export const FOLLOW_CAP_MS = 10 * 60_000;
+/**
+ * How long one follow may wait on its build, summed over its waits (follow.ts `take`), never its
+ * relay: then the band-3 error. Its `follow` grant lives as long (grants.ts), so a reopen late in a
+ * long build is still let in (program cover-flight.md, "A follow past ten minutes").
+ */
+export const FOLLOW_CAP_MS = 60 * 60_000;
+
+/**
+ * How long a follow waits on a build that has said nothing new (no `progress` of any kind, no part
+ * stored): then the band-3 error. Above WAIT_CAP (the gate's 120 s), whose admission says nothing
+ * until it's admitted; a fill says its bytes as they arrive (flight.rs `Filling`).
+ */
+export const FOLLOW_STALL_MS = 150_000;
+
+/** How long a reader holds a flight's room at most, from its head (engine-reader.ts FlightHolds). */
+export const FLIGHT_HOLD_MS = 10 * 60_000;
 
 /**
  * Subrequests the follow makes, in all: the head's calls, the follow's opens, a GET a part and the

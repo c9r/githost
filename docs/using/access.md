@@ -112,6 +112,9 @@ not expire. A revoked token can still work for up to 60 seconds,
 the time a verified credential is trusted before it's checked again. If a token has leaked and an
 agent holds it, revoke the agent as well: that takes effect on its next request (see
 [Agents](agents.md#revoke-restore-retire)).
+A clone or fetch already under way when its token is revoked, or its access taken away, can
+finish: its pack was decided when it started, and it goes on for up to 60 minutes while githost
+builds the pack.
 An account holds at most 500 live personal tokens unless a site administrator has raised its
 [limit](limits.md); past that, a new one is refused with 422 until you revoke one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
 ended ones were cut it says so with `x-githost-truncated: true`. Ended tokens are deleted 90 days
@@ -204,6 +207,18 @@ Anyone else hears it was a repository on githost.
 
 Not yet looked through: commits made through the API (`commit_files`, the contents API), a merge or
 squash githost writes, and imports. A token in one of those isn't found yet.
+
+## What a reader can be sent
+
+Anyone who can read a repository can be sent every commit githost keeps for it, including those a
+force push or a deletion replaced, which it keeps for 90 days ([Kept tips](../api/archived-refs.md)).
+A clone can contain them, and any of them can be fetched by SHA. Nothing goes to a reader that they
+couldn't already read.
+
+When those 90 days end, githost stops keeping the commits. That ends retention. It isn't a removal,
+and until storage is cleaned up a new clone can still contain them. To take something out on
+purpose, such as a secret, remove it ([Removing one for good](../api/archived-refs.md#removing-one-for-good)):
+a removal is deliberate, and storage is rewritten without them.
 
 ## Protect a branch
 

@@ -371,7 +371,7 @@ export class JobDomain extends DurableObject<EngineEnv> {
     return {
       name: "JobDomain",
       out: {
-        host: RUNNER_EGRESS_HOST,
+        hosts: [RUNNER_EGRESS_HOST],
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "JobEgress");
           const fetcher: unknown =

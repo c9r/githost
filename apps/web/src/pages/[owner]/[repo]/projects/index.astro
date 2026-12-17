@@ -42,10 +42,10 @@ const newRefused = tab.refused?.op === "create" ? tab.refused : undefined;
 const owner = name.slice(0, name.indexOf("/"));
 // The empty state's one line on how a project gets here, by what this viewer may do.
 const howTo =
-  tab.canCreate && linkable !== undefined ? `Start one with New project, or link one of ${owner}'s with Link a project. The API's`
-  : tab.canCreate ? "Start one with New project. The API's"
-  : linkable !== undefined ? `Link one of ${owner}'s with Link a project. The API's`
-  : "A project's admin links one here with the API's";
+  tab.canCreate && linkable !== undefined ? `Start one with New project, or link one of ${owner}'s with Link a project.`
+  : tab.canCreate ? "Start one with New project."
+  : linkable !== undefined ? `Link one of ${owner}'s with Link a project.`
+  : "A project's admin can link one here.";
 // None linked at all: the empty state alone, without a toggle that filters nothing.
 const none = !searching && page.open + page.closed === 0;
 const caption = `${q.closed ? "Closed" : "Open"} projects${searching ? ` matching “${q.words}”` : ""}, recently updated first`;
@@ -100,7 +100,7 @@ const caption = `${q.closed ? "Closed" : "Open"} projects${searching ? ` matchin
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     {none ? (
       <Blankslate level={2} icon="table" title="No projects linked to this repository">
-        {howTo} <code>linkProjectV2ToRepository</code>{tab.canCreate || linkable !== undefined ? " links one too" : ""}.
+        {howTo}
       </Blankslate>
     ) : (
       <>
@@ -146,7 +146,7 @@ const caption = `${q.closed ? "Closed" : "Open"} projects${searching ? ` matchin
   .rp-field > .input { width: 100%; padding-left: calc(var(--space-2) * 2 + 16px); }
   .rp-sort { display: inline-flex; align-items: center; gap: var(--space-1); margin: 0; min-height: 24px; }
   .rp-folder { display: inline-flex; align-items: baseline; gap: var(--space-1); }
-  .rp-folder > :global(svg) { align-self: center; flex-shrink: 0; }
+  .rp-folder > :global(svg) { align-self: center; flex-shrink: 0; color: var(--fg-muted); }
   .rp-folders { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
   .rp-link-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .rp-new-form { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
