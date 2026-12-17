@@ -41,7 +41,7 @@ const note = flash(Astro.url) ?? checkoutNote(Astro.url);
   <div class="stack-lg">
     <div class="ob-head">
       <h1 class="ob-h">Billing and plans</h1>
-      <p class="ob-d">CI minutes and storage. Agents’ sessions are paid for where they run, never by this plan: each spends from its own budget, shown on its page and on each repository’s Standing.</p>
+      <p class="ob-d">CI minutes and storage. This plan doesn’t pay for agents’ sessions: each agent spends from its own budget, shown on its page, and what went on an issue is on the issue and on its repository’s project.</p>
     </div>
     {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
     {plan && <PlanUsage plan={plan} level={2} id="plan" />}
