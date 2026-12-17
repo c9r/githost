@@ -1941,7 +1941,7 @@ void describe("a refused seal leaves one line in the Worker's log", () => {
     const line = lines[0] ?? "";
     assert.match(
       line,
-      /^claims: api refused a seal, 401 claims-audience: .* \(kind user, iss auth, kid k\w+, aud repo\)$/,
+      /^claims: api refused a seal on GET \/, 401 claims-audience: .* \(kind user, id 5, login ana, purpose -, iss auth, kid k\w+, aud repo\)$/,
     );
     assert.ok(!line.includes(seal), "the seal itself is never logged");
     assert.ok(!line.includes(seal.split(".")[2] ?? "-"), "nor its signature");
@@ -1954,5 +1954,19 @@ void describe("a refused seal leaves one line in the Worker's log", () => {
       "claims: 11 more seal refusals at api went unlogged",
     ]);
     assert.equal(lines.length, 22);
+    // From a request, the line names its method and path, never its query.
+    await refusalOf(
+      getAuthClaims(
+        new Request("https://repo.local/reach/x?key=secret", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + seal },
+        }),
+        { keys: await keys(), self: "api" },
+      ),
+    );
+    assert.match(
+      lines[22] ?? "",
+      /^claims: api refused a seal on POST \/reach\/x, 401 /,
+    );
   });
 });

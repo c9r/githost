@@ -715,6 +715,8 @@ interface ClaimsOpenParams {
   readonly self: IssuerName;
   /** ms since the epoch. */
   readonly now: number;
+  /** The request's method and path, for a refusal's log line only. Undefined: a seal from a body. */
+  readonly route?: string | undefined;
 }
 
 /** What getAuthClaims takes: as opening, with the clock read at the call when `now` is undefined. */
@@ -1462,22 +1464,32 @@ function logRefusal(
   refusalLog.logged += 1;
   const said = claimedOf(token);
   console.warn(
-    `claims: ${params.self} refused a${nested ? " nested" : ""} seal, ${String(error.status)} ${error.type ?? "?"}: ${error.message}` +
-      ` (kind ${said.kind}, iss ${said.iss}, kid ${said.kid}, aud ${said.aud})`,
+    `claims: ${params.self} refused a${nested ? " nested" : ""} seal on ${shown(params.route, 128)}, ${String(error.status)} ${error.type ?? "?"}: ${error.message}` +
+      ` (kind ${said.kind}, id ${said.id}, login ${said.login}, purpose ${said.purpose}, iss ${said.iss}, kid ${said.kid}, aud ${said.aud})`,
   );
 }
 
-/** What a seal says of itself, read unverified, each cut to 64 printable characters ("-" when absent). */
+/** `v` for a log line: printable ASCII only, cut to `max` ("-" when absent or not a string). */
+function shown(v: unknown, max = 64): string {
+  if (typeof v === "number" && Number.isSafeInteger(v)) return String(v);
+  return typeof v === "string" && v !== ""
+    ? v.replace(/[^\x20-\x7e]/g, "?").slice(0, max)
+    : "-";
+}
+
+/**
+ * What a seal says of itself, read unverified, each shown(): its kind, the principal's id and login
+ * (or a service claim's purpose), issuer, key id and audience.
+ */
 function claimedOf(token: string): {
   kind: string;
+  id: string;
+  login: string;
+  purpose: string;
   iss: string;
   kid: string;
   aud: string;
 } {
-  const shown = (v: unknown): string =>
-    typeof v === "string" && v !== ""
-      ? v.replace(/[^\x20-\x7e]/g, "?").slice(0, 64)
-      : "-";
   const body = unb64url(token.split(".")[1] ?? "");
   let payload: unknown;
   try {
@@ -1485,13 +1497,16 @@ function claimedOf(token: string): {
   } catch {
     payload = undefined;
   }
-  if (!isRecord(payload)) return { kind: "-", iss: "-", kid: "-", aud: "-" };
-  const sub = payload.sub;
-  const aud = payload.aud;
+  const said: Record<string, unknown> = isRecord(payload) ? payload : {};
+  const sub: Record<string, unknown> = isRecord(said.sub) ? said.sub : {};
+  const aud = said.aud;
   return {
-    kind: shown(isRecord(sub) ? sub.kind : undefined),
-    iss: shown(payload.iss),
-    kid: shown(payload.kid),
+    kind: shown(sub.kind),
+    id: shown(sub.id),
+    login: shown(sub.login),
+    purpose: shown(sub.purpose),
+    iss: shown(said.iss),
+    kid: shown(said.kid),
     aud: Array.isArray(aud)
       ? shown(aud.filter((a) => typeof a === "string").join(","))
       : shown(aud),
@@ -1677,6 +1692,7 @@ async function getAuthClaims(
     keys: params.keys,
     self: params.self,
     now: params.now ?? Date.now(),
+    route: request.method + " " + new URL(request.url).pathname,
   });
   const stopped = stoppedPrincipal(opened.claims);
   if (
