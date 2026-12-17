@@ -69,6 +69,10 @@ export interface AgentSession {
   freshWhy: string | null;
   /** What its runner kept of its work when it ended, repository by repository; null before an end. */
   kept: Kept[] | null;
+  /** It runs under Remote Control: its runner has said its link. */
+  remoteControl: boolean;
+  /** Its claude.ai/code link, given only to the person whose Claude login it runs on; null otherwise. */
+  remoteControlUrl: string | null;
 }
 
 /** One repository's work at a session's end, as its runner kept it (or couldn't). */
@@ -341,7 +345,14 @@ export function sessionOf(s: Json): AgentSession {
     resumed: typeof s.resumed === "boolean" ? s.resumed : null,
     freshWhy: str(s.fresh_why),
     kept: keptListOf(s.kept),
+    remoteControl: s.remote_control === true,
+    remoteControlUrl: remoteControlUrlOf(s.remote_control_url),
   };
+}
+
+/** A Remote Control link as Claude Code prints it, or null: nothing else becomes a link on the page. */
+export function remoteControlUrlOf(v: unknown): string | null {
+  return typeof v === "string" && /^https:\/\/claude\.ai\/code\/[A-Za-z0-9_-]{1,200}$/.test(v) ? v : null;
 }
 
 export function roleOf(v: unknown): Role | null {

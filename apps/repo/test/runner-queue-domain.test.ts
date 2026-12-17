@@ -943,6 +943,56 @@ describe("the outbox", () => {
   });
 });
 
+describe("a session's Remote Control link", () => {
+  it("tells a new link, from the ack or a later report, once, and drops anything that isn't one", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const job = await take();
+    // The start's ack, before the link printed: nothing to tell of it yet.
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+      remote_control_url: "https://evil.test/code/x",
+    });
+    const report = (link: string | undefined): Promise<unknown> =>
+      ok(RN1, "POST", "/report", runnerSeal, {
+        sessions: [
+          {
+            session: "a-1",
+            agent: "ann",
+            state: "running",
+            ...(link === undefined ? {} : { remote_control_url: link }),
+          },
+        ],
+        folders: [],
+      });
+    const first = "https://claude.ai/code/session_01AbC-d_9";
+    await report(first);
+    // Said again on every report, and by a respawn: nobody hears it twice.
+    await report(first);
+    await report(undefined);
+    await report("javascript:alert(1)");
+    // A resume that couldn't reattach makes a new one.
+    const second = "https://claude.ai/code/session_02XyZ";
+    await report(second);
+    await drain();
+    expect(
+      f.sent.map((m) => [m.session, m.state, m.remoteControlUrl ?? null]),
+    ).toEqual([
+      ["a-1", "running", null],
+      ["a-1", "running", first],
+      ["a-1", "running", second],
+    ]);
+  });
+});
+
 describe("a runner that can't keep a budget", () => {
   const agentWith = (budget: boolean) => ({
     login: "ann",

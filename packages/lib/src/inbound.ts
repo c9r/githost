@@ -110,6 +110,11 @@ interface InboundSessionMovedMessage {
    * its wakes until then, and wakes it then. Absent from a RunnerQueue older than it.
    */
   readonly until?: number | null | undefined;
+  /**
+   * The session's Remote Control link (`https://claude.ai/code/…`) as of the move; null without one.
+   * Absent from a RunnerQueue older than it.
+   */
+  readonly remoteControlUrl?: string | null | undefined;
 }
 
 /**
@@ -413,7 +418,9 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
       (Array.isArray(v["kept"]) && v["kept"].every(isKeptWork))) &&
     (v["until"] === undefined ||
       v["until"] === null ||
-      (typeof v["until"] === "number" && Number.isSafeInteger(v["until"])))
+      (typeof v["until"] === "number" && Number.isSafeInteger(v["until"]))) &&
+    (v["remoteControlUrl"] === undefined ||
+      isNullableString(v["remoteControlUrl"]))
   );
 }
 

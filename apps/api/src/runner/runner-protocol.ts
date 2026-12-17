@@ -318,6 +318,7 @@ function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
     ok: b["ok"],
     native_id: str(b["native_id"]),
     workdir: str(b["workdir"], 1000),
+    remote_control_url: linkOf(b["remote_control_url"]),
     error: str(b["error"], 2000),
     resumed: typeof resumed === "boolean" ? resumed : undefined,
     why: str(b["why"], 500),
@@ -326,6 +327,10 @@ function resultOf(b: Record<string, unknown>): RunnerQueue.JobResult {
     reclaimed,
   };
 }
+
+/** A session's Remote Control link, or undefined for none or anything that isn't one (dropped, never refused). */
+const linkOf = (value: unknown): string | undefined =>
+  RunnerQueueClient.isRemoteControlUrl(value) ? value : undefined;
 
 /** A report, checked as main checked it: 413 past the caps, 422 for a session or folder misshapen. */
 function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
@@ -360,6 +365,7 @@ function reportOf(b: Record<string, unknown>): RunnerQueue.Report {
         agent,
         state,
         native_id: str(o["native_id"]),
+        remote_control_url: linkOf(o["remote_control_url"]),
         why: str(o["why"], 500),
       };
     }),

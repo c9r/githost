@@ -38,6 +38,10 @@ void test("no session known is unknown, and still counts as what it's on", () =>
 
 void test("its session running, or asleep, is at work; asleep until a time is waiting", () => {
   assert.deepEqual(runOf(of("a", at("started", 1))), { kind: "at-work" });
+  // A new Remote Control link is a running session's moment: still at work.
+  assert.deepEqual(runOf(of("a", at("remote-control", 1))), {
+    kind: "at-work",
+  });
   assert.deepEqual(runOf(of("a", at("resumed", 1))), { kind: "at-work" });
   assert.deepEqual(
     runOf(of("a", at("waiting", 1, { why: "limit", until: 9 }))),
