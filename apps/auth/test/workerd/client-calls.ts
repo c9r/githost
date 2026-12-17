@@ -667,6 +667,8 @@ const CALLS = {
     SessionClient.wakeMachine(account(f, sent), refOf(f)),
   "GET /codespace": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.getCodespace(account(f, sent), refOf(f)),
+  "GET /codespace/relay": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceRelay(machineAccount(f, sent), refOf(f), "ght1.x.y"),
   "POST /codespace/tunnel": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.codespaceTunnel(account(f, sent), refOf(f), "ght1.x.y"),
   "POST /codespace/start": (f: AnyFixture, sent: Sent[]) =>

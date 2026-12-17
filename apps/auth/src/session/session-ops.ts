@@ -2726,7 +2726,7 @@ function machineActOf(
   request: Request,
 ): "open" | "shell" | "take" | "put" | null {
   const url = new URL(request.url);
-  if (op === "shell") return "shell";
+  if (op === "shell" || op === "tunnel") return "shell";
   if (op === "file" && request.method === "PUT") return "put";
   if (op === "tar" || (op === "file" && url.searchParams.get("take") === "1"))
     return "take";
@@ -2748,8 +2748,65 @@ async function openMachine(
   request: Request,
   now: number,
 ): Promise<Response> {
-  const { context } = access;
+  // A tunnel comes only by its own route, on its token (openTunnel).
+  if (op === "tunnel") throw notFound();
   const { principal, agent } = await requireMachineOpener(access);
+  return await carryMachine(access, principal.id, agent, op, request, now, () =>
+    requireMachineOpener(access),
+  );
+}
+
+/**
+ * GET /machine/tunnel: `gh codespace ssh` and `cp` into the agent's codespace (program#394), its WebSocket
+ * the Dev Tunnels relay gh dials (`clientRelayUri`), carried to githostd's door `tunnel`, which serves the
+ * SSH inside it. web brings it on its own claim for no one: the tunnel's only credential is its `connect`
+ * token (tunnel-token.ts, `x-githost-tunnel`), for this agent, and the person it names must pass the
+ * machine rule now (requireMachineOpenerFor), and again every few minutes it stays open. That person
+ * stands for this machine alone, as the visitor recorded and the one the container checks its secrets'
+ * person against; never as a principal anything else is done as. 404 for any token that isn't right.
+ */
+async function openTunnel(
+  access: Account.ContextAccess,
+  request: Request,
+  now: number,
+): Promise<Response> {
+  const { context } = access;
+  const opened = await TunnelToken.verifyTunnelToken(
+    context.env.SERVICE_KEYS,
+    request.headers.get("x-githost-tunnel") ?? "",
+    { purpose: "connect", agentId: context.entity.accountId },
+    now,
+  );
+  if (opened === undefined) throw notFound();
+  const agent = await requireMachineOpenerFor(access, opened.by);
+  return await carryMachine(
+    access,
+    opened.by,
+    agent,
+    "tunnel",
+    request,
+    now,
+    () => requireMachineOpenerFor(access, opened.by),
+    "tunnel-relay-client",
+  );
+}
+
+/**
+ * One call into the agent's machine for person `by`, whom the gate let in: carried through its runner's
+ * queue (1), recorded on the agent's stream once the machine has done it, and a shell's or tunnel's
+ * WebSocket relayed here, `gate` asked again while it's open. `protocol`: the subprotocol the 101 says.
+ */
+async function carryMachine(
+  access: Account.ContextAccess,
+  by: number,
+  agent: ReturnType<typeof refreshAgent>,
+  op: string,
+  request: Request,
+  now: number,
+  gate: () => Promise<unknown>,
+  protocol?: string,
+): Promise<Response> {
+  const { context } = access;
   // Running, or asleep with its machine woken for a visit (wakeMachine): the container answers which.
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (
@@ -2768,21 +2825,27 @@ async function openMachine(
     { runnerId: live.runner },
     op,
     request,
-    principal.id,
+    by,
   );
-  // Recorded once the machine has done it: a call it refused did nothing there.
-  const act = machineActOf(op, request);
-  if (act !== null && (res.ok || res.status === 101))
-    AuditActs.byCaller(access, now, () => {
+  const record = (what: string, at: number): void => {
+    AuditActs.byCaller(access, at, () => {
       AuditSql.entry(context.sql, {
         what: "machine",
-        who: { kind: "account", id: principal.id },
+        who: { kind: "account", id: by },
         on: { kind: "agent", id: agent.accountId },
         before: null,
-        after: { op: act, session: live.id },
+        after: { op: what, session: live.id },
       });
     });
-  if (op !== "shell" || res.status !== 101 || res.webSocket === null)
+  };
+  // Recorded once the machine has done it: a call it refused did nothing there.
+  const act = machineActOf(op, request);
+  if (act !== null && (res.ok || res.status === 101)) record(act, now);
+  if (
+    (op !== "shell" && op !== "tunnel") ||
+    res.status !== 101 ||
+    res.webSocket === null
+  )
     return res;
   // A shell is relayed here, so its end is seen and recorded where its start was (rule 4): the visit's
   // "to" doesn't rest on anything that ends with an isolate.
@@ -2791,23 +2854,20 @@ async function openMachine(
   // (a failed read) leaves it open until the next check.
   const stillMay = async (): Promise<boolean> => {
     try {
-      await requireMachineOpener(access);
+      await gate();
       return true;
     } catch (error) {
       return !(error instanceof HttpError && error.status < 500);
     }
   };
-  return relayShell(res.webSocket, stillMay, () => {
-    AuditActs.byCaller(access, Date.now(), () => {
-      AuditSql.entry(context.sql, {
-        what: "machine",
-        who: { kind: "account", id: principal.id },
-        on: { kind: "agent", id: agent.accountId },
-        before: null,
-        after: { op: "closed", session: live.id },
-      });
-    });
-  });
+  return relayShell(
+    res.webSocket,
+    stillMay,
+    () => {
+      record("closed", Date.now());
+    },
+    protocol,
+  );
 }
 
 // ---- Its codespace (program#394, GitHub's Codespaces REST)
@@ -2873,7 +2933,9 @@ async function codespaceOf(
     running,
     stopping: container?.stopping === true,
     wokenAt: SessionSql.selectMachine(sql, agent.accountId).wokenAt,
-    tunnel: internal ? await tunnelTokens(context, agent.accountId, principal.id) : null,
+    tunnel: internal
+      ? await tunnelTokens(context, agent.accountId, principal.id)
+      : null,
   };
 }
 
@@ -2937,6 +2999,7 @@ async function containerRuns(
       { runnerId: live.runner },
       "state",
       new Request("https://account.local/machine/state"),
+      null,
     );
     if (!res.ok) return null;
     const body: unknown = await res.json();
@@ -2988,6 +3051,7 @@ async function stopCodespace(
       { runnerId: live.runner },
       "down",
       new Request("https://account.local/machine/down", { method: "POST" }),
+      null,
     );
     if (!res.ok) {
       await res.body?.cancel();
@@ -3091,6 +3155,7 @@ function relayShell(
   door: WebSocket,
   stillMay: () => Promise<boolean>,
   ended: () => void,
+  protocol?: string,
 ): Response {
   door.accept();
   const pair = new WebSocketPair();
@@ -3148,7 +3213,13 @@ function relayShell(
   door.addEventListener("close", (e) => end(e.code, e.reason));
   server.addEventListener("error", () => end(1011, "error"));
   door.addEventListener("error", () => end(1011, "the machine went away"));
-  return new Response(null, { status: 101, webSocket: client });
+  return new Response(null, {
+    status: 101,
+    webSocket: client,
+    ...(protocol === undefined
+      ? {}
+      : { headers: { "Sec-WebSocket-Protocol": protocol } }),
+  });
 }
 
 /**
@@ -4436,6 +4507,7 @@ function putListed(
 export type { SessionRenewed as Renewed, SessionRoleAsk as RoleAsk };
 export {
   openMachine,
+  openTunnel,
   wakeMachine,
   codespaceOf,
   listCodespaces,

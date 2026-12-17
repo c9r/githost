@@ -524,6 +524,29 @@ async function machine(
   );
 }
 
+/**
+ * `GET /codespace/relay` (program#394): `gh codespace ssh`'s tunnel into the agent's codespace, a WebSocket
+ * passed through as it comes. `access.token` is web's claim for no one; `tunnel`, the `connect` tunnel token
+ * gh presented, the only credential. One subrequest.
+ */
+async function codespaceRelay(
+  access: MachineAccess,
+  ref: Account.Ref,
+  tunnel: string,
+): Promise<Response> {
+  return await access.AccountDomain.getByName(accountObjectName(ref)).fetch(
+    "https://account.local/codespace/relay",
+    {
+      method: "GET",
+      headers: {
+        authorization: "Bearer " + access.token,
+        upgrade: "websocket",
+        "x-githost-tunnel": tunnel,
+      },
+    },
+  );
+}
+
 /** `POST /machine/wake`: the agent's machine up for a visit, the agent left asleep. One subrequest. */
 async function wakeMachine(
   access: Client.AccountAccess,
@@ -605,6 +628,7 @@ export {
   codespaceTunnel,
   codespaceAct,
   listCodespaces,
+  codespaceRelay,
   machine,
   wakeMachine,
   getWholeTranscript,

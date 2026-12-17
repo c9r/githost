@@ -899,6 +899,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "GET",
+    path: "/codespace/relay",
+    accepts: [service(FRONTS, "tunnel")],
+    subrequests: 3,
+    summary:
+      "`gh codespace ssh` and `cp` into the agent's codespace (program#394): the Dev Tunnels relay WebSocket gh dials, web's claim for no one, its only credential the `connect` tunnel token in `x-githost-tunnel` (tunnel-token.ts, no calls), for this agent. The machine rule is asked now for the person it names (their organization standing 1; whose login, only on a refusal, 1), and again every five minutes of traffic while it's open; its running session's runner's queue carries it to the door's `tunnel` (1). Recorded as a shell by that person, and its close. 404 for a token that isn't right.",
+  },
+  {
+    aspect: "session",
     method: "POST",
     path: "/codespace/tunnel",
     accepts: [service(["api"], "tunnel")],

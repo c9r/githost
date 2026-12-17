@@ -453,6 +453,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.machine(access, params["op"] ?? "", request);
       case "PUT /machine/file":
         return await SessionDomain.machine(access, "file", request);
+      case "GET /codespace/relay":
+        return await SessionDomain.codespaceRelay(access, request);
       case "POST /machine/wake":
         return await SessionDomain.postMachineWake(access);
       case "GET /codespace":

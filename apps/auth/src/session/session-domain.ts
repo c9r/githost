@@ -16,6 +16,14 @@ async function machine(
   return await SessionOps.openMachine(access, op, request, Date.now());
 }
 
+/** GET /codespace/relay: `gh codespace ssh`'s tunnel into its codespace, on a `connect` tunnel token. */
+async function codespaceRelay(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  return await SessionOps.openTunnel(access, request, Date.now());
+}
+
 /** POST /machine/wake: its machine up for a visit, the agent left asleep. */
 async function postMachineWake(
   access: Account.ContextAccess,
@@ -48,7 +56,11 @@ async function postCodespaceTunnel(
       ? Reflect.get(body, "token")
       : undefined;
   if (typeof token !== "string" || token.length > 1024)
-    throw new HttpError({ status: 422, type: "invalid", message: "token: a tunnel token" });
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "token: a tunnel token",
+    });
   return AccountOps.json(await SessionOps.tunnelOf(access, token));
 }
 
@@ -310,6 +322,7 @@ async function putListed(
 }
 
 export {
+  codespaceRelay,
   getById,
   deleteSession,
   deleteStop,

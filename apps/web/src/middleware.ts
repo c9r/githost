@@ -246,6 +246,9 @@ const handle = async (
   // The docs' header, a server island (components/docs/DocsHeader.astro): signed in, who and the
   // unread count, as on any page; signed out, the reader's header, not a redirect.
   const readerHeader = path === "/_server-islands/DocsHeader";
+  // `gh codespace ssh`'s tunnel into a codespace (pages/-/machine/[op].ts): its credential is the tunnel
+  // token gh presents, never a session, so no sign-in page stands in its way.
+  const tunnel = path === "/-/machine/tunnel";
   // A repository's downloads (raw files, archives): bytes only, so the answer never sets, refreshes
   // or drops a cookie, whatever the session did (plat-d1).
   const download =
@@ -528,6 +531,7 @@ const handle = async (
     !front &&
     !read &&
     !readerHeader &&
+    !tunnel &&
     !scopedSearch
   ) {
     // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
