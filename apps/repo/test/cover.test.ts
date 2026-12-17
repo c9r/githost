@@ -37,6 +37,9 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
+// Tails are off on githost.ai (CoverOps.tails); their planning stays tested here.
+CoverOps.tails.on = true;
+
 const BASE = "1".repeat(40);
 const MAIN = "2".repeat(40);
 const NEXT = "3".repeat(40);
@@ -658,6 +661,29 @@ describe("a clone's cover", () => {
     );
     expect(got.tail.request.scope.keys).toContain(since.key);
     expect(got.tail.request.scope.keys).not.toContain(base.key);
+  });
+
+  it("serves no tail while tails are off: the engine builds the clone the packs since don't stream beside the cover", async () => {
+    await messy(976, []);
+    await baseAndRest(976);
+    const since = pack(976, 3, null, 1);
+    await inRepo(976, (c) => {
+      c.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+        NEXT,
+      );
+      listPack(c.sql, since, 2);
+    });
+    CoverOps.tails.on = false;
+    try {
+      const got = await (
+        await fetchPlan(976, cloneHead(976, [NEXT, BASE]), false)
+      ).json<Record<string, unknown>>();
+      expect(got).not.toHaveProperty("tail");
+      expect(got).not.toHaveProperty("concat");
+    } finally {
+      CoverOps.tails.on = true;
+    }
   });
 
   it("drops the base once its own ref moves away, and the rest beside it, and asks for another base", async () => {

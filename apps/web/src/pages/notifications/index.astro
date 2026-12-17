@@ -128,6 +128,7 @@ const ICON: Record<string, IconName | undefined> = {
   Discussion: "comment",
   RepositoryInvitation: "person",
   OrganizationInvitation: "organization",
+  KeyAsk: "key",
 };
 const KIND: Record<string, string | undefined> = {
   PullRequest: "Pull request",
@@ -139,6 +140,7 @@ const KIND: Record<string, string | undefined> = {
   Discussion: "Discussion",
   RepositoryInvitation: "Invitation",
   OrganizationInvitation: "Invitation",
+  KeyAsk: "Key asked for",
 };
 const numberOf = Inbox.numberOf;
 /** What the subject is: a record file with no number is a file, not an issue. */
@@ -155,6 +157,7 @@ const REASON: Record<string, string> = {
   ci_activity: "CI activity",
   manual: "subscribed",
   invitation: "invited",
+  key_ask: "asks you for a key",
   subscribed: "watching",
   reply: "replied to your answer",
 };
