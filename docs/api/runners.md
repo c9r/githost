@@ -400,6 +400,11 @@ owner's Claude usage limit says `waiting_until`: nothing wakes it before then, a
 then to carry on. Whoever made the agent hears each of these as it happens, and again when the agent
 is back at work.
 
+A session under Remote Control says `remote_control: true` once its runner has said its link, and its
+timeline has a `remote-control` moment each time the link is new (a resume that couldn't reattach
+makes one). `remote_control_url`, the `https://claude.ai/code/…` link itself, is there only for the
+person whose Claude login it runs on, the one person it opens for; it's null for everyone else.
+
 A **running** session that nothing is taking deliveries for isn't woken: its plugin has died or
 never loaded. Its compact state reads `unheard` (and the session `unheard_since`) until
 something takes its deliveries again or the session next moves, sleeping, waking or stopping.
@@ -417,7 +422,7 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 | `POST /api/runner/jobs/take` `{"wait": s}`                                  | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                                                                                                                                                                                                                                                                           |
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                                | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `POST /api/runner/sessions/<id>/state` `{"state", "why"?, "until"?}`        | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`). Asleep with `until` (ms) and no `why`: its turn met its owner's Claude usage limit, which resets then. githost doesn't wake it before `until`, wakes it then to carry on, and tells whoever made it once.                                                                                                                                                                       |
-| `POST /api/runner/report` `{"sessions", "folders", "disk_free", "budgets"}` | `{"stop", "unknown"}`: the reconcile, below.                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `POST /api/runner/report` `{"sessions", "folders", "disk_free", "budgets"}` | `{"stop", "unknown"}`: the reconcile, below. Each session is `{"session", "agent", "state", "native_id"?, "why"?, "remote_control_url"?}`.                                                                                                                                                                                                                                                                                                                                                            |
 | `POST /api/runner/sessions/<id>/token`                                      | `{"token", "expires_at"}`: the session's token for the next hour, [below](#session-tokens).                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `PUT /api/runner/sessions/<id>/transcript?offset=N[&final=1]` (raw bytes)   | `{"bytes", "final"}`: an append to the session's transcript, [below](#transcripts).                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
@@ -445,7 +450,11 @@ Jobs come in order, one at a time per agent, so a stop never overtakes its start
 others. A lease that lapses offers the job again; after ten leases without an answer it fails.
 
 **Answers.** An ack is `{"ok", "native_id"?, "workdir"?, "error"?, "kept"?: [{"repo", "url"?, "ref"?,
-"sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}, "resumed"?, "why"?}`. A resume's ack says
+"sha"?, "result"?: "nothing"|"skipped"|"failed", "notes"?}], "swept"?: [{"pid", "command"}], "reclaimed"?: {"bytes", "path"}, "resumed"?, "why"?, "remote_control_url"?}`.
+A start, resume, fresh or wake under Remote Control says its link in `remote_control_url` when it has
+one: only `https://claude.ai/code/<id>`, `<id>` letters, digits, `_` and `-`; anything else is dropped.
+A link that comes later goes on the report's entry for the session, the same field, on every report
+while it has one: githost tells only a new one. A resume's ack says
 whether it resumed (`resumed`) and, when not, `why` (at most 500 characters). A kept entry's `url`
 is the repository's clone URL the runner pushed to; githost keeps its `owner/name` as the entry's
 `repository`, and nothing else of it. A start, resume or

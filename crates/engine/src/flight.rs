@@ -943,7 +943,6 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
 /// `prepare` fails the flight, as a busy gate does, and its followers hear why. A joiner runs no
 /// `prepare`: the flight it joins was prepared by its leader. A joiner's wait for the admission
 /// (its plan's cap, and 5 s) counts the leader's `prepare` too.
-#[cfg_attr(not(test), expect(dead_code, reason = "plat-pack's flight-first calls it for a cover's fill; drop this then"))]
 pub(crate) fn begin_after(plan: Plan, prepare: impl FnOnce() -> Res<()>) -> Res<Start> {
     start(plan, prepare).map_err(|e| match e {
         Refused::Busy(b) => b.into(),

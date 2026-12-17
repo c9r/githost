@@ -481,7 +481,7 @@ describe("a start's pick", () => {
   it("runs an agent under Remote Control only at the word of the person whose login it is, until a person turns it off", async () => {
     await world();
     await storeRunner("person", false);
-    // The login's person may start agents on the person's laptop, as the person would allow.
+    // The administrator may start agents on the person's laptop, as the person would allow.
     await runInDurableObject(stubOf("person"), (_i, state) => {
       RunnerSql.changeAllowed(
         state.storage.sql,
@@ -505,9 +505,10 @@ describe("a start's pick", () => {
       remoteControl: true,
     };
     // The agent answers to its owner, so the login is theirs. The administrator
+    // may start it, on its runner's list, but the login isn't theirs to put on it.
     const byOwner = await call(
       "agent",
-      await seal("person"),
+      await seal("admin"),
       "POST",
       "/session",
       body,
@@ -516,7 +517,7 @@ describe("a start's pick", () => {
     expect(field(byOwner.body, "type")).toBe(
       "remote-control-login-person-only",
     );
-    const bad = await call("agent", await seal("admin"), "POST", "/session", {
+    const bad = await call("agent", await seal("person"), "POST", "/session", {
       ...body,
       remoteControl: "yes",
     });
@@ -543,7 +544,7 @@ describe("a start's pick", () => {
       ).body;
     const started = await call(
       "agent",
-      await seal("admin"),
+      await seal("person"),
       "POST",
       "/session",
       body,
@@ -555,10 +556,10 @@ describe("a start's pick", () => {
     // Who turned it on, for the Claude login store's check on every call.
     expect(await ends()).toMatchObject({
       remoteControl: true,
-      remoteControlBy: ACCOUNTS.admin,
+      remoteControlBy: ACCOUNTS.person,
     });
     // A renew that says nothing keeps it, whoever asks.
-    const kept = await call("agent", await seal("person"), "POST", "/session", {
+    const kept = await call("agent", await seal("admin"), "POST", "/session", {
       ...body,
       fresh: true,
       remoteControl: undefined,
@@ -568,8 +569,8 @@ describe("a start's pick", () => {
       kind: "fresh",
       agent: { remote_control: true },
     });
-    // Off spends nothing: the owner turns it off.
-    const off = await call("agent", await seal("person"), "POST", "/session", {
+    // Off spends nothing: another person who may start it turns it off.
+    const off = await call("agent", await seal("admin"), "POST", "/session", {
       ...body,
       fresh: true,
       remoteControl: false,

@@ -482,6 +482,109 @@ describe("closes #n", () => {
     expect(out).toEqual({ state: "closed", by: OWNER, pull: "open" });
   });
 
+  it("closes what a squashed pull's own commits name, credited to its merger with the squash commit, and reads only the pull's (githost#18)", async () => {
+    const H1 = "1".repeat(40);
+    const H2 = "2".repeat(40);
+    const S = "5".repeat(40);
+    const calls: LogParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const described = issue(plain, "Named by the description");
+      const committed = issue(plain, "Named by a commit of the pull");
+      const before = issue(plain, "Named on the branch before");
+      const pull = PullsOps.openPull(
+        plain,
+        acting(PERSON, "write"),
+        {
+          create: {
+            title: "Fix it",
+            body: "Closes #" + String(described),
+            head: { ref: "fix", oid: H2, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      PullsSql.update(plain.context.sql, {
+        number: pull,
+        merged: {
+          at: T0,
+          by: { accountId: OWNER, ownerId: null },
+          oid: S,
+          method: "squash",
+        },
+      });
+      // main: A; the pull: A ← H1 ← H2; squashed onto A as S, whose message is the pull's title.
+      const access = withLog(
+        plain,
+        [
+          { ...commitOf(S, "Fix it (#" + String(pull) + ")"), parents: [A] },
+          { ...commitOf(H2, "Tidy up"), parents: [H1] },
+          {
+            ...commitOf(H1, "Fixes #" + String(committed)),
+            parents: [A],
+          },
+          commitOf(A, "Fixes #" + String(before)),
+        ],
+        calls,
+      );
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      access.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'issues/closes'",
+      );
+      move(access, PERSON, "refs/heads/main", A, S);
+      for (let i = 0; i < 10; i += 1) {
+        const [row] = access.context.sql
+          .exec<{ id: number; type: string; payload: string }>(
+            "SELECT messageId AS id, type, payload FROM actor_queue WHERE type IN ('issues/closes', 'issues/pull-closes') ORDER BY messageId LIMIT 1",
+          )
+          .toArray();
+        if (row === undefined) break;
+        access.context.sql.exec(
+          "DELETE FROM actor_queue WHERE messageId = ?",
+          row.id,
+        );
+        if (row.type === "issues/closes")
+          await IssuesClosing.closesStep(
+            access,
+            JSON.parse(row.payload) as IssuesClosing.ClosesMessage,
+            T0 + 10,
+          );
+        else
+          await IssuesClosing.pullClosesStep(
+            access,
+            JSON.parse(row.payload) as IssuesClosing.PullClosesMessage,
+            T0 + 10,
+          );
+      }
+      const closed = (n: number) =>
+        access.context.sql
+          .exec<{ actor: number | null; data: string }>(
+            "SELECT actor_id AS actor, data FROM issue_events WHERE number = ? AND json_extract(data, '$.event') = 'closed'",
+            n,
+          )
+          .toArray()
+          .map((r): [number | null, unknown] => [r.actor, JSON.parse(r.data)]);
+      return {
+        described: closed(described),
+        committed: closed(committed),
+        before: IssuesSql.selectRow(access.context.sql, before)?.state,
+        pull,
+      };
+    });
+    const event = {
+      event: "closed",
+      stateReason: "completed",
+      commitOid: S,
+      pull: out.pull,
+    };
+    expect(out.described).toEqual([[OWNER, event]]);
+    expect(out.committed).toEqual([[OWNER, event]]);
+    // What the branch already had isn't the pull's: hidden from the walk.
+    expect(out.before).toBe("open");
+    expect(calls.at(-1)).toMatchObject({ start: [H2], hide: [A] });
+  });
+
   it("leaves a range being read as it is: a push meanwhile is a range of its own", async () => {
     const calls: LogParams[] = [];
     const out = await withCollab(async (plain) => {

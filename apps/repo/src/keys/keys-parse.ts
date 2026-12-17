@@ -82,10 +82,10 @@ const parsePurge = (body: Body): Keys.PurgeBody => ({
 
 /** What every write from Repo carries: only its claim reaches these routes, so who is as it said. */
 function parseWrite(body: Body): Keys.Write {
-  const { actor } = body;
-  if (!isObject(actor) || !isObject(actor.by) || !isInt(actor.by.id))
+  const actor = Audit.parseActor(body.actor);
+  if (actor === null || actor.by === null)
     return contract("actor must say who is acting");
-  return { ...parseOwner(body), actor: actor as unknown as Audit.Actor };
+  return { ...parseOwner(body), actor };
 }
 
 type Saved = Omit<Keys.SaveBody, keyof Keys.Write>;

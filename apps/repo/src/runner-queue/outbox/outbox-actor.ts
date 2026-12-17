@@ -103,6 +103,7 @@ async function receiveSend(context: Ctx.Context): Promise<void> {
     nativeId: m.nativeId,
     workdir: m.workdir,
     until: m.until,
+    remoteControlUrl: m.remoteControlUrl,
     kept:
       m.kept?.map((k) => ({
         repo: k.repo,

@@ -18,6 +18,7 @@ interface IssuesSweepMessage {
 type IssuesMessage =
   | IssuesSweepMessage
   | IssuesClosing.ClosesMessage
+  | IssuesClosing.PullClosesMessage
   | IssuesXref.Message;
 
 /**
@@ -58,6 +59,12 @@ function receiveIssuesMessage(
         message,
         Date.now(),
       );
+    case "issues/pull-closes":
+      return IssuesClosing.pullClosesStep(
+        { context: access.context, claims: undefined, iss: undefined },
+        message,
+        Date.now(),
+      );
     case "issues/xref-out":
       return IssuesXref.outStep(access.context, message, Date.now());
     case "issues/xref-send":
@@ -77,6 +84,12 @@ const issuesPolicies: Queue.Policies<IssuesMessage> = {
     why: "A page of a default-branch move's commits read for closing keywords (issues-closing.ts): ordered after the move, and paged so no step grows with the push. Its range row is its record; a failed read is counted and retried, and a range that keeps failing is dropped, logged. Lost, the issues it names would stay open.",
     // The engine's log, the directory's owner login, and canStill when a folder's Project holds one.
     cost: 4,
+  },
+  "issues/pull-closes": {
+    kind: "must-not-be-lost",
+    why: "A page of a squash-merged pull's own commits read for closing keywords (issues-closing.ts), which the squash commit doesn't carry: queued by the closing pass in its transaction, a page a step, PULL_COMMITS_MAX in all. A failed read is retried. Lost, the issues those commits name would stay open.",
+    // A fork head's loan, the engine's log, the directory's owner login, and canStill for a folder's Project.
+    cost: 5,
   },
 };
 

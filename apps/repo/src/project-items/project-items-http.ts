@@ -136,13 +136,16 @@ async function routeProjectItems(
   switch (route.method + " " + route.path) {
     case "POST /project-items/:number(\\d+)": {
       const m = await membershipOf(request);
-      // Until the cutover turns issue files into issues, a file is no item (product-head's wording).
-      if (RecordNumbers.fileAt(sql, number()) !== undefined)
+      // An issue file isn't an item until it's imported as an issue: its front matter and an item's
+      // Status would disagree (projects-ux's wording, product-head agreed).
+      const file = RecordNumbers.fileAt(sql, number());
+      if (file !== undefined)
         throw new HttpError({
           status: 422,
           type: "validation",
           message:
-            "issue files can't be Project items; it becomes an issue at the cutover",
+            file.path +
+            " is an issue file that isn't imported yet; once it is, add it as an issue",
         });
       const answer = await can(
         access,
