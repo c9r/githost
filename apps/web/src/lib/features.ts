@@ -144,7 +144,10 @@ export const FEATURES: readonly Section[] = [
         "using/agents",
       ],
       ["Run agents on your own computers", "using/agents"],
-      ["Run them on ours, with your own Claude key", "using/agents#give-it-work"],
+      [
+        "Run them on ours, with your own Claude key",
+        "using/agents#give-it-work",
+      ],
       ["Let an agent use a key it never sees", "using/keys"],
       ["Stop an agent, or take back its access", "using/agents"],
     ],
