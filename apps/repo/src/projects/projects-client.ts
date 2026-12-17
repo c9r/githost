@@ -261,8 +261,83 @@ async function deleteItem(
   ).text();
 }
 
+/**
+ * githost's own: `PUT /folder` (the Project becomes the board of folder `path` in `repoId`) or
+ * `DELETE /folder` (null). The web and the cutover's import call it; GitHub has no such field.
+ */
+async function setFolder(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  to: { readonly repoId: number; readonly path: string } | null,
+): Promise<Projects.ProjectVal> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      to === null ? "DELETE" : "PUT",
+      "/folder",
+      to ?? undefined,
+    )
+  ).json<Projects.ProjectVal>();
+}
+
+async function listViews(
+  access: Projects.ProjectAccess,
+  projectId: number,
+): Promise<Projects.FramedViews> {
+  return (
+    await callProject(access, projectId, "GET", "/views")
+  ).json<Projects.FramedViews>();
+}
+
+async function getView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "GET", "/views/" + seg(number))
+  ).json<Projects.FramedView>();
+}
+
+async function createView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  c: Projects.ViewCreate,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "POST", "/views", c)
+  ).json<Projects.FramedView>();
+}
+
+async function patchView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  p: Projects.ViewPatch,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "PATCH", "/views/" + seg(number), p)
+  ).json<Projects.FramedView>();
+}
+
+async function deleteView(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+): Promise<Projects.FramedView> {
+  return (
+    await callProject(access, projectId, "DELETE", "/views/" + seg(number))
+  ).json<Projects.FramedView>();
+}
+
 export type { ItemWrite };
 export {
+  createView,
+  deleteView,
+  getView as view,
+  listViews as views,
+  patchView,
   addDraft,
   addItem,
   changed,
@@ -281,4 +356,5 @@ export {
   patchField,
   patchItem,
   patchProject as patch,
+  setFolder,
 };

@@ -396,6 +396,18 @@ describe("POST /repos", () => {
       tenant,
     );
     expect(again.status).toBe(422);
+    // GitHub's answer, which a fork into a taken name gives too (docs/api/releases.md).
+    expect(Reflect.get(Object(again.body), "message")).toBe(
+      "Repository creation failed.",
+    );
+    expect(Reflect.get(Object(again.body), "errors")).toEqual([
+      {
+        resource: "Repository",
+        field: "name",
+        code: "custom",
+        message: "name already exists on this account",
+      },
+    ]);
 
     const deletedAt = Date.UTC(2026, 11, 1);
     await env.directory

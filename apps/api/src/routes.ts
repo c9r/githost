@@ -895,6 +895,24 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, layout, filter?, visible_fields?, sort_by?, group_by?, vertical_group_by?}: 201 the view (a writer's): the directory (1), the Project's POST /views (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/users/:user_id/projectsV2/:project_number/views",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "As the org's, the owner named by id as GitHub's path does (a login works too): the owner's login and the Project from the directory (2), the Project (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
@@ -3998,7 +4016,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "A page of the repository's comments, oldest first: rest listRepoComments (≤3). Link rel=next.",
+      "A page of the repository's comments, numbered issues' then issue files', oldest first, `since` keeping those changed at or after it: rest listRepoComments (≤3). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -4636,6 +4654,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{turns}: the agent's own report of what its harness used: the agent (1), auth's POST /session/usage (1), which admits only the agent itself, with a session token only that session's.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/sessions/:session_id/web-session",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{next?}: a one-time URL (60 s) that signs the caller's container browser in as the agent, for pages only (docs/api/runners.md): auth's POST /browser/code at its own Account (1), which admits only the agent on that session's token while the session runs. 201 {url, expires_at}.",
   },
   {
     aspect: "principals",

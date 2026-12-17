@@ -5,9 +5,12 @@ import { describe, it } from "node:test";
 import {
   Admission,
   buildWeight,
+  endsFlight,
+  FlightHolds,
   fitsReader,
   READER_MEMORY,
   readerBudget,
+  watchingFollow,
 } from "../src/reader-admission.ts";
 
 /** Timers the test fires by hand. */
@@ -90,5 +93,96 @@ void describe("reader admission", () => {
   void it("budgets a reader's memory less the shared caches and a tenth", () => {
     assert.equal(readerBudget(128 * 2 ** 20), 0);
     assert.ok(readerBudget(READER_MEMORY) < READER_MEMORY);
+  });
+});
+
+void describe("a flight's room", () => {
+  void it("is held from the head until the flight ends, and given back once", () => {
+    const t = manualTimers();
+    const holds = new FlightHolds(600_000, t.timer);
+    let released = 0;
+    holds.hold("a", () => (released += 1));
+    assert.deepEqual(holds.flights(), ["a"]);
+    assert.equal(released, 0);
+    holds.end("a");
+    holds.end("a");
+    assert.equal(released, 1);
+    assert.deepEqual(holds.flights(), []);
+    t.fire();
+    assert.equal(released, 1, "the cap's timer was cancelled");
+  });
+
+  void it("goes back at the cap when no follow sees the end", () => {
+    const t = manualTimers();
+    const holds = new FlightHolds(600_000, t.timer);
+    let released = 0;
+    holds.hold("a", () => (released += 1));
+    t.fire();
+    assert.equal(released, 1);
+    assert.deepEqual(holds.flights(), []);
+  });
+
+  void it("is held once for a flight two requests share: the second's room goes back at once", () => {
+    const t = manualTimers();
+    const holds = new FlightHolds(600_000, t.timer);
+    const back: string[] = [];
+    holds.hold("a", () => back.push("first"));
+    holds.hold("a", () => back.push("second"));
+    assert.deepEqual(back, ["second"]);
+    holds.end("a");
+    assert.deepEqual(back, ["second", "first"]);
+  });
+
+  void it("ends at done, inline or failed, and at nothing else", () => {
+    assert.ok(endsFlight('{"done":true,"total":9,"trailer":"x","parts":1}'));
+    assert.ok(endsFlight('{"inline":"UEFDSw==","total":4,"trailer":"x"}'));
+    assert.ok(endsFlight('{"failed":true,"reason":"r"}'));
+    for (const line of [
+      '{"stored":3}',
+      '{"progress":{"written":1}}',
+      "{}",
+      "",
+      "not json",
+      "[1]",
+    ])
+      assert.ok(!endsFlight(line), line);
+  });
+
+  void it("looks only at a line's start, however long an inline line is", async () => {
+    const big = "A".repeat(1_400_000);
+    const text = `{"stored":0}\n{"inline":"${big}","total":4,"trailer":"x"}\n`;
+    const bytes = new TextEncoder().encode(text);
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < bytes.length; i += 1000)
+          c.enqueue(bytes.slice(i, i + 1000));
+        c.close();
+      },
+    });
+    let ends = 0;
+    const out = await new Response(
+      watchingFollow(body, () => (ends += 1)),
+    ).text();
+    assert.equal(out.length, text.length);
+    assert.equal(ends, 1);
+  });
+
+  void it("passes a follow through unchanged, and sees its end across chunks, once", async () => {
+    const text =
+      '{"stored":0}\n{}\n{"done":true,"total":9,"trailer":"x","parts":1}\n';
+    const bytes = new TextEncoder().encode(text);
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < bytes.length; i += 7)
+          c.enqueue(bytes.slice(i, i + 7));
+        c.close();
+      },
+    });
+    let ends = 0;
+    const out = await new Response(
+      watchingFollow(body, () => (ends += 1)),
+    ).text();
+    assert.equal(out, text);
+    assert.equal(ends, 1);
   });
 });
