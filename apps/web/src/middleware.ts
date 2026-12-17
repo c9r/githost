@@ -647,7 +647,7 @@ function timedToTheEnd(
   const headersMs = Date.now() - budget.began;
   // Once: at the body's end, or when the viewer gave up on it first (the slowest pages).
   let logged = false;
-  const log = (abandoned: boolean): void => {
+  const log = (abandoned: boolean, failed = false): void => {
     if (logged) return;
     logged = true;
     // A line that can't be made or written costs the page nothing: it's answered either way.
@@ -661,6 +661,7 @@ function timedToTheEnd(
             headersMs,
             doneMs: Date.now() - budget.began,
             ...(abandoned ? { abandoned: true } : {}),
+            ...(failed ? { failed: true } : {}),
           },
           budget.took,
         ),
@@ -673,7 +674,11 @@ function timedToTheEnd(
   const reader = res.body.getReader();
   const body = new ReadableStream<Uint8Array>({
     async pull(out) {
-      const { done, value } = await reader.read();
+      // A page that fails while it streams is one to time too: logged, then failed as before.
+      const { done, value } = await reader.read().catch((e: unknown) => {
+        log(false, true);
+        throw e;
+      });
       if (done) {
         log(false);
         out.close();

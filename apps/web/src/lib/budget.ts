@@ -158,6 +158,8 @@ export function timingLine(
     readonly doneMs: number;
     /** The viewer left before the body ended: `doneMs` is when. */
     readonly abandoned?: true;
+    /** The page failed while its body streamed. */
+    readonly failed?: true;
   },
   took: readonly Took[],
 ): string {
