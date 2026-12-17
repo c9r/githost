@@ -51,6 +51,7 @@ import {
   jobStart,
   runnerSecret,
 } from "./runner-start.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Where the runner listens inside its Container (crates/runner's Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
@@ -422,3 +423,6 @@ export class JobDomain extends DurableObject<EngineEnv> {
     };
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(JobDomain);

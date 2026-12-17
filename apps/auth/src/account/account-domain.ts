@@ -74,6 +74,7 @@ import * as Account from "./account.ts";
 import * as AccountActor from "./account-actor.ts";
 import * as AccountOps from "./account-ops.ts";
 import * as AccountSql from "./account-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -821,5 +822,8 @@ const exists = (): HttpError =>
     type: "constructed",
     message: "This account is already constructed",
   });
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(AccountDomain);
 
 export { AccountDomain, alarmSubrequests };

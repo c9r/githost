@@ -22,6 +22,7 @@ import { readObject } from "../tenant/tenant-parse.ts";
 import * as Network from "./network.ts";
 import { NETWORK_ROUTES } from "./network-routes.ts";
 import * as NetworkSql from "./network-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 const NETWORK_SEAL = { iss: ["repo"], purpose: "network" } as const;
 
@@ -95,5 +96,8 @@ class NetworkDomain extends DurableObject<Env> {
     });
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(NetworkDomain);
 
 export { NetworkDomain };
