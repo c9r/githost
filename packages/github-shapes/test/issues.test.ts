@@ -266,6 +266,25 @@ void describe("issue files", () => {
 });
 
 void describe("issue comments", () => {
+  void it("names the program a person wrote through as GitHub's performed_via_github_app (githost#112)", () => {
+    const via = commentShape(s, {
+      ...comment,
+      author: { ...OWNER, via: "Agent Programs" },
+    });
+    assert.equal(via.user.login, "acme");
+    assert.deepEqual(via.performed_via_github_app, {
+      slug: "agent-programs",
+      name: "Agent Programs",
+      owner: via.user,
+    });
+    assert.equal(commentShape(s, comment).performed_via_github_app, null);
+    assert.equal(
+      issueShape(s, { ...issue, author: { ...OWNER, via: "ci" } })
+        .performed_via_github_app?.name,
+      "ci",
+    );
+  });
+
   void it("shapes the fixture comment, an agent's, with its owner", () => {
     const j = commentShape(s, comment);
     assert.equal(j.id, 1);

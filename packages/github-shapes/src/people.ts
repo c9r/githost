@@ -29,12 +29,21 @@ export interface ActorFacts {
 }
 
 /**
- * Ours, beside `user`: the program a person did it through, their personal token's name then
- * ("c9r via agent-programs", githost#112); null for what they did themselves, and for an agent's.
- * A plain name, never a GitHub App object: there's no App behind it.
+ * GitHub's `performed_via_github_app`, beside `user`: the program a person did it through, as GitHub
+ * names an app acting for a user ("c9r via agent-programs", githost#112). githost's program is the
+ * person's personal token, named for it, so the app is what's known of it: its name then, a slug
+ * of that name, and the person as its owner. null for what they did themselves, and for an agent's.
  */
-export function viaOf(a: ActorFacts): string | null {
-  return a.via ?? null;
+export function performedVia(s: Shaping, a: ActorFacts) {
+  if (a.via === undefined) return null;
+  return {
+    slug: a.via
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, ""),
+    name: a.via,
+    owner: actor(s, { accountId: a.accountId, ownerId: a.ownerId }),
+  };
 }
 
 /** Issues.ReachMark: an agent a comment or review asked to look now. */

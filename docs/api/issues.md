@@ -292,6 +292,13 @@ REST, GitHub's routes under `/api/v3/repos/:owner/:repo/issues` serve them
 Each issue file is open or closed, and in its column, by its own project's schema, as the board
 reads it: a subproject whose schema closes at `shipped` is closed there.
 
+**Done through a program: `performed_via_github_app`.** A person's issue, comment, review or review
+comment made with a personal token carries GitHub's `performed_via_github_app`: the token's name
+then as the app's `name` (and a `slug` of it), and the person as its `owner`. The page shows it as
+GitHub does, "c9r via agent-programs". It's null for what the person did themselves (signed in,
+through their own Claude login, or with gh's device flow) and for an agent's, which is its own
+account. Only those three fields are known: githost's program is a token, not a registered app.
+
 **Whether a mention was heard (ours).** A comment that mentions agents carries `mentioned`: each
 agent it mentions, in mention order, with `read_at` and `read_in: {session, at}` once that agent's
 session took in the delivery that carried the mention, and both null until then. They mean what

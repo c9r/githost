@@ -210,7 +210,7 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
   "expires_at"?: ISO | null}` →
   `201` the token, with `"token"` shown once. `name` is required, at most 100 characters and without a `/`: it says
   what the token is for, and what a person does with it is shown as that program's, for them
-  ("agent-programs, for mona", with `via` beside the author in the API). A token from gh's device
+  ("agent-programs, for mona"; `performed_via_github_app` in the API, [Issues](issues.md#reading-and-writing-issues)). A token from gh's device
   flow is the person's own hands, and what's done with it shows as theirs alone. Permissions: `contents`, `issues`,
   `pull_requests`, `checks`, `actions`, `secrets`, `variables`, `repository_hooks`, `administration`, `metadata`,
   `workflows` (write only; [Workflows](#workflows)).
