@@ -33,28 +33,13 @@ import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as name
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
-import * as SaidClient from "@githost/repo/said-client";
-import Said from "../../../../components/standing/Said.astro";
+import OnIt from "../../../../components/collab/OnIt.astro";
+import { onIt } from "../../../../lib/repo/on-it";
 import { commitPath, issuePath, newIssuePath, plural, pullPath, repoParam, repoPath } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
 import { linkedPulls } from "../../../../lib/linked";
 import TitleText from "../../../../components/TitleText.astro";
-
-/** What agents said on this issue: how many are read, and how many agents are shown. */
-const SAID_READ = 30;
-const SAID_SHOWN = 4;
-/** Each agent's newest status on the issue, newest first, never a removed one. */
-function onIt(list: { readonly statuses: readonly { readonly agentId: number; readonly at: number; readonly text: string; readonly assuming: readonly string[]; readonly removed: unknown }[] } | null) {
-  const seen = new Set<number>();
-  return (list?.statuses ?? [])
-    .filter((x) => {
-      const newest = !seen.has(x.agentId);
-      seen.add(x.agentId);
-      return newest && x.removed === null && x.text !== "";
-    })
-    .slice(0, SAID_SHOWN);
-}
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
@@ -93,8 +78,7 @@ const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER))
 const data = await load(Astro, async () => {
   const [page, said] = await Promise.all([
     onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter })),
-    // The page stands without them: a refusal or a failure leaves the section out.
-    onRepo(s, "repo issue statuses", (a) => SaidClient.list(a, found.repoId, { of: { kind: "issue", number: num }, before: null, limit: SAID_READ })).catch(() => null),
+    onIt(s, found.repoId, { number: num }),
   ]);
   if (page.issue.isPull) return pullPath(name, num);
   // An issue file's number: the file's page, drawn here at its number, as a numbered issue's is.
@@ -105,7 +89,7 @@ const data = await load(Astro, async () => {
   const byMilestone = menuQ.milestones === menuQ.labels ? byLabel : byOther;
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
   const [who, html, readable] = await Promise.all([
-    named(s, [...issueIds(page.issue), ...timelineIds(page.timeline), ...onIt(said).map((x) => x.agentId)]),
+    named(s, [...issueIds(page.issue), ...timelineIds(page.timeline), ...said.map((x) => x.agentId)]),
     bodies(s, place, [page.issue.body, ...comments.map((c) => c.body)]),
     readableNames(s, sourceRepoIds(page.timeline, found.repoId)),
   ]);
@@ -117,7 +101,7 @@ const data = await load(Astro, async () => {
     readable,
     html: new Map(comments.map((c, i): [number, string | undefined] => [c.commentId, html[i + 1]])),
     issueHtml: html[0],
-    said: onIt(said),
+    said,
   };
 });
 if (data instanceof Response) return data;
@@ -216,20 +200,7 @@ const open = issue.state === "open";
           </div>
         </div>
       )}
-      {data.said.length > 0 && (
-        <section class="on-it" aria-labelledby="on-it-h">
-          <h2 id="on-it-h" class="on-it-h">What they say they're on</h2>
-          <ul class="on-it-list">
-            {data.said.map((x) => (
-              <li>
-                <Said agent={data.who(x.agentId)} text={x.text} at={x.at}>
-                  {x.assuming.length > 0 && <p class="on-it-assuming"><span class="muted">Assuming:</span> {x.assuming.join("; ")}</p>}
-                </Said>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <OnIt said={data.said} who={data.who} />
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     </header>
 
@@ -256,7 +227,11 @@ const open = issue.state === "open";
             <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
             <Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} />
           </div>
-        ) : <Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} />)}
+        ) : (
+          // Signed out, "Sign in to comment" keeps the gutter too, so the rail ends at the last
+          // comment rather than running through it.
+          <div class="gutter-item"><span class="gutter-mark" aria-hidden="true"></span><Composer noun="issue" state={issue.state} reason={issue.state_reason} can={can} here={{ kind: "issue", repo: name, number: issue.number }} /></div>
+        ))}
       </div>
       <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} family types={data.page.types.map((t) => ({ name: t.name, description: t.description }))} assignees={people.items} can={can.can_label} menus={menusOf({ labels, milestones, assignees: people }, menuQ)}>
         <SideLinked repo={name} pulls={pulls} owners={owners} />
@@ -267,11 +242,3 @@ const open = issue.state === "open";
     </div>
   </div>
 </Layout>
-<style>
-  /* Who is on it, in their own words: under the title, before the conversation, quiet enough that the
-     words lead. Each agent's newest status that named this issue, with its age. */
-  .on-it { display: grid; gap: var(--space-2); }
-  .on-it-h { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); }
-  .on-it-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); max-width: 48rem; }
-  .on-it-assuming { font-size: var(--text-sm); overflow-wrap: anywhere; }
-</style>
