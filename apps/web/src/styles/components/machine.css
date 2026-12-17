@@ -837,3 +837,12 @@
   margin: var(--space-8) auto;
   color: var(--fg-muted);
 }
+
+/* Who a shell acts as: quiet, but always there where the shell opens. */
+.mc-term-as {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  border-bottom: 1px solid var(--border-muted);
+}

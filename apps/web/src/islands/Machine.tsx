@@ -811,9 +811,7 @@ function Open({
             <Ico name="terminal" />
             Shell
           </span>
-          <span className="mc-dock-k">
-            a shell of your own in its codespace
-          </span>
+          <span className="mc-dock-k">commands act as {short}</span>
           <kbd>Ctrl</kbd>
           <kbd>`</kbd>
         </button>

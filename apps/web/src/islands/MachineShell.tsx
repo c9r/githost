@@ -94,6 +94,7 @@ export default function MachineShell({
     <section
       className={`mc-term${full ? " full" : ""}`}
       aria-label={`Shell in ${short}’s codespace`}
+      aria-describedby="mc-term-as"
     >
       <div className="mc-term-h">
         {shells.length > 1 ? (
@@ -138,6 +139,9 @@ export default function MachineShell({
           <Ico name={full ? "screen-normal" : "screen-full"} />
         </button>
       </div>
+      <p className="mc-term-as" id="mc-term-as">
+        Commands here act as {short}, with its keys and secrets.
+      </p>
       {shells.map((n) => (
         <Shell
           key={n}
