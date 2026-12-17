@@ -315,7 +315,10 @@ anything:
 - **What's live shows most of it.** Each live Worker's version carries the commit it came from. The
   commit being deployed must contain every destructive migration (a migration whose SQL drops or renames
   a table or column, or deletes rows) that any of those commits has. A live commit that neither the
-  checkout nor origin has is said loudly and left unchecked.
+  checkout nor origin has is said loudly and left unchecked. A fix cherry-picked onto what's live counts
+  by path, so main is refused until the change that carries its migration lands there too. A migration
+  the pattern matches but earlier code reads as before (a rebuild with the same columns) can be listed in
+  `config/rollback-floor.ts`'s `readable`, with why.
 - **The rest is declared,** in `config/rollback-floor.ts`: a commit every deploy must contain. It covers
   what no live Worker shows: a destructive migration that was applied and then rolled back. Whoever
   deploys a destructive migration to githost.ai moves the floor to that commit once it has held, in a

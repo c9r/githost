@@ -577,10 +577,16 @@ step("The rollback floor");
       // Not there yet: nothing of it is live to go below.
     }
   }
-  const problems = liveFloorProblems(git, here, tags, (l) => say(`  ${l}`));
+  const problems = liveFloorProblems(
+    git,
+    here,
+    tags,
+    (l) => say(`  ${l}`),
+    ROLLBACK_FLOOR.readable,
+  );
   if (problems.length > 0)
     fail(
-      `nothing was uploaded: this commit is below what's live.\n  ${problems.join("\n  ")}`,
+      `nothing was uploaded: this commit is below what's live.\n  ${problems.join("\n  ")}\nDeploy a commit that has them (land the change that carries them on main, or base the branch on what's live). Only if earlier code reads such a migration's tables as before, list it in config/rollback-floor.ts's readable, saying why.`,
     );
   say(
     `  ${here.slice(0, 12)} holds ${ROLLBACK_FLOOR.commit.slice(0, 12)} and every destructive migration of the ${new Set(tags.map((t) => t.tag)).size} live commit(s)`,

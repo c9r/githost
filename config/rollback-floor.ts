@@ -25,4 +25,10 @@ export const ROLLBACK_FLOOR = {
   ],
   /** Who moved it here, and when. */
   moved: "sh-branch, 2026-12-17, from STATUS's prose (sh-cfdeploy's 17f0fb9ba)",
-} as const;
+  /**
+   * Migrations the live-floor check matches but that earlier code still reads as before (a rebuild
+   * with the same columns, say), by path, each with who judged it and why. A deploy going below one
+   * isn't refused for it. For a refusal that's wrong; never to hurry past one that's right.
+   */
+  readable: [] as readonly { path: string; why: string }[],
+};

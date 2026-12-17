@@ -101,6 +101,8 @@ export function contains(
 export interface Floor {
   commit: string;
   migrations: readonly string[];
+  /** Destructive by the pattern, judged readable by earlier code: the live-floor check passes them. */
+  readable: readonly { path: string; why: string }[];
 }
 
 /** Why `sha` is below `floor`, or undefined when it holds it. Fetches origin once if the floor is unknown. */
@@ -177,6 +179,7 @@ export function liveFloorProblems(
   sha: string,
   live: readonly LiveTag[],
   notes: (line: string) => void,
+  readable: readonly { path: string; why: string }[] = [],
 ): string[] {
   const problems: string[] = [];
   const byCommit = new Map<string, string[]>();
@@ -207,7 +210,7 @@ export function liveFloorProblems(
     if (contains(git, commit, sha) === true) continue;
     const have = pathsIn(git, sha);
     const missing = destructiveMigrations(git, commit).filter(
-      (p) => !have.has(p),
+      (p) => !have.has(p) && !readable.some((r) => r.path === p),
     );
     if (missing.length > 0)
       problems.push(

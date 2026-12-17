@@ -157,6 +157,7 @@ const git = gitIn(clone);
 const FLOOR = {
   commit: floor,
   migrations: ["apps/repo/migrations/feed/0002-gone.sql"],
+  readable: [],
 };
 
 void describe("resolveRef", () => {
@@ -221,6 +222,33 @@ void describe("the floor", () => {
     const beside = commit(clone, "beside");
     assert.deepEqual(
       liveFloorProblems(git, beside, live, () => {}),
+      [],
+    );
+  });
+  void it("refuses main while live runs a cherry-pick whose migration main lacks, unless it's judged readable", () => {
+    // githost.ai on 2026-12-17: #108's timeline rebuild went live as a cherry-pick onto what was live,
+    // before it landed on main. Ancestry can't see it; the path can.
+    sh(clone, "checkout", "-q", "-b", "picked", fix);
+    put(
+      clone,
+      "apps/repo/migrations/timeline/0005-rebuild.sql",
+      "CREATE TABLE t2 (id INTEGER);\nDROP TABLE t;\nALTER TABLE t2 RENAME TO t;\n",
+    );
+    const picked = commit(clone, "#108, picked onto live");
+    sh(clone, "checkout", "-q", "-b", "main-ahead", fix);
+    put(clone, "apps/repo/src/more.ts", "export {};\n");
+    const mainAhead = commit(clone, "main moves on without #108");
+    const live = [{ worker: "gh-repo", tag: picked.slice(0, 12) }];
+    const refused = liveFloorProblems(git, mainAhead, live, () => {});
+    assert.equal(refused.length, 1);
+    assert.match(refused[0]!, /timeline\/0005-rebuild\.sql/);
+    assert.deepEqual(
+      liveFloorProblems(git, mainAhead, live, () => {}, [
+        {
+          path: "apps/repo/migrations/timeline/0005-rebuild.sql",
+          why: "same columns",
+        },
+      ]),
       [],
     );
   });
