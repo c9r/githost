@@ -95,12 +95,12 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
     {stream.entries.map((e) => e.kind === "session" ? ((m) => (
       <li class:list={["sx-ev", `sx-${m.tone}`]}>
         <span class="sx-ev-icon"><Icon name={m.icon} /></span>
-        <p class="sx-ev-text">
+        <div class="sx-ev-text">
           <a href={sessionPath(login, e.session)}>{m.words}</a>{e.by !== null && <> by {e.by === viewer ? "you" : <Who name={e.by} kind={isAgent(e.by) ? "agent" : "User"} size={16} />}</>}{e.moment === "waiting" && e.until !== null && <>, until <Time at={e.until} format="moment" /></>}
           {" "}<span class="sx-when"><Time at={e.at} /></span>
           {((why) => why !== null && <span class="sx-why">{why}.</span>)(plainWhy(e))}
           {e.detail !== null && <details class="sx-raw"><summary>What its computer said</summary><span class="sx-detail">{e.detail}</span></details>}
-        </p>
+        </div>
       </li>
     ))(moment(e)) : e.kind === "status" ? (
       <li class="sx-item">
