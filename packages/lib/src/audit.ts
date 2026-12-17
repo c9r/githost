@@ -27,6 +27,12 @@ interface AuditThrough {
 type AuditWhy =
   /** It stood when recording began. */
   | "already-there"
+  /**
+   * The claude.ai sign-in kept at an account for Remote Control (auth's claude-login): set (`{generation}`) or
+   * forgotten (null) by whom, and a container start that asked again for a generation it was given (`{boot,
+   * generation, again: true}`), its lease let go. Never the sign-in.
+   */
+  | "claude-login"
   /** A site administrator's restore from a backup. */
   | "restored"
   /** An organization's first owner, with the organization. */

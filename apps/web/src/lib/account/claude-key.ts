@@ -5,7 +5,9 @@
 // it again: the key goes from the form to giveClaudeKey and nowhere else.
 //
 // Bounds, in subrequests: readClaudeKey 2 (auth's answer, then the giver's name when there's a key);
-// giveClaudeKey 1 (auth, which calls Anthropic itself); removeClaudeKey 1.
+// giveClaudeKey 1 (auth, which calls Anthropic itself); removeClaudeKey 1. The claude.ai sign-in Remote Control runs
+// on (auth's claude-login, for an administrator's own agents): readRemoteSignIn 2 (auth's answer, then the names of
+// who set it and which agent holds it); setRemoteSignIn 1; forgetRemoteSignIn 1. Neither is ever read back.
 
 import * as ClaudeClient from "@githost/auth/claude-client";
 import { namedByIds, reads } from "@githost/directory/read";
@@ -55,6 +57,75 @@ export async function readClaudeKey(
       addedAt: answer.key.addedAt,
     },
   };
+}
+
+/** The claude.ai sign-in Remote Control runs on, as its people see it: never the sign-in. */
+export interface RemoteSignIn {
+  readonly kept: boolean;
+  readonly setBy: string | null;
+  readonly setAt: number | null;
+  /** The agent holding it now (`owner/name`), and until when its lease runs; null: none. */
+  readonly holder: {
+    readonly agent: string | null;
+    readonly until: number;
+  } | null;
+}
+
+/** The account's sign-in for Remote Control: who set it and when, and which agent holds it. */
+export async function readRemoteSignIn(
+  s: Services,
+  accountId: number,
+): Promise<RemoteSignIn> {
+  const held = await s.withSeal(async (on) => {
+    s.budget.spend("auth claude login");
+    return ClaudeClient.loginHolding(await access(s, on), { accountId });
+  });
+  if (!held.kept)
+    return { kept: false, setBy: null, setAt: null, holder: null };
+  s.budget.spend("directory sign-in's names");
+  const named = await namedByIds(reads((await s.env()).directory), [
+    held.setBy,
+    ...(held.holder === null ? [] : [held.holder.agentId]),
+  ]);
+  return {
+    kept: true,
+    setBy: named.accounts.get(held.setBy)?.login ?? null,
+    setAt: held.setAt,
+    holder:
+      held.holder === null
+        ? null
+        : {
+            agent: named.agents.get(held.holder.agentId)?.login ?? null,
+            until: held.holder.until,
+          },
+  };
+}
+
+/**
+ * Set the sign-in, `.credentials.json`'s text as pasted, in place of the one before: auth seals it at once and checks
+ * who may (an administrator who is the account, or an owner of its organization). The agent holding it takes the new
+ * one at its next renewal.
+ */
+export async function setRemoteSignIn(
+  s: Services,
+  accountId: number,
+  login: string,
+): Promise<void> {
+  await s.withSeal(async (on) => {
+    s.budget.spend("auth set claude login");
+    return ClaudeClient.setLogin(await access(s, on), { accountId }, { login });
+  });
+}
+
+/** Forget it: the agent holding it ends its Remote Control session at its next renewal. */
+export async function forgetRemoteSignIn(
+  s: Services,
+  accountId: number,
+): Promise<void> {
+  await s.withSeal(async (on) => {
+    s.budget.spend("auth forget claude login");
+    return ClaudeClient.forgetLogin(await access(s, on), { accountId });
+  });
 }
 
 /** Give the account's agents a key, or replace the one there. auth checks it with Anthropic first. */
@@ -139,11 +210,17 @@ export function claudeRefusal(
 /** What a POST to the Claude key's section came to: back to the page, or the form again with why. */
 export type ClaudePosted =
   | { readonly redirect: string }
-  | { readonly refused: ClaudeRefusal; readonly status: number };
+  | {
+      readonly refused: ClaudeRefusal;
+      readonly status: number;
+      /** Which section's form it was: the key's, or the sign-in's. */
+      readonly section: "key" | "login";
+    };
 
 /**
- * The section's two actions (`claude-key`: give or replace; `claude-remove`), or undefined for a POST
- * that's someone else's on the page. What happened goes back in the address as a code, never words.
+ * The sections' actions (`claude-key`: give or replace; `claude-remove`; `claude-login`: set the sign-in;
+ * `claude-login-forget`), or undefined for a POST that's someone else's on the page. What happened goes back in the
+ * address as a code, never words.
  */
 export async function claudePost(
   s: Services,
@@ -152,6 +229,41 @@ export async function claudePost(
   form: FormData,
 ): Promise<ClaudePosted | undefined> {
   const action = form.get("action");
+  if (action === "claude-login-forget") {
+    await forgetRemoteSignIn(s, owner.id);
+    return { redirect: `${here}?did=claude-login-forgotten#claude-login` };
+  }
+  if (action === "claude-login") {
+    const typed = form.get("login");
+    const login = typeof typed === "string" ? typed.trim() : "";
+    if (login === "")
+      return {
+        refused: {
+          why: "Paste the contents of Claude Code’s .credentials.json here.",
+          away: false,
+        },
+        status: 422,
+        section: "login",
+      };
+    try {
+      await setRemoteSignIn(s, owner.id, login);
+    } catch (e) {
+      if (!(e instanceof HttpError) || (e.status !== 422 && e.status !== 403))
+        throw e;
+      return {
+        refused: {
+          why:
+            e.status === 403
+              ? "Only this githost’s administrators keep a Claude sign-in, their own, for their own agents."
+              : "That isn’t Claude Code’s sign-in. Paste the whole of .credentials.json, with claudeAiOauth in it.",
+          away: false,
+        },
+        status: e.status,
+        section: "login",
+      };
+    }
+    return { redirect: `${here}?did=claude-login-saved#claude-login` };
+  }
   if (action === "claude-remove") {
     await removeClaudeKey(s, owner.id);
     return { redirect: `${here}?did=claude-removed#claude` };
@@ -163,13 +275,18 @@ export async function claudePost(
     return {
       refused: { why: "Paste the key from Anthropic here.", away: false },
       status: 422,
+      section: "key",
     };
   try {
     await giveClaudeKey(s, owner.id, key);
   } catch (e) {
     const refused = claudeRefusal(e, owner);
     if (refused === undefined) throw e;
-    return { refused, status: e instanceof HttpError ? e.status : 422 };
+    return {
+      refused,
+      status: e instanceof HttpError ? e.status : 422,
+      section: "key",
+    };
   }
   return { redirect: `${here}?did=claude-saved#claude` };
 }

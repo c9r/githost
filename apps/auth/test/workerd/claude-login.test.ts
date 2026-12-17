@@ -1,8 +1,9 @@
 // The owner's claude.ai sign-in, kept for the one opted-in agent container that holds it under Remote Control
-// (program projects/keys/notebooks/claude-login.md): given once per container start, to one holder at a time, only
-// while the agent stands and its owner has Remote Control on; a refreshed pair kept only from the holder and only if
-// later; a new CLAUDE_LOGIN re-seeding first and taking the lease from the old holder. auth only ever sees boxes,
-// so these are stand-in strings.
+// (program projects/keys/notebooks/claude-login.md): set by a person who administers this githost, sealed and never
+// answered back; given once per container start, to one holder at a time, only while the agent stands and the person
+// who set it turned its Remote Control on; a refreshed pair kept only from the holder and only if later; a new login
+// given to the holder once, without a restart; a forgotten one gone. auth only ever sees boxes, so the pairs here are
+// made up, and the engine's boxes stand-in strings.
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as ClaudeSql from "../../src/claude/claude-sql.ts";
@@ -17,14 +18,32 @@ import {
   stubOf,
 } from "./replay.ts";
 
-const SEED_A = { seed: "a".repeat(64), box: "b1.seed-a", expiresAt: 1_000 };
-const SEED_B = { seed: "b".repeat(64), box: "b1.seed-b", expiresAt: 900 };
 const BOOT_1 = "11111111-1111-4111-8111-111111111111";
 const BOOT_2 = "22222222-2222-4222-8222-222222222222";
 const BOOT_3 = "33333333-3333-4333-8333-333333333333";
 
-async function world(): Promise<void> {
+/** A made-up pair, as Claude Code's .credentials.json has it: nothing here is a real sign-in. */
+const PAIR_A = {
+  accessToken: "sk-ant-oat01-stand-in-access-a",
+  refreshToken: "sk-ant-ort01-stand-in-refresh-a",
+  expiresAt: 1_000,
+  scopes: ["user:inference"],
+};
+const PAIR_B = {
+  accessToken: "sk-ant-oat01-stand-in-access-b",
+  refreshToken: "sk-ant-ort01-stand-in-refresh-b",
+  expiresAt: 900,
+};
+
+async function world(seeded = true): Promise<void> {
   await makeWorld(SESSION_FIXTURES.start);
+  // The person administers this githost, as the owner does githost.ai: only an administrator keeps a sign-in.
+  await runInDurableObject(stubOf("person"), (_i, state) => {
+    state.storage.sql.exec(
+      "UPDATE Account SET siteAdmin = 1 WHERE accountId = ?",
+      ACCOUNTS.person,
+    );
+  });
   const made = await construct("stranger");
   if (made.status !== 201) throw new Error(await made.text());
   // A key, so a start picks the agent's own container runner.
@@ -42,7 +61,14 @@ async function world(): Promise<void> {
     { agentId: ACCOUNTS.agent, by: ACCOUNTS.person, runner: null },
   );
   expect(picked.status).toBe(200);
+  if (seeded) expect((await setLogin(PAIR_A)).status).toBe(200);
 }
+
+/** The person sets the sign-in, as `.credentials.json`'s text. */
+const setLogin = async (pair: object, as: "person" | "admin" = "person") =>
+  call(await principalSeal(as, "full"), "PUT", "/claude-login/seed", {
+    login: JSON.stringify({ claudeAiOauth: pair }),
+  });
 
 async function call(
   bearer: string,
@@ -67,13 +93,12 @@ async function call(
 const engine = (): Promise<string> =>
   serviceSeal("engine", "container", { for: ACCOUNTS.agent });
 
-const ask = async (boot: string, seed = SEED_A) =>
-  (await call(await engine(), "POST", "/claude-login", { seed, boot })).body;
+const ask = async (boot: string) =>
+  (await call(await engine(), "POST", "/claude-login", { boot })).body;
 
-const renew = async (generation: number, seed = SEED_A, boot = BOOT_1) =>
+const renew = async (generation: number, boot = BOOT_1) =>
   (
     await call(await engine(), "POST", "/claude-login/lease", {
-      seed,
       boot,
       generation,
     })
@@ -87,7 +112,6 @@ const put = async (
 ) =>
   (
     await call(await engine(), "PUT", "/claude-login", {
-      seed: SEED_A,
       boot,
       generation,
       box,
@@ -101,6 +125,7 @@ const release = async (boot: string) =>
 
 /**
  * Turn the agent's Remote Control on or off, on by `by`: the person the agent answers to (its owner) unless a test says otherwise.
+ * Turn the agent's Remote Control on or off, on by `by`: the person who set the login (the test's
  */
 async function remoteControl(
   on: boolean,
@@ -121,15 +146,66 @@ const row = () =>
   );
 
 describe("the owner's Claude sign-in", () => {
+  it("is set by an administrator who is the account, sealed, and never answered back", async () => {
+    await world(false);
+    const set = await setLogin(PAIR_A);
+    expect(set.status).toBe(200);
+    expect(set.body).toEqual({
+      setBy: ACCOUNTS.person,
+      setAt: expect.any(Number) as unknown,
+      generation: 1,
+    });
+    // Neither the answer nor the row holds the pair: only a box sealed to the engine.
+    expect(set.text).not.toContain(PAIR_A.accessToken);
+    const kept = await row();
+    expect(kept).toMatchObject({ setBy: ACCOUNTS.person, generation: 1 });
+    expect(JSON.stringify(kept)).not.toContain(PAIR_A.refreshToken);
+    // Another administrator isn't this account, nor an owner of it.
+    expect((await setLogin(PAIR_B, "admin")).status).toBe(403);
+    // Not on a session's credential, nor by the agent.
+    for (const bearer of [
+      await principalSeal("person", "session", true),
+      await principalSeal("agent", "full"),
+    ])
+      expect(
+        (
+          await call(bearer, "PUT", "/claude-login/seed", {
+            login: { claudeAiOauth: PAIR_B },
+          })
+        ).status,
+      ).toBe(403);
+    // A login that isn't one is refused without being repeated.
+    const bad = await call(
+      await principalSeal("person", "full"),
+      "PUT",
+      "/claude-login/seed",
+      { login: '{"claudeAiOauth": {"accessToken": "sk-ant-oat01-stand-in-x"' },
+    );
+    expect(bad.status).toBe(422);
+    expect(bad.text).not.toContain("stand-in-x");
+    // Its setting is in the account's record, by whom, never what.
+    const audit = await runInDurableObject(stubOf("person"), (_i, state) =>
+      state.storage.sql
+        .exec<{ who: number; after: string }>(
+          "SELECT json_extract(entry, '$.who.id') AS who, json_extract(entry, '$.after') AS after " +
+            "FROM audit_log WHERE json_extract(entry, '$.what') = 'claude-login'",
+        )
+        .toArray(),
+    );
+    expect(audit).toEqual([
+      { who: ACCOUNTS.person, after: '{"generation":1}' },
+    ]);
+  });
+
   it("is given only to an opted-in agent's container, once per container start", async () => {
     await world();
-    // Not opted in: nothing, and nothing kept.
+    // Not opted in: nothing.
     expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
     await remoteControl(true);
     const given = await ask(BOOT_1);
     expect(given).toMatchObject({
       kind: "given",
-      box: SEED_A.box,
+      box: (await row())?.box,
       generation: 1,
     });
     // The same start asking again (anything else in that container) gets nothing.
@@ -144,28 +220,39 @@ describe("the owner's Claude sign-in", () => {
           await principalSeal("person", "session"),
           "POST",
           "/claude-login",
-          { seed: SEED_A, boot: BOOT_3 },
+          { boot: BOOT_3 },
         )
       ).status,
     ).toBe(403);
   });
 
-  it("tells the owner's own people which agent holds the lease, and nobody else", async () => {
-    await world();
+  it("isn't given where none is kept", async () => {
+    await world(false);
+    await remoteControl(true);
+    expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
+    expect(await row()).toBeUndefined();
+  });
+
+  it("tells the owner's own people who set it and which agent holds the lease, and nobody else", async () => {
+    await world(false);
     const holding = async (bearer: string) =>
       await call(bearer, "GET", "/claude-login");
     const person = await principalSeal("person", "session");
     // Nothing kept yet: no holder.
     expect((await holding(person)).body).toEqual({ kept: false, holder: null });
+    expect((await setLogin(PAIR_A)).status).toBe(200);
     await remoteControl(true);
     expect(await ask(BOOT_1)).toMatchObject({ kind: "given" });
-    const held = (await holding(person)).body;
-    expect(held).toMatchObject({
+    const held = await holding(person);
+    expect(held.body).toMatchObject({
       kept: true,
+      setBy: ACCOUNTS.person,
+      generation: 1,
       holder: { agentId: ACCOUNTS.agent },
     });
     // Never anything of the pair.
-    expect(JSON.stringify(held)).not.toContain(SEED_A.box);
+    expect(held.text).not.toContain(String((await row())?.box));
+    expect(held.text).not.toContain(PAIR_A.accessToken);
     // Not the agent itself, nor a stranger.
     expect(
       (await holding(await principalSeal("agent", "session"))).status,
@@ -177,7 +264,10 @@ describe("the owner's Claude sign-in", () => {
     await runInDurableObject(stubOf("person"), (_i, state) => {
       state.storage.sql.exec("UPDATE ClaudeLogin SET leaseUntil = 1");
     });
-    expect((await holding(person)).body).toEqual({ kept: true, holder: null });
+    expect((await holding(person)).body).toMatchObject({
+      kept: true,
+      holder: null,
+    });
   });
 
   it("has one holder: another hears only until when, and takes it once the lease lapses", async () => {
@@ -191,9 +281,8 @@ describe("the owner's Claude sign-in", () => {
         until,
       );
     });
-    const held = await ask(BOOT_2);
     // Until when, and never who.
-    expect(held).toEqual({ kind: "held", until });
+    expect(await ask(BOOT_2)).toEqual({ kind: "held", until });
     await runInDurableObject(stubOf("person"), (_i, state) => {
       state.storage.sql.exec("UPDATE ClaudeLogin SET leaseUntil = 1");
     });
@@ -207,24 +296,21 @@ describe("the owner's Claude sign-in", () => {
   it("is held by a container start, not by its agent: another start of the same agent waits, then takes it from the first", async () => {
     await world();
     await remoteControl(true);
+    const box = (await row())?.box;
     expect(await ask(BOOT_1)).toMatchObject({ kind: "given", generation: 1 });
-    // The same agent's next start (a renew, while the old container lives) hears only until when.
     expect(await ask(BOOT_2)).toMatchObject({ kind: "held" });
-    // Once the first start's lease lapses, the second takes it; the first is lost on renew and on PUT,
-    // and asking again gets it nothing.
     await runInDurableObject(stubOf("person"), (_i, state) => {
       state.storage.sql.exec("UPDATE ClaudeLogin SET leaseUntil = 1");
     });
     expect(await ask(BOOT_2)).toMatchObject({ kind: "given", generation: 1 });
-    expect(await renew(1, SEED_A, BOOT_1)).toEqual({ kind: "lost" });
+    expect(await renew(1, BOOT_1)).toEqual({ kind: "lost" });
     expect(await put(1, "b1.first-start", 2_000, BOOT_1)).toEqual({
       kind: "lost",
     });
     expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
-    // The first start letting go does nothing to the second's lease.
     expect(await release(BOOT_1)).toBe(204);
-    expect(await renew(1, SEED_A, BOOT_2)).toMatchObject({ kind: "held" });
-    expect(await row()).toMatchObject({ holder: BOOT_2, box: SEED_A.box });
+    expect(await renew(1, BOOT_2)).toMatchObject({ kind: "held" });
+    expect(await row()).toMatchObject({ holder: BOOT_2, box });
   });
 
   it("is given to each container start once, however many starts come between", async () => {
@@ -261,43 +347,70 @@ describe("the owner's Claude sign-in", () => {
     });
   });
 
-  it("re-seeds from a new CLAUDE_LOGIN before the lease, so the old holder can't put the old chain back", async () => {
+  it("gives a new login to the start holding the lease once, at its next call, and never keeps the old chain", async () => {
     await world();
     await remoteControl(true);
     expect(await ask(BOOT_1)).toMatchObject({ generation: 1 });
     expect(await put(1, "b1.refreshed", 2_000)).toMatchObject({ kept: true });
-    // The owner sets a new CLAUDE_LOGIN: the next call carries its digest. The old holder's renewal is lost,
-    // though the new seed expires earlier than the refreshed pair it replaces.
-    expect(await renew(1, SEED_B)).toEqual({ kind: "lost" });
-    expect(await row()).toMatchObject({
-      box: SEED_B.box,
-      seed: SEED_B.seed,
-      generation: 2,
-      holder: null,
-    });
-    // Its refresh of the old chain isn't kept, nor is the new seed given to the start that had the old one.
-    expect(
-      (
-        await call(await engine(), "PUT", "/claude-login", {
-          seed: SEED_B,
-          boot: BOOT_1,
-          generation: 1,
-          box: "b1.old-chain",
-          expiresAt: 5_000,
-        })
-      ).body,
-    ).toEqual({ kind: "lost" });
-    expect(await ask(BOOT_1, SEED_B)).toEqual({ kind: "refused" });
-    expect(await ask(BOOT_3, SEED_B)).toMatchObject({
-      kind: "given",
-      box: SEED_B.box,
+    // The person sets a new login, though it expires earlier than the refreshed pair it replaces.
+    expect((await setLogin(PAIR_B)).body).toMatchObject({ generation: 2 });
+    const box = (await row())?.box;
+    expect(await row()).toMatchObject({ generation: 2, holder: BOOT_1 });
+    // The holder's PUT of the old chain isn't kept: it's given the new one instead, and the lease goes on.
+    expect(await put(1, "b1.old-chain", 5_000)).toMatchObject({
+      kind: "reseeded",
+      box,
       generation: 2,
     });
+    expect(await row()).toMatchObject({ box, generation: 2, holder: BOOT_1 });
+    expect(await renew(2)).toMatchObject({ kind: "held" });
+    // Asked again for the generation it was given: someone else in its container took it. Lost, let go, audited.
+    expect(await renew(1)).toEqual({ kind: "lost" });
+    expect(await row()).toMatchObject({ holder: null, generation: 2 });
+    const again = await runInDurableObject(stubOf("person"), (_i, state) =>
+      state.storage.sql
+        .exec<{ entry: string }>(
+          "SELECT entry FROM audit_log WHERE json_extract(entry, '$.what') = 'claude-login' " +
+            "AND json_extract(entry, '$.after.again') = 1",
+        )
+        .toArray(),
+    );
+    expect(again).toHaveLength(1);
+    // And no start that had a login is given one by asking.
+    expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
+    expect(await ask(BOOT_3)).toMatchObject({ kind: "given", generation: 2 });
+  });
+
+  it("gives a new login on a renewal too, to the holder alone", async () => {
+    await world();
+    await remoteControl(true);
+    expect(await ask(BOOT_1)).toMatchObject({ generation: 1 });
+    expect((await setLogin(PAIR_B)).status).toBe(200);
+    // Another start of the same agent isn't the holder: it gets nothing of the new one.
+    expect(await renew(1, BOOT_2)).toEqual({ kind: "lost" });
+    expect(await renew(1)).toMatchObject({ kind: "reseeded", generation: 2 });
+  });
+
+  it("is gone for its holder once its person forgets it", async () => {
+    await world();
+    await remoteControl(true);
+    expect(await ask(BOOT_1)).toMatchObject({ kind: "given" });
+    const forget = await call(
+      await principalSeal("person", "full"),
+      "DELETE",
+      "/claude-login/seed",
+    );
+    expect(forget.status).toBe(204);
+    expect(await renew(1)).toEqual({ kind: "gone" });
+    expect(await put(1, "b1.refreshed", 2_000)).toEqual({ kind: "gone" });
+    expect(await ask(BOOT_2)).toEqual({ kind: "refused" });
+    expect(await row()).toBeUndefined();
   });
 
   it("cuts the holder at its next call once Remote Control is off or the agent is stopped, letting the lease go", async () => {
     await world();
     await remoteControl(true);
+    const box = (await row())?.box;
     expect(await ask(BOOT_1)).toMatchObject({ kind: "given" });
     await remoteControl(false);
     expect(await renew(1)).toEqual({ kind: "refused" });
@@ -311,19 +424,29 @@ describe("the owner's Claude sign-in", () => {
         ACCOUNTS.agent,
       );
     });
-    expect(await put(1, "b1.refreshed", 2_000)).toEqual({ kind: "refused" });
-    expect(await row()).toMatchObject({ holder: null, box: SEED_A.box });
+    expect(await put(1, "b1.refreshed", 2_000, BOOT_2)).toEqual({
+      kind: "refused",
+    });
+    expect(await row()).toMatchObject({ holder: null, box });
   });
 
-  it("isn't given under a Remote Control anyone but the login's person turned on", async () => {
+  it("isn't given under a Remote Control anyone but the person who set it turned on", async () => {
     await world();
+    // Another person who may start the agent (the administrator), not the login's setter.
     await remoteControl(true, ACCOUNTS.admin);
     expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
-    // Refused before it's seeded: nothing kept, nobody holding.
-    expect(await row()).toBeUndefined();
+    expect((await row())?.holder).toBe(null);
     await remoteControl(false);
     await remoteControl(true);
     expect(await ask(BOOT_2)).toMatchObject({ kind: "given" });
+    // Someone else setting a new login takes it from the old setter's Remote Control.
+    await runInDurableObject(stubOf("person"), (_i, state) => {
+      state.storage.sql.exec(
+        "UPDATE ClaudeLogin SET setBy = ?",
+        ACCOUNTS.admin,
+      );
+    });
+    expect(await renew(1, BOOT_2)).toEqual({ kind: "refused" });
   });
 
   it("remembers a start that keeps calling, however long it lives", async () => {
@@ -339,13 +462,12 @@ describe("the owner's Claude sign-in", () => {
           BOOT_1,
         );
       });
-    // Weeks in: its renewals keep it remembered, so it isn't given the pair again once it lets go.
     await age(29);
     expect(await renew(1)).toMatchObject({ kind: "held" });
     await age(29);
     expect(await release(BOOT_1)).toBe(204);
     expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
-    // Silent past BOOTS_KEPT_MS, it's forgotten: from there, the network block alone keeps it once.
+    // Silent past BOOTS_KEPT_MS, it's forgotten.
     await age(31);
     expect(await ask(BOOT_1)).toMatchObject({ kind: "given" });
   });
@@ -362,16 +484,16 @@ describe("the owner's Claude sign-in", () => {
     });
   });
 
-  it("isn't kept for any account but the one the deployment names", async () => {
+  it("isn't given at an account that keeps none", async () => {
     await world();
     await remoteControl(true);
-    // The stranger's object: CLAUDE_LOGIN_ACCOUNT is the person's.
+    // The stranger's object keeps no sign-in.
     const response = await stubOf("stranger").fetch(
       "https://auth/claude-login",
       {
         method: "POST",
         headers: { Authorization: "Bearer " + (await engine()) },
-        body: JSON.stringify({ seed: SEED_A, boot: BOOT_1 }),
+        body: JSON.stringify({ boot: BOOT_1 }),
       },
     );
     expect(await response.json()).toEqual({ kind: "refused" });

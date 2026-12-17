@@ -3299,6 +3299,57 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  // The claude.ai sign-in for Remote Control (claude-login-ops.ts), with someone holding it. Not exact: the fake
+  // directory's read of the names isn't counted, as for the Claude key's.
+  ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
+    (
+      [
+        ["/api/v3/user/claude-login", "/api/v3/user/claude-login"],
+        [
+          "/api/v3/orgs/:org/claude-login",
+          "/api/v3/orgs/acceptance/claude-login",
+        ],
+      ] as const
+    ).map(([route, path]): Case => ({
+      method,
+      route,
+      name: "the Claude sign-in's call",
+      exact: false,
+      async run() {
+        const w = fakeWorld({
+          account: (s) =>
+            s.path === "/claude-login/seed"
+              ? method === "DELETE"
+                ? { status: 204, body: null }
+                : {
+                    status: 200,
+                    body: { setBy: 101, setAt: 0, generation: 2 },
+                  }
+              : s.path === "/claude-login"
+                ? {
+                    status: 200,
+                    body: {
+                      kept: true,
+                      setBy: 101,
+                      setAt: 0,
+                      generation: 2,
+                      holder: { agentId: 2 ** 40 + 1, until: 1 },
+                    },
+                  }
+                : undefined,
+        });
+        await call(w, method, path, {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(method === "PUT"
+            ? {
+                body: { login: { claudeAiOauth: { accessToken: "stand-in" } } },
+              }
+            : {}),
+        });
+        return w;
+      },
+    })),
+  ),
   // The Claude key (claude-key-ops.ts).
   ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
     (

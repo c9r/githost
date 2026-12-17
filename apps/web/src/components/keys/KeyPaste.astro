@@ -4,18 +4,19 @@
  * text field whose characters are hidden, not a password field: browsers and password managers offer
  * to keep what's typed in one as this site's password, and then fill it in on the sign-in page and
  * sync it (rev-authority). Where a browser doesn't hide the characters, they show; the key is the
- * person's own, on their own screen. `id`: one page with two of these gives each its own. A hint with a link goes in the `hint` slot. Asking for the key again isn't
+ * person's own, on their own screen. `id`: one page with two of these gives each its own; `name`, the form's field
+ * (`key` unless said). A hint with a link goes in the `hint` slot. Asking for the key again isn't
  * finding fault with it, so it isn't marked as wrong.
  */
 import { onlyAsks } from "../../lib/keys-form";
 import KeyWhy from "./KeyWhy.astro";
-interface Props { id?: string; label: string; hint?: string | undefined; why?: string | undefined; required?: boolean; focus?: boolean }
-const { id = "key-key", label, hint, why, required = true, focus = false } = Astro.props;
+interface Props { id?: string; name?: string; label: string; hint?: string | undefined; why?: string | undefined; required?: boolean; focus?: boolean }
+const { id = "key-key", name = "key", label, hint, why, required = true, focus = false } = Astro.props;
 const described = [why === undefined ? undefined : `${id}-why`, hint === undefined && !Astro.slots.has("hint") ? undefined : `${id}-hint`].filter((x) => x !== undefined).join(" ") || undefined;
 ---
 <div class="field">
   <label for={id}>{label}</label>
-  <input id={id} name="key" type="text" class="mono key-secret" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false" autocapitalize="off" autocorrect="off" required={required} aria-describedby={described} aria-invalid={why === undefined || onlyAsks(why) ? undefined : "true"} {...(focus ? { "data-focus-on-load": "" } : {})} />
+  <input id={id} name={name} type="text" class="mono key-secret" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false" autocapitalize="off" autocorrect="off" required={required} aria-describedby={described} aria-invalid={why === undefined || onlyAsks(why) ? undefined : "true"} {...(focus ? { "data-focus-on-load": "" } : {})} />
   <KeyWhy id={`${id}-why`} why={why} asks={onlyAsks(why)} />
   {hint !== undefined ? <span class="hint" id={`${id}-hint`}>{hint}</span> : Astro.slots.has("hint") && <span class="hint" id={`${id}-hint`}><slot name="hint" /></span>}
 </div>

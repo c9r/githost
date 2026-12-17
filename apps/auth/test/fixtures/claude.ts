@@ -81,13 +81,6 @@ const spend = {
   match: ["may", "why"],
 } satisfies Fixture<null, Claude.Spend>;
 
-/** A stand-in seed: CLAUDE_LOGIN's digest, and a box that is no real seal. */
-const LOGIN_SEED = {
-  seed: "a".repeat(64),
-  box: "stand-in-box",
-  expiresAt: 1_000,
-} as const;
-
 const LOGIN_BOOT = "11111111-1111-4111-8111-111111111111";
 
 /** The engine's claim for the person's agent, which has no container runner in the replay. */
@@ -105,7 +98,7 @@ const loginAsk = {
   path: "/claude-login",
   account: "person",
   caller: ENGINE,
-  body: { seed: LOGIN_SEED, boot: LOGIN_BOOT },
+  body: { boot: LOGIN_BOOT },
   status: 200,
   answer: { kind: "refused" },
   match: ["kind"],
@@ -119,7 +112,6 @@ const loginPut = {
   account: "person",
   caller: ENGINE,
   body: {
-    seed: LOGIN_SEED,
     boot: LOGIN_BOOT,
     generation: 1,
     box: "stand-in-box-refreshed",
@@ -137,7 +129,7 @@ const loginRenew = {
   path: "/claude-login/lease",
   account: "person",
   caller: ENGINE,
-  body: { seed: LOGIN_SEED, boot: LOGIN_BOOT, generation: 1 },
+  body: { boot: LOGIN_BOOT, generation: 1 },
   status: 200,
   answer: { kind: "refused" },
   match: ["kind"],
@@ -169,6 +161,40 @@ const loginHolding = {
   match: ["kept", "holder"],
 } satisfies Fixture<null, Claude.LoginHolding>;
 
+const loginSeed = {
+  name: "a person who isn't this githost's administrator can't set a Claude login",
+  method: "PUT",
+  route: "/claude-login/seed",
+  path: "/claude-login/seed",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "full" },
+  body: {
+    login: {
+      claudeAiOauth: {
+        accessToken: "sk-ant-oat01-stand-in-access",
+        refreshToken: "sk-ant-ort01-stand-in-refresh",
+        expiresAt: 1_000,
+      },
+    },
+  },
+  status: 403,
+  answer: { type: "forbidden" },
+  match: ["type"],
+} satisfies Fixture<{ readonly login: unknown }, unknown>;
+
+const loginForget = {
+  name: "forgetting a Claude login that isn't kept is no error",
+  method: "DELETE",
+  route: "/claude-login/seed",
+  path: "/claude-login/seed",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "full" },
+  body: null,
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<null, null>;
+
 const CLAUDE_FIXTURES = {
   give,
   giveElsewhere,
@@ -176,6 +202,8 @@ const CLAUDE_FIXTURES = {
   remove,
   spend,
   loginHolding,
+  loginSeed,
+  loginForget,
   loginAsk,
   loginPut,
   loginRenew,

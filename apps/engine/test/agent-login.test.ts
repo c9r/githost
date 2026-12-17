@@ -1,10 +1,9 @@
-// The owner's claude.ai sign-in at login.internal (agent-login.ts): answered only for the account the deployment
-// names, from its CLAUDE_LOGIN; sealed before it goes to githost and opened only here; carried on every call as a
-// digest. githost is a fake that answers as auth's /claude-login routes do.
+// The owner's claude.ai sign-in at login.internal (agent-login.ts): kept by githost as a person set it, sealed before
+// it goes to githost and opened only here; who may hold it is githost's to say. githost is a fake that answers as
+// auth's /claude-login routes do.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
-import { openBox } from "@githost/lib/sealed-box";
+import { openBox, sealBox } from "@githost/lib/sealed-box";
 import { makeKeys } from "../../../config/keys.ts";
 import type * as AgentGithost from "../src/agent-githost.ts";
 import { login, LOGIN_HOST } from "../src/agent-login.ts";
@@ -21,7 +20,12 @@ const PAIR = {
   expiresAt: 1_800_000_000_000,
   scopes: ["user:inference"],
 };
-const LOGIN = JSON.stringify({ claudeAiOauth: PAIR });
+/** A newer sign-in a person set since, made up too. */
+const NEW_PAIR = {
+  accessToken: "sk-ant-oat01-stand-in-new-access",
+  refreshToken: "sk-ant-ort01-stand-in-new-refresh",
+  expiresAt: 1_900_000_000_000,
+};
 const OF: AgentGithost.Of = { runnerId: "rr1", ownerId: 7, agentId: 9 };
 const BOOT = "11111111-1111-4111-8111-111111111111";
 
@@ -44,13 +48,7 @@ function githostOf(
       serviceKeys: SERVICE_KEYS,
       claudeKeys: CLAUDE_KEYS,
       claudeApi: "https://claude.test",
-      claudeToken: { account: "", token: undefined },
-      login: {
-        text: LOGIN,
-        account: "7",
-        publicKeys: CLAUDE_PUBLIC_KEYS,
-        ...login,
-      },
+      login: { publicKeys: CLAUDE_PUBLIC_KEYS, ...login },
       send: async (request) => {
         const text = await request.text();
         const call: Sent = {
@@ -86,11 +84,16 @@ const call = (
 const field = (v: unknown, name: string): unknown =>
   Reflect.get(Object(v), name);
 
+/** A pair sealed as auth keeps it, for owner 7. */
+const sealed = (pair: unknown): Promise<string> =>
+  sealBox(CLAUDE_PUBLIC_KEYS, "claude-login a7", JSON.stringify(pair));
+
 void describe("the owner's sign-in at login.internal", () => {
-  void it("gives the pair to the container start githost gives it to, sealing it on the way and opening it here", async () => {
-    const { githost, sent } = githostOf((s) => ({
+  void it("gives the pair githost keeps to the container start it gives it to, opening it here", async () => {
+    const box = await sealed(PAIR);
+    const { githost, sent } = githostOf(() => ({
       kind: "given",
-      box: field(field(s.body, "seed"), "box"),
+      box,
       generation: 3,
       until: 1,
     }));
@@ -101,30 +104,36 @@ void describe("the owner's sign-in at login.internal", () => {
       claudeAiOauth: PAIR,
       generation: 3,
     });
-    // One call, to the owner's routes, with this start's id and CLAUDE_LOGIN's digest; the pair only sealed.
-    assert.equal(sent.length, 1);
-    const ask = sent[0];
-    assert.ok(ask !== undefined);
-    assert.equal(ask.method, "POST");
-    assert.equal(ask.path, "/api/runner/claude-login");
-    assert.equal(field(ask.body, "boot"), BOOT);
-    const seed = field(ask.body, "seed");
-    assert.equal(
-      field(seed, "seed"),
-      createHash("sha256").update(LOGIN).digest("hex"),
-    );
-    assert.equal(field(seed, "expiresAt"), PAIR.expiresAt);
-    assert.ok(!JSON.stringify(ask.body).includes(PAIR.refreshToken));
-    assert.deepEqual(
-      JSON.parse(
-        (await openBox(
-          CLAUDE_KEYS,
-          "claude-login a7",
-          String(field(seed, "box")),
-        )) ?? "",
+    // One call, to the owner's routes, with this start's id and nothing else.
+    assert.deepEqual(sent, [
+      {
+        method: "POST",
+        path: "/api/runner/claude-login",
+        body: { boot: BOOT },
+      },
+    ]);
+  });
+
+  void it("refuses a box that doesn't open to a pair", async () => {
+    for (const box of [
+      await sealBox(
+        CLAUDE_PUBLIC_KEYS,
+        "claude-login a8",
+        JSON.stringify(PAIR),
       ),
-      PAIR,
-    );
+      await sealed({ accessToken: "x" }),
+    ]) {
+      const { githost } = githostOf(() => ({
+        kind: "given",
+        box,
+        generation: 3,
+        until: 1,
+      }));
+      const failed = await call(githost, "GET", "/claude-login").catch(
+        (e: unknown) => e,
+      );
+      assert.equal(field(failed, "status"), 502);
+    }
   });
 
   void it("says only until when to another agent's container, and nothing to one that may not have it", async () => {
@@ -138,17 +147,25 @@ void describe("the owner's sign-in at login.internal", () => {
     assert.ok(!(await none.text()).includes(PAIR.accessToken));
   });
 
-  void it("answers nothing, asking nobody, without CLAUDE_LOGIN or for another account's container", async () => {
-    for (const login of [
-      { text: undefined },
-      { account: "8" },
-      { account: "" },
-      { text: "not json" },
-    ]) {
-      const { githost, sent } = githostOf(() => {
-        throw new Error("asked");
-      }, login);
-      assert.equal((await call(githost, "GET", "/claude-login")).status, 404);
+  void it("answers nothing, asking nobody, without CLAUDE_PUBLIC_KEYS", async () => {
+    for (const publicKeys of ["", "not keys"]) {
+      const { githost, sent } = githostOf(
+        () => {
+          throw new Error("asked");
+        },
+        { publicKeys },
+      );
+      for (const [method, path, body] of [
+        ["GET", "/claude-login", undefined],
+        ["PUT", "/claude-login", { claudeAiOauth: PAIR, generation: 3 }],
+        ["POST", "/claude-login/lease", { generation: 3 }],
+        ["DELETE", "/claude-login/lease", undefined],
+      ] as const)
+        assert.equal(
+          (await call(githost, method, path, body)).status,
+          404,
+          method + " " + path,
+        );
       assert.equal(sent.length, 0);
     }
   });
@@ -176,6 +193,14 @@ void describe("the owner's sign-in at login.internal", () => {
     assert.equal(put.method, "PUT");
     assert.equal(field(put.body, "boot"), BOOT);
     assert.equal(field(put.body, "expiresAt"), fresh.expiresAt);
+    assert.equal(field(put.body, "generation"), 3);
+    assert.ok(typeof put.body === "object" && put.body !== null);
+    assert.deepEqual(Object.keys(put.body).sort(), [
+      "boot",
+      "box",
+      "expiresAt",
+      "generation",
+    ]);
     assert.ok(!JSON.stringify(put.body).includes(fresh.accessToken));
     assert.deepEqual(
       JSON.parse(
@@ -243,5 +268,62 @@ void describe("the owner's sign-in at login.internal", () => {
         "DELETE /api/runner/claude-login/lease",
       ],
     );
+  });
+
+  void it("hands a sign-in a person set since in place of the holder's, on a PUT and on a renewal", async () => {
+    const box = await sealed(NEW_PAIR);
+    const { githost, sent } = githostOf(() => ({
+      kind: "reseeded",
+      box,
+      generation: 5,
+      until: 9,
+    }));
+    const put = await call(githost, "PUT", "/claude-login", {
+      claudeAiOauth: PAIR,
+      generation: 3,
+    });
+    assert.equal(put.status, 200);
+    assert.equal(put.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await put.json(), {
+      claudeAiOauth: NEW_PAIR,
+      generation: 5,
+    });
+    const renewed = await call(githost, "POST", "/claude-login/lease", {
+      generation: 3,
+    });
+    assert.equal(renewed.status, 200);
+    assert.deepEqual(await renewed.json(), {
+      claudeAiOauth: NEW_PAIR,
+      generation: 5,
+    });
+    assert.deepEqual(
+      sent.map((s) => s.method + " " + s.path),
+      ["PUT /api/runner/claude-login", "POST /api/runner/claude-login/lease"],
+    );
+    assert.deepEqual(sent[1]?.body, { boot: BOOT, generation: 3 });
+  });
+
+  void it("tells the holder when no sign-in is kept any more, on a PUT and on a renewal", async () => {
+    const { githost } = githostOf(() => ({ kind: "gone" }));
+    const put = await call(githost, "PUT", "/claude-login", {
+      claudeAiOauth: PAIR,
+      generation: 3,
+    });
+    assert.equal(put.status, 410);
+    assert.deepEqual(await put.json(), { gone: true });
+    const renewed = await call(githost, "POST", "/claude-login/lease", {
+      generation: 3,
+    });
+    assert.equal(renewed.status, 410);
+    assert.deepEqual(await renewed.json(), { gone: true });
+  });
+
+  void it("tells a renewal its lease is lost", async () => {
+    const { githost } = githostOf(() => ({ kind: "lost" }));
+    const lost = await call(githost, "POST", "/claude-login/lease", {
+      generation: 3,
+    });
+    assert.equal(lost.status, 409);
+    assert.deepEqual(await lost.json(), { lost: true });
   });
 });

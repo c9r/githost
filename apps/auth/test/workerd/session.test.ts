@@ -2958,10 +2958,11 @@ describe("a session asleep on its owner's Claude limit", () => {
 });
 
 describe("a session's Remote Control link", () => {
-  it("is kept as its runner says it, a moment each time it's new, and shown only to the login's person", async () => {
+  it("is kept as its runner says it, a moment each time it's new, and shown only to who turned it on", async () => {
     await world();
-    const id = await started();
-    // Read by the agent itself, which may read its own sessions but isn't the login's person.
+    // Its owner turns Remote Control on: the link opens for them alone, on their own claude.ai sign-in.
+    const id = await started({ remoteControl: true });
+    // Read by the agent itself, which may read its own sessions but didn't turn it on.
     const read = async (): Promise<unknown> =>
       (await call(AGENT, await seal("agent"), "GET", "/session", null)).body;
     await move(moveOf(id, 1, "running"));
@@ -2973,7 +2974,7 @@ describe("a session's Remote Control link", () => {
     await move(moveOf(id, 2, "running", { remoteControlUrl: first }));
     // Said again (a respawn keeps it): no second moment.
     await move(moveOf(id, 3, "running", { remoteControlUrl: first }));
-    // The agent sees that it's on, never the link: it opens only for the login's person (its owner here).
+    // The agent sees that it's on, never the link: it opens only for who turned it on (its owner here).
     expect(await read()).toMatchObject({
       remoteControl: true,
       remoteControlUrl: null,
@@ -2996,7 +2997,7 @@ describe("a session's Remote Control link", () => {
       null,
     );
     expect(byId.body).toMatchObject({ remoteControlUrl: null });
-    // The login's person reads the link itself.
+    // Who turned it on reads the link itself.
     expect(await newest()).toMatchObject({
       remoteControl: true,
       remoteControlUrl: first,

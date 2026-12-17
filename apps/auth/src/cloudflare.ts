@@ -52,10 +52,6 @@ interface AuthEnv {
    * on a test instance, which is sent only made-up keys. The engine's CLAUDE_API, the same.
    */
   readonly CLAUDE_API: string;
-  /** The account whose agents run on the engine's CLAUDE_TOKEN (claude.ts runsOnToken), or "". */
-  readonly CLAUDE_TOKEN_ACCOUNT: string;
-  /** The account whose opted-in agents may hold the owner's sign-in, the engine's CLAUDE_LOGIN (claude-login-ops.ts), or "". */
-  readonly CLAUDE_LOGIN_ACCOUNT: string;
   /** Sign-in providers, each on when both of its pair are set (providers.ts). */
   readonly GITHUB_CLIENT_ID?: string | undefined;
   readonly GITHUB_CLIENT_SECRET?: string | undefined;

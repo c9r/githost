@@ -576,6 +576,12 @@ const CALLS = {
     ClaudeClient.getKey(account(f, sent), refOf(f)),
   "DELETE /claude-key": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.removeKey(account(f, sent), refOf(f)),
+  "PUT /claude-login/seed": (
+    f: Fixture<{ readonly login: unknown }, unknown>,
+    sent: Sent[],
+  ) => ClaudeClient.setLogin(account(f, sent), refOf(f), f.body),
+  "DELETE /claude-login/seed": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.forgetLogin(account(f, sent), refOf(f)),
   "GET /claude-login": (f: AnyFixture, sent: Sent[]) =>
     ClaudeClient.loginHolding(account(f, sent), refOf(f)),
   "POST /claude-login": (f: Fixture<Claude.LoginAsk, unknown>, sent: Sent[]) =>

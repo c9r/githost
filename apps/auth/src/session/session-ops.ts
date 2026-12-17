@@ -451,18 +451,11 @@ function jobAgentOf(
   };
 }
 
-/** The person whose Claude login this agent's Remote Control runs on: the one it answers to. */
-function loginPersonOf(context: Account.Context): number | undefined {
-  return context.entity.type === "Bot"
-    ? EndingOps.personOf(context, context.entity)
-    : undefined;
-}
-
 /**
- * Whether this caller may turn the agent's Remote Control on or off. On, its sessions run on the
- * Claude login of the person it answers to (EndingOps.personOf), so only that person turns it on, by
- * their own hand, never an agent, a connector or another owner. Off spends nothing, so any person who
- * may start the agent turns it off.
+ * Whether this caller may turn the agent's Remote Control on or off: a person, by their own hand, never an
+ * agent or a connector. On, its sessions run on the claude.ai sign-in kept at its owner, and the login store
+ * gives that only where the person who turned it on is the one who set the sign-in (claude-login-ops.ts, by
+ * account id), so anyone else's "on" runs on nothing of theirs. Off spends nothing.
  */
 function requireMaySetRemoteControl(
   access: Account.ContextAccess,
@@ -470,15 +463,12 @@ function requireMaySetRemoteControl(
   on: boolean,
 ): void {
   const principal = AccountOps.principalOf(access);
-  const person = principal?.kind === "user" && by.rank !== "agent";
-  const theirs = by.id === loginPersonOf(access.context);
-  if (person && (!on || theirs)) return;
+  if (principal?.kind === "user" && by.rank !== "agent") return;
   throw new HttpError({
     status: 403,
-    type: "remote-control-login-person-only",
-    message: on
-      ? "Only the person whose Claude login it would run on turns an agent's Remote Control on"
-      : "Only a person turns an agent's Remote Control off",
+    type: "remote-control-person-only",
+    message:
+      "Only a person turns an agent's Remote Control " + (on ? "on" : "off"),
   });
 }
 
@@ -2601,9 +2591,9 @@ async function getSession(
 }
 
 /**
- * The view with its Remote Control link, for the one person it opens for: the person whose Claude
- * login it runs on (loginPersonOf). Anyone else reads `remoteControl` alone, so the link of a
- * session of that person's own claude.ai account goes no further than them.
+ * The view with its Remote Control link, for the one person it opens for: the person who turned it on,
+ * whose claude.ai sign-in it runs on (the login store gives it only where they set it). Anyone else reads
+ * `remoteControl` alone, so the link of a session of that person's own claude.ai account goes no further.
  */
 function withLink<V extends Session.View>(
   access: Account.ContextAccess,
@@ -2614,7 +2604,11 @@ function withLink<V extends Session.View>(
   const principal = AccountOps.principalOf(access);
   const theirs =
     principal?.kind === "user" &&
-    principal.id === loginPersonOf(access.context);
+    principal.id ===
+      SessionSql.selectRemoteControlBy(
+        access.context.sql,
+        access.context.entity.accountId,
+      );
   return theirs ? { ...view, remoteControlUrl: session.link } : view;
 }
 

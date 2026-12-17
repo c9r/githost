@@ -501,8 +501,7 @@ function pickRunner(
   const { accountId } = context.entity;
   const container =
     Claude.containersOn(context.env.AGENT_CONTAINERS) &&
-    (ClaudeSql.selectKey(context.sql, accountId) !== undefined ||
-      Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, accountId));
+    ClaudeSql.selectKey(context.sql, accountId) !== undefined;
   if (body.runner === Runner.CONTAINER_RUNNER)
     return container
       ? pickContainer(context, body, now)

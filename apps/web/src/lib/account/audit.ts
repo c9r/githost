@@ -53,6 +53,7 @@ const WHAT: Readonly<Record<string, string>> = {
   "computer-use": "who may use a computer",
   rule: "branch rule",
   bypass: "branch rule skipped",
+  "claude-login": "Remote Control sign-in",
   import: "issue imported from a file",
   webhook: "webhook",
   visibility: "visibility",

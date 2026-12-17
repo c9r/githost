@@ -1,0 +1,72 @@
+---
+/**
+ * Where agents run, beside the Claude key: the claude.ai sign-in Remote Control runs on, for this githost's
+ * administrators' own agents (auth's claude-login; program projects/keys/notebooks/claude-login.md). Pasted here,
+ * sealed by auth at once, and never shown again: what's here is who set it and when, and which agent holds it now.
+ * A new one takes the old one's place, and the agent holding it picks it up within a minute, with no restart of its
+ * session. Shown where agents run on githost and the viewer may set one, or one is kept. The page owns the POST
+ * (lib/account/claude-key.ts claudePost).
+ *
+ * @example <RemoteSignIn login={login} here="/settings/runners" mayset={true} me="mona" />
+ */
+import Button from "../Button.astro";
+import Confirm from "../Confirm.astro";
+import Flash from "../Flash.astro";
+import KeyPaste from "../keys/KeyPaste.astro";
+import Time from "../Time.astro";
+import type { RemoteSignIn, ClaudeRefusal } from "../../lib/account/claude-key";
+
+interface Props {
+  login: RemoteSignIn;
+  here: string;
+  /** Whether the viewer may set one: this githost's administrator, for their own account or an organization they own. */
+  mayset: boolean;
+  /** The viewer's login, so a sign-in they set reads "You set it". */
+  me: string | null;
+  /** A refused sign-in: the form again, with why beside the field. */
+  refused?: ClaudeRefusal | undefined;
+}
+const { login, here, mayset, me, refused } = Astro.props;
+const q = Astro.url.searchParams;
+const did = q.get("did");
+const forgetting = login.kept && q.get("confirm") === "claude-login-forget";
+const who = login.setBy === null ? "Someone" : login.setBy === me ? "You" : login.setBy;
+---
+{(mayset || login.kept) && (
+  <section class="set-sec" aria-labelledby="claude-login-h" id="claude-login">
+    <h2 id="claude-login-h">Remote Control sign-in</h2>
+    {did === "claude-login-saved" && <Flash variant="success" title="Saved." focus>The agent on Remote Control picks it up within a minute, in the same session. New sessions start on it.</Flash>}
+    {did === "claude-login-forgotten" && <Flash variant="success" title="Forgotten." focus>The agent on Remote Control ends its session within a minute.</Flash>}
+    {login.kept && (
+      <div class="set-sheet"><div class="set-body stack">
+        <p class="cl-plain">{who} set it{login.setAt !== null && <> on <Time at={login.setAt} format="long" /></>}. {login.holder === null
+          ? "No agent is on it now."
+          : <>{login.holder.agent ?? "An agent"} is on it now.</>}</p>
+        {forgetting ? (
+          <Confirm id="claude-login-forget" title="Forget the sign-in?" action={`${here}#claude-login`} value="claude-login-forget" confirm="Forget it" cancel={`${here}#claude-login`}>
+            The agent on Remote Control ends its session within a minute. The sign-in still works at claude.ai until you sign out there.
+          </Confirm>
+        ) : mayset && <div class="cl-acts"><Button href={`${here}?confirm=claude-login-forget#claude-login`}>Forget it…</Button></div>}
+      </div></div>
+    )}
+    {mayset && !forgetting && (
+      <form method="post" action={`${here}#claude-login`} class="set-sheet" aria-labelledby="claude-login-h">
+        <div class="set-body stack">
+          <p class="cl-plain">{login.kept
+            ? "Signed in to Claude again, or to another account? Paste the new sign-in: it takes the old one’s place, and the agent on Remote Control picks it up without a restart."
+            : "Agents you turn Remote Control on for run on your own claude.ai sign-in. Paste it once here; githost seals it at once and never shows it again."}</p>
+          <KeyPaste id="claude-login-paste" name="login" label="Claude Code’s .credentials.json" why={refused?.why} focus={refused !== undefined}>
+            <Fragment slot="hint">Sign in with <code>claude</code> in a folder of its own (<code>CLAUDE_CONFIG_DIR</code>) and paste the whole of its <code>.credentials.json</code>. Then delete that folder without signing out, which would end the sign-in.</Fragment>
+          </KeyPaste>
+        </div>
+        <div class="set-foot">
+          <Button type="submit" variant="primary" name="action" value="claude-login">Save</Button>
+        </div>
+      </form>
+    )}
+  </section>
+)}
+<style>
+  .cl-plain { margin: 0; line-height: 1.55; max-width: 40rem; text-wrap: pretty; }
+  .cl-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+</style>

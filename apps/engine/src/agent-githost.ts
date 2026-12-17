@@ -26,26 +26,19 @@ interface AgentGithost {
   readonly claudeKeys: string;
   /** Claude's API's origin (CLAUDE_API). */
   readonly claudeApi: string;
-  /** The operator's own token and the one account it's for (CLAUDE_TOKEN). */
-  readonly claudeToken: {
-    readonly account: string;
-    readonly token: string | undefined;
-  };
   /**
-   * The owner's claude.ai sign-in for opted-in agents under Remote Control (agent-login.ts): CLAUDE_LOGIN, the one
-   * account whose agents may hold it, and the half that seals it (CLAUDE_PUBLIC_KEYS).
+   * The owner's claude.ai sign-in for opted-in agents under Remote Control (agent-login.ts): the half that seals a
+   * refreshed one before githost keeps it (CLAUDE_PUBLIC_KEYS).
    */
   readonly login: {
-    readonly text: string | undefined;
-    readonly account: string;
     readonly publicKeys: string;
   };
   readonly send: (request: Request) => Promise<Response>;
 }
 
 /**
- * May the agent call Claude: with this API key, or the operator's own token; or not, and why, in words
- * its person can act on.
+ * May the agent call Claude: with this saved key, an API key or a subscription's token; or not, and why,
+ * in words its person can act on.
  */
 type AgentSpend =
   | {
@@ -150,7 +143,7 @@ const SUBSCRIPTION_TOKEN = /^sk-ant-o[ar]t/;
 
 /**
  * `spend`, unless it would send a real key somewhere that isn't Anthropic: a test instance's CLAUDE_API
- * names a stand-in, and one left there would be handed every key and the operator's token.
+ * names a stand-in, and one left there would be handed every key.
  */
 function onlyToAnthropic(githost: AgentGithost, spend: AgentSpend): AgentSpend {
   if (!spend.may || githost.claudeApi === ANTHROPIC || MADE_UP.test(spend.key))
@@ -210,20 +203,6 @@ async function spendOf(
   const from = (spend: AgentSpend): AgentSpend =>
     spend.may && typeof budgetId === "number" ? { ...spend, budgetId } : spend;
   const box = part("box");
-  if (box === null) {
-    // auth said whose agent it is, from its own record. Checked against this Worker's setting too, so
-    // neither one alone gives the token to an account.
-    const { account, token } = githost.claudeToken;
-    return token !== undefined &&
-      token !== "" &&
-      account === String(of.ownerId) &&
-      part("ownerId") === of.ownerId
-      ? from(onlyToAnthropic(githost, { may: true, kind: "token", key: token }))
-      : {
-          may: false,
-          message: "This githost has no Claude token for this account's agents",
-        };
-  }
   const key =
     typeof box === "string"
       ? await openBox(githost.claudeKeys, boxContext(of.ownerId), box)

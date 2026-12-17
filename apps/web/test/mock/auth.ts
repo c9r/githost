@@ -233,6 +233,22 @@ async function runnerRoutes(
   // instance runs containers, so the page offers to take one.
   if (method === "GET" && path === "/claude-key")
     return json(JSON.stringify({ key: null, containers: true, tokens: false }));
+  // And the Remote Control sign-in beside it: none kept on yours; the organization's set by ada,
+  // and no agent on it now.
+  if (method === "GET" && path === "/claude-login")
+    return json(
+      JSON.stringify(
+        at.name === "a1"
+          ? {
+              kept: true,
+              setBy: 101,
+              setAt: 1_700_000_000_000,
+              generation: 1,
+              holder: null,
+            }
+          : { kept: false, holder: null },
+      ),
+    );
   if (method === "GET" && path === "/runners")
     return json(JSON.stringify({ runners: [mine] }));
   if (method === "POST" && path === "/runners") {

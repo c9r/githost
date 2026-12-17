@@ -478,7 +478,7 @@ describe("a start's pick", () => {
     ]);
   });
 
-  it("runs an agent under Remote Control only at the word of the person whose login it is, until a person turns it off", async () => {
+  it("runs an agent under Remote Control at a person's word, recording whose, until a person turns it off", async () => {
     await world();
     await storeRunner("person", false);
     // The administrator may start agents on the person's laptop, as the person would allow.
@@ -504,19 +504,6 @@ describe("a start's pick", () => {
       resume: false,
       remoteControl: true,
     };
-    // The agent answers to its owner, so the login is theirs. The administrator
-    // may start it, on its runner's list, but the login isn't theirs to put on it.
-    const byOwner = await call(
-      "agent",
-      await seal("admin"),
-      "POST",
-      "/session",
-      body,
-    );
-    expect(byOwner.status).toBe(403);
-    expect(field(byOwner.body, "type")).toBe(
-      "remote-control-login-person-only",
-    );
     const bad = await call("agent", await seal("person"), "POST", "/session", {
       ...body,
       remoteControl: "yes",

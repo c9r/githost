@@ -61,8 +61,7 @@ function githostWith(answer: (asked: Asked) => Response | Promise<Response>): {
       serviceKeys: engine,
       claudeKeys: "",
       claudeApi: "",
-      claudeToken: { account: "", token: undefined },
-      login: { text: undefined, account: "", publicKeys: "" },
+      login: { publicKeys: "" },
       send: async (request) => {
         const url = new URL(request.url);
         const one: Asked = {

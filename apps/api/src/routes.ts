@@ -4678,6 +4678,60 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/claude-login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Whether the person's agents have a claude.ai sign-in to run on under Remote Control, who set it and when, its generation, and which agent holds it now, never the sign-in: auth's GET /claude-login (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/user/claude-login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{login}: set it, in place of the one before, as Claude Code's .credentials.json (text or object) or its claudeAiOauth. auth's PUT /claude-login/seed (1), which checks who may (a site administrator who is the account, or an owner of its organization) and seals it, then GET /claude-login (1), the names (1). Answers as GET, never the sign-in; the agent holding it takes the new one at its next renewal.",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/user/claude-login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Forget it: the agent holding it ends its session at its next renewal. auth's DELETE /claude-login/seed (1), 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/claude-login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Whether the organization's agents have a claude.ai sign-in to run on under Remote Control, who set it and when, its generation, and which agent holds it now, never the sign-in: auth's GET /claude-login (1), the org's id from the directory (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/orgs/:org/claude-login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{login}: set it, in place of the one before, as Claude Code's .credentials.json (text or object) or its claudeAiOauth. auth's PUT /claude-login/seed (1), which checks who may (a site administrator who is the account, or an owner of its organization) and seals it, then GET /claude-login (1), the org's id from the directory (1), the names (1). Answers as GET, never the sign-in; the agent holding it takes the new one at its next renewal.",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/claude-login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Forget it: the agent holding it ends its session at its next renewal. auth's DELETE /claude-login/seed (1), the org's id from the directory (1) 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:agent/sessions",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,

@@ -170,7 +170,7 @@ async function claude(call: ProtocolCall): Promise<Response> {
 /**
  * The owner's Claude sign-in for a container's agent under Remote Control (auth's /claude-login routes, at the
  * owner; claude-login.md), on the engine's claim for that container alone: one call each. The bodies are boxes
- * and digests the engine made, read here as auth reads them; nothing here can open a box.
+ * the engine made, read here as auth reads them; nothing here can open a box.
  */
 async function claudeLogin(
   call: ProtocolCall,

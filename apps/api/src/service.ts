@@ -56,6 +56,7 @@ import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as ClaudeKeyOps from "./rest/claude-key-ops.ts";
+import * as RemoteSignInOps from "./rest/claude-login-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
@@ -625,6 +626,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "user" });
   if (a === "orgs" && b !== undefined && c === "claude-key" && s.length === 3)
     return await ClaudeKeyOps.claudeKeyRoute(call, { kind: "org", login: b });
+  // The claude.ai sign-in its agents run on under Remote Control (claude-login-ops.ts).
+  if (a === "user" && b === "claude-login" && s.length === 2)
+    return await RemoteSignInOps.claudeLoginRoute(call, { kind: "user" });
+  if (a === "orgs" && b !== undefined && c === "claude-login" && s.length === 3)
+    return await RemoteSignInOps.claudeLoginRoute(call, {
+      kind: "org",
+      login: b,
+    });
   // An account's sessions (sessions-ops.ts), tokens (tokens-ops.ts) and retirement, an agent's
   // `owner/name` one segment (%2F) or two.
   const under = underUser(s);

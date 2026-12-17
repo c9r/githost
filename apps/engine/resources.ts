@@ -98,18 +98,13 @@ export const resources: ResourcesOf = (mode) => ({
     },
   ],
   // RUNNER_SECRET: the runner's door, and its Container's environment (job-domain.ts).
-  // CLAUDE_TOKEN: the operator's own Claude token, for CLAUDE_TOKEN_ACCOUNT's agents; optional.
   // CLAUDE_KEYS: what opens a Claude key someone gave, for one call at a time (agent-githost.ts).
-  // CLAUDE_LOGIN: the owner's claude.ai sign-in (`.credentials.json`'s JSON), for CLAUDE_LOGIN_ACCOUNT's agents under
-  // Remote Control (agent-login.ts); optional, and a new one re-seeds the kept sign-in.
   // KEYS_PRIVATE_KEYS: what opens a saved key, per request, and agents' stand-ins (agent-keys.ts); optional,
   // and without it no container gets a key.
   secrets: [
     "SERVICE_KEYS",
     "RUNNER_SECRET",
     "CLAUDE_KEYS",
-    "CLAUDE_TOKEN",
-    "CLAUDE_LOGIN",
     "KEYS_PRIVATE_KEYS",
   ],
   required: ["SERVICE_KEYS", "RUNNER_SECRET", "CLAUDE_KEYS"],
@@ -127,10 +122,8 @@ export const resources: ResourcesOf = (mode) => ({
     RUNNER_URL: "",
     // The origin serving /api/runner: an instance sets its own public origin, as api's PUBLIC_ORIGIN.
     RUNNER_GATEWAY: LOCAL_ORIGIN,
-    CLAUDE_TOKEN_ACCOUNT: "",
-    // The account whose opted-in agents may hold CLAUDE_LOGIN; auth's too.
-    CLAUDE_LOGIN_ACCOUNT: "",
-    // The half that seals a Claude key or sign-in, as auth's: the engine seals a sign-in before auth keeps it.
+    // The half that seals a Claude key or sign-in, as auth's: the engine seals a refreshed sign-in before auth keeps
+    // it; unset, no container gets the sign-in (agent-login.ts).
     CLAUDE_PUBLIC_KEYS: "",
     AGENT_MAX_MINUTES: "",
     CLAUDE_API: "https://api.anthropic.com",

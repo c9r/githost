@@ -41,25 +41,13 @@ function loginContext(accountId: number): string {
 /** How long a lease on the login lasts without renewal: githostd renews it each minute while its session lives. */
 const LEASE_MS = 5 * 60_000;
 
-/**
- * What the engine sends with every login call (claude-login.md): CLAUDE_LOGIN's digest, its `claudeAiOauth` sealed,
- * and when that expires. Another digest than the row's re-seeds.
- */
-interface ClaudeLoginSeed {
-  readonly seed: string;
-  readonly box: string;
-  readonly expiresAt: number;
-}
-
 /** POST /claude-login: the pair for a container start that hasn't had it, and the lease. */
 interface ClaudeLoginAsk {
-  readonly seed: ClaudeLoginSeed;
   readonly boot: string;
 }
 
 /** PUT /claude-login: a refreshed pair, sealed, from the container start holding `generation`'s lease. */
 interface ClaudeLoginPut {
-  readonly seed: ClaudeLoginSeed;
   readonly boot: string;
   readonly generation: number;
   readonly box: string;
@@ -68,7 +56,6 @@ interface ClaudeLoginPut {
 
 /** POST /claude-login/lease: the container start holding `generation`'s lease, still there. */
 interface ClaudeLoginRenew {
-  readonly seed: ClaudeLoginSeed;
   readonly boot: string;
   readonly generation: number;
 }
@@ -84,19 +71,48 @@ type ClaudeLoginGiven =
   | { readonly kind: "held"; readonly until: number }
   | { readonly kind: "refused" };
 
-/** A lease call's answer: `lost` when the caller no longer holds it (another generation, or another holder). */
+/**
+ * A lease call's answer, to the start holding it:
+ * - `held`: renewed, and a refreshed pair kept if `kept`;
+ * - `reseeded`: a person set a new login since this start's generation: here it is, once, and the lease goes on;
+ * - `lost`: the caller doesn't hold it (another holder, or this start was given this generation already);
+ * - `gone`: no login is kept any more (its person forgot it): end the session;
+ * - `refused`: this agent may not hold it now, and its lease is let go.
+ */
 type ClaudeLoginHeld =
   | { readonly kind: "held"; readonly until: number; readonly kept: boolean }
+  | {
+      readonly kind: "reseeded";
+      readonly box: string;
+      readonly generation: number;
+      readonly until: number;
+    }
   | { readonly kind: "lost" }
+  | { readonly kind: "gone" }
   | { readonly kind: "refused" };
 
 /**
- * GET /claude-login's answer, for the account's own people: whether the sign-in is kept here, and which agent
- * holds its lease now, until when. Never anything of the pair.
+ * GET /claude-login's answer, for the account's own people: whether a sign-in is kept here, who set it and when,
+ * its generation (up with each new one), and which agent holds its lease now, until when. Never anything of the pair.
  */
-interface ClaudeLoginHolding {
-  readonly kept: boolean;
-  readonly holder: { readonly agentId: number; readonly until: number } | null;
+type ClaudeLoginHolding =
+  | { readonly kept: false; readonly holder: null }
+  | {
+      readonly kept: true;
+      readonly setBy: number;
+      readonly setAt: number;
+      readonly generation: number;
+      readonly holder: {
+        readonly agentId: number;
+        readonly until: number;
+      } | null;
+    };
+
+/** PUT /claude-login/seed's answer: never the login. */
+interface ClaudeLoginSet {
+  readonly setBy: number;
+  readonly setAt: number;
+  readonly generation: number;
 }
 
 /** ClaudeLogin's row (a type, so it's a SQL row). */
@@ -104,23 +120,17 @@ type ClaudeLoginRow = {
   readonly accountId: number;
   readonly box: string;
   readonly expiresAt: number;
-  readonly seed: string;
+  /** Up with each login a person sets: a PUT or renewal carrying an older one never keeps a pair. */
   readonly generation: number;
+  /** The person who set it, and when: the one person whose Remote Control may run on it. */
+  readonly setBy: number;
+  readonly setAt: number;
   /** The container start holding the lease, and its agent. */
   readonly holder: string | null;
   readonly holderAgent: number | null;
   readonly leaseUntil: number | null;
   readonly updatedAt: number;
 };
-
-/**
- * Whether `accountId` is the one whose agents run on the operator's own Claude sign-in token: an
- * operator running their own agents on their own deployment (CLAUDE_TOKEN_ACCOUNT, unset otherwise).
- * The engine Worker has the token as a secret; nothing here does.
- */
-function runsOnToken(setting: string, accountId: number): boolean {
-  return setting !== "" && setting === String(accountId);
-}
 
 /**
  * Whether this instance runs agents in its containers (AGENT_CONTAINERS). Off, no key is taken, no
@@ -173,8 +183,8 @@ type ClaudeSpend =
   | {
       readonly may: true;
       readonly ownerId: number;
-      /** The key, sealed to the engine; null for the engine's own token (runsOnToken). */
-      readonly box: string | null;
+      /** The key, sealed to the engine. */
+      readonly box: string;
       /** The budget that let the call go, and takes what it costs; null: no call was named. */
       readonly budgetId: number | null;
     }
@@ -200,22 +210,6 @@ const isTime = (v: unknown): v is number =>
 const isBox = (v: unknown): v is string =>
   typeof v === "string" && v !== "" && v.length <= MAX_BOX;
 
-/** The seed every login call carries: {seed: sha256 hex, box, expiresAt}. */
-function seedOf(v: unknown): ClaudeLoginSeed {
-  const part = (name: string): unknown => Reflect.get(Object(v), name);
-  const [seed, box, expiresAt] = [part("seed"), part("box"), part("expiresAt")];
-  if (
-    typeof seed !== "string" ||
-    !/^[0-9a-f]{64}$/.test(seed) ||
-    !isBox(box) ||
-    !isTime(expiresAt)
-  )
-    throw contract(
-      "seed: {seed, box, expiresAt}, CLAUDE_LOGIN as the engine sealed it",
-    );
-  return { seed, box, expiresAt };
-}
-
 const generationOf = (v: unknown): number => {
   if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1)
     throw contract("generation: the lease's, as the pair was given");
@@ -229,12 +223,9 @@ function bootOf(v: unknown): string {
   return v;
 }
 
-/** POST /claude-login's body: {seed, boot}. */
+/** POST /claude-login's body: {boot}. */
 function parseLoginAsk(body: unknown): ClaudeLoginAsk {
-  return {
-    seed: seedOf(Reflect.get(Object(body), "seed")),
-    boot: bootOf(Reflect.get(Object(body), "boot")),
-  };
+  return { boot: bootOf(Reflect.get(Object(body), "boot")) };
 }
 
 /** DELETE /claude-login/lease's body: {boot}. */
@@ -242,7 +233,7 @@ function parseLoginRelease(body: unknown): { readonly boot: string } {
   return { boot: bootOf(Reflect.get(Object(body), "boot")) };
 }
 
-/** PUT /claude-login's body: {seed, boot, generation, box, expiresAt}. */
+/** PUT /claude-login's body: {boot, generation, box, expiresAt}. */
 function parseLoginPut(body: unknown): ClaudeLoginPut {
   const part = (name: string): unknown => Reflect.get(Object(body), name);
   const [box, expiresAt] = [part("box"), part("expiresAt")];
@@ -251,7 +242,6 @@ function parseLoginPut(body: unknown): ClaudeLoginPut {
       "{box, expiresAt}: the refreshed pair, sealed, and when it expires",
     );
   return {
-    seed: seedOf(part("seed")),
     boot: bootOf(part("boot")),
     generation: generationOf(part("generation")),
     box,
@@ -259,10 +249,9 @@ function parseLoginPut(body: unknown): ClaudeLoginPut {
   };
 }
 
-/** POST /claude-login/lease's body: {seed, boot, generation}. */
+/** POST /claude-login/lease's body: {boot, generation}. */
 function parseLoginRenew(body: unknown): ClaudeLoginRenew {
   return {
-    seed: seedOf(Reflect.get(Object(body), "seed")),
     boot: bootOf(Reflect.get(Object(body), "boot")),
     generation: generationOf(Reflect.get(Object(body), "generation")),
   };
@@ -284,7 +273,7 @@ export type {
   ClaudeLoginPut as LoginPut,
   ClaudeLoginRenew as LoginRenew,
   ClaudeLoginRow as LoginRow,
-  ClaudeLoginSeed as LoginSeed,
+  ClaudeLoginSet as LoginSet,
 };
 export {
   ANTHROPIC,
@@ -300,5 +289,4 @@ export {
   parseLoginPut,
   parseLoginRelease,
   parseLoginRenew,
-  runsOnToken,
 };

@@ -6,14 +6,20 @@
 //
 //   GET    /claude-login        {claudeAiOauth, generation}, once per container start; 404 for anything later, or
 //                               when this agent may not hold it; 409 {until} while another agent holds it
-//   PUT    /claude-login        {claudeAiOauth, generation}: 204 kept, 200 {kept: false} when not newer; 409 lost
-//   POST   /claude-login/lease  {generation}: 204; 409 lost; 404 when it may no longer hold it (drop the file)
+//   PUT    /claude-login        {claudeAiOauth, generation}: 204 kept, 200 {kept: false} when not newer
+//   POST   /claude-login/lease  {generation}: 204 renewed
 //   DELETE /claude-login/lease  204
 //
-// Only the engine sees the pair in the clear: it seals what goes to auth (CLAUDE_PUBLIC_KEYS, context
-// `claude-login a<owner>`) and opens what comes back (CLAUDE_KEYS). Every call carries CLAUDE_LOGIN's digest and
-// its pair sealed, so a new CLAUDE_LOGIN re-seeds at auth. Each route is one call to githost (api, then auth at the
-// owner). Nothing here logs a body, and no answer but GET's carries the pair.
+// PUT and the lease answer alike besides: 200 {claudeAiOauth, generation} when a person set a new sign-in since
+// (reseeded: githostd takes it in place of its own, told from {kept: false} by its claudeAiOauth); 409 {lost: true}
+// when this start no longer holds the lease; 410 {gone: true} when no sign-in is kept any more (end the session);
+// 404 when this agent may no longer hold it (drop the file).
+//
+// A person sets the sign-in in githost; the engine keeps none and seeds nothing. Only the engine sees the pair in
+// the clear: it seals what goes to auth (CLAUDE_PUBLIC_KEYS, context `claude-login a<owner>`) and opens what comes
+// back (CLAUDE_KEYS). Without CLAUDE_PUBLIC_KEYS every route is 404; who may hold the sign-in is auth's to say.
+// Each route is one call to githost (api, then auth at the owner). Nothing here logs a body, and no answer but
+// GET's and a reseeded one carries the pair.
 import { HttpError } from "@githost/lib/http-error";
 import { canSeal, openBox, sealBox } from "@githost/lib/sealed-box";
 import * as AgentGithost from "./agent-githost.ts";
@@ -85,47 +91,6 @@ const json = (body: unknown, status = 200): Response =>
     },
   });
 
-/**
- * CLAUDE_LOGIN as every call carries it: its digest, its pair sealed, and when that expires. Undefined when this
- * instance keeps no sign-in for this container's owner, or its CLAUDE_LOGIN isn't `{claudeAiOauth}`.
- */
-async function seedOf(
-  egress: LoginEgress,
-): Promise<{ seed: string; box: string; expiresAt: number } | undefined> {
-  const { login } = egress.githost;
-  if (
-    login.text === undefined ||
-    login.text === "" ||
-    login.account === "" ||
-    login.account !== String(egress.of.ownerId) ||
-    !canSeal(login.publicKeys)
-  )
-    return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(login.text);
-  } catch {
-    return undefined;
-  }
-  const pair = pairOf(Reflect.get(Object(parsed), "claudeAiOauth"));
-  if (pair === undefined) return undefined;
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(login.text),
-  );
-  return {
-    seed: [...new Uint8Array(digest)]
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join(""),
-    box: await sealBox(
-      login.publicKeys,
-      contextOf(egress.of.ownerId),
-      JSON.stringify(pair),
-    ),
-    expiresAt: pair.expiresAt,
-  };
-}
-
 /** githost's answer, as JSON; a failure is no answer, and throws. */
 async function answerOf(response: Response): Promise<unknown> {
   if (!response.ok) {
@@ -162,15 +127,70 @@ const generationOf = (body: unknown): number => {
   return g;
 };
 
-/** A lease call's answer, for the container: kept or renewed, lost, or no longer this agent's to hold. */
-function heldAnswer(answer: unknown, put: boolean): Response {
-  const kind = kindOf(answer);
-  if (kind === "held")
-    // Kept, or renewed: 204. A PUT that wasn't newer: 200 {kept: false} (githostd's Store::put reads it so).
-    return put && Reflect.get(Object(answer), "kept") !== true
-      ? json({ kept: false })
-      : new Response(null, { status: 204 });
-  return kind === "lost" ? json({ lost: true }, 409) : notHere();
+/**
+ * A given or reseeded answer, for the container: its box opened, `{claudeAiOauth, generation}`. Throws when githost
+ * sent no sign-in, or one that doesn't open to a pair.
+ */
+async function openedOf(
+  egress: LoginEgress,
+  answer: unknown,
+): Promise<Response> {
+  const box: unknown = Reflect.get(Object(answer), "box");
+  const generation: unknown = Reflect.get(Object(answer), "generation");
+  if (typeof box !== "string" || typeof generation !== "number")
+    throw new HttpError({
+      status: 502,
+      message: "githost's answer has no sign-in",
+    });
+  const text = await openBox(
+    egress.githost.claudeKeys,
+    contextOf(egress.of.ownerId),
+    box,
+  );
+  if (text === undefined)
+    throw new HttpError({
+      status: 502,
+      message: "The kept sign-in doesn't open",
+    });
+  let opened: unknown;
+  try {
+    opened = JSON.parse(text);
+  } catch {
+    opened = undefined;
+  }
+  const pair = pairOf(opened);
+  if (pair === undefined)
+    throw new HttpError({
+      status: 502,
+      message: "The kept sign-in isn't a pair",
+    });
+  return json({ claudeAiOauth: pair, generation });
+}
+
+/**
+ * A lease call's answer, for the container: kept or renewed, a new sign-in in its place, lost, gone, or no longer
+ * this agent's to hold.
+ */
+async function heldAnswer(
+  egress: LoginEgress,
+  answer: unknown,
+  put: boolean,
+): Promise<Response> {
+  switch (kindOf(answer)) {
+    case "held":
+      // Kept, or renewed: 204. A PUT that wasn't newer: 200 {kept: false} (githostd's Store::put reads it so).
+      return put && Reflect.get(Object(answer), "kept") !== true
+        ? json({ kept: false })
+        : new Response(null, { status: 204 });
+    case "reseeded":
+      return await openedOf(egress, answer);
+    case "lost":
+      return json({ lost: true }, 409);
+    case "gone":
+      return json({ gone: true }, 410);
+    default:
+      return notHere();
+  }
 }
 
 /** A call to login.internal from an agent's container. */
@@ -179,9 +199,8 @@ async function login(
   url: URL,
   egress: LoginEgress,
 ): Promise<Response> {
-  const seed = await seedOf(egress);
-  if (seed === undefined) return notHere();
   const { githost, of } = egress;
+  if (!canSeal(githost.login.publicKeys)) return notHere();
   const route = request.method + " " + url.pathname;
   switch (route) {
     case "GET /claude-login": {
@@ -191,10 +210,7 @@ async function login(
           of,
           "POST",
           "/api/runner/claude-login",
-          {
-            seed,
-            boot: egress.boot,
-          },
+          { boot: egress.boot },
         ),
       );
       const kind = kindOf(answer);
@@ -202,32 +218,7 @@ async function login(
         const until: unknown = Reflect.get(Object(answer), "until");
         return json({ until }, 409);
       }
-      if (kind !== "given") return notHere();
-      const box: unknown = Reflect.get(Object(answer), "box");
-      const generation: unknown = Reflect.get(Object(answer), "generation");
-      if (typeof box !== "string" || typeof generation !== "number")
-        throw new HttpError({
-          status: 502,
-          message: "githost's answer has no sign-in",
-        });
-      const text = await openBox(
-        githost.claudeKeys,
-        contextOf(of.ownerId),
-        box,
-      );
-      if (text === undefined)
-        throw new HttpError({
-          status: 502,
-          message: "The kept sign-in doesn't open",
-        });
-      const opened: unknown = JSON.parse(text);
-      const pair = pairOf(opened);
-      if (pair === undefined)
-        throw new HttpError({
-          status: 502,
-          message: "The kept sign-in isn't a pair",
-        });
-      return json({ claudeAiOauth: pair, generation });
+      return kind === "given" ? await openedOf(egress, answer) : notHere();
     }
     case "PUT /claude-login": {
       const body = await bodyOf(request);
@@ -238,7 +229,8 @@ async function login(
           status: 400,
           message: "claudeAiOauth: {accessToken, refreshToken, expiresAt}",
         });
-      return heldAnswer(
+      return await heldAnswer(
+        egress,
         await answerOf(
           await AgentGithost.callAs(
             githost,
@@ -246,7 +238,6 @@ async function login(
             "PUT",
             "/api/runner/claude-login",
             {
-              seed,
               boot: egress.boot,
               generation,
               box: await sealBox(
@@ -262,7 +253,8 @@ async function login(
       );
     }
     case "POST /claude-login/lease":
-      return heldAnswer(
+      return await heldAnswer(
+        egress,
         await answerOf(
           await AgentGithost.callAs(
             githost,
@@ -270,7 +262,6 @@ async function login(
             "POST",
             "/api/runner/claude-login/lease",
             {
-              seed,
               boot: egress.boot,
               generation: generationOf(await bodyOf(request)),
             },

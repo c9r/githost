@@ -95,6 +95,68 @@ describe("a Claude key over REST", () => {
   });
 });
 
+describe("the claude.ai sign-in over REST", () => {
+  const LOGIN = {
+    claudeAiOauth: {
+      accessToken: "sk-ant-oat01-stand-in-access",
+      refreshToken: "sk-ant-ort01-stand-in-refresh",
+      expiresAt: 1000,
+    },
+  };
+  const loginWorld = () =>
+    fakeWorld({
+      account: (s) =>
+        s.path === "/claude-login/seed"
+          ? s.method === "DELETE"
+            ? { status: 204, body: null }
+            : { status: 200, body: { setBy: 101, setAt: 1000, generation: 2 } }
+          : s.path === "/claude-login"
+            ? {
+                status: 200,
+                body: {
+                  kept: true,
+                  setBy: 101,
+                  setAt: 1000,
+                  generation: 2,
+                  holder: null,
+                },
+              }
+            : undefined,
+    });
+
+  it("is set, seen and forgotten at the person's account, and never answered", async () => {
+    const w = loginWorld();
+    const path = "/api/v3/user/claude-login";
+    const auth = "Bearer " + w.accounts.person.token;
+    const set = await call(w, "PUT", path, { auth, body: { login: LOGIN } });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    expect(set.body).toEqual({
+      kept: true,
+      set_by: "mona",
+      set_at: "1970-01-01T00:00:01Z",
+      generation: 2,
+      holder: null,
+    });
+    expect(JSON.stringify(set.body)).not.toContain("stand-in");
+    expect((await call(w, "DELETE", path, { auth })).status).toBe(204);
+    expect(toAccount(w.sent).map((s) => [s.method, s.path, s.body])).toEqual([
+      ["PUT", "/claude-login/seed", { login: LOGIN }],
+      ["GET", "/claude-login", null],
+      ["DELETE", "/claude-login/seed", null],
+    ]);
+  });
+
+  it("refuses a body without one before auth", async () => {
+    const w = loginWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    expect(
+      (await call(w, "PUT", "/api/v3/user/claude-login", { auth, body: {} }))
+        .status,
+    ).toBe(422);
+    expect(toAccount(w.sent)).toEqual([]);
+  });
+});
+
 describe("the engine's call for a container", () => {
   it("is the runner's, on its claim, at the owner it names", async () => {
     const w = world();

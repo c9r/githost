@@ -1086,7 +1086,7 @@ for (const w of WORKERS) {
     const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
     const kept = live?.vars[name];
     // The instance's config says what it means for the names it lists, over what's live: that's how
-    // an operator changes one (CLAUDE_LOGIN_ACCOUNT turned on, or blanked to turn it off again).
+    // an operator changes one (a var turned on, or blanked to turn it off again).
     const configured = cfg.vars?.[name];
     if (configured !== undefined) vars[name] = configured;
     else if (kept !== undefined) vars[name] = kept;

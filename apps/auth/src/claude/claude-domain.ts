@@ -59,14 +59,7 @@ async function putLogin(
   const body = Claude.parseLoginPut(await AccountOps.readJson(request));
   const put = { box: body.box, expiresAt: body.expiresAt };
   return AccountOps.json(
-    await LoginOps.hold(
-      access,
-      body.seed,
-      body.boot,
-      body.generation,
-      put,
-      Date.now(),
-    ),
+    await LoginOps.hold(access, body.boot, body.generation, put, Date.now()),
   );
 }
 
@@ -79,7 +72,6 @@ async function renewLogin(
   return AccountOps.json(
     await LoginOps.hold(
       access,
-      body.seed,
       body.boot,
       body.generation,
       undefined,
@@ -91,6 +83,26 @@ async function renewLogin(
 /** GET /claude-login: whether it's kept and who holds its lease (Claude.LoginHolding), for the account's people. */
 async function getLogin(access: Account.ContextAccess): Promise<Response> {
   return AccountOps.json(await LoginOps.holding(access, Date.now()));
+}
+
+/** PUT /claude-login/seed: a person sets the sign-in (Claude.LoginSet); never answered back. */
+async function putSeed(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  return AccountOps.json(
+    await LoginOps.setLogin(
+      access,
+      await AccountOps.readJson(request),
+      Date.now(),
+    ),
+  );
+}
+
+/** DELETE /claude-login/seed: forget it; its holder hears `gone`. */
+async function deleteSeed(access: Account.ContextAccess): Promise<Response> {
+  await LoginOps.forgetLogin(access, Date.now());
+  return new Response(null, { status: 204 });
 }
 
 /** DELETE /claude-login/lease: the container start in the body lets it go ({boot}). */
@@ -105,12 +117,14 @@ async function releaseLogin(
 
 export {
   deleteKey,
+  deleteSeed,
   getKey,
   getLogin,
   postLogin,
   postSpend,
   putKey,
   putLogin,
+  putSeed,
   releaseLogin,
   renewLogin,
 };

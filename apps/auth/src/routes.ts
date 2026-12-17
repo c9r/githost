@@ -728,12 +728,30 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "claude",
+    method: "PUT",
+    path: "/claude-login/seed",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "{login}: the claude.ai sign-in Remote Control runs on, as Claude Code's .credentials.json (text or object) or its claudeAiOauth, set by a person: a site administrator (their Account, 1) who is the account itself or an owner of its organization (whichMembers, 1), on a full credential, never an agent or a connector. Sealed to the engine at once and kept only as a box, in place of the one before, with a new generation; the start holding the lease gets it at its next call. Answers {setBy, setAt, generation}, never the sign-in; a refusal never repeats it; audited as set, by whom. 501 no-containers where agents don't run in githost's containers.",
+  },
+  {
+    aspect: "claude",
+    method: "DELETE",
+    path: "/claude-login/seed",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Forget the claude.ai sign-in: the person itself, or an owner of its organization (whichMembers, 1). The start holding its lease hears gone at its next call and ends its session. Audited; none kept is no error.",
+  },
+  {
+    aspect: "claude",
     method: "GET",
     path: "/claude-login",
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Whether the owner's claude.ai sign-in is kept at this account, and which agent holds its lease now, until when ({kept, holder: {agentId, until} | null}), as an agent's page shows it. Never anything of the pair. The person itself, or an organization's member (whichMembers, 1); 403 for an agent or a connector.",
+      "Whether a claude.ai sign-in is kept at this account for Remote Control, who set it and when, its generation, and which agent holds its lease now, until when ({kept: false, holder: null} | {kept: true, setBy, setAt, generation, holder: {agentId, until} | null}), as an agent's page shows it. Never anything of the pair. The person itself, or an organization's member (whichMembers, 1); 403 for an agent or a connector.",
   },
   {
     aspect: "claude",
@@ -742,7 +760,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["engine"], "container")],
     subrequests: 1,
     summary:
-      "The owner's claude.ai sign-in (sealed to the engine), for the engine's claim for one opted-in agent's container, once per container start ({seed, boot}), with a 5-minute lease: {kind: given, box, generation, until}. The agent's standing is read at it (GET /session/ends, 1): its own account's, live, a container runner, not stopped or retired, Remote Control on. {kind: held, until} while another container start holds it, the same agent's included (never who); {kind: refused} otherwise, or for a boot given it already. A new CLAUDE_LOGIN (seed's digest) re-seeds first: the pair replaced, a new generation, the lease let go.",
+      "The kept claude.ai sign-in (sealed to the engine), for the engine's claim for one opted-in agent's container, once per container start, ever ({boot}), with a 5-minute lease: {kind: given, box, generation, until}. The agent's standing is read at it (GET /session/ends, 1): its own account's, live, a container runner, not stopped or retired, Remote Control on and turned on by the person who set the sign-in. {kind: held, until} while another container start holds it, the same agent's included (never who); {kind: refused} otherwise, with none kept, or for a start given one already, whatever generation.",
   },
   {
     aspect: "claude",
@@ -751,7 +769,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["engine"], "container")],
     subrequests: 1,
     summary:
-      "A refreshed pair from the container start holding `generation`'s lease ({seed, boot, generation, box, expiresAt}), kept only if it expires later; the lease renewed: {kind: held, until, kept}. Standing as POST /claude-login (GET /session/ends, 1). {kind: lost} when the caller doesn't hold that generation's lease; {kind: refused} when it may not hold the sign-in, which lets its lease go.",
+      "A refreshed pair from the container start holding `generation`'s lease ({boot, generation, box, expiresAt}), kept only if it expires later; the lease renewed: {kind: held, until, kept}. Standing as POST /claude-login (GET /session/ends, 1). {kind: reseeded, box, generation, until} once, to the holder only, when its person set a new sign-in since (its old pair isn't kept); {kind: lost} when the caller doesn't hold that lease, or asks again for a generation it was given (the lease let go, and audited); {kind: gone} once the sign-in is forgotten; {kind: refused} when it may not hold it, which lets its lease go.",
   },
   {
     aspect: "claude",
@@ -760,7 +778,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["engine"], "container")],
     subrequests: 1,
     summary:
-      "The container start holding `generation`'s lease, still there ({seed, boot, generation}): its lease renewed, {kind: held, until, kept: false}. Standing as POST /claude-login (GET /session/ends, 1), so a stop or Remote Control turned off cuts the holder here: {kind: refused}, its lease let go. {kind: lost} after a re-seed or once another agent took the lapsed lease.",
+      "The container start holding `generation`'s lease, still there ({boot, generation}): its lease renewed, {kind: held, until, kept: false}, or {kind: reseeded, box, generation, until} once when its person set a new sign-in since. Standing as POST /claude-login (GET /session/ends, 1), so a stop or Remote Control turned off cuts the holder here: {kind: refused}, its lease let go. {kind: lost} once another start took the lapsed lease, or for a second ask of a generation it was given; {kind: gone} once the sign-in is forgotten.",
   },
   {
     aspect: "claude",

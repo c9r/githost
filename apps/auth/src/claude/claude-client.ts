@@ -55,7 +55,31 @@ async function spend(
   return response.json<Claude.Spend>();
 }
 
-/** `GET /claude-login`: whether the sign-in is kept here and which agent holds its lease. Never the pair. */
+/** `PUT /claude-login/seed`: a person sets the claude.ai sign-in Remote Control runs on. Never answered back. */
+async function setLogin(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: { readonly login: unknown },
+): Promise<Claude.LoginSet> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/claude-login/seed",
+    { json: body },
+  );
+  return response.json<Claude.LoginSet>();
+}
+
+/** `DELETE /claude-login/seed`: forget it; the start holding its lease ends. */
+async function forgetLogin(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "DELETE", "/claude-login/seed", null);
+}
+
+/** `GET /claude-login`: whether the sign-in is kept here, who set it, and which agent holds its lease. Never the pair. */
 async function loginHolding(
   access: Client.AccountAccess,
   ref: Account.Ref,
@@ -135,6 +159,7 @@ async function releaseLogin(
 
 export {
   askLogin,
+  forgetLogin,
   getKey,
   loginHolding,
   putKey,
@@ -142,5 +167,6 @@ export {
   releaseLogin,
   removeKey,
   renewLogin,
+  setLogin,
   spend,
 };

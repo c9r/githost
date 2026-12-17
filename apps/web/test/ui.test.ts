@@ -3558,7 +3558,12 @@ void describe("server rendering", () => {
     assert.match(one, /claude: not logged in on this machine/);
     assert.match(one, /120 GB/);
     assert.match(one, /by ada/);
-    assert.match(await get("/orgs/acceptance/settings/runners"), /rack/);
+    const org = await get("/orgs/acceptance/settings/runners");
+    assert.match(org, /rack/);
+    // The organization's sign-in: who set it, and no agent on it; never the sign-in.
+    assert.match(org, /Remote Control sign-in/);
+    assert.match(org, /set it on/);
+    assert.match(org, /No agent is on it now/);
     assert.match(await get("/orgs/acceptance/settings/runners/r2"), /rack/);
     // A runner that isn't yours is not found.
     const missing = await fetch(`${base}/settings/runners/r2`, {
@@ -3574,8 +3579,9 @@ void describe("server rendering", () => {
     assert.equal(made.status, 200);
     assert.match(await made.text(), /ghn_shownonce/);
     // identify, the unread count, auth's register, and its queue constructed (the stand-in refuses
-    // a wrong owner or id), and the Claude key the page shows beside the runners.
-    assert.equal(made.headers.get("x-githost-web-subrequests"), "7");
+    // a wrong owner or id), and the Claude key and Remote Control sign-in the page shows beside the
+    // runners (none kept, so no names to read).
+    assert.equal(made.headers.get("x-githost-web-subrequests"), "8");
     // A new capacity is the queue's too, so lowering it bites.
     const sized = await post("/settings/runners/r1", {
       action: "capacity",

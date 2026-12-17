@@ -322,11 +322,6 @@ async function spend(
     budgetId = answer;
   }
   const key = ClaudeSql.selectKey(context.sql, owner.accountId);
-  if (
-    key === undefined &&
-    Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, owner.accountId)
-  )
-    return { may: true, ownerId: owner.accountId, box: null, budgetId };
   if (key === undefined)
     return refused(
       "no-key",

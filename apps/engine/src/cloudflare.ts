@@ -67,20 +67,8 @@ interface EngineEnv {
    * (agent-keys.ts). Unset: no container gets a key, and none starts any differently.
    */
   readonly KEYS_PRIVATE_KEYS?: string | undefined;
-  /**
-   * The operator's own Claude sign-in token, for their own account's agents and no one else's, when
-   * they run githost for themselves (auth's claude.ts runsOnToken). Never in a container, and never
-   * kept by githost for anybody: the operator sets and removes it as this Worker's secret.
-   */
-  readonly CLAUDE_TOKEN?: string | undefined;
-  /** The owner's claude.ai sign-in, `.credentials.json`'s JSON, for CLAUDE_LOGIN_ACCOUNT's agents (agent-login.ts). */
-  readonly CLAUDE_LOGIN?: string | undefined;
-  /** The account whose opted-in agents may hold CLAUDE_LOGIN, or "". */
-  readonly CLAUDE_LOGIN_ACCOUNT: string;
   /** The half that seals a sign-in for auth to keep (the public half of CLAUDE_KEYS). */
   readonly CLAUDE_PUBLIC_KEYS: string;
-  /** The account it's for, as auth's; "" for none. */
-  readonly CLAUDE_TOKEN_ACCOUNT: string;
   /** The longest an agent's container runs at a stretch, in minutes; "" for a day. */
   readonly AGENT_MAX_MINUTES: string;
   /** Claude's API's origin: https://api.anthropic.com, or a test's stand-in, which gets made-up keys only. */

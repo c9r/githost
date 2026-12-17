@@ -66,7 +66,13 @@ void test("each key is a row with its repository, who gave it, when it was last 
 void test("the sign-in is shown where it's kept: held by this agent until when, or not held by it", () => {
   const mine = shownOf(
     null,
-    { kept: true, holder: { agentId: AGENT, until: 9_000 } },
+    {
+      kept: true,
+      setBy: 1,
+      setAt: 1,
+      generation: 1,
+      holder: { agentId: AGENT, until: 9_000 },
+    },
     AGENT,
   );
   deepStrictEqual(mine, {
@@ -77,13 +83,23 @@ void test("the sign-in is shown where it's kept: held by this agent until when, 
   deepStrictEqual(
     shownOf(
       null,
-      { kept: true, holder: { agentId: AGENT + 1, until: 9_000 } },
+      {
+        kept: true,
+        setBy: 1,
+        setAt: 1,
+        generation: 1,
+        holder: { agentId: AGENT + 1, until: 9_000 },
+      },
       AGENT,
     ).claudeLogin,
     { holds: false, until: null },
   );
   deepStrictEqual(
-    shownOf(null, { kept: true, holder: null }, AGENT).claudeLogin,
+    shownOf(
+      null,
+      { kept: true, setBy: 1, setAt: 1, generation: 1, holder: null },
+      AGENT,
+    ).claudeLogin,
     {
       holds: false,
       until: null,

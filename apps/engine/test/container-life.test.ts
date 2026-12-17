@@ -101,8 +101,7 @@ class World {
         origin: "https://githost.example",
         serviceKeys: ring,
         claudeApi: "https://api.anthropic.com",
-        claudeToken: { account: "", token: undefined },
-        login: { text: undefined, account: "", publicKeys: "" },
+        login: { publicKeys: "" },
         claudeKeys: keys.shared["CLAUDE_KEYS"] ?? "",
         send: (request) => {
           const { pathname } = new URL(request.url);
