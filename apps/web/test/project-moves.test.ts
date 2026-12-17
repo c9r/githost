@@ -17,7 +17,7 @@ const form = (pairs: [string, string][]): FormData => {
   return f;
 };
 
-test("a key is the value a write sets, and a before value is its key again", () => {
+void test("a key is the value a write sets, and a before value is its key again", () => {
   assert.deepEqual(valueOfKey("none"), null);
   assert.deepEqual(valueOfKey("f75ad846"), { raw: "f75ad846" });
   assert.deepEqual(valueOfKey("t:a: b"), { text: "a: b" });
@@ -51,7 +51,7 @@ test("a key is the value a write sets, and a before value is its key again", () 
   });
 });
 
-test("op=move reads its place and values; one that says nowhere is refused", () => {
+void test("op=move reads its place and values; one that says nowhere is refused", () => {
   assert.deepEqual(
     writeFormOf(
       form([
@@ -139,7 +139,7 @@ test("op=move reads its place and values; one that says nowhere is refused", () 
   );
 });
 
-test("op=set reads roadmap-ux's value:<fieldId> fields; op=add needs a title", () => {
+void test("op=set reads roadmap-ux's value:<fieldId> fields; op=add needs a title", () => {
   assert.deepEqual(
     writeFormOf(
       form([
@@ -227,7 +227,7 @@ test("op=set reads roadmap-ux's value:<fieldId> fields; op=add needs a title", (
   );
 });
 
-test("an outcome survives its redirect's address, Undo and all", () => {
+void test("an outcome survives its redirect's address, Undo and all", () => {
   const o: Outcome = {
     kind: "moved",
     item: 4,
