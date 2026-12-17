@@ -27,6 +27,7 @@ function Ico({ name }: { name: IconName }): ReactNode {
       viewBox="0 0 16 16"
       width="16"
       height="16"
+      fill="currentColor"
       aria-hidden="true"
       dangerouslySetInnerHTML={{ __html: ICONS[name] }}
     />
@@ -249,7 +250,13 @@ function Shell({
       if (ws.readyState === WebSocket.OPEN)
         ws.send(JSON.stringify({ resize: [cols, rows] }));
     });
-    const observer = new ResizeObserver(() => f.fit());
+    // Fitting changes the terminal's size, so it waits for the next frame rather than resizing inside
+    // the observer's own callback (which WebKit reports as a loop).
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => f.fit());
+    });
     observer.observe(el);
     // The page's scheme can change under it: the terminal follows.
     const scheme = matchMedia("(prefers-color-scheme: dark)");
@@ -260,6 +267,7 @@ function Shell({
     return () => {
       scheme.removeEventListener("change", recolor);
       observer.disconnect();
+      cancelAnimationFrame(frame);
       typed.dispose();
       resized.dispose();
       ws.close();

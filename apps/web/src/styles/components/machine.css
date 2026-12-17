@@ -408,7 +408,8 @@
   color: var(--fg-default);
 }
 .mc-log {
-  max-height: min(70vh, 40rem);
+  /* Ends above the fold and the shell bar, so following keeps the newest line in sight. */
+  max-height: max(12rem, calc(100dvh - 24rem));
   overflow: auto;
   padding: 0 var(--space-2);
 }
