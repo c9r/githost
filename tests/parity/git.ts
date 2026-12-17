@@ -26,7 +26,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:603",
     check:
       "A claims seal presented from outside is refused before anything reads the request.",
-    system: "apps/git/src/serve.ts:642",
+    system: "apps/git/src/serve.ts:646",
     anchor: "if (isSeal(credential))",
     status: "different",
     how: "[G-git-1] As strong since git-caller-auth-1 (49c9c465b) and git-job-seal-1 (364a07459): identify refuses any seal presented from outside with git's 401 challenge before the body is read, except a job's seal, which is the system's job token (main's ghs_) and goes to repo to be verified whole and held to its live job (can.ts); a Basic, Bearer or token credential past 256 characters is refused by auth (422), which git now answers with the same 401 challenge, never a 500.",
@@ -37,7 +37,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/index.ts:615",
     check: "Declared Content-Length over 100 MB gets 413.",
-    system: "apps/git/src/serve.ts:457",
+    system: "apps/git/src/serve.ts:461",
     anchor: "refsForInfo(route.repo, service, v2),",
     status: "different",
     how: '[G-git-2] Same 100 MB cap. Main answered a 413 whose text git never shows (it prints "RPC failed; HTTP 413"); the system reads the command list and the rest of the body, then refuses in report-status, so git prints the cap and each ref rejected, and a client without report-status still gets the 413. On githost.ai the edge\'s own 413 comes first (notebooks/push-limits.md).',
@@ -48,7 +48,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/git.ts:482",
     check: "A chunked push body is counted and refused past 100 MB.",
-    system: "apps/git/src/serve.ts:462",
+    system: "apps/git/src/serve.ts:466",
     anchor: "if (isRefusedResult(r)) return refusedResponse(r, caller);",
     status: "same",
     how: "[G-git-3] Both count the raw (pre-gunzip) bytes; the refusal is G-2's.",
@@ -121,7 +121,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:89",
     check:
       'Credential places: Bearer, `token`, Basic, session cookie, and the ACCEPTANCE_TOKEN admin bearer. A malformed Authorization header is "invalid", so 401.',
-    system: "apps/git/src/serve.ts:606",
+    system: "apps/git/src/serve.ts:610",
     anchor: "if (credential === MALFORMED) return challenge();",
     status: "different",
     how: "[G-git-9] As strong since git-caller-auth-1 (49c9c465b): git reads Basic, `Bearer <t>` and `token <t>`, and a header nothing reads (another scheme, bad base64, a blank token) gets the 401 challenge, never anonymous service. Differences, none adding authority: a Basic pair without `:` is taken as a token alone (main refused it 401), so it still has to verify; a session cookie is not read over git, so its caller is anonymous (public reads only, which dropping the cookie gets anyway); the acceptance admin bearer has no git path and is challenged (stricter; nothing in the battery clones with it).",
@@ -192,7 +192,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:275",
     check:
       "Anonymous git: GitLimiter per IP (IPv6 /64), 200 per 10 s, 429 with Retry-After in plain words, charged only once the request is served.",
-    system: "apps/git/src/serve.ts:619",
+    system: "apps/git/src/serve.ts:623",
     anchor: "await deps.admitAnonymous(ip, start)",
     status: "different",
     how: "[G-git-15] Anonymous git has its own limits per IP (IPv6 /64), answered 429 with Retry-After, as main; both now split them (main alike): a GET info/refs begins a conversation, 100 per 10 s (GitStartLimiter), where git prints the refusal's words, and the POSTs that follow, 300 per 10 s (GitLimiter). Stricter: the system charges every anonymous request at identify, including git's credential-less probe and requests that end in a challenge or 404, so on one address authenticated git's probes can spend the bucket; main never charged a challenged probe.",
@@ -604,7 +604,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1382",
     check:
       "Command list at most 1 MiB, refused as report-status `unpack <reason>` so git prints it.",
-    system: "apps/git/src/serve.ts:519",
+    system: "apps/git/src/serve.ts:523",
     anchor:
       'if (e instanceof ListTooLong && e.capabilities.includes("report-status"))',
     status: "same",
@@ -678,7 +678,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:151",
     check:
       "Storage refusal at discovery: info/refs for receive-pack asks the owner's plan, so git shows the refusal before building a pack.",
-    system: "apps/repo/src/git/git-routes.ts:274",
+    system: "apps/repo/src/git/git-routes.ts:278",
     anchor: "async function refs(",
     status: "different",
     how: "[G-git-57] As strong, later: an owner over the plan's refusal point is refused at receive start (the Tenant's reserve) before anything is stored, rather than at info/refs discovery; git builds and begins sending the pack before it hears. Fails closed.",
@@ -728,7 +728,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:208",
     check:
       "The upload-pack request is parsed by crates/wire; malformed gives 400.",
-    system: "apps/git/src/serve.ts:425",
+    system: "apps/git/src/serve.ts:429",
     anchor: "return answer;",
     status: "same",
     how: "[G-git-61] SYSTEM is slightly stricter on `deepen`.",
@@ -2660,7 +2660,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1686",
     check:
       "Superseded attempt's runner told to stop; finished job stays finished.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:557",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:599",
     anchor:
       'if (before.attempt !== run.attempt || before.status === "completed")',
     status: "same",
@@ -2893,7 +2893,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/runners/runner-queue-sql.ts:382",
     check: "at most MAX_OPEN_JOBS (1000) open jobs per runner.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:93",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:103",
     anchor: "if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)",
     status: "different",
     how: "[G-ci-74] A stop or retire is never refused for a full queue, so a full one can't keep an agent running.",
@@ -2905,7 +2905,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:389",
     check:
       "session id must be new; one live session per agent; MAX_LIVE_SESSIONS (200)",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:112",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:122",
     anchor: "if (SessionsSql.selectSession(sql, spec.session) !== undefined)",
     status: "same",
     how: "[G-ci-75] ",
@@ -2917,7 +2917,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:456",
     check:
       "take: a revoked runner gets nothing; start/wake wait for room under capacity.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:254",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:269",
     anchor: "const room = context.entity.capacity - JobsSql.busy(sql);",
     status: "same",
     how: "[G-ci-76] Same: take gives a revoked runner nothing, and starts and wakes wait for room under the capacity. Both are current now that the settings pages write them to the queue (the G-240 and G-241 rows).",
@@ -2928,7 +2928,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/runners/runner-queue-sql.ts:491",
     check: "a job whose lease lapsed MAX_TRIES (10) times fails.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:241",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:256",
     anchor: "for (const dead of JobsSql.selectDead(sql, now))",
     status: "same",
     how: "[G-ci-77] ",
@@ -2939,7 +2939,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:524",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:529",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2951,7 +2951,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:481",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:486",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2964,7 +2964,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:465",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:470",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -2976,7 +2976,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:84",
     check:
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:313",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:345",
     anchor: 'error: cutStr(body, "error", MAX_ERROR),',
     status: "same",
     how: "[G-ci-81] main's per-field numbers: native_id 200, workdir 1000, repo/ref 300, sha 64, reclaimed path 1000, kept/swept 50; error 2000, why 500, notes 3×300 and command 500 are cut as main kept them. Ours refuses an identifier past its cap (400) where main dropped it: stricter, never storing more.",
@@ -2988,7 +2988,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:376",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:409",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3000,7 +3000,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:254",
     check:
       "ack: a job id is 16 hex characters, and only this queue's jobs; else 404.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:397",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:416",
     anchor: "const j = JobsSql.selectJob(context.sql, id);",
     status: "same",
     how: "[G-ci-83] ",
@@ -3011,7 +3011,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:264",
     check: "state is running or asleep, for a session on this runner.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:335",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:368",
     anchor: "function parseState(body: Json): StateBody {",
     status: "same",
     how: "[G-ci-84] ",
@@ -3202,7 +3202,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:22",
     check:
       "every completed run attempt is charged to the owner's monthly CI minutes, once by key, with 80%/100% notices.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:424",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:466",
     anchor: "CiChargeOps.queueCharge(context, runId, run.attempt, now);",
     status: "same",
     how: "[G-ci-100] As strong for the reserve since ci-attempts-1 (a2d5a83ad in f8f82df5c): the transaction that completes an attempt queues its charge, sent to the payer's Tenant and applied once by its key (ci:<repo>:run:<run>:<attempt>), so admitCi sees the minutes. A charge that crosses 80% or 100% queues its notice in its own transaction (usage/notice, once a period), and auth tells the payer's people (notice-ops.ts). apps/repo/test/tenant-domain.test.ts",

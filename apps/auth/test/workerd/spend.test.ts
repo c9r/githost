@@ -11,7 +11,11 @@ import {
 } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
-import { AccountDomain } from "../../src/account/account-domain.ts";
+import {
+  AccountDomain,
+  alarmSubrequests,
+} from "../../src/account/account-domain.ts";
+import * as Transcript from "../../src/transcript/transcript.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as BudgetOps from "../../src/budget/budget-ops.ts";
@@ -1059,7 +1063,11 @@ describe("a budget running low", () => {
 describe("an Account's alarm", () => {
   it("has enough calls for its costliest message, which would otherwise never run", () => {
     expect(maxCost(AccountActor.policies)).toBeLessThanOrEqual(
-      maxSubrequests(),
+      alarmSubrequests(),
+    );
+    // Fixed, and well within Cloudflare's limit: the routes' most, or a whole transcript's step.
+    expect(alarmSubrequests()).toBe(
+      Math.max(maxSubrequests(), Transcript.WHOLE_COST),
     );
   });
 });

@@ -174,9 +174,14 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     repository: s.repository,
     subject: {
       title: t.subject.title,
-      url: t.subject.url.startsWith("/")
-        ? s.origin + t.subject.url
-        : t.subject.url,
+      // A build has no API resource here, as GitHub sends a CheckSuite's: the web inbox links the
+      // run from the stored path (lineShape's pageOf).
+      url:
+        t.subject.type === "CheckSuite"
+          ? null
+          : t.subject.url.startsWith("/")
+            ? s.origin + t.subject.url
+            : t.subject.url,
       latest_comment_url: null,
       type: t.subject.type,
     },

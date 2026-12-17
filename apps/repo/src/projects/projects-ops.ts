@@ -1445,6 +1445,28 @@ async function roadmap(
   });
 }
 
+/**
+ * A view page's one read (roadmap-ux): the roadmap when the applied layout (the query's, else the
+ * view's) is a roadmap, else the grid, so the web needn't know the saved layout before it reads.
+ * The Tenant (1), as either.
+ */
+async function page(
+  ctx: ProjectContext,
+  number: number,
+  query: Projects.RoadmapQuery,
+): Promise<Projects.ViewPage> {
+  const view = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  return (query.layout ?? view.layout) === "roadmap"
+    ? {
+        kind: "roadmap",
+        roadmap: await roadmap(ctx, number, {
+          ...query,
+          verticalGroupBy: null,
+        }),
+      }
+    : { kind: "grid", grid: await grid(ctx, number, query) };
+}
+
 /** GitHub's view items (GET …/views/{n}/items): the view's filter, in its order, a page. */
 async function viewItems(
   ctx: ProjectContext,
@@ -1484,6 +1506,7 @@ export type {
 };
 export {
   grid,
+  page,
   roadmap,
   viewItems,
   createView,
