@@ -66,7 +66,7 @@ const index = new WikiIndex((tree?.entries ?? []).filter((e) => e.type === "blob
 
 // ---- Writing (w7, w8): the editor, its preview, and the save.
 const asked = Astro.url.searchParams.get("name") ?? "";
-let write: { isNew: boolean; name: string; content: string; base: string; message: string; preview?: string | undefined; problem?: string | undefined; overlap?: { by: string | undefined; passages: readonly Passage[]; theirs: string } | undefined } | undefined;
+let write: { isNew: boolean; name: string; content: string; base: string; message: string; preview?: string | undefined; problem?: string | undefined; overlap?: { by: string | undefined; passages: readonly Passage[]; theirs: string; deleted: boolean } | undefined } | undefined;
 let tooLarge = false;
 if (writing) {
   const isNew = route.view === "new";
@@ -96,7 +96,7 @@ if (writing) {
         // exactly what the writer reviewed (and keeps the other edit's other lines).
         write.content = saved.draft;
         write.base = saved.current?.blob ?? "";
-        write.overlap = { by: undefined, passages: saved.passages.map((p) => ({ line: p.draftLine, theirs: p.theirs, ours: p.ours })), theirs: wikiPath(name, pageName) };
+        write.overlap = { by: undefined, passages: saved.passages.map((p) => ({ line: p.draftLine, theirs: p.theirs, ours: p.ours })), theirs: wikiPath(name, pageName), deleted: saved.current === null };
       } catch (e) {
         if (!(e instanceof HttpError) || (e.status !== 422 && e.status !== 403)) throw e;
         write.problem = e.status === 403 ? "You can't write this wiki." : e.message;
