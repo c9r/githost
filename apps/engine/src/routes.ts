@@ -162,6 +162,15 @@ const DOMAIN_ROUTES: readonly Route[] = [
     }),
   ),
   {
+    aspect: "engine",
+    method: "POST",
+    path: "/flight/follow",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "A flight's events from a part on, under a follow grant (or the fetch's own): forwarded to the repository's Container (FORWARD). Only part numbers pass, never a pack's bytes.",
+  },
+  {
     aspect: "code",
     method: "POST",
     path: "/code/:action",
@@ -334,7 +343,7 @@ const RUNNER_EGRESS_ROUTES: readonly Route[] = RUNNER_EGRESS_PATHS.map(
   }),
 );
 
-/** EngineReader (engine-reader.ts): a reader's one route. */
+/** EngineReader (engine-reader.ts): a reader's two routes. */
 const READER_ROUTES: readonly Route[] = [
   {
     aspect: "reader",
@@ -344,6 +353,15 @@ const READER_ROUTES: readonly Route[] = [
     subrequests: FORWARD,
     summary:
       "Admitted by its estimated memory, then forwarded to the reader's Container (FORWARD); a 503 reader-busy before the client's request is read when there's no room.",
+  },
+  {
+    aspect: "reader",
+    method: "POST",
+    path: "/flight/follow",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "A flight's events from a part on, under a follow grant (or the fetch's own): forwarded to the reader's Container (FORWARD). Only part numbers pass, never a pack's bytes.",
   },
 ];
 

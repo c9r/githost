@@ -2167,6 +2167,14 @@ describe("goal and role", () => {
     await world();
     const first = await started({ role: role("lead") });
     expect(await guideText()).toBe("Lead it.");
+    // Read from the agent's queue for its starter by id: a person has no owner to send (an
+    // agent starter's is where the Repo finds its grant, canStill).
+    expect(
+      await runInDurableObject(
+        env.RepoDomain.getByName("r" + String(PROGRAM)),
+        (_i, state) => state.storage.get("guideFor"),
+      ),
+    ).toEqual({ owner: null });
     await move(moveOf(first, 1, "running"));
     await program({ lead: "Lead it well." });
     const renewed = await start({ fresh: true, goal: null });

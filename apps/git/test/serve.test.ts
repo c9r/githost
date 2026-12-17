@@ -921,11 +921,9 @@ describe("a push refused or failed once git has sent it: told in its report, sin
     expect(res.status).toBe(200);
     const said = await res.text();
     expect(said).toContain(
-      "unpack githost: rate limit exceeded; push again in 42 s\n",
+      "unpack This account's rate limit (or its owner's) is spent. Try again in 42 s.\n",
     );
-    expect(said).toContain(
-      "ng refs/heads/main githost: rate limit exceeded; push again in 42 s\n",
-    );
+    expect(said).toContain("ng refs/heads/main rate limited\n");
     expect(asked.receive).toHaveLength(1);
   });
 

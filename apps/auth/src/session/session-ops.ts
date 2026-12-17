@@ -873,6 +873,19 @@ const guideUnseen = (role: SessionRoleAsk): HttpError =>
   });
 
 /**
+ * The starter's owner, an agent's, where the Repo finds its grant to judge the guide read made for it
+ * by id from its queue; null for a person, or a starter that isn't the caller (the caller is the
+ * starter wherever a guide is asked for).
+ */
+function ownerOfStarter(
+  access: Account.ContextAccess,
+  starter: number,
+): number | null {
+  const p = AccountOps.principalOf(access);
+  return p === undefined || p.id !== starter ? null : p.owner;
+}
+
+/**
  * A guide's read or check refused, as the starter hears it: 422 no-role when the role isn't there
  * for them (they can't read its program, or it names no such role), saying which: an agent never
  * starts without the instructions it was given. 503 when the repository doesn't answer.
@@ -932,6 +945,8 @@ async function readGuide(
   rid: string,
   acting: Acting,
   role: SessionRoleAsk,
+  /** The starter's owner when it's an agent, as the Repo judges the read by (RecordClient.readGuide). */
+  owner: number | null,
 ): Promise<SessionGuideKit> {
   const repo = await guideRepo(context, rid, acting, role);
   try {
@@ -939,6 +954,7 @@ async function readGuide(
       repo.access,
       repo.repoId,
       role.role,
+      owner,
     );
     return { ...read, kit: read.kit ?? null, program: role.program };
   } catch (error) {
@@ -1283,6 +1299,7 @@ async function startAs(
       session: ref.id,
       byId: by.id,
       byLogin: by.login,
+      byOwner: ownerOfStarter(access, by.id),
       role:
         role === null ? undefined : { program: role.program, role: role.role },
       job: JSON.stringify(job),
@@ -1368,6 +1385,7 @@ async function tellPrepare(
         access.rid,
         { for: p.byId },
         p.role,
+        p.byOwner,
       );
       // After the await: a recast asked meanwhile is read next; this one is let go.
       const now = Date.now();
@@ -2389,6 +2407,7 @@ async function setRole(
         session: live.id,
         byId: by.id,
         byLogin: by.login,
+        byOwner: ownerOfStarter(access, by.id),
         role: { program: role.program, role: role.role },
         job: p?.job,
         recast: { at: now, was: p?.recast?.was ?? live.guide?.role ?? "" },

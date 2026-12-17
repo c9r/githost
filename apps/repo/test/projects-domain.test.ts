@@ -290,6 +290,153 @@ describe("a Project", () => {
       ).status,
     ).toBe(403);
   });
+
+  it("lets an organization's own agent read its Projects with organization_projects:read, and make one with write", async () => {
+    // An agent the org owns, given a grant through auth's account stream, as auth replicates it.
+    const grantAgent = (id: number, scopes: Record<string, "read" | "write">) =>
+      fromAuth(ORG, "/replication/deliver", "replication", {
+        stream: { kind: "account", id },
+        events: [
+          {
+            type: "account/created",
+            seq: 1,
+            at: 0,
+            accountId: id,
+            login: "a" + String(id),
+            kind: "Bot",
+            ownerId: ORG,
+            name: "",
+          },
+          {
+            type: "account/grant",
+            seq: 2,
+            at: 0,
+            accountId: id,
+            version: 0,
+            grant: {
+              scopes,
+              repos: "all",
+              refs: null,
+              paths: null,
+              expiresAt: null,
+              makesRepos: false,
+            },
+            stopped: null,
+          },
+        ],
+      });
+    const agentSeal = (id: number) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          kind: "agent",
+          id,
+          login: "a" + String(id),
+          owner: ORG,
+          chain: [OWNER],
+          token: null,
+          session: null,
+          credential: { kind: "signed-in" },
+          grantVersion: 0,
+        },
+      });
+    const NONE = 2 ** 40 + 4805;
+    const READER = 2 ** 40 + 4806;
+    const WRITER = 2 ** 40 + 4807;
+    await grantAgent(NONE, { administration: "write", contents: "write" });
+    await grantAgent(READER, { organization_projects: "read" });
+    await grantAgent(WRITER, { organization_projects: "write" });
+    const p = await makeProject(ORG, "projorg", OWNER, "Agents' board");
+    const make = async (id: number) =>
+      (
+        await call<Projects.ProjectVal>(
+          tenantOf(ORG),
+          await agentSeal(id),
+          "POST",
+          "/projects",
+          {
+            title: "By an agent",
+            ownerLogin: "projorg",
+          },
+        )
+      ).status;
+    const read = async (id: number) =>
+      (await call(projectOf(p.id), await agentSeal(id), "GET", "/")).status;
+    const draft = async (id: number) =>
+      (
+        await call(projectOf(p.id), await agentSeal(id), "POST", "/drafts", {
+          title: "From " + String(id),
+        })
+      ).status;
+    // The org's own agent reads its Projects without the permission, as its members do; writing and
+    // making one take organization_projects:write.
+    expect([await read(NONE), await draft(NONE), await make(NONE)]).toEqual([
+      200, 403, 403,
+    ]);
+    // Read reads, and writes nothing whatever the base role (write).
+    expect([
+      await read(READER),
+      await draft(READER),
+      await make(READER),
+    ]).toEqual([200, 403, 403]);
+    // Write is a member's: it writes items and makes the org's Project, the agent its creator.
+    expect([await read(WRITER), await draft(WRITER)]).toEqual([200, 201]);
+    const made = await ok(
+      call<Projects.ProjectVal>(
+        tenantOf(ORG),
+        await agentSeal(WRITER),
+        "POST",
+        "/projects",
+        {
+          title: "By an agent",
+          ownerLogin: "projorg",
+        },
+      ),
+    );
+    expect([made.ownerId, made.ownerType, made.creator.id]).toEqual([
+      ORG,
+      "Organization",
+      WRITER,
+    ]);
+  });
+
+  it("gives a collaborator their own role on the Project, higher than their standing, and takes it away", async () => {
+    const owner = await sealOf(OWNER);
+    const stranger = await sealOf(STRANGER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Shared");
+    const P = projectOf(p.id);
+    const set = (token: string, role: string) =>
+      call<Projects.FramedCollaborators>(P, token, "PUT", "/collaborators", {
+        collaborators: [{ id: STRANGER, login: "p4803", type: "User", role }],
+      });
+    const read = async () => (await call(P, stranger, "GET", "/")).status;
+    const draft = async () =>
+      (await call(P, stranger, "POST", "/drafts", { title: "theirs" })).status;
+    expect(await read()).toBe(404);
+    // Only an admin shares it.
+    expect((await set(stranger, "write")).status).toBe(404);
+    const shared = await ok(set(owner, "read"));
+    expect(shared.collaborators).toEqual([
+      { person: { id: STRANGER, login: "p4803", type: "User" }, role: "read" },
+    ]);
+    expect([await read(), await draft()]).toEqual([200, 403]);
+    await ok(set(owner, "write"));
+    expect([await read(), await draft()]).toEqual([200, 201]);
+    const gone = await ok(set(owner, "none"));
+    expect([gone.collaborators, await read()]).toEqual([[], 404]);
+    // At most MAX_COLLABORATORS (100) a call, refused whole.
+    const many = Array.from({ length: 101 }, (_, i) => ({
+      id: 9000 + i,
+      login: "c" + String(i),
+      type: "User",
+      role: "read",
+    }));
+    expect(
+      (await call(P, owner, "PUT", "/collaborators", { collaborators: many }))
+        .status,
+    ).toBe(400);
+  });
 });
 
 describe("its fields and items", () => {
