@@ -186,6 +186,8 @@ export class BackupEgress extends WorkerEntrypoint<
     return backupEgress(req, {
       run: this.ctx.props.run === true,
       gateway: this.env.RUNNER_GATEWAY,
+      // As backupStart names the instance to the Container (BACKUP_HOST).
+      host: new URL(this.env.RUNNER_GATEWAY).host,
       mint: () => instanceExportSeal(this.env.SERVICE_KEYS),
       bucket: backupBucket(this.env.backups),
       heard: () => this.env.BackupDomain.getByName(BACKUP_OBJECT).heard(),

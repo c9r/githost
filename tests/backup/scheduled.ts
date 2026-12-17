@@ -173,6 +173,7 @@ async function egress(
         {
           run: true,
           gateway,
+          host: HOST,
           mint,
           bucket,
           heard: async () => {},

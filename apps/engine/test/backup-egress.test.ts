@@ -24,6 +24,7 @@ function harness(run = true) {
     to: {
       run,
       gateway: GATEWAY,
+      host: new URL(GATEWAY).host,
       mint: () => Promise.resolve("sealed"),
       bucket,
       heard: () => {

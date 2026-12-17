@@ -233,6 +233,8 @@ async function backupEgress(
   to: {
     run: boolean;
     gateway: string;
+    /** The instance's name in the bucket, the only host it writes under: backupStart's BACKUP_HOST. */
+    host: string;
     /** The instance-export seal, for a minute. */
     mint: () => Promise<string>;
     bucket: BackupBucket;
@@ -244,12 +246,7 @@ async function backupEgress(
   if (!to.run || url.hostname !== BACKUP_EGRESS_HOST)
     return refuse(req, "githost.internal answers only the backup's Container");
   if (url.pathname.startsWith(BUCKET_PATH)) {
-    const answer = await bucketCall(
-      req,
-      url,
-      to.bucket,
-      new URL(to.gateway).host,
-    );
+    const answer = await bucketCall(req, url, to.bucket, to.host);
     if (answer.ok && req.method !== "GET" && req.method !== "HEAD")
       await said(to.heard());
     return answer;

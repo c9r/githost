@@ -387,6 +387,7 @@ void test("through BackupEgress's binding: the Container's upload and download, 
       {
         run: true,
         gateway: "https://githost.example",
+        host: "githost.example",
         mint: () => Promise.reject(new Error("the bucket needs no seal")),
         bucket: store,
         heard: () => {
