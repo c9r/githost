@@ -13,9 +13,10 @@
 //   PUT    /internal/packs/<key>/uploads/<id>/<n>        part n (1-based, at most PART) → {partNumber, etag}
 //   POST   /internal/packs/<key>/uploads/<id>/complete   [{partNumber, etag}] → 201
 //   DELETE /internal/packs/<key>/uploads/<id>            abort
-//   PUT    /internal/flights/<repo>/<hash>/<n|failed>    a flight's part (at most PART), or its
-//                                                         failed marker (crates/engine flight.rs)
-//   DELETE /internal/flights/<repo>/<hash>/<n|failed>    one, once its followers are done
+//   PUT    /internal/flights/<repo>/<hash>/<n|failed|end>  a flight's part (at most PART), its
+//                                                         failed marker, or its end (crates/engine
+//                                                         flight.rs)
+//   DELETE /internal/flights/<repo>/<hash>/<n|failed|end>  one, once its followers are done
 //   …      /internal/flights/<repo>/<hash>/<n>/uploads…  a part past PART: the four multipart routes
 //   PUT    /internal/packs/<repo>/cover-<name>/<n>       a cover's part, built as a flight (at most PART)
 //   …      /internal/packs/<repo>/cover-<name>/<n>/uploads…  a cover's part past PART, the same way
@@ -262,7 +263,8 @@ function lastPart(req: Request): Record<string, string> | undefined {
 }
 
 /**
- * A flight's part: `flights/<repo>/<hash>/<n>` (n < 40) or `…/failed` (program
+ * A flight's part: `flights/<repo>/<hash>/<n>` (n < 40), `…/failed`, or `…/end` (the pack's
+ * total and trailer, for a flight whose last part couldn't say them: built in memory) (program
  * projects/platform/notebooks/clone-via-r2.md). Put and deleted, never read here (the Worker reads
  * them from R2 itself), and only under the call's own repository: a reader's token names the
  * repository it serves, a writer's its own. Not lasting (no `p` needed): nothing a repository lists,
@@ -271,7 +273,7 @@ function lastPart(req: Request): Record<string, string> | undefined {
  * object, which the follower reads with one get.
  */
 const FLIGHT_PATH = new RegExp(
-  String.raw`^\/internal\/flights\/([^/]+)\/([0-9a-f]{64})\/([0-9]|[1-3][0-9]|failed)` +
+  String.raw`^\/internal\/flights\/([^/]+)\/([0-9a-f]{64})\/([0-9]|[1-3][0-9]|failed|end)` +
     UPLOADS +
     "$",
 );
@@ -290,7 +292,7 @@ async function flightEgress(
   if (repo !== scope.w) return forbidden();
   const key = `flights/${repo}/${hash}/${name}`;
   if (uploads !== undefined)
-    return name === "failed"
+    return name === "failed" || name === "end"
       ? notFound()
       : objectCall(req, c, scope, {
           key,
