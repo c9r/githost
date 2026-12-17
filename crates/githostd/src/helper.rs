@@ -167,11 +167,9 @@ fn through_proxy(proxy: &str, a: &str) -> Result<std::net::TcpStream, String> {
     s.set_read_timeout(Some(Duration::from_secs(8))).ok();
     let mut req = format!("CONNECT {a} HTTP/1.1\r\nHost: {a}\r\n");
     if let Some(u) = auth {
-        use base64::Engine;
-        let plain = percent_decode(u);
         req.push_str(&format!(
             "Proxy-Authorization: Basic {}\r\n",
-            base64::engine::general_purpose::STANDARD.encode(plain)
+            base64(&percent_decode(u))
         ));
     }
     req.push_str("\r\n");
@@ -197,6 +195,25 @@ fn through_proxy(proxy: &str, a: &str) -> Result<std::net::TcpStream, String> {
     Ok(s)
 }
 
+/// Standard base64, with padding.
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if i <= c.len() {
+                out.push(A[(n >> shift & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// `%XX` in a URL's user part, as the proxy's credentials are written there.
 fn percent_decode(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
@@ -204,7 +221,7 @@ fn percent_decode(s: &str) -> Vec<u8> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%'
-            && i + 2 < b.len() + 0
+            && i + 2 < b.len()
             && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
         {
             out.push(v);
@@ -257,5 +274,65 @@ pub fn token(socket: &str, nonce: &str) -> i32 {
             eprintln!("githostd token: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proxy_user_part_is_sent_as_its_basic_credentials() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"user:pa ss"), "dXNlcjpwYSBzcw==");
+        assert_eq!(percent_decode("a%3Ab%20c%2"), b"a:b c%2");
+    }
+
+    #[test]
+    fn the_helper_is_reached_through_an_http_proxy_when_not_directly() {
+        // A proxy that tunnels to the helper, as the sandbox's does.
+        let helper = serve("tcp:127.0.0.1:0", |n| {
+            (n == "mine").then(|| ("o/a".to_string(), "t".to_string()))
+        })
+        .unwrap();
+        let target = helper.strip_prefix("tcp:").unwrap().to_string();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://u:p@{}", l.local_addr().unwrap());
+        let want = target.clone();
+        std::thread::spawn(move || {
+            let (c, _) = l.accept().unwrap();
+            let mut r = BufReader::new(c.try_clone().unwrap());
+            let mut first = String::new();
+            r.read_line(&mut first).unwrap();
+            assert_eq!(first.trim(), format!("CONNECT {want} HTTP/1.1"));
+            let mut auth = false;
+            loop {
+                let mut l = String::new();
+                r.read_line(&mut l).unwrap();
+                auth |= l.trim() == format!("Proxy-Authorization: Basic {}", base64(b"u:p"));
+                if l.trim().is_empty() {
+                    break;
+                }
+            }
+            assert!(auth);
+            (&c).write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .unwrap();
+            let up = std::net::TcpStream::connect(&want).unwrap();
+            let (mut a, mut b) = (c.try_clone().unwrap(), up.try_clone().unwrap());
+            std::thread::spawn(move || std::io::copy(&mut b, &mut a));
+            let mut r = r;
+            let mut up = up;
+            let _ = std::io::copy(&mut r, &mut up);
+        });
+        let s = through_proxy(&proxy, &target).unwrap();
+        (&s).write_all(b"{\"nonce\":\"mine\"}\n").unwrap();
+        let mut line = String::new();
+        BufReader::new(&s).read_line(&mut line).unwrap();
+        assert!(line.contains("\"token\":\"t\""), "{line}");
+        let s = through_proxy(&proxy, &target);
+        assert!(s.is_err(), "the proxy took one tunnel only");
     }
 }

@@ -819,7 +819,12 @@ fn kept_denies(kept: &[PathBuf]) -> Vec<String> {
 
 /// What githostd keeps that a session may not even read: its own credential to githost, the
 /// address of the helper that answers for it, and the login's lease.
-const GITHOSTD_SECRET: &[&str] = &["runner-token", "helper-addr", SANDBOX_HELPER_FILE, LEASE_FILE];
+const GITHOSTD_SECRET: &[&str] = &[
+    "runner-token",
+    "helper-addr",
+    SANDBOX_HELPER_FILE,
+    LEASE_FILE,
+];
 
 /// Where githostd keeps the sandboxed sessions' helper address (`sandbox_helper`).
 const SANDBOX_HELPER_FILE: &str = "helper-tcp";
