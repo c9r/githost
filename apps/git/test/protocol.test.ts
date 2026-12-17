@@ -851,6 +851,38 @@ describe("receive", () => {
     expect(await render(false)).not.toContain("shallow");
   });
 
+  it("says on band 3 why a push's answer broke or ended before its report, so git doesn't just hang up", async () => {
+    const call = {
+      max: 65515,
+      quiet: false,
+      shallow: false,
+      site: "https://githost.example/acme/kiosk",
+    };
+    const progress = enc.encode(
+      `${JSON.stringify({ progress: "Resolving deltas\n" })}\n`,
+    );
+    let sent = false;
+    const broken = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (sent) return c.error(new Error("Network connection lost."));
+        sent = true;
+        c.enqueue(progress);
+      },
+    });
+    const cut = pkts(await all(renderReceive(new Framed(broken), call)), true);
+    expect(cut).toEqual([
+      "2|Resolving deltas\n",
+      "3|githost: the push's answer was cut short (Network connection lost.); fetch to see whether it landed, then push again\n",
+    ]);
+    const ended = pkts(
+      await all(renderReceive(new Framed(answer([], raw)), call)),
+      true,
+    );
+    expect(ended).toEqual([
+      "3|githost: the push's answer was cut short (it ended before its report); fetch to see whether it landed, then push again\n",
+    ]);
+  });
+
   it("renders progress on band 2 and the report as report-status", async () => {
     const out = await all(
       renderReceive(new Framed(answer(receiveOk.response, raw)), {

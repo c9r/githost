@@ -643,15 +643,36 @@ export function renderReceive(
   return new ReadableStream<Uint8Array>(
     {
       async pull(c) {
-        let line = await answer.line(isReceiveLine);
-        // Progress the client didn't ask for is skipped here, so this pull still enqueues.
-        while (
-          line !== null &&
-          "progress" in line &&
-          (call.quiet || call.max === 0)
-        )
+        // An answer that breaks or ends before its report (repo or the engine gone mid-push) is
+        // said on band 3, so git prints why rather than "unexpected disconnect": whether the push
+        // landed isn't known here. Without a sideband there's nowhere to say it.
+        const cut = (why: string) => {
+          if (call.max === 0) throw new Error(`push answer cut short: ${why}`);
+          c.enqueue(
+            sideband(
+              encoder.encode(
+                `githost: the push's answer was cut short (${oneLine(why)}); fetch to see whether it landed, then push again\n`,
+              ),
+              call.max,
+              3,
+            ),
+          );
+          c.close();
+        };
+        let line;
+        try {
           line = await answer.line(isReceiveLine);
-        if (line === null) return c.close();
+          // Progress the client didn't ask for is skipped here, so this pull still enqueues.
+          while (
+            line !== null &&
+            "progress" in line &&
+            (call.quiet || call.max === 0)
+          )
+            line = await answer.line(isReceiveLine);
+        } catch (e) {
+          return cut(e instanceof Error ? e.message : String(e));
+        }
+        if (line === null) return cut("it ended before its report");
         if ("progress" in line)
           return c.enqueue(
             sideband(encoder.encode(line.progress), call.max, 2),
