@@ -372,6 +372,40 @@ void describe("a flight's parts (crates/engine flight.rs, program clone-via-r2.m
     );
     assert.equal(await bucket.head(`flights/${REPO}/${hash}/0`), null);
   });
+
+  void it("an end, for a flight built in memory: put with its total and trailer, deleted, never an upload", async () => {
+    const bucket = await mf.getR2Bucket("packs");
+    const hash = "b".repeat(64);
+    const trailer = "e".repeat(40);
+    const e = await mintEgress(secrets, REPO, [], false);
+    assert.ok(e !== undefined);
+    const at = `/internal/flights/${REPO}/${hash}/end`;
+    const body = JSON.stringify({ total: 99, trailer, parts: 3 });
+    const worker = await mf.getWorker("via");
+    const put = await worker.fetch(`http://gateway.internal${at}`, {
+      method: "PUT",
+      headers: {
+        "x-via": "reader",
+        "x-githost-egress": e.token,
+        "content-length": String(body.length),
+        "x-githost-flight-total": "99",
+        "x-githost-flight-trailer": trailer,
+      },
+      body,
+    });
+    assert.equal(put.status, 201);
+    const stored = await bucket.get(`flights/${REPO}/${hash}/end`);
+    assert.ok(stored !== null);
+    assert.deepEqual(stored.customMetadata, { total: "99", trailer });
+    assert.deepEqual(JSON.parse(await stored.text()), {
+      total: 99,
+      trailer,
+      parts: 3,
+    });
+    assert.equal(await via("writer", e.token, "POST", `${at}/uploads`), 404);
+    assert.equal(await via("writer", e.token, "DELETE", at), 204);
+    assert.equal(await bucket.head(`flights/${REPO}/${hash}/end`), null);
+  });
 });
 
 /**

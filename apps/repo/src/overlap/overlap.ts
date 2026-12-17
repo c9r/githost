@@ -7,10 +7,10 @@ import type * as Repo from "../repo/repo.ts";
 const REF_PATHS = 1000;
 /** Rows one read gives at most (GET /overlaps, the pull page). */
 const API_ROWS = 50;
-/** Paths a notice names at most. */
-const NOTICE_PATHS = 20;
-/** Other refs one push's fold tells of at most. */
-const NOTICE_REFS = 50;
+/** Paths an overlap.found row names at most. */
+const FOUND_PATHS = 20;
+/** Other refs one push's fold records overlaps with, at most. */
+const FOUND_REFS = 50;
 /** A branch with no push this long is stale, not active work: its rows go. */
 const STALE_MS = 30 * 86_400_000;
 /**
@@ -19,7 +19,11 @@ const STALE_MS = 30 * 86_400_000;
  * agents hearing of everyone else's work; it shows on the overlaps page until STALE_MS sweeps it.
  */
 const OPEN_MS = 7 * 86_400_000;
-/** Watched for every agent with open work (the gateway's WATCHED): changed on the default branch. */
+/**
+ * Watched for every agent with open work (the gateway's WATCHED): changed on the default branch.
+ * githost's own agent file is AGENTS.md; CLAUDE.md stays watched for the repositories that still keep
+ * one, which their agents work by all the same.
+ */
 const WATCHED: readonly string[] = [
   "AGENTS.md",
   "CLAUDE.md",
@@ -78,8 +82,8 @@ export type {
 export {
   REF_PATHS,
   API_ROWS,
-  NOTICE_PATHS,
-  NOTICE_REFS,
+  FOUND_PATHS,
+  FOUND_REFS,
   STALE_MS,
   OPEN_MS,
   WATCHED,

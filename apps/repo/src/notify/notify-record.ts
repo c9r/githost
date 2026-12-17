@@ -183,12 +183,22 @@ function recordFile(
     admin: false,
     at: event.at,
   };
+  // What it wrote, read once for everyone told.
+  const wrote = NotifyState.fileWrote(sql, event);
   const stateOf = (
     accountId: number,
     reason: Inbox.Reason | null,
   ): Inbox.SlotState => {
     const { subject, own } = NotifyState.fileChange(event, accountId);
-    return NotifyState.stateFor(event, base.event, subject, own, reason);
+    return NotifyState.stateFor(
+      event,
+      base.event,
+      wrote === NotifyState.UNCHANGED
+        ? subject
+        : NotifyState.both(subject ?? NotifyState.UNCHANGED, wrote),
+      own,
+      reason,
+    );
   };
   // A new comment: who commented before hears it, those the tells didn't already reach.
   const actorId = event.actor?.accountId ?? null;
@@ -579,8 +589,16 @@ function deliver(
       },
     });
   }
-  // The actor's own change is a look: their thread on the item is read up to it.
-  if (event.actor !== null && pass.kind === "all")
+  // The actor's own change is a look: their thread on the item is read up to it. Not a reference
+  // from another repository: its writer acted there, and may not read here (issues-xref.ts).
+  if (
+    event.actor !== null &&
+    pass.kind === "all" &&
+    !(
+      event.type === "issues.cross_referenced" &&
+      event.payload["from"] !== "here"
+    )
+  )
     outbox.put(Notify.inboxDest(event.actor.accountId), {
       type: "inbox/delivery",
       at: event.at,

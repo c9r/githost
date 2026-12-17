@@ -29,31 +29,112 @@ export const bodyOf = (message: string) =>
 export function iso(ms: number): string {
   return new Date(ms).toISOString();
 }
-/** A moment as people read it, in UTC: "Nov 24, 2026, 11:00 UTC", the year always (it's hover
- * text, read without the page's context). */
-export function moment(ms: number): string {
-  const d = new Date(ms);
-  const day = d.toLocaleDateString("en-US", {
+
+// ---- Time zones. A moment a person reads is in their own zone (design-head, 2026-12-17: never in
+// UTC). In the browser that's the browser's zone. On the server it's the zone the request carries
+// (lib/zone.ts: the `tz` cookie each page sets, else Cloudflare's guess from the address), read
+// per request through zoneSource; undefined is a render that mustn't depend on who asked (a cached
+// stranger's page, a prerendered one), where a moment reads relative and the browser writes the
+// rest in its own zone (Layout's script, `<time data-f>`). Calendar days (a due date, an API's
+// YYYY-MM-DD) are no moment, and never shift: shortDate reads them as written.
+
+/** The zone this render writes moments in, or undefined where it doesn't know. */
+let zoneSource: () => string | undefined = () =>
+  "document" in globalThis
+    ? Intl.DateTimeFormat().resolvedOptions().timeZone
+    : undefined;
+/** Where the server reads each request's zone (lib/zone.ts, once per isolate: a reader, never a zone). */
+export function setZoneSource(source: () => string | undefined): void {
+  zoneSource = source;
+}
+/** The zone moments are written in now; undefined when unknown. */
+export const currentZone = (): string | undefined => zoneSource();
+
+/** The calendar day a moment falls on, in `zone` (UTC where it's unknown): the fields to write it with. */
+const dayFormat = (
+  zone: string | undefined,
+  o: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat =>
+  new Intl.DateTimeFormat("en-US", { ...o, timeZone: zone ?? "UTC" });
+
+/** A moment as people read it, in their zone: "Nov 24, 2026, 3:00 AM PST", the year always (it's
+ * hover text, read without the page's context), and the zone, so a guessed one shows. Where the
+ * zone is unknown, how long ago, in words ("3 hours ago"); the browser writes it out. */
+export function moment(ms: number, now = Date.now()): string {
+  const zone = currentZone();
+  if (zone === undefined) return relativeWords(ms, now);
+  return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
-    timeZone: "UTC",
-  });
-  return `${day}, ${d.toISOString().slice(11, 16)} UTC`;
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: zone,
+    timeZoneName: "short",
+  }).format(ms);
 }
-/** A date written out, in American English: "December 3, 2026" (UTC). The locale is explicit so a
- * runtime's default can't change it. */
+/** A moment's time of day, in the reader's zone: "3:00 AM PST"; relative ("in 5 min") where it's unknown. */
+export function clock(ms: number, now = Date.now()): string {
+  const zone = currentZone();
+  if (zone === undefined) return relative(ms, now);
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: zone,
+    timeZoneName: "short",
+  }).format(ms);
+}
+/** A moment's time of day alone ("6:03 AM"), in the reader's zone, for a page that says its day and
+ * zone elsewhere (the session page's conversation); relative where the zone isn't known. */
+export function timeOfDay(ms: number, now = Date.now()): string {
+  const zone = currentZone();
+  if (zone === undefined) return relative(ms, now);
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: zone,
+  }).format(ms);
+}
+/** The day a moment fell on, written out, in American English: "December 3, 2026", in the reader's
+ * zone. The locale is explicit so a runtime's default can't change it. */
 export function longDate(ms: number): string {
-  return new Date(ms).toLocaleDateString("en-US", {
+  return dayFormat(currentZone(), {
     day: "numeric",
     month: "long",
     year: "numeric",
-    timeZone: "UTC",
-  });
+  }).format(ms);
+}
+/** The day a moment fell on, short, in the reader's zone: "Dec 7, 2026" (a day's heading). */
+export function dayOf(ms: number): string {
+  return dayFormat(currentZone(), {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(ms);
+}
+/** The day a moment fell on, as shortDate writes a day ("Dec 20", the year when it isn't this one), in the reader's zone. */
+export function momentDay(ms: number, now = Date.now()): string {
+  const year = dayFormat(currentZone(), { year: "numeric" });
+  const thisYear = year.format(ms) === year.format(now);
+  return dayFormat(currentZone(), {
+    month: "short",
+    day: "numeric",
+    ...(thisYear ? {} : { year: "numeric" }),
+  }).format(ms);
+}
+
+/** The day someone chose, written out ("December 20, 2026"), from the end of that day the API
+ * keeps (lib/keys-form.ts readUntil: 23:59:59.999 UTC of the day chosen). A day, so in no zone. */
+export function longDay(ms: number): string {
+  return dayFormat(undefined, {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(ms);
 }
 
 /** A calendar date (YYYY-MM-DD), short: "Dec 20", with the year when it isn't this one ("Dec 20,
- * 2027"). Read in UTC, the day the API means; anything unreadable comes back as written. */
+ * 2027"). A day, not a moment: it reads as written, in no zone; anything unreadable comes back as written. */
 export function shortDate(day: string, now = Date.now()): string {
   const ms = Date.parse(`${day}T00:00:00Z`);
   if (!Number.isFinite(ms)) return day;
@@ -83,8 +164,8 @@ export function relative(ms: number, now = Date.now()): string {
   const d = Math.round(h / 24);
   if (d < 30) return say(d, "d");
   // Past a month, the day in the site's form ("Nov 10", the year when it isn't this one), as day
-  // groups and dates write it (design-head, 2026-12-15), never the raw ISO day.
-  return shortDate(new Date(ms).toISOString().slice(0, 10), now);
+  // groups and dates write it (design-head, 2026-12-15), never the raw ISO day: the reader's day.
+  return momentDay(ms, now);
 }
 
 /** relative(), in words ("10 days ago", "3 hours ago"): beside a written-out date, where "10 d ago" looks clipped. */
@@ -628,3 +709,21 @@ export const agentShown = (login: string, owner: string | undefined): string =>
   owner !== undefined && login.startsWith(`${owner}/`)
     ? login.slice(owner.length + 1)
     : login;
+
+/**
+ * Whether whom an agent acts for goes without saying (#392 item 4: "plat-record for githost" on
+ * every row): it's the owner of the repository the agent acted in (`where`, "owner/name" or an
+ * owner), the viewer, or the account that owns the viewer (an agent's own owner). Anywhere else, an
+ * agent from another owner in your repository, the owner is said. Pure.
+ */
+export function ownerObvious(
+  owner: string,
+  where: string | undefined,
+  me: { readonly name: string; readonly kind: string } | null,
+): boolean {
+  if (where !== undefined && (where === owner || where.startsWith(`${owner}/`)))
+    return true;
+  if (me === null) return false;
+  if (me.name === owner) return true;
+  return me.kind === "agent" && me.name.startsWith(`${owner}/`);
+}

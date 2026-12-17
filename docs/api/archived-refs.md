@@ -120,7 +120,8 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
 `{"removed": 1}`: how many were removed. It can't be undone.
 
 On the web, it's **Remove…** beside the tip in the repository's ref log. A forced push or a deletion
-prints that page's address, and until when the old commits are kept.
+prints that page's address, until when the old commits are kept, and, if they held a secret, to
+change it first and then remove them for good, with a link here.
 
 - **The tip leaves the list at once,** and nobody can restore it. With `?all=1` they all go a
   moment later.

@@ -30,6 +30,7 @@ const SUBJECT_TYPES: readonly Inbox.SubjectType[] = [
   "RepositoryInvitation",
   "OrganizationInvitation",
   "Hook",
+  "KeyAsk",
 ];
 
 const REASONS: readonly Inbox.Reason[] = [
@@ -53,6 +54,7 @@ const REASONS: readonly Inbox.Reason[] = [
   "goal",
   "message",
   "budget",
+  "key_ask",
   "watch_done",
 ];
 
@@ -115,6 +117,10 @@ function subjectOf(v: unknown): Inbox.Subject | undefined {
   const path = optional(v.path, isStr);
   const id = optional(v.id, isStr);
   if (!number.ok || !path.ok || !id.ok) return undefined;
+  const many = manyOf(v.many);
+  if (many === null) return undefined;
+  const folded = optional(v.folded, isFolded);
+  if (!folded.ok) return undefined;
   return {
     type: v.type,
     title: v.title,
@@ -122,8 +128,28 @@ function subjectOf(v: unknown): Inbox.Subject | undefined {
     ...(number.value === undefined ? {} : { number: number.value }),
     ...(path.value === undefined ? {} : { path: path.value }),
     ...(id.value === undefined ? {} : { id: id.value }),
+    ...(many === undefined ? {} : { many }),
+    ...(folded.value === undefined ? {} : { folded: folded.value }),
   };
 }
+
+/** A folding notice's title for many (with `{n}`) and its page; undefined when absent, null when malformed. */
+function manyOf(v: unknown): Inbox.Subject["many"] | null {
+  if (v === undefined) return undefined;
+  return isObject(v) &&
+    isStr(v.title) &&
+    v.title.includes("{n}") &&
+    v.title.length <= MANY_TITLE_MAX &&
+    isStr(v.url)
+    ? { title: v.title, url: v.url }
+    : null;
+}
+
+/** The longest title for many a notice may carry. */
+const MANY_TITLE_MAX = 300;
+
+const isFolded = (v: unknown): v is readonly number[] =>
+  Array.isArray(v) && v.every(isInt);
 
 function actorOf(v: unknown): Inbox.ActorRef | undefined {
   if (!isObject(v) || !isInt(v.accountId) || !isIntOrNull(v.ownerId))
@@ -223,6 +249,8 @@ function changeOf(v: unknown): Inbox.Change | undefined {
         : undefined;
     case "mentioned":
       return { kind: "mentioned" };
+    case "wrote":
+      return wroteIn(v);
     case "merge_off": {
       const what = oneOf(MERGES, v.what);
       return what === undefined || !isStr(v.by)
@@ -422,6 +450,44 @@ function stored<T>(
   return text === null ? undefined : read(parseText(text));
 }
 
+const WROTE_WHATS: readonly string[] = ["comment", "review_comment", "review"];
+const isWhat = (v: unknown): v is Inbox.WroteWhat =>
+  typeof v === "string" && WROTE_WHATS.includes(v);
+
+/** A `wrote` change off the wire (a stored line's items); undefined when it isn't one. */
+function wroteIn(v: Record<string, unknown>): Inbox.Wrote | undefined {
+  return isWhat(v.what) &&
+    isInt(v.id) &&
+    isInt(v.by) &&
+    isInt(v.at) &&
+    isStr(v.words) &&
+    typeof v.more === "boolean" &&
+    isStrs(v.passages)
+    ? {
+        kind: "wrote",
+        what: v.what,
+        id: v.id,
+        by: v.by,
+        at: v.at,
+        words: v.words,
+        more: v.more,
+        passages: v.passages,
+      }
+    : undefined;
+}
+
+/** The facet a written text is kept under in a slot: `wrote:<what>:<id>`. */
+const wroteKey = (what: Inbox.WroteWhat, id: number): string =>
+  "wrote:" + what + ":" + String(id);
+
+/** A `wrote:<what>:<id>` facet's value as its change; undefined when it's been taken back (""). */
+function wroteOf(key: string, value: string): Inbox.Wrote | undefined {
+  const [, what, id] = key.split(":");
+  if (value === "" || !isWhat(what)) return undefined;
+  const v = parseText(value);
+  return isObject(v) ? wroteIn({ ...v, what, id: Number(id) }) : undefined;
+}
+
 export type { Facets };
 export {
   REASONS,
@@ -445,4 +511,6 @@ export {
   stored,
   subjectOf,
   watchMatchOf,
+  wroteKey,
+  wroteOf,
 };

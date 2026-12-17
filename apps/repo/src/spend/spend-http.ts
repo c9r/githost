@@ -17,6 +17,27 @@ async function routeSpend(
   const { request, url } = routing;
   const { route } = matchRoute(SPEND_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
+  if (route.path === "/spend/rules") {
+    await can(access, "issues:read");
+    const limit = SpendOps.parseRulesLimit(url.searchParams);
+    if (limit === null)
+      throw new HttpError({ status: 400, message: "Not a spend query" });
+    return json(SpendOps.listRules(access, limit));
+  }
+  if (route.path === "/spend/rule") {
+    const body = SpendOps.parseRule(await request.json());
+    if (body === null)
+      throw new HttpError({ status: 400, message: "Not an agent's spend" });
+    SpendOps.tellRule(access, body);
+    return new Response(null, { status: 204 });
+  }
+  if (route.path === "/spend/spent") {
+    const body = SpendOps.parseSpent(await request.json());
+    if (body === null)
+      throw new HttpError({ status: 400, message: "Not a budget used up" });
+    await SpendOps.tellSpent(access, body, Date.now());
+    return new Response(null, { status: 204 });
+  }
   if (route.method === "GET") {
     await can(access, "issues:read");
     const q = SpendOps.parseList(url.searchParams);

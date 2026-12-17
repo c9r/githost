@@ -88,6 +88,11 @@ async function renewLogin(
   );
 }
 
+/** GET /claude-login: whether it's kept and who holds its lease (Claude.LoginHolding), for the account's people. */
+async function getLogin(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await LoginOps.holding(access, Date.now()));
+}
+
 /** DELETE /claude-login/lease: the container start in the body lets it go ({boot}). */
 async function releaseLogin(
   access: Account.ContextAccess,
@@ -101,6 +106,7 @@ async function releaseLogin(
 export {
   deleteKey,
   getKey,
+  getLogin,
   postLogin,
   postSpend,
   putKey,

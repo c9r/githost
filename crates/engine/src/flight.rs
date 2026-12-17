@@ -72,6 +72,15 @@ pub(crate) const WAIT_CAP: Duration = Duration::from_secs(5);
 
 /// The longest a job (a cover, a repack) waits for a permit: it has no client waiting on a stream.
 pub(crate) const JOB_WAIT_CAP: Duration = Duration::from_secs(1800);
+/// A repack merging at most this many pack bytes is admitted as a request, not a job
+/// ([`Gate::admit_merge`]). A push from a repository that doesn't share the remote's refs (a fresh
+/// clone, a fork, rewritten history) lands a pack holding duplicates, which keeps every clone from
+/// streaming the stored packs until a repack merges it away: a few objects, often a few hundred
+/// bytes. As a job it went only when no job was held and no request queued, so it waited behind a
+/// whole repository's cover or flight (githost.ai r117, 2026-12-17: 45 s for 1 object of 171
+/// bytes), and each clone meanwhile was built whole (first byte 11-29 s). A duplicate pack from such
+/// a push is this size or smaller (eng-flight).
+pub(crate) const SMALL_MERGE_BYTES: u64 = 16 * MIB;
 
 /// How long a finished flight's file stays after its last reader.
 const LINGER: Duration = Duration::from_secs(600);
@@ -352,6 +361,21 @@ impl Gate {
     /// history would turn every clone behind it into "busy" at [`WAIT_CAP`].
     pub(crate) fn admit_job(&'static self, weight: u64) -> Result<Permit, Busy> {
         self.enter(weight, JOB_WAIT_CAP, true)
+    }
+
+    /// A repack's permit for a merge of `merged` pack bytes and `objects` objects, at its
+    /// [`build_weight`]: a job's, or first a request's when the merge is at most
+    /// [`SMALL_MERGE_BYTES`]. As a request it queues in turn with clones, and goes in beside a job
+    /// while the memory holds both ([`Self::beside_jobs`]), so it's no way around the memory gate.
+    /// It's a request for [`WAIT_CAP`] at most, as a clone is, then a job: at the head of the line
+    /// for a job's wait, it would hold every request behind it (eng-flight).
+    pub(crate) fn admit_merge(&'static self, merged: u64, objects: u64) -> Result<Permit, Busy> {
+        let weight = build_weight(objects);
+        if merged <= SMALL_MERGE_BYTES {
+            self.enter(weight, WAIT_CAP, false).or_else(|_| self.admit_job(weight))
+        } else {
+            self.admit_job(weight)
+        }
     }
 
     fn enter(&'static self, weight: u64, cap: Duration, job: bool) -> Result<Permit, Busy> {
@@ -1238,7 +1262,11 @@ pub(crate) trait Parts: Sync {
     fn put(&self, repo: &str, hash: &str, part: Part<'_>) -> Res<u64>;
     /// Store the failed marker, its body the reason.
     fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()>;
-    /// Delete parts `0..parts` and the failed marker.
+    /// Store the pack's end (`end`: total, trailer, parts) for a flight whose last part couldn't say
+    /// it (a growing one): a follower that finds the flight only in R2, its engine's follow gone,
+    /// ends on it (plat-git's long follow).
+    fn end(&self, repo: &str, hash: &str, finish: &Finish) -> Res<()>;
+    /// Delete parts `0..parts`, the failed marker and the end.
     fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()>;
 }
 
@@ -1391,7 +1419,13 @@ fn store_parts(flight: &Flight, parts: &dyn Parts, size: u64) -> Res<()> {
                 lock(&flight.state).stored = n + 1;
                 flight.grew.notify_all();
                 if written == end && lock(&flight.state).done.is_some() {
-                    return Ok(Finish { total: end, trailer: body.trailer(end)?, parts: n + 1 });
+                    let finish = Finish { total: end, trailer: body.trailer(end)?, parts: n + 1 };
+                    // Before the follow's done: a follower that finds the short last part with no
+                    // end of its own then finds this one. Failed, the live follow still ends on done.
+                    if let Err(e) = parts.end(&flight.repo, &flight.hash, &finish) {
+                        eprintln!("flight {} {}: its end wasn't stored ({e}); a follower from R2 alone can't finish it", flight.repo, flight.hash);
+                    }
+                    return Ok(finish);
                 }
                 start = end;
                 n += 1;
@@ -1800,6 +1834,35 @@ mod tests {
     }
 
     #[test]
+    fn a_small_merge_goes_in_beside_a_job_and_a_large_one_waits() {
+        // A merge of a duplicate pack's few objects isn't held behind a whole repository's cover:
+        // admitted as a request, it goes in beside the job while the memory holds both.
+        let g = leak(Gate::new("t", build_weight(1), 1 << 50));
+        let cover = g.admit_job(2 * build_weight(1)).expect("alone, past the budget");
+        let small = g.admit_merge(171, 1).expect("beside the cover");
+        assert!(!small.job);
+        drop(small);
+        // A merge past the bound is a job still: it doesn't go in beside another.
+        let big = std::thread::spawn(move || g.admit_merge(SMALL_MERGE_BYTES + 1, 1).map(|p| p.job));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(g.status().queued, 1, "the large merge waits");
+        drop(cover);
+        assert_eq!(big.join().unwrap().ok(), Some(true));
+        // A small merge that doesn't fit beside the job (here, no memory figure) steps out of the
+        // requests' line after WAIT_CAP and waits as a job, so a request behind it gets in.
+        let g = leak(Gate::new("t", build_weight(1), 0));
+        let cover = g.admit_job(2 * build_weight(1)).expect("alone");
+        let merge = std::thread::spawn(move || g.admit_merge(171, 1).map(|p| p.job));
+        std::thread::sleep(Duration::from_millis(100));
+        let behind = std::thread::spawn(move || g.admit(1, WAIT_CAP * 2).map(|p| p.job));
+        std::thread::sleep(WAIT_CAP + Duration::from_millis(500));
+        assert_eq!(g.status().queued, 2, "the merge as a job, and the request");
+        drop(cover);
+        assert_eq!(behind.join().unwrap().ok(), Some(false), "the request went first");
+        assert_eq!(merge.join().unwrap().ok(), Some(true), "then the merge, as a job");
+    }
+
+    #[test]
     fn a_wait_past_its_cap_is_busy_and_leaves_the_line() {
         let g = leak(Gate::new("t", 100, 0));
         let held = g.admit(100, Duration::from_secs(1)).unwrap();
@@ -1964,12 +2027,18 @@ mod tests {
             Ok(())
         }
 
+        fn end(&self, repo: &str, hash: &str, finish: &Finish) -> Res<()> {
+            lock(&self.0).insert(format!("flights/{repo}/{hash}/end"), (Vec::new(), Some(finish.clone())));
+            Ok(())
+        }
+
         fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
             let mut m = lock(&self.0);
             for n in 0..parts {
                 m.remove(&format!("flights/{repo}/{hash}/{n}"));
             }
             m.remove(&format!("flights/{repo}/{hash}/failed"));
+            m.remove(&format!("flights/{repo}/{hash}/end"));
             Ok(())
         }
     }
@@ -2085,6 +2154,9 @@ mod tests {
                 fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()> {
                     self.0.failed(repo, hash, reason)
                 }
+                fn end(&self, repo: &str, hash: &str, finish: &Finish) -> Res<()> {
+                    self.0.end(repo, hash, finish)
+                }
                 fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
                     self.0.delete(repo, hash, parts)
                 }
@@ -2116,6 +2188,8 @@ mod tests {
         let whole: Vec<u8> = (0..3).flat_map(|n| part(n).0.clone()).collect();
         assert!(whole.iter().enumerate().all(|(i, b)| *b == byte(i as u64)), "the pack, byte for byte");
         assert!(part(2).1.is_none(), "a growing part can't say it's the last when it starts");
+        let end = m.get(&format!("flights/{repo}/{}/end", flight.hash)).expect("its end, apart").1.clone().unwrap();
+        assert_eq!((end.total, end.parts), (total, 3));
         assert!(most.load(std::sync::atomic::Ordering::Relaxed) <= SPOOL);
         assert_eq!(lock(&flight.spool.as_ref().unwrap().held).data.capacity(), 0, "its memory gone once stored");
         assert!(std::fs::metadata(&flight.path).is_err(), "no file, ever");

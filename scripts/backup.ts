@@ -105,6 +105,8 @@ interface Account {
   owner?: string | null;
   creator?: string | null;
   grant?: unknown;
+  /** The ceiling a person chose for an agent (#105): {by: login, or null for one gone since; at: ISO; grant}, in the grant's names. */
+  chosen?: unknown;
   plan?: { plan: string } | null;
   members?: Member[];
   teams?: Team[];
@@ -141,6 +143,8 @@ export interface Failure {
 export interface AgentGrant {
   login: string;
   grant: unknown;
+  /** The choice a person made of it, as exported (null or absent: none), put back with its grant. */
+  chosen?: unknown;
 }
 export interface AccountsRestored {
   made: string[];
@@ -255,7 +259,10 @@ export function client(
       }
       if (!ok.includes(r.status)) {
         const t = await r.text();
-        throw new Error(`${method} ${path} → ${r.status} ${t.slice(0, 500)}`);
+        throw new StatusError(
+          r.status,
+          `${method} ${path} → ${r.status} ${t.slice(0, 500)}`,
+        );
       }
       return quiet(r, stop, within(0));
     }
@@ -265,20 +272,164 @@ export function client(
     path: string,
     opts?: ReqOptions,
   ): Promise<T> => {
-    const r = await req(method, path, opts);
-    if (r.status === 204) return null as T;
-    // A body that isn't JSON says which call answered it, and how: on 2026-12-17 one arrived
-    // missing its start, and the error alone named none of this.
-    const text = await r.text();
-    try {
-      return JSON.parse(text) as T;
-    } catch (e) {
-      throw new Error(
-        `${method} ${path} → ${String(r.status)}, ${String(text.length)} characters (content-length ${r.headers.get("content-length") ?? "unset"}, content-encoding ${r.headers.get("content-encoding") ?? "none"}): ${(e as Error).message}`,
-      );
+    // The body is held to the digest api sends with an export's pages (RFC 9530 Content-Digest), and a
+    // read that doesn't match is fetched once more: r112's commit_pushes page arrived its full length
+    // and not JSON (2026-12-17), and nothing told whether the bytes changed on the way or were made so.
+    // Logged as counts only: the digests' starts, the lengths, and where the two answers first differ.
+    let wrong: Buffer | undefined;
+    for (;;) {
+      const r = await req(method, path, opts);
+      if (r.status === 204) return null as T;
+      const bytes = Buffer.from(await r.arrayBuffer());
+      const how = `${method} ${path} → ${String(r.status)}, ${String(bytes.length)} bytes (content-length ${r.headers.get("content-length") ?? "unset"}, content-encoding ${r.headers.get("content-encoding") ?? "none"})`;
+      const sent = /sha-256=:([A-Za-z0-9+/=]+):/.exec(
+        r.headers.get("content-digest") ?? "",
+      )?.[1];
+      const got = createHash("sha256").update(bytes).digest("base64");
+      if (sent !== undefined && got !== sent) {
+        // The engine's egress states what reached it from api (backup-egress.ts EGRESS_DIGEST): equal to
+        // what api sent, the change came after it, on the way to this Container; unequal, before it.
+        const relayed = /sha-256=:([A-Za-z0-9+/=]+):/.exec(
+          r.headers.get("x-egress-digest") ?? "",
+        )?.[1];
+        const hop =
+          relayed === undefined
+            ? "the egress stated none"
+            : relayed === sent
+              ? "the egress got what api sent, so it changed after the egress"
+              : `the egress got ${relayed.slice(0, 12)}…, so it changed before the egress`;
+        const said = `${how}: digest ${sent.slice(0, 12)}… sent, ${got.slice(0, 12)}… arrived; ${shapeOf(bytes)}; ${hop}`;
+        // A read only: a start or a delete isn't asked twice (exportRepo starts an export once more).
+        if (wrong !== undefined || method !== "GET")
+          throw new DigestMismatch(said, bytes);
+        log(`${said}; fetching it again`);
+        wrong = bytes;
+        continue;
+      }
+      if (wrong !== undefined) {
+        let at = 0;
+        while (
+          at < wrong.length &&
+          at < bytes.length &&
+          wrong[at] === bytes[at]
+        )
+          at++;
+        log(
+          `${how}: the second answer matched its digest; the first differed from it at byte ${String(at)} of ${String(bytes.length)}, its length ${String(wrong.length)}`,
+        );
+      }
+      const text = bytes.toString("utf8");
+      try {
+        return JSON.parse(text) as T;
+      } catch (e) {
+        // A body that isn't JSON says which call answered it, and how: on 2026-12-17 one arrived
+        // missing its start, and the error alone named none of this.
+        // V8's message quotes the page around where it failed, and a page's text isn't the log's: only
+        // the error's name and where it was, if V8 says.
+        const error = e instanceof Error ? e : new Error(String(e));
+        const at = /\bposition (\d+)/.exec(error.message)?.[1];
+        throw new Error(
+          `${how}, digest ${sent === undefined ? "not sent" : "matched"}: ${error.name}${at === undefined ? "" : ` at position ${at}`}`,
+        );
+      }
     }
   };
   return { base, req, json };
+}
+
+/** An answer outside what the call takes, with its status, so a caller can tell a 404 from the rest. */
+export class StatusError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "StatusError";
+    this.status = status;
+  }
+}
+
+/**
+ * A repository the run listed that was gone by the time its export started: its export's start
+ * answered 404. Counted apart from the failures, named in the report, and out of the run's N of M
+ * (selfhost-lead: "1 deleted during the run", githost/scratch-size-bar at 11:59 on 2026-12-17).
+ */
+export class RepoGone extends Error {
+  /** The 404's own message, which is the failure if the repository turns out to be listed still. */
+  readonly answer: string;
+  constructor(full: string, answer: string) {
+    super(`${full}: deleted during the run`);
+    this.name = "RepoGone";
+    this.answer = answer;
+  }
+}
+
+/** A body that didn't match the digest it was sent with, kept so its caller can read what's left of it. */
+export class DigestMismatch extends Error {
+  readonly bytes: Buffer;
+  constructor(message: string, bytes: Buffer) {
+    super(message);
+    this.name = "DigestMismatch";
+    this.bytes = bytes;
+  }
+}
+
+/**
+ * The offset of the first byte that doesn't start a well-formed UTF-8 sequence, or -1: its lead, the second byte's
+ * tighter range where Unicode sets one (no overlongs, no surrogates, nothing past U+10FFFF), and continuations.
+ */
+export function firstInvalidUtf8(b: Uint8Array): number {
+  let i = 0;
+  while (i < b.length) {
+    const c = b[i] ?? 0;
+    if (c < 0x80) {
+      i++;
+      continue;
+    }
+    const n =
+      c >= 0xc2 && c <= 0xdf
+        ? 1
+        : c >= 0xe0 && c <= 0xef
+          ? 2
+          : c >= 0xf0 && c <= 0xf4
+            ? 3
+            : -1;
+    if (n < 0 || i + n >= b.length) return i;
+    const second = b[i + 1] ?? 0;
+    const [lo, hi] =
+      c === 0xe0
+        ? [0xa0, 0xbf]
+        : c === 0xed
+          ? [0x80, 0x9f]
+          : c === 0xf0
+            ? [0x90, 0xbf]
+            : c === 0xf4
+              ? [0x80, 0x8f]
+              : [0x80, 0xbf];
+    if (second < lo || second > hi) return i;
+    for (let k = 2; k <= n; k++)
+      if (((b[i + k] ?? 0) & 0xc0) !== 0x80) return i;
+    i += n + 1;
+  }
+  return -1;
+}
+
+/**
+ * What a body that missed its digest looks like, as counts only (selfhost-lead and port-backup-auth,
+ * 2026-12-17): whether it parses, and where V8 stopped if not (a broken start says a hop cut or prefixed
+ * it; a body that parses says it was made differently); the first NUL; the first byte that isn't UTF-8.
+ */
+export function shapeOf(bytes: Buffer): string {
+  let parse = "parses";
+  try {
+    JSON.parse(bytes.toString("utf8"));
+  } catch (e) {
+    const at = /\bposition (\d+)/.exec(
+      e instanceof Error ? e.message : "",
+    )?.[1];
+    parse = `doesn't parse${at === undefined ? "" : ` (stops at char ${at})`}`;
+  }
+  const nul = bytes.indexOf(0);
+  const bad = firstInvalidUtf8(bytes);
+  return `${parse}, first NUL ${nul < 0 ? "none" : `at byte ${String(nul)}`}, first invalid UTF-8 ${bad < 0 ? "none" : `at byte ${String(bad)}`}`;
 }
 
 const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
@@ -533,7 +684,7 @@ export async function exportRepo(
   // As restoreRepo: a bare name is the acceptance organization's.
   const { owner, name } = ownerAndName(full);
   const api = repoPath(owner + "/" + name);
-  const m = await c.json<Manifest>("POST", `${api}/export`);
+  const m = await startExport(c, api, full);
   const drop = () =>
     c.req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] });
   openExports.set(m.id, drop);
@@ -880,6 +1031,10 @@ async function* pages<T>(c: Client, path: string | null): AsyncGenerator<T[]> {
 
 // 2: an agent's creator (login) and grant (repositories by owner/name), so a restore rebuilds the
 // agent tree no wider than it was. 1 is still read, failing closed where it can't tell (restoreAccounts).
+// Since 2026-12-17 an agent's line also carries `chosen`, the ceiling a person chose for it, which a
+// restore gives back with its grant (PUT /api/admin/accounts/:login/grant's `chosen`, the chooser's
+// login read there, one gone since given to the agent's owner or the restoring administrator); a line
+// without it had none to keep.
 const ACCOUNTS_FORMAT = 2;
 
 /**
@@ -1114,7 +1269,11 @@ export async function restoreAccounts(
             "format 1 can't say who made it: restored with no access (an org owner adopts it, or an administrator grants it)",
         });
       else if (r?.grant === "pending")
-        grants.push({ login: a.login, grant: a.grant });
+        grants.push({
+          login: a.login,
+          grant: a.grant,
+          chosen: a.chosen ?? null,
+        });
     });
   const agents = new Set(
     all.filter((a) => a.type === "Bot").map((a) => a.login.toLowerCase()),
@@ -1216,8 +1375,8 @@ export async function restoreAccounts(
 }
 
 /**
- * Give restored agents their grants back, once their repositories are restored (the names must
- * resolve here). One that doesn't stays with no access and is listed. A repository just restored
+ * Give restored agents their grants back, with any choice a person made of them (#105), once their
+ * repositories are restored (the names must resolve here). One that doesn't stays with no access and is listed. A repository just restored
  * reaches the read copy a moment later: a missing one is asked again for up to 30 s.
  */
 export async function regrantAgents(
@@ -1230,7 +1389,10 @@ export async function regrantAgents(
       const r = await c.req(
         "PUT",
         `/api/admin/accounts/${encodeURIComponent(g.login)}/grant`,
-        { body: { grant: g.grant }, ok: [200, 422, 404] },
+        {
+          body: { grant: g.grant, chosen: g.chosen ?? null },
+          ok: [200, 422, 404],
+        },
       );
       const text = await r.text();
       if (r.status === 200) break;
@@ -1340,6 +1502,48 @@ export async function regrant(
   return failed;
 }
 
+/** The export id a changed start still names, when what arrived parses and has one; else undefined. */
+function startedId(bytes: Buffer): string | undefined {
+  try {
+    const m: unknown = JSON.parse(bytes.toString("utf8"));
+    const id: unknown =
+      typeof m === "object" && m !== null ? Reflect.get(m, "id") : undefined;
+    return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id)
+      ? id
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Start an export, and once more when its manifest arrived changed (a digest that doesn't match): the export it
+ * started is dropped if what arrived still names it, and a fresh one starts. A changed manifest otherwise cost
+ * the repository the whole run (program-history, 2026-12-17). Once: a second mismatch fails the repository.
+ */
+async function startExport(
+  c: Client,
+  api: string,
+  full: string,
+): Promise<Manifest> {
+  try {
+    return await c.json<Manifest>("POST", `${api}/export`);
+  } catch (e) {
+    if (e instanceof StatusError && e.status === 404)
+      throw new RepoGone(full, e.message);
+    if (!(e instanceof DigestMismatch)) throw e;
+    // Only an id read from a body that still parses: a changed byte could spell another export's id, a
+    // concurrent run's, and deleting that would cost it its run (rev-wire). Otherwise it's left to expire.
+    const id = startedId(e.bytes);
+    if (id !== undefined)
+      await c.req("DELETE", `${api}/export/${id}`, { ok: [204, 404] });
+    log(
+      `${full}: its export's start arrived changed (${id === undefined ? "its id unreadable, left to expire" : "dropped"}); once more on a fresh one`,
+    );
+    return await c.json<Manifest>("POST", `${api}/export`);
+  }
+}
+
 /**
  * exportRepo, and once more on a fresh export if the first was dropped under it (`no such export`).
  * A deploy that changes the repo Worker drops every snapshot an upgrade outlives (export-upgrade), so
@@ -1361,13 +1565,35 @@ export async function exportFresh(
   }
 }
 
-/** Back up every repository the token can see, one at a time. Returns {done, failed}. */
+/** The full names a repository listing answers, a page at a time; a full page links the next (Link: rel="next"). */
+async function* repoPages(c: Client, first: string): AsyncGenerator<string[]> {
+  for (let path: string | null = first; path !== null;) {
+    const r = await c.req("GET", path);
+    const repos = (await r.json()) as { full_name?: string; name: string }[];
+    yield repos.map((repo) => repo.full_name ?? repo.name);
+    const next = /<([^>]+)>;\s*rel="next"/.exec(
+      r.headers.get("link") ?? "",
+    )?.[1];
+    path =
+      next !== undefined
+        ? new URL(next, c.base).pathname + new URL(next, c.base).search
+        : null;
+  }
+}
+
+/** Back up every repository the token can see, one at a time. Returns {done, failed, gone}. */
 export async function backupAll(
   c: Client,
   dir: string,
-): Promise<{ accounts: number | null; done: string[]; failed: Failure[] }> {
+): Promise<{
+  accounts: number | null;
+  done: string[];
+  failed: Failure[];
+  gone: string[];
+}> {
   const done: string[] = [],
-    failed: Failure[] = [];
+    failed: Failure[] = [],
+    gone: string[] = [];
   // The version the instance runs, so the way back is to redeploy it and restore this onto it. An
   // instance too old to say has none.
   const version = await c
@@ -1390,18 +1616,14 @@ export async function backupAll(
     }
   } else log("accounts: skipped (not an administrator's token)");
   // Every repository for an administrator (GET /api/admin/repos, the directory's), else the
-  // caller's own (GET /api/repos); a full page links the next (Link: rel="next").
-  for (
-    let path: string | null =
-      admin.status === 200
-        ? "/api/admin/repos?limit=500"
-        : "/api/repos?limit=500";
-    path !== null;
-  ) {
-    const r = await c.req("GET", path);
-    const repos = (await r.json()) as { full_name?: string; name: string }[];
-    for (const repo of repos) {
-      const name = repo.full_name ?? repo.name;
+  // caller's own (GET /api/repos).
+  const listing =
+    admin.status === 200
+      ? "/api/admin/repos?limit=500"
+      : "/api/repos?limit=500";
+  const answers = new Map<string, string>();
+  for await (const page of repoPages(c, listing))
+    for (const name of page) {
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {
@@ -1413,17 +1635,30 @@ export async function backupAll(
           `${name}: ${Object.values(t.tables).reduce((a, x) => a + x.rows, 0)} rows, ${t.objects.length} objects, ${t.seconds!.toFixed(1)}s`,
         );
       } catch (e) {
-        failed.push({ repo: name, error: (e as Error).message });
-        log(`${name}: FAILED ${(e as Error).message}`);
+        rmSync(tmp, { recursive: true, force: true });
+        if (e instanceof RepoGone) {
+          gone.push(name);
+          answers.set(name, e.answer);
+          log(`${name}: deleted during the run`);
+        } else {
+          failed.push({ repo: name, error: (e as Error).message });
+          log(`${name}: FAILED ${(e as Error).message}`);
+        }
       }
     }
-    const next = /<([^>]+)>;\s*rel="next"/.exec(
-      r.headers.get("link") ?? "",
-    )?.[1];
-    path =
-      next !== undefined
-        ? new URL(next, c.base).pathname + new URL(next, c.base).search
-        : null;
+  // A 404 alone doesn't make a repository gone: a route or a seal at fault would answer it for every
+  // repository, and the run would call itself healthy having saved nothing. So when any answered 404,
+  // the same listing is read again, and one that's still listed is a failure, with its 404.
+  if (gone.length > 0) {
+    const listed = new Set<string>();
+    for await (const page of repoPages(c, listing))
+      for (const name of page) listed.add(name);
+    for (const name of gone.filter((n) => listed.has(n))) {
+      gone.splice(gone.indexOf(name), 1);
+      const error = `listed still, yet its export answered 404: ${answers.get(name) ?? ""}`;
+      failed.push({ repo: name, error });
+      log(`${name}: FAILED ${error}`);
+    }
   }
   writeFileSync(
     join(dir, "backup.json"),
@@ -1435,12 +1670,13 @@ export async function backupAll(
         accounts,
         done,
         failed,
+        gone,
       },
       null,
       2,
     ) + "\n",
   );
-  return { accounts, done, failed };
+  return { accounts, done, failed, gone };
 }
 
 /**
@@ -1597,7 +1833,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         process.argv[5],
       );
       log(
-        `downloaded ${a}/${d.entry.dir}, taken ${d.entry.at} on githost ${d.entry.sha}: ${d.repositories.length} repositories verified, ${d.fetched} files fetched (${(d.bytes / 2 ** 20).toFixed(0)} MiB), ${d.held} already here. Restore it on that commit: deploy it, then restore-all ${resolve(b)}`,
+        `downloaded ${a}/${d.entry.dir}, taken ${d.entry.at} on githost ${d.entry.sha}: ${d.repositories.length} repositories verified${d.entry.failed > 0 ? ` (${d.entry.failed} failed when it was taken and aren't in it: see its backup.json)` : ""}, ${d.fetched} files fetched (${(d.bytes / 2 ** 20).toFixed(0)} MiB), ${d.held} already here. Restore it on that commit: deploy it, then restore-all ${resolve(b)}`,
       );
     } else if (cmd === "verify" && a !== undefined) {
       const p = await verifyExport(resolve(a));

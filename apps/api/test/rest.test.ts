@@ -482,6 +482,29 @@ describe("rate limits", () => {
     expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
   });
 
+  it("answers GET /meta in GitHub's shape: no passwords, and githost's own version, never GHES's installed_version", async () => {
+    const w = fakeWorld({
+      version: {
+        id: "0b5e6f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+        tag: "3ab1d77fd34f",
+      },
+    });
+    const r = await call(w, "GET", "/api/v3/meta");
+    expect([r.status, r.body]).toEqual([
+      200,
+      {
+        verifiable_password_authentication: false,
+        githost_version: "3ab1d77fd34f",
+      },
+    ]);
+    // Where no deploy tagged the version (development), null.
+    const bare = await call(fakeWorld(), "GET", "/api/v3/meta");
+    expect([bare.status, bare.body]).toEqual([
+      200,
+      { verifiable_password_authentication: false, githost_version: null },
+    ]);
+  });
+
   it("answers GET /rate_limit in GitHub's shape, charged nothing", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
@@ -998,6 +1021,73 @@ describe("a repository's events", () => {
     expect(r.headers.get("link")).toBeNull();
     const asked = w.sent.find((s) => s.path.startsWith("/reads/events?"));
     expect(asked?.path).toContain("repoId=501");
+  });
+
+  it("answers a merge as one PullRequestEvent closed with merged true", async () => {
+    const merge = "d".repeat(40);
+    const event = (
+      seq: number,
+      kind: string,
+      payload: Record<string, unknown>,
+    ) => ({
+      tenantId: 1,
+      seq,
+      at: Date.now(),
+      repoId: 501,
+      actorId: 101,
+      kind,
+      payload,
+      subject: { kind: "pull", id: "5" },
+      title: "Pins",
+    });
+    const w = fakeWorld({
+      service: (s) =>
+        s.method === "GET" && s.path.startsWith("/reads/events?")
+          ? {
+              status: 200,
+              body: {
+                // Newest first: the merge closes its pull after saying it merged.
+                events: [
+                  event(3, "pulls.closed", {
+                    event: "closed",
+                    commitOid: merge,
+                    merged: true,
+                  }),
+                  event(2, "pulls.merged", {
+                    event: "merged",
+                    commitOid: merge,
+                    method: "squash",
+                    baseRef: "refs/heads/main",
+                  }),
+                  event(1, "pulls.closed", {
+                    event: "closed",
+                    commitOid: null,
+                  }),
+                ],
+                cursor: null,
+                tail: null,
+              },
+            }
+          : undefined,
+    });
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/events", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        type: "PullRequestEvent",
+        payload: {
+          action: "closed",
+          number: 5,
+          pull_request: { number: 5, merged: true, merge_commit_sha: merge },
+        },
+      },
+      { type: "PullRequestEvent", payload: { action: "closed", number: 5 } },
+    ]);
+    expect(r.body).toHaveLength(2);
+    const unmerged = (r.body as { payload: { pull_request: object } }[])[1];
+    expect(unmerged?.payload.pull_request).not.toHaveProperty("merged");
   });
 
   it("says a private repository's events aren't public", async () => {

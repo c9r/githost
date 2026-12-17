@@ -65,6 +65,8 @@ interface AgentsGrantView {
  */
 interface AgentsGrantAnswer extends AgentsGrantView {
   readonly covers: AgentsGrant | null;
+  /** The choice a person made of it (#105), which holds against every agent's write; null: none. */
+  readonly chosen: AgentsChosen | null;
 }
 
 /** PUT /grant: replace the agent's grant, wider or narrower. */
@@ -73,11 +75,18 @@ interface AgentsGrantBody {
   readonly grant: AgentsGrant | null;
   /** The version this was decided on: 409 when it has changed. Null: a restored agent's first grant. */
   readonly version: number | null;
+  /**
+   * A restore's only (S(api, admin)): the choice a person made of it, as the backup kept it, put
+   * back as it was. Absent or null: none. Anyone else giving it is 422.
+   */
+  readonly chosen?: AgentsChosen | null | undefined;
 }
 
 /** POST /tree/narrow: the creator's grant, and its version. */
 interface TreeNarrowBody {
-  readonly grant: AgentsGrant;
+  /** The choice a person made for the creator (#105), which the child keeps within and holds as its own. */
+  readonly chosen: AgentsChosen;
+  /** The creator's grant version this was read at. */
   readonly version: number;
 }
 
@@ -384,7 +393,8 @@ interface TreeChildBody {
  */
 interface TreeMakingBody {
   readonly childId: number;
-  readonly grant: AgentsGrant;
+  /** The child's grant; null: the maker's own, whatever it is (#105). */
+  readonly grant: AgentsGrant | null;
   readonly budget: number | null;
 }
 
@@ -394,6 +404,12 @@ interface TreeMaking {
   readonly chain: readonly number[];
   /** The maker's grant version the child's grant was checked against. */
   readonly grantVersion: number;
+  /** The child's grant: the one asked for, or the maker's own (null: unrestricted). */
+  readonly grant: AgentsGrant | null;
+  /** The choice a person made for the maker, which the child holds as its own; null: none. */
+  readonly chosen: AgentsChosen | null;
+  /** The budget the maker spends from, which the child's comes out of, or which it spends from too. */
+  readonly budgetId: number;
 }
 
 /**
@@ -593,6 +609,35 @@ function decodeGrant(text: string): AgentsGrant {
   return grant;
 }
 
+/**
+ * A person's choice of an agent's grant (#105), the ceiling every other writer stays within: the
+ * agent itself, its makers and its peers with agents: write, and what it makes or widens. Set and
+ * replaced only by a person (`by`), at `at`; inherited, with the same `by`, by the agents it makes
+ * and the agents below it when the person chose it.
+ */
+interface AgentsChosen {
+  readonly by: number;
+  readonly at: number;
+  readonly grant: AgentsGrant;
+}
+
+/** A stored choice (AgentGrant.chosen): written from a checked grant, so a failure is a damaged row. */
+function decodeChosen(text: string): AgentsChosen {
+  const value: unknown = JSON.parse(text);
+  if (typeof value !== "object" || value === null)
+    throw new Error("chosen row: malformed");
+  const by: unknown = Reflect.get(value, "by");
+  const at: unknown = Reflect.get(value, "at");
+  const grant = readGrant(Reflect.get(value, "grant"));
+  if (
+    typeof by !== "number" ||
+    typeof at !== "number" ||
+    typeof grant === "string"
+  )
+    throw new Error("chosen row: malformed");
+  return { by, at, grant };
+}
+
 /** POST /agents/member-left: who left the organization, and when (its Tenant's clock). */
 interface AgentsMemberLeftBody {
   readonly memberId: number;
@@ -603,6 +648,7 @@ export type {
   AgentsMemberLeftBody as MemberLeftBody,
   AgentsKey as Key,
   AgentsGrant as Grant,
+  AgentsChosen as Chosen,
   AgentsGrantView as GrantView,
   AgentsGrantAnswer as GrantAnswer,
   AgentsGrantBody as GrantBody,
@@ -646,6 +692,7 @@ export {
   isEmptyGrant,
   MAX_NARROWED_SHOWN,
   decodeGrant,
+  decodeChosen,
   readGrant,
   readPaths,
   readRefs,

@@ -8,9 +8,11 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Events from "../events/events.ts";
 import * as Words from "../events/words.ts";
 import type * as Inbox from "../inbox/inbox.ts";
-import { facetsOf, type Facets } from "../inbox/inbox-json.ts";
+import { facetsOf, wroteKey, type Facets } from "../inbox/inbox-json.ts";
 import type * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as RecordSql from "../record/record-sql.ts";
+import { excerptOf, passagesOf } from "../events/excerpt.ts";
 
 interface NotifyChange {
   readonly now: Facets;
@@ -49,6 +51,95 @@ function digest(text: string): string {
   return h.toString(16).padStart(8, "0") + "." + String(text.length);
 }
 
+/** What kind of text `event` wrote, by its subject; undefined for one that isn't a comment or review. */
+function wroteWhat(event: Events.Val): Inbox.WroteWhat | undefined {
+  switch (event.subject.kind) {
+    case "issue-comment":
+      return "comment";
+    case "review-comment":
+      return "review_comment";
+    case "review":
+      return "review";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * What `event` wrote, as its own facet: its author, its opening words and the passages that mention
+ * someone, so the line quotes it (githost#96). Nothing when it has no words, such as a bare approval.
+ */
+function wroteFacet(sql: SqlStorage, event: Events.Val): NotifyChange {
+  const what = wroteWhat(event);
+  const w = what === undefined ? undefined : Words.written(sql, event);
+  if (what === undefined || w === undefined || w.excerpt.text === "")
+    return UNCHANGED;
+  return facet(
+    wroteKey(what, Number(event.subject.id)),
+    "",
+    JSON.stringify({
+      by: w.author.accountId,
+      at: event.at,
+      words: w.excerpt.text,
+      more: w.excerpt.truncated,
+      passages: w.passages,
+    }),
+  );
+}
+
+/**
+ * What a record file's event wrote: the comments it added (`wrote`: ids and paths, never words), each
+ * quoted from its row as it stands now, so one deleted since says nothing; and the ids of comments it
+ * deleted (`unwrote`), taken back from whoever hasn't heard them. At most WROTE_MAX rows, one each.
+ */
+function fileWrote(sql: SqlStorage, event: Events.Val): NotifyChange {
+  const { wrote, unwrote } = event.payload;
+  let out = UNCHANGED;
+  for (const w of Array.isArray(wrote) ? wrote : []) {
+    if (typeof w !== "object" || w === null) continue;
+    const id: unknown = Reflect.get(w, "id");
+    const path: unknown = Reflect.get(w, "path");
+    if (typeof id !== "number" || typeof path !== "string") continue;
+    const row = RecordSql.selectFileRow(sql, "record_files", path);
+    const by = whoOf(row?.added_by ?? null);
+    if (row === undefined || by === undefined) continue;
+    const excerpt = excerptOf(row.body);
+    if (excerpt.text === "") continue;
+    out = both(
+      out,
+      facet(
+        wroteKey("comment", id),
+        "",
+        JSON.stringify({
+          by,
+          at: row.added_at ?? event.at,
+          words: excerpt.text,
+          more: excerpt.truncated || row.body_truncated !== 0,
+          passages: passagesOf(row.body),
+        }),
+      ),
+    );
+  }
+  for (const id of Array.isArray(unwrote) ? unwrote : [])
+    if (typeof id === "number")
+      out = both(out, facet(wroteKey("comment", id), "", ""));
+  return out;
+}
+
+/**
+ * A record row's author (record.ts RecordWho as JSON): their account, or 0 for a git author who is
+ * nobody here, whom a line says without a name; undefined when the row has none.
+ */
+function whoOf(json: string | null): number | undefined {
+  if (json === null) return undefined;
+  const v: unknown = JSON.parse(json);
+  const id: unknown =
+    typeof v === "object" && v !== null
+      ? Reflect.get(v, "accountId")
+      : undefined;
+  return typeof id === "number" ? id : 0;
+}
+
 /** An edit's earlier title (`changes: {title?: {from}}`), when it changed. */
 function titleBefore(event: Events.Val): string | undefined {
   const changes: unknown = event.payload.changes;
@@ -82,7 +173,10 @@ function subjectChange(
     case "issues.comment_created":
     case "pulls.review_comment_created": {
       const n = commentsOf(sql, row);
-      return facet("comments", String(n - 1), String(n));
+      return both(
+        facet("comments", String(n - 1), String(n)),
+        wroteFacet(sql, event),
+      );
     }
     // Named from another issue: the line quotes the sentence (slots-ops.ts "referenced").
     case "issues.cross_referenced": {
@@ -100,7 +194,14 @@ function subjectChange(
     case "issues.comment_deleted":
     case "pulls.review_comment_deleted": {
       const n = commentsOf(sql, row);
-      return facet("comments", String(n + 1), String(n));
+      // Its words are taken back from whoever hasn't heard them yet.
+      const what = wroteWhat(event);
+      return both(
+        facet("comments", String(n + 1), String(n)),
+        what === undefined
+          ? UNCHANGED
+          : facet(wroteKey(what, Number(event.subject.id)), "", ""),
+      );
     }
     case "issues.assigned":
     case "issues.unassigned":
@@ -125,14 +226,19 @@ function subjectChange(
       };
     }
     case "issues.closed":
-    case "pulls.closed":
       return facet("state", "open", "closed");
+    // A merge writes pulls.merged and then pulls.closed saying `merged` (recordMerged), in one
+    // transaction: both are the one move from open to merged, so the line says only "merged",
+    // whichever comes first.
+    case "pulls.closed":
+      return p.merged === true
+        ? facet("state", "open", "merged")
+        : facet("state", "open", "closed");
     case "issues.reopened":
     case "pulls.reopened":
       return facet("state", "closed", "open");
-    // A merge closes first, in the same transaction: the one facet, so the line says only "merged".
     case "pulls.merged":
-      return facet("state", "closed", "merged");
+      return facet("state", "open", "merged");
     case "pulls.ready_for_review":
       return facet("draft", "1", "0");
     case "pulls.converted_to_draft":
@@ -144,12 +250,14 @@ function subjectChange(
     case "pulls.review_submitted": {
       // A facet a verdict, so one person's approval never hides another's request for changes.
       const id = event.subject.id;
-      if (p.state === "APPROVED") return facet("approved", "", id);
-      if (p.state === "CHANGES_REQUESTED") return facet("changes", "", id);
+      const said = wroteFacet(sql, event);
+      if (p.state === "APPROVED") return both(facet("approved", "", id), said);
+      if (p.state === "CHANGES_REQUESTED")
+        return both(facet("changes", "", id), said);
       // A review of only line comments says nothing they don't.
-      return Words.written(sql, event)?.excerpt.text === ""
+      return said === UNCHANGED
         ? UNCHANGED
-        : facet("reviewed", "", id);
+        : both(facet("reviewed", "", id), said);
     }
     case "merge.auto_merge_disabled":
       return facet("merge_off:auto_merge", "", stoppedBy(p.stopped));
@@ -241,6 +349,7 @@ export {
   both,
   facet,
   fileChange,
+  fileWrote,
   flag,
   namedChange,
   payloadOf,

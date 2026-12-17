@@ -463,7 +463,28 @@ export interface Uploaded {
   packsHeld: number;
   others: number;
   bytes: number;
+  /** How the sending went, for the run's log: its time, the calls it made and how long they took. */
+  took: {
+    /** From the first file to the index entry, verifying not included. */
+    seconds: number;
+    /** HEADs and writes (a write in parts counts once), each one request or more to the bucket. */
+    calls: number;
+    /** Their mean time, in ms: with UPLOAD_WIDTH of them at once, what bounds a run of small files. */
+    meanMs: number;
+    /** How many files were sent at once: UPLOAD_WIDTH. */
+    width: number;
+    /** The Container's largest resident set while sending, in MiB, read after each file. */
+    peakRssMiB: number;
+  };
 }
+
+/**
+ * How many files are sent at once. A backup is mostly small files (the 2026-12-17 09:17 run: 9,391
+ * of 9,394), so what bounds it is a request's round trip through BackupEgress, not the bandwidth:
+ * 8 at a time took 546 s for 602 MiB, about 230 ms a call. A large file still goes a part at a time,
+ * so at most this many parts (each PART_BYTES, streamed from disk) are in flight.
+ */
+const UPLOAD_WIDTH = 16;
 
 /**
  * Put a whole backup folder into `target` under `host`. Every repository the backup lists as done
@@ -510,30 +531,53 @@ export async function upload(
     backup.done.find((n) => rel.startsWith(`${n}/objects/packs/`));
   const listed: FileList["files"] = [];
   const out = { packsSent: 0, packsHeld: 0, others: 0, bytes: 0 };
-  await pool([...files(dir)], 8, async (file) => {
+  const started = Date.now();
+  const calls = { n: 0, ms: 0 };
+  let peakRss = process.memoryUsage.rss();
+  const timed = async <R>(call: () => Promise<R>): Promise<R> => {
+    const t = Date.now();
+    try {
+      return await call();
+    } finally {
+      calls.n++;
+      calls.ms += Date.now() - t;
+    }
+  };
+  await pool([...files(dir)], UPLOAD_WIDTH, async (file) => {
     const path = relative(dir, file).split(sep).join("/");
     const size = statSync(file).size;
     const repo = packOf(path);
-    if (repo !== undefined) {
-      const key = `${host}/packs/${week}/${repo}/${path.slice(`${repo}/objects/packs/`.length)}`;
-      listed.push({ path, key, size });
-      if ((await target.head(key)) === size) {
-        out.packsHeld++;
-        return;
+    try {
+      if (repo !== undefined) {
+        const key = `${host}/packs/${week}/${repo}/${path.slice(`${repo}/objects/packs/`.length)}`;
+        listed.push({ path, key, size });
+        if ((await timed(() => target.head(key))) === size) {
+          out.packsHeld++;
+          return;
+        }
+        await timed(() => target.put(key, file));
+        out.packsSent++;
+      } else {
+        const key = `${host}/${prefix}/${path}`;
+        listed.push({ path, key, size });
+        // Sent before, by a run of the same backup that stopped short: the bucket may lock what's
+        // there against overwriting (restore-plan's bucket locks), and it's the same file.
+        if ((await timed(() => target.head(key))) === size) return;
+        await timed(() => target.put(key, file));
+        out.others++;
       }
-      await target.put(key, file);
-      out.packsSent++;
-    } else {
-      const key = `${host}/${prefix}/${path}`;
-      listed.push({ path, key, size });
-      // Sent before, by a run of the same backup that stopped short: the bucket may lock what's
-      // there against overwriting (restore-plan's bucket locks), and it's the same file.
-      if ((await target.head(key)) === size) return;
-      await target.put(key, file);
-      out.others++;
+      out.bytes += size;
+    } finally {
+      peakRss = Math.max(peakRss, process.memoryUsage.rss());
     }
-    out.bytes += size;
   });
+  const took = {
+    seconds: Math.round((Date.now() - started) / 1000),
+    calls: calls.n,
+    meanMs: calls.n === 0 ? 0 : Math.round(calls.ms / calls.n),
+    width: UPLOAD_WIDTH,
+    peakRssMiB: Math.round(peakRss / 2 ** 20),
+  };
   listed.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
   // Written once: under a bucket lock, a second write of the same backup's files would be refused.
   if ((await target.head(`${host}/${prefix}/files.json`)) === null)
@@ -562,7 +606,7 @@ export async function upload(
   )) ?? { backups: [] };
   index.backups = [entry, ...index.backups.filter((e) => e.dir !== prefix)];
   await target.putJson(`${host}/index.json`, index);
-  return { entry, ...out };
+  return { entry, ...out, took };
 }
 
 export interface Downloaded {
@@ -574,8 +618,9 @@ export interface Downloaded {
 }
 
 /**
- * Bring a backup out of `target` into `dir`: the newest verified one without failures, or the one
- * whose folder is `chosen`. A file already in `dir` at its size is kept, so an interrupted download
+ * Bring a backup out of `target` into `dir`: the newest verified one, or the one whose folder is
+ * `chosen`. One in which some repositories failed is still the newest copy of every other one, so it
+ * isn't passed over for an older one; `entry.failed` says how many it lacks, named in its backup.json. A file already in `dir` at its size is kept, so an interrupted download
  * resumes. Every repository is checked with `verify` after; restore it on githost `entry.sha`.
  */
 export async function download(
@@ -591,12 +636,12 @@ export async function download(
   if (index === null) throw new Error(`${host} has no backups in this bucket`);
   const entry =
     chosen === undefined
-      ? index.backups.find((e) => e.verified && e.failed === 0)
+      ? index.backups.find((e) => e.verified)
       : index.backups.find((e) => e.dir === chosen);
   if (entry === undefined)
     throw new Error(
       chosen === undefined
-        ? `${host} has no verified backup without failures`
+        ? `${host} has no verified backup`
         : `${host} has no backup ${chosen}`,
     );
   const list = await target.getJson<FileList>(

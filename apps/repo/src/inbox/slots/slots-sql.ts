@@ -1,5 +1,6 @@
 // The slots aspect's tables (slots, slots_state). Only this module writes them; mutes and wake call
 // these functions. Every statement is synchronous, so a caller composes them in one transaction.
+import { READY_FOR_YOU } from "@githost/github-shapes/notifications";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/slots/0001-slots.sql";
 import migration0002 from "../../../migrations/slots/0002-leased.sql";
@@ -546,9 +547,13 @@ function waitingSlots(
     .exec<WaitingRow>(
       "SELECT th.actor, s.askers, s.by, th.reason, s.maker_out AS makerOut, s.at AS newestAt FROM slots s JOIN threads th ON th.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
-        "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') AND " +
+        "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') " +
+        // Only what's ready for the agent wakes it, or a comment whose writer asked it to look now:
+        // what it's only in waits for its next turn (githost#96).
+        "AND (s.reach = 'now' OR th.reason IN (SELECT value FROM json_each(?))) AND " +
         scoped.sql +
         " ORDER BY th.updated_at LIMIT ?",
+      JSON.stringify(READY_FOR_YOU),
       ...scoped.args,
       limit,
     )

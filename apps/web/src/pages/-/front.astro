@@ -24,6 +24,7 @@ import "../../styles/global.css";
 import Button from "../../components/Button.astro";
 import Icon from "../../components/Icon.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
+import LocalTimes from "../../components/LocalTimes.astro";
 import { FEATURES, TODAY, pieces } from "../../lib/features";
 import { icon } from "../../lib/icons";
 import { individual } from "../../lib/critters/colony";
@@ -215,6 +216,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     <!-- As Layout.astro links them, and why: the SVG, and the .ico only as a fallback. -->
     <link rel="icon" href={icon("/favicon.ico")} sizes="32x32" />
     <link rel="icon" href={icon("/favicon.svg")} type="image/svg+xml" />
+    <LocalTimes />
   </head>
   <body class="front">
     <a class="skip" href="#main">Skip to content</a>

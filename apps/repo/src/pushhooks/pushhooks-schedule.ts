@@ -42,7 +42,7 @@ import {
 import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import * as PushHooksStart from "./pushhooks-start.ts";
-import type { Landing, Scheduled } from "./pushhooks.ts";
+import type { Scheduled } from "./pushhooks.ts";
 
 interface TickMessage {
   readonly type: "pushhooks/tick";

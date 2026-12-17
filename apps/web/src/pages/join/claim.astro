@@ -32,11 +32,11 @@ if (claimed) Astro.response.status = 410;
 // Signing out comes back here with the code, so it isn't lost.
 const here = "/join/claim" + (code !== "" ? `?code=${encodeURIComponent(code)}` : "");
 ---
-<AuthSheet title="Claim this instance" sub={claimed || me !== null ? undefined : "Only follow this link if you ran the setup. It works once."}>
+<AuthSheet title={claimed ? "This instance is set up" : "Claim this instance"} sub={claimed || me !== null ? undefined : "Only follow this link if you ran the setup. It works once."}>
   {claimed ? (
     <>
       <p>{CLAIM_ERRORS.claimed}</p>
-      <Button href="/signin" size="lg" block>Sign in</Button>
+      {me !== null ? <Button href="/" size="lg" block>Go to Home</Button> : <Button href="/signin" size="lg" block>Sign in</Button>}
     </>
   ) : me !== null ? (
     <>

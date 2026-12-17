@@ -1,6 +1,8 @@
 // Waking an agent whose session isn't listening (the gateway's events/wake.ts). The rule:
 //
-//   while a settled line is unacked (ready, or leased to a delivery never acked), no channel is open
+//   while a settled line ready for the agent (a reason github-shapes' READY_FOR_YOU names, or a
+//   comment whose writer asked it to look now) is unacked (ready, or leased to a delivery never
+//   acked), no channel is open
 //   and none closed within WAKE_AFTER_MS, the agent is woken: one message on the wake queue. If
 //   nothing listens after it, it's said again with backoff (REWAKE_MS doubling, at most WAKE_TRIES
 //   times), and sooner (WAKE_AFTER_MS) when something waits that the last one didn't name: a new
@@ -212,7 +214,11 @@ async function judge(
   const context = access.context;
   const { sql, storage } = context;
   const at = context.ports.now();
-  const listening = context.state.getWebSockets().length > 0;
+  // Only an open channel listens: one closing is still listed until its close is handled (and
+  // after), and counting it put the wake off a minute.
+  const listening = context.state
+    .getWebSockets()
+    .some((s) => s.readyState === WebSocket.OPEN);
   const j = storage.transactionSync(() => {
     const go = takeMark(sql, WakeSql.JUDGE_MARK, message.bit, at, message);
     return go === "run" ? check(context, listening, at) : undefined;

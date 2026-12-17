@@ -52,6 +52,7 @@ async function repo(failures = 0): Promise<{
         cappedBy: null,
         grantVersion: null,
         grant: null,
+        stopped: null,
         teams: [],
       }),
       grant: () => Promise.reject(new Error("no grant reads here")),
@@ -105,6 +106,8 @@ async function repo(failures = 0): Promise<{
       move: async () => "moved" as const,
       ended: async () => new Set<number>(),
       siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
+      askHearers: () =>
+        Promise.resolve({ owner: null, saver: null, people: [] }),
       takenNames: async () => new Set<string>(),
       ids: async () => new Map<string, number>(),
       rename: () => Promise.resolve("renamed" as const),

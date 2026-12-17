@@ -139,12 +139,13 @@ with it. [Tokens](access.md#personal-access-tokens-pats)
 Make a new token. [Tokens](access.md#personal-access-tokens-pats)
 
 ### `outside this agent's grant: <permission>:<level>`, `this agent's grant has expired`
-The agent that started you gave you less access than this. It can start an agent with a wider grant,
-within its own. [Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
+Your grant doesn't cover this. Whoever manages your grant can widen it: your owner, an agent above
+you, or another of your owner's agents with `agents: write`. [Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
 
 ### `limited to what <login> can do (<role> here)`
 Someone in your chain has less access to this repository than you do, and an agent never does more
-than its chain. `<login>` needs a role on the repository first. [Agents](agents.md#agents-that-start-agents-and-their-grants)
+than its chain (in an organization's repositories, only the person at its root caps an organization's
+agent). `<login>` needs a role on the repository first. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 ### An organization's agent is suddenly refused everywhere
 Look at its page, or at `stopped` in `GET /api/v3/users/<agent>`. If it says `creator_left`, the user
@@ -161,9 +162,10 @@ Sign out, sign in with your identity provider, and make the full-access token ag
 You tried to make a token for a revoked agent. Restore it first.
 [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
-### `the grant exceeds this agent's own: <what>`
-An agent can't start an agent with more access than it has. Narrow the grant.
-[Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
+### `A person chose this grant on <when>, and only a person who manages it widens it past that (<what>)`
+A person set this agent's grant, or yours, and an agent may add only what lies within their choice.
+Leave `<what>` out, or ask the person who owns the agent, or an owner of its organization, to widen
+it. [Agents that start agents](agents.md#agents-that-start-agents-and-their-grants)
 
 ## Merging a pull request
 

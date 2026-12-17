@@ -24,6 +24,10 @@ import { PUSH_HOOKS_ROUTES } from "./pushhooks/pushhooks-routes.ts";
 import { RECORD_ROUTES } from "./record/record-routes.ts";
 import { FORKS_ROUTES, FORKS_SERVICE_ROUTES } from "./forks/forks-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
+import {
+  CODESPACES_ROUTES,
+  REPO_CODESPACES_ROUTES,
+} from "./codespaces/codespaces-routes.ts";
 import { KEYS_ROUTES, REPO_KEYS_ROUTES } from "./keys/keys-routes.ts";
 import { MIRROR_ROUTES } from "./mirror/mirror-routes.ts";
 import { NETWORK_ROUTES } from "./network/network-routes.ts";
@@ -79,13 +83,14 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...FORKS_ROUTES,
     ...WEBHOOKS_ROUTES,
     ...REPO_KEYS_ROUTES,
+    ...REPO_CODESPACES_ROUTES,
     ...MIRROR_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,
   RunnerQueueDomain: RUNNER_QUEUE_ROUTES,
   NetworkDomain: NETWORK_ROUTES,
-  KeysDomain: KEYS_ROUTES,
+  KeysDomain: [...KEYS_ROUTES, ...CODESPACES_ROUTES],
   ProjectDomain: PROJECTS_ROUTES,
 };
 
@@ -111,16 +116,21 @@ const SERVICE_ROUTES: readonly Route[] = [
  */
 const ALARM_BUDGETS = {
   /**
+   * Its costliest message is the merge queue's landing, merge-queue/land (30): MergePath's prepare
+   * for each of at most MAX_LAND_TOGETHER (5) entries landing together (merge-queue-ops.ts
+   * LAND_SUBREQUESTS), none of it growing with the queue. Then a hook's comment on an issue file,
    * pushhooks/comment-file (25): whoever landed the hook (1) and a commit's calls
    * (pushhooks-effects.ts). Then record/close and merge/auto; the rest wait for the next alarm.
    */
-  RepoDomain: 35,
+  RepoDomain: 30,
   /** Its views' deliveries (1 each). */
   TenantDomain: 4,
   /** Its outbox's sends (1 each). */
   RunnerQueueDomain: 4,
   /** Settle 1, judge 1, and the push drain's 8 (src/inbox/inbox-domain.ts). */
   InboxDomain: 10,
+  /** A page of its audit log's copies to the owner's Tenant (projects-audit.ts). */
+  ProjectDomain: 1,
 } as const satisfies Readonly<Record<string, number>>;
 
 /** The Beacon entrypoint's own invocation, on a miss: the directory's name lookup and RepoDomain's read. */

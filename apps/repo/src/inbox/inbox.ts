@@ -60,17 +60,29 @@ type SubjectType =
   | "Message"
   | "RepositoryInvitation"
   | "OrganizationInvitation"
-  | "Hook";
+  | "Hook"
+  /** An agent's ask for a key, at its repository (`id` is the ask's): answered on its own page. */
+  | "KeyAsk";
 
 interface Subject {
   readonly type: SubjectType;
   readonly number?: number | undefined;
   /** A File subject's path in the repository. */
   readonly path?: string | undefined;
-  /** A Message subject's id: its thread is keyed by it. */
+  /**
+   * A Message subject's id: its thread is keyed by it. An account notice's: one cause (an incident)
+   * that many of its notices share, which fold into one thread (FoldedNotice).
+   */
   readonly id?: string | undefined;
   readonly title: string;
   readonly url: string;
+  /**
+   * An account notice that folds (it has an `id`): its title once it counts more than one actor,
+   * with `{n}` for how many ("{n} of your agents stopped at once"), and the page for them all.
+   */
+  readonly many?: { readonly title: string; readonly url: string } | undefined;
+  /** A folded notice's actors so far, as the thread keeps them (never on a delivery). */
+  readonly folded?: readonly number[] | undefined;
 }
 
 type Reason =
@@ -94,6 +106,8 @@ type Reason =
   | "goal"
   | "message"
   | "budget"
+  /** An agent would like a key you may give it (repo's keys/asks): yours to give or decline. */
+  | "key_ask"
   /** A watch on one thing, answered: the recipient asked to be told (watches-once-ops.ts). */
   | "watch_done";
 
@@ -142,12 +156,37 @@ type Referenced =
     }
   | { readonly from: "private" };
 
+/** Which of a subject's texts was written: its kind on the wire (a delivery's `said`). */
+type WroteWhat = "comment" | "review_comment" | "review";
+
+/**
+ * Something written on the subject, as a notification says it (githost#96): who wrote it, when,
+ * its opening words (`words`, ≤ EXCERPT_CHARS) and whether it went on (`more`), and the paragraphs
+ * that @mention someone (`passages`), for the front, which knows who reads, to quote the one naming
+ * them. A copy of someone's words, kept only while unheard: slots-ops.ts drops it once heard, and a
+ * deletion takes it back from whoever hasn't heard it yet.
+ */
+interface Wrote {
+  readonly kind: "wrote";
+  readonly what: WroteWhat;
+  readonly id: number;
+  readonly by: number;
+  readonly at: number;
+  readonly words: string;
+  readonly more: boolean;
+  readonly passages: readonly string[];
+}
+
 type Change =
   | ({ readonly kind: "referenced" } & Referenced)
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
   | { readonly kind: "comments"; readonly count: number }
   | { readonly kind: "mentioned" }
+  /**
+   * A comment or review posted on the subject: who wrote it, and what (githost#96).
+   */
+  | Wrote
   | { readonly kind: "goal"; readonly to: string }
   | { readonly kind: "message"; readonly text: string }
   | {
@@ -231,11 +270,6 @@ interface Delivery {
   readonly look: boolean;
   /** The recipient reads the repository as a site administrator. */
   readonly admin: boolean;
-  /**
-   * A message's sender may wake the recipient; false for one who may write only because they share a
-   * repository: waking spends the recipient's owner's money, and that's for its own side to do.
-   */
-  readonly wakes?: boolean | undefined;
   /** How the comment that mentions the recipient asked to be heard; absent or null: no choice. */
   readonly reach?: ReachChoice | null | undefined;
   readonly at: number;
@@ -320,6 +354,7 @@ interface ThreadsAnswer extends Withheld {
 }
 
 interface CountAnswer extends Withheld {
+  /** The unread open threads, at most 100: past 99 a reader shows "99+". */
   readonly unread: number;
 }
 
@@ -697,6 +732,8 @@ interface RetiredBody {
 }
 
 export type {
+  Wrote,
+  WroteWhat,
   Referenced,
   Quiet,
   Subscription,

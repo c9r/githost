@@ -261,13 +261,27 @@ export function repoMinimalShape(
 }
 
 /**
- * GitHub's minimal repository, for lists read from a listing rather than from each Repo: the
- * fields the listing settles (its names, visibility, creation and the reader's role), and none it
- * would have to guess (description, fork, default branch and push times are left out until the
- * listing carries them: repo's facts event).
+ * What a listing knows of a repository beyond its names (the Tenant's directory, from Repo's
+ * repo/facts): a list item says each as GitHub's repository object does.
+ */
+export interface RepoListedFacts {
+  readonly description: string | null;
+  /** A bare branch name or a full ref; null before the first push. */
+  readonly defaultBranch: string | null;
+  /** The repository this is a fork of; null when it isn't one. */
+  readonly parentId: number | null;
+  readonly updatedAt: number;
+  readonly pushedAt: number | null;
+}
+
+/**
+ * GitHub's repository, for lists read from a listing rather than from each Repo: the fields the
+ * listing settles (its names, visibility, creation and the reader's role) and, where the listing
+ * carries them, its facts (description, fork, default branch, update and push times). A listing
+ * without facts (a team's) leaves those out rather than guess them.
  */
 export function repoListShape(
-  r: RepoListed,
+  r: RepoListed | (RepoListed & RepoListedFacts),
   s: {
     readonly origin: string;
     readonly owner: Account;
@@ -276,6 +290,18 @@ export function repoListShape(
 ) {
   return {
     ...repoMinimalShape(r, s),
+    ...("defaultBranch" in r
+      ? {
+          description: r.description,
+          fork: r.parentId !== null,
+          default_branch:
+            r.defaultBranch === null
+              ? null
+              : r.defaultBranch.replace(/^refs\/heads\//, ""),
+          updated_at: iso(r.updatedAt),
+          pushed_at: iso(r.pushedAt),
+        }
+      : {}),
     created_at: iso(r.createdAt),
     permissions: permissionsOf(r.role),
     // Ours.

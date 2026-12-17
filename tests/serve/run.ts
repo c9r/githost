@@ -27,6 +27,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -395,24 +397,99 @@ await check(
         .map((l) => l.trim().split(/\s+/))
         .filter((f) => f.length > 2);
     };
-    /** The serve's processes' TCP sockets by state: processes whose parent chain reaches the serve. */
-    const sockets = (): {
+    /** Whether a process's parent chain reaches the serve, given each process's parent. */
+    const under = (parent: Map<string, string>, pid: string): boolean => {
+      let p: string | undefined = pid;
+      for (let i = 0; p !== undefined && i < 16; i++, p = parent.get(p))
+        if (p === String(serverPid)) return true;
+      return false;
+    };
+    /** TCP states as lsof names them, by /proc/net/tcp's hex code. */
+    const TCP_STATES: Readonly<Record<string, string>> = {
+      "01": "ESTABLISHED",
+      "02": "SYN_SENT",
+      "03": "SYN_RECV",
+      "04": "FIN_WAIT1",
+      "05": "FIN_WAIT2",
+      "06": "TIME_WAIT",
+      "07": "CLOSED",
+      "08": "CLOSE_WAIT",
+      "09": "LAST_ACK",
+      "0A": "LISTEN",
+      "0B": "CLOSING",
+    };
+    /**
+     * The serve's processes' TCP sockets by state, read from /proc where there is one (Linux). lsof isn't on
+     * every machine the gate runs on: where it's missing, the check saw no sockets at all and failed as "no
+     * workerd among the serve's processes' sockets ()" (main's gate, 2026-12-17). Each process's open sockets
+     * (/proc/<pid>/fd, socket:[inode]) are matched to /proc/net/tcp{,6}'s states by inode.
+     */
+    const procSockets = (): {
+      states: Map<string, number>;
+      commands: Set<string>;
+    } => {
+      const stateOf = new Map<string, string>();
+      for (const table of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+        if (!existsSync(table)) continue;
+        for (const line of readFileSync(table, "utf8").split("\n").slice(1)) {
+          const f = line.trim().split(/\s+/);
+          const inode = f[9];
+          const st = f[3];
+          if (inode === undefined || st === undefined) continue;
+          stateOf.set(inode, TCP_STATES[st.toUpperCase()] ?? "?");
+        }
+      }
+      const parent = new Map<string, string>();
+      const comm = new Map<string, string>();
+      const pids = readdirSync("/proc").filter((d) => /^\d+$/.test(d));
+      for (const pid of pids) {
+        try {
+          const status = readFileSync(`/proc/${pid}/status`, "utf8");
+          const ppid = /^PPid:\s+(\d+)/m.exec(status)?.[1];
+          if (ppid !== undefined) parent.set(pid, ppid);
+          comm.set(pid, /^Name:\s+(.+)$/m.exec(status)?.[1]?.trim() ?? "?");
+        } catch {
+          // gone meanwhile
+        }
+      }
+      const states = new Map<string, number>();
+      const commands = new Set<string>();
+      for (const pid of pids) {
+        if (!under(parent, pid)) continue;
+        let fds: string[] = [];
+        try {
+          fds = readdirSync(`/proc/${pid}/fd`);
+        } catch {
+          continue;
+        }
+        for (const fd of fds) {
+          let target = "";
+          try {
+            target = readlinkSync(`/proc/${pid}/fd/${fd}`);
+          } catch {
+            continue;
+          }
+          const inode = /^socket:\[(\d+)\]$/.exec(target)?.[1];
+          const state = inode === undefined ? undefined : stateOf.get(inode);
+          if (state === undefined || state === "LISTEN") continue;
+          commands.add(comm.get(pid) ?? "?");
+          states.set(state, (states.get(state) ?? 0) + 1);
+        }
+      }
+      return { states, commands };
+    };
+    /** The same from lsof, where there's no /proc (macOS). */
+    const lsofSockets = (): {
       states: Map<string, number>;
       commands: Set<string>;
     } => {
       // Every process once, with its parent (-R): the chain runs through processes without sockets.
       const parent = new Map<string, string>();
       for (const f of lsof(["-R", "-d", "cwd"])) parent.set(f[1]!, f[2]!);
-      const ours = (pid: string): boolean => {
-        let p: string | undefined = pid;
-        for (let i = 0; p !== undefined && i < 16; i++, p = parent.get(p))
-          if (p === String(serverPid)) return true;
-        return false;
-      };
       const states = new Map<string, number>();
       const commands = new Set<string>();
       for (const f of lsof(["-iTCP"])) {
-        if (!ours(f[1]!)) continue;
+        if (!under(parent, f[1]!)) continue;
         const state = /\((\w+)\)$/.exec(f.join(" "))?.[1] ?? "?";
         if (state === "LISTEN") continue;
         commands.add(f[0]!);
@@ -420,6 +497,8 @@ await check(
       }
       return { states, commands };
     };
+    /** The serve's processes' TCP sockets by state: processes whose parent chain reaches the serve. */
+    const sockets = existsSync("/proc/net/tcp") ? procSockets : lsofSockets;
     const total = (s: Map<string, number>) =>
       [...s.values()].reduce((a, b) => a + b, 0);
     const show = (s: Map<string, number>) =>

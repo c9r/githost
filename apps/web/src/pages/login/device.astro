@@ -17,7 +17,8 @@ import AuthSheet from "../../components/AuthSheet.astro";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import Label from "../../components/Label.astro";
-import { moment, relativeWords, settingsPath } from "../../lib/format";
+import { settingsPath } from "../../lib/format";
+import Time from "../../components/Time.astro";
 
 const { services, me, session } = Astro.locals;
 Astro.response.headers.set("cache-control", "no-store");
@@ -69,7 +70,6 @@ if (Astro.request.method === "POST") {
     request = undefined;
   }
 }
-const now = Date.now();
 ---
 <AuthSheet
   title={done !== undefined ? (done.approved ? "Device approved" : "Device denied") : request !== undefined ? `Approve ${request.says}?` : "Approve a device"}
@@ -102,7 +102,7 @@ const now = Date.now();
       </p>
       <dl class="device-who">
         <div><dt>Code</dt><dd><code>{request.code}</code></dd></div>
-        <div><dt>Asked</dt><dd><time datetime={new Date(request.requestedAt).toISOString()} title={moment(request.requestedAt)}>{relativeWords(request.requestedAt, now)}</time></dd></div>
+        <div><dt>Asked</dt><dd><Time at={request.requestedAt} format="words" /></dd></div>
         <div><dt>From</dt><dd>{request.place !== "" ? `${request.place}, ` : ""}<code>{request.ip}</code></dd></div>
         <div><dt>Program</dt><dd><code class="device-agent">{request.agent !== "" ? request.agent : "(it didn't say)"}</code></dd></div>
       </dl>

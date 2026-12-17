@@ -11,6 +11,7 @@ import { SERVICE_FIXTURES as ServiceF } from "../fixtures/service.ts";
 import { AGENTS_FIXTURES as AgentsF } from "../fixtures/agents.ts";
 import { RUNNER_FIXTURES as RunnerF } from "../fixtures/runner.ts";
 import { CLAUDE_FIXTURES as ClaudeF } from "../fixtures/claude.ts";
+import { CODESPACES_FIXTURES as CodespacesF } from "../fixtures/codespaces.ts";
 import { SESSION_FIXTURES as SessionF } from "../fixtures/session.ts";
 
 interface Case {
@@ -789,6 +790,18 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
   },
 };
 
+const CODESPACES_CASES: Readonly<Record<keyof typeof CodespacesF, Case>> = {
+  claim: {
+    f: CodespacesF.claim,
+    call: (sent) => CALLS["POST /codespaces/claim"](CodespacesF.claim, sent),
+  },
+  claimElsewhere: {
+    f: CodespacesF.claimElsewhere,
+    call: (sent) =>
+      CALLS["POST /codespaces/claim"](CodespacesF.claimElsewhere, sent),
+  },
+};
+
 const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
   give: {
     f: ClaudeF.give,
@@ -805,6 +818,10 @@ const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
   remove: {
     f: ClaudeF.remove,
     call: (sent) => CALLS["DELETE /claude-key"](ClaudeF.remove, sent),
+  },
+  loginHolding: {
+    f: ClaudeF.loginHolding,
+    call: (sent) => CALLS["GET /claude-login"](ClaudeF.loginHolding, sent),
   },
   loginAsk: {
     f: ClaudeF.loginAsk,
@@ -1034,6 +1051,7 @@ const CASES: readonly Case[] = [
   ...Object.values(AGENTS_CASES),
   ...Object.values(RUNNER_CASES),
   ...Object.values(CLAUDE_CASES),
+  ...Object.values(CODESPACES_CASES),
   ...Object.values(SESSION_CASES),
 ];
 

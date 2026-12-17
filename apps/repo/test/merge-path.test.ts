@@ -17,7 +17,6 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { HttpError } from "@githost/lib/http-error";
 import { BRANCH_LOCKED } from "../src/repo/can.ts";
-import type * as Inbox from "../src/inbox/inbox.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -43,6 +42,7 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import {
   AGENT,
   OTHER,
@@ -582,6 +582,44 @@ describe("MergePath", () => {
     // Both carry: the dry run counts what the merge would bring over, so a refusal shows first.
     expect(out.calls[0]?.params).toMatchObject({ carry: true });
     expect(out.calls[1]?.params).toMatchObject({ carry: true });
+  });
+
+  it("marks the hidden packs for a merge only when a clone mayn't reach both its sides already", async () => {
+    const hiddenMark = async (fork: boolean): Promise<readonly string[]> =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged());
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...w.access.context,
+            ports: {
+              ...w.access.context.ports,
+              forks: {
+                ...unusedForks,
+                lend: () => Promise.resolve({ keys: ["r2002/h.pack"] }),
+              },
+            },
+          },
+        };
+        const { sql } = access.context;
+        if (fork) ForksSql.setNetwork(sql, 1001);
+        sql.exec(
+          "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, hidden) VALUES ('r1001/hidden.pack', 1, 1, 0, 'x', 0, 1)",
+        );
+        const n = fork ? openPull(access, A, 2002) : openPull(access);
+        const done = await MergePath.merge(access, asOwner, n, {
+          method: "merge",
+        });
+        if (!done.ok) throw new Error("not merged");
+        return (
+          PacksSql.select(sql).find((p) => p.key === "r1001/hidden.pack")
+            ?.stray ?? []
+        );
+      });
+    // Its base's tip and a head here: made from their trees alone.
+    expect(await hiddenMark(false)).toEqual([]);
+    // A fork's head is no root here, and what's carried was looked for in every listed pack.
+    expect(await hiddenMark(true)).toEqual([PacksSql.UNKNOWN_TIP]);
   });
 
   it("refuses a fork's pull past the object limit before any merge: mergeability's carry answers 422", async () => {
@@ -1257,6 +1295,7 @@ describe("MergePath", () => {
         cappedBy: null,
         grantVersion: null,
         grant: null,
+        stopped: null,
         teams: [],
       };
       const { context } = w.access;
@@ -1315,6 +1354,52 @@ describe("MergePath", () => {
     expect(out.entry).toBeUndefined();
     expect(out.auto).toBeNull();
     expect(out.dry).toEqual(["mergeability"]);
+  });
+
+  it("marks the hidden packs for a queue's group only when it carried objects in or a side stopped being a root", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const { sql } = w.access.context;
+      openPull(w.access);
+      sql.exec(
+        "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, hidden) VALUES ('r1001/hidden.pack', 1, 1, 0, 'x', 0, 1)",
+      );
+      const marked = () => {
+        const stray =
+          PacksSql.select(sql).find((p) => p.key === "r1001/hidden.pack")
+            ?.stray ?? [];
+        sql.exec(
+          "UPDATE packs SET stray = NULL WHERE key = 'r1001/hidden.pack'",
+        );
+        return stray;
+      };
+      const group = (n: number, from?: readonly string[]) => {
+        MergePath.queueWriteRefs(
+          w.access,
+          [
+            {
+              ref: `refs/heads/gh-readonly-queue/main/pr-${String(n)}`,
+              old: null,
+              new: String(n).repeat(40),
+            },
+          ],
+          actOf(OWNER),
+          from,
+        );
+        return marked();
+      };
+      return {
+        // Made from main's tip and the pull's head here: both roots a clone reaches.
+        visible: group(5, [A, B]),
+        // A side no ref is at any more (the group before it dropped meanwhile).
+        gone: group(6, [A, "9".repeat(40)]),
+        // A fork's head carried in: no `from`.
+        carried: group(7),
+      };
+    });
+    expect(out.visible).toEqual([]);
+    expect(out.gone).toEqual([PacksSql.UNKNOWN_TIP]);
+    expect(out.carried).toEqual([PacksSql.UNKNOWN_TIP]);
   });
 
   it("a queue's group ref names its enqueuer in the ref log, as its landing does (githost#18)", async () => {
@@ -1629,6 +1714,7 @@ describe("MergePath", () => {
                   // Its grant has changed since, whatever it says now.
                   grantVersion: 4,
                   grant: null,
+                  stopped: null,
                   teams: [],
                 }),
               },
@@ -1713,6 +1799,7 @@ describe("MergePath", () => {
                     cappedBy: null,
                     grantVersion: 3,
                     grant: null,
+                    stopped: null,
                     teams: [],
                   };
                 },

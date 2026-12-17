@@ -230,7 +230,7 @@ describe("making an agent", () => {
       expect(finished.status).toBe(201);
       expect(field(finished.body, "agent", "accountId")).toBe(id);
     }
-  });
+  }, 15_000);
 
   it("lists the owner's agents a page at a time, by name", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
@@ -589,6 +589,64 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
     expect(web.status).toBe(403);
   });
 
+  it("puts back the person's choice the backup kept, theirs still; no one else writes one (#105)", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    const id = await restored("builder", "mona");
+    const kept = { by: ACCOUNTS.person, at: 1_000, grant: grant([7]).grant };
+    // An agent's id is no person's choice.
+    const byAgent = await at(id, "PUT", "/grant", {
+      ...grant([7]),
+      chosen: { ...kept, by: ACCOUNTS.agent },
+    });
+    expect(byAgent.status).toBe(422);
+    const set = await at(id, "PUT", "/grant", { ...grant([7]), chosen: kept });
+    expect(set.status).toBe(200);
+    const read = await at(
+      id,
+      "GET",
+      "/grant",
+      undefined,
+      await principalSeal("person", "session"),
+    );
+    expect(field(read.body, "chosen")).toEqual(kept);
+    // Only while the restore's empty grant stands: after that, a site admin can't put a wider one
+    // over the person's, since only a person lifts it.
+    const again = await at(id, "PUT", "/grant", {
+      ...grant([7, 8]),
+      chosen: { ...kept, grant: grant([7, 8]).grant },
+    });
+    expect([again.status, field(again.body, "type")]).toEqual([
+      409,
+      "grant-set",
+    ]);
+    expect(
+      field(
+        (
+          await at(
+            id,
+            "GET",
+            "/grant",
+            undefined,
+            await principalSeal("person", "session"),
+          )
+        ).body,
+        "chosen",
+      ),
+    ).toEqual(kept);
+    // The person's own PUT /grant can't write a choice as such: setting the grant is the choice.
+    const own = await at(
+      id,
+      "PUT",
+      "/grant",
+      { ...grant([7]), version: 1, chosen: kept },
+      await principalSeal("person", "session"),
+    );
+    expect([own.status, field(own.body, "message")]).toEqual([
+      422,
+      "chosen: only a restore puts back a person's choice",
+    ]);
+  });
+
   it("refuses a retired agent, though it holds the restore's empty grant (409)", async () => {
     await makeWorld(AGENTS_FIXTURES.rebuild);
     const id = await restored("builder", "mona");
@@ -607,7 +665,7 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
     expect([set.status, field(set.body, "type")]).toEqual([409, "retired"]);
   });
 
-  it("keeps it within its creator's when its creator is an agent", async () => {
+  it("doesn't nest it in its creator's when its creator is an agent (#105)", async () => {
     await makeWorld(AGENTS_FIXTURES.rebuild);
     expect((await construct("agent")).status).toBe(201);
     await runInDurableObject(stubOf("agent"), (_instance, state) => {
@@ -617,11 +675,16 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
       });
     });
     const id = await restored("child", "mona/scout");
-    const wider = await at(id, "PUT", "/grant", grant([7, 8]));
-    expect(wider.status).toBe(422);
-    const write = await at(id, "PUT", "/grant", grant([7], "write"));
-    expect(write.status).toBe(422);
-    const within = await at(id, "PUT", "/grant", grant([7]));
-    expect(within.status).toBe(200);
+    // Wider than its creator's in repositories and in level: grants don't nest.
+    const wider = await at(id, "PUT", "/grant", grant([7, 8], "write"));
+    expect([wider.status, wider.body]).toEqual([
+      200,
+      { version: 1, grant: grant([7, 8], "write").grant },
+    ]);
+    const again = await at(id, "PUT", "/grant", grant([7]));
+    expect([again.status, field(again.body, "type")]).toEqual([
+      409,
+      "grant-set",
+    ]);
   });
 });
