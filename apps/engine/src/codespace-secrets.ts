@@ -24,6 +24,22 @@ const NOT_UNDER_REMOTE_CONTROL: ReadonlySet<string> = new Set([
   "ANTHROPIC_AUTH_TOKEN",
 ]);
 
+/**
+ * The standard names a person sets for their tools' Claude credentials (keys-lead, codespace-secrets.md: plain
+ * GitHub, real values): allowed past lib's refusal of every CLAUDE… and ANTHROPIC… name, exactly these and no
+ * other, so ANTHROPIC_BASE_URL and the like still can't point the agent's calls elsewhere. githostd keeps them
+ * out of Claude Code's own process and gives them to the agent's commands only (runner-cloud).
+ */
+const STANDARD_NAMES: ReadonlySet<string> = new Set([
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+]);
+
+/** Why a secret's name can't be a variable in the container, or null when it can. */
+const refused = (name: string): string | null =>
+  STANDARD_NAMES.has(name) ? null : refusedName(name);
+
 /** What a box is sealed for: as repo's codespaces.ts boxContext (the engine depends on lib only). */
 const boxContext = (scope: string, name: string): string =>
   "codespace-secret " + scope + " " + name;
@@ -110,7 +126,7 @@ async function forStart(
       e.standIn ||
       e.box === null ||
       !SCOPE.test(e.scope) ||
-      refusedName(e.name) !== null ||
+      refused(e.name) !== null ||
       (read.remoteControl && NOT_UNDER_REMOTE_CONTROL.has(e.name))
     ) {
       left.push(e.name);
@@ -158,4 +174,10 @@ function besides(
 }
 
 export type { StartSecrets };
-export { NOT_UNDER_REMOTE_CONTROL, besides, boxContext, forStart };
+export {
+  NOT_UNDER_REMOTE_CONTROL,
+  STANDARD_NAMES,
+  besides,
+  boxContext,
+  forStart,
+};

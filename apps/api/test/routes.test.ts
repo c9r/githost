@@ -3496,6 +3496,40 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  {
+    method: "POST",
+    route: "/api/runner/secrets",
+    name: "a container start's codespace secrets: auth, the directory, and three levels' keys objects",
+    exact: true,
+    async run() {
+      const claim = "Bearer v2.engine-claim.signature";
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/start-secrets" && s.authorization === claim
+            ? {
+                status: 200,
+                body: {
+                  agentId: 2 ** 40 + 77,
+                  ownerId: 9,
+                  personId: 101,
+                  repo: "acceptance/pin",
+                  remoteControl: false,
+                  remoteControlBy: null,
+                },
+              }
+            : undefined,
+        keys: (s) =>
+          s.path === "/codespaces/start"
+            ? { status: 200, body: { secrets: [] } }
+            : undefined,
+      });
+      await call(w, "POST", "/api/runner/secrets", {
+        auth: claim,
+        headers: { "x-githost-owner": "9" },
+      });
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -4833,6 +4867,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 2,
+      "POST /api/runner/secrets": 5,
       "PUT /api/runner/claude-login": 2,
       "POST /api/runner/claude-login/lease": 2,
       "DELETE /api/runner/claude-login/lease": 2,
