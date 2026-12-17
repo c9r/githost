@@ -1138,6 +1138,43 @@ jobs:
       { auth: asBuilder, body: {} },
     );
   });
+  // atlas's wiki (program#395): the repository atlas.wiki, its pages Markdown files by name
+  // (product/Product-Status.md is the page Product-Status), its _Sidebar and _Footer GitHub's.
+  await api("PATCH", "/api/v3/repos/acceptance/atlas", {
+    auth: `Bearer ${keeper.token}`,
+    body: { has_wiki: true },
+  });
+  const wikiMade = await api<{ url: string }>("POST", "/acceptance/repos", {
+    body: { name: "atlas.wiki", admins: ["keeper"], writers: ["builder"] },
+  });
+  const ww = join(tmp, "atlas-wiki");
+  await git(tmp, "init", "-q", "-b", "main", ww);
+  mkdirSync(join(ww, "product"), { recursive: true });
+  writeFileSync(
+    join(ww, "Home.md"),
+    "Atlas reads and writes CSV.\n\n## Where things are\n\nSee [[Product Status]] for where it stands, and [[Release notes]] once they're written.\n\n## Who works here\n\nbuilder writes the code.\n\n## How to help\n\nOpen an issue.\n",
+  );
+  writeFileSync(
+    join(ww, "product/Product-Status.md"),
+    "# Product Status\n\nThe parser is quote-aware. Back to [[Home]].\n",
+  );
+  writeFileSync(
+    join(ww, "_Sidebar.md"),
+    "- [[Home]]\n\n### Product\n\n- [[Product Status|Status]]\n",
+  );
+  writeFileSync(join(ww, "_Footer.md"), "Kept by the atlas team.\n");
+  await git(ww, "add", ".");
+  await git(ww, "commit", "-qm", "Start the wiki");
+  await git(
+    ww,
+    "push",
+    "-q",
+    wikiMade.url.replace(
+      "://",
+      `://builder:${encodeURIComponent(builder.token)}@`,
+    ),
+    "main",
+  );
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
     ["/", [">Home</h1>", "Describe the parser", "Review<span"]],
@@ -1241,6 +1278,29 @@ jobs:
       ["Initial commit"],
     ],
     ["/acceptance/atlas/tree", ["README.md"]],
+    // The wiki: Home with its sidebar, outline and footer; a page in a folder, read by its name;
+    // a page not written yet.
+    [
+      "/acceptance/atlas/wiki",
+      [
+        "Atlas reads and writes CSV.",
+        'href="/acceptance/atlas/wiki/Product-Status">Product Status</a>',
+        'class="wk-link wk-new" href="/acceptance/atlas/wiki/_new?name=Release-notes"',
+        'aria-label="Wiki"',
+        "On this page",
+        "Kept by the atlas team.",
+        "edited this",
+      ],
+    ],
+    [
+      "/acceptance/atlas/wiki/Product-Status",
+      [
+        "The parser is quote-aware.",
+        'aria-current="page">Status</a>',
+        "product/Product-Status.md",
+        "Previous",
+      ],
+    ],
     [
       "/acceptance/atlas/blob?ref=main&path=README.md",
       ["A CSV toolkit.", "Blame", "History"],

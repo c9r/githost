@@ -201,6 +201,8 @@ export interface RepoDetail {
   issue_files?: boolean;
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
+  /** The repository's wiki is on (its Wiki tab shows). */
+  has_wiki?: boolean;
   name: string;
   /** The repository's own description, or null when it has none. */
   description?: string | null;
