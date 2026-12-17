@@ -17,7 +17,7 @@
 import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import type { StreamEntry, StreamStatus } from "../../lib/account/profile";
 import { issueFilePath } from "../../lib/record";
-import type { AgentState } from "../../lib/account/agent-state";
+import { REACH, type AgentState } from "../../lib/account/agent-state";
 import type { AgentSession } from "../../lib/sessions";
 import Button from "../Button.astro";
 import IdentityMark from "../IdentityMark.astro";
@@ -48,8 +48,20 @@ interface Props {
 }
 const { status, login, short, state: shown, showState = true, viewer, canAct = false, notes = [], before = null, live } = Astro.props;
 // Remote Control: the link only reaches whoever the session reads it to (its person); others see
-// that it's on.
-const remote = shown.label !== "Retired" && shown.label !== "Revoked" && live !== undefined && live.remoteControl ? live.remoteControlUrl : undefined;
+// that it's on. Only while its session is up: a link that goes nowhere is never shown (githost#145).
+const up = live !== undefined && live.state !== "asleep" && live.state !== "ended";
+const remote = shown.label !== "Retired" && shown.label !== "Revoked" && up && live.remoteControl ? live.remoteControlUrl : undefined;
+const rcDown = live !== undefined && live.remoteControl && !up;
+// A note it hasn't taken yet, newest, with nothing said since: received at once; past REACH's
+// typical time, on its way; past its worst, githost couldn't bring it back (githost#145). A stopped
+// or unfunded one reads it when that's put right, said as that.
+const now = Date.now();
+const pending = notes.find((n) => n.heard === null && (status === null || status.at < n.at));
+const stopped = shown.label === "Stopped" || shown.state === "failed";
+const unfunded = shown.state === "exhausted";
+const reaching = pending !== undefined && !stopped && !unfunded && shown.live;
+const late = reaching && now - pending.at >= REACH.worstMs;
+const pendingWords = (at: number): string => (now - at < REACH.typicalMs ? "Received" : "Received · on its way");
 const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
 const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
 // What went wrong is fixed from here, in one step: a failed or stopped one started again, an
@@ -60,7 +72,7 @@ const next =
   : shown.next === "restart" ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
   : null;
 ---
-<section class="on" aria-labelledby="on-h">
+<section class="on" aria-labelledby="on-h" data-on data-tick={live !== undefined ? `/-/read/session?${new URLSearchParams({ agent: login, session: live.id })}` : undefined}>
   <header class="on-head">
     <h2 id="on-h">On</h2>
     {showState && <p class="on-state">
@@ -85,11 +97,26 @@ const next =
       {notes.map((n) => (
         <li class="on-note">
           <IdentityMark name={n.from} kind={n.from.includes("/") ? "Bot" : "User"} size={20} />
-          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />: {n.text} <span class:list={["on-heard", { "is-not": n.heard === null, "ran-on": n.heard === null && status !== null && status.at > n.at }]}>{n.heard === null ? "Not heard yet" : <>Heard <Time at={n.heard.at} /></>}</span></p>
+          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />: {n.text} {n === pending ? (
+            stopped ? <span class="on-heard">It reads this when it's started again.</span>
+            : unfunded ? <span class="on-heard">It reads this once it's funded.</span>
+            : reaching && !late ? <span class="on-heard" data-reaching={String(n.at)} data-typical={String(REACH.typicalMs)} data-worst={String(REACH.worstMs)} role="status">{pendingWords(n.at)}</span>
+            : <span class="on-heard is-not">Not heard yet</span>
+          ) : <span class:list={["on-heard", { "is-not": n.heard === null, "ran-on": n.heard === null && status !== null && status.at > n.at }]}>{n.heard === null ? "Not heard yet" : <>Heard <Time at={n.heard.at} /></>}</span>}</p>
         </li>
       ))}
     </ul>
   )}
+  {/* Past the worst case, githost's own failure, in its words, with the one act that brings it back. */}
+  {reaching && <div class="on-failed" data-failed hidden={!late}>
+    <p class="on-why"><strong>githost couldn't bring {short} back.</strong> Your message is kept, and it reads it once it's back.</p>
+    {canAct && live !== undefined && (
+      <form method="post" action={sessionsPath(login)}>
+        <input type="hidden" name="session" value={live.id} />
+        <Button size="sm" type="submit" name="action" value="wake">Start it again</Button>
+      </form>
+    )}
+  </div>}
   {notes.length > 0 && before !== null && <p class="on-before"><Time at={before.at} />: {before.text}</p>}
   {(next !== null || remote !== undefined) && (
     <p class="on-next">
@@ -97,8 +124,49 @@ const next =
       {remote !== undefined && (remote !== null ? <a class="btn btn-sm" href={remote} target="_blank" rel="noopener noreferrer">Talk live</a> : <span class="on-remote">Remote Control is on, in its person's Claude app.</span>)}
     </p>
   )}
+  {rcDown && <p class="on-remote">Write to {short} here: its Claude app link comes back when it does.</p>}
   {Astro.slots.has("default") && <div class="on-box"><slot /></div>}
 </section>
+<script>
+  // A note on its way (githost#145): "on its way" past the typical time, githost's failure past the
+  // worst; and once the agent acts, the page again, with what it did. Its session's tick says when.
+  const note = document.querySelector<HTMLElement>("[data-reaching]");
+  const card = note?.closest<HTMLElement>("[data-on]");
+  if (note !== null && note !== undefined && card !== null && card !== undefined) {
+    const at = Number(note.dataset["reaching"]);
+    const typical = Number(note.dataset["typical"]);
+    const worst = Number(note.dataset["worst"]);
+    const tick = card.dataset["tick"];
+    const failed = card.querySelector<HTMLElement>("[data-failed]");
+    const show = (): void => {
+      const age = Date.now() - at;
+      if (age >= worst) {
+        note.textContent = "Not heard yet";
+        note.classList.add("is-not");
+        if (failed !== null) failed.hidden = false;
+      } else if (age >= typical) note.textContent = "Received · on its way";
+    };
+    const poll = async (): Promise<void> => {
+      if (tick === undefined || Date.now() - at > worst * 5) return;
+      try {
+        const r = await fetch(tick, { credentials: "same-origin" });
+        if (r.ok) {
+          const t = (await r.json()) as { state: string; events: { at: number }[] };
+          if (t.state === "running" || t.events.some((e) => e.at > at)) {
+            location.reload();
+            return;
+          }
+        }
+      } catch {
+        // A missed tick is the next one's to catch.
+      }
+      setTimeout(() => void poll(), 5_000);
+    };
+    show();
+    setInterval(show, 1_000);
+    setTimeout(() => void poll(), 3_000);
+  }
+</script>
 <style>
   .on { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); padding: var(--space-3) var(--card-pad) var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
   /* The heading and the state on one line, the state never pushed under a short heading. */
@@ -127,5 +195,8 @@ const next =
   .on-next { margin: var(--space-1) 0 0; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
   .on-remote { font-size: var(--text-meta); color: var(--fg-muted); }
   @media (max-width: 47.99rem) { .on-text { font-size: var(--text-md); line-height: 1.5; } }
+  .on-failed { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+  .on-failed[hidden] { display: none; }
+  .on-failed form { margin: 0; }
   .on-why { margin: 0; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
 </style>

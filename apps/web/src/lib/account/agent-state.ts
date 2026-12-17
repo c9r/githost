@@ -33,15 +33,28 @@ export interface AgentStateFacts {
   readonly gone: "Retired" | "Revoked" | null;
   /**
    * When the viewer just funded it and auth answered `resumed` (the page's own redirect says so),
-   * if that was under FUNDED_STARTING_MS ago: its session is being woken, so it reads Starting
+   * if that was under FUNDED_WORKING_MS ago: its session is being woken, so it reads Working
    * until it reports in, never Asleep beside a Wake that invites a second press (journey 6).
+   * It reads Working: it is, from the person's side (githost#145).
    */
   readonly fundedAt?: number | null;
   readonly now?: number;
 }
 
-/** How long a resumed fund reads as Starting before the session's own state is believed again. */
-export const FUNDED_STARTING_MS = 2 * 60_000;
+/**
+ * How fast an agent answers when it's reached (githost#145, product-head's promise; the numbers
+ * are read from projects/architecture/liveness.md, and change here only): its first act within
+ * `typicalMs` typically, `worstMs` at worst. A note past the first reads "on its way"; past the
+ * second, githost failed to bring it back, and says so.
+ */
+export const REACH = { typicalMs: 15_000, worstMs: 60_000 } as const;
+
+/** How long a resumed fund reads as Working before the session's own state is believed again. */
+export const FUNDED_WORKING_MS = 2 * 60_000;
+
+/** A resumed fund at `fundedAt` still reads as Working at `now`. */
+export const fundedRecently = (fundedAt: number | null, now: number): boolean =>
+  fundedAt !== null && now - fundedAt < FUNDED_WORKING_MS;
 
 const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -58,14 +71,13 @@ export function agentState(f: AgentStateFacts): AgentState {
   const { compact, budget, newest } = f;
   const funded = f.fundedAt ?? null;
   if (
-    funded !== null &&
     compact.state !== "none" &&
     (compact.state === "asleep" || budget?.exhausted === true) &&
-    (f.now ?? Date.now()) - funded < FUNDED_STARTING_MS
+    fundedRecently(funded, f.now ?? Date.now())
   )
     return {
-      state: "starting",
-      label: undefined,
+      state: "running",
+      label: "Working",
       at: funded,
       live: true,
       by: null,
@@ -76,15 +88,32 @@ export function agentState(f: AgentStateFacts): AgentState {
   if (compact.state !== "none") {
     // Out of budget is seen through its live session, as the session card says it.
     const out = budget?.exhausted === true && compact.state !== "stopping";
+    // In the person's terms (githost#145): working, or done for now between turns. Whether its
+    // machine is up is githost's to manage, so asleep, starting and waking never show; nothing
+    // taking its messages is githost failing it, said as that.
+    const word =
+      compact.state === "unheard"
+        ? "Not getting messages"
+        : compact.state === "running" || compact.state === "starting"
+          ? "Working"
+          : undefined;
     return {
-      state: out ? "exhausted" : compact.state,
-      label: undefined,
+      state: out
+        ? "exhausted"
+        : compact.state === "asleep"
+          ? "done"
+          : compact.state === "starting"
+            ? "running"
+            : compact.state,
+      label: out ? undefined : word,
       at: out ? (budget.exhaustedAt ?? compact.since) : compact.since,
       live: true,
       by: null,
       why: out
         ? "Its budget is spent: it waits, its memory kept, until it's funded"
-        : null,
+        : compact.state === "unheard"
+          ? "githost isn't getting messages through to it. Renew it, under More, to bring it back"
+          : null,
       session: compact.session,
       next: out ? "fund" : "none",
     };

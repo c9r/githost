@@ -98,7 +98,7 @@ const words = budget !== null ? budgetWords(budget) : { spent: "", rest: "", ove
         <form method="post" action={agentPath(agent)}><Button size="sm" variant="outline-danger" type="submit" name="action" value="stop">Stop</Button></form>
       )}
       {canAct && revoked === null && !halted && (
-        <Button size="sm" variant="outline-danger" href={`${agentPath(agent)}?confirm=suspend#suspend`}>Suspend…</Button>
+        <Button size="sm" variant="outline-danger" href={`${agentPath(agent)}?confirm=stop#stop`}>Stop…</Button>
       )}
     </div>
   )}

@@ -1,13 +1,14 @@
 ---
 /**
- * A suspended agent, on its own page: what the suspension did and what's still going (design's pages/stop.html,
+ * A stopped agent (the API's suspension, githost#146), on its own page: what the stop did and what's still going (design's pages/stop.html,
  * the product notebook's "What Stop says"). Its heading is where it stands: asking its computer to
  * stop, stopping there, that computer not answering, or stopped. Then what githost knows it put
  * down, through the agent's home: pull requests it had set to merge by themselves, now off; CI runs it
  * started, whose jobs are ending. Where its unpushed work was saved, the agents it
  * started that still work, and Start it again.
  *
- * Lift sits beside it: a suspended agent isn't started until it's lifted.
+ * Start it again sits beside it: it lifts the stop, and that's all; whatever reaches it next brings
+ * it back (githost#145).
  *
  * @example <StopPanel short="planner" halt={h} state="stopping" runner={{ name: "ines-mac", lastCall: t }} viewer="ada" canAct here="/agents/ada/planner" />
  */
@@ -27,16 +28,14 @@ interface Props {
   hadSession: boolean;
   /** The computer its session runs on, and when that last called githost (auth's runner credential). */
   runner: { name: string; lastCall: number | null } | null;
-  /** The viewer's login: "You suspended it" for their own. */
+  /** The viewer's login: "You stopped it" for their own. */
   viewer: string;
-  /** The viewer may lift it (the server still decides). */
+  /** The viewer may start it again (the server still decides, and names who stopped it if not). */
   canAct: boolean;
-  /** The agent's page, where Start it again asks. */
+  /** The agent's page, where Start it again posts. */
   here: string;
-  /** Start it again is asking now, below: its button goes. */
-  asking?: boolean | undefined;
 }
-const { short, halt, state, hadSession, runner, viewer, canAct, here, asking = false } = Astro.props;
+const { short, halt, state, hadSession, runner, viewer, canAct, here } = Astro.props;
 const now = Date.now();
 /** githostd asks for work about every 25 seconds, and auth notes a call at most once a minute. */
 const QUIET_MS = 2 * 60_000;
@@ -48,7 +47,7 @@ const heard = runner?.lastCall != null && runner.lastCall >= halt.at;
 const quietSince = heard ? (runner?.lastCall ?? halt.at) : halt.at;
 const silent = stopping && now - quietSince >= QUIET_MS;
 // An agent githost didn't start is stopped on githost only: the heading claims no more than that.
-const heading = !stopping ? (hadSession ? "Suspended" : "Suspended on githost") : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
+const heading = !stopping ? (hadSession ? "Stopped" : "Stopped on githost") : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
 const byYou = halt.by === viewer;
 const left = halt.left;
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -59,10 +58,10 @@ const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
 <section class="panel halt" aria-labelledby="halt-h">
   <h2 id="halt-h" class="halt-h">{heading}.</h2>
   <p class="halt-p">
-    {byYou ? "You" : halt.by} suspended it <Time at={halt.at} />{halt.why !== "" ? <>: “{halt.why}”</> : ""}.{" "}
+    {byYou ? "You" : halt.by} stopped it <Time at={halt.at} />{halt.why !== "" ? <>: “{halt.why}”</> : ""}.{" "}
     {silent
       ? `${short} can't change anything on githost. It may still be running on ${computer}, and spending, until that computer is back. Then it stops.`
-      : `It can't change anything on githost ${stopping ? "now" : "until it's lifted"}, and isn't started.`}
+      : `It does nothing on githost ${stopping ? "now" : "until it's started again"}.`}
     {stopping && !silent && " What it hadn't pushed is being saved."}
     {!stopping && halt.saved.length > 0 && " What it hadn't pushed is saved."}
     {!stopping && !hadSession && " githost didn't start it, so it can't stop it running where it is."}
@@ -70,7 +69,7 @@ const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
   {silent && <p class="halt-p">{heard && runner?.lastCall != null && <>{Computer} was last heard from <Time at={runner.lastCall} />. </>}To stop it sooner, stop it on {computer}.</p>}
   {left !== null && left.merging > 0 && (
     <div class="halt-part">
-      <p class="halt-p">{soFar ? "So far: it" : "It"} had set {plural(left.merging, "pull request")} to merge by {left.merging === 1 ? "itself" : "themselves"}. That's off now, and stays off when it's lifted.</p>
+      <p class="halt-p">{soFar ? "So far: it" : "It"} had set {plural(left.merging, "pull request")} to merge by {left.merging === 1 ? "itself" : "themselves"}. That's off now, and stays off when it's started again.</p>
       {left.pulls.length > 0 && (
         <ul class="halt-list ink-links">
           {left.pulls.map((p) => <li><a href={pullPath(p.repo, p.number)}>{p.title}</a> <span class="halt-where">{p.repo}#{p.number}</span></li>)}
@@ -98,10 +97,10 @@ const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
       </ul>
     </div>
   )}
-  {!stopping && (halt.saved.length > 0 || (canAct && !asking)) && (
+  {!stopping && (halt.saved.length > 0 || canAct) && (
     <div class="halt-acts">
       {halt.saved.map((k) => <Button size="sm" href={treePath(k.repo, k.ref)}>See what it saved{halt.saved.length > 1 ? ` in ${k.repo}` : ""}</Button>)}
-      {canAct && !asking && <Button size="sm" variant="primary" href={`${here}?confirm=again#again`}>Lift…</Button>}
+      {canAct && <form method="post" action={here}><Button size="sm" type="submit" variant="primary" name="action" value="again">Start it again</Button></form>}
     </div>
   )}
 </section>
@@ -115,4 +114,5 @@ const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
   .halt-agents { flex-direction: row; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
   .halt-where { color: var(--fg-muted); font-size: var(--text-meta); }
   .halt-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .halt-acts form { margin: 0; }
 </style>

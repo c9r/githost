@@ -512,7 +512,11 @@ void describe("server rendering", () => {
     assert.match(stream, /Started a session/);
     // The header (j3-agent): its name, its state in one line; it's ada's own, so no "for ada".
     assert.match(page, /<h1 class="ah-name"[^>]*>Builder/);
-    assert.match(page, /class="ah-line"[\s\S]*?Running/);
+    // In the person's terms (githost#145): Working on its goal, never the machine's Running.
+    assert.match(
+      page,
+      /class="ah-state"[\s\S]*?>Working<[\s\S]*?on <a href="\/acceptance\/atlas\/issues\/\d+"/,
+    );
     assert.doesNotMatch(page, /Made by/);
     assert.ok(page.indexOf('class="ah-name"') < page.indexOf('id="on-h"'));
     // How its newest session started, in the words every page shares (lib/started.ts).
@@ -668,7 +672,7 @@ void describe("server rendering", () => {
     );
   });
 
-  void test("Suspend stops an agent everywhere, its page says what that did and why, and Lift lifts it", async (t) => {
+  void test("Stop stops an agent everywhere, its page says what that did and why, and Start it again lifts it (githost#146)", async (t) => {
     if (await skipPending(t, "/agents/ada/builder-1")) return;
     const headers = { cookie: `githost_session=${SESSION}` };
     const post = (form: Record<string, string>) =>
@@ -689,19 +693,19 @@ void describe("server rendering", () => {
         html: await r.text(),
       };
     };
-    // Stop (its session alone) is one press beside its session; Suspend… asks why first.
+    // End session (its session alone) is one press; Stop… asks why first.
     const before = await page();
     assert.match(
       before.html,
-      /name="action" value="stop"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Stop its session</,
+      /name="action" value="stop"[^>]*>(?:<svg[\s\S]*?<\/svg>)?End session</,
     );
     assert.match(
       before.html,
-      /href="\/agents\/ada\/builder-1\?confirm=suspend#suspend"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Suspend…</,
+      /href="\/agents\/ada\/builder-1\?confirm=stop#stop"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Stop…</,
     );
     assert.doesNotMatch(before.html, /id="halt-h"/);
     t.after(async () => {
-      await post({ action: "again", how: "lift" });
+      await post({ action: "again" });
     });
     const stopped = await post({ action: "suspend", why: "looping" });
     assert.equal(stopped.status, 303);
@@ -717,7 +721,12 @@ void describe("server rendering", () => {
     assert.match(panel, /Asking [^<]+ to stop\./);
     assert.match(
       panel,
-      /You suspended it <time[^>]*>[^<]*<\/time>: “looping”\. It can(?:'|&#39;)t change anything on githost now, and isn(?:'|&#39;)t started\./,
+      /You stopped it <time[^>]*>[^<]*<\/time>: “looping”\. It does nothing on githost now\./,
+    );
+    // Its header says so, in the agent's own terms: Stopped by you · when.
+    assert.match(
+      after.html,
+      /class="ah-state"[\s\S]*?>Stopped<[\s\S]*?by you · <time/,
     );
     // What it had set to merge by itself, so far: atlas's pull request by name, the other counted.
     assert.match(
@@ -735,17 +744,18 @@ void describe("server rendering", () => {
       panel,
       /href="\/acceptance\/atlas\/actions\/runs\/23"[^>]*>ship</,
     );
-    // Suspended, it offers no Stop, Suspend or Renew; Lift waits until its session has ended.
+    // Stopped, it offers no End session, Stop or Renew; Start it again waits until its session has
+    // ended.
     assert.doesNotMatch(after.html, /name="action" value="stop"/);
-    assert.doesNotMatch(after.html, /Suspend…/);
+    assert.doesNotMatch(after.html, /Stop…/);
     assert.doesNotMatch(after.html, /Renew…/);
-    assert.doesNotMatch(panel, /Lift…/);
-    // Lifting it: the page is as it was.
-    const lifted = await post({ action: "again", how: "lift" });
+    assert.doesNotMatch(panel, /Start it again/);
+    // Start it again lifts the stop, and that's all: the page is as it was.
+    const lifted = await post({ action: "again" });
     assert.equal(lifted.status, 303);
     assert.match(
       new URL(lifted.headers.get("location")!, base).searchParams.get("done")!,
-      /builder-1 can change things on githost again\./,
+      /builder-1 is started again: it does what it(?:'|&#39;)s asked, from where it was\./,
     );
     assert.doesNotMatch((await page()).html, /id="halt-h"/);
   });
@@ -4376,8 +4386,8 @@ void describe("server rendering", () => {
         );
       }
     }
-    // Just funded and resumed (the Fund form's redirect says when), scout reads Starting, in its
-    // header and its session's row, never Out of budget or Asleep beside a Wake; an old one doesn't.
+    // Just funded and resumed (the Fund form's redirect says when), scout reads Working, in its
+    // header and its session's row, never Out of budget beside a Wake; an old one doesn't.
     const stateOf = (html: string): string =>
       html.split('class="ah-state"')[1]?.split("</span></span>")[0] ?? "";
     const funded = await (
@@ -4385,7 +4395,7 @@ void describe("server rendering", () => {
         `/agents/acceptance/scout?tab=sessions&funded=${String(Date.now())}`,
       )
     ).text();
-    assert.match(stateOf(funded), />Starting</);
+    assert.match(stateOf(funded), />Working</);
     assert.doesNotMatch(funded, />Out of budget</);
     assert.doesNotMatch(funded, /value="wake"/);
     const stale = await (

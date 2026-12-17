@@ -3,8 +3,8 @@
  * An agent's page header (journey 3, projects/design/journeys/j3-agent): its name; its state in one
  * line, with how its newest session started (lib/started.ts) and whose it is where that isn't the
  * viewer; what it may use, in a line; its spend against its budget; then the one act people take
- * often (Change goal, or Start a session) and More for the rarer ones (Wake, Renew, Stop, Fund,
- * Suspend, its tokens, Revoke), with what it may use line by line at its foot: each key with Change
+ * often (Change goal, or Start a session) and More for the rarer ones (Renew, Stop, Fund,
+ * End session, Stop, its tokens, Revoke), with what it may use line by line at its foot: each key with Change
  * (the key's own page, where it's taken away), and the owner's Claude login with Revoke while it
  * holds it. The acts are the Sessions tab's forms and the page's own posts: this only points at them.
  *
@@ -17,7 +17,7 @@ import type { AgentState } from "../../lib/account/agent-state";
 import type { Started } from "../../lib/started";
 import StartedBy from "../sessions/StartedBy.astro";
 import { agentPath, orgPath, profilePath, sessionPath, sessionsPath } from "../../lib/format";
-import { usd, type AgentSession, type Budget } from "../../lib/sessions";
+import { goalHref, goalWords, usd, type AgentSession, type Budget } from "../../lib/sessions";
 import Button from "../Button.astro";
 import Icon from "../Icon.astro";
 import IdentityMark from "../IdentityMark.astro";
@@ -53,7 +53,7 @@ interface Props {
   /** The viewer may steer it: start, stop, renew, set its goal (the server still decides). */
   canAct: boolean;
   canFund: boolean;
-  /** Someone suspended it: the stop panel offers what to do instead. */
+  /** Someone stopped it (githost#146): the stop panel offers Start it again. */
   halted: boolean;
   revoked: boolean;
   retired: boolean;
@@ -74,7 +74,13 @@ const limited = budget !== null && budget.budget !== null;
 const spentShare = limited && budget.budget !== null && budget.budget > 0 ? Math.min(1, (budget.spent + budget.allotted) / budget.budget) : 1;
 const gone = revoked || retired;
 const steer = canAct && !gone;
-const asleep = state.live && state.state === "asleep" && live !== undefined;
+// Done for now, its machine may be shut down: opening its page is reaching for it, so the page
+// starts it, by the same start a message makes (githost#145, projects/architecture/liveness.md).
+// Nobody presses Wake; for whoever may steer it, the page's script posts the wake as it opens.
+const asleep = state.live && state.state === "done" && live !== undefined && live.state === "asleep";
+// Working: on its goal, in the person's terms.
+const goal = state.label === "Working" && live !== undefined ? live.goal : null;
+const working = goal === null ? null : { words: goalWords(goal), href: goalHref(goal) };
 const running = state.live && state.state !== "stopping";
 // What it may use: its keys (null: not the viewer's to see) and whether it holds its owner's Claude login now.
 const keys = uses?.keys ?? null;
@@ -102,7 +108,8 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
       <p class="ah-line">
         <span class="ah-state">
           {state.session !== null ? <a href={sessionPath(login, state.session)} class="ah-state-link"><StateLabel kind="session" state={state.state} label={state.label} size="sm" /></a> : <StateLabel kind="session" state={state.state} label={state.label} size="sm" />}
-          {state.at !== null && <span>{state.live ? "since " : ""}{state.by !== null && <>by {who(state.by)} </>}<Time at={state.at} /></span>}
+          {working !== null && <span>on {working.href !== null ? <a href={working.href}>{working.words}</a> : <q>{working.words}</q>}</span>}
+          {state.at !== null && <span>{state.live ? "since " : ""}{state.by !== null && <>by {who(state.by)} · </>}<Time at={state.at} /></span>}
         </span>
         {newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
         {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{forWhom}</a></span>}
@@ -129,12 +136,11 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
       <slot name="acts" />
       <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
         <ul class="menu-list">
-          {steer && !halted && asleep && <li><form method="post" action={sessionsPath(login)}><input type="hidden" name="session" value={live.id} /><button type="submit" class="menu-item" name="action" value="wake"><Icon name="play" />Wake</button></form></li>}
           {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
-          {steer && !halted && state.live && state.state !== "stopping" && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />Stop its session</button></form></li>}
+          {steer && !halted && state.live && state.state !== "stopping" && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />End session</button></form></li>}
           {canFund && limited && !budget.exhausted && <li><a href={`${sessionsPath(login, { fund: "1" })}#fund`}><Icon name="plus" />Fund…</a></li>}
           {tokens !== null && !gone && <li><a href={tokens}><Icon name="key" />Its tokens…</a></li>}
-          {steer && !halted && <li><a href={`${here}?confirm=suspend#suspend`} class="ah-danger"><Icon name="stop" />Suspend…</a></li>}
+          {steer && !halted && <li><a href={`${here}?confirm=stop#stop`} class="ah-danger"><Icon name="stop" />Stop…</a></li>}
           {mayRevoke && !gone && <li><a href={`${here}?confirm=revoke#revoke`} class="ah-danger"><Icon name="x-circle" />Revoke…</a></li>}
         </ul>
         {!gone && (keys !== null || holds) && (
@@ -162,6 +168,19 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
     </div>
   )}
 </header>
+{steer && !halted && asleep && (
+  <form method="post" action={sessionsPath(login)} data-wake-on-open hidden>
+    <input type="hidden" name="session" value={live.id} />
+    <input type="hidden" name="action" value="wake" />
+  </form>
+)}
+<script>
+  // Opening the page reaches for it (githost#145): start it, as a message would, without a press.
+  // A failure here is quiet: a note it's sent still brings it back, and says so if it can't.
+  const wake = document.querySelector<HTMLFormElement>("form[data-wake-on-open]");
+  if (wake !== null)
+    void fetch(wake.action, { method: "POST", body: new FormData(wake), redirect: "manual", credentials: "same-origin" }).catch(() => undefined);
+</script>
 <style>
   .ah { display: flex; flex-direction: column; gap: var(--space-4); }
   .ah-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-4); align-items: start; }
