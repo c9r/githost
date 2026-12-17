@@ -3310,7 +3310,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/artifacts.ts:778",
     check:
       "An artifact upload part is at most ARTIFACT_PART bytes; a larger one is refused with 413.",
-    system: "apps/repo/src/ci/ci-artifacts-service.ts:367",
+    system: "apps/repo/src/ci/ci-artifacts-service.ts:380",
     anchor: "if (bytes > ARTIFACT_PART)",
     status: "same",
     how: "RepoService refuses a part whose Content-Length is past ARTIFACT_PART (64 MiB) with 413 before any call, as api's runner route does first; a part without a length is 411.",
