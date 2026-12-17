@@ -127,6 +127,7 @@ function fakes(
             cappedBy: null,
             grantVersion: 0,
             grant: null,
+            stopped: null,
             teams: [],
           };
         },
@@ -212,6 +213,8 @@ function fakes(
           return new Set(ids.filter((id) => ended.has(id)));
         },
         siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
+        askHearers: () =>
+          Promise.resolve({ owner: null, saver: null, people: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),

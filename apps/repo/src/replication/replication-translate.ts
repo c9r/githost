@@ -64,6 +64,17 @@ const OPEN_PULL_EVENTS: ReadonlySet<Events.Def["type"]> = new Set([
   "pulls.merged",
 ]);
 
+/**
+ * Whether a push to `ref` goes to the feed: a branch or a tag. Migrations feed/0006 and views/0012
+ * took the rest out of the rows from before, in the same terms.
+ */
+function feedRef(ref: unknown): boolean {
+  return (
+    typeof ref === "string" &&
+    (ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/"))
+  );
+}
+
 /** A pull request's own state as a review list shows it, as it stands now. */
 function pullOf(
   sql: SqlStorage,
@@ -301,6 +312,13 @@ function translate(
       ];
     case "repo.transferred":
       return [];
+    case "refs.pushed":
+      // The feed is what people read: a move of a branch or a tag. Any other ref is githost's
+      // machinery or a tool's (the landing queue and lock, refs/locks/*), and none goes to a feed,
+      // here or in an agent's copy. The repository still records it: its ref log, CI, webhooks and
+      // hooks read their own events, never the feed.
+      if (!feedRef(event.payload["ref"])) return [];
+      break;
     default:
       break;
   }
@@ -377,4 +395,4 @@ function translate(
   return out;
 }
 
-export { NONE_ADDED, created, facts, review, translate };
+export { NONE_ADDED, created, facts, feedRef, review, translate };

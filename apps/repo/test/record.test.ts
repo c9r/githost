@@ -200,11 +200,12 @@ function push(
   oid: string,
   at: number,
   name = "refs/heads/main",
+  forced?: boolean,
 ): void {
   access.context.storage.transactionSync(() =>
     RefsOps.apply(
       access,
-      [{ name, old, new: oid }],
+      [{ name, old, new: oid, ...(forced === undefined ? {} : { forced }) }],
       {
         act: actOf(1),
         reason: "push",
@@ -649,6 +650,58 @@ describe("record: keeping the index", () => {
     });
     expect(out.armedAfterFind).toBe(true);
     expect([out.idle, out.armedAfterNone]).toEqual(["1", undefined]);
+  });
+
+  it("forgets the commits rows name when the default branch is rewritten, and rebuilds (product-head, program's comments)", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                issue("issues/a.md", {
+                  added_by: commit(A, SECOND),
+                  changed_by: commit(A, SECOND),
+                }),
+              ]),
+            ),
+            // The rewritten history's rebuild: a.md's adding commit is B's now.
+            full(
+              B,
+              index(B, [
+                issue("issues/a.md", {
+                  added_by: commit(B, SECOND + 1_000),
+                  changed_by: commit(B, SECOND + 1_000),
+                }),
+              ]),
+            ),
+          ],
+          calls,
+        ),
+      );
+      const row = () =>
+        RecordSql.selectFileRow(
+          access.context.sql,
+          "record_files",
+          "issues/a.md",
+        );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      const before = row()?.added_sha;
+      // A push the check found not to descend from A: the history A's rows name may be gone.
+      push(access, A, B, T0 + 2_000, "refs/heads/main", true);
+      const forgotten = [row()?.added_sha, row()?.changed_sha];
+      await RecordOps.compute(access, T0 + 3_500);
+      return { before, forgotten, after: row()?.added_sha };
+    });
+    expect(out.before).toBe(A);
+    expect(out.forgotten).toEqual([null, null]);
+    // The next pass is a rebuild, not a diff from A.
+    expect(calls[1]?.issues).not.toHaveProperty("from");
+    expect(out.after).toBe(B);
   });
 
   it("keeps what githost wrote during a rebuild across its swap, where it's newer than what the rebuild read", async () => {
@@ -1425,17 +1478,34 @@ describe("record: whom a diff tells", () => {
           ];
         });
     });
+    // The comment, quoted from its row by its id (never from the event), and taken back by its id.
+    const said = "wrote:comment:1500000001";
+    const words = JSON.stringify({
+      by: 12,
+      at: SECOND,
+      words: "On it.",
+      more: false,
+      passages: [],
+    });
+    const posted = [
+      { comments: "0", [said]: "" },
+      { comments: "1", [said]: words },
+    ];
+    const deleted = [
+      { comments: "1", [said]: "" },
+      { comments: "0", [said]: "" },
+    ];
     expect(out.filter(([id]) => id === "13")).toEqual([
       // Assigned, and the only card in its column.
       ["13", "assign", { assigned: "0" }, { assigned: "1" }],
-      ["13", "comment", { comments: "0" }, { comments: "1" }],
-      ["13", "comment", { comments: "1" }, { comments: "0" }],
+      ["13", "comment", ...posted],
+      ["13", "comment", ...deleted],
       ["13", "assign", { assigned: "1" }, { assigned: "0" }],
     ]);
     // Its filer: the same comment and its undoing, then the goal, closed with nobody on it.
     expect(out.filter(([id]) => id === "7")).toEqual([
-      ["7", "comment", { comments: "0" }, { comments: "1" }],
-      ["7", "comment", { comments: "1" }, { comments: "0" }],
+      ["7", "comment", ...posted],
+      ["7", "comment", ...deleted],
       ["7", "goal_closed", { state: "open" }, { state: "closed" }],
     ]);
   });
@@ -4623,6 +4693,45 @@ describe("a role's guide (GET /record/guide)", () => {
       ].join("\n"),
     ).flatMap((l) => (l.path === undefined ? [] : [l.path]));
     expect(paths).toEqual(["a.md", "f.md", "g.md", "h.md"]);
+  });
+
+  it("reads the program's AGENTS.md, and a CLAUDE.md as Claude Code would: alone, importing AGENTS.md, or after it", () => {
+    const read = new Map<string, string | null>([
+      ["style.md", "Write plainly.\n"],
+    ]);
+    const program = (agents: string | null, claude: string | null) => {
+      const tops = RecordGuide.agentFiles(agents, claude);
+      return {
+        files: tops.map((t) => t.name),
+        imports: RecordGuide.importsOf(tops),
+        text: RecordGuide.programOf(tops, read),
+      };
+    };
+    expect(program(null, null)).toEqual({ files: [], imports: [], text: null });
+    // AGENTS.md alone, its import in place.
+    expect(program("# Rules\n@style.md\n", null)).toEqual({
+      files: ["AGENTS.md"],
+      imports: ["style.md"],
+      text: "# Rules\nWrite plainly.\n",
+    });
+    // A CLAUDE.md alone, as before AGENTS.md: read in its place.
+    expect(program(null, "# Old\n@style.md\n").text).toBe(
+      "# Old\nWrite plainly.\n",
+    );
+    // A CLAUDE.md that imports AGENTS.md: AGENTS.md in its place, read once, its own imports too.
+    expect(program("# Rules\n@style.md\n", "@AGENTS.md\n")).toEqual({
+      files: ["AGENTS.md", "CLAUDE.md"],
+      imports: ["style.md"],
+      text: "# Rules\nWrite plainly.\n",
+    });
+    // An AGENTS.md that imports CLAUDE.md: CLAUDE.md in its place, not again after it.
+    expect(program("# Rules\n@CLAUDE.md\n", "# Theirs\n").text).toBe(
+      "# Rules\n# Theirs\n",
+    );
+    // Someone else's CLAUDE.md with content of its own: after AGENTS.md, not lost.
+    expect(program("# Rules\n", "# Theirs\n").text).toBe(
+      "# Rules\n\n# Theirs\n",
+    );
   });
 
   it("reads a program's kit from .githost/settings.json and mcp.json, refusing one that isn't what Claude Code takes", () => {

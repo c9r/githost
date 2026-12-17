@@ -189,6 +189,7 @@ async function repository(
           cappedBy: null,
           grantVersion: null,
           grant: null,
+          stopped: null,
           teams: [],
         }),
         grant: () => Promise.reject(new Error("no grant reads here")),
@@ -270,6 +271,8 @@ async function repository(
         move: async () => "moved" as const,
         ended: async () => new Set<number>(),
         siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
+        askHearers: () =>
+          Promise.resolve({ owner: null, saver: null, people: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
@@ -396,6 +399,7 @@ function fakeEngine(
       domain: {
         follow: async () => "unknown" as const,
         uploadPack: unused,
+        tail: unused,
         code: unused,
         importPack: unused,
         receivePack: async (_, head, pack) => {
@@ -1225,9 +1229,14 @@ describe("RepoService POST /git/receive", () => {
         links: [
           {
             text: expect.stringMatching(
-              /^New clones, and anyone with a SHA, can still get the old commits until \w+ \d+, \d{4}\. An administrator can remove them now$/,
+              /^githost keeps the replaced commits until \w+ \d+, \d{4}, and anyone who can read this repository can still get them$/,
             ) as unknown,
             path: "/log",
+          },
+          {
+            text: "If they held a secret, change it first, then have an administrator remove them for good",
+            path: "/docs/api/archived-refs#removing-one-for-good",
+            root: true,
           },
         ],
       },
@@ -1822,6 +1831,39 @@ describe("RepoService POST /git/receive", () => {
       { oid: B, ref: "refs/heads/later" },
       { oid: X, ref: "refs/heads/topic" },
       { oid: Y, ref: null },
+    ]);
+  });
+
+  it("attributes a refs/for push's commits to its pusher, carried by the pull request's head", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        commits: [B],
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Add b",
+        })),
+      }),
+    );
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: B }],
+      engine,
+    );
+    const rows = await sql(r.repoId, (s) =>
+      s
+        .exec<{ oid: string; ref: string | null; agent_id: number | null }>(
+          "SELECT oid, ref, agent_id FROM commit_pushes ORDER BY oid",
+        )
+        .toArray()
+        .map((x) => ({ ...x })),
+    );
+    // A merge that lands B later (a fast-forward) finds it already the proposer's.
+    expect(rows).toEqual([
+      { oid: B, ref: "refs/pull/1/head", agent_id: OWNER_ID },
     ]);
   });
 
@@ -3512,7 +3554,10 @@ describe("push hooks on a push", () => {
     });
     expect(calls.map((c) => c.path)).toEqual(["/pre-receive"]);
     expect(got.report.refs).toEqual([
-      { ref: "refs/heads/topic", error: "refused by hook no-secrets" },
+      {
+        ref: "refs/heads/topic",
+        error: "refused by hook no-secrets: a secret in x.env",
+      },
     ]);
     // The hook's logs, then its refusal (main's order).
     expect(got.report.messages).toEqual([
@@ -3557,7 +3602,7 @@ describe("push hooks on a push", () => {
         leaf,
       ),
     );
-    expect(got).toContain('"error":"refused: register.ts failed"');
+    expect(got).toContain('"error":"refused: register.ts failed: ');
     expect(got).toContain("the hooks timed out after 5 s");
   });
 
@@ -4358,6 +4403,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
       domain: {
         follow: async () => "unknown" as const,
         uploadPack: unused,
+        tail: unused,
         code: unused,
         receivePack: unused,
         importPack: async (_, req) => {

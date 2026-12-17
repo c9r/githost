@@ -33,6 +33,7 @@ before(async () => {
               mint: () => Promise.resolve("sealed"),
               bucket: backupBucket(env.backups),
               heard: () => Promise.resolve(),
+              report: () => Promise.resolve(),
               send: () => Promise.resolve(new Response("no api here", { status: 500 })),
             });
           },

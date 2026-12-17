@@ -7,6 +7,9 @@
 #   merge_group:  the gate (scripts/gate.ts) once per landing, against exactly what will land: the
 #                 suites the landing's changes can reach (scripts/gate-reach.ts, from GATE_BASE),
 #                 plus tsc, fmt and lint. The nightly run (`--all`) runs every suite on main.
+#   push to main: the same gate for what each push brought (GATE_BASE is the push's `before`), so
+#                 a red on main shows within one run; and the one run that saves the gate's build
+#                 cache, since only main's scope is read by pull requests and merge groups.
 #
 # This relies on the queue's groups being commits of their own (as on GitHub; githost since
 # 16a5c30b): a check at the pull request's head never stands in for the group's.
@@ -22,19 +25,25 @@ name: gate
 on:
   pull_request:
   merge_group:
+  push:
+    branches: [main]
 
 # A newer push to a pull request cancels its older run. One gate on the machine at a time is the
 # runner's (one job slot), not a concurrency group's: a group would cancel a waiting run whenever
-# a newer one arrived, failing a queue entry or another pull request's check.
+# a newer one arrived, failing a queue entry or another pull request's check. main's pushes share
+# one group that never cancels, as suites.yml's do: the newest push waits, and replaces any older
+# one waiting, so main is gated about once per gate's length however often it moves.
 concurrency:
-  group: gate-${{ github.event.pull_request.number || github.sha }}
+  group: gate-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gate:
     name: gate
     if: github.server_url != 'https://github.com'
-    runs-on: githost
+    # standard-4 (4 vCPU): on standard-2 the gate ran from about 30 to over 60 minutes (runner-box, #76),
+    # too slow and too uneven to queue 20 groups behind.
+    runs-on: [githost, standard-4]
     timeout-minutes: 60
     env:
       CARGO_HOME: ${{ vars.CARGO_HOME }}
@@ -45,7 +54,7 @@ jobs:
       # The gate builds; the install needn't (scripts/build.ts --prebuild).
       GITHOST_SKIP_PREBUILD: "1"
       # What the change touches (gate.ts decides ui and the browser passes from it).
-      GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+      GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,12 +65,79 @@ jobs:
         run: |
           node -e 'const [a, b] = process.versions.node.split(".").map(Number);
             if (!(a >= 26 || (a === 24 && b >= 15))) { console.error(`githost needs Node ^24.15.0 || >=26.0.0 (package.json engines); this runner has ${process.version}`); process.exit(1); }'
+      # pnpm as package.json pins it (packageManager), from Node's corepack, where the machine has
+      # none of its own: githost's job Containers (crates/runner/Dockerfile) carry Node and corepack
+      # but no pnpm, like GitHub's runners. Every gate there failed here, `pnpm: command not found`.
+      - name: pnpm
+        run: |
+          if ! command -v pnpm > /dev/null; then
+            mkdir -p "$HOME/.githost-bin"
+            corepack enable --install-directory "$HOME/.githost-bin" pnpm
+            echo "$HOME/.githost-bin" >> "$GITHUB_PATH"
+          fi
+      # Rust where the machine has none: a job Container's rustup comes without a toolchain, and the
+      # install's postinstall runs cargo. The toolchain the program builds with (the charter's 1.98.1,
+      # as suites.yml pins it), and the wasm target the build needs. The repository's variables, unset,
+      # reach the job as '' (above): each falls back to where the tool would put it in the job's own
+      # home, which is where suites.yml's cache keeps them.
+      - name: Rust
+        run: |
+          for v in CARGO_HOME:.cargo RUSTUP_HOME:.rustup CARGO_TARGET_DIR:target XDG_CACHE_HOME:.cache; do
+            name="${v%%:*}"
+            if [ -z "${!name}" ]; then
+              case "$name" in CARGO_TARGET_DIR) d="$PWD/${v#*:}" ;; *) d="$HOME/${v#*:}" ;; esac
+              export "$name=$d"
+              echo "$name=$d" >> "$GITHUB_ENV"
+            fi
+          done
+          if ! cargo --version > /dev/null 2>&1; then
+            rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+            rustup default 1.98.1
+          fi
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          echo "RUST=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+          cargo --version
+      # A job Container starts empty, so a cold gate's build (scripts/build.ts) is about 9 of its
+      # minutes: the native engine and runner, the wasm, the web UI. Each piece skips itself when its
+      # inputs match what's there (cargo's fingerprints, the bin cache's source hash, the web UI's
+      # stamp), so restoring the last build of main leaves only what the change touched. Restored
+      # here from main's scope, where only a push to main saves (below): a pull request's or merge
+      # group's own scope is read by nothing else. suites.yml's entries don't serve: they hold a
+      # `cargo test` build, which spared the gate about 17 s (#76).
+      - name: Build cache
+        id: build-cache
+        uses: actions/cache/restore@v6
+        with:
+          # The same lines as the save's below: an entry's version is a hash of them.
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/githost
+            target
+            apps/web/.cloudflare/output
+          key: gate-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'crates/**', 'apps/web/src/**', 'apps/web/package.json') }}
+          restore-keys: gate-${{ env.RUST }}-
+      # From the store when it has what the lockfile names (a machine keeping one, PNPM_STORE), and
+      # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
-        run: pnpm install --frozen-lockfile --offline
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Gate
         run: |
-          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             node scripts/gate.ts
           else
             node scripts/gate.ts --only tsc,unit
           fi
+      # main's build, for the next gate to start from: after the gate, whatever it found, since the
+      # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.
+      - name: Save the build cache
+        if: always() && github.event_name == 'push' && steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/githost
+            target
+            apps/web/.cloudflare/output
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}

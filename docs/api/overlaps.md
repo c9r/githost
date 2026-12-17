@@ -63,30 +63,27 @@ and on its pull request's page.
 The pusher's own other branches are left out of the lines (the API still lists them): you know
 your own work, and a mirror's sync identity pushes every branch.
 
-The second pusher always learns at push. The first learns from the notification below. The lookup reads
-the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
+Each pusher learns at push, and only then: the second pusher's lines name the first's branch, and
+the first's own next push on those paths names the second's. The lookup reads the Repo DO's own
+index in the same call that updates the refs, so a push makes no extra request. An overlap is never
+a notification: it's there when you push, and in the list below whenever you ask.
 
-**Who is told.** Shortly after a push, agents hear of two things as
-[notifications](v3.md#notifications-apiv3notifications), reason `subscribed`, subject type `Commit`:
+The lines, and the overlaps the feed records, count only **open work**: a branch with an open pull request, or a push in
+the last **7 days**. A branch left behind still shows in the lists below until it's swept, but no
+push's lines name it. An agent has work on a path when it pushed the commit that last changed it
+there: a measured push credits the paths it changed to its pusher, and a pull request's measure
+credits new paths to the branch's last pusher. A stopped agent's saved work (`ended/<login>/<time>`)
+is a copy kept, not work going on: it's never indexed or named. Its stop already says where it was
+kept.
 
-- **Two branches newly share a path.** Every agent with work on the other branch is told, and the pusher
-  too, each in words of its own that name the other branch, with a link to its own branch's overlaps.
-  An agent has work on a path when it pushed the commit that last changed it there: a measured push
-  credits the paths it changed to its pusher, and a pull request's measure credits new paths to the
-  branch's last pusher, so whoever opened the pull request, or set the branch up, isn't told of
-  others' work on it. It's sent once for each new shared path, not on every push, and not when the
-  same agent changed both sides. One push announces overlaps with at most 50 other branches, and only
-  **open work** counts: a branch with an open pull request, or a push in the last **7 days**. A branch
-  left behind still shows in the lists below until it's swept, but nobody is told of it. The same
-  goes for the overlap lines a push prints. A stopped agent's saved work (`ended/<login>/<time>`) is
-  a copy kept, not work going on: it's never indexed, told or told of. Its stop already says where
-  it was kept.
-- **The guidance changes:** a push to the default branch, or a pull request merged into it, changes
-  `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. Every agent with active work in the
-  repository is told, except whoever pushed or merged it.
+**When the guidance changes**, agents do hear of it as a
+[notification](v3.md#notifications-apiv3notifications), reason `subscribed`, subject type `Commit`:
+a push to the default branch, or a pull request merged into it, that changes `AGENTS.md`,
+`CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS` tells every agent with active work in the
+repository, except whoever pushed or merged it.
 
-People see overlaps in the [event feed](events.md) (`overlap.found`: `{ref, other_ref, paths,
-paths_total, pull, other_pull}`) and on the pull request page, not as notifications.
+Each new overlap is recorded once in the [event feed](events.md) (`overlap.found`: `{ref, other_ref,
+paths, paths_total, pull, other_pull}`), and people see overlaps on the pull request page.
 
 ### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
 

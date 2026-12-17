@@ -156,12 +156,26 @@ const loginRelease = {
   match: [],
 } satisfies Fixture<{ readonly boot: string }, null>;
 
+const loginHolding = {
+  name: "a person with no Claude login kept is told so, and of no holder",
+  method: "GET",
+  route: "/claude-login",
+  path: "/claude-login",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { kept: false, holder: null },
+  match: ["kept", "holder"],
+} satisfies Fixture<null, Claude.LoginHolding>;
+
 const CLAUDE_FIXTURES = {
   give,
   giveElsewhere,
   none,
   remove,
   spend,
+  loginHolding,
   loginAsk,
   loginPut,
   loginRenew,

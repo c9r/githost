@@ -392,16 +392,17 @@ function list(
   }
   keyed.sort(newerFirst);
   const page = keyed.slice(0, q.limit);
+  // One agent's whole read: what it hasn't heard, and where it stands now.
+  const whole =
+    q.of.kind === "agent" && readers.with === null ? q.of.accountId : null;
   const last = page.at(-1);
   return {
     events: page.map((k) => k.event),
     next:
       keyed.length > q.limit && last !== undefined ? last.key.join(".") : null,
     retainedSince,
-    unheard:
-      q.of.kind === "agent" && readers.with === null
-        ? TimelineSql.countUnheard(sql, q.of.accountId)
-        : null,
+    unheard: whole === null ? null : TimelineSql.countUnheard(sql, whole),
+    latest: whole === null ? null : StatusSql.selectNow(sql, whole),
   };
 }
 

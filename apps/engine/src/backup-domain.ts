@@ -1,15 +1,22 @@
 // BackupDomain: the instance's scheduled backup, one Container at a time, named "instance" (docs/selfhost/
 // backup.md, "Scheduled backups"). EngineService's cron asks it to `run` once a day. It starts the backup
 // Container (scripts/backup.Dockerfile, scripts/backup-scheduled.ts), which exports the whole instance
-// through BackupEgress and uploads it to the backup bucket, writing its index.json entry last. What it
-// holds: the bucket's endpoint and a token for that bucket alone, and nothing of githost. Its calls to
-// githost carry a seal BackupEgress makes for each, so no credential that reads the instance is ever in
-// there (the selfhost rule: no site-admin token in a container, at any stage).
+// through BackupEgress and uploads it to the backup bucket, writing its index.json entry last. It holds
+// no credential at all: the bucket is BackupEgress's binding, and its calls to githost carry a seal
+// BackupEgress makes for each, so nothing that reads the instance is ever in there (the selfhost rule:
+// no site-admin token in a container, at any stage).
+//
+// It also keeps the instance's line for a site administrator (api's GET /api/admin/instance, program#393):
+// the newest run that verified, in counts, and the last deploy the deploying tool recorded.
 //
 // What ends a run: the script's own exit. Failing that, its not being heard for IDLE_MS, since
 // BackupEgress says so for each call githost accepts. Failing that, the alarm, at RUN_LIMIT_MS.
 // What a run came to is in the bucket (index.json, written only for an upload that verified) and in
-// the Worker's logs; `last` keeps the latest here too.
+// the Worker's logs; `last` keeps the latest here too, with the report its Container sent at the end
+// (`report`, through BackupEgress), which names repositories and so is read only by a site
+// administrator, through api's GET /api/admin/backup and EngineService's /backup (`status`). They
+// start a run the same way, with `run`, which may pass over the schedule (`force`) but never over a
+// run that's going.
 //
 // Where no Container runs (local development, tests) there is nothing to start: the script runs as a
 // process of its own there (docs/selfhost/backup.md), and `run` says so.
@@ -19,6 +26,17 @@ import type {
   Fetcher,
 } from "@cloudflare/workers-types";
 import { DurableObject } from "cloudflare:workers";
+import type {
+  BackupReport,
+  BackupReportBody,
+  BackupRun,
+  BackupStarted,
+  BackupStatus,
+  InstanceBackup,
+  InstanceDeploy,
+  InstanceDeployBody,
+} from "@githost/lib/backup-run";
+import { verifiedAfter } from "@githost/lib/backup-run";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
 import { backupStart, notDue } from "./backup-start.ts";
 import type { EngineEnv } from "./cloudflare.ts";
@@ -36,19 +54,14 @@ const IDLE_MS = 60 * 60_000;
 const RUN_LIMIT_MS = 6 * 60 * 60_000;
 /** The latest run, in the object's storage. */
 const LAST = "last";
-interface Run {
-  readonly startedAt: number;
-  readonly sha: string;
-  /** Absent while it runs. */
-  readonly ended?:
-    | { readonly at: number; readonly ok: boolean; readonly why: string }
-    | undefined;
-}
-
-/** `run`'s answer: whether a backup started, and if not, why. */
-type Started =
-  | { readonly started: true; readonly sha: string }
-  | { readonly started: false; readonly why: string };
+/** The latest run's report, in the object's storage: kept only for the run it came in. */
+const REPORT = "report";
+/** The newest run whose upload verified, in counts: kept past later runs that didn't (instance()). */
+const VERIFIED = "verified";
+/** The last deploy the deploying tool recorded (deployed()). */
+const DEPLOY = "deploy";
+type Run = BackupRun;
+type Started = BackupStarted;
 
 const isFetcher = (v: unknown): v is Fetcher =>
   (typeof v === "object" || typeof v === "function") &&
@@ -59,6 +72,12 @@ const messageOf = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
 export class BackupDomain extends DurableObject<EngineEnv> {
+  /**
+   * A start under way: set before run's first await, so a cron tick and an administrator's start at
+   * the same moment can't both pass `container.running` and both record a run (rev-eng).
+   */
+  private starting = false;
+
   constructor(ctx: BackupDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
@@ -75,8 +94,58 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     return this.ctx.storage.kv.get<Run>(LAST) ?? null;
   }
 
-  /** Start a backup unless one runs. */
-  async run(): Promise<Started> {
+  /** Whether a run is going, the latest, and the report it sent, for a site administrator (EngineService /backup). */
+  status(): BackupStatus {
+    const last = this.last();
+    const report = this.ctx.storage.kv.get<BackupReport>(REPORT);
+    return {
+      running: this.ctx.container?.running === true,
+      last,
+      report:
+        report !== undefined && last !== null && report.at >= last.startedAt
+          ? report
+          : null,
+    };
+  }
+
+  /** The running Container's report of what it did (BackupEgress POST /report): kept with its run. */
+  report(body: BackupReportBody): void {
+    if (this.ctx.container?.running !== true) return;
+    const { kv } = this.ctx.storage;
+    const at = Date.now();
+    kv.put(REPORT, { ...body, at } satisfies BackupReport);
+    const kept = kv.get<InstanceBackup>(VERIFIED) ?? null;
+    const verified = verifiedAfter(kept, body, at);
+    if (verified !== null && verified !== kept) kv.put(VERIFIED, verified);
+  }
+
+  /** The backup's and the deploy's part of the instance's line (api's GET /api/admin/instance), in counts only. */
+  instance(): {
+    backup: InstanceBackup | null;
+    running: boolean;
+    deploy: InstanceDeploy | null;
+  } {
+    const { kv } = this.ctx.storage;
+    return {
+      backup: kv.get<InstanceBackup>(VERIFIED) ?? null,
+      running: this.ctx.container?.running === true,
+      deploy: kv.get<InstanceDeploy>(DEPLOY) ?? null,
+    };
+  }
+
+  /** A deploy, as the deploying tool tells it (api's POST /api/admin/instance/deploy): the latest replaces the last. */
+  deployed(body: InstanceDeployBody): InstanceDeploy {
+    const deploy = { ...body, at: Date.now() } satisfies InstanceDeploy;
+    this.ctx.storage.kv.put(DEPLOY, deploy);
+    return deploy;
+  }
+
+  /**
+   * Start a backup unless one runs. The cron asks without `force`, and a run starts only when it's
+   * due (notDue); an administrator may pass over that, never over a run that's going, so two never
+   * export at once.
+   */
+  async run(force = false): Promise<Started> {
     const { ctx } = this;
     const container = ctx.container;
     if (container === undefined)
@@ -84,25 +153,29 @@ export class BackupDomain extends DurableObject<EngineEnv> {
         started: false,
         why: "no Container runs here: run scripts/backup-scheduled.ts itself",
       };
-    if (container.running)
+    if (container.running || this.starting)
       return { started: false, why: "a backup is running" };
     const start = backupStart(this.env, container.images["backup"]);
     if ("why" in start) {
       console.error(`backup: not started: ${start.why}`);
       return { started: false, why: start.why };
     }
-    const why = notDue(this.last(), Date.now(), start.sha);
+    const why = force ? null : notDue(this.last(), Date.now(), start.sha);
     if (why !== null) return { started: false, why };
+    this.starting = true;
     try {
       await startContainer(container, this.plan(start.options));
     } catch (e) {
       console.error(`backup: not started: ${messageOf(e)}`);
       return { started: false, why: messageOf(e) };
+    } finally {
+      this.starting = false;
     }
     ctx.storage.kv.put(LAST, {
       startedAt: Date.now(),
       sha: start.sha,
     } satisfies Run);
+    ctx.storage.kv.delete(REPORT);
     await ctx.storage.setAlarm(Date.now() + RUN_LIMIT_MS);
     this.watch(container);
     console.log(`backup: started on ${start.sha}`);

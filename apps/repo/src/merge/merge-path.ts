@@ -34,6 +34,7 @@ import * as JobsOps from "../packs/jobs-ops.ts";
 import * as AuditBypass from "../audit/audit-bypass.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { visibleAmong } from "../packs/readable-ops.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -258,6 +259,12 @@ async function queuePathsRefusal(
       ? await ForksOps.borrowedFor(access.context, number)
       : [];
   return pathsRefusal(access, gate, pre, borrowed);
+}
+
+/** Whether every one of `oids` is a root a clone may reach already (readable-ops visibleAmong). */
+function roots(access: Repo.ContextAccess, oids: readonly string[]): boolean {
+  const among = visibleAmong(access.context, oids);
+  return oids.every((o) => among.has(o));
 }
 
 /** A git identity for an account: its login, and the host's noreply address with its id. */
@@ -596,6 +603,12 @@ function apply(
       },
       reason: "merge",
       session: null,
+      // Made from its base's and its head's trees alone: when a clone may reach both, it reaches
+      // into no hidden pack. Not a fork's head, which isn't this repository's root (its carried
+      // objects were looked for in every listed pack, hidden ones too).
+      ...(roots(access, [tip ?? ZERO_OID, pre.head])
+        ? { visibleOnly: true }
+        : {}),
     };
     // Judged by a registration another write has replaced since: go again.
     if (hooks !== null && !PushHooksOps.judgedByCurrent(sql, hooks))
@@ -927,7 +940,13 @@ async function queueGroup(
       },
       at,
     );
-    return { ok: true, oid: out.oid, login: logins.get(by) ?? null };
+    return {
+      ok: true,
+      oid: out.oid,
+      login: logins.get(by) ?? null,
+      // A fork's head carried what it lacks here, looked for in every listed pack, hidden ones too.
+      ...(fork ? {} : { from: [ask.onto, ask.head] }),
+    };
   });
 }
 
@@ -996,6 +1015,11 @@ async function queuePrepareLand(
     ) ?? null;
   landing.set(landingKey(ask), { acting, hooks, login });
   return { ok: true, acting, bypass: answer.bypass !== null };
+}
+
+/** What a landing's prepare kept for `ask`, let go of when it won't apply (QueuePath.forgetLand). */
+function queueForgetLand(ask: QueuePath.LandAsk): void {
+  landing.delete(landingKey(ask));
 }
 
 /**
@@ -1082,6 +1106,7 @@ function queueWriteRefs(
   access: Repo.ContextAccess,
   writes: readonly QueuePath.RefWrite[],
   act: Acts.Def,
+  from?: readonly Repo.Oid[],
 ): void {
   if (writes.length === 0) return;
   const results = RefsOps.apply(
@@ -1096,6 +1121,11 @@ function queueWriteRefs(
       act,
       reason: "queue",
       session: null,
+      // A group made from its `onto` and a head here alone, both roots a clone reaches still: as a
+      // pull's merge (mergePull), it reaches into no hidden pack.
+      ...(from !== undefined && roots(access, from)
+        ? { visibleOnly: true }
+        : {}),
     },
     Date.now(),
     true,
@@ -1108,6 +1138,7 @@ function queueWriteRefs(
 export type { MergeAs as As };
 export {
   queueApplyLand,
+  queueForgetLand,
   queueGroup,
   queuePrepareLand,
   queueWriteRefs,

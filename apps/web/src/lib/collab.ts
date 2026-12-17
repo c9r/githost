@@ -112,6 +112,11 @@ export interface QueueEntry {
   /** In GET …/merge-queue's list. */
   title?: string | null;
   user?: User | null;
+  /**
+   * Its queued merge failed while the one ahead is still undecided: the failure may be that one's, so
+   * it waits (githost's; GitHub's state stays UNMERGEABLE). In GET …/merge-queue's list and on a pull.
+   */
+  waiting_ahead?: boolean | undefined;
   /** The merge group head's required checks (null before it's built). */
   checks?: {
     state: "success" | "failure" | "pending";
@@ -246,6 +251,36 @@ export interface IssueComment {
   reach?: ReachMark[] | undefined;
   /** Where it was imported from; absent when it wasn't. */
   imported_from?: ImportedFrom | undefined;
+  /**
+   * The agents it @-mentions, in mention order, and when each heard it (program#379), for everyone;
+   * a page shows a viewer only theirs to see (heardBy).
+   */
+  mentioned?: Mentioned[] | undefined;
+}
+/** An agent a comment mentioned, and when and in which session it heard it; null `at` until it has. */
+export interface Mentioned {
+  agent: string;
+  at: string | null;
+  session: string | null;
+}
+/**
+ * The mentions of `c` that `me` may see heard, as the API shows them (rest issues.ts mentionedFor):
+ * all of them to its author and to the person an author agent works for; to anyone else, their
+ * own agents and themselves; nothing to a stranger.
+ */
+export function heardBy(c: IssueComment, me: string | null): Mentioned[] {
+  if (me === null || c.mentioned === undefined) return [];
+  const lower = me.toLowerCase();
+  const all =
+    c.user.login.toLowerCase() === lower ||
+    c.user.agent_owner?.login.toLowerCase() === lower;
+  return all
+    ? c.mentioned
+    : c.mentioned.filter(
+        (m) =>
+          m.agent.toLowerCase() === lower ||
+          m.agent.toLowerCase().startsWith(lower + "/"),
+      );
 }
 export interface IssueEvent {
   id: number;
@@ -1044,7 +1079,9 @@ export function abilities(
   if (v === undefined) return rules;
   const out = {} as Abilities;
   for (const k of Object.keys(rules) as Ability[]) {
-    const r = v.reasons?.[k];
+    // repo read the page without the viewer's account (their sign-in's grant doesn't reach this
+    // part of the repository) and so says "You're not signed in": they are, so say what's true.
+    const r = signedInAs(me, v.reasons?.[k]);
     out[k] =
       v[k] === true
         ? yes
@@ -1062,6 +1099,16 @@ export function abilities(
           );
   }
   return out;
+}
+
+/** repo's word for a read made without an account, for a viewer who is signed in. */
+const NOT_SIGNED_IN = "You're not signed in.";
+/** A refusal as it is for `me`: signed in, a refusal for being signed out is their access's. */
+type Refusal = { reason: string; hint?: string };
+function signedInAs(me: Me, r: Refusal | undefined): Refusal | undefined {
+  return r === undefined || r.reason !== NOT_SIGNED_IN
+    ? r
+    : { reason: `Your access as ${me.name} doesn't include this here.` };
 }
 
 /** Signed out (a public repository's page): reading only, and every action says sign in first. */

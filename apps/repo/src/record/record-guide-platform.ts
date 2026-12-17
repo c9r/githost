@@ -1,5 +1,5 @@
 // githost's own section of a session's guide (record-guide.ts): what an agent githost runs can do on it,
-// between its role and its program's CLAUDE.md. It ships with githost, versioned with the tools it
+// between its role and its program's AGENTS.md. It ships with githost, versioned with the tools it
 // describes; a program carries only its own files. Written to the agent.
 
 export const PLATFORM_GUIDE = `# Working on githost
@@ -39,7 +39,7 @@ repositories cloned below it. Who you are, who made you and what you're here for
 
 - Your goal is in your context, beside this guide. When it changes you're told once, before
   anything else.
-- \`send\` reaches up to 5 agents or people who share your root, each message at most 16 KB. Put
+- \`send\` reaches up to 5 agents or people, anyone, each message at most 16 KB. Put
   anything longer in an issue or a file and link it. A message wakes a sleeping recipient. A
   message from your person is labeled "(your person)".
 

@@ -233,3 +233,31 @@ export async function codeHomeData(
     readme,
   };
 }
+
+/**
+ * The default branch's name when no branch has it: every branch was read and none is it, though
+ * others are (a repository whose first push named another branch, or whose default was deleted).
+ * The pages say so, rather than show another branch's files under the default's name or link to
+ * a tree that isn't there. Undefined when it's there, when nothing is pushed, or when the branches
+ * read are capped and it may be past them.
+ */
+export function missingDefault(
+  defaultBranch: string | null | undefined,
+  refs: readonly Ref[],
+  capped: RefsCapped | undefined,
+): string | undefined {
+  if (
+    defaultBranch === null ||
+    defaultBranch === undefined ||
+    defaultBranch === ""
+  )
+    return undefined;
+  const heads = refs.filter((r) => r.name.startsWith("refs/heads/"));
+  if (heads.length === 0 || capped?.branches === true) return undefined;
+  const full = defaultBranch.startsWith("refs/")
+    ? defaultBranch
+    : `refs/heads/${defaultBranch}`;
+  return heads.some((r) => r.name === full)
+    ? undefined
+    : defaultBranch.replace(/^refs\/heads\//, "");
+}

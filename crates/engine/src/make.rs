@@ -10,6 +10,13 @@
 //! - `reach`: `{oid, tips, old?}` → `{kind, known, forward}`: whether `oid` is a commit one of
 //!   `tips` reaches, and whether moving a ref there from `old` only adds to it.
 //!
+//! `unreadable`: listed packs a reader mayn't be given (the Repo DO's marked ones). What a request
+//! names by id that only they hold is answered as not stored, so naming an id tells nobody whether
+//! such a pack holds it; and what it sends that only they hold is stored again, never left to them.
+//! `fence` in the code below: the view over every other listed pack. `lent`: in a fork, packs borrowed
+//! from a repository its writer can't read, fenced out too, but for what the fork's own last scan
+//! found reachable (`reach`, readable.rs): its own history, which a parent it can't read also holds.
+//!
 //! `strangers` (and `oid` in `reach`) are ids the caller isn't known to reach. A repository's packs
 //! can hold commits that are none of its own: a fork lists its parent's packs, and a rewrite hasn't
 //! always run. So a commit no tip reaches is answered exactly as one that isn't stored.
@@ -26,6 +33,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::api::{self, Out};
+use super::readable::Judge;
 use super::{Cfg, Res};
 
 const SHA1: gix::hash::Kind = gix::hash::Kind::Sha1;
@@ -108,6 +116,32 @@ fn kind_of(g: &gix::Repository, id: ObjectId) -> Res<Option<Kind>> {
     Ok(g.try_find_header(id)?.map(|h| h.kind()))
 }
 
+/// What may be read here: everything `g` holds, or with a `fence`, what it holds too, and of what
+/// only `lent` packs add (`wider`: the view with them), what the fork's last scan reached (`reach`).
+#[derive(Clone, Copy)]
+struct Here<'a> {
+    g: &'a gix::Repository,
+    fence: Option<&'a gix::Repository>,
+    lent: Option<(&'a gix::Repository, &'a Judge)>,
+}
+
+impl Here<'_> {
+    fn has(self, id: ObjectId) -> bool {
+        match self.fence {
+            None => self.g.has_object(id),
+            Some(f) => f.has_object(id) || self.lent.is_some_and(|(wider, reach)| wider.has_object(id) && reach.holds(&id)),
+        }
+    }
+
+    /// The kind of an object named by id; None for one not stored, or held only where no reader may look.
+    fn kind_of(self, id: ObjectId) -> Res<Option<Kind>> {
+        if self.fence.is_some() && !self.has(id) {
+            return Ok(None);
+        }
+        kind_of(self.g, id)
+    }
+}
+
 /// The objects a request makes, each once, those stored already left out.
 #[derive(Default)]
 struct Fresh {
@@ -116,9 +150,9 @@ struct Fresh {
 }
 
 impl Fresh {
-    fn add(&mut self, g: &gix::Repository, kind: Kind, data: Vec<u8>) -> Res<ObjectId> {
+    fn add(&mut self, here: Here<'_>, kind: Kind, data: Vec<u8>) -> Res<ObjectId> {
         let id = gix::objs::compute_hash(SHA1, kind, &data)?;
-        if self.seen.insert(id) && !gix::objs::Exists::exists(&g.objects, &id) {
+        if self.seen.insert(id) && !here.has(id) {
             self.objects.push(Obj { kind, data, id });
         }
         Ok(id)
@@ -155,7 +189,7 @@ fn mode_of(mode: &str) -> Option<EntryKind> {
 
 /// A tree from `base` with `entries` laid over it: a path's entry replaced, or taken out when it has
 /// neither `sha` nor `content`. Nested paths make the trees on their way.
-fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown: Option<ObjectId>, fresh: &mut Fresh) -> Made<(ObjectId, Vec<ObjectId>)> {
+fn tree(here: Here<'_>, base: Option<String>, entries: Vec<Entry>, unknown: Option<ObjectId>, fresh: &mut Fresh) -> Made<(ObjectId, Vec<ObjectId>)> {
     if entries.len() > MAX_ENTRIES {
         return refused(format!("at most {MAX_ENTRIES} entries in one tree request"));
     }
@@ -165,8 +199,9 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown:
         Some(b) => {
             let id = id_of(b, "base_tree")?;
             // GitHub takes a commit here too, as its tree.
+            let g = here.g;
             let found = match g.try_find_object(id)? {
-                Some(o) if unknown != Some(id) && matches!(o.kind, Kind::Tree | Kind::Commit) => o.peel_to_tree().ok(),
+                Some(o) if unknown != Some(id) && here.has(id) && matches!(o.kind, Kind::Tree | Kind::Commit) => o.peel_to_tree().ok(),
                 _ => None,
             };
             let Some(t) = found else {
@@ -177,7 +212,7 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown:
         }
     };
     let mut kinds: HashMap<ObjectId, Option<Kind>> = HashMap::new();
-    let mut editor = Editor::new(root, &g.objects, SHA1);
+    let mut editor = Editor::new(root, &here.g.objects, SHA1);
     for e in entries {
         let at = components(&e.path)?;
         if e.sha.is_none() && e.content.is_none() {
@@ -193,7 +228,7 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown:
                 if matches!(mode, EntryKind::Tree | EntryKind::Commit) {
                     return refused(format!("content of {} needs a file's mode", e.path));
                 }
-                fresh.add(g, Kind::Blob, text.into_bytes())?
+                fresh.add(here, Kind::Blob, text.into_bytes())?
             }
             (Some(sha), _) => {
                 let id = id_of(&sha, "tree.sha")?;
@@ -206,7 +241,7 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown:
                 if let Some(want) = want {
                     let kind = match kinds.get(&id) {
                         Some(k) => *k,
-                        None => *kinds.entry(id).or_insert(kind_of(g, id)?),
+                        None => *kinds.entry(id).or_insert(here.kind_of(id)?),
                     };
                     if kind != Some(want) {
                         return refused(format!("tree.sha {sha} is not a valid {want}"));
@@ -219,7 +254,7 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown:
         };
         editor.upsert(at, mode, id)?;
     }
-    let made = editor.write(|t| -> Res<ObjectId> { fresh.add(g, Kind::Tree, bytes_of(t)?) });
+    let made = editor.write(|t| -> Res<ObjectId> { fresh.add(here, Kind::Tree, bytes_of(t)?) });
     Ok((made.map_err(|e| Fail::Broken(e.to_string().into()))?, names))
 }
 
@@ -234,8 +269,8 @@ fn unreached(g: &gix::Repository, ids: &[ObjectId], tips: &[ObjectId]) -> Option
 }
 
 /// `{key, object, tips?, strangers?, api}`: see the module's head.
-pub(crate) fn make(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
-    match made(cfg, repo, g, o) {
+pub(crate) fn make(cfg: &Cfg, repo: &str, g: &gix::Repository, fence: Option<&gix::Repository>, lent: Option<(&gix::Repository, &Judge)>, o: &Value) -> Res<Out> {
+    match made(cfg, repo, Here { g, fence, lent }, o) {
         Ok(v) => Ok(Out::Json(200, v)),
         Err(Fail::Refused(why)) => Ok(Out::Json(422, json!({"error": why}))),
         Err(Fail::Broken(e)) => Err(e),
@@ -250,7 +285,8 @@ struct Composed {
     fresh: Vec<Obj>,
 }
 
-fn compose(g: &gix::Repository, o: &Value) -> Made<Composed> {
+fn compose(here: Here<'_>, o: &Value) -> Made<Composed> {
+    let g = here.g;
     let ask: Ask = match serde_json::from_value(o.get("object").cloned().unwrap_or(Value::Null)) {
         Ok(a) => a,
         Err(e) => return refused(e.to_string()),
@@ -271,20 +307,20 @@ fn compose(g: &gix::Repository, o: &Value) -> Made<Composed> {
                     }
                 }
             };
-            (fresh.add(g, Kind::Blob, data)?, Kind::Blob, Vec::new())
+            (fresh.add(here, Kind::Blob, data)?, Kind::Blob, Vec::new())
         }
         Ask::Tree { base, entries } => {
-            let (id, names) = tree(g, base, entries, unknown, &mut fresh)?;
+            let (id, names) = tree(here, base, entries, unknown, &mut fresh)?;
             (id, Kind::Tree, names)
         }
         Ask::Commit { tree, parents, author, committer, message, signature } => {
             let tree = id_of(&tree, "tree")?;
-            if kind_of(g, tree)? != Some(Kind::Tree) {
+            if here.kind_of(tree)? != Some(Kind::Tree) {
                 return refused("Tree SHA does not exist");
             }
             let parents = parents.iter().map(|p| id_of(p, "parents")).collect::<Made<Vec<_>>>()?;
             for p in &parents {
-                if unknown == Some(*p) || kind_of(g, *p)? != Some(Kind::Commit) {
+                if unknown == Some(*p) || here.kind_of(*p)? != Some(Kind::Commit) {
                     return refused("Parent SHA does not exist or is not a commit object");
                 }
             }
@@ -299,14 +335,14 @@ fn compose(g: &gix::Repository, o: &Value) -> Made<Composed> {
                 message: message.into(),
                 extra_headers: signature.map(|s| (BString::from("gpgsig"), BString::from(s.trim_end()))).into_iter().collect(),
             };
-            (fresh.add(g, Kind::Commit, bytes_of(&commit)?)?, Kind::Commit, names)
+            (fresh.add(here, Kind::Commit, bytes_of(&commit)?)?, Kind::Commit, names)
         }
         Ask::Tag { tag, object, target, tagger, message } => {
             let id = id_of(&object, "object")?;
             let Ok(want) = Kind::from_bytes(target.as_bytes()) else {
                 return refused("type must be commit, tree, blob or tag");
             };
-            if unknown == Some(id) || kind_of(g, id)? != Some(want) {
+            if unknown == Some(id) || here.kind_of(id)? != Some(want) {
                 return refused(format!("object is not a valid {want}"));
             }
             if gix::validate::tag::name(tag.as_str().into()).is_err() {
@@ -320,14 +356,15 @@ fn compose(g: &gix::Repository, o: &Value) -> Made<Composed> {
                 message: message.into(),
                 signature: None,
             };
-            (fresh.add(g, Kind::Tag, bytes_of(&made)?)?, Kind::Tag, vec![id])
+            (fresh.add(here, Kind::Tag, bytes_of(&made)?)?, Kind::Tag, vec![id])
         }
     };
     Ok(Composed { id, kind, names, fresh: fresh.objects })
 }
 
-fn made(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Made<Value> {
-    let Composed { id, kind, names, fresh } = compose(g, o)?;
+fn made(cfg: &Cfg, repo: &str, here: Here<'_>, o: &Value) -> Made<Value> {
+    let Composed { id, kind, names, fresh } = compose(here, o)?;
+    let g = here.g;
     let stored = if fresh.is_empty() { Value::Null } else { api::store_objects(cfg, repo, o, &fresh)? };
     // `g` sees only the packs its request listed (`View`), never the one just stored: the answer
     // reads what was made from memory, over them.
@@ -412,9 +449,14 @@ mod tests {
         (r, g)
     }
 
+    /// Every object `g` holds may be named.
+    fn all(g: &gix::Repository) -> Here<'_> {
+        Here { g, fence: None, lent: None }
+    }
+
     /// Compose it, and give git the pack: the id, after git has checked every object strictly.
     fn kept(r: &Repo, g: &gix::Repository, o: Value) -> String {
-        let c = match compose(g, &o) {
+        let c = match compose(all(g), &o) {
             Ok(c) => c,
             Err(Fail::Refused(why)) => panic!("refused: {why}"),
             Err(Fail::Broken(e)) => panic!("broken: {e}"),
@@ -426,7 +468,7 @@ mod tests {
     }
 
     fn refusal(g: &gix::Repository, o: Value) -> String {
-        match compose(g, &o) {
+        match compose(all(g), &o) {
             Err(Fail::Refused(why)) => why,
             Err(Fail::Broken(e)) => panic!("broken: {e}"),
             Ok(c) => panic!("made {}", c.id),
@@ -448,7 +490,7 @@ mod tests {
         assert_eq!(bytes, run(&r.0, &["hash-object", "--stdin"], &[0, 255, 0, 255, 10]));
         assert_eq!(refusal(&g, json!({"object": {"kind": "blob", "content": "a*", "encoding": "base64"}})), "content is not valid Base64");
         // One already stored makes nothing.
-        let Ok(again) = compose(&g, &json!({"object": {"kind": "blob", "content": "one\n", "encoding": "utf-8"}})) else { panic!() };
+        let Ok(again) = compose(all(&g), &json!({"object": {"kind": "blob", "content": "one\n", "encoding": "utf-8"}})) else { panic!() };
         assert!(again.fresh.is_empty());
     }
 
@@ -539,12 +581,87 @@ mod tests {
         assert_eq!(asked(json!({"oid": head, "tips": [head], "old": first}))["forward"], true);
         assert_eq!(asked(json!({"oid": side, "tips": [side], "old": head}))["forward"], false);
         let child = |parent: &str| json!({"strangers": [parent], "tips": [head], "object": {"kind": "commit", "tree": tree, "parents": [parent], "author": who(), "committer": who(), "message": "m"}});
-        assert!(compose(&g, &child(&first)).is_ok());
+        assert!(compose(all(&g), &child(&first)).is_ok());
         assert_eq!(refusal(&g, child(&side)), refusal(&g, child(&"1".repeat(40))));
         // Nor is its tree had by naming it as the base.
         let over = |base: &str| json!({"strangers": [base], "tips": [head], "object": {"kind": "tree", "base": base, "entries": []}});
-        assert!(compose(&g, &over(&first)).is_ok());
-        assert!(compose(&g, &over(&tree)).is_ok());
+        assert!(compose(all(&g), &over(&first)).is_ok());
+        assert!(compose(all(&g), &over(&tree)).is_ok());
         assert_eq!(refusal(&g, over(&side)), refusal(&g, over(&"1".repeat(40))));
+    }
+
+    #[test]
+    fn what_only_a_fenced_pack_holds_is_not_here() {
+        let (r, fenced) = repo("fence");
+        // `g` holds all of `r` and a commit only a pack outside the fence holds: its blob, tree and commit.
+        let more = Repo(std::env::temp_dir().join(format!("make-{}-fence-more", std::process::id())));
+        run(&std::env::temp_dir(), &["clone", "-q", "--no-local", &r.0.to_string_lossy(), &more.0.to_string_lossy()], b"");
+        let blob = run(&more.0, &["hash-object", "-w", "--stdin"], b"set apart\n");
+        let inner = run(&more.0, &["mktree"], format!("100644 blob {blob}\tx\n").as_bytes());
+        let commit = run(&more.0, &["commit-tree", &inner, "-m", "apart"], b"");
+        let g = gix::open_opts(&more.0, gix::open::Options::isolated()).unwrap();
+        let here = Here { g: &g, fence: Some(&fenced), lent: None };
+        let head = run(&r.0, &["rev-parse", "HEAD"], b"");
+        let tree = run(&r.0, &["rev-parse", "HEAD^{tree}"], b"");
+        let readme = run(&r.0, &["rev-parse", "HEAD:README.md"], b"");
+        let none = "1".repeat(40);
+        let answer = |o: &Value| match compose(here, o) {
+            Err(Fail::Refused(why)) => Err(why),
+            Err(Fail::Broken(e)) => panic!("broken: {e}"),
+            Ok(c) => Ok(c.fresh.len()),
+        };
+        // Each id is answered as one that isn't stored, in the same words.
+        let absent = |ask: &dyn Fn(&str) -> Value, id: &str| {
+            let said = answer(&ask(id));
+            assert!(said.is_err(), "{id} was taken");
+            assert_eq!(said.map_err(|e| e.replace(id, &none)), answer(&ask(&none)));
+        };
+        let entry = |mode: &str, sha: &str| json!({"object": {"kind": "tree", "base": null, "entries": [{"path": "p", "mode": mode, "sha": sha}]}});
+        assert!(answer(&entry("100644", &readme)).is_ok());
+        absent(&|id| entry("100644", id), &blob);
+        absent(&|id| entry("040000", id), &inner);
+        let base = |b: &str| json!({"object": {"kind": "tree", "base": b, "entries": []}});
+        assert!(answer(&base(&tree)).is_ok());
+        absent(&base, &inner);
+        absent(&base, &commit);
+        let child = |tree: &str, parent: &str| json!({"object": {"kind": "commit", "tree": tree, "parents": [parent], "author": who(), "committer": who(), "message": "m"}});
+        assert!(answer(&child(&tree, &head)).is_ok());
+        absent(&|id| child(id, &head), &inner);
+        absent(&|id| child(&tree, id), &commit);
+        let tag = |object: &str, target: &str| json!({"object": {"kind": "tag", "tag": "v1", "object": object, "target": target, "tagger": who(), "message": "m"}});
+        assert!(answer(&tag(&head, "commit")).is_ok());
+        absent(&|id| tag(id, "blob"), &blob);
+        absent(&|id| tag(id, "commit"), &commit);
+        // Sent whole, it's stored again: what's made never rests on a pack set apart.
+        let inline = json!({"object": {"kind": "tree", "base": null, "entries": [{"path": "x", "mode": "100644", "content": "set apart\n"}]}});
+        assert_eq!(answer(&inline), Ok(2));
+        assert_eq!(compose(all(&g), &inline).map(|c| c.fresh.len()).ok(), Some(0));
+    }
+
+    #[test]
+    fn what_only_a_lent_pack_holds_is_here_only_where_the_fork_reached_it() {
+        let (r, fenced) = repo("lent");
+        // `g`: all of `r`, and two blobs only borrowed packs hold; the fork's last scan reached one.
+        let more = Repo(std::env::temp_dir().join(format!("make-{}-lent-more", std::process::id())));
+        run(&std::env::temp_dir(), &["clone", "-q", "--no-local", &r.0.to_string_lossy(), &more.0.to_string_lossy()], b"");
+        let own = run(&more.0, &["hash-object", "-w", "--stdin"], b"the fork's own\n");
+        let parents = run(&more.0, &["hash-object", "-w", "--stdin"], b"the parent's alone\n");
+        let g = gix::open_opts(&more.0, gix::open::Options::isolated()).unwrap();
+        let id = |h: &str| ObjectId::from_hex(h.as_bytes()).unwrap();
+        let judge = Judge::of_reach(&[id(&own)], &more.0.join("reach"));
+        let here = Here { g: &g, fence: Some(&fenced), lent: Some((&g, &judge)) };
+        let entry = |sha: &str| json!({"object": {"kind": "tree", "base": null, "entries": [{"path": "p", "mode": "100644", "sha": sha}]}});
+        let answer = |o: &Value| match compose(here, o) {
+            Err(Fail::Refused(why)) => Err(why),
+            Err(Fail::Broken(e)) => panic!("broken: {e}"),
+            Ok(c) => Ok(c.fresh.len()),
+        };
+        assert!(answer(&entry(&own)).is_ok());
+        let none = "1".repeat(40);
+        assert_eq!(answer(&entry(&parents)).map_err(|e| e.replace(&parents, &none)), answer(&entry(&none)));
+        assert!(answer(&entry(&parents)).is_err());
+        // Without the fork's reach, the lent packs are fenced whole.
+        let fenced_whole = Here { g: &g, fence: Some(&fenced), lent: None };
+        assert!(matches!(compose(fenced_whole, &entry(&own)), Err(Fail::Refused(_))));
     }
 }
