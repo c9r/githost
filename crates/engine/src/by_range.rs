@@ -11,6 +11,11 @@
 //!
 //! The answers are code.rs's, word for word. Whatever this can't answer the same way (an object
 //! it couldn't find or read, a path written unusually) it leaves to the fill, which answers it.
+//!
+//! A fetch with haves is read the same way (`upload_pack`): what a client a few commits behind lacks
+//! is a few thousand objects, near each other in the pack, read ahead a round of gets at a time
+//! (ranged.rs `Store::prefetch`). Before, it waited for every listed pack to be filled whole: on
+//! llvm, 40 s for a pack answered in 0.6 s once filled (githost.ai, 2026-12-17).
 
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
@@ -24,7 +29,7 @@ use crate::readable::{self, Judge, Readable};
 use crate::{Cfg, Res, Using, adopt_local, cached, reclaim};
 
 /// The actions read here when the cache doesn't hold every listed pack.
-pub(crate) const ACTIONS: [&str; 3] = ["blob", "blobs", "contents"];
+pub(crate) const ACTIONS: [&str; 4] = ["blob", "blobs", "contents", "log"];
 
 /// The most ranged gets one read makes: a path of a few trees and a blob, each down its delta
 /// chain, is tens. Past it (a pathological chain), the fill answers: one download, not minutes of
@@ -33,6 +38,11 @@ const MOST_GETS: usize = 2_000;
 
 /// `action` on `keys` by range → its answer, or None when the fill should answer it.
 pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[String]) -> Res<Option<Out>> {
+    // A page of history from commits named, all parents: a file's history (`path`, `cursor`) and a
+    // read at a `commit` fill.
+    if action == "log" && ["path", "cursor", "commit"].iter().any(|k| o.get(k).is_some()) {
+        return Ok(None);
+    }
     let started = std::time::Instant::now();
     // Held while it reads: no pack it lists is deleted or evicted under it.
     let _using = Using::new(cfg, repo);
@@ -57,6 +67,7 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
         "blob" => blob(&store, o),
         "blobs" => blobs(&store, o),
         "contents" => contents(&store, o),
+        "log" => log(&store, o).map(Some),
         _ => Ok(None),
     };
     let (gets, bytes) = store.cost();
@@ -68,6 +79,89 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
     let how = if out.is_some() { "by range" } else { "filled instead" };
     eprintln!("code {action} {repo}: {how}, packs opened in {opened:?}, {gets} gets of {bytes} bytes, {:?} in all", started.elapsed());
     Ok(out)
+}
+
+/// The most ranged gets one fetch makes. A fetch 145 commits behind on githost (2,258 objects)
+/// made 126, in rounds; past this, it's a client back after months, and the fill answers it.
+const FETCH_GETS: usize = 1_000;
+
+/// upload-pack of a fetch with haves on `keys`, by range → the request, unanswered, when the fill
+/// should answer it (main.rs `upload_pack_from`: anything but a fetch with haves, a pack past its
+/// bounds, a read that failed), before any byte of it is sent.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn upload_pack(cfg: &Cfg, repo: &str, keys: &[String], body: &[u8], v2: bool, tags: &str, not: Option<&str>, readable: Option<&Readable>, follow: bool, req: tiny_http::Request) -> Option<tiny_http::Request> {
+    let started = std::time::Instant::now();
+    // Held while it reads and answers: no pack it lists is deleted or evicted under it.
+    let _using = Using::new(cfg, repo);
+    // Rewritten since the list was read (as View::of skips them): what it alone held is gone.
+    let keys: Vec<String> = keys.iter().filter(|k| cached(cfg, repo, k) || !reclaim::tombstone(cfg, repo, k).exists()).cloned().collect();
+    let packs = match adopt_local(cfg, repo, &keys).and_then(|()| ranged::open(cfg, repo, &keys)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("upload-pack {repo}: packs not opened by range ({e}): filled instead");
+            return Some(req);
+        }
+    };
+    let judge = match readable.map(|r| Judge::of_packs(cfg, repo, &packs, r).map(|j| (j, r.ids.clone()))).transpose() {
+        Ok(j) => j,
+        Err(e) => {
+            eprintln!("upload-pack {repo}: readable not judged by range ({e}): filled instead");
+            return Some(req);
+        }
+    };
+    let opened = started.elapsed();
+    let gateway = ranged::Gateway(cfg);
+    let store = Store::new(packs, &gateway, &cfg.fill.1).most_gets(FETCH_GETS);
+    crate::upload_pack_from(cfg, &store, &crate::Objects::Range(&store, opened), repo, body, v2, tags, not, judge.as_ref(), follow, req)
+}
+
+/// Whether an upload-pack body says what the client has: only a fetch with haves is read by range.
+pub(crate) fn has_haves(body: &[u8]) -> bool {
+    body.windows(5).any(|w| w == b"have ")
+}
+
+/// A page of history (api.rs `log`), its commits read by range under the same caps: search's walk
+/// of a repository's history a page at a time (plat-git) filled the whole of it first, 40 s on
+/// llvm, and was then refused at the caps anyway. Commits lie together in a pack, newest first,
+/// so a page is a few gets read ahead.
+fn log(store: &Store, o: &Value) -> Res<Out> {
+    let caps = Counted { store, started: std::time::Instant::now(), read: 0.into(), hit: None.into() };
+    let page = api::log_page(&caps, store, o);
+    if let Some(cap) = caps.hit.get() {
+        let what = "listing this page of history";
+        eprintln!("{what}: over the {cap:?} cap after {} commits, {:?}, by range", caps.read.get(), caps.started.elapsed());
+        return Ok(Out::Json(422, crate::code::timeout_json(what, (cap, api::LOG_TIME, api::LOG_COMMITS, caps.read.get(), caps.started.elapsed()), api::LOG_ADVICE)));
+    }
+    Ok(Out::Json(200, Value::Array(page?)))
+}
+
+/// A store whose commit reads count against the log's caps (code.rs `Caps`, over the cache).
+struct Counted<'a> {
+    store: &'a Store<'a>,
+    started: std::time::Instant,
+    read: std::cell::Cell<usize>,
+    hit: std::cell::Cell<Option<crate::code::Cap>>,
+}
+
+impl gix::objs::Find for Counted<'_> {
+    fn try_find<'b>(&self, id: &gix::oid, buffer: &'b mut Vec<u8>) -> gix::Result<Option<gix::objs::Data<'b>>> {
+        let over = if self.started.elapsed() > api::LOG_TIME {
+            Some(crate::code::Cap::Time)
+        } else if self.read.get() >= api::LOG_COMMITS {
+            Some(crate::code::Cap::Commits)
+        } else {
+            None
+        };
+        if let Some(cap) = self.hit.get().or(over) {
+            self.hit.set(Some(cap));
+            return Err(gix::error::Message::from(format!("over the log's {cap:?} cap")).into());
+        }
+        let found = Live::find(self.store, id, buffer)?;
+        if found.as_ref().is_some_and(|d| d.kind == gix::objs::Kind::Commit) {
+            self.read.set(self.read.get() + 1);
+        }
+        Ok(found)
+    }
 }
 
 /// What a path at a commit names here.
