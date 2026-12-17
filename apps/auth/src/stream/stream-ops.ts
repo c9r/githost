@@ -8,7 +8,7 @@
 // Interleaving: delivery awaits the Tenant. Another request may record meanwhile, or deliver the
 // same events; the cursor only moves forward (ackThrough), and the Tenant answers a batch that
 // doesn't follow on with where to resend from, so overlap costs a call and nothing else.
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as TenantClient from "@githost/repo/tenant";
@@ -86,9 +86,18 @@ async function tryDelivery(
       { stream: { kind: "account", id: entity.accountId }, events },
     );
   } catch (error) {
+    // Its status, type and message in the line itself (errorText): a log that keeps an Error beside
+    // a string keeps only its stack, which says where but never what (githost/lead's stalled stream).
+    const what =
+      " to tenant t" +
+      String(homeOf(entity)) +
+      " at seq " +
+      String(before.acked + 1) +
+      ": " +
+      errorText(error);
     if (!(error instanceof HttpError) || error.status >= 500)
-      console.error("stream: delivery failed", error);
-    else console.error("stream: delivery refused", error.status, error.type);
+      console.error("stream: delivery failed" + what);
+    else console.error("stream: delivery refused" + what);
     return {
       result: "failed",
       carriesGrant,

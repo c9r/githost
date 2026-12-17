@@ -215,7 +215,13 @@ interface AgentKeyRepo {
    * owner's, whose Tenant wasn't asked.
    */
   readonly mayTakeAway: boolean | null;
-  readonly keys: readonly Keys.Given[];
+  readonly keys: readonly AgentKey[];
+}
+
+/** A key an agent was given, with who gave it by name. */
+interface AgentKey extends Keys.Given {
+  /** A person's login or an agent's `owner/name`; null for one the directory doesn't have now. */
+  readonly givenByLogin: string | null;
 }
 
 /**
@@ -733,6 +739,7 @@ const countedAs = (
 ): number => countsAs?.accountId ?? accountId;
 
 export type {
+  AgentKey,
   AgentKeyUses,
   AgentKeyRepo,
   KeyGrant,
