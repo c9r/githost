@@ -176,6 +176,34 @@ function onlyToAnthropic(githost: AgentGithost, spend: AgentSpend): AgentSpend {
   };
 }
 
+/** Which credential a spend answer gives: its source and name, never a value. */
+type CredentialSource =
+  | "codespace:CLAUDE_CODE_OAUTH_TOKEN"
+  | "codespace:ANTHROPIC_API_KEY"
+  | "operator-token"
+  | "claude-key";
+
+/**
+ * `spend`, with which credential it gives said in the log (source and name only, never a value), so whoever
+ * reads the engine's logs can tell an owner's codespace secret from the fallbacks (keys-lead, cs-2).
+ */
+function said(
+  of: AgentOf,
+  source: CredentialSource,
+  spend: AgentSpend,
+): AgentSpend {
+  if (spend.may)
+    console.log(
+      JSON.stringify({
+        event: "claude-credential",
+        agent: of.agentId,
+        owner: of.ownerId,
+        source,
+      }),
+    );
+  return spend;
+}
+
 /**
  * May this agent call Claude now, and with what key: asked before every call (`call`: a message's id,
  * which its budget is asked for) and every start, and
@@ -236,16 +264,22 @@ async function spendOf(
             name +
             " codespace secret: set it again",
         }
-      : from(
-          onlyToAnthropic(githost, {
-            may: true,
-            kind:
-              name === "CLAUDE_CODE_OAUTH_TOKEN" ||
-              SUBSCRIPTION_TOKEN.test(opened)
-                ? "token"
-                : "key",
-            key: opened,
-          }),
+      : said(
+          of,
+          name === "CLAUDE_CODE_OAUTH_TOKEN"
+            ? "codespace:CLAUDE_CODE_OAUTH_TOKEN"
+            : "codespace:ANTHROPIC_API_KEY",
+          from(
+            onlyToAnthropic(githost, {
+              may: true,
+              kind:
+                name === "CLAUDE_CODE_OAUTH_TOKEN" ||
+                SUBSCRIPTION_TOKEN.test(opened)
+                  ? "token"
+                  : "key",
+              key: opened,
+            }),
+          ),
         );
   }
   if (box === null) {
@@ -256,7 +290,13 @@ async function spendOf(
       token !== "" &&
       account === String(of.ownerId) &&
       part("ownerId") === of.ownerId
-      ? from(onlyToAnthropic(githost, { may: true, kind: "token", key: token }))
+      ? said(
+          of,
+          "operator-token",
+          from(
+            onlyToAnthropic(githost, { may: true, kind: "token", key: token }),
+          ),
+        )
       : {
           may: false,
           message: "This githost has no Claude token for this account's agents",
@@ -272,12 +312,16 @@ async function spendOf(
         message:
           "githost can't open the Claude key it was given: give it again",
       }
-    : from(
-        onlyToAnthropic(githost, {
-          may: true,
-          kind: SUBSCRIPTION_TOKEN.test(key) ? "token" : "key",
-          key,
-        }),
+    : said(
+        of,
+        "claude-key",
+        from(
+          onlyToAnthropic(githost, {
+            may: true,
+            kind: SUBSCRIPTION_TOKEN.test(key) ? "token" : "key",
+            key,
+          }),
+        ),
       );
 }
 
