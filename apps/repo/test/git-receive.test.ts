@@ -396,6 +396,7 @@ function fakeEngine(
       domain: {
         follow: async () => "unknown" as const,
         uploadPack: unused,
+        tail: unused,
         code: unused,
         importPack: unused,
         receivePack: async (_, head, pack) => {
@@ -3512,7 +3513,10 @@ describe("push hooks on a push", () => {
     });
     expect(calls.map((c) => c.path)).toEqual(["/pre-receive"]);
     expect(got.report.refs).toEqual([
-      { ref: "refs/heads/topic", error: "refused by hook no-secrets" },
+      {
+        ref: "refs/heads/topic",
+        error: "refused by hook no-secrets: a secret in x.env",
+      },
     ]);
     // The hook's logs, then its refusal (main's order).
     expect(got.report.messages).toEqual([
@@ -3557,7 +3561,7 @@ describe("push hooks on a push", () => {
         leaf,
       ),
     );
-    expect(got).toContain('"error":"refused: register.ts failed"');
+    expect(got).toContain('"error":"refused: register.ts failed: ');
     expect(got).toContain("the hooks timed out after 5 s");
   });
 
@@ -4358,6 +4362,7 @@ function importEngine(answer: (req: ImportRequest) => ImportResult): {
       domain: {
         follow: async () => "unknown" as const,
         uploadPack: unused,
+        tail: unused,
         code: unused,
         receivePack: unused,
         importPack: async (_, req) => {

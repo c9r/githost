@@ -53,6 +53,8 @@ void test("what landed since, by whom, most first; cards closed and sessions end
         run: {
           kind: "over",
           words: "stopped",
+          cause: "stopped",
+          next: "none",
           at: NOW - HOUR,
           detail: undefined,
         },
@@ -62,6 +64,8 @@ void test("what landed since, by whom, most first; cards closed and sessions end
         run: {
           kind: "over",
           words: "stopped",
+          cause: "stopped",
+          next: "none",
           at: NOW - 4 * HOUR,
           detail: undefined,
         },

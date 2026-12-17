@@ -65,7 +65,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [packs],
     subrequests: MAX_CONCAT_GETS,
     summary:
-      "The grant's packs back to back: one ranged R2 get a key, one a part of a parted pack, at most MAX_CONCAT_GETS.",
+      "The grant's packs back to back: one ranged R2 get a key, one a part of a parted pack, at most MAX_CONCAT_GETS. Framed, a clone's tail (POST /tail, at most MAX_TAIL_BYTES) follows the request and its entries the packs': no get of its own.",
   },
   {
     aspect: "packs",
@@ -141,16 +141,16 @@ const SERVICE_ROUTES: readonly Route[] = [
 ];
 
 const DOMAIN_ROUTES: readonly Route[] = [
-  ...(["receive-pack", "upload-pack", "warm", "import", "adopt"] as const).map(
-    (action): Route => ({
-      aspect: "engine",
-      method: "POST",
-      path: "/" + action,
-      accepts: [packs],
-      subrequests: FORWARD,
-      summary: "Forwarded to the repository's Container (FORWARD).",
-    }),
-  ),
+  ...(
+    ["receive-pack", "upload-pack", "tail", "warm", "import", "adopt"] as const
+  ).map((action): Route => ({
+    aspect: "engine",
+    method: "POST",
+    path: "/" + action,
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary: "Forwarded to the repository's Container (FORWARD).",
+  })),
   {
     aspect: "engine",
     method: "POST",

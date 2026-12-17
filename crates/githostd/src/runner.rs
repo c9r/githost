@@ -1752,8 +1752,12 @@ impl Runner {
             );
         }
         // The one-time "Enable Remote Control?" can't be asked of a session with no terminal, as
-        // `claude --bg` starts it; the owner said yes by opting the agent in.
+        // `claude --bg` starts it; the owner said yes by opting the agent in. Only in a container:
+        // on a person's own computer the state file is theirs, and so is the question, for every
+        // session they start there. `state_file` is githostd's own HOME's, which is the sessions'
+        // in a container (they run as githostd's user); a launch as another user would need its own.
         if s.agent.remote_control
+            && self.cfg.container.is_some()
             && let Err(e) = crate::trust::consent_to_remote_control(&crate::trust::state_file())
         {
             record(
@@ -2099,6 +2103,25 @@ impl Runner {
 
     fn at_capacity(&self) -> Res<()> {
         if self.running() >= self.cfg.capacity {
+            return Err(at_capacity(self.cfg.capacity));
+        }
+        Ok(())
+    }
+
+    /// For waking `session`: the others running, not counting it. One still marked running whose
+    /// process is gone (a container that started again holds its state but none of its processes)
+    /// would otherwise take its own place, and a runner of one session, as every container is,
+    /// would refuse to wake the only agent it has.
+    fn at_capacity_besides(&self, session: &str) -> Res<()> {
+        let others = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .values()
+            .filter(|s| s.state == "running" && s.session != session)
+            .count();
+        if others >= self.cfg.capacity {
             return Err(at_capacity(self.cfg.capacity));
         }
         Ok(())
@@ -2855,7 +2878,7 @@ impl Runner {
                 job.agent.login
             ));
         }
-        self.at_capacity()?;
+        self.at_capacity_besides(&session)?;
         self.check_disk()?;
         self.token_for(&session)?;
         // Said after what's unheard is noted: it's worked out again at each wake, never repeated.
@@ -4449,6 +4472,40 @@ mod tests {
         // Kept for a githostd started again in this container start.
         let again = adopt_login(&d.join("githostd"), &r.person);
         assert!(again.others && again.held.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_session_marked_running_whose_process_is_gone_can_still_be_woken() {
+        let d = std::env::temp_dir().join(format!("githostd-capacity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("githostd")).unwrap();
+        let cfg = Config {
+            capacity: 1,
+            ..Config::default()
+        };
+        let r = Runner::new(d.join("githostd"), cfg, "t", None);
+        let session = |id: &str, login: &str| -> Session {
+            serde_json::from_value(json!({
+                "session": id, "agent": { "login": login },
+                "native": { "id": "", "session_id": format!("n-{id}") }, "nonce": "n",
+                "workdir": d.join(id), "state": "running", "started": 0, "plugin": true
+            }))
+            .unwrap()
+        };
+        // A container started again: its state says running, and no process is.
+        r.with_state(|st| {
+            st.sessions.insert("s1".into(), session("s1", "o/a"));
+        });
+        assert!(r.at_capacity().is_err(), "a new session has no room");
+        assert!(r.at_capacity_besides("s1").is_ok(), "its own wake does");
+        r.with_state(|st| {
+            st.sessions.insert("s2".into(), session("s2", "o/b"));
+        });
+        assert!(
+            r.at_capacity_besides("s1").is_err(),
+            "another running session still takes the place"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

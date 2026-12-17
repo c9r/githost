@@ -61,6 +61,12 @@ interface EntryVal {
   } | null;
   /** The group's required checks at its head, as the queue weighs them; null before it's built. */
   readonly checks: GroupChecks | null;
+  /**
+   * Its group failed while the group ahead is still undecided (githost's, not GitHub's): groups are
+   * cumulative, so the failure may be the entry ahead's. It leaves once that one passes, and is
+   * rebuilt without it if it fails. GitHub's state stays UNMERGEABLE.
+   */
+  readonly waitingAhead: boolean;
 }
 
 /**

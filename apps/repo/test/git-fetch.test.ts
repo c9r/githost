@@ -230,6 +230,7 @@ function fakeEngine(
       importPack: () => Promise.reject(new Error("not a fetch")),
       code: () => Promise.reject(new Error("not a fetch")),
       follow: async () => "unknown" as const,
+      tail: () => Promise.reject(new Error("no tail asked")),
       uploadPack: async (_, head, request) => {
         calls.uploadPack.push({
           head,

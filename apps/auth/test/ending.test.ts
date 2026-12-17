@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   CAUSES,
+  endedOf,
   type EndingFacts,
   endingOf,
   folds,
@@ -277,6 +278,20 @@ void describe("ending: one cause over many agents", () => {
     assert.deepEqual(
       CAUSES.filter((c) => !folds(c)),
       ["stopped", "stop-unconfirmed", "retired", "revoked", "renewed"],
+    );
+  });
+});
+
+void describe("ending: who ended it", () => {
+  void it("a stop names who stopped it, never the next session's starter; a renewal names its starter", () => {
+    assert.equal(endedOf("stopped", "ada", "ines")?.why, "stopped by ada");
+    assert.equal(
+      endedOf("renewed", "ada", "ines")?.why,
+      "ended for a fresh session by ines",
+    );
+    assert.equal(
+      endedOf("renewed", "ada", null)?.why,
+      "ended for a fresh session by ada",
     );
   });
 });
