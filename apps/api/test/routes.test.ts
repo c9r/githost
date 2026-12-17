@@ -1900,6 +1900,18 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
     { title: "T" },
   ],
   [
+    "GET",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number/items",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1/items",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/users/:username/projectsV2/:project_number/views/:view_number/items",
+    "/api/v3/users/acceptance/projectsV2/1/views/1/items",
+    undefined,
+  ],
+  [
     "POST",
     "/api/v3/orgs/:org/projectsV2/:project_number/views",
     "/api/v3/orgs/acceptance/projectsV2/1/views",
@@ -3652,6 +3664,24 @@ const CASES: readonly Case[] = [
         },
       );
       expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/v3/user/sessions/:session_id/web-session",
+    name: "a session's browser sign-in link (docs/api/runners.md)",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: sessionAccount });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/user/sessions/" + SESSION + "/web-session",
+        { auth: "Bearer " + w.accounts.agent.token },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
       return w;
     },
   },
