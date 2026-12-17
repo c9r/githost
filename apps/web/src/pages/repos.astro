@@ -75,7 +75,7 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
     </section>
     <section aria-labelledby="recent-h" class="rp-recent">
       <div class="rp-recent-head"><h2 id="recent-h">Recent activity</h2><a href={activityPath()} class="rp-more">All activity</a></div>
-      <ActivityFeed initial={recent.events} cursor={recent.tail ?? ""} label="Latest events, newest first" empty="No activity yet." />
+      <ActivityFeed viewer={Astro.locals.me === null ? null : { name: Astro.locals.me.name, kind: Astro.locals.me.kind }} initial={recent.events} cursor={recent.tail ?? ""} label="Latest events, newest first" empty="No activity yet." />
     </section>
   </div>
 </Layout>

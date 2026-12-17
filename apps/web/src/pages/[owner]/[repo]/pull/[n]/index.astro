@@ -31,7 +31,7 @@ import SideSubscribe from "../../../../../components/collab/SideSubscribe.astro"
 import SideParticipants from "../../../../../components/collab/SideParticipants.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User } from "../../../../../lib/collab";
+import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview, type RequiredCheck, type User, heardBy } from "../../../../../lib/collab";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as MergeClient from "@githost/repo/merge-client";
@@ -212,7 +212,9 @@ const head = pull.head.sha ?? "";
 // Provenance (GET pull's sessions): whom each agent that pushed acts for, and the sessions of the
 // pushes to this branch, which say why.
 const owners = ownersOf(pull.provenance, [pull.user, ...comments.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)]);
-const sessions = pull.provenance?.sessions ?? [];
+// Only sessions with a link to show: one without (no URL, or one that isn't a URL) draws nothing,
+// and a heading over nothing reads as a fault.
+const sessions = (pull.provenance?.sessions ?? []).filter((x) => URL.canParse(x.url));
 // The head's checks (commitChecks: the first page, failing first, and the combined status), and
 // the base's required ones as the merge gate read them; past the page, the commit lists the rest.
 const headChecks = data.headChecks;
@@ -312,7 +314,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
               <MoreRow list="timeline" n={x.more.n} noun={["item", "items"]} href={x.more.href} kind={x.more.kind} tone="rail" />
             ) : ((it, chunk) =>
               it.k === "comment" ? (
-                <li {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={it.c.created_at !== null && ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
+                <li {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} heard={heardBy(it.c, Astro.locals.me?.name ?? null)} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={it.c.created_at !== null && ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                   actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                   editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                   deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined}

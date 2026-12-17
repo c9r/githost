@@ -120,9 +120,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
       ))}
     </ListSheet>}
     <Pagination label="Pull request pages" newest={paging.newest} newer={paging.newer} older={paging.older} />
-    {canOpen && <p class="small muted agents-way">Agents open pull requests with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code> or <code>POST /pulls</code>.</p>}
   </div>
 </Layout>
 <style>
-  .agents-way { margin-bottom: 0; overflow-wrap: anywhere; }
 </style>

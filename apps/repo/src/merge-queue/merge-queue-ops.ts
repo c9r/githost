@@ -1,6 +1,7 @@
 // The merge queue's ops (ported from the gateway's pulls/queue.ts). A base's entries are ordered by
 // seq; entry k's group is its head merged onto entry k-1's group (or the base's tip), built one at
-// a time; an entry lands when its group's required checks pass and it's first. Everything here is
+// a time; the first entries land together, as many as the rule's max_entries_to_merge (at most
+// MAX_LAND_TOGETHER a step), once each one's group passed its required checks. Everything here is
 // sync SQL over at most MAX_ENTRIES rows; the steps that call out (merge-queue/build and /land) go
 // through the queue's Path (plat-actors' MergePath) from the actor.
 //
@@ -31,6 +32,11 @@ import type * as Repo from "../repo/repo.ts";
 import * as MergeQueueSql from "./merge-queue-sql.ts";
 import type * as MergeQueue from "./merge-queue.ts";
 import type * as Path from "./merge-queue-path.ts";
+import {
+  LAND_SUBREQUESTS,
+  LAND_SUBREQUESTS_PER_ENTRY,
+  MAX_LAND_TOGETHER,
+} from "./queue-land.ts";
 import { STEP_STALL_MS } from "./queue-stall.ts";
 
 /** Failed builds of one group before its entry leaves (UNKNOWN_REMOVAL_REASON). */
@@ -80,6 +86,34 @@ function hasQueue(sql: Repo.Context["sql"], baseRef: string): boolean {
   return queueOf(sql, baseRef) !== null;
 }
 
+/** A group that passed its required checks: its entry may land (mergeable), or is landing (locked). */
+function passed(e: MergeQueue.Entry | undefined): boolean {
+  return e?.state === "mergeable" || e?.state === "locked";
+}
+
+/**
+ * Whether entry `i`, failed, broke its own group: it's first, or the group ahead of it passed. Groups
+ * are cumulative (each holds every entry ahead of it), so while the group ahead is undecided the
+ * failure may be that entry's: this one waits. It leaves (CI_FAILURE) once the group ahead passes,
+ * and is rebuilt without the entry ahead once that one fails and leaves, as on GitHub. A flaky failure
+ * of a group whose predecessor passed removes its entry the same way, as GitHub's does.
+ */
+function failedOwn(entries: readonly MergeQueue.Entry[], i: number): boolean {
+  return entries[i]?.state === "failed" && (i === 0 || passed(entries[i - 1]));
+}
+
+/** Whether entry `i` failed while the group ahead of it is undecided: it waits for that one. */
+function failedWaiting(
+  entries: readonly MergeQueue.Entry[],
+  i: number,
+): boolean {
+  return entries[i]?.state === "failed" && !failedOwn(entries, i);
+}
+
+function anyFailedOwn(entries: readonly MergeQueue.Entry[]): boolean {
+  return entries.some((_, i) => failedOwn(entries, i));
+}
+
 // ---- reading ----
 
 const API_STATE: Readonly<
@@ -119,6 +153,7 @@ function valOf(
   position: number,
   headline: { readonly title: string; readonly author: Repo.Actor } | undefined,
   checks: MergeQueue.GroupChecks | null,
+  waitingAhead: boolean,
 ): MergeQueue.EntryVal {
   return {
     number: e.number,
@@ -136,6 +171,7 @@ function valOf(
         ? { base: e.groupBase, head: e.groupHead, ref: e.groupRef }
         : null,
     checks,
+    waitingAhead,
   };
 }
 
@@ -147,15 +183,14 @@ function entryVal(
   const { sql } = access.context;
   const e = MergeQueueSql.selectEntry(sql, number);
   if (e === undefined) return null;
-  const position =
-    MergeQueueSql.selectBase(sql, e.base).findIndex(
-      (x) => x.number === number,
-    ) + 1;
+  const entries = MergeQueueSql.selectBase(sql, e.base);
+  const i = entries.findIndex((x) => x.number === number);
   return valOf(
     e,
-    position,
+    i + 1,
     IssuesSql.selectHeadlines(sql, [number]).get(number),
     groupChecksOf(sql, e, queueOf(sql, e.base)),
+    failedWaiting(entries, i),
   );
 }
 
@@ -233,7 +268,13 @@ function readQueue(
       q === null ? null : { ...q.config, requiredChecks: q.contexts },
     // Each built group's required checks: one probe per context, at most MAX_ENTRIES groups.
     entries: entries.map((e, i) =>
-      valOf(e, i + 1, headlines.get(e.number), groupChecksOf(sql, e, q)),
+      valOf(
+        e,
+        i + 1,
+        headlines.get(e.number),
+        groupChecksOf(sql, e, q),
+        failedWaiting(entries, i),
+      ),
     ),
   };
 }
@@ -493,31 +534,40 @@ function start(
 ): void {
   const { sql } = access.context;
   if (q === null) return; // the tick clears a queue whose rule went
-  if (entries.some((e) => e.state === "failed")) return; // the tick removes it first
+  if (anyFailedOwn(entries)) return; // the tick removes it first
   const first = entries[0];
   if (first === undefined) return;
   if (first.state === "mergeable") {
-    if (
-      MergeQueueSql.setState(
-        sql,
-        first.number,
-        first.gen,
-        "mergeable",
-        "locked",
-        now,
+    // The first entries whose groups passed land together, in one step that the first one's
+    // message carries (landAsks): each is locked, in order, while it lands.
+    let locked = 0;
+    for (const e of landRun(entries, q.config.maxMerge)) {
+      if (
+        !MergeQueueSql.setState(
+          sql,
+          e.number,
+          e.gen,
+          "mergeable",
+          "locked",
+          now,
+        )
       )
-    ) {
-      reshown(access, first.number, now);
+        break;
+      reshown(access, e.number, now);
+      locked += 1;
+    }
+    if (locked > 0)
       step(access, {
         type: "merge-queue/land",
         number: first.number,
         gen: first.gen,
       });
-    }
     return;
   }
   if (entries.some((e) => e.state === "building" || e.state === "locked"))
     return;
+  // Nothing builds behind a failure still to be judged: its entry leaves, or is rebuilt.
+  if (entries.some((e) => e.state === "failed")) return;
   const outstanding = entries.filter((e) => e.state !== "queued").length;
   if (outstanding >= Math.max(1, q.config.maxBuild)) return;
   const i = entries.findIndex((e) => e.state === "queued");
@@ -542,6 +592,25 @@ function start(
       gen: next.gen,
     });
   }
+}
+
+/**
+ * The first entries whose groups passed, in order, each built on the one ahead: what one landing
+ * step takes, at most the rule's max_entries_to_merge and MAX_LAND_TOGETHER.
+ */
+function landRun(
+  entries: readonly MergeQueue.Entry[],
+  maxMerge: number,
+): MergeQueue.Entry[] {
+  const most = Math.min(Math.max(1, maxMerge), MAX_LAND_TOGETHER);
+  const run: MergeQueue.Entry[] = [];
+  for (const e of entries) {
+    if (run.length >= most || e.state !== "mergeable") break;
+    const ahead = run.at(-1);
+    if (ahead !== undefined && e.groupBase !== ahead.groupHead) break;
+    run.push(e);
+  }
+  return run;
 }
 
 function step(
@@ -571,16 +640,19 @@ function nextDeadline(
   now: number,
 ): number | null {
   if (entries.length === 0) return null;
-  if (q === null || baseGone || entries.some((e) => e.state === "failed"))
-    return now;
+  if (q === null || baseGone || anyFailedOwn(entries)) return now;
   const times: number[] = [];
+  const first = entries[0];
   for (const e of entries) {
     if (e.state === "awaiting_checks" && e.checksAt !== null)
       times.push(e.checksAt + q.config.timeout * 60_000);
-    if ((e.state === "building" || e.state === "locked") && e.stepAt !== null)
+    // A landing stalls by its first entry: those locked behind it land in its step.
+    if (
+      (e.state === "building" || (e.state === "locked" && e === first)) &&
+      e.stepAt !== null
+    )
       times.push(e.stepAt + STEP_STALL_MS);
   }
-  const first = entries[0];
   if (
     first !== undefined &&
     q.config.minMerge > 1 &&
@@ -661,6 +733,8 @@ function built(
         access,
         [{ ref: groupRef, old: null, new: answer.oid }],
         { ...e.by, login: answer.login ?? e.by.login },
+        // Judged here, in the write's transaction: `onto` may have stopped being a root meanwhile.
+        answer.from,
       );
       MergeQueueSql.markBuilt(
         sql,
@@ -830,10 +904,15 @@ function tick(
     const q = queueOf(sql, base);
     const gone = RefsSql.select(sql, refOf(base)) === undefined;
     let removed = 0;
+    // One timeout a tick: its removal rebuilds every group behind it, each judged again on its own
+    // checks once rebuilt.
+    let timedOut = false;
     for (const listed of MergeQueueSql.selectBase(sql, base)) {
       if (removed >= TICK_PAGE) break;
       // Each removal requeues the groups behind it, so judge each entry as it stands now.
-      const e = MergeQueueSql.selectEntry(sql, listed.number);
+      const current = MergeQueueSql.selectBase(sql, base);
+      const i = current.findIndex((x) => x.number === listed.number);
+      const e = current[i];
       if (e === undefined) continue;
       const removal: Removal | null =
         q === null || gone
@@ -844,13 +923,14 @@ function tick(
                 : `${base} no longer has a merge queue`,
               by: null,
             }
-          : e.state === "failed"
+          : failedOwn(current, i)
             ? {
                 code: "CI_FAILURE",
                 detail: `required checks failed at ${(e.groupHead ?? e.head).slice(0, 8)}`,
                 by: null,
               }
-            : e.state === "awaiting_checks" &&
+            : !timedOut &&
+                e.state === "awaiting_checks" &&
                 e.checksAt !== null &&
                 e.checksAt + q.config.timeout * 60_000 <= now
               ? {
@@ -862,12 +942,19 @@ function tick(
       if (removal !== null) {
         remove(access, path, e.number, removal, now);
         removed += 1;
+        if (removal.code === "CI_TIMEOUT") timedOut = true;
       }
     }
     for (const listed of MergeQueueSql.selectBase(sql, base)) {
       // A removal above or in this loop resets the entries behind it: judge each as it is now.
       const e = MergeQueueSql.selectEntry(sql, listed.number);
       if (e === undefined || e.gen !== listed.gen || e.state !== listed.state)
+        continue;
+      // Locked behind the first entry, it lands in that one's step, which stalls (or not) for it.
+      if (
+        e.state === "locked" &&
+        MergeQueueSql.selectBase(sql, base)[0]?.number !== e.number
+      )
         continue;
       if (
         (e.state === "building" || e.state === "locked") &&
@@ -913,11 +1000,15 @@ function tick(
 
 // ---- landing ----
 
-/** merge-queue/land's ask: null when the step is stale. */
-function landAsk(
+/**
+ * merge-queue/land's asks: the first entry's (the message's, locked and first in its base), then each
+ * locked behind it in order, built on the one ahead, at most MAX_LAND_TOGETHER. Empty when the step is
+ * stale (the entry moved on).
+ */
+function landAsks(
   access: Repo.ContextAccess,
   ref: MergeQueue.StepRef,
-): Path.LandAsk | null {
+): Path.LandAsk[] {
   const { sql } = access.context;
   const first = MergeQueueSql.selectEntry(sql, ref.number);
   if (first?.gen !== ref.gen || first.state !== "locked") return [];
@@ -964,94 +1055,134 @@ const LANDING_SKIPS: ReadonlySet<Merge.BlockerRule> = new Set([
 ]);
 
 /**
- * Land after MergePath's prepare re-judged the enqueuer (`verdict`): in one transaction, the pull
- * is checked again (merged, head moved, the rule's reviews), the base compared with the group's base
- * (moved: every group rebuilds), and MergePath's apply moves it and records the merge.
+ * Land after MergePath's prepare re-judged each enqueuer (`verdicts`, one per ask, in order; it stops
+ * at the first refusal). In one transaction, each entry in turn: its pull checked again (merged, head
+ * moved, the rule's reviews), and MergePath's apply moves the base from the entry's group base, which
+ * is the group ahead's head, to its group's head, recording the merge. The first entry's base is
+ * compared with the branch: moved, every group rebuilds and nothing lands. An entry that may not land
+ * leaves, and those behind it, whose groups hold it, are rebuilt; one whose checks no longer pass stops
+ * the run there, and those behind it are released to land in a later step. A write that finds the
+ * base moved anyway throws, so the transaction lands none of them: never part of a run on a base it
+ * wasn't built on.
  */
 function land(
   access: Repo.ContextAccess,
   path: Path.Path,
-  ask: Path.LandAsk,
+  asks: readonly Path.LandAsk[],
   ref: MergeQueue.StepRef,
-  verdict: Path.LandVerdict,
+  verdicts: readonly Path.LandVerdict[],
   now: number,
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
     const { sql } = context;
-    const e = MergeQueueSql.selectEntry(sql, ref.number);
-    if (e?.gen !== ref.gen || e.state !== "locked") return;
-    const leave = (code: MergeQueue.Removal, detail: string): void => {
-      remove(access, path, e.number, { code, detail, by: null }, now);
-    };
-    const pull = PullsSql.selectRow(sql, e.number);
-    if (pull === undefined || pull.mergedAt !== null) {
-      leave("ALREADY_MERGED", "it was merged outside the queue");
-      return;
+    const first = MergeQueueSql.selectEntry(sql, ref.number);
+    if (first?.gen !== ref.gen || first.state !== "locked") return;
+    const base = first.base;
+    for (const [i, ask] of asks.entries()) {
+      const verdict = verdicts[i];
+      if (verdict === undefined) break;
+      const outcome = landOne(access, path, ask, verdict, i === 0, now);
+      if (outcome !== "landed") {
+        if (outcome === "waiting") return;
+        break;
+      }
     }
-    if (pull.headOid !== e.head) {
-      leave("UNKNOWN_REMOVAL_REASON", "its head changed");
-      return;
-    }
-    if (!verdict.ok) {
-      leave(
-        "BRANCH_PROTECTIONS",
-        `the enqueuer, who added it: ${verdict.reason}`,
-      );
-      return;
-    }
-    // The group's checks as they stand now: one that failed or reran since it passed holds it.
-    settle(access, e.number, now);
-    if (MergeQueueSql.selectEntry(sql, e.number)?.state !== "locked") {
-      schedule(access, e.base, now);
-      return;
-    }
-    // Judged as the enqueuer, with the role and bypass MergePath's can() answered just now.
-    const blockers = MergeOps.gate(
-      access,
-      { acting: verdict.acting, bypass: verdict.bypass },
-      e.number,
-    ).blockers.filter((b) => !LANDING_SKIPS.has(b.rule));
-    // Code owners not worked out for the base's new tip yet (the entry ahead just landed): wait
-    // for merge/compute, which lands it again (computed), rather than remove it.
-    if (
-      blockers.length > 0 &&
-      blockers.every(
-        (b) =>
-          b.rule === "require_code_owner_reviews" &&
-          b.reason === OWNERS_PENDING,
-      )
-    ) {
-      MergeOps.requestCompute(access, e.number, now);
-      return;
-    }
-    if (blockers.length > 0) {
-      leave("BRANCH_PROTECTIONS", blockers.map((b) => b.hint).join("; "));
-      return;
-    }
-    if (RefsSql.select(sql, refOf(e.base))?.oid !== ask.groupBase) {
-      invalidateFrom(access, path, e.base, null, now);
-      schedule(access, e.base, now);
-      return;
-    }
-    // The entry goes first, so the base's move finds the next group built on the new tip.
-    MergeQueueSql.deleteEntry(sql, e.number);
-    if (path.applyLand(access, ask) === "moved") {
-      throw new Error("the base moved inside the landing's transaction");
-    }
-    MergeOps.merged(access, e.number);
-    if (e.groupRef !== null) {
-      path.writeRefs(
-        access,
-        [{ ref: e.groupRef, old: ask.groupHead, new: null }],
-        e.enqueuer,
-        { kind: "readable" },
-        null,
-      );
-      CiDispatchOps.groupGone(access, e.groupRef, now);
-    }
-    schedule(access, e.base, now);
+    // Locked behind where the run stopped: back to wait for the next step, on its checks as they stand.
+    for (const e of MergeQueueSql.selectBase(sql, base))
+      if (
+        e.state === "locked" &&
+        MergeQueueSql.setState(
+          sql,
+          e.number,
+          e.gen,
+          "locked",
+          "mergeable",
+          null,
+        )
+      ) {
+        settle(access, e.number, now);
+        reshown(access, e.number, now);
+      }
+    schedule(access, base, now);
   });
+}
+
+/**
+ * One entry of a landing, inside its transaction: "landed"; "stopped" when it didn't (it left, or its
+ * checks no longer pass, or the base moved under the first); "waiting" when the first waits on code
+ * owners for the base's new tip (merge/compute lands it again, computed).
+ */
+function landOne(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  ask: Path.LandAsk,
+  verdict: Path.LandVerdict,
+  first: boolean,
+  now: number,
+): "landed" | "stopped" | "waiting" {
+  const { sql } = access.context;
+  const e = MergeQueueSql.selectEntry(sql, ask.number);
+  if (e?.state !== "locked" || e.groupHead !== ask.groupHead) return "stopped";
+  const leave = (code: MergeQueue.Removal, detail: string): "stopped" => {
+    remove(access, path, e.number, { code, detail, by: null }, now);
+    return "stopped";
+  };
+  const pull = PullsSql.selectRow(sql, e.number);
+  if (pull === undefined || pull.mergedAt !== null)
+    return leave("ALREADY_MERGED", "it was merged outside the queue");
+  if (pull.headOid !== e.head)
+    return leave("UNKNOWN_REMOVAL_REASON", "its head changed");
+  if (!verdict.ok)
+    return leave(
+      "BRANCH_PROTECTIONS",
+      `the enqueuer, who added it: ${verdict.reason}`,
+    );
+  // The group's checks as they stand now: one that failed or reran since it passed holds it.
+  settle(access, e.number, now);
+  if (MergeQueueSql.selectEntry(sql, e.number)?.state !== "locked")
+    return "stopped";
+  // Judged as the enqueuer, with the role and bypass MergePath's can() answered just now.
+  const blockers = MergeOps.gate(
+    access,
+    { acting: verdict.acting, bypass: verdict.bypass },
+    e.number,
+  ).blockers.filter((b) => !LANDING_SKIPS.has(b.rule));
+  // Code owners not worked out for the base's new tip yet (the entry ahead just landed): the first
+  // waits for merge/compute, which lands it again (computed), rather than leave; one behind it in a
+  // run stops it there, and lands from its own step.
+  if (
+    blockers.length > 0 &&
+    blockers.every(
+      (b) =>
+        b.rule === "require_code_owner_reviews" && b.reason === OWNERS_PENDING,
+    )
+  ) {
+    if (!first) return "stopped";
+    MergeOps.requestCompute(access, e.number, now);
+    return "waiting";
+  }
+  if (blockers.length > 0)
+    return leave("BRANCH_PROTECTIONS", blockers.map((b) => b.hint).join("; "));
+  // Only the first can find the base elsewhere: each after it is built on the head the one ahead just wrote.
+  if (first && RefsSql.select(sql, refOf(e.base))?.oid !== ask.groupBase) {
+    invalidateFrom(access, path, e.base, null, now);
+    return "stopped";
+  }
+  // The entry goes first, so the base's move finds the next group built on the new tip.
+  MergeQueueSql.deleteEntry(sql, e.number);
+  if (path.applyLand(access, ask) === "moved")
+    throw new Error("the base moved inside the landing's transaction");
+  MergeOps.merged(access, e.number);
+  if (e.groupRef !== null) {
+    path.writeRefs(
+      access,
+      [{ ref: e.groupRef, old: ask.groupHead, new: null }],
+      e.by,
+    );
+    CiDispatchOps.groupGone(access, e.groupRef, now);
+  }
+  return "landed";
 }
 
 // ---- what the rest of the Domain calls ----
@@ -1324,7 +1455,10 @@ export {
   settle,
   checksChanged,
   tick,
-  landAsk,
+  landAsks,
+  MAX_LAND_TOGETHER,
+  LAND_SUBREQUESTS_PER_ENTRY,
+  LAND_SUBREQUESTS,
   land,
   baseMoved,
   computed,

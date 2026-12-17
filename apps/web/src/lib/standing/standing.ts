@@ -40,6 +40,20 @@ export interface AgentNow {
   readonly actedAt: number | null;
 }
 
+/**
+ * Past this, words under a card read as an agent's last word rather than what it's doing now. A
+ * guess: agents at work say what they're on every hour or so, and someone back after a day read a
+ * 22-hour-old status about since-landed work as current (design-head, githost/program live).
+ */
+export const OLD_MS = 6 * 60 * 60 * 1000;
+
+/** Whether words said at `at` under a card may no longer hold: said before the card last changed, or long ago. */
+export const isOld = (
+  at: number,
+  changedAt: number | null,
+  now: number,
+): boolean => (changedAt !== null && at < changedAt) || now - at > OLD_MS;
+
 /** What standing reads of a card. */
 export interface BoardCard {
   readonly path: string;
@@ -329,6 +343,11 @@ export function countWords(
     readonly yours: boolean;
     /** What the page calls an agent. */
     readonly name: (agentId: number) => string;
+    /**
+     * Whom the first card is assigned to, as the page names them: when no status names the card, the
+     * lede says this rather than "nobody", which read as nobody working on it (design-head, live).
+     */
+    readonly assigned: readonly string[];
   },
 ): string | null {
   const { total, onFirst, other, unnamed, silent, notNow } = c;
@@ -370,13 +389,22 @@ export function countWords(
   ].filter((x) => x !== "");
   const lead =
     onFirst === 0
-      ? "Nobody has said they're on it yet."
+      ? assignedWords(opts.assigned)
       : `${capital(word(onFirst))} ${agents} ${all} agents ${onFirst === 1 ? "is" : "are"} on it.`;
   if (clauses.length === 0) return lead;
   const rest = listed(clauses);
   return onFirst === 0
     ? `${lead} ${capital(agents)} ${all} agents, ${rest}.`
     : `${lead} ${capital(rest)}.`;
+}
+
+/** The lede's first words when no status names the first card: whom it's assigned to, if anyone. */
+function assignedWords(assigned: readonly string[]): string {
+  if (assigned.length === 0) return "Nobody has said they're on it yet.";
+  const whom = listed(assigned);
+  if (assigned.length === 1)
+    return `It's assigned to ${whom}, who hasn't said they're on it.`;
+  return `It's assigned to ${whom}; ${assigned.length === 2 ? "neither" : "none"} has said they're on it.`;
 }
 
 /** "a", "a and b", "a, b, and c": each is a clause of its own. */

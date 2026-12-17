@@ -180,6 +180,22 @@ void describe("a kept tip removed for good", () => {
     return found;
   }
 
+  /**
+   * `blob`, named in a new tree by a writer, is answered exactly as an id nothing here holds: the
+   * same status, and the same words with the id in them.
+   */
+  async function absent(credential: string, blob: string): Promise<void> {
+    const named = async (sha: string): Promise<string> => {
+      const res = await call(credential, "POST", `${API}/git/trees`, {
+        tree: [{ path: "f", mode: "100644", type: "blob", sha }],
+      });
+      return `${String(res.status)} ${(await res.text()).replaceAll(sha, "<sha>")}`;
+    };
+    const nowhere = await named("1".repeat(40));
+    ok(nowhere.startsWith("422 "), nowhere);
+    strictEqual(await named(blob), nowhere);
+  }
+
   before(async () => {
     const port = await servePort("");
     base = `http://127.0.0.1:${String(port)}`;
@@ -298,14 +314,17 @@ void describe("a kept tip removed for good", () => {
     );
   });
 
-  void it("gives no clone or fetch what a force push took back while it's kept, before reclaim looks or after, and a restored commit to every clone", async () => {
-    // Before reclaim looks: every pack listed at the force push is marked, and the engine builds
-    // each clone from what the refs reach.
+  void it("advertises nothing a force push took back while it's kept, sets it apart once reclaim looks, and gives a restored commit to every clone", async () => {
+    // Before reclaim looks: every pack listed at the force push is marked as a move's, and what a
+    // kept tip reaches may be read by id by any reader (archived-refs.md, access.md "What a reader
+    // can be sent"), so a clone may stream the packs whole and contain the kept commits. No ref
+    // names them, and the clone is whole.
     const first = join(tmp, "kept-first");
     await git(tmp, "clone", "-q", gitUrl(null), first);
     await git(first, "fsck", "--strict");
+    const advertised = await git(first, "ls-remote", "origin");
     for (const sha of [secret, later])
-      await rejects(git(first, "cat-file", "-e", sha), "before reclaim");
+      ok(!advertised.includes(sha), "advertised before reclaim: " + sha);
 
     // Reclaim scans and splits what only the kept tips reach into a hidden pack, and no pack is
     // marked any more: clones stream from the stored packs again.
@@ -335,13 +354,52 @@ void describe("a kept tip removed for good", () => {
     await git(split, "fsck", "--strict");
     for (const sha of [secret, later])
       await rejects(git(split, "cat-file", "-e", sha), "after the split");
-    await git(first, "fetch", "-q", "origin");
+    await git(split, "fetch", "-q", "origin");
     for (const sha of [secret, later])
-      await rejects(git(first, "cat-file", "-e", sha), "in a fetch");
+      await rejects(git(split, "cat-file", "-e", sha), "in a fetch");
     // Kept, it's still served by its id, to be restored.
     strictEqual(
       (await call(ada, "GET", `${API}/commits/${later}`)).status,
       200,
+    );
+    // Named in a tree it's made, as a read by id gives it, and a ref at a commit of that tree reaches
+    // into the hidden pack: the write marks it, so every clone still gets the whole of what it reaches.
+    const notes = await git(old, "rev-parse", later + ":notes.txt");
+    const tree = await did(bob, "POST", `${API}/git/trees`, {
+      tree: [{ path: "notes.txt", mode: "100644", type: "blob", sha: notes }],
+    });
+    const made = await did(bob, "POST", `${API}/git/commits`, {
+      message: "notes again",
+      tree: field(tree, "sha"),
+      parents: [clean],
+    });
+    const pointed = await call(bob, "POST", `${API}/git/refs`, {
+      ref: "refs/heads/notes",
+      sha: field(made, "sha"),
+    });
+    strictEqual(pointed.status, 201, await pointed.text());
+    const marked = await did(ada, "GET", state);
+    const packs = field(marked, "packs");
+    ok(
+      Array.isArray(packs) &&
+        packs.some(
+          (p) => field(p, "hidden") === true && field(p, "marked") === true,
+        ),
+      "a hidden pack marked: " + JSON.stringify(marked),
+    );
+    const named = join(tmp, "kept-named");
+    await git(tmp, "clone", "-q", gitUrl(null), named);
+    await git(named, "fsck", "--strict");
+    await git(named, "cat-file", "-e", notes);
+    await git(named, "push", "-q", gitUrl(ada), ":refs/heads/notes");
+    const notesKept = await did(ada, "GET", list + "?ref=refs/heads/notes");
+    deepStrictEqual(
+      await did(
+        ada,
+        "DELETE",
+        `${list}?archive=${encodeURIComponent(String(field(notesKept, 0, "name")))}`,
+      ),
+      { removed: 1 },
     );
 
     // Restored to a branch: the hidden packs are marked, so the engine builds the clone, whole. (The
@@ -380,6 +438,9 @@ void describe("a kept tip removed for good", () => {
     strictEqual((await call(null, "DELETE", at)).status, 401);
     strictEqual((await call(bob, "DELETE", at)).status, 403, "a writer");
     deepStrictEqual(await did(ada, "DELETE", at), { removed: 1 });
+    // Named by id once it's removed, it's answered as never stored, before the rewrite or after.
+    const password = await git(old, "rev-parse", secret + ":password.txt");
+    await absent(bob, password);
     deepStrictEqual(await did(ada, "GET", list + "?ref=refs/heads/main"), []);
 
     const asked = Date.now();
@@ -431,6 +492,8 @@ void describe("a kept tip removed for good", () => {
       "not:refs/archive/not",
     );
     await rejects(pushed, "a ref was refused");
+    // What only the refused ref reached is answered as never stored, to a writer naming it by id.
+    await absent(ada, await git(work, "rev-parse", turnedAway + ":not"));
     const clone = join(tmp, "after-refusal");
     await git(tmp, "clone", "-q", gitUrl(null), clone);
     await git(clone, "cat-file", "-e", landed);

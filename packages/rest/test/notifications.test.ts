@@ -20,6 +20,7 @@ import {
 } from "../src/notifications.ts";
 import { cursorOf } from "../src/page.ts";
 import {
+  AGENT,
   DELIVERY,
   INBOX_NEXT,
   MESSAGE_THREAD,
@@ -27,6 +28,7 @@ import {
   MUTED_AT,
   ORIGIN,
   SECRET_ERROR,
+  STRANGER,
   THREAD,
   WEB,
   mona,
@@ -211,37 +213,106 @@ void describe("takeDelivery", () => {
 
   void it("says what the caller's token or grant keeps from it, and nothing when that's nothing", async () => {
     const { deps } = world(mona);
-    const none = await namedDelivery(deps, { delivery: null });
+    const none = await namedDelivery(deps, { delivery: null }, MONA);
     assert.deepEqual(none, { delivery: null });
-    const some = await namedDelivery(deps, {
-      delivery: null,
-      withheld: ["issues"],
-    });
+    const some = await namedDelivery(
+      deps,
+      { delivery: null, withheld: ["issues"] },
+      MONA,
+    );
     assert.deepEqual(some, { delivery: null, withheld: ["issues"] });
   });
 
   void it("names the retired agent a line was meant for", async () => {
     const { deps } = world(mona);
-    const { delivery } = await namedDelivery(deps, {
-      delivery: {
-        deliveryId: DELIVERY,
-        threads: [
-          {
-            ...MESSAGE_THREAD,
-            retiredMentionId: MESSAGE_THREAD.actor?.accountId ?? 0,
-          },
-          MESSAGE_THREAD,
-        ],
-        more: 0,
-        leaseUntil: 0,
+    const { delivery } = await namedDelivery(
+      deps,
+      {
+        delivery: {
+          deliveryId: DELIVERY,
+          threads: [
+            {
+              ...MESSAGE_THREAD,
+              retiredMentionId: MESSAGE_THREAD.actor?.accountId ?? 0,
+            },
+            MESSAGE_THREAD,
+          ],
+          more: 0,
+          leaseUntil: 0,
+        },
       },
-    });
+      MONA,
+    );
     assert.deepEqual(
       delivery?.lines.map((l) =>
         "retired_mention" in l ? l.retired_mention.login : null,
       ),
       ["mona/helper", null],
     );
+  });
+
+  void it("quotes what was written, each by its own author, and the passage that names the reader", async () => {
+    const { deps } = world(mona);
+    const passage = "@mona can you check the parser first?";
+    const { delivery } = await namedDelivery(
+      deps,
+      {
+        delivery: {
+          deliveryId: DELIVERY,
+          threads: [
+            {
+              ...THREAD,
+              reason: "mention",
+              change: {
+                // Every actor in the net change: never a comment's author.
+                by: [STRANGER, AGENT],
+                items: [
+                  { kind: "comments", count: 2 },
+                  { kind: "mentioned" },
+                  {
+                    kind: "wrote",
+                    what: "comment",
+                    id: 12,
+                    by: AGENT,
+                    at: 2_000,
+                    words: "Done. " + passage.slice(0, 10),
+                    more: true,
+                    passages: [passage],
+                  },
+                  {
+                    kind: "wrote",
+                    what: "comment",
+                    id: 11,
+                    by: STRANGER,
+                    at: 1_000,
+                    words: "Looks fine to me.",
+                    more: false,
+                    passages: [],
+                  },
+                ],
+                text: "2 comments, mentioned you",
+              },
+            },
+          ],
+          more: 0,
+          leaseUntil: 0,
+        },
+      },
+      MONA,
+    );
+    const line = delivery?.lines[0];
+    assert.ok(line !== undefined && "said" in line);
+    assert.equal(line.tier, "ready_for_you");
+    // What was written names its authors: the line's "by" doesn't.
+    assert.equal(line.change, "2 comments, mentioned you");
+    assert.deepEqual(
+      line.said.map((w) => [w.author, w.quote, w.more, w.mentions_you]),
+      [
+        ["stranger", "Looks fine to me.", false, false],
+        ["mona/helper", passage, true, true],
+      ],
+    );
+    assert.match(line.said[0]?.url ?? "", /#issuecomment-11$/);
   });
 
   void it("acks a delivery by the id it gave", async () => {

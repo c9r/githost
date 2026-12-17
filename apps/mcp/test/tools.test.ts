@@ -1255,6 +1255,7 @@ function repoAnswer(s: Sent): Answer {
         head: textOr(at(s.body, "expectedHead"), HEAD),
         group: null,
         checks: null,
+        waitingAhead: false,
       } satisfies MergeQueue.EntryVal,
     };
   if (
@@ -1505,6 +1506,14 @@ const SINCE: Tenant.Status.Since = {
       title: "Carriers drop on retry",
       head: null,
     },
+    {
+      at: Date.UTC(2026, 11, 3, 3),
+      repoId: 501,
+      kind: "releases.published",
+      subject: { kind: "release", id: "12" },
+      title: null,
+      head: null,
+    },
   ],
   more: false,
   retainedSince: 0,
@@ -1525,6 +1534,7 @@ const SCOUT_FAILED: Tenant.Feed.AgentStats = {
     why: "start",
     until: null,
     detail: "git clone: could not read from remote repository",
+    by: null,
     at: Date.UTC(2026, 11, 16, 9),
   },
 };
@@ -4071,6 +4081,7 @@ describe("the supervisor tools", () => {
                 next: null,
                 retainedSince: 0,
                 unheard: null,
+                latest: null,
               } satisfies Tenant.Timeline.Page,
             }
           : tenantAnswer(s),
@@ -4207,6 +4218,7 @@ describe("the supervisor tools", () => {
       next: "1.1.1.1",
       retainedSince: 0,
       unheard: null,
+      latest: null,
     };
     // With a kind newer than this tool among them: off Timeline.Event on purpose, as a newer Tenant
     // would send it.
@@ -5356,6 +5368,12 @@ describe("status_since", () => {
           kind: "issues.opened",
           number: 9,
           title: "Carriers drop on retry",
+        },
+        // A release's id isn't a number anyone names it by: the plugin would call it "issue #12".
+        {
+          at: "2026-12-03T03:00:00.000Z",
+          repo: "mona/kiosk",
+          kind: "releases.published",
         },
       ],
       more: false,

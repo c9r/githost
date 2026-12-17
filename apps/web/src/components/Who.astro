@@ -11,11 +11,14 @@
  * always labeled "imported", with the plain outlined letter of a name that's nobody's: never a
  * creature, so it doesn't read as an agent that worked here (design-head).
  *
+ * Whom an agent acts for follows its name ("builder-7 for ines") only where it isn't obvious: not in
+ * ines's own repositories, nor to ines or her agents (#392).
+ *
  * @example <Who name="builder-7" kind="agent" showKind />
  * @example <Who name="rhea" kind="user" link={false} />
  */
 import type { Kind } from "../lib/api";
-import { accountPath, agentShown, profilePath } from "../lib/format";
+import { accountPath, agentShown, ownerObvious, profilePath } from "../lib/format";
 import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 interface Props {
@@ -32,15 +35,23 @@ interface Props {
   saidFor?: string | undefined;
   /** Draw the mark. Off where the row already leads with the identity's critter (People). Default true. */
   mark?: boolean;
+  /**
+   * Where the agent acted ("owner/name", or an owner): whom it acts for goes unsaid when it's that
+   * owner (lib/format.ts ownerObvious). Default: the page's own repository owner, if it has one.
+   */
+  where?: string | undefined;
 }
-const { name, kind, link: linkProp = true, showKind = false, size = 20, forWhom, saidFor, mark = true } = Astro.props;
+const { name, kind, link: linkProp = true, showKind = false, size = 20, forWhom: forProp, saidFor, mark = true, where = Astro.params.owner } = Astro.props;
 // Profiles need an account: signed out, a name is text.
 const link = linkProp && Astro.locals.me !== null;
 const imported = kind === "imported";
 const agent = kind === "agent" || kind === "Bot";
 // With whom it acts for said after it, an agent reads by its own name: "builder-1 for ada", not
 // "ada/builder-1 for ada". The link and its title keep the full name.
-const owner = forWhom ?? saidFor;
+// Whom it acts for is said only where it isn't obvious (lib/format.ts ownerObvious); obvious or not,
+// the name drops their prefix: "plat-record", never "githost/plat-record", in githost's repositories.
+const forWhom = forProp !== undefined && ownerObvious(forProp, where, Astro.locals.me) ? undefined : forProp;
+const owner = forProp ?? saidFor;
 const shown = agent ? agentShown(name, owner) : name;
 ---
 <span class:list={["who", agent && "who-agent"]}>

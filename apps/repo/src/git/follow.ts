@@ -56,7 +56,7 @@ export function flightPrefix(repo: string, hash: string): string {
  * Part n's R2 key: a flight's parts lie under its own `flights/` prefix; a cover's are lasting pack
  * objects, under `packs/` as every stored pack is (packstore.ts packKey, concat's readStored).
  */
-export function partKey(prefix: string, n: number): string {
+export function partKey(prefix: string, n: number | "end"): string {
   return prefix.startsWith("flights/")
     ? `${prefix}/${String(n)}`
     : `packs/${prefix}/${String(n)}`;
@@ -162,7 +162,8 @@ export function followAnswer(
   framing: Framing,
 ): ReadableStream<Uint8Array> {
   const parts = follow(f);
-  const began = Date.now();
+  const clock = f.now ?? Date.now;
+  const began = clock();
   /** The last count said, so `done` closes the line git keeps rewriting; undefined while none was. */
   let said: number | undefined;
   let packed = false;
@@ -176,8 +177,18 @@ export function followAnswer(
             return c.close();
           }
           if (!(r.value instanceof Uint8Array)) {
-            // git's Worker gives an empty progress line as a keepalive.
-            if ("alive" in r.value) return c.enqueue(framing.progress(""));
+            // Nothing new for KEEPALIVE_MS. Before the engine has counted anything (a cover or a
+            // pack still in its gate, or counting a large repository's first commits), git hears
+            // how long it has waited, as git-routes' own wait lines tick; once it counts, the count
+            // says it's alive, and git's Worker gives an empty line as a keepalive.
+            if ("alive" in r.value)
+              return c.enqueue(
+                framing.progress(
+                  said === undefined && !packed
+                    ? `githost: waiting for the pack to be built, ${String(Math.round((clock() - began) / 1000))} s so far\r`
+                    : "",
+                ),
+              );
             if ("filling" in r.value) {
               const f = r.value.filling;
               return c.enqueue(
@@ -200,7 +211,7 @@ export function followAnswer(
             if (framing.timed === true)
               c.enqueue(
                 framing.progress(
-                  `githost: first pack byte ${((Date.now() - began) / 1000).toFixed(1)} s after the engine's answer\n`,
+                  `githost: first pack byte ${((clock() - began) / 1000).toFixed(1)} s after the engine's answer\n`,
                 ),
               );
             c.enqueue(framing.pack);
@@ -326,6 +337,35 @@ async function* follow(
     return f.bucket.get(key(n));
   };
 
+  /** Whether R2 has been asked for the flight's end object. */
+  let endLooked = false;
+
+  /** The flight's end object, if it has one: counted as a part's read is. */
+  const endObject = async (): Promise<End | undefined> => {
+    if (gets >= PARTS_MAX + PART_LOOKS)
+      throw new FollowError(
+        `the pack's parts took more than ${String(PARTS_MAX + PART_LOOKS)} reads`,
+      );
+    gets++;
+    const got = await f.bucket.get(partKey(f.prefix, "end"));
+    if (got === null) return undefined;
+    const told: unknown = await got.json().catch(() => undefined);
+    const total: unknown = Reflect.get(Object(told), "total");
+    const trailer: unknown = Reflect.get(Object(told), "trailer");
+    const parts: unknown = Reflect.get(Object(told), "parts");
+    if (
+      !count(total) ||
+      typeof trailer !== "string" ||
+      !/^[0-9a-f]{40}$/.test(trailer) ||
+      !count(parts) ||
+      parts < 1 ||
+      parts > PARTS_MAX ||
+      parts <= stored
+    )
+      throw new FollowError("the pack's end object doesn't add up");
+    return { total, trailer, parts };
+  };
+
   /** One event: from the follow, opened again when it's cut, or from R2 once it's unknown. */
   const take = async (): Promise<Event> => {
     const t0 = now();
@@ -383,6 +423,14 @@ async function* follow(
     const n = stored + 1;
     const got = await get(n);
     if (got === null) {
+      // A flight built in memory ends with a part whose size wasn't known when it began, so its
+      // object has no total or trailer: its end is `<prefix>/end` (eng-flight's /11). Looked for
+      // once, at the first part not there, as one of the reads `get` counts.
+      if (!endLooked) {
+        endLooked = true;
+        const told = await endObject();
+        if (told !== undefined) return { kind: "end", end: told };
+      }
       misses++;
       if (misses >= PART_LOOKS)
         throw new FollowError("the engine no longer has this pack's build");

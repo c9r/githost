@@ -42,6 +42,7 @@ import {
   type ReclaimMessage,
   type SwapMessage,
 } from "./jobs.ts";
+import * as CoverOps from "./cover-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import { visibleQueries } from "./readable-ops.ts";
 import type * as Packs from "./packs.ts";
@@ -238,6 +239,10 @@ function noteHidden(
 function noteExpired(sql: SqlStorage, now: number): void {
   PacksSql.markUnknown(sql, "all");
   noteMarked(sql, now);
+  // A clone's cover outlives a deletion (cover-ops keptCounts): it may hold what only the kept tips
+  // taken out reached, which no reader may be given now, and no ref_log row says which. Dropped,
+  // before the next clone could stream it (rev-auth).
+  CoverOps.dropAll(sql, "kept tips taken out for good", now);
 }
 
 /** Packs were marked: a scan that copied its roots before now may not clear them, and one is due. */
@@ -788,7 +793,11 @@ function swapRewrite(
   const unsplit = collect?.kept !== undefined && value.kept === undefined;
   if (value.objects > 0) {
     PacksSql.replaceInPlace(sql, pick, value, kept !== null);
-    if (unsplit) PacksSql.markUnknown(sql, "all");
+    if (unsplit) {
+      PacksSql.markUnknown(sql, "all");
+      // In doubt what the output holds: no cover vouches for it either (rev-auth).
+      CoverOps.dropAll(sql, "a rewrite in doubt of what it kept", now);
+    }
   } else {
     PacksSql.deletePack(sql, pick);
     PacksSql.insertGarbage(sql, value.key, "the rewrite kept nothing", now);

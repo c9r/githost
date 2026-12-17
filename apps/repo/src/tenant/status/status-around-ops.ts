@@ -119,6 +119,21 @@ function around(access: Tenant.ContextAccess): Status.Around {
 const NOT_ACTS: readonly string[] = ["overlap.found"];
 
 /**
+ * What an agent's own acts are about: a ref it pushed, an issue or pull request it opened, changed or
+ * merged, and a comment or review it wrote. Anything else in its activity is githost's work done in
+ * its name: a push's workflow runs, jobs, check runs and suites carry the pusher as their actor, and
+ * listing them told agents they had "queued issue #1215" (githost#80).
+ */
+const ACTS_ABOUT: readonly string[] = [
+  "ref",
+  "issue",
+  "pull",
+  "issue-comment",
+  "review",
+  "review-comment",
+];
+
+/**
  * What an act was about, as the agent would name it. A comment's or a review's own subject is its
  * id, which nobody names it by; the issue or pull request it's on is in the payload (`issue` for a
  * comment, with `isPull`; `pull` for a review and a comment on the diff).
@@ -169,6 +184,7 @@ function since(access: Tenant.ContextAccess, now: number): Status.Since {
     null,
     Status.MAX_SINCE + 1,
     NOT_ACTS,
+    ACTS_ABOUT,
   );
   return {
     own,

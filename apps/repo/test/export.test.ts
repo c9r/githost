@@ -558,6 +558,64 @@ describe("RepoService /export", () => {
     expect((await call(r.name, "GET", "/" + kept.id)).status).toBe(200);
   });
 
+  it("pages a large table whole, each page valid JSON, cut by rows and by bytes, with writes going on (r112, 2026-12-17)", async () => {
+    const r = await repository("private");
+    const ROWS = 12_000;
+    const oid = (i: number): string => i.toString(16).padStart(40, "0");
+    // Half small rows, half carrying ~2 KB of text that JSON has to escape: quotes, backslashes, control
+    // characters, multi-byte and astral characters, so pages are cut by PAGE_BYTES as well as PAGE_ROWS.
+    const awkward = '"\\\n\t\u0000é漢字🙂,null,'.repeat(80);
+    await sql(r.repoId, (s) => {
+      for (let i = 1; i <= ROWS; i++)
+        s.exec(
+          "INSERT INTO commit_pushes (oid, agent_id, seq, at, session, ref, act) VALUES (?, ?, ?, ?, ?, ?, 0)",
+          oid(i),
+          i % 3 === 0 ? null : i,
+          i,
+          i * 1000,
+          i % 2 === 0 ? null : "a" + String(i),
+          i > ROWS / 2 ? awkward + String(i) : null,
+        );
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    expect(m.tables.find((t) => t.name === "commit_pushes")?.rows).toBe(ROWS);
+    // After the moment: a change to a row ahead of every page, one removed, one added.
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "UPDATE commit_pushes SET session = 'changed' WHERE oid = ?",
+        oid(ROWS - 1),
+      );
+      s.exec("DELETE FROM commit_pushes WHERE oid = ?", oid(ROWS - 2));
+      s.exec(
+        "INSERT INTO commit_pushes (oid, seq, at, act) VALUES (?, 0, 0, 0)",
+        oid(ROWS + 1),
+      );
+    });
+    type Page = { columns: string[]; rows: unknown[][]; next: number | null };
+    const seen: string[] = [];
+    let pages = 0;
+    let after: number | null = 0;
+    while (after !== null) {
+      const res = await call(
+        r.name,
+        "GET",
+        `/${m.id}/tables/commit_pushes?after=${String(after)}`,
+      );
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      // Parsed from the bytes as served, not through res.json().
+      const page = JSON.parse(text) as Page;
+      expect(page.rows.length).toBeGreaterThan(0);
+      for (const row of page.rows) seen.push(String(row[0]));
+      if (page.next !== null) expect(page.next).toBeGreaterThan(after);
+      after = page.next;
+      pages++;
+    }
+    // Every row of the moment once, in order, as it was: none added after it, the changed and removed ones whole.
+    expect(seen).toEqual(Array.from({ length: ROWS }, (_, i) => oid(i + 1)));
+    expect(pages).toBeGreaterThan(Math.ceil(ROWS / 5000));
+  });
+
   it("counts in people only ids an account can have: every one counted is served (plain-actions, 2026-12-17)", async () => {
     const r = await repository("private");
     await sql(r.repoId, (s) => {

@@ -14,6 +14,8 @@ import {
   type BoardCard,
   type Count,
   type NamedIssue,
+  isOld,
+  OLD_MS,
 } from "../src/lib/standing/standing.ts";
 import type { Sessions } from "../src/lib/standing/run.ts";
 
@@ -190,7 +192,9 @@ void test("words from a session that's over, or one the agent has left for anoth
         agentId: 2,
         run: {
           kind: "over",
-          words: "its runner was lost",
+          words: "lost contact with its machine",
+          cause: "machine-lost",
+          next: "restart",
           at: NOW,
           detail: undefined,
         },
@@ -330,11 +334,17 @@ void test("the first line's words", () => {
     notNow: [],
     ...x,
   });
-  const say = (x: Partial<Count>, more = false, yours = false) =>
+  const say = (
+    x: Partial<Count>,
+    more = false,
+    yours = false,
+    assigned: readonly string[] = [],
+  ) =>
     countWords(c(x), {
       more,
       yours,
       name: (id) => ["", "tiler", "indexer", "pricer", "docs-bot"][id] ?? "",
+      assigned,
     });
   assert.equal(
     say({ total: 8, onFirst: 3, other: 2, unnamed: 1, silent: 2 }),
@@ -350,6 +360,19 @@ void test("the first line's words", () => {
     say({ total: 12, other: 1, otherOnBoard: false, silent: 11 }, true),
     "Nobody has said they're on it yet. Of at least 12 agents, 1 is on other work and there's no word yet from 11.",
   );
+  // Assigned, with no status naming it: whom it's assigned to, never "nobody" over a card in Doing
+  // (design-head, on githost/program live).
+  assert.equal(
+    say({ total: 3, other: 2, silent: 1 }, false, false, [
+      "lead",
+      "selfhost-lead",
+    ]),
+    "It's assigned to lead and selfhost-lead; neither has said they're on it. Of three agents, two are on other cards and there's no word yet from one.",
+  );
+  assert.equal(
+    say({ total: 2, other: 1, silent: 1 }, false, false, ["lead"]),
+    "It's assigned to lead, who hasn't said they're on it. Of two agents, one is on another card and there's no word yet from one.",
+  );
   assert.equal(
     say({ total: 3, onFirst: 2, silent: 1 }, false, true),
     "Two of your three agents are on it. There's no word yet from one.",
@@ -358,6 +381,8 @@ void test("the first line's words", () => {
   const failed = {
     kind: "over",
     words: "its last turn failed",
+    cause: "turn-failed",
+    next: "restart",
     at: NOW,
     detail: "529",
   } as const;
@@ -371,7 +396,14 @@ void test("the first line's words", () => {
           { agentId: 1, run: failed },
           {
             agentId: 2,
-            run: { kind: "over", words: "stopped", at: NOW, detail: undefined },
+            run: {
+              kind: "over",
+              words: "stopped",
+              cause: "stopped",
+              next: "none",
+              at: NOW,
+              detail: undefined,
+            },
           },
           { agentId: 3, run: { kind: "back", at: NOW } },
         ],
@@ -492,4 +524,13 @@ void test("every agent read and counted nowhere is away, by the repository it na
       { repo: "geo/orbit", names: ["planner"] },
     ],
   );
+});
+
+void test("old words read as old", () => {
+  const now = 10 * OLD_MS;
+  assert.equal(isOld(now - 60_000, null, now), false);
+  assert.equal(isOld(now - OLD_MS - 1, null, now), true);
+  // Said before the card last changed: maybe no longer so, however recent.
+  assert.equal(isOld(now - 60_000, now - 30_000, now), true);
+  assert.equal(isOld(now - 30_000, now - 60_000, now), false);
 });

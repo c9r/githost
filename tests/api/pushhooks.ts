@@ -210,7 +210,7 @@ export async function pushHooks(t: Helpers) {
         r.err,
       );
       expect(
-        /\[remote rejected\] HEAD -> main \(refused by keep-comments\)/.test(
+        /\[remote rejected\] HEAD -> main \(refused by keep-comments: /.test(
           r.err,
         ),
         r.err,
@@ -966,7 +966,12 @@ export async function pushHooks(t: Helpers) {
       type Thread = {
         reason: string;
         repository: { full_name: string } | null;
-        subject: { title: string; type: string; url: string };
+        subject: {
+          title: string;
+          type: string;
+          url: string | null;
+          html_url: string;
+        };
       };
       let notice: Thread | undefined;
       for (let i = 0; i < 120 && notice === undefined; i++) {
@@ -987,11 +992,16 @@ export async function pushHooks(t: Helpers) {
         `${writer.name} changed the docs`,
         JSON.stringify(notice),
       );
-      // The repository's API path by id, as every notice of the system's links (watches, overlaps);
-      // the web opens it as the commit's page (apps/web/src/lib/inbox/read.ts hookPage).
-      expect(
-        new RegExp(`/repos/\\d+/commits/${head}$`).test(notice.subject.url),
-        `the notice links the push's commit: ${notice.subject.url}`,
+      // GitHub's API url for the commit, and its page (docs/api/v3.md: subject.html_url).
+      eq(
+        [notice.subject.url, notice.subject.html_url].map((u) =>
+          u === null ? null : new URL(u).pathname,
+        ),
+        [
+          `/api/v3/repos/acceptance/${P}/commits/${head}`,
+          `/acceptance/${P}/commits/${head}`,
+        ],
+        "the notice links the push's commit",
       );
       // Retired: the pushed job's subrequest ceiling, read from the old gateway's queue audit lines in
       // serve's log; the system logs none, and tests/system/subrequests.ts counts them.

@@ -29,10 +29,12 @@ const PAGES_FORWARD = 3;
 const ISLAND_FILE = "../components/docs/DocsHeader.astro";
 const SPENT_FILE = "../components/standing/Spent.astro";
 const ISSUE_SPENT_FILE = "../components/standing/IssueSpent.astro";
+const SINCE_FILE = "../components/standing/SinceCaughtUp.astro";
 const ISLANDS = new Map([
   ["/_server-islands/DocsHeader", ISLAND_FILE],
   ["/_server-islands/Spent", SPENT_FILE],
   ["/_server-islands/IssueSpent", ISSUE_SPENT_FILE],
+  ["/_server-islands/SinceCaughtUp", SINCE_FILE],
 ]);
 
 /**
@@ -99,14 +101,16 @@ export const CEILINGS: Record<string, number> = {
   // any read (6); refused, the page after the make (+1). The
   // board's old posts and view keys here redirect (307, 301) to /projects/board before any read.
   "[owner]/[repo]/projects/index.astro": 9,
+  "[owner]/[repo]/standing/caught-up.ts": 3, // "I'm caught up": the shell's two, the viewer's marker (1); added by repo-pages for back-page's route, which landed without one
   "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), the last few days' comments, for what the viewer asked their agents (only when signed in and some agent has said something here), plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, below), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
-  // assignee is), the file rendered, plus the shell's fixed calls: 9. A post that's made redirects (the
-  // entry and the state). A refused comment, edit, close or reopen draws the page again from the post's
-  // own read, with what was typed kept: the page's 9, plus the people its comment names (1) and the
-  // refused write (1). A refused delete or Convert redirects.
-  "[owner]/[repo]/issues/[...path].astro": 11,
+  // assignee is), the file rendered, what agents said they're on about it (1) and their names (1, when
+  // any did), plus the shell's fixed calls: 11. A post that's made redirects (the entry and the state).
+  // A refused comment, edit, close or reopen draws the page again from the post's own read, with what
+  // was typed kept: the page's 11, plus the people its comment names (1) and the refused write (1). A
+  // refused delete or Convert redirects.
+  "[owner]/[repo]/issues/[...path].astro": 13,
   // A folder's board (lib/board-page.ts), every project folder's at /projects/board, or one named
   // board or overview: the shell's and the repository's fixed calls, the board, the projects for the
   // picker, then the issue folder's README (or, with no board, the record, to tell a missing project
@@ -115,7 +119,7 @@ export const CEILINGS: Record<string, number> = {
   // drawn from the same board read. Elsewhere, the older address: a 301.
   "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
-  "[owner]/[repo]/issues/[n].astro": 10, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
+  "[owner]/[repo]/issues/[n].astro": 11, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), what agents said they're on about it (1), plus the shell's and page's fixed calls
   "[owner]/[repo]/issues/index.astro": 11,
   "[owner]/[repo]/issues/new.astro": 8,
   "[owner]/[repo]/log.astro": 8, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
@@ -157,7 +161,7 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/settings/runners/[id].astro": 8, // the org, the runner, plus the shell's
   "settings/runners/index.astro": 8, // the runners, the Claude key and who gave it, plus the shell's (registering adds one write)
   "settings/runners/[id].astro": 6, // the runner, plus the shell's (a write redirects before it)
-  "index.astro": 20, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's calls, the review index, the feed and its marker, the decisions asked of you, the people and repositories named (lib/home/read.ts), 1 when decisions are asked (which of their repositories you still read), up to CONFLICTS_LISTED merge boxes, and the first run's two when nothing waits on you; then the feed's older pages back toward your marker, at most 4 and only what the budget leaves (lib/home/feed.ts). So it grows with how much you haven't seen, and stops at 20
+  "index.astro": 20, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's calls, the review index, the feed and its marker, the decisions asked of you, whom you answer for (1) and each owner's agents' newest words (up to HOME_OWNERS, lib/home/agents.ts), the order of up to ORDER_REPOS repositories (one board each, lib/home/order.ts), the people and repositories named (lib/home/read.ts), 1 when decisions are asked (which of their repositories you still read), and the first run's two when nothing waits on you; then the feed's older pages back toward your marker, at most 4 and only what the budget leaves (lib/home/feed.ts). So it grows with how much you haven't seen, and stops at 20
   "new.astro": 6,
   "notifications/index.astro": 8, // 4, +1 the threads with no repository (GET /api/v3/user/notices: messages, account notices) on the first page
   "notifications/new.astro": 4, // the shell's 2; sending, the agent by name (1) and its Inbox (1), then a redirect
@@ -246,6 +250,9 @@ export const CEILINGS: Record<string, number> = {
   // "Spent on this" in an issue's sidebar, the same reads for one issue: the shell's two, its rows
   // (1), one readers ask per owner, at most 2, and the agents' names (2).
   [ISSUE_SPENT_FILE]: 7,
+  // "Since you were last caught up" on standing: the shell's two, the viewer's marker (1), the default
+  // branch's newest updates (1), and the names of who landed since (2, only when anyone did).
+  [SINCE_FILE]: 6,
   // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
   "join/claim.astro": 3,
   "join/refused.astro": 2,

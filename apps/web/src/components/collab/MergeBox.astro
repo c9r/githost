@@ -151,6 +151,10 @@ const q = entry
     ? { tone: "ok", headline: "Ready to merge", sub: `Checks passed on its queued merge; it merges into ${REF} ${entry.position === 1 ? "next" : "after the pull requests ahead"}.` }
     : entry.state === "LOCKED"
       ? { tone: "ok", headline: "Merging", sub: `${REF} is being updated to include it.` }
+      : entry.state === "UNMERGEABLE"
+        ? entry.waiting_ahead === true
+          ? { tone: "wait", headline: "Checks failed on its queued merge", sub: `Its queued merge holds the pull requests ahead of it in ${REF}'s queue, and one of them is still being checked: if it passes, this one leaves the queue; if it fails, this one is rebuilt without it.` }
+          : { tone: "bad", headline: "Checks failed on its queued merge", sub: `It leaves ${REF}'s queue; those behind it are rebuilt without it.` }
       : entry.state === "AWAITING_CHECKS"
         ? { tone: groupBad ? "bad" : "wait", headline: groupBad ? "Checks failing on its queued merge" : "Checks running on its queued merge", sub: `${ordinal(entry.position)} in line for ${REF}.${groupBad ? " It leaves the queue; those behind it are rebuilt without it." : ""}` }
         : { tone: "wait", headline: `Queued: ${ordinal(entry.position)} in line for ${REF}`, sub: "It's merged with the pull requests ahead of it when its turn comes." }

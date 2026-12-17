@@ -243,6 +243,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "ended_at": null,
   "ended_why": null,
   "ended_by": null,
+  "ending": null,
   "goal_set_at": "2026-12-14T09:00:00Z",
   "goal_set_by": "maya",
   "goal_version": 0
@@ -313,9 +314,12 @@ of the default branch and pins it to that commit:
 1. the role's file, `<roles>/<role>.md`, where `.githost/config` names the folder as `roles:`
    (`roles` without one);
 2. githost's own section: what an agent can do on githost, versioned with githost;
-3. the program's `CLAUDE.md`, with its `@path` imports read in place, one level deep and at most
-   four, each where it's first named. Claude Code loads CLAUDE.md only from a session's folder and its parents, and a runner
-   starts a session in the agent's folder, so the guide carries the program's.
+3. the program's `AGENTS.md`, with its `@path` imports read in place, one level deep and at most
+   four, each where it's first named. A harness loads its agent file only from a session's folder
+   and its parents, and a runner starts a session in the agent's folder, so the guide carries the
+   program's. A program that keeps a `CLAUDE.md` has it read too: instead of `AGENTS.md` where
+   there's none, with `AGENTS.md` in its place where it imports it (`@AGENTS.md`), and after it
+   otherwise.
 
 At most 64 KB: a longer guide is cut on a line and says so at the cut. The caller must be able to
 read the program's repository: one they can't, or a role with no program to read it from, is a 422
@@ -368,10 +372,9 @@ session's role anew (null clears it), and the agent hears it as one line, as it 
 A sleeping session wakes when something it should hear arrives. When an agent has a delivery
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
-agent below it. A message also wakes it from an agent of the same owner (the same person's or
-organization's), or its organization's owner. One from someone who only shares a repository with it
-([Messages](mcp.md)) never does: starting it would spend its owner's money. It waits for the agent's
-next session; one that's already running hears it, and takes a turn for it when idle. A comment that mentions it
+agent below it. A message wakes it from anyone ([Messages](mcp.md): anyone may message anyone),
+itself included, as a handover from its last session; one that's already running hears it, and
+takes a turn for it when idle. A comment that mentions it
 wakes it from anyone who can write to the repository where the agent can too ([Reaching an agent
 from a comment](pulls.md)); a mention by anyone else never does.
 Whoever made an organization's agent wakes it by a change only in the organization's
@@ -392,6 +395,23 @@ mention just after the session stopped wakes it within the mention's settle time
 A runner may refuse a wake: its disk is nearly full, say, or it can't keep the agent's
 [budget](#budgets). The session stays asleep and says why (`wake_refused`), whoever made the agent is
 told at the first refusal since it last ran, and githost asks again on the same schedule.
+
+**Why it isn't working, in plain words.** While a session isn't working (ended, waiting on its
+owner's Claude limit, or refused a wake), `ending` says why as a person reads it:
+`{cause, why, until, detail, next}`. Otherwise it's null.
+
+- `why` is a short sentence: "stopped by maya", "lost contact with its machine", "couldn't fetch its
+  repository", "out of Claude usage" (until `until`, the same instant as the session's `waiting_until`), "no machine was free to run it". It never
+  carries runner ids, session ids or the runner's own text.
+- `detail` is the runner's own text, for whoever asks.
+- `cause` is a fixed key, the same for every agent that one thing stopped: `stopped`,
+  `stop-unconfirmed`, `retired`, `revoked`, `renewed`, `budget`, `claude-limit`, `machine-lost`,
+  `fetch-failed`, `role-unread`, `no-machine`, `machine-minutes`, `never-taken`, `claude-login`,
+  `disk-full`, `memory-failed`, `turn-failed`, `wake-refused`, `start-failed` or `ended`. When one
+  cause stops three or more agents of a program within 15 minutes, a list says it once, for all of
+  them. Ends someone asked for (`stopped`, `stop-unconfirmed`, `retired`, `revoked`, `renewed`) are
+  never grouped.
+- `next` is the act beside it: `restart`, `fund`, `wait` (githost wakes it itself) or `none`.
 
 While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
 where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)

@@ -1,9 +1,11 @@
-// A deploy goes ahead only with a way back: a whole, verified backup no more than a day old
-// (docs/selfhost/deploy.md, "Before a deploy: a recent backup"). The backups are sh-sysdog's:
-// `githost-backups/<host>/index.json` lists each one with the commit that wrote it. Any commit will
-// do, because the way back from a bad deploy is to redeploy the backup's commit and restore onto it.
-// The deploy only reads that index (one GET), so it never holds what taking a backup needs; and an
-// override, with its reason, is said loudly so it stays a moment's gap and never the normal way.
+// A deploy's way back: a verified backup no more than a day old (docs/selfhost/deploy.md, "Before a
+// deploy: a recent backup"). The deploy names the one it found, and warns when there's none; it goes
+// on either way, since whether to wait for a backup is the deployer's judgment. A backup in which some
+// repositories failed still holds every other one, so it counts, and the deploy says how many it holds
+// and how many failed. `githost-backups/<host>/index.json` lists each backup with the commit that wrote
+// it. Any commit will do, because the way back from a bad deploy is to redeploy the backup's commit and
+// restore onto it. The deploy only reads that index (one GET), so it never holds what taking a backup
+// needs.
 
 /** The bucket the backups are in, one per account. */
 export const BACKUP_BUCKET = "githost-backups";
@@ -25,8 +27,9 @@ export interface BackupEntry {
 export const indexKey = (host: string): string => `${host}/index.json`;
 
 /**
- * The newest backup a deploy at `now` can stand on: verified, nothing failed, on a commit (its 12-hex version tag, or more),
- * and taken no more than a day before `now`. Undefined when there's none.
+ * The newest backup a deploy at `now` can stand on: verified, on a commit (its 12-hex version tag, or
+ * more), and taken no more than a day before `now`, whatever failed in it (countOf says). Undefined
+ * when there's none.
  */
 export function recentBackup(
   index: unknown,
@@ -41,7 +44,8 @@ export function recentBackup(
       typeof e.sha !== "string" ||
       !/^[0-9a-f]{12,40}$/i.test(e.sha) ||
       e.verified !== true ||
-      e.failed !== 0 ||
+      typeof e.failed !== "number" ||
+      e.failed < 0 ||
       typeof e.at !== "string"
     )
       continue;
@@ -51,6 +55,18 @@ export function recentBackup(
       best = { entry: e as BackupEntry, at };
   }
   return best?.entry;
+}
+
+/**
+ * What a backup holds, as "78 of 79 repositories, 1 failed": `repositories` is how many exported whole,
+ * `failed` how many didn't, each named with its error in the backup's backup.json.
+ */
+export function countOf(entry: {
+  readonly repositories: number;
+  readonly failed: number;
+}): string {
+  const all = entry.repositories + entry.failed;
+  return `${entry.repositories} of ${all} repositories${entry.failed > 0 ? `, ${entry.failed} failed` : ""}`;
 }
 
 /** How long before `now` a backup was taken, as "5h 12m". */
@@ -73,8 +89,9 @@ export interface LocalBackupSummary {
 
 /**
  * Why a local backup (`pnpm backup backup <dir>`) of `host` can't be stood on at `now`, or [] when
- * it can: taken from this instance, within the day, with the accounts and nothing failed. Whether
- * each repository's files are still whole is checked apart (verifyExport).
+ * it can: taken from this instance, within the day, with the accounts. What failed in it doesn't
+ * stop it (the deploy says how many); whether each repository's files are still whole is checked
+ * apart (verifyExport).
  */
 export function localBackupProblems(
   summary: unknown,
@@ -101,9 +118,7 @@ export function localBackupProblems(
     problems.push("it has no accounts (take it with an administrator's token)");
   if (!Array.isArray(s.done))
     problems.push("backup.json lists no repositories");
-  if (!Array.isArray(s.failed) || s.failed.length > 0)
-    problems.push(
-      `${Array.isArray(s.failed) ? s.failed.length : "some"} repositories failed`,
-    );
+  if (!Array.isArray(s.failed))
+    problems.push("backup.json doesn't say what failed");
   return problems;
 }

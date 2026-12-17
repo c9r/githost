@@ -2,7 +2,8 @@
 // The scheduled backup end to end on this machine (docs/selfhost/backup.md, "Scheduled backups"):
 // scripts/backup-scheduled.ts run as the backup Container runs it, with no githost credential, its
 // calls going through BackupEgress's own code with the engine's instance-export seal, and its copy
-// going to a bucket. Then the copy is read back and checked.
+// going to the bucket through the same egress, as the engine's binding to it. Then the copy is read back
+// and checked.
 //
 //   node tests/backup/scheduled.ts
 //
@@ -10,8 +11,8 @@
 // 2. A loopback proxy stands in for the Container's outbound intercept: each call is handed to
 //    backupEgress (apps/engine/src/backup-egress.ts) with a seal signed by the engine's SERVICE_KEYS
 //    from this instance's key set, as BackupEgress does in production.
-// 3. backup-scheduled.ts runs against the proxy, uploading to an S3 bucket in memory locked as
-//    githost-backups is. It must exit 0.
+// 3. backup-scheduled.ts runs against the proxy with no credential of any kind, uploading through it to
+//    a bucket in memory locked as githost-backups is (apps/engine/test/backup-bucket.ts). It must exit 0.
 // 4. The copy is downloaded (backup-upload.ts) and verified, and it must hold every repository and
 //    account the administrator sees. A call the api refused as outside a backup's reads fails the run
 //    and is named, since it means instance-export.ts's list lacks a route the backup needs.
@@ -36,13 +37,18 @@ import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { keysIn } from "../../config/keys.ts";
-import { backupEgress } from "../../apps/engine/src/backup-egress.ts";
+import {
+  backupEgress,
+  type BackupBucket,
+} from "../../apps/engine/src/backup-egress.ts";
+import { memoryBucket } from "../../apps/engine/test/backup-bucket.ts";
+import type { BackupReportBody } from "../../packages/lib/src/backup-run.ts";
 import { CLAIMS_MS } from "../../packages/lib/src/claims.ts";
 import {
   importSigningKey,
   signClaims,
 } from "../../packages/lib/src/claims-sign.ts";
-import { download, s3Target } from "../../scripts/backup-upload.ts";
+import { bindingTarget, download } from "../../scripts/backup-upload.ts";
 import { verifyExport } from "../../scripts/backup.ts";
 import { servePort } from "../port.ts";
 import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
@@ -118,47 +124,6 @@ async function served(
   return { base, admin: token, session };
 }
 
-/** An S3 bucket in memory, refusing overwrites under backups/ and packs/ as githost-backups' locks do. */
-async function bucket(): Promise<{
-  endpoint: string;
-  close: () => Promise<void>;
-}> {
-  const objects = new Map<string, Buffer>();
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const parts: Buffer[] = [];
-    req.on("data", (c: Buffer) => parts.push(c));
-    req.on("end", () => {
-      const key = decodeURIComponent(
-        new URL(req.url ?? "", "http://x").pathname
-          .split("/")
-          .slice(2)
-          .join("/"),
-      );
-      const held = objects.get(key);
-      if (req.method === "PUT") {
-        if (held !== undefined && /\/(backups|packs)\//.test(key))
-          res.writeHead(409).end("<Code>ObjectLockedByBucketPolicy</Code>");
-        else {
-          objects.set(key, Buffer.concat(parts));
-          res.writeHead(200).end();
-        }
-      } else if (held === undefined) res.writeHead(404).end();
-      else if (req.method === "HEAD")
-        res.writeHead(200, { "content-length": String(held.length) }).end();
-      else res.writeHead(200).end(held);
-    });
-  });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  return {
-    endpoint: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`,
-    close: () =>
-      new Promise<void>((r) => {
-        server.closeAllConnections();
-        server.close(() => r());
-      }),
-  };
-}
-
 /**
  * The Container's way out: each call becomes a Request to githost.internal, handed to backupEgress
  * with the engine's instance-export seal (as apps/engine/src/index.ts's instanceExportSeal makes it).
@@ -168,6 +133,8 @@ async function egress(
   gateway: string,
   serviceKeys: string,
   refused: string[],
+  bucket: BackupBucket,
+  reports: BackupReportBody[],
 ): Promise<{ url: string; calls: () => number; close: () => Promise<void> }> {
   let calls = 0;
   const mint = async (): Promise<string> => {
@@ -208,8 +175,14 @@ async function egress(
         {
           run: true,
           gateway,
+          host: HOST,
           mint,
+          bucket,
           heard: async () => {},
+          report: (body) => {
+            reports.push(body);
+            return Promise.resolve();
+          },
           send: (r) => fetch(r),
         },
       );
@@ -270,8 +243,14 @@ async function main(): Promise<string[]> {
   if (engineKeys === undefined)
     throw new Error("this instance's key set has no engine ring");
   const refused: string[] = [];
-  const way = await egress(host.base, engineKeys, refused);
-  const b = await bucket();
+  const reports: BackupReportBody[] = [];
+  const way = await egress(
+    host.base,
+    engineKeys,
+    refused,
+    memoryBucket(),
+    reports,
+  );
   try {
     const run = spawn(
       process.execPath,
@@ -284,10 +263,7 @@ async function main(): Promise<string[]> {
           BACKUP_HOST: HOST,
           BACKUP_SHA: "0123456789ab",
           BACKUP_DIR: join(work, "scratch"),
-          BACKUP_R2_ENDPOINT: b.endpoint,
-          BACKUP_R2_BUCKET: "backups",
-          BACKUP_R2_ACCESS_KEY_ID: "id",
-          BACKUP_R2_SECRET_ACCESS_KEY: "secret",
+          BACKUP_BUCKET_URL: `${way.url}/bucket`,
         },
         stdio: ["ignore", "inherit", "inherit"],
       },
@@ -301,17 +277,22 @@ async function main(): Promise<string[]> {
     if (code !== 0) failures.push(`backup-scheduled.ts exited ${String(code)}`);
     for (const r of refused)
       failures.push(`refused as outside a backup's reads: ${r}`);
+    // It says what it did, once, at the end: every repository by name, and where the copy went.
+    const report = reports[0];
+    if (reports.length !== 1 || report === undefined)
+      failures.push(`${String(reports.length)} reports, not 1`);
+    else if (
+      report.failed.length > 0 ||
+      report.uploaded === null ||
+      report.sha !== "0123456789ab"
+    )
+      failures.push(`the report: ${JSON.stringify(report).slice(0, 500)}`);
 
     const back = join(work, "back");
     const d = await download(
       HOST,
       back,
-      s3Target({
-        endpoint: b.endpoint,
-        bucket: "backups",
-        accessKeyId: "id",
-        secretAccessKey: "secret",
-      }),
+      bindingTarget(`${way.url}/bucket`),
       verifyExport,
     );
     log(
@@ -328,6 +309,11 @@ async function main(): Promise<string[]> {
       .filter((n) => !d.repositories.includes(n));
     if (missing.length > 0)
       failures.push(`not in the copy: ${missing.join(", ")}`);
+    const unreported = seen
+      .map((r) => r.full_name)
+      .filter((n) => report?.done.includes(n) !== true);
+    if (unreported.length > 0)
+      failures.push(`not in the report: ${unreported.join(", ")}`);
     // And the accounts, agents included.
     const accounts =
       readFileSync(join(back, "accounts.jsonl"), "utf8").trim().split("\n")
@@ -337,7 +323,6 @@ async function main(): Promise<string[]> {
       failures.push(`only ${String(accounts)} accounts in the copy`);
   } finally {
     await way.close();
-    await b.close();
   }
   return failures;
 }
@@ -359,3 +344,6 @@ try {
   log(`FAILED: ${(e as Error).stack ?? String(e)} (work kept in ${work})`);
   process.exitCode = 1;
 }
+// Done either way: a handle the run's servers leave open would otherwise keep this waiting forever,
+// and a gate waiting on it with it.
+process.exit();

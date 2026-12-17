@@ -170,8 +170,9 @@ pnpm selfhost --remove --host git.example.com --prefix gh --confirm gh
 
 This deletes every repository, account and setting the instance holds. Nothing brings them back
 except a [backup](backup.md). It removes the Workers (their custom domains and DNS records go with
-them), the container applications, the queues, the D1 databases, the KV namespaces, the R2 buckets
-(emptied first, since R2 won't delete a bucket that holds anything) and the R2 API token. It needs
+them), the container applications, the queues, the D1 databases, the KV namespaces, the instance's
+R2 buckets (emptied first, since R2 won't delete a bucket that holds anything) and the R2 API token.
+The account's backups bucket, `githost-backups`, stays: it's the way back from exactly this. It needs
 neither the secrets folder nor the settings file: `--host` only finds the account. If Cloudflare
 refuses something, it says what's still there, and the same command picks up where it stopped.
 
@@ -228,17 +229,25 @@ GITHOST_URL=https://git.example.com GITHOST_TOKEN=<admin token> pnpm backup back
 pnpm selfhost --host git.example.com … --backup ./backups
 ```
 
-The deploy reads `backups/backup.json` and goes on only if the backup was taken from this host in
-the last 24 hours, has the accounts and has nothing failed, and if every repository's files still
-match what the export recorded. Running it on a schedule (cron, a CI job) keeps a recent one at hand.
+The deploy reads `backups/backup.json` and counts the backup if it was taken from this host in the
+last 24 hours and has the accounts, and if every repository's files still match what the export
+recorded. Running it on a schedule (cron, a CI job) keeps a recent one at hand.
 
 Without `--backup`, the deploy looks for one in an R2 bucket, `githost-backups/<host>/index.json`,
 which lists backups by the version that took them (its 12-hex tag, or the full commit), whether
-they were verified, and how many failed.
-That's where githost.ai keeps its own. Nothing in githost writes that index for you yet.
+they were verified, and how many failed. That's where the instance's own scheduled backup writes
+([backup.md](backup.md#scheduled-backups)), and where githost.ai keeps its own.
 
-and the end. That's for a fix that can't wait while the latest backup is stale or failed, with a
-backup taken right after.
+**What "failed" means.** A backup exports each repository on its own. One whose export failed
+(the error is in the backup's `backup.json`, under `failed`, with the repository's name) isn't in
+it, and every other repository is. So a backup with failures still counts: the deploy takes the
+newest verified one from the last 24 hours, whatever failed in it, and says what it holds, as
+`78 of 79 repositories, 1 failed`, and names where the failures are listed. Read the count:
+a failed scratch repository is nothing to wait for, and a failed repository people depend on is a
+reason to take another backup first.
+`pnpm backup download` does the same: it brings back the newest verified backup, not an older
+one without failures, and says what that backup lacks.
+
 ## Scripted clients
 
 Cloudflare's Browser Integrity Check refuses some scripted clients (Python's urllib, for one) before
@@ -256,6 +265,25 @@ objects reset at once. The deploy then stops and says why. It never runs a relea
 everyone out until someone notices. Going back runs the earlier code on whatever tables the new
 one made, so it holds only while those tables are additions the earlier code ignores.
 Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
+
+### When the deploying machine is cut
+
+The guard runs in the deploy, so a deploy run where its own uploads can stop it (an agent's
+container, as on 2026-12-17 at 07:30) loses the guard in the window it exists for. From a checkout of
+the same commit, `--resume` finishes it:
+
+```sh
+pnpm selfhost --resume --host git.example.com --prefix gh [--account ID --zone-id ID]
+```
+
+It keeps no record of its own: a record written just before the upload can be lost in the same cut.
+It reads Cloudflare's instead. Each Worker's deployments say which version serves now, which commit it
+carries, when it went live and what served before. If every Worker is on the commit, `--resume` guards
+sign-in for the rest of the six minutes after the last upload, at least one ask, and rolls every
+Worker back to its earlier version if sign-in fails. If some aren't, it asks once. On a failure it rolls
+back what was uploaded; otherwise it says which Workers to finish by running the deploy again, which
+uploads every Worker and guards from the start. It doesn't run the end check: push to the check
+repository by hand.
 
 ### The way back stops at the newest destructive migration
 

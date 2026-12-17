@@ -166,6 +166,7 @@ function fakePath(
       calls.lands.push(ask);
       return Promise.resolve(verdict);
     },
+    forgetLand: () => undefined,
     applyLand: (access, ask) => {
       access.context.sql.exec(
         "UPDATE refs SET oid = ? WHERE name = ?",
@@ -863,6 +864,7 @@ describe("merge queue: building and landing", () => {
       // A landing records the merge as MergePath's does, with its event.
       const path: Path.Path = {
         ...fake,
+        forgetLand: () => undefined,
         applyLand: (on, ask) => {
           on.context.sql.exec(
             "UPDATE refs SET oid = ? WHERE name = ?",
