@@ -217,7 +217,7 @@ async function machineCall(
   return await stub.fetch(
     "https://runner-queue.local/machine/" + seg(op) + url.search,
     {
-      method: put ? "PUT" : "GET",
+      method: put ? "PUT" : request.method === "POST" ? "POST" : "GET",
       headers,
       ...(put ? { body: request.body } : {}),
     },

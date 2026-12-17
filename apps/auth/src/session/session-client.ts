@@ -532,7 +532,79 @@ async function wakeMachine(
   await Client.callAccount(access, ref, "POST", "/machine/wake", null);
 }
 
+/** `GET /codespace`: the agent's machine as GitHub's codespace shows it (program#394). One subrequest. */
+async function getCodespace(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  internal = false,
+): Promise<Session.Codespace> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/codespace" + (internal ? "?internal=1" : ""),
+    null,
+  );
+  return response.json<Session.Codespace>();
+}
+
+/** `POST /codespace/tunnel`: whose tunnel a `ports` tunnel token opens, now. One subrequest. */
+async function codespaceTunnel(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  token: string,
+): Promise<{ readonly agentId: number; readonly by: number }> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/codespace/tunnel",
+    { json: { token } },
+  );
+  return response.json<{ readonly agentId: number; readonly by: number }>();
+}
+
+/** `POST /codespace/start` or `/stop`: GitHub's start or stop, and the codespace after. One subrequest. */
+async function codespaceAct(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  act: "start" | "stop",
+): Promise<Session.Codespace> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/codespace/" + act,
+    null,
+  );
+  return response.json<Session.Codespace>();
+}
+
+/** `GET /codespaces`, at a person: a page of their agents' machines they may open. One subrequest. */
+async function listCodespaces(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: {
+    readonly after: number;
+    readonly limit: number;
+    readonly repo: string | null;
+  },
+): Promise<Session.CodespacesPage> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/codespaces" + query(q),
+    null,
+  );
+  return response.json<Session.CodespacesPage>();
+}
+
 export {
+  getCodespace,
+  codespaceTunnel,
+  codespaceAct,
+  listCodespaces,
   machine,
   wakeMachine,
   getWholeTranscript,

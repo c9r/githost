@@ -890,6 +890,51 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "GET",
+    path: "/codespace",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 4,
+    summary:
+      "?internal=1 adds its tunnel tokens (tunnel-token.ts, signed, not stored). The agent's machine as GitHub's codespace shows it (program#394), by GET /machine's rule (chain membership 1; whose login, only on a refusal, 1): its size, whose login, its repository and its session; an asleep agent's container asked whether it runs, through its runner's queue (1). 404 with no machine.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/codespace/tunnel",
+    accepts: [service(["api"], "tunnel")],
+    subrequests: 2,
+    summary:
+      "{token}: a codespace's Dev Tunnels management call (api's /tunnels/{id}, program#394), the token its only credential: a `ports` tunnel token for this agent (tunnel-token.ts, no calls), then the machine rule asked now for the person it names (their organization standing 1; whose login, only on a refusal, 1). {agentId, by}; 404 for anything wrong.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/codespace/start",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 6,
+    summary:
+      "GitHub's codespace start: POST /machine/wake (an `open` job, 1), then GET /codespace (its rule 2, its container 1). 409 `no-machine` with no live session.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/codespace/stop",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 6,
+    summary:
+      "GitHub's codespace stop: by GET /machine's rule (2), never while its agent works (409 `agent-working`); an asleep agent's machine woken for a visit is asked to save and go down (its runner's queue, 1), then GET /codespace (its rule 2, its container 1). {…codespace, stopping}.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/codespaces",
+    accepts: [principal, service(FRONTS, "machine")],
+    subrequests: 0,
+    summary:
+      "At a person, ?after=&limit=&repo=: a page of their agents that have a machine, by id, leaving out any on someone else's Claude login (program#394). The person only, on a full credential; anyone else 404.",
+  },
+  {
+    aspect: "session",
     method: "POST",
     path: "/session/wake",
     accepts: [principal, service(FRONTS, "session")],

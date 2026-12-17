@@ -665,6 +665,20 @@ const CALLS = {
     ),
   "POST /machine/wake": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.wakeMachine(account(f, sent), refOf(f)),
+  "GET /codespace": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getCodespace(account(f, sent), refOf(f)),
+  "POST /codespace/tunnel": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceTunnel(account(f, sent), refOf(f), "ght1.x.y"),
+  "POST /codespace/start": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceAct(account(f, sent), refOf(f), "start"),
+  "POST /codespace/stop": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.codespaceAct(account(f, sent), refOf(f), "stop"),
+  "GET /codespaces": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.listCodespaces(account(f, sent), refOf(f), {
+      after: 0,
+      limit: 30,
+      repo: null,
+    }),
   "POST /session/wake": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

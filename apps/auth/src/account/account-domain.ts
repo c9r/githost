@@ -455,6 +455,16 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.machine(access, "file", request);
       case "POST /machine/wake":
         return await SessionDomain.postMachineWake(access);
+      case "GET /codespace":
+        return await SessionDomain.getCodespace(access, url);
+      case "POST /codespace/tunnel":
+        return await SessionDomain.postCodespaceTunnel(access, request);
+      case "POST /codespace/start":
+        return await SessionDomain.postCodespaceStart(access);
+      case "POST /codespace/stop":
+        return await SessionDomain.postCodespaceStop(access);
+      case "GET /codespaces":
+        return SessionDomain.getCodespaces(access, url);
       case "POST /session/wake":
         return await SessionDomain.postWake(access);
       case "POST /session/undo":
