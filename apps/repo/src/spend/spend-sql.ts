@@ -28,11 +28,7 @@ function put(
   sql: SqlStorage,
   subject: string,
   agentId: number,
-  totals: {
-    readonly microUsd: number;
-    readonly turns: number;
-    readonly lastAt: number;
-  },
+  told: Spend.Told,
 ): void {
   sql.exec(
     "INSERT INTO costs (subject, agent_id, budget_id, owner_id, micro_usd, at) VALUES (?, ?, ?, ?, ?, ?) " +
@@ -40,9 +36,10 @@ function put(
       "at = max(at, excluded.at)",
     subject,
     agentId,
-    totals.microUsd,
-    totals.turns,
-    totals.lastAt,
+    told.budgetId,
+    told.ownerId,
+    told.microUsd,
+    told.at,
   );
 }
 
@@ -72,7 +69,7 @@ function putSpent(
 }
 
 const COLUMNS =
-  "issue, agent_id AS agentId, micro_usd AS microUsd, turns, last_at AS lastAt";
+  "subject, agent_id AS agentId, budget_id AS budgetId, owner_id AS ownerId, micro_usd AS microUsd, at";
 
 /** The `limit` largest rows of issues here, or of rules, largest first (the primary key breaks ties). */
 function selectTop(

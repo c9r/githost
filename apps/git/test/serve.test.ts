@@ -457,9 +457,11 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
       shed.deps,
       "r",
     );
-    expect(post.status).toBe(429);
+    // Its GET was let through, so it's refused in git's words, which git prints as "remote error:".
+    expect(post.status).toBe(200);
+    expect(post.headers.get("retry-after")).toBe("10");
     expect(await post.text()).toMatch(
-      /^This host serves at most 900 anonymous git requests in 10 s from one address\./,
+      /^[0-9a-f]{4}ERR This host serves at most 900 anonymous git requests in 10 s from one address\. Try again in 10 s\.\n$/,
     );
     expect(shed.asked.starts).toEqual([true, false]);
     expect(shed.asked.verify).toEqual([]);
@@ -633,6 +635,83 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect((await call()).status).toBe(200);
     expect((await call()).status).toBe(401);
     expect(asked.refs).toHaveLength(1);
+  });
+
+  it("a fetch refused for rate after its GET was let through says why in git's own words", async () => {
+    const { deps, asked } = world({
+      charge: (n) =>
+        n === 1 ? { charged: true } : { refused: "rate", retryAfter: 42 },
+    });
+    const auth = { authorization: basic("u", "ghp_x") };
+    expect(
+      (await serveGit(new Request(URL_REFS, { headers: auth }), deps, "r"))
+        .status,
+    ).toBe(200);
+    await serveGit(new Request(URL_REFS, { headers: auth }), deps, "r");
+    const post = await serveGit(
+      new Request(URL_REFS.replace(/info\/refs.*$/, "git-upload-pack"), {
+        method: "POST",
+        headers: auth,
+        body: "0000",
+      }),
+      deps,
+      "r",
+    );
+    expect(post.status).toBe(200);
+    expect(post.headers.get("content-type")).toBe(
+      "application/x-git-upload-pack-result",
+    );
+    expect(post.headers.get("retry-after")).toBe("42");
+    expect(await post.text()).toBe(
+      new TextDecoder().decode(
+        pkt(
+          "ERR This account's rate limit (or its owner's) is spent. Try again in 42 s.\n",
+        ),
+      ),
+    );
+    // The first verified; the second was charged; the POST was refused and never reached repo.
+    expect(asked.refs).toHaveLength(2);
+    expect(asked.fetch).toEqual([]);
+  });
+
+  it("a push refused for rate after its GET was let through hears why in its report-status, once it's sent", async () => {
+    const { deps, asked } = world({ admitCredential: false });
+    const auth = { authorization: basic("u", "ghp_x") };
+    expect(
+      (await serveGit(new Request(URL_PUSH_REFS, { headers: auth }), deps, "r"))
+        .status,
+    ).toBe(200);
+    const push = (caps: string) =>
+      serveGit(
+        new Request(
+          URL_PUSH_REFS.replace(/info\/refs.*$/, "git-receive-pack"),
+          {
+            method: "POST",
+            headers: auth,
+            body:
+              new TextDecoder().decode(
+                pkt(
+                  `${"a".repeat(40)} ${"0".repeat(40)} refs/heads/gone\0${caps}\n`,
+                ),
+              ) + "0000",
+          },
+        ),
+        deps,
+        "r",
+      );
+    const reported = await push("report-status");
+    expect(reported.status).toBe(200);
+    expect(reported.headers.get("retry-after")).toBe("10");
+    const said = await reported.text();
+    expect(said).toContain(
+      "unpack This credential has made too many git requests in the last 10 s. Try again in 10 s.\n",
+    );
+    expect(said).toContain("ng refs/heads/gone rate limited\n");
+    // Without report-status git has nowhere to print it: the 429, with Retry-After.
+    const bare = await push("ofs-delta");
+    expect(bare.status).toBe(429);
+    expect(bare.headers.get("retry-after")).toBe("10");
+    expect(asked.receive).toEqual([]);
   });
 
   it("a verified credential over its own bucket is shed, and repo isn't asked", async () => {

@@ -29,13 +29,25 @@ interface SpendGoalAnswer {
   readonly accepted: boolean;
 }
 
-/** One agent's totals on one issue here, as GET /spend answers them. */
+/** POST /spend/spent's body, from auth acting for the agent at work on the issue: its budget is used up. */
+interface SpendSpentBody {
+  readonly ownerId: number;
+  readonly chain: readonly number[];
+  readonly budgetId: number;
+  readonly issue: SpendIssue;
+  /** When money last came into the budget: each funding is heard of once. */
+  readonly funded: number;
+}
+
+/**
+ * One agent's spend on one issue here from one budget, as GET /spend answers them: an issue file by its
+ * path now (even one kept by the number it holds), a numbered issue by its number.
+ */
 interface SpendRow extends SpendTold {
   readonly issue: SpendIssue;
+  /** The issue's title now; null where it has none. */
+  readonly title: string | null;
   readonly agentId: number;
-  readonly microUsd: number;
-  readonly turns: number;
-  readonly lastAt: number;
 }
 
 /**

@@ -1,8 +1,9 @@
 // The releases aspect's handlers: every route of RELEASES_ROUTES, matched within its own table. A
 // body this deploy can't read is a 400 contract error; a value out of range is 422 validation
-// (releases-ops.ts). RepoService's three routes take only its own claim, S(repo, "assets"): on the
-// caller's seal for the reserve and the download, so can() decides as for the caller; for the
-// uploader's id for the complete, which comes after the upload, when that seal may have expired.
+// (releases-ops.ts). RepoService's routes take only its own claim, S(repo, "assets"): on the caller's
+// seal for the reserve, a part's place and the download, so can() decides as for the caller; for the
+// uploader's id for the complete and the abort, which come after the upload, when that seal may have
+// expired. An upload in parts is begun and completed by the caller itself, on its own seal.
 import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
@@ -63,6 +64,22 @@ function parseReserve(body: unknown): Releases.AssetReserve {
     label: Parse.optStr(b["label"], "label"),
     contentType: Parse.str(b["contentType"], "contentType"),
     bytes: bytesOf(b["bytes"]),
+  };
+}
+
+/** `{parts: [{partNumber, etag}]}`; the count is the op's to bound. */
+function parseParts(body: unknown): Releases.AssetParts {
+  const raw = Parse.record(body)["parts"];
+  if (!Array.isArray(raw))
+    return Parse.contract("parts must be [{partNumber, etag}]");
+  return {
+    parts: raw.map((p: unknown) => {
+      const b = Parse.record(p);
+      const n = b["partNumber"];
+      if (typeof n !== "number" || !Number.isSafeInteger(n))
+        return Parse.contract("partNumber must be an integer");
+      return { partNumber: n, etag: Parse.str(b["etag"], "etag") };
+    }),
   };
 }
 
@@ -160,6 +177,16 @@ async function routeReleases(
         ),
         201,
       );
+    case "POST /releases/:releaseId(\\d+)/assets/uploads":
+      return json(
+        await ReleasesOps.beginAsset(
+          access,
+          releaseId(),
+          parseReserve(await readBody(request)),
+          now,
+        ),
+        201,
+      );
     case "GET /releases/assets/:assetId(\\d+)":
       return json(await ReleasesOps.getAsset(access, assetId()));
     case "PATCH /releases/assets/:assetId(\\d+)":
@@ -187,6 +214,17 @@ async function routeReleases(
     case "POST /releases/assets/:assetId(\\d+)/abort":
       ReleasesOps.abortAsset(access, assetId(), uploaderOf(access), now);
       return new Response(null, { status: 204 });
+    case "POST /releases/assets/:assetId(\\d+)/parts":
+      return json(await ReleasesOps.assetPart(access, assetId(), now));
+    case "POST /releases/assets/:assetId(\\d+)/parts/complete":
+      return json(
+        await ReleasesOps.completeAssetParts(
+          access,
+          assetId(),
+          parseParts(await readBody(request)),
+          now,
+        ),
+      );
     case "POST /releases/assets/:assetId(\\d+)/download":
       return json(await ReleasesOps.downloadAsset(access, assetId(), now));
     default:

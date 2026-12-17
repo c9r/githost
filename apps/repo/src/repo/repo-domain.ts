@@ -168,6 +168,8 @@ type AspectRouter = (
  */
 const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   issues: routeIssues,
+  // An agent's Inbox telling it heard the comments that mentioned it (issues-routes.ts).
+  mentions: routeIssues,
   subscriptions: routeIssues,
   labels: routeIssues,
   milestones: routeIssues,
