@@ -86,7 +86,6 @@ import {
   pollDelay,
 } from "./job-poll.ts";
 import {
-  PART,
   packKey,
   readWhole,
   sliced,
@@ -389,11 +388,13 @@ function jobOf(raw: unknown, v: Verified): Job {
           !coverPrefix(prefix, v.claim.repo) ||
           typeof size !== "number" ||
           !Number.isSafeInteger(size) ||
-          size < 1 ||
-          size > PART
+          size < 1
         )
+          // A part's size has no most (flight.rs part_size, cover-ops.ts coverPartSize): one past
+          // PART goes up as a multipart object (flight-bounds.ts PIECE_BYTES). Capped at PART here,
+          // every cover past 16 × 64 MiB was refused before it started (r112, 2026-12-17).
           return bad(
-            "A cover's flight is {prefix: <repo>/cover-<name>, size: 1 to PART}",
+            "A cover's flight is {prefix: <repo>/cover-<name>, size: a positive whole number}",
           );
         const sources = sourcesOf(
           typeof flight === "object" && flight !== null
