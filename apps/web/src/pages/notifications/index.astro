@@ -186,6 +186,9 @@ const repoItems = [
 const orgItems = orgs.map((r) => ({ label: r, full: r, href: here({ repo: r, cursor: null }), current: r === repo }));
 const older = listed.next !== null ? here({ cursor: listed.next }) : undefined;
 const anyUnread = threads.some((t) => t.unread) || noRepo.some((t) => t.unread);
+// What the viewer's token or grant holds back (an agent's grant without notifications, say): said,
+// so a short or empty list never reads as all there is (githost#135).
+const heldBack = (listed.withheld ?? []).length > 0;
 const empty = {
   unread: { title: "No unread notifications", text: "New activity on pull requests, issues and runs you take part in appears here." },
   participating: { title: "No conversations you're in", text: "Pull requests and issues you opened, were assigned, mentioned in or asked to review appear here." },
@@ -329,8 +332,9 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
           </ul>
         </section>
       )}
+      {heldBack && <p class="hint">Your access holds some notifications back, so this list isn't all of them.</p>}
       {threads.length === 0 ? (
-        noRepo.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
+        noRepo.length === 0 && !heldBack && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
       ) : (
         <div class="groups">
           {[...groups].map(([full, list]) => (

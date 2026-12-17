@@ -17,6 +17,7 @@ import Stream from "../../components/agents/Stream.astro";
 import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
 import Blankslate from "../../components/Blankslate.astro";
+import CouldntRead from "../../components/CouldntRead.astro";
 import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
@@ -430,6 +431,11 @@ const haltRunner = live === undefined ? null : (() => {
           {canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} inCard />}
         </OnCard>
       )}
+      {/* Its stream is shown whole to those it answers to, the same people who read its sessions: read
+          for them and refused, it's a read that failed, never an agent with nothing to say (githost#135). */}
+      {a !== null && on === null && sess !== null && (
+        <CouldntRead what={`what ${short} is on`} />
+      )}
       {a !== null && on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
       {a !== null && on !== null && on.rest.entries.length > 0 && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {/* A person's profile leads with what they did, not a count of it: one tally ("10 pushes") said
@@ -516,10 +522,13 @@ const haltRunner = live === undefined ? null : (() => {
     <section aria-labelledby="repos-h" class="stack-sm">
       <h2 id="repos-h" class="sr-only">Repositories</h2>
       {everywhere && <Flash title="All repositories.">{name} is an administrator: they can read and change every repository. The ones listed are where they also hold a grant.</Flash>}
-      {listed === null ? a !== null && (
+      {listed === null ? a !== null && (sess !== null ? (
+        /* Its home lists them to the people it works for, who read its sessions too: refused, the read failed. */
+        <CouldntRead what={`${short}'s repositories`} />
+      ) : (
         /* Its home doesn't list them to this viewer. The rule is said, not whether it holds back any. */
         <Blankslate icon="repo" title="No repositories you can see">An agent's repositories are listed for the people it works for.</Blankslate>
-      ) : listed.rows.length === 0 ? (
+      )) : listed.rows.length === 0 ? (
         everywhere || listed.next !== null ? null : <Blankslate icon="repo" title="No repositories you can see">{who} has no access to a repository you can read.</Blankslate>
       ) : (
         <Box flush>
