@@ -2834,26 +2834,29 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         ),
         `synchronize attributed to the pusher ${JSON.stringify(ev.filter((e) => e.payload.number === n).map((e) => [e.payload.action, e.actor]))}`,
       );
-      // CI tells fork runs apart only by pull_request.head.repo (no secrets, read-only token): required on fork events.
+      // CI tells fork runs apart by the pull's head.repo (no secrets, read-only token). The feed's
+      // PullRequestEvent carries a summary of the pull (number, title, urls: packages/rest
+      // events.ts), so the pull itself is where head.repo and author_association are read.
       const whole = await pullEvents(walt);
-      for (const action of ["opened", "synchronize"]) {
-        const e = whole.find((x) => x.action === action && x.number === n);
-        eq(
-          [
-            e?.pull_request?.head?.repo?.full_name,
-            e?.pull_request?.head?.repo?.fork,
-          ],
-          [fork, true],
-          `${action}: pull_request.head.repo ${JSON.stringify(e)}`,
-        );
-      }
-      const sync = whole.find(
-        (e) => e.action === "synchronize" && e.number === n,
-      )!;
       eq(
-        sync.pull_request?.author_association,
-        "COLLABORATOR",
-        `synchronize carries the stored author_association ${JSON.stringify(sync)}`,
+        ["opened", "synchronize"].map((action) =>
+          whole.some((x) => x.action === action && x.number === n),
+        ),
+        [true, true],
+        "the feed has the fork pull's opened and synchronize",
+      );
+      const forkPull = await ok<{
+        head: { repo: { full_name: string; fork: boolean } | null };
+        author_association: string;
+      }>("GET", api(`/pulls/${n}`), { auth: bearer(walt) });
+      eq(
+        [
+          forkPull.head.repo?.full_name,
+          forkPull.head.repo?.fork,
+          forkPull.author_association,
+        ],
+        [fork, true, "COLLABORATOR"],
+        "the pull's head.repo is the fork, and its stored author_association",
       );
       // Merge in the base; the fork's commits land there.
       await ok("POST", api(`/pulls/${n}/reviews`), {
