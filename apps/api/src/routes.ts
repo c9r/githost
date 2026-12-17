@@ -4659,6 +4659,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One of the agent's sessions, as the list shows it: the agent by login (1), auth's GET /session/:id at its Account on the caller's seal (1), the people's names (1). auth decides who may read, as for the list. 404 for one it hasn't.",
+  },
+  {
+    aspect: "principals",
     method: "PATCH",
     path: "/api/v3/users/:agent/sessions/:session_id",
     accepts: [raw],
