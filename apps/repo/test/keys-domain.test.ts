@@ -1331,12 +1331,15 @@ describe("every key an agent has", () => {
         "/keys/" + String(gone.number) + "/users/" + String(agent.id),
       ),
     );
+    // The agent sends a request with one of them: its row says when.
+    expect(await use(mine, agent)).toMatchObject({ may: true });
     const given = (key: Keys.View) => ({
       key: key.id,
       number: key.number,
       name: key.name,
       hosts: [HOST],
       givenBy: OWNER,
+      givenByLogin: "p" + String(OWNER),
       until: null,
     });
     const all = {
@@ -1359,7 +1362,14 @@ describe("every key an agent has", () => {
         next: null,
       },
     };
-    expect(await usesOf(agent)).toMatchObject(all);
+    const listed = await usesOf(agent);
+    expect(listed).toMatchObject(all);
+    // When it last sent a request with each: the one it used, and never for the other.
+    const lastUsed = listed.body.repos.flatMap((r) =>
+      r.keys.map((k) => k.lastUsedAt),
+    );
+    expect(lastUsed[0]).toBeGreaterThan(0);
+    expect(lastUsed[1]).toBeNull();
     // Stopped, it still has them: they work again once it's started, which is what the list is for.
     await setGrant(agent, null, { at: 1, by: "p4701" });
     expect(await usesOf(agent)).toMatchObject(all);
@@ -1901,7 +1911,13 @@ describe("an agent asks for a key it lacks", () => {
       subject: {
         type: "KeyAsk",
         id: String(asked.id),
-        title: "p" + String(agent.id) + " asks for MAPS_TOKEN",
+        title:
+          "p" +
+          String(agent.id) +
+          " would like MAPS_TOKEN in p" +
+          String(OWNER) +
+          "/" +
+          nameOf(repoId),
       },
     });
     expect(line?.subject.url).toMatch(

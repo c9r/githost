@@ -586,7 +586,7 @@ export interface IndexedReview extends Review {
 }
 /**
  * A thread with no repository (GET /api/v3/user/notices): an account notice (a plan's warnings,
- * billing), or a message from someone under the same root, whose whole text is `message.text`.
+ * billing), or a message from anyone, whose whole text is `message.text`.
  */
 export interface AccountNotice {
   id: string;
@@ -1405,7 +1405,7 @@ export function api(
           "GET",
           `/v3/notifications/threads/${seg(id)}`,
         ),
-      /** Send `text` to `to` as a message (POST /api/v3/users/:login/messages): someone under the same root. */
+      /** Send `text` to `to` as a message (POST /api/v3/users/:login/messages): anyone, a person or an agent. */
       message: (to: string, text: string) =>
         call<{ id: string; from: string; to: string; at: string }>(
           "POST",

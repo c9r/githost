@@ -187,7 +187,7 @@ export interface Message {
   kind: string;
   /** githost says the sender is the agent's own person, not another of its organization's owners. */
   yourPerson: boolean;
-  /** An agent someone else owns, who shares a repository with this one. */
+  /** An agent someone else owns. */
   otherOwner: boolean;
   text: string;
 }
@@ -325,7 +325,7 @@ const WHY: Record<string, string> = {
   next: "you're next",
   goal_closed: "a goal you set was closed",
   goal: "your goal changed",
-  key_ask: "an agent asks you for a key",
+  key_ask: "an agent would like a key you may give it",
 };
 
 /** Why it's yours: githost's reason in words, or its own name for one this version doesn't know. */

@@ -56,6 +56,9 @@ pub struct Opts {
     /// Squash only: sessions stored for the pull (push option, API), appended as
     /// `Agent-Session` trailers with those of the squashed commits (provenance).
     pub sessions: Vec<String>,
+    /// Rebase only: past this, stop replaying with TooManyToRebase (a check's budget: mergeability
+    /// answers rebase alone as unavailable, inside the caller's window). None: no limit.
+    pub deadline: Option<std::time::Instant>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -290,14 +293,21 @@ fn commit_with(
     Ok(Some(g.write_object(&c)?.detach()))
 }
 
-/// A rebase past REBASE_LIMIT. Typed, so mergeability can report the rebase alone as unavailable
-/// (merge and squash don't replay commits, so the cap says nothing about them).
+/// A rebase past REBASE_LIMIT, or past its check's deadline (Opts `deadline`). Typed, so
+/// mergeability can report the rebase alone as unavailable (merge and squash don't replay commits,
+/// so neither says anything about them).
 #[derive(Debug)]
-pub struct TooManyToRebase;
+pub enum TooManyToRebase {
+    Commits,
+    Slow,
+}
 
 impl std::fmt::Display for TooManyToRebase {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "more than {REBASE_LIMIT} commits to rebase")
+        match self {
+            TooManyToRebase::Commits => write!(f, "more than {REBASE_LIMIT} commits to rebase"),
+            TooManyToRebase::Slow => write!(f, "too many changes to check a rebase in time; merge or squash instead, or rebase the branch and push it"),
+        }
     }
 }
 
@@ -310,7 +320,7 @@ fn to_replay(g: &gix::Repository, ours: ObjectId, theirs: ObjectId) -> Res<Vec<O
         let info = info?;
         parents.insert(info.id, info.parent_ids.iter().copied().collect());
         if parents.len() > REBASE_LIMIT {
-            return Err(Box::new(TooManyToRebase));
+            return Err(Box::new(TooManyToRebase::Commits));
         }
     }
     // Iterative post-order DFS from the head: every commit after all its (in-range) parents.
@@ -339,6 +349,63 @@ fn to_replay(g: &gix::Repository, ours: ObjectId, theirs: ObjectId) -> Res<Vec<O
         .collect())
 }
 
+/// Whether finding renames could change a rebase step's merge (`ours`: the moving tip's tree,
+/// `theirs`: the replayed commit's, both from `base`), as git's merge-ort asks before it looks for
+/// them: only a path one side deleted that the other side changed. A rename elsewhere comes out the
+/// same as a deletion and an addition. Read from the commit's own changes, a few paths, with lookups
+/// in the other trees. Without it, every step searched the whole of the target's moves since the
+/// branch began for renames: the program's 88-commit design branch, 5,006 commits behind main, took
+/// 25 s to check against 0.2 s (2026-12-17, program#401).
+fn renames_matter(g: &gix::Repository, base: ObjectId, ours: ObjectId, theirs: ObjectId) -> Res<bool> {
+    use gix::bstr::ByteSlice;
+    use gix::object::tree::diff::ChangeDetached as C;
+    let (base, ours, theirs) = (g.find_tree(base)?, g.find_tree(ours)?, g.find_tree(theirs)?);
+    let entry = |t: &gix::Tree<'_>, p: &gix::bstr::BStr| -> Res<Option<(gix::object::tree::EntryMode, ObjectId)>> {
+        Ok(t.lookup_entry_by_path(std::path::Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(p.as_bytes())))?.map(|e| (e.mode(), e.object_id())))
+    };
+    for c in g.diff_tree_to_tree(Some(&base), Some(&theirs), gix::diff::Options::default().with_rewrites(None))? {
+        if c.entry_mode().is_tree() {
+            continue;
+        }
+        let (path, deleted, added) = match &c {
+            C::Deletion { location, .. } => (location.as_ref(), true, false),
+            C::Addition { location, .. } => (location.as_ref(), false, true),
+            C::Modification { location, .. } | C::Rewrite { location, .. } => (location.as_ref(), false, false),
+        };
+        let was = entry(&base, path)?;
+        let now = entry(&ours, path)?;
+        // Ours deleted (or moved away) a path the commit changes: the change may belong where it went.
+        if was.is_some() && now.is_none() {
+            return Ok(true);
+        }
+        // The commit deleted (or moved away) a path ours changed: ours's change may follow it.
+        if deleted && now != was {
+            return Ok(true);
+        }
+        // Directory renames (gix-merge's DirectoryRenames, on as git's `Conflict`: a directory gone
+        // from one side, the other adding inside it, relocated and reported). The commit adds under
+        // a directory ours removed; or it deletes from a directory ours changed anything under (it
+        // may be moving the directory, and ours's addition would follow). Both only ever say yes.
+        for dir in ancestors(path) {
+            let was = entry(&base, dir)?.filter(|(m, _)| m.is_tree());
+            if was.is_none() {
+                continue;
+            }
+            let on_ours = entry(&ours, dir)?;
+            if (added && on_ours.is_none()) || (deleted && on_ours != was) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// The directories `path` is in, nearest first: "a/b/c" → "a/b", "a".
+fn ancestors(path: &gix::bstr::BStr) -> impl Iterator<Item = &gix::bstr::BStr> {
+    use gix::bstr::ByteSlice;
+    std::iter::successors(Some(path), |p| p.rfind_byte(b'/').map(|i| p[..i].as_bstr())).skip(1)
+}
+
 /// Cherry-pick each commit onto the moving tip: merge_trees(base = the commit's parent tree,
 /// ours = the tip's tree, theirs = the commit's tree). A commit whose change is already in the
 /// target (the tree doesn't move) is dropped, as `git rebase` does.
@@ -349,6 +416,9 @@ fn rebase(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Re
     let mut made = 0;
     let mut rewritten = Vec::new();
     for id in to_replay(g, ours, theirs)? {
+        if o.deadline.is_some_and(|d| std::time::Instant::now() > d) {
+            return Err(Box::new(TooManyToRebase::Slow));
+        }
         let c = g.find_commit(id)?;
         let d = c.decode()?;
         let tree = d.tree();
@@ -360,6 +430,7 @@ fn rebase(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Re
             tree
         } else {
             let opts = g.tree_merge_options()?;
+            let opts = if renames_matter(g, base, tip_tree, tree)? { opts } else { opts.with_rewrites(None) };
             let mut out = g.merge_trees(base, tip_tree, tree, labels(), opts)?;
             if out.has_unresolved_conflicts(how()) {
                 let (paths, total) = paths(&out);
@@ -481,6 +552,7 @@ pub(crate) mod tests {
             now: 1_700_000_000,
             write: true,
             sessions: Vec::new(),
+            deadline: None,
         }
     }
 
@@ -601,6 +673,84 @@ pub(crate) mod tests {
             r.git(&["rev-parse", &format!("{s}^{{tree}}")]),
             r.git(&["rev-parse", "topic^{tree}"])
         );
+    }
+
+    #[test]
+    fn rebase_follows_a_rename_only_where_the_commit_changes_what_moved() {
+        let r = Repo::new("rebase-renames");
+        let body: String = (0..40).map(|i| format!("line {i}\n")).collect();
+        r.write("moved.txt", &body);
+        r.write("other.txt", &body.replace("line", "row"));
+        let base = r.commit("keep.txt", "k\n", "base");
+        r.git(&["checkout", "-q", "-b", "topic"]);
+        let topic = r.commit("moved.txt", &format!("{body}topic\n"), "topic edits moved.txt");
+        r.git(&["checkout", "-q", "main"]);
+        r.git(&["mv", "moved.txt", "renamed.txt"]);
+        r.git(&["mv", "other.txt", "elsewhere.txt"]);
+        let main = r.commit("keep.txt", "k2\n", "main renames both");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        // A step merged with rename search on or off: (conflicted, tree).
+        let step = |base: ObjectId, ours: ObjectId, theirs: ObjectId, renames: bool| {
+            let opts = g.tree_merge_options().unwrap();
+            let opts = if renames { opts } else { opts.with_rewrites(None) };
+            let mut out = g.merge_trees(tree(base), tree(ours), tree(theirs), labels(), opts).unwrap();
+            (out.has_unresolved_conflicts(how()), out.tree.write().unwrap().detach())
+        };
+        // Sound: where the check says renames can't matter, leaving them out merges the same.
+        let sound = |base: ObjectId, ours: ObjectId, theirs: ObjectId| {
+            let matters = renames_matter(&g, tree(base), tree(ours), tree(theirs)).unwrap();
+            assert!(matters || step(base, ours, theirs, false) == step(base, ours, theirs, true), "{base} {ours} {theirs}");
+            matters
+        };
+        // The commit edits what main moved: renames matter, and the edit follows the file.
+        assert!(sound(base, main, topic));
+        let (t, _) = created(run(&g, main, topic, &opts(Method::Rebase)).unwrap());
+        assert_eq!(r.file(t, "renamed.txt"), format!("{body}topic"));
+        assert!(r.git(&["ls-tree", "--name-only", &t.to_string()]).lines().all(|p| p != "moved.txt"));
+        // A commit touching neither moved file: no search for renames, and the same tree as with one.
+        r.git(&["checkout", "-q", "-b", "aside", &base.to_string()]);
+        let aside = r.commit("new.txt", "n\n", "aside adds a file");
+        assert!(!sound(base, main, aside));
+        let (t, _) = created(run(&g, main, aside, &opts(Method::Rebase)).unwrap());
+        assert_eq!(r.file(t, "new.txt"), "n");
+        assert_eq!(r.file(t, "renamed.txt"), body.trim_end());
+        // Main moved a whole directory; a commit adding inside the old one: a directory rename,
+        // which git and gix merge as a conflict, so renames matter (and the check finds it).
+        r.git(&["checkout", "-q", "-b", "dirs", &base.to_string()]);
+        r.write("dir/one.txt", &body);
+        let with_dir = r.commit("dir/two.txt", &body.replace("line", "item"), "add dir");
+        r.git(&["checkout", "-q", "-b", "dir-moved"]);
+        r.git(&["mv", "dir", "folder"]);
+        r.git(&["commit", "-q", "-m", "move dir"]);
+        let moved = r.head();
+        r.git(&["checkout", "-q", "-b", "dir-add", &with_dir.to_string()]);
+        let adds = r.commit("dir/three.txt", "3\n", "add inside dir");
+        assert!(sound(with_dir, moved, adds));
+        assert_ne!(step(with_dir, moved, adds, false), step(with_dir, moved, adds, true));
+        assert!(matches!(run(&g, moved, adds, &opts(Method::Rebase)).unwrap(), Outcome::Conflict { .. }));
+        // And the other way: the commit moves the directory, main added inside it.
+        r.git(&["checkout", "-q", "-b", "dir-main-adds", &with_dir.to_string()]);
+        let main_adds = r.commit("dir/four.txt", "4\n", "main adds inside dir");
+        assert!(sound(with_dir, main_adds, moved));
+        assert_ne!(step(with_dir, main_adds, moved, false), step(with_dir, main_adds, moved, true));
+        // The commit deletes what main changed: renames matter (it may have moved it).
+        r.git(&["checkout", "-q", "-b", "gone", &base.to_string()]);
+        r.git(&["rm", "-q", "keep.txt"]);
+        r.git(&["commit", "-q", "-m", "drop keep"]);
+        let gone = r.head();
+        assert!(sound(base, main, gone));
+    }
+
+    #[test]
+    fn a_rebase_past_its_deadline_stops_and_says_so() {
+        let (r, main, topic) = diverged("rebase-deadline");
+        let g = r.open();
+        let o = Opts { deadline: Some(std::time::Instant::now()), ..opts(Method::Rebase) };
+        let e = run(&g, main, topic, &o).unwrap_err();
+        assert!(matches!(e.downcast_ref::<TooManyToRebase>(), Some(TooManyToRebase::Slow)), "{e}");
+        // Merge never replays, so a deadline says nothing to it.
+        assert!(run(&g, main, topic, &Opts { deadline: Some(std::time::Instant::now()), ..opts(Method::Merge) }).is_ok());
     }
 
     #[test]

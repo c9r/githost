@@ -55,6 +55,21 @@ async function spend(
   return response.json<Claude.Spend>();
 }
 
+/** `GET /claude-login`: whether the sign-in is kept here and which agent holds its lease. Never the pair. */
+async function loginHolding(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Claude.LoginHolding> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/claude-login",
+    null,
+  );
+  return response.json<Claude.LoginHolding>();
+}
+
 /** `POST /claude-login`: the owner's sign-in, sealed, for the container the engine's claim names. */
 async function askLogin(
   access: Client.AccountAccess,
@@ -121,6 +136,7 @@ async function releaseLogin(
 export {
   askLogin,
   getKey,
+  loginHolding,
   putKey,
   putLogin,
   releaseLogin,

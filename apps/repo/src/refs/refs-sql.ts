@@ -193,28 +193,6 @@ function iterateBranches(
   );
 }
 
-/**
- * The distinct commits refs point at (peeled) that start with hex `prefix`, at most two: enough to
- * tell one from ambiguous. Two seeks of refs_target, however many refs share a commit.
- */
-function targetsWithPrefix(sql: SqlStorage, prefix: string): string[] {
-  // Hex sorts below "g", so [prefix, prefix + "g") is every id starting with prefix.
-  const seek = (op: ">=" | ">", from: string): string | undefined =>
-    sql
-      .exec<{ o: string }>(
-        "SELECT COALESCE(peeled, oid) AS o FROM refs WHERE COALESCE(peeled, oid) " +
-          op +
-          " ? AND COALESCE(peeled, oid) < ? ORDER BY COALESCE(peeled, oid) LIMIT 1",
-        from,
-        prefix + "g",
-      )
-      .toArray()[0]?.o;
-  const first = seek(">=", prefix);
-  if (first === undefined) return [];
-  const second = seek(">", first);
-  return second === undefined ? [first] : [first, second];
-}
-
 /** Every object a ref shows its readers: each one's target, and an annotated tag's own object. */
 function selectTargets(sql: SqlStorage): Set<string> {
   const rows = sql
@@ -1181,7 +1159,6 @@ export {
   selectRefs as selectMany,
   selectContaining,
   selectNamed,
-  targetsWithPrefix,
   branchesAt,
   selectTargets,
   selectTips,
