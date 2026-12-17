@@ -1921,3 +1921,38 @@ void describe("packsDigest", () => {
     );
   });
 });
+
+void describe("a refused seal leaves one line in the Worker's log", () => {
+  void it("says the Worker, the check and what the seal claims, never the seal, at most 20 a minute", async () => {
+    // A minute of its own, so lines another test logged don't count against this one's.
+    const minute = T0 + 7 * 60_000;
+    at(minute);
+    const lines: string[] = [];
+    mock.method(console, "warn", (line: string) => {
+      lines.push(line);
+    });
+    const auth = await principalKey();
+    const seal = await sign(auth, user, { aud: ["repo"] });
+    assert.deepEqual(await refusalOf(open(seal, "api")), {
+      status: 401,
+      type: "claims-audience",
+    });
+    assert.equal(lines.length, 1);
+    const line = lines[0] ?? "";
+    assert.match(
+      line,
+      /^claims: api refused a seal, 401 claims-audience: .* \(kind user, iss auth, kid k\w+, aud repo\)$/,
+    );
+    assert.ok(!line.includes(seal), "the seal itself is never logged");
+    assert.ok(!line.includes(seal.split(".")[2] ?? "-"), "nor its signature");
+    // A burst: 20 lines this minute in all, then none, then one saying how many went unlogged.
+    for (let n = 0; n < 30; n++) await refusalOf(open(seal, "api"));
+    assert.equal(lines.length, 20);
+    at(minute + 60_000);
+    await refusalOf(open(seal, "api"));
+    assert.deepEqual(lines.slice(20, 21), [
+      "claims: 11 more seal refusals at api went unlogged",
+    ]);
+    assert.equal(lines.length, 22);
+  });
+});

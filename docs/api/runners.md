@@ -791,8 +791,8 @@ or narrow its grant.
   `runs_out_at` (when what it has left is gone at the last day's pace; null when that's over a year off,
   or it spent nothing) and `low_since`.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain,
-  an owner of its organization or a site administrator; an agent funds the agents it made, out of its
-  headroom, and an agent with `agents: write` on an organization funds any of the organization's agents
+  an owner of its organization or a site administrator; an agent funds the agents it made, out of the
+  budget it spends from, and an agent with `agents: write` funds any of its owner's agents
   not above it the same way. One that had spent its budget is told (reason `budget`) and goes on in the same session,
   with its memory: `resumed: true`. One whose session is up is told too; one asleep with budget left
   isn't woken for it. The answer comes as soon as the funding is recorded; the agent is
