@@ -538,9 +538,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/user/agents",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "A person's agents, by name, with what each reaches and when it last acted (the directory's name, the Account's list, the owner's Tenant's stats); an agent's, those it made (its Account, its owner's name, the owner's list by creator): rest listOwnAgents (≤3). Link-paged.",
+      "A person's agents, by name, with what each reaches and when it last acted (the directory's name, the Account's list, the owner's Tenant's stats); an agent's, those it made (its Account, its owner's name, the owner's list by creator): rest listOwnAgents (≤3). Link-paged. With ?sort=tree|changed (below=<agent>, ready_for_you=true; per_page ≤100), the listing rows of MECHANISMS.md §1, each with creator, depth, agents_count, suspension, run, spend, status, ready_for_you and changed_at: the owner's Account's GET /agents?sort= (1, one index range: ≤ per_page + 1 rows), the owner's and creators' names (1), the Tenant's stats and newest statuses (1); an agent's own Account first (1): rest listOwnListing (≤4).",
   },
   {
     aspect: "rest",
@@ -5272,9 +5272,9 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/orgs/:org/agents",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "The org's agents by name, each with repos_count, pushed_at and last_active_at, Link-paged; members only (the org's Account decides: others 404), anonymous 401, acceptance 404: rest listOrgAgents (≤3: the org from the directory, its Account's GET /agents on the caller's seal, its Tenant's agent stats).",
+      "The org's agents by name, each with repos_count, pushed_at and last_active_at, Link-paged; members only (the org's Account decides: others 404), anonymous 401, acceptance 404: rest listOrgAgents (≤3: the org from the directory, its Account's GET /agents on the caller's seal, its Tenant's agent stats). With ?sort=tree|changed (below=, ready_for_you=true), the listing rows as GET /user/agents answers them: rest listOrgListing (≤4: the org, then the listing's 3).",
   },
   {
     aspect: "principals",

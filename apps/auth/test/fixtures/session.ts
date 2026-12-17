@@ -349,6 +349,7 @@ const listed = {
       unpriced: [],
       exhaustedAt: null,
     },
+    stop: null,
   },
   status: 204,
   answer: null,

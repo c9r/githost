@@ -298,9 +298,11 @@ function parseListedBody(body: unknown): Session.ListedBody {
   const goal = body.goal ?? null;
   if (goal !== null && (typeof goal !== "string" || goal.length > MAX_GOAL_KEY))
     throw invalid("goal: what it's on, or null");
+  const stop = parseListedStop(body.stop ?? null);
   return {
     agentId,
     generation,
+    stop,
     compact: {
       state: compact.state,
       since: compact.since,
@@ -311,6 +313,21 @@ function parseListedBody(body: unknown): Session.ListedBody {
     budget,
     goal,
   };
+}
+
+/** PUT /session/listed's stop: {at, by, rank, why}, or null (absent from an older agent: none). */
+function parseListedStop(value: unknown): Session.ListedStop | null {
+  if (value === null) return null;
+  if (
+    !Session.isRecord(value) ||
+    !isTime(value.at) ||
+    typeof value.by !== "string" ||
+    !(value.rank === "agent" || value.rank === "person" || value.rank === "owner") ||
+    typeof value.why !== "string" ||
+    value.why.length > Stop.MAX_WHY
+  )
+    throw invalid("stop: {at, by, rank, why} or null");
+  return { at: value.at, by: value.by, rank: value.rank, why: value.why };
 }
 
 const isCount = (value: unknown): value is number =>
@@ -3985,6 +4002,14 @@ const isFinalRefusal = (error: unknown): boolean =>
  * sent; else this queues its own successor (now after a change meanwhile, with backoff after a
  * failure). Never throws. `attempt` counts the failures before it.
  */
+/** The stop that stands on the agent, as its owner's list keeps it; null when none. */
+function listedStop(context: Account.Context): Session.ListedStop | null {
+  const mark = StopOps.markOf(context);
+  return mark === undefined
+    ? null
+    : { at: mark.at, by: mark.by.login, rank: mark.by.rank, why: mark.why };
+}
+
 async function tellListed(
   context: Account.Context,
   attempt: number,
@@ -4022,6 +4047,7 @@ async function tellListed(
       live === undefined || live.goal === null
         ? null
         : Session.goalKey(live.goal),
+    stop: listedStop(context),
   };
   let told: boolean;
   try {
@@ -4126,7 +4152,7 @@ function putListed(
   if (owned === undefined || !owned.made) throw notFound();
   const accountId = context.entity.accountId;
   context.storage.transactionSync(() => {
-    if (!SessionSql.upsertListed(context.sql, accountId, body)) return;
+    if (AgentsSql.putListing(context.sql, body, now) !== true) return;
     if (body.runner === null)
       RunnerSql.unplace(context.sql, accountId, body.agentId);
     else

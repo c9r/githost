@@ -74,7 +74,10 @@ const BOUNDS = {
   putIssueType: 2,
   deleteIssueType: 2,
   patchOrgAgent: 2,
-  orgAgents: Agents.BOUNDS.listOrgAgents,
+  orgAgents: Math.max(
+    Agents.BOUNDS.listOrgAgents,
+    Agents.BOUNDS.listOrgListing,
+  ),
   orgInvitations: Invitations.BOUNDS.orgInvitations,
   cancelOrgInvitation: Invitations.BOUNDS.cancelOrgInvitation,
   repoInvitations: Invitations.BOUNDS.repoInvitations,
@@ -581,11 +584,16 @@ async function getOrgAgents(
   orgLogin: string,
 ): Promise<Response> {
   const deps = await depsOf(call);
-  const page = await Agents.listOrgAgents(
-    deps,
-    orgLogin,
-    pageQueryOf(call.url),
-  );
+  const ask = Agents.listingAskOf(call.url.searchParams);
+  const page =
+    ask === null
+      ? await Agents.listOrgAgents(deps, orgLogin, pageQueryOf(call.url))
+      : await Agents.listOrgListing(
+          deps,
+          orgLogin,
+          ask,
+          pageQueryOf(call.url),
+        );
   return pageResponse(deps.origin, call.url, page);
 }
 
