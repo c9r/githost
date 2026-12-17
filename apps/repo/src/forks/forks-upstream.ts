@@ -25,7 +25,7 @@
 // Subrequests, a fixed bound: can() ≤2, the parent's loan 1, the ledger's borrow ≤1, the paths'
 // dry run ≤1 and, for a branch it creates, its merge base with the default branch 1, the Tenant's
 // reserve 1, the engine's merge or adopt 1, the hooks' ≤3 (the engine's push-hooks 1, the leaf's
-// /register 1 and /push 1; none when nothing could match). ≤11.
+// /register 1 and /push 1; none when nothing could match). ≤11, and on secret scanning's refusal 2 more
 // (repo/leaked.ts: the owner's login and the queue's send): ≤13.
 import * as Acts from "../acts/acts.ts";
 import * as Leaked from "../repo/leaked.ts";
@@ -262,7 +262,7 @@ async function mergeUpstream(
           bytes: theirPacks.reduce((n, p) => n + p.bytes, 0),
         })
       : undefined;
-  const r: Engine.Answer<EngineMerge> =
+  const made: Engine.Answer<EngineMerge> =
     ours !== undefined
       ? await context.ports.engine.code<EngineMerge>(granted, "merge", {
           ...(carry ? { carry: true } : {}),
@@ -294,6 +294,17 @@ async function mergeUpstream(
               ...(adopted === undefined ? {} : { pack: { ...adopted } }),
             },
           };
+  // Secret scanning: githost's own tokens in what the sync would store refuse it, nothing kept (land ends
+  // the receive), and their holders' Accounts end them (repo/leaked.ts: 2 more subrequests, ≤13).
+  const leaked = made.ok ? null : Leaked.foundIn(made.detail);
+  const r: Engine.Answer<EngineMerge> =
+    made.ok || leaked === null
+      ? made
+      : {
+          ...made,
+          message: (await Leaked.refusal(access, leaked, "a fork's sync"))
+            .message,
+        };
 
   // Judged as a push of the sync would be, when it moves the branch: the caller's role;
   // paths unknown here, so the engine reads the change (its pack, stored and not listed yet).
