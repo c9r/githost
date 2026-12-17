@@ -3021,10 +3021,10 @@ jobs:
       });
       const r = await b.get("/agents/ada/ada-bot");
       expect(r.status === 200, `/agents/ada/ada-bot: ${r.status}`);
-      // Its header's line says whose it is (AgentHeader: "for ada", where that isn't the viewer).
+      // Its header's line says whose it is: ada, signed in, reads "started by you", linked to her.
       const owned = r.html.split('class="ah-line"')[1]?.split("</p>")[0] ?? "";
       expect(
-        owned.includes('href="/ada"') && owned.includes(">ada<"),
+        owned.includes('href="/ada"') && owned.includes(">you<"),
         `no owner on the bot's profile: ${owned.slice(0, 200)}`,
       );
       // An agent's name is its owner's to give: alone, it names no account.
