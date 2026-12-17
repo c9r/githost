@@ -671,7 +671,7 @@ function applyReceive(
     // and what a repack merged into one.
     const closed = new Set(
       packs
-        .filter((p) => !holdsUnreadable(p))
+        .filter((p) => !p.hidden && !holdsUnreadable(p))
         .flatMap((p) => [p.key, ...(p.merged ?? [])]),
     );
     const merged = new Set(packs.flatMap((p) => p.merged ?? []));

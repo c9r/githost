@@ -17,6 +17,7 @@ import * as ObjectsActor from "../src/objects/objects-actor.ts";
 import * as ObjectsOps from "../src/objects/objects-ops.ts";
 import * as ObjectsSql from "../src/objects/objects-sql.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
+import { visibleAmong } from "../src/packs/readable-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -239,6 +240,29 @@ const settled = (w: World): number[] =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("POST /objects", () => {
+  it("counts as a root a clone reaches a ref's commit or tag target, never a review ref's", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/tags/v1', ?, ?), ('refs/reviews/1/head', ?, NULL)",
+        BLOB,
+        TREE,
+        STRANGER,
+      );
+      return [
+        ...visibleAmong(w.access.context, [
+          MAIN,
+          BLOB,
+          TREE,
+          STRANGER,
+          MISSING,
+        ]),
+      ].sort();
+    });
+    expect(out).toEqual([MAIN, BLOB, TREE].sort());
+  });
+
   it("marks the hidden packs for a ref only when what it points at may name what they alone hold", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
