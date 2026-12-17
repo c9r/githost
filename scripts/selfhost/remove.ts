@@ -45,13 +45,30 @@ export function anothers(prefix: string, kind: Kind, name: string): boolean {
   return false;
 }
 
+/**
+ * The account's buckets (R2Resource.account: the backups'), which outlive every instance: removing one
+ * never touches them, even when an instance's prefix would match (`githost-backups` under `githost`).
+ */
+const ACCOUNT_BUCKETS: ReadonlySet<string> = new Set(
+  WORKERS.flatMap((w) =>
+    RESOURCES[w.role]("production")
+      .r2.filter((b) => b.account === true)
+      .map((b) => b.name),
+  ),
+);
+
 /** The names a deploy with `prefix` gives what it makes (selfhost-system.ts's `rn`, workerName). */
 export function instanceNames(prefix: string): Names {
   const rn = (n: string) =>
     n.startsWith("githost-") ? `${prefix}-${n.slice(8)}` : n;
   const all = WORKERS.map((w) => RESOURCES[w.role]("production"));
   const uniq = (xs: string[]) => [...new Set(xs)].sort();
-  const buckets = uniq(all.flatMap((r) => r.r2.map((b) => rn(b.name))));
+  // The account's buckets (the backups') aren't the instance's: never among what it removes.
+  const buckets = uniq(
+    all.flatMap((r) =>
+      r.r2.filter((b) => b.account !== true).map((b) => rn(b.name)),
+    ),
+  );
   return {
     Worker: WORKERS.map((w) => `${prefix}-${w.role}`).sort(),
     "container application": uniq(
@@ -212,8 +229,9 @@ export async function removeInstance(
     return {
       ours: rows.filter(
         (r) =>
-          names[k].includes(r.name) ||
-          (r.name.startsWith(`${prefix}-`) && !anothers(prefix, k, r.name)),
+          !(k === "bucket" && ACCOUNT_BUCKETS.has(r.name)) &&
+          (names[k].includes(r.name) ||
+            (r.name.startsWith(`${prefix}-`) && !anothers(prefix, k, r.name))),
       ),
       others: rows.filter((r) => anothers(prefix, k, r.name)),
     };
