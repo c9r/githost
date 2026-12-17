@@ -14,6 +14,8 @@ export interface WorkRow {
   readonly title: string;
   readonly href: string;
   readonly repo: string;
+  /** What it said, for a comment: its first words, as the drawing's "Said" row quotes them. */
+  readonly said?: string | undefined;
   /** For a fold: how many times ("4 pushes"). */
   readonly times: number;
   readonly at: number;
@@ -39,6 +41,19 @@ export function workOf(
     rows.set(key, had === undefined ? row : { ...had, times: had.times + 1 });
   }
   return [...rows.values()].slice(0, limit);
+}
+
+/** How much of a comment a row quotes. */
+const SAID_CHARS = 160;
+
+/** A comment's first paragraph as one line, cut at a word; undefined for none. */
+function saidOf(body: string | null): string | undefined {
+  if (body === null) return undefined;
+  const first = (body.trim().split(/\n\s*\n/)[0] ?? "").replace(/\s+/g, " ").trim();
+  if (first === "") return undefined;
+  if (first.length <= SAID_CHARS) return first;
+  const cut = first.slice(0, SAID_CHARS);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), SAID_CHARS / 2))}…`;
 }
 
 function rowOf(e: GitEvent): WorkRow | null {
@@ -86,7 +101,10 @@ function rowOf(e: GitEvent): WorkRow | null {
             : "Reviewed",
       );
     case "pull_request_review_comment":
-    case "issue_comment":
-      return e.action === "created" ? on("Commented") : null;
+    case "issue_comment": {
+      if (e.action !== "created") return null;
+      const said = saidOf(e.body);
+      return said === undefined ? on("Commented") : { ...on("Said"), said };
+    }
   }
 }
