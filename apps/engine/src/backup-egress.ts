@@ -307,6 +307,9 @@ async function witnessed(answer: Response): Promise<Response> {
   const bytes = await answer.arrayBuffer();
   const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const headers = new Headers(answer.headers);
+  // The bytes held are fetch's, decoded: workerd states their length, and they carry no coding.
+  headers.delete("content-length");
+  headers.delete("content-encoding");
   headers.set(
     EGRESS_DIGEST,
     "sha-256=:" + btoa(String.fromCharCode(...sum)) + ":",
