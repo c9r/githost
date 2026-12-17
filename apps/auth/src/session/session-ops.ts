@@ -1569,8 +1569,7 @@ async function failPrepare(
       agent,
       failure(
         agent,
-        "start",
-        moment.detail,
+        moment,
         session.cause === null
           ? undefined
           : "hook " + session.cause.hook + " in " + session.cause.repo.name,
@@ -2888,7 +2887,12 @@ async function tellWakeRefused(
   await tellMaker(
     access,
     agent,
-    failure(agent, "wake", why.replace(/^failed: /, "")),
+    failure(agent, {
+      moment: "failed",
+      why: "wake-refused",
+      until: null,
+      detail: why.replace(/^failed: /, ""),
+    }),
     "wake-refused",
     now,
   );
@@ -3111,12 +3115,18 @@ interface Line {
  */
 function failure(
   agent: Account.BotDef,
-  what: "start" | "wake" | "stopped",
-  detail: string | null,
+  moment: Moment,
   /** Who asked for the start, when it wasn't a person: "hook triage in mona/site". */
   asker?: string | undefined,
 ): Line {
-  const told = Ending.toldOf(detail ?? "");
+  // Which cause it is, and what a person is told of it, are the causes table's (ending.ts).
+  const told = Ending.toldOf({ ...moment, by: null });
+  const what =
+    moment.why === "wake-refused"
+      ? "wake"
+      : moment.moment === "ended" && moment.why !== "start"
+        ? "stopped"
+        : "start";
   const page = agentPage(agent.login);
   const url =
     told.act === "login"
@@ -3549,11 +3559,7 @@ async function sessionMoved(
     await tellMaker(
       access,
       context.entity,
-      failure(
-        context.entity,
-        moment.why === "start" ? "start" : "stopped",
-        moment.detail,
-      ),
+      failure(context.entity, moment),
       "ended",
       now,
       // One runner's report that ended several sessions at once: their maker hears one line.

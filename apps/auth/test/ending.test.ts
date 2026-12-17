@@ -297,27 +297,35 @@ void describe("ending: who ended it", () => {
   });
 });
 
-void describe("ending: a runner's text in a notice, in plain words", () => {
+void describe("ending: a failure in a notice, in plain words", () => {
+  const failed = (detail: string) =>
+    toldOf({ moment: "failed", why: "start", until: null, detail, by: null });
   void it("says the person's causes with their act, and githost's own in its words", () => {
-    assert.deepEqual(toldOf("claude: not logged in on this machine"), {
+    assert.deepEqual(failed("claude: not logged in on this machine"), {
+      asked: false,
       words: "can't use your Claude login",
       act: "login",
     });
-    assert.deepEqual(
-      toldOf("its last turn failed: You've hit your weekly limit"),
-      {
-        words: "is out of Claude usage",
-        act: "start",
-      },
+    assert.equal(
+      failed("its last turn failed: You've hit your weekly limit").words,
+      "is out of Claude usage",
     );
-    assert.deepEqual(toldOf("never started: no runner took it"), {
+    assert.deepEqual(failed("never started: no runner took it"), {
+      asked: false,
       words: null,
       act: "start",
     });
-    assert.deepEqual(toldOf("The queue is down"), {
-      words: null,
-      act: "start",
-    });
+    assert.equal(failed("The queue is down").words, null);
+    assert.equal(
+      toldOf({
+        moment: "ended",
+        why: "budget",
+        until: null,
+        detail: null,
+        by: null,
+      }).act,
+      "fund",
+    );
   });
   void it("never says lease, container or machine", () => {
     for (const text of [
@@ -326,7 +334,7 @@ void describe("ending: a runner's text in a notice, in plain words", () => {
       "disk is full",
       "lost: stopped reporting",
     ])
-      assert.doesNotMatch(toldOf(text).words ?? "", /lease|container|machine/i);
+      assert.doesNotMatch(failed(text).words ?? "", /lease|container|machine/i);
   });
 });
 
