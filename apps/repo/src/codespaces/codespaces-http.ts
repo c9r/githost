@@ -25,14 +25,14 @@ const invalid = (message: string): never => {
   throw new HttpError({ status: 422, type: "validation", message });
 };
 
+/** auth's purpose for a person's own account (a User), whose secrets are always "selected", as on GitHub. */
+const USER = "codespaces-user";
+
 /**
  * Who may reach a level at all: a repository's object only on Repo's claim (Repo decided for its own
  * repository, whose object this is by name), an account's only on auth's claim for this very account. A
  * start's read is api's, for either. Checked after the route's own `accepts`, which names the purposes.
  */
-/** auth's purpose for a person's own account (a User), whose secrets are always "selected", as on GitHub. */
-const USER = "codespaces-user";
-
 function requireScope(
   scope: Codespaces.Scope,
   opened: ClaimsOpened | undefined,
