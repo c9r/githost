@@ -19,7 +19,7 @@ import { peopleAndNames } from "../repo/collab";
 import { readReviews, reviewIds } from "../reviews/read";
 import type { Services } from "../services/request";
 import { onTenant } from "../standing/agents";
-import { newestFirst, readyFor } from "../reviews/ready";
+import { newestFirst, readyFor, type ReadyWhy } from "../reviews/ready";
 import { readTitles, type IssueNow } from "../standing/issue-titles";
 import { assumedIn } from "../standing/standing";
 import type { AgentsOwner } from "./agents";
@@ -30,6 +30,13 @@ import {
   type PeopleIndex,
   type ShownCompact,
 } from "./people-index";
+
+/** What each reason a pull request is ready reads as, in GitHub's words: asked of you, or by your agent and waiting. */
+const KIND_OF = {
+  named: "review",
+  theirs: "required",
+  merge: "merge",
+} as const satisfies Record<ReadyWhy, OpenItem["kind"]>;
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
@@ -243,7 +250,7 @@ export async function agentsAtWork(
         : [
             {
               agent,
-              kind: why === "merge" ? ("merge" as const) : ("review" as const),
+              kind: KIND_OF[why],
               title: e.title,
               href: pullPath(repo, e.number),
               at: e.createdAt,

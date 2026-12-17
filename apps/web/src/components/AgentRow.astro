@@ -37,6 +37,7 @@ const own = owners.some((o) => o.toLowerCase() === whose.toLowerCase());
 /** What's ready for the person, as one line leads with it, in GitHub's words (PRINCIPLES.md: compatible with GitHub). */
 const READY_WORDS: Readonly<Record<keyof typeof OPEN_WORDS, string>> = {
   review: "Review requested",
+  required: "Review required",
   merge: "Ready to merge",
   run: "Approval required",
 };
