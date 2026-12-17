@@ -1876,6 +1876,14 @@ export function jobDeadlineMs(bytes: number): number {
 }
 
 /**
+ * The largest engine disk (standard-4, a reader's too; engine-size.ts ENGINE_DISK says it from
+ * here): a repository whose packs are larger can't be filled onto any engine, so RepoDomain never
+ * sends its clone there (the engine refuses one at its first range anyway: main.rs `Room`).
+ * Program cover-flight.md, "the disk ceiling".
+ */
+export const LARGEST_ENGINE_DISK = 20e9;
+
+/**
  * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the
  * engine (packs/plan.ts). A concat is one invocation of EngineService, of RepoService that pipes
  * it, and of git that frames it, so its CPU grows with its bytes in each, and past a Worker's CPU
@@ -1883,13 +1891,6 @@ export function jobDeadlineMs(bytes: number): number {
  * full packs at the default merge cap fit, and the bytes' CPU, at STREAM_CPU_MS_PER_GIB times
  * STREAM_CPU_MARGIN, fits each of those Workers' `cpuMs` (test/stream-cost.test.ts).
  */
-/**
- * The largest engine disk (standard-4, a reader's too): a repository whose packs are larger can't
- * be filled onto any engine, so RepoDomain never sends its clone there (the engine refuses one at
- * its first range anyway: main.rs `Room`). Program cover-flight.md, "the disk ceiling".
- */
-export { ENGINE_DISK } from "./engine-size.ts";
-
 export const MAX_STREAM_BYTES = 32 * 2 ** 30;
 
 /**

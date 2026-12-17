@@ -12,7 +12,7 @@
 //   too, with that head's packs lent for the call, as a fork pull's read is (forks.md, fork reads):
 //   this repository's own packs lack the fork's commits.
 import {
-  ENGINE_DISK,
+  LARGEST_ENGINE_DISK,
   type GrantScope,
   type UploadPackHead,
 } from "@githost/engine/contract";
@@ -179,7 +179,7 @@ async function planFetch(
     // the stored packs by range, or is told to come back for it.
     const waits = asked?.waits === true && canWait;
     const filled = packs.reduce((n, p) => (p.hidden ? n : n + p.bytes), 0);
-    if (!waits && filled > ENGINE_DISK["standard-4"]) {
+    if (!waits && filled > LARGEST_ENGINE_DISK) {
       clonePath(
         `refused, no cover ready and ${String(filled)} bytes is past any engine's disk: ${declined}`,
       );
