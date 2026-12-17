@@ -186,6 +186,7 @@ void describe("the message", () => {
     message: undefined,
     reach: undefined,
     meantFor: undefined,
+    said: [],
   };
 
   /** githost's line for a message (notify-core's Inbox): the sender, the text whole. */
@@ -327,6 +328,59 @@ void describe("the message", () => {
     assert.ok(d !== null && d !== undefined);
     assert.equal(d.lines[0]?.message, undefined);
     assert.doesNotMatch(render(d), /> hi/);
+  });
+
+  void test("quotes what was written under its line, each by its own author", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "q1",
+        lease_s: 120,
+        more: 0,
+        lines: [
+          {
+            thread: "9",
+            reason: "mention",
+            tier: "ready_for_you",
+            subject: {
+              type: "issue",
+              repo: "acme/web",
+              number: 4,
+              title: "Parser",
+              url: "https://git.example.com/acme/web/issues/4",
+            },
+            change: "2 comments, mentioned you",
+            said: [
+              {
+                kind: "comment",
+                author: "bo",
+                quote: "Looks fine.",
+                more: false,
+                mentions_you: false,
+                url: "https://git.example.com/acme/web/issues/4#issuecomment-1",
+              },
+              {
+                kind: "comment",
+                author: "ana",
+                quote: "@helper can you take\nthe parser?",
+                more: true,
+                mentions_you: true,
+                url: "https://git.example.com/acme/web/issues/4#issuecomment-2",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.deepEqual(render(d).split("\n").slice(1), [
+      '- acme/web#4 "Parser": you\'re mentioned; 2 comments, mentioned you. Read: https://git.example.com/acme/web/issues/4',
+      "  bo:",
+      "    > Looks fine.",
+      "  ana, mentioning you:",
+      "    > @helper can you take",
+      "    > the parser?",
+      "    (more: https://git.example.com/acme/web/issues/4#issuecomment-2)",
+    ]);
   });
 
   void test("one header naming the delivery, then one pointer per subject", () => {

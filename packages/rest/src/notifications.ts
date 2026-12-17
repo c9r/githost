@@ -109,6 +109,8 @@ function threadIdOf(id: number): number {
 /** Every account id a thread names: its actor, the actor's owner, a retired mention, the change's authors. */
 function peopleOf(t: Thread): number[] {
   const ids: number[] = [...(t.change?.by ?? [])];
+  // What was written names its own authors.
+  for (const c of t.change?.items ?? []) if (c.kind === "wrote") ids.push(c.by);
   if (t.actor !== null) {
     ids.push(t.actor.accountId);
     if (t.actor.ownerId !== null) ids.push(t.actor.ownerId);
@@ -122,6 +124,8 @@ function shapeThread(
   deps: Pick<Deps, "origin">,
   t: Thread,
   names: Names,
+  /** Whose notification it is, to quote the passage that mentions them. */
+  reader: number,
 ): NotificationThread | undefined {
   let repository: ReturnType<typeof repoMinimalShape> | null = null;
   if (t.repo !== null) {
@@ -141,6 +145,7 @@ function shapeThread(
     repository,
     fullName: repository === null ? null : repository.full_name,
     people: (id) => names.accounts.get(id),
+    reader: names.accounts.get(reader)?.login,
   });
 }
 
@@ -151,13 +156,14 @@ function shapeThread(
 export async function shapeThreads(
   deps: Pick<Deps, "origin" | "directory">,
   threads: readonly Thread[],
+  reader: number,
 ): Promise<NotificationThread[]> {
   const names = await namesOf(
     deps,
     threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
-    threads.flatMap(peopleOf),
+    threads.length === 0 ? [] : [reader, ...threads.flatMap(peopleOf)],
   );
-  return threads.flatMap((t) => shapeThread(deps, t, names) ?? []);
+  return threads.flatMap((t) => shapeThread(deps, t, names, reader) ?? []);
 }
 
 /**
@@ -191,11 +197,15 @@ async function threadPage(
   const names = await namesOf(
     deps,
     answer.threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
-    answer.threads.flatMap(peopleOf),
+    answer.threads.length === 0
+      ? []
+      : [ref.accountId, ...answer.threads.flatMap(peopleOf)],
   );
   return {
     // A thread whose repository has left the directory (a deletion in flight) is left out.
-    items: answer.threads.flatMap((t) => shapeThread(deps, t, names) ?? []),
+    items: answer.threads.flatMap(
+      (t) => shapeThread(deps, t, names, ref.accountId) ?? [],
+    ),
     next: answer.next === null ? null : cursorOf("threads", answer.next),
     ...(answer.withheld === undefined ? {} : { withheld: answer.withheld }),
   };
@@ -264,12 +274,11 @@ export async function getThread(
 ): Promise<NotificationThread> {
   const ref = inboxOf(deps);
   const t = await inboxThread(deps.inbox, ref, threadIdOf(threadId));
-  const names = await namesOf(
-    deps,
-    t.repo === null ? [] : [t.repo.repoId],
-    peopleOf(t),
-  );
-  const shaped = shapeThread(deps, t, names);
+  const names = await namesOf(deps, t.repo === null ? [] : [t.repo.repoId], [
+    ref.accountId,
+    ...peopleOf(t),
+  ]);
+  const shaped = shapeThread(deps, t, names, ref.accountId);
   if (shaped === undefined) throw notFound();
   return shaped;
 }
@@ -392,12 +401,14 @@ export interface DeliveryAnswer {
 export async function namedDelivery(
   deps: Pick<Deps, "directory" | "origin">,
   taken: TakeAnswer,
+  /** Whose delivery it is, to quote the passage that mentions them. */
+  reader: number,
 ): Promise<DeliveryAnswer> {
   const threads = taken.delivery?.threads ?? [];
   const names = await namesOf(
     deps,
     threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
-    threads.flatMap(peopleOf),
+    threads.length === 0 ? [] : [reader, ...threads.flatMap(peopleOf)],
   );
   return {
     delivery: deliveryShape(taken.delivery, {
@@ -407,6 +418,7 @@ export async function namedDelivery(
         return d === undefined ? undefined : d.owner + "/" + d.name;
       },
       people: (id) => names.accounts.get(id),
+      reader: names.accounts.get(reader)?.login,
     }),
     ...(taken.withheld === undefined ? {} : { withheld: taken.withheld }),
   };
@@ -422,9 +434,11 @@ export async function takeDelivery(
   deps: Deps,
   waitS: number,
 ): Promise<DeliveryAnswer> {
+  const ref = inboxOf(deps);
   return namedDelivery(
     deps,
-    await takeWithin(deps.inbox, inboxOf(deps), waitS),
+    await takeWithin(deps.inbox, ref, waitS),
+    ref.accountId,
   );
 }
 
