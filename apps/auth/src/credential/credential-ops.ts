@@ -1075,10 +1075,15 @@ async function sealRunner(
 }
 
 /**
- * A token's name: required, since a person's acts through it are shown with it (githost#112), and at
- * most lib's MAX_TOKEN_NAME, which its seal's `via` is bounded by. 422 otherwise.
+ * A token's name: required, since a person's acts through it are shown with it (githost#112), at
+ * most lib's MAX_TOKEN_NAME, which its seal's `via` is bounded by, and with no `/`, so "githost/lead,
+ * for c9r" never reads as an agent's. 422 otherwise.
  */
 function requireTokenName(name: unknown): string {
+  if (typeof name === "string" && name.includes("/"))
+    throw invalid(
+      "name: no \"/\", so it can't be taken for an agent's name; it's shown on what's done with it",
+    );
   if (
     typeof name !== "string" ||
     name.trim() === "" ||
