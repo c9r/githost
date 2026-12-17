@@ -676,6 +676,14 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.sessionMoved(access, ref, f.body);
   },
+  "POST /session/removed": (
+    f: Fixture<Inbound.RunnerRemovedMessage, unknown>,
+    sent: Sent[],
+  ) => SessionClient.runnerRemoved(account(f, sent), refOf(f), f.body),
+  "POST /remove": (
+    f: Fixture<{ readonly path: string }, unknown>,
+    sent: Sent[],
+  ) => SessionClient.removeFolder(account(f, sent), refOf(f), f.body),
   "POST /session/disk": (
     f: Fixture<Inbound.RunnerDiskMessage, unknown>,
     sent: Sent[],
@@ -747,6 +755,19 @@ const CALLS = {
       from: num1(params, "from"),
     });
   },
+  "GET /transcripts/:session/whole": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const key = paramsOf(f).get("key");
+    return SessionClient.getWholeTranscript(
+      access,
+      ref,
+      arg(f, 0),
+      key === null ? undefined : key,
+    );
+  },
+  "POST /transcripts/:session/whole/link": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.linkWholeTranscript(account(f, sent), refOf(f), arg(f, 0)),
   "PUT /transcripts/:session": (
     f: Fixture<Session.TranscriptCheckBody, unknown>,
     sent: Sent[],

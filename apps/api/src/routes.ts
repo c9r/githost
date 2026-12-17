@@ -4821,6 +4821,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "POST",
+    path: "/api/v3/users/:agent/remove",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Remove a folder from the agent's home {path}: the agent by login (1), auth's POST /remove (1), which decides who may (whoever may stop it, never the agent) and queues the job on its runner. 202, with the job.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
     path: "/api/v3/users/:agent/adopt",
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,

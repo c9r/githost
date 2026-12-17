@@ -169,6 +169,36 @@ async function postDisk(
   return new Response(null, { status: 204 });
 }
 
+/** POST /remove: remove a folder from the agent's home, answered as {job}; how it went comes later. */
+async function postRemove(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { path } = SessionOps.parseRemoveBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await SessionOps.removeFolder(access, path, Date.now()),
+    202,
+  );
+}
+
+/** POST /session/removed: a runner/removed message, as the githost-session-moved consumer passes it on. */
+async function postRemoved(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isRunnerRemovedMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A runner/removed message",
+    });
+  await SessionOps.runnerRemoved(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 /** POST /session/mod: a mod's start, answered as {key, session, why}. */
 async function postMod(
   access: Account.ContextAccess,
@@ -227,6 +257,8 @@ export {
   postHeard,
   postMod,
   postDisk,
+  postRemove,
+  postRemoved,
   postMoved,
   postSession,
   postUndo,

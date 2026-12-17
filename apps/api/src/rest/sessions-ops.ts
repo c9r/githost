@@ -7,6 +7,7 @@
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
 //   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
 //   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
+//   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
 //   GET   /api/v3/users/:agent/sessions/:id/transcript.jsonl: all of it, a download (202 until assembled)
@@ -24,7 +25,7 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): the agent by login (1); then list 2 (the page, the
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
-// stop 2, wake 2, transcript 1, usage 1.
+// stop 2, remove 2, wake 2, transcript 1, usage 1.
 import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
 import * as BudgetClient from "@githost/auth/budget-client";
@@ -616,6 +617,31 @@ async function stopRoute(call: RestCall, login: string): Promise<Response> {
     },
     202,
   );
+}
+
+/** The longest `path` a remove takes, as auth's POST /remove does. */
+const MAX_REMOVE_PATH = 1024;
+
+/**
+ * Remove a folder from the agent's home: `{path}`, relative to its own folder. auth decides who may
+ * (whoever may stop it, never the agent itself) and queues the job on its runner; how it went reaches
+ * the asker and the agent as a delivery. Shape only here: the runner refuses `..` and absolute paths.
+ *
+ * @route POST /api/v3/users/:agent/remove
+ */
+async function removeRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method !== "POST") throw notAllowed();
+  const path = (await bodyOf(call.request))["path"];
+  if (typeof path !== "string" || path === "" || path.length > MAX_REMOVE_PATH)
+    throw fail(
+      422,
+      "path is a folder inside the agent's own, relative to it, at most 1,024 characters",
+    );
+  const r = await resolve(call, login, true);
+  const { job } = await SessionClient.removeFolder(access(call, r), ref(r), {
+    path,
+  });
+  return json({ agent: r.agent, path, job }, 202);
 }
 
 async function wake(
@@ -1234,6 +1260,7 @@ export {
   ownWebSession,
   sessionsRoute,
   stopRoute,
+  removeRoute,
   usageRoute,
   usageGoalsRoute,
 };

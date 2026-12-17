@@ -352,7 +352,7 @@ function countQueued(sql: SqlStorage, now: number): number {
 function countQueuedEnds(sql: SqlStorage, now: number): number {
   return sql
     .exec<{ readonly n: number }>(
-      "SELECT count(*) AS n FROM jobs WHERE kind IN ('stop', 'retire') AND " +
+      "SELECT count(*) AS n FROM jobs WHERE kind IN ('stop', 'retire', 'remove') AND " +
         "(state = 'queued' OR (state = 'leased' AND lease_until <= ?))",
       now,
     )
