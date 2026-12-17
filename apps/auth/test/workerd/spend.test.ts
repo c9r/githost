@@ -32,6 +32,7 @@ import { maxCost } from "@githost/lib/queue-ops";
 import type * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import * as UsageCauseOps from "../../src/usage/usage-cause-ops.ts";
 import * as UsageGoalOps from "../../src/usage/usage-goal-ops.ts";
 import * as UsageOps from "../../src/usage/usage-ops.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -662,6 +663,72 @@ describe("usage", () => {
       notSaid: 120,
       total: 140,
     });
+  });
+
+  it("tells a rule's repository what the sessions it started spent, the whole session long (githost#114)", async () => {
+    await world();
+    const REPO = 4343;
+    const queued = async (): Promise<unknown[]> =>
+      await inAgent(ACCOUNTS.agent, (context) =>
+        context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'usage/cause' ORDER BY messageId",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.payload)),
+      );
+    // Started by hand: no rule to tell.
+    await report([turn("t1", 1, 1)]);
+    expect(await queued()).toEqual([]);
+    const cause: Session.Cause = {
+      kind: "mod",
+      repo: { repoId: REPO, name: "mona/notes" },
+      run: 3,
+      hook: "staleStatus",
+      event: "schedule",
+      subject: { type: "schedule", id: "staleStatus" },
+      by: { accountId: ACCOUNTS.person, login: "mona" },
+      brought: false,
+    };
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.sql.exec(
+        "UPDATE Session SET cause = ? WHERE id = 's1'",
+        JSON.stringify(cause),
+      );
+    });
+    // Queued once however many reports wait on it, and counted after a goal changes too.
+    await report([turn("t2", 2, 3)]);
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.sql.exec(
+        "UPDATE Session SET goal = ? WHERE id = 's1'",
+        JSON.stringify({ text: "something else" }),
+      );
+    });
+    await report([turn("t3", 3, 2)]);
+    expect(await queued()).toEqual([
+      { type: "usage/cause", repoId: REPO, kind: "mod", hook: "staleStatus" },
+    ]);
+    await inAgent(ACCOUNTS.agent, async (context) => {
+      await UsageCauseOps.tellCause(context, {
+        type: "usage/cause",
+        repoId: REPO,
+        kind: "mod",
+        hook: "staleStatus",
+      });
+    });
+    const sent = (await sentTo(env.RepoDomain, "r" + String(REPO))).filter(
+      (s) => s.path === "/spend/rule",
+    );
+    expect(sent.map((s) => s.body)).toEqual([
+      {
+        ownerId: ACCOUNTS.person,
+        budgetId: ACCOUNTS.agent,
+        kind: "mod",
+        hook: "staleStatus",
+        microUsd: 100,
+        at: anyNumber,
+      },
+    ]);
   });
 
   it("keeps the session's activity at its latest turn by the turn's own time", async () => {

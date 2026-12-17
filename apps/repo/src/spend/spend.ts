@@ -60,7 +60,41 @@ interface SpendRows {
   readonly more: boolean;
 }
 
+/**
+ * POST /spend/rule's body, from auth acting for the agent (the agent is the claim's, never the body's):
+ * its running totals in the sessions one rule here started. A rule is a session's cause: its kind
+ * ("mod" for a register.ts hook) and hook ("" for a kind without one).
+ */
+interface SpendRuleBody extends SpendTold {
+  readonly kind: string;
+  readonly hook: string;
+  readonly microUsd: number;
+  readonly turns: number;
+  readonly sessions: number;
+  readonly firstAt: number;
+  readonly lastAt: number;
+}
+
+/** One agent's totals in one rule's sessions, as GET /spend/rules answers them. */
+interface SpendRuleRow {
+  readonly kind: string;
+  readonly hook: string;
+  readonly agentId: number;
+}
+
+/**
+ * GET /spend/rules: the largest rows, largest first. Unfiltered, as GET /spend: the reader asks auth
+ * which agents' budgets the viewer may read, and shows only those. `more` when rows were left out.
+ */
+interface SpendRuleRows {
+  readonly rows: readonly SpendRuleRow[];
+  readonly more: boolean;
+}
+
 export type {
+  SpendRuleBody as RuleBody,
+  SpendRuleRow as RuleRow,
+  SpendRuleRows as RuleRows,
   SpendRow as Row,
   SpendRows as Rows,
   SpendTold as Told,
