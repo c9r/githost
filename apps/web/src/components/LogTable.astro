@@ -44,7 +44,7 @@ const keptOf = (l: LogEntry) => {
 const anyKept = entries.some((l) => keptOf(l) !== null);
 ---
 <DataTable caption={caption} captionHidden={oneRef} class:list={["log-table", { "one-ref": oneRef }]}>
-  <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th>{!oneRef && <th scope="col">Ref</th>}<th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th>{anyKept && <th scope="col">Kept until</th>}</tr></thead>
+  <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th>{!oneRef && <th scope="col">Ref</th>}<th scope="col">Change</th><th scope="col" class="how">How</th><th scope="col">When</th>{anyKept && <th scope="col">Kept until</th>}</tr></thead>
   <tbody>
     {entries.map((l) => {
       const what = describeUpdate(l.old, l.new);
@@ -69,7 +69,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
             {what === "deleted" && <>deleted{l.old !== null && <>, was <Oid oid={l.old} href={oldHref} /></>}</>}
             {what === "updated" && (l.new === null ? "updated" : <>{l.old === null ? "replaced" : <Oid oid={l.old} href={oldHref} />} → <Oid oid={l.new} href={idHref(l.new)} /></>)}
           </td>
-          <td><Label size="sm">{kept && what === "updated" && l.reason === "push" ? "force push" : reasonLabel(l.reason)}</Label></td>
+          <td class="how"><Label size="sm">{kept && what === "updated" && l.reason === "push" ? "force push" : reasonLabel(l.reason)}</Label></td>
           <td class="nowrap muted"><Time at={l.at} /></td>
           {anyKept && (
             <td class:list={["kept", { "kept-none": !kept }]} data-label="Kept until">
@@ -95,6 +95,13 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
   /* As a phone's card, each update reads in three lines of fixed parts: who, the ref, then the
      change, how and when. Flowed, the ref and change broke wherever they ran out, so one card
      said "push · 3 d ago" on a line of its own and the next didn't. */
+  /* Who never breaks letter by letter: its name keeps a readable width and truncates past it. */
+  :global(.log-table table.data td.clip) { min-width: 8rem; }
+  /* A tablet (an iPad's 820, up to a narrow desktop): the row number and How give their width to
+     who, the ref and Restore, which otherwise ran off the edge. How shows on desktops and phones. */
+  @media (min-width: 40.01rem) and (max-width: 72rem) {
+    :global(.log-table table.data th.num), :global(.log-table table.data td.num), :global(.log-table table.data .how) { display: none; }
+  }
   @media (max-width: 40rem) {
     :global(.log-table table.data td.refcell) { flex-basis: 100%; }
     :global(.log-table table.data td.kept) { flex-basis: 100%; padding-block: var(--space-1); }

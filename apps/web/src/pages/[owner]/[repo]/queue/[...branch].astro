@@ -15,7 +15,7 @@ import ListSheet from "../../../../components/collab/ListSheet.astro";
 import type { IconName } from "../../../../components/icons";
 import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms, ownersOf, type QueueEntry } from "../../../../lib/collab";
-import { commitPath, pullPath, repoParam, short } from "../../../../lib/format";
+import { commitPath, pullPath, queuePath, repoParam, short } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { onRepo, people as named, queueEntryOf, queueIds } from "../../../../lib/repo/collab";
 import { repoPage } from "../../../../lib/repo/page";
@@ -25,6 +25,8 @@ const branch = (Astro.params.branch ?? "").replace(/^refs\/heads\//, "");
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
+// /queue with no branch is the default branch's queue, as on GitHub; never a 500 for a missing name.
+if (branch === "") return repo.defaultBranch === null ? Astro.rewrite("/404") : Astro.redirect(queuePath(name, repo.defaultBranch), 302);
 const s = Astro.locals.services;
 const data = await load(Astro, async () => {
   const queue = await onRepo(s, "repo merge queue", (a) => MergeQueueClient.readQueue(a, found.repoId, branch));
