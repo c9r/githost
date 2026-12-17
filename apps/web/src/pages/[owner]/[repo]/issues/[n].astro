@@ -75,6 +75,16 @@ const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER))
 // which other repositories its cross-references come from the viewer reads (1, only when there
 // are any). Beside the conversation, what agents said they were on that named this issue (1), so
 // the reader meets who is on it in their own words, one step from a status to its issue. At most 11.
+// Who can be assigned (1, lib/repo/assignable.ts) is asked now, beside the conversation's reads
+// rather than after them (it waited on the markdown: 1.1 s on #393). Whether the viewer may assign
+// is known only once the issue is read, so it's asked for anyone signed in, and used only then.
+const assigning =
+  me !== null
+    ? assignable(s, true, repo.full_name ?? name, menuQ.assignees).then(
+        (v) => ({ ok: true as const, v }),
+        (e: unknown) => ({ ok: false as const, e }),
+      )
+    : null;
 const data = await load(Astro, async () => {
   const [page, said] = await Promise.all([
     onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter })),
@@ -123,7 +133,14 @@ const milestones = menuList(data.milestones.items.map(milestoneOf), data.milesto
 const can = abilities(me, repo, issue);
 // Who can be assigned (1, lib/repo/assignable.ts), only for someone who may assign: the menu's
 // first 100 by login, or those starting with what was typed in its filter.
-const assignees = can.can_label.ok ? await load(Astro, () => assignable(s, me !== null, repo.full_name ?? name, menuQ.assignees)) : { items: [], more: false };
+const assignees =
+  can.can_label.ok && assigning !== null
+    ? await load(Astro, async () => {
+        const r = await assigning;
+        if (!r.ok) throw r.e;
+        return r.v;
+      })
+    : { items: [], more: false };
 if (assignees instanceof Response) return assignees;
 const people = menuList<User>(assignees.items, assignees.items.length + (assignees.more ? 1 : 0));
 const note = flash(Astro.url);
