@@ -107,6 +107,50 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
       cmd: [node, "tests/api/run.ts", "--serve", flag, API_FIRST],
       prebuilt: true,
     }));
+/**
+ * unit, split for CI jobs that each run one part beside the others (`--only unit/1`, … `--only unit/6`), each on a
+ * machine of its own, after one shared build. Run on one machine, the parts would only contend: `unit` stays the
+ * default here, and the parts run only when named. The split is by measured time (plat-d1, 2026-12-17, 4 CPUs, each
+ * package alone):
+ * - apps/repo, 843 s: three parts, by vitest's own --shard;
+ * - apps/auth, 602 s: two parts the same way, with its node --test part (2 s) in each;
+ * - apps/web, 253 s, and apps/api, 170 s: a part each (a shard of one runs it whole);
+ * - every other package together, ~230 s: apps/engine 157, apps/mcp 38, the rest under 20 each.
+ * A package that grows past its part's share moves into UNIT_SPLIT, or takes more parts there.
+ */
+const UNIT_SPLIT: readonly { pkg: string; parts: number }[] = [
+  { pkg: "./apps/repo", parts: 3 },
+  { pkg: "./apps/auth", parts: 2 },
+  { pkg: "./apps/web", parts: 1 },
+  { pkg: "./apps/api", parts: 1 },
+];
+const unitEnv = (): Record<string, string> =>
+  touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" };
+const unitParts: Suite[] = [
+  ...UNIT_SPLIT.flatMap(({ pkg, parts }) =>
+    Array.from({ length: parts }, (_, i) => ({
+      pkg,
+      // One part: the package's own test script, as it is (apps/web's is node --test, which has no --shard).
+      cmd: [
+        "pnpm",
+        "--filter",
+        pkg,
+        "test",
+        ...(parts === 1 ? [] : [`--shard=${String(i + 1)}/${String(parts)}`]),
+      ] as [string, ...string[]],
+    })),
+  ),
+  {
+    pkg: "the rest",
+    cmd: [
+      "pnpm",
+      "-r",
+      ...UNIT_SPLIT.flatMap(({ pkg }) => ["--filter", `!${pkg}`]),
+      "--no-bail",
+      "test",
+    ] as [string, ...string[]],
+  },
+].map(({ cmd }, i) => ({ name: `unit/${String(i + 1)}`, cmd, env: unitEnv }));
 const SUITES: Suite[] = [
   // The preflight checks' own tests (machine paths and TypeScript only; the scans run below), and the bin cache's.
   {
@@ -150,8 +194,7 @@ const SUITES: Suite[] = [
   {
     name: "unit",
     cmd: ["pnpm", "-r", "test"],
-    env: () =>
-      touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" },
+    env: unitEnv,
   },
   // Its own target dir (<target>/gate-cargo, kept between runs): beside the build stage, tests/serve's
   // cold rebuild and any other cargo in <target>, a test that spawns CARGO_BIN_EXE_* (crates/runner
@@ -308,7 +351,16 @@ if (args.includes("--help") || args.includes("-h")) {
     "  by default, only the suites the change can reach (scripts/gate-reach.ts); --all runs every one",
   );
   console.log("  --only api runs every api shard; --only api/2 runs one");
+  console.log(
+    `  --only unit/1 … unit/${String(unitParts.length)}: one part of unit each, for CI jobs side by side (unit runs it whole); --unit-parts lists them as JSON`,
+  );
   console.log(`suites: ${SUITES.map((s) => s.name).join(", ")}`);
+  process.exit(0);
+}
+// --unit-parts: the names of unit's parts as a JSON array, for a CI matrix to run one per job (gate.yml), so the
+// matrix can't drift from the split here.
+if (args.includes("--unit-parts")) {
+  console.log(JSON.stringify(unitParts.map((s) => s.name)));
   process.exit(0);
 }
 /** --preflight: the preflight scans alone (land.ts's), then stop. */
@@ -327,19 +379,21 @@ if (only !== undefined) {
     .map((s) => s.trim())
     .filter(Boolean);
   const is = (s: Suite, n: string): boolean => s.name === n || s.group === n;
-  const unknown = names.filter((n) => !SUITES.some((s) => is(s, n)));
+  const named = [...SUITES, ...unitParts];
+  const unknown = names.filter((n) => !named.some((s) => is(s, n)));
   if (unknown.length > 0) {
     console.error(
-      `error: unknown suite ${unknown.join(", ")} (suites: ${SUITES.map((s) => s.name).join(", ")})`,
+      `error: unknown suite ${unknown.join(", ")} (suites: ${named.map((s) => s.name).join(", ")})`,
     );
     process.exit(2);
   }
-  const absent = names.filter((n) => !available.some((s) => is(s, n)));
+  const reachable = [...available, ...unitParts];
+  const absent = names.filter((n) => !reachable.some((s) => is(s, n)));
   if (absent.length > 0) {
     console.error(`error: ${absent.join(", ")} is not in this checkout`);
     process.exit(2);
   }
-  chosen = available.filter((s) => names.some((n) => is(s, n)));
+  chosen = reachable.filter((s) => names.some((n) => is(s, n)));
 }
 const cargoJobs = opt("--cargo-jobs");
 // GATE_JOBS: at most this many suites at a time. A finished suite hands its slot to the next waiting one.
