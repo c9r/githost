@@ -5,9 +5,10 @@ import {
   importSigningKey,
   signClaims,
 } from "../../packages/lib/src/claims-sign.ts";
-import { makeKeys } from "../../config/keys.ts";
+import { makeKeys, sealKid } from "../../config/keys.ts";
 import {
   confirmRotations,
+  nextKid,
   PUBLISH_WAIT_MS,
   retireWait,
   rotateKey,
@@ -184,4 +185,26 @@ void test("a step waits from its confirmed deploy, and a pending one blocks the 
   );
   // Nothing pending: nothing confirmed.
   assert.deepEqual(confirmRotations(confirmed.keys, T0).confirmed, []);
+});
+
+void test("an instance's seal kids name it, and a rotation keeps the name with a new generation", () => {
+  const first = sealKid(1, "githost.ai");
+  assert.match(first, /^k1_githost\.ai_[0-9a-f]{8}$/);
+  assert.match(first, /^[A-Za-z0-9._-]{1,64}$/);
+  const next = nextKid([first]);
+  assert.match(next, /^k2_githost\.ai_[0-9a-f]{8}$/);
+  assert.notEqual(next.slice(-8), first.slice(-8));
+  assert.equal(nextKid(["k1"]), "k2");
+  assert.equal(sealKid(1), "k1");
+});
+
+void test("a long instance name is cut so the kid stays within 64", () => {
+  const host = `${"very-long-subdomain-name.".repeat(4)}example.com`;
+  const kid = sealKid(12, host);
+  assert.ok(kid.length <= 64, kid);
+  assert.match(
+    kid,
+    /^k12_very-long-subdomain-name\.[A-Za-z0-9.-]*_[0-9a-f]{8}$/,
+  );
+  assert.match(nextKid([kid]), /^k13_/);
 });
