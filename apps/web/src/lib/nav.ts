@@ -327,6 +327,7 @@ export const TOP_LEVEL = [
   "seen",
   "settings",
   "signin",
+  "users",
 ] as const;
 
 /** A profile's tabs (people and agents): Overview, Repositories, Activity. */
