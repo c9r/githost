@@ -6,6 +6,7 @@ export { TenantDomain } from "./tenant/tenant-domain.ts";
 export { RunnerQueueDomain } from "./runner-queue/runner-queue-domain.ts";
 export { InboxDomain } from "./inbox/inbox-domain.ts";
 export { KeysDomain } from "./keys/keys-domain.ts";
+export { ProjectDomain } from "./projects/projects-domain.ts";
 export { NetworkDomain } from "./network/network-domain.ts";
 // Named too: ctx.exports holds each export by its name, and the merged reads call their child there.
 export { RepoService, RepoService as default } from "./service.ts";

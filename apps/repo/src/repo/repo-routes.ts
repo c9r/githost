@@ -76,6 +76,15 @@ const REPO_ROUTES: readonly Route[] = [
   },
   {
     aspect: "repo",
+    method: "GET",
+    path: "/agent-work/:agentId(\\d+)",
+    accepts: [service(["repo"], "agent-work")],
+    subrequests: 0,
+    summary:
+      "For an agent's home, whose page says what a stopped agent had going: {merging, pulls, running, runs}: the pull requests it has set to merge by themselves (auto-merge, or a place in a merge queue) and the CI runs it started that haven't finished, at most 20 of each named.",
+  },
+  {
+    aspect: "repo",
     method: "POST",
     path: "/hand-back",
     accepts: [service(["auth"], "retire")],
@@ -291,7 +300,7 @@ const REPO_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/refs/kept/:seq(\\d+)/restore",
     accepts: [principal, COLLAB],
-    subrequests: 4,
+    subrequests: 13,
     summary:
       "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push): can (1), a path-limited writer's only to a new ref and only a commit that has been a branch's or tag's tip here (403), then the push hooks as a push of that tip (pushhooks-write.ts judgeWrite: ≤ 1 engine call and ≤ 2 hooks calls, none when no hook covers the ref and it isn't the default branch). `name` is the kept tip's whole name; another for its seq is 404. 422 with the hooks' refusal.",
   },

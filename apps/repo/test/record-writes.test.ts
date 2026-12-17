@@ -315,7 +315,6 @@ function first(
     branches: [],
     branches_total: 1,
     activity: [],
-    for_you: [],
     issues,
   };
 }
@@ -464,7 +463,6 @@ describe("record: writes", () => {
           issue: one.path,
           body: "Seen it on mobile too.",
           mentions: [],
-          reach: new Map(),
         },
         T0 + 2_200,
       );
@@ -693,7 +691,7 @@ describe("record: writes", () => {
       const said = await RecordWrites.comment(
         access,
         owner(),
-        { issue: issue.path, body: "First.", mentions: [], reach: new Map() },
+        { issue: issue.path, body: "First.", mentions: [] },
         T0 + 2_200,
       );
       await keep(fake, said.path, RecordText.commentText("First."));
@@ -772,7 +770,7 @@ describe("record: writes", () => {
       const said = await RecordWrites.comment(
         access,
         owner(),
-        { issue: issue.path, body: "First.", mentions: [], reach: new Map() },
+        { issue: issue.path, body: "First.", mentions: [] },
         T0 + 2_200,
       );
       await keep(fake, said.path, RecordText.commentText("First."));
@@ -913,7 +911,6 @@ describe("record: writes", () => {
         issue: path,
         body: "Here too.",
         mentions: [],
-        reach: new Map(),
       };
       // May write the default branch alone: not where this issue is.
       const refusedThere = [
@@ -2023,7 +2020,6 @@ describe("record: writes", () => {
           issue: written.path,
           body: "@bob, could you look now?",
           mentions: [9],
-          reach: new Map([[9, "now"]]),
         },
         T0 + 2_100,
       );
@@ -2403,6 +2399,8 @@ describe("record: a hook's comment on an issue file", () => {
       const agents = [await byAgent({ issues: "write" }), await byAgent(null)];
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
+        // As whoever landed it.
+        landing: ActsSql.select(sql, mine.landing).accountId,
         comments: RecordOps.conversation(
           access,
           issue.path,
@@ -2425,6 +2423,7 @@ describe("record: a hook's comment on an issue file", () => {
       ["say", expect.any(Number), out.issue, credit + "Noted."],
       ["say", expect.any(Number), out.issue, credit + "Again."],
     ]);
+    expect(out.landing).toBe(OWNER);
     expect(out.before).toBe(1);
     expect(out.agents).toEqual([0, 1]);
     expect(out.comments).toHaveLength(2);
@@ -3084,6 +3083,42 @@ describe("record: issue files by number", () => {
         `/issues/${String(n)}/comments`,
       );
       expect(column(comments.json, "commentId")).toEqual([id]);
+
+      // The repository's comment list has both kinds, numbered first, under one cursor.
+      const onRow = Number(
+        at(
+          (
+            await asked(access, "POST", `/issues/${String(row)}/comments`, {
+              body: "Same here.",
+            })
+          ).json,
+          "commentId",
+        ),
+      );
+      const repoWide = (q: string) =>
+        asked(access, "GET", "/issues/comments?" + q);
+      expect(column((await repoWide("")).json, "commentId")).toEqual([
+        onRow,
+        id,
+      ]);
+      expect(
+        column((await repoWide("")).json, "issue"),
+        "each on its own issue",
+      ).toEqual([row, n]);
+      const first = await repoWide("limit=1");
+      expect(column(first.json, "commentId")).toEqual([onRow]);
+      const second = await repoWide(
+        "limit=1&cursor=" + String(at(first.json, "next")),
+      );
+      expect(column(second.json, "commentId")).toEqual([id]);
+      expect(at(second.json, "next")).toBeNull();
+      for (const [q, want] of [
+        ["limit=1&skip=1", [id]],
+        ["limit=5&skip=2", []],
+        ["since=0", [onRow, id]],
+        ["since=" + String(Number.MAX_SAFE_INTEGER), []],
+      ] as const)
+        expect(column((await repoWide(q)).json, "commentId"), q).toEqual(want);
       const page = await asked(access, "GET", `/issues/${String(n)}/page`);
       expect(page.json).toMatchObject({
         issue: { number: n, comments: 1 },
@@ -3308,7 +3343,7 @@ describe("record: issue files by number", () => {
         access,
         "POST",
         `/issues/${n}/comments`,
-        { body: forged, mentions: [OWNER], reach: { [String(OWNER)]: "now" } },
+        { body: forged, mentions: [OWNER] },
         rae,
       );
       expect(said).toMatchObject({
@@ -3321,11 +3356,9 @@ describe("record: issue files by number", () => {
       expect(String(at(said.json, "body"))).toContain("author: octo");
       const row = RecordSql.selectFileRow(sql, "record_files", path);
       expect(JSON.parse(row?.front ?? "null")).toEqual({});
-      // "now" needs the write role: it waits for the next pause instead.
+      // Only a writer's mention asks anyone to look now: rae's is told, and the owner's tree decides.
       expect(at(said.json, "reach")).toBeUndefined();
-      expect(RecordSql.selectCommentReach(sql, path)).toBe(
-        JSON.stringify({ [String(OWNER)]: "send" }),
-      );
+      expect(RecordSql.selectCommentReach(sql, path)).toBeNull();
       const push = ProvenanceSql.selectCommitPushes(sql, [
         row?.added_sha ?? "",
       ]).get(row?.added_sha ?? "");

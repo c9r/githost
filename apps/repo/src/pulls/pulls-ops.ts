@@ -907,6 +907,8 @@ function recordMerged(
   acting: Issues.Acting,
   number: number,
   merged: Pulls.Merged,
+  /** What of the base's rule the merger skipped, said on the timeline's merge; null: nothing. */
+  bypass: Issues.Bypass | null,
 ): void {
   const row = mustPullRow(access, number);
   if (row.mergedAt !== null)
@@ -930,7 +932,9 @@ function recordMerged(
     access.context.sql,
     number,
     acting.actor,
-    { event: "merged", commitOid: merged.oid },
+    bypass === null
+      ? { event: "merged", commitOid: merged.oid }
+      : { event: "merged", commitOid: merged.oid, bypass },
     merged.at,
   );
   IssuesOps.emit(
@@ -995,6 +999,9 @@ function requestReviewers(
             )
           : PullsSql.deleteReviewer(sql, change.number, kind, id);
       if (!did) return false;
+      // A person or agent asked for a review is subscribed, as on GitHub; a team's members aren't.
+      if (change.mode === "add" && kind === "account")
+        IssuesSql.subscribe(sql, change.number, [id], "review", now);
       happened(
         access,
         acting,
@@ -1068,6 +1075,8 @@ function swapReviewer(
     to !== null &&
     acting !== null &&
     PullsSql.insertReviewer(sql, number, "account", to, acting.act, now);
+  // Asked for a review, it's subscribed, as on GitHub.
+  if (added) IssuesSql.subscribe(sql, number, [to], "review", now);
   if (removed)
     happened(
       access,
@@ -1187,24 +1196,14 @@ function decide(access: Repo.ContextAccess, number: number): void {
 
 /**
  * Whom one review tells: each account once, at most MENTIONS_MAX across the whole review (so one
- * request's fan-out is bounded), each at the strongest reach any of its texts asked for it.
+ * request's fan-out is bounded).
  */
 interface ReviewTell {
   readonly seen: Set<Repo.AccountId>;
-  readonly choices: ReadonlyMap<Repo.AccountId, Issues.ReachChoice>;
 }
 
-function reviewTell(
-  texts: readonly {
-    readonly mentions?: readonly Repo.AccountId[] | undefined;
-    readonly reach?: Issues.ReachChoices | undefined;
-  }[],
-): ReviewTell {
-  const choices = new Map<Repo.AccountId, Issues.ReachChoice>();
-  for (const t of texts)
-    for (const [id, c] of t.reach ?? [])
-      if (c === "now" || !choices.has(id)) choices.set(id, c);
-  return { seen: new Set(), choices };
+function reviewTell(): ReviewTell {
+  return { seen: new Set() };
 }
 
 /** A text's mentions not yet told by its review, while the review has room. */
@@ -1234,7 +1233,7 @@ function writeComments(
   ids: readonly number[],
   now: number,
   /** Whom this review tells (reviewTell): each account once. */
-  tell: ReviewTell = reviewTell(comments),
+  tell: ReviewTell = reviewTell(),
   /** The members of the teams a lone comment mentions; a review's are its own to tell. */
   teamMentions?: Notify.TeamMentions,
 ): void {
@@ -1270,10 +1269,9 @@ function writeComments(
     const commentId = ids[i] ?? PullsSql.nextId(sql, "review-comment");
     const mentions = newlyTold(tell, c.mentions ?? []);
     IssuesSql.insertMentions(sql, number, mentions);
-    // Judged against what it names; `now` stands only from someone who can write here.
+    // Asked to look now by someone who can write here (issues-reach.ts).
     const reach = IssuesReach.judgeReach(
       mentions,
-      tell.choices,
       IssuesOps.mayReachNow(acting),
     );
     PullsSql.insertReviewComment(sql, {
@@ -1328,7 +1326,6 @@ function settleReview(
   /** Whom its summary mentions, and how the agents among them hear it, as asked. */
   asked: {
     readonly mentions: readonly Repo.AccountId[];
-    readonly reach: Issues.ReachChoices;
     /**
      * The members of the teams it mentions, in its summary or its comments: told by the review, in
      * one event, since each hears of the thread once either way.
@@ -1341,14 +1338,10 @@ function settleReview(
   delegatedBy: readonly Repo.AccountId[] = [],
 ): void {
   const { sql } = access.context;
-  const tell = asked.tell ?? reviewTell([asked]);
+  const tell = asked.tell ?? reviewTell();
   const mentions = newlyTold(tell, asked.mentions);
   IssuesSql.insertMentions(sql, row.number, mentions);
-  const reach = IssuesReach.judgeReach(
-    mentions,
-    tell.choices,
-    IssuesOps.mayReachNow(acting),
-  );
+  const reach = IssuesReach.judgeReach(mentions, IssuesOps.mayReachNow(acting));
   PullsSql.insertReview(sql, {
     reviewId,
     number: row.number,
@@ -1368,8 +1361,9 @@ function settleReview(
     at: now,
     reach: IssuesReach.storedReach(reach),
   });
-  // Reviewing answers the request, as on GitHub.
+  // Reviewing answers the request, and subscribes the reviewer to what's said next, as on GitHub.
   PullsSql.deleteReviewer(sql, row.number, "account", acting.actor.accountId);
+  IssuesSql.subscribe(sql, row.number, [acting.actor.accountId], "review", now);
   decide(access, row.number);
   const told = IssuesReach.payloadReach(reach);
   // The review's place in the timeline: the page reads the review itself by this id.
@@ -1460,14 +1454,9 @@ function submitReview(
     if (create.event === undefined) {
       if (
         (create.mentions ?? []).length > 0 ||
-        (create.reach?.size ?? 0) > 0 ||
-        comments.some(
-          (c) => (c.mentions ?? []).length > 0 || (c.reach?.size ?? 0) > 0,
-        )
+        comments.some((c) => (c.mentions ?? []).length > 0)
       )
-        invalid(
-          "a pending review's mentions and reach are given when it's submitted",
-        );
+        invalid("a pending review's mentions are given when it's submitted");
       const reviewId = PullsSql.insertPendingReview(
         sql,
         number,
@@ -1499,10 +1488,7 @@ function submitReview(
         "a review that comments or requests changes needs a body or comments",
       );
     const reviewId = PullsSql.nextId(sql, "review");
-    const tell = reviewTell([
-      ...comments,
-      { mentions: create.mentions, reach: create.reach },
-    ]);
+    const tell = reviewTell();
     writeComments(
       access,
       acting,
@@ -1525,7 +1511,6 @@ function submitReview(
       create.teams ?? [],
       {
         mentions: create.mentions ?? [],
-        reach: create.reach ?? new Map(),
         tell,
         teamMentions,
       },
@@ -1621,10 +1606,8 @@ function addPendingComments(
   now: number,
 ): void {
   for (const comment of comments) {
-    if ((comment.mentions ?? []).length > 0 || (comment.reach?.size ?? 0) > 0)
-      invalid(
-        "a pending review's mentions and reach are given when it's submitted",
-      );
+    if ((comment.mentions ?? []).length > 0)
+      invalid("a pending review's mentions are given when it's submitted");
     IssuesOps.checkBody(comment.body);
   }
   const { context } = access;
@@ -1684,12 +1667,11 @@ function changePendingComment(
   text: {
     readonly body: string;
     readonly mentions: readonly Repo.AccountId[];
-    readonly reach: Issues.ReachChoices;
   } | null,
   now: number,
 ): void {
   // As adding a draft: whom the review tells is asked once, when it's submitted.
-  if (text !== null && (text.mentions.length > 0 || text.reach.size > 0))
+  if (text !== null && text.mentions.length > 0)
     invalid(
       "a pending review's mentions and reach are given when it's submitted",
     );
@@ -1726,12 +1708,11 @@ function submitPending(
   event: Pulls.ReviewVerdict,
   body: string | undefined,
   clock: number,
-  /** Whom the review mentions and how they hear it: asked at submit, for the whole review. */
+  /** Whom the review mentions: told at submit, for the whole review. */
   asked: {
     readonly mentions: readonly Repo.AccountId[];
-    readonly reach: Issues.ReachChoices;
     readonly teamMentions?: Notify.TeamMentions | undefined;
-  } = { mentions: [], reach: new Map() },
+  } = { mentions: [] },
 ): Pulls.ReviewVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -2079,7 +2060,7 @@ function editLineComment(
         acting,
         mine.pull,
         commentId,
-        { body: text, mentions: [], reach: new Map() },
+        { body: text, mentions: [] },
         now,
       );
       return draft(access, acting, commentId) ?? mine;

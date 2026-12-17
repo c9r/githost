@@ -21,7 +21,7 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { handleRepoService } from "../src/service.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
@@ -121,6 +121,7 @@ function fakes(
         teamIds: async () => [],
         expandTeams: async () => ({ members: [], next: null }),
         owns: async () => false,
+        issueTypes: async () => [],
         deliver: async (_t, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
@@ -135,6 +136,7 @@ function fakes(
       forks: unusedForks,
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
       webhooks: NO_WEBHOOKS,
       inbox: {
         deliver: async (_a, b) => ({

@@ -6,6 +6,7 @@
 import type * as Directory from "../directory/directory.ts";
 import type * as Ingest from "../ingest/ingest.ts";
 import type * as Reviews from "../reviews/reviews.ts";
+import type * as Status from "../status/status.ts";
 
 /** An event as a feed shows it. */
 interface FeedItem {
@@ -134,6 +135,11 @@ interface AgentStats {
    */
   readonly shared: readonly SharedRepo[];
   readonly sharedMore: boolean;
+  /**
+   * Its newest session moment, as its Account delivered it: at work, waiting until a time, failed
+   * (with the runner's or Claude Code's words) or ended. Null when none is known.
+   */
+  readonly now: Status.AgentNow | null;
 }
 
 /** A repository an agent holds a grant on, as /agents names it. */
@@ -151,8 +157,21 @@ interface AgentsAnswer {
   readonly agents: readonly AgentStats[];
 }
 
+/**
+ * Where each agent asked of stands now (GET /feed/agents/now): for those the caller reads statuses
+ * of. `refused` names the rest, so a refusal is never read as "no session known" (null).
+ */
+interface AgentsNowAnswer {
+  readonly agents: readonly {
+    readonly agentId: number;
+    readonly now: Status.AgentNow | null;
+  }[];
+  readonly refused: readonly number[];
+}
+
 export type {
   AgentsAnswer,
+  AgentsNowAnswer,
   FeedItem as Item,
   PullKind,
   PullQuery,

@@ -126,6 +126,8 @@ The git engine (`crates/engine`) is Rust, built on [gitoxide](https://github.com
 
 A background job never blocks reads or pushes. The repository's object starts it, carries on, and swaps the result in when the engine reports back. Packs that were replaced are deleted later, once no clone can still be reading them.
 
+**Under load, the engine waits rather than dies.** Building a pack, filling the disk, indexing a push, a cover and a repack each hold memory that grows with the objects involved. Each one waits its turn for its share of the Container's memory: half for builds, a fifth for pushes, so a push never waits behind a long clone. The rest is the process's own. Turns come in order. The rule is checked against what the Container actually holds, so a wrong estimate still can't overfill it. A request that waits two minutes gets git's own "server is busy, try again", never a cut stream. Identical whole clones, like a wave of agents restoring after a deploy, share one build: the engine writes that pack to disk once, and every clone streams it as it grows. Each pack build logs the Container's memory. The numbers and the reasons are in `crates/engine/src/flight.rs`.
+
 The Container's size follows the repository's, from 1 GiB of memory to 12 GiB. **There's a ceiling today:** the engine's disk has to hold every pack its work needs, and past about 15 GB of packs the largest size can run out of room.
 
 Two small pieces of Rust run inside Workers instead, as WebAssembly, because their work doesn't grow with the repository: git's wire format (`crates/wire`), and building the commit for an edit made on the web or through the API (`crates/commit`).
@@ -152,6 +154,8 @@ So **everything that crosses between our parts is read by the old version and th
 
 The way to change one is to change the readers first, so they take both the old shape and the new. The writers change in a later release, once nothing old can still be running. Each such format has a test that a message in its old shape is still read (`crates/githostd/tests/memory-v1/` is the agents' memory's).
 
+That includes every answer one of our parts reads from another, which is the case most easily missed, since a typed client makes it look like one program. **A typed client reads a field added since the last release as absent, never as an error.** Its parse at the boundary leaves the field out (or reads it as `undefined`), and whatever builds on it answers without it. Removing or renaming a field takes two releases: the first stops reading it, the next stops sending it. The test for such a client feeds it an answer in the previous release's shape. Without this, the minutes after every deploy are minutes in which a write that landed answers a 500, and a client that retries it writes twice. That happened to MCP's `whoami` and `status` on 2026-12-16.
+
 A Durable Object class leaves in two releases, for the same reason. While a Worker on the old release binds it, Cloudflare refuses an upload of its definer without it. So the first release keeps exporting it as a stub that refuses and ends what's left (`apps/engine/src/runner-domain.ts`). Once no Worker binds it, the next release declares it `deleted` in the definer's exports.
 
 ## Running it, and finding your way
@@ -165,7 +169,5 @@ A Durable Object class leaves in two releases, for the same reason. While a Work
 | `crates/` | The git engine, the CI runner, the two WebAssembly pieces, and `githostd`, which runs agents on a person's own machine |
 | `config/` | The Workers, who may call whom, and what each one holds |
 | `tests/system/` | Tests that use the whole system at once |
-
-`apps/gateway` is the single Worker that came before these eight. It's kept for reference while the last of it is replaced, and nothing new belongs there.
 
 To follow one request through the code, start at its Worker's `src/routes.ts`. Most files open with a comment that says what they do and why.

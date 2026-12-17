@@ -26,6 +26,8 @@ interface ApiEnv {
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
   readonly KeysDomain: DurableObjectNamespace;
+  /** A Project, GitHub's (repo's src/projects): REST and GraphQL call it on the caller's seal. */
+  readonly ProjectDomain: DurableObjectNamespace;
   /** D1, read only: names and listings (repo writes them). */
   readonly directory: D1Database;
   readonly facts: D1Database;
@@ -33,6 +35,8 @@ interface ApiEnv {
   readonly AnonLimiter: RateLimit;
   /** Each verified credential, by its hash. */
   readonly CredentialLimiter: RateLimit;
+  /** Credentials checked per IP address: a request whose credential no isolate has a seal for (config/resources.ts verifyLimiter). */
+  readonly VerifyLimiter: RateLimit;
 
   /** api's own Ed25519 ring (secrets.md): the service claims it signs. */
   readonly SERVICE_KEYS: string;
@@ -81,16 +85,21 @@ interface ApiBindings {
   readonly RunnerQueueDomain: { getByName(name: string): DomainStreamStub };
   /** A repository's keys, for the engine's question on each use (runner/key-ops.ts). */
   readonly KeysDomain: { getByName(name: string): DomainStub };
+  /** A Project (projects-ops.ts). */
+  readonly ProjectDomain: { getByName(name: string): DomainStub };
   /** The directory's D1, read only (a D1Database satisfies D1Like). */
   readonly directory: D1Like;
   readonly AnonLimiter: ApiLimiter;
   readonly CredentialLimiter: ApiLimiter;
+  readonly VerifyLimiter: ApiLimiter;
   readonly SERVICE_KEYS: string;
   /** Optional in the type: an instance without the acceptance interface doesn't set it. */
   readonly ACCEPTANCE_TOKEN?: string | undefined;
   readonly PRINCIPAL_PUBLIC_KEYS: string;
   /** This version's metadata: its tag is the commit /api/instance answers as `version`. */
   readonly VERSION?: VersionMetadata | undefined;
+  /** The commit a deploy uploaded from, as a plain variable a secret's change keeps when the version loses its tag (lib's code-version.ts). */
+  readonly GITHOST_COMMIT?: string | undefined;
   readonly SERVICE_PUBLIC_KEYS: string;
   readonly PUBLIC_ORIGIN: string;
   readonly MCP_ORIGIN: string;

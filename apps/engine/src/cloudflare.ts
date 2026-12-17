@@ -5,6 +5,8 @@ import type {
   Queue,
   R2Bucket,
 } from "@cloudflare/workers-types";
+import type { WorkerVersionMetadata } from "@cloudflare/workers-types";
+import type { BackupDomain } from "./backup-domain.ts";
 import type { ContainerDomain } from "./container-domain.ts";
 import type { EngineDomain } from "./engine-domain.ts";
 import type { JobDomain } from "./job-domain.ts";
@@ -16,6 +18,23 @@ interface EngineEnv {
   /** Retired (runner-domain.ts); nothing here calls it. */
   readonly RunnerDomain: DurableObjectNamespace<RunnerDomain>;
   readonly ContainerDomain: DurableObjectNamespace<ContainerDomain>;
+  /** The instance's scheduled backup (backup-domain.ts). */
+  readonly BackupDomain: DurableObjectNamespace<BackupDomain>;
+  /** Its upload's version: the tag is the commit a deploy uploaded from (config/workers.ts `version`); absent in tests. */
+  readonly VERSION?: WorkerVersionMetadata | undefined;
+  /**
+   * The commit a deploy uploaded from, as a plain variable: what a version made by a secret's change
+   * keeps when it loses VERSION's tag (backup-start.ts). Absent before a deploy sets it.
+   */
+  readonly GITHOST_COMMIT?: string | undefined;
+  /**
+   * The backup bucket, as the backup Container reaches it (scripts/backup-upload.ts targetFromEnv): its S3
+   * endpoint, its name, and a token for that bucket alone. Unset: no scheduled backup starts.
+   */
+  readonly BACKUP_R2_ENDPOINT?: string | undefined;
+  readonly BACKUP_R2_BUCKET?: string | undefined;
+  readonly BACKUP_R2_ACCESS_KEY_ID?: string | undefined;
+  readonly BACKUP_R2_SECRET_ACCESS_KEY?: string | undefined;
   /** Agents' home folders, saved from their containers: `<runner id>/<name>` (agent-egress.ts). */
   readonly folders: R2Bucket;
   /** Packs, archives, CI logs and artifacts: this Worker is their only writer of packs. */

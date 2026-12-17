@@ -123,6 +123,40 @@ function isPlanLimit(v: unknown): v is PlanLimit {
   );
 }
 
+/**
+ * One of GitHub's validation errors (`errors[]` in a 422's body): what was wrong, with which field
+ * of which resource. `code` is GitHub's word (`missing`, `missing_field`, `invalid`, `already_exists`,
+ * `custom`); `message` says it in a sentence.
+ */
+interface FieldError {
+  readonly resource: string;
+  readonly field: string;
+  readonly code: string;
+  readonly message?: string | undefined;
+}
+
+/** At most this many field errors cross a Domain's edge: a body that says what's wrong, never a list. */
+const MAX_FIELD_ERRORS = 20;
+
+function isFieldError(v: unknown): v is FieldError {
+  if (typeof v !== "object" || v === null) return false;
+  const at = (k: keyof FieldError): unknown => Reflect.get(v, k);
+  const message = at("message");
+  return (
+    typeof at("resource") === "string" &&
+    typeof at("field") === "string" &&
+    typeof at("code") === "string" &&
+    (message === undefined || typeof message === "string")
+  );
+}
+
+/** The field errors a body carries, or undefined when it carries none in GitHub's shape. */
+function fieldErrorsOf(v: unknown): readonly FieldError[] | undefined {
+  if (!Array.isArray(v) || v.length === 0) return undefined;
+  const errors = v.slice(0, MAX_FIELD_ERRORS).filter(isFieldError);
+  return errors.length === 0 ? undefined : errors;
+}
+
 interface HttpErrorInit {
   readonly status: number;
   /** A stable name the contracts list and callers match (`no-runner`, `unavailable`); undefined when the status says it all. */
@@ -143,6 +177,8 @@ interface HttpErrorInit {
    * header at every hop. Undefined for every other error.
    */
   readonly accepted?: string | undefined;
+  /** GitHub's `errors[]`, for a validation failure that names what was wrong. */
+  readonly errors?: readonly FieldError[] | undefined;
 }
 
 /** The header GitHub names what a refused request needed in, for a fine-grained token or an app. */
@@ -184,6 +220,7 @@ interface HttpErrorBody {
   readonly message: string;
   readonly code?: RefusalCode | undefined;
   readonly planLimit?: PlanLimit | undefined;
+  readonly errors?: readonly FieldError[] | undefined;
 }
 
 class HttpError extends Error {
@@ -193,6 +230,7 @@ class HttpError extends Error {
   readonly planLimit: PlanLimit | undefined;
   readonly code: RefusalCode | undefined;
   readonly accepted: string | undefined;
+  readonly errors: readonly FieldError[] | undefined;
   constructor(init: HttpErrorInit) {
     super(init.message);
     this.name = "HttpError";
@@ -201,6 +239,7 @@ class HttpError extends Error {
     this.retryAfter = init.retryAfter;
     this.planLimit = init.planLimit;
     this.accepted = init.accepted;
+    this.errors = init.errors?.slice(0, MAX_FIELD_ERRORS);
     this.code =
       init.code ??
       init.planLimit?.code ??
@@ -268,6 +307,7 @@ async function fromHttpErrorResponse(
           : undefined,
       code: "code" in body && isRefusalCode(body.code) ? body.code : undefined,
       accepted: acceptedOf(response),
+      errors: "errors" in body ? fieldErrorsOf(body.errors) : undefined,
     });
   // Not our error's body (a platform error page, an empty 502): the status is all there is.
   // DomainResponse has no statusText, which HTTP/2 doesn't carry anyway.
@@ -278,7 +318,41 @@ async function fromHttpErrorResponse(
   });
 }
 
+/**
+ * Whatever was thrown, as one line a log keeps whole: its kind, its message and its causes. Logging
+ * the value itself let Workers Logs keep only the stack, which says where but never what (#349's
+ * row on r24, 2026-12-16: five 500s and a hand-back loop nobody could read the cause of).
+ */
+function errorText(e: unknown, depth = 0): string {
+  if (!(e instanceof Error)) {
+    let text: string;
+    try {
+      // An object's own fields as JSON; anything else (undefined, a function, a symbol) as itself.
+      text =
+        typeof e === "object" && e !== null ? JSON.stringify(e) : String(e);
+    } catch {
+      text = String(e);
+    }
+    return `(a ${e === null ? "null" : typeof e}, not an Error) ${text}`;
+  }
+  const kind =
+    e.constructor.name === e.name ? e.name : `${e.constructor.name} ${e.name}`;
+  const status =
+    e instanceof HttpError
+      ? ` ${String(e.status)}${e.type === undefined ? "" : ` ${e.type}`}`
+      : "";
+  const message = e.message === "" ? "(no message)" : e.message;
+  const cause: unknown = e.cause;
+  return (
+    `${kind}${status}: ${message}` +
+    (cause === undefined || depth >= 3
+      ? ""
+      : `; cause: ${errorText(cause, depth + 1)}`)
+  );
+}
+
 export type {
+  FieldError,
   HttpErrorInit,
   HttpErrorBody,
   HttpErrorResponse,
@@ -290,6 +364,7 @@ export {
   ACCEPTED_HEADER,
   HttpError,
   acceptedPermissions,
+  errorText,
   fromHttpErrorResponse,
   isPlanLimit,
 };

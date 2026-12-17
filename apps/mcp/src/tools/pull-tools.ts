@@ -19,7 +19,7 @@ import type * as Pulls from "@githost/repo/pulls";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as RefsClient from "@githost/repo/refs-client";
 import { leftOutNotice, loginsIn } from "@githost/rest/bodies";
-import { mentionsAmong, reachAsked } from "@githost/rest/names";
+import { mentionsAmong } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
   INBOX_PURPOSE,
@@ -94,7 +94,7 @@ function pullView(
     review_state: p.reviewState,
     waiting_on: {
       kind: p.waitingOn.kind,
-      who: p.waitingOn.accounts.map((id) => loginOf(named, id)),
+      logins: p.waitingOn.accounts.map((id) => loginOf(named, id)),
     },
     requested_reviewers: p.requestedReviewers.map((id) => loginOf(named, id)),
     assignees: p.issue.assignees.map((id) => loginOf(named, id)),
@@ -605,7 +605,6 @@ const reviewPullRequest: Tool = {
         description:
           "The head commit you reviewed (pull_request's head.sha). Default: the current head.",
       },
-      reach: S.reach,
     },
     ["repo", "number"],
   ),
@@ -630,7 +629,6 @@ const reviewPullRequest: Tool = {
     const commit = str(a, "commit_id");
     if (commit !== undefined && !OID.test(commit))
       return badArguments("commit_id must be a full commit id");
-    const reach = reachAsked(a.reach);
     const full = r.owner + "/" + r.name;
     if (a.review !== undefined) {
       const reviewId = positive(a, "review");
@@ -653,7 +651,6 @@ const reviewPullRequest: Tool = {
       return await submitPendingReview(ctx, r, number, reviewId, {
         event,
         body,
-        reach,
       });
     }
     if (
@@ -682,13 +679,13 @@ const reviewPullRequest: Tool = {
         event,
         body,
         commitOid: commit,
-        ...mentionsAmong(names, body, full, reach),
+        ...mentionsAmong(names, body, full),
         ...(lines.length === 0
           ? {}
           : {
               comments: lines.map((c) => ({
                 ...c,
-                ...mentionsAmong(names, c.body, full, reach),
+                ...mentionsAmong(names, c.body, full),
               })),
             }),
       }),
@@ -809,7 +806,6 @@ async function submitPendingReview(
   submit: {
     readonly event: Pulls.ReviewVerdict;
     readonly body: string | undefined;
-    readonly reach: ReturnType<typeof reachAsked>;
   },
 ): Promise<ToolResult> {
   const full = r.owner + "/" + r.name;
@@ -831,21 +827,17 @@ async function submitPendingReview(
   ];
   const names = await resolve(ctx, r.owner, r.name, loginsIn(said, full));
   if (isResult(names)) return names;
-  const told = said.map((t) => mentionsAmong(names, t, full, submit.reach));
+  const told = said.map((t) => mentionsAmong(names, t, full));
   const mentions = [...new Set(told.flatMap((m) => m.mentions ?? []))];
   const mentionedTeams = [
     ...new Set(told.flatMap((m) => m.mentionedTeams ?? [])),
   ];
-  const asked = Object.fromEntries(
-    told.flatMap((m) => Object.entries(m.reach ?? {})),
-  );
   const review = await ctx.call("repo", (token) =>
     PullsClient.submitPending(collab(ctx, token), names.repo.id, number, {
       event: submit.event,
       ...(submit.body === undefined ? {} : { body: submit.body }),
       ...(mentions.length === 0 ? {} : { mentions }),
       ...(mentionedTeams.length === 0 ? {} : { mentionedTeams }),
-      ...(Object.keys(asked).length === 0 ? {} : { reach: asked }),
     }),
   );
   return reviewed(ctx, names, number, review, 0, said, full);

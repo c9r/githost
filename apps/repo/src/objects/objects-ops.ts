@@ -315,6 +315,7 @@ async function push(
     atomic: true,
     declared: EMPTY_PACK_BYTES,
     hooksOption: null,
+    staged: false,
   });
   if ("overLimit" in opened) throw overLimit(opened.overLimit);
   if ("refused" in opened) return fail(403, "forbidden", opened.message);
@@ -323,22 +324,26 @@ async function push(
   const answer = await context.ports.engine.receiveNothing(s.engine);
   const hooks = await judgePush(leafOf(context), s, answer);
   return refusalIn(
-    applyReceive(access, {
-      id: s.id,
-      atomic: true,
-      commands: s.engine.commands,
-      refused: s.refused,
-      bypass: s.bypass,
-      scopes: s.scopes,
-      admin: s.admin,
-      choosesDefault: s.choosesDefault,
-      countsAs: s.countsAs,
-      refs: s.refs,
-      outcome: outcomeOf(answer),
-      hooks,
-      session: null,
-      propose: { title: null, description: null, topic: null },
-    }),
+    applyReceive(
+      access,
+      {
+        id: s.id,
+        atomic: true,
+        commands: s.engine.commands,
+        refused: s.refused,
+        bypass: s.bypass,
+        scopes: s.scopes,
+        admin: s.admin,
+        choosesDefault: s.choosesDefault,
+        act: s.act,
+        outcome: outcomeOf(answer),
+        hooks,
+        session: null,
+        propose: { title: null, description: null, topic: null },
+        staged: false,
+      },
+      true,
+    ),
   );
 }
 

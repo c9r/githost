@@ -18,6 +18,7 @@ import { parseVerdict } from "../pushhooks/pushhooks-messages.ts";
 import type {
   ProposeOptions,
   ReceiveCommit,
+  ReceiveStage,
   PushChanged,
   ReceiveOutcome,
   ReceiveStart,
@@ -209,7 +210,14 @@ function parseReceiveStart(body: unknown): ReceiveStart {
       body.hooksOption === undefined
         ? null
         : nullableStr(body.hooksOption, "hooksOption"),
+    // From a RepoService before the stage route only (git.ts ReceiveStart.staged).
+    staged: body.staged === undefined ? false : bool(body.staged, "staged"),
   };
+}
+
+function parseReceiveStage(body: unknown): ReceiveStage {
+  if (!isRecord(body)) return contract("Body must be an object");
+  return { id: str(body.id, "id") };
 }
 
 function tips(v: unknown): TipInfo[] {
@@ -331,6 +339,7 @@ function outcome(v: unknown): ReceiveOutcome {
     commits: oids(v.commits, "outcome.commits"),
     carriedBy: carriedBy(v.carriedBy, v.commits),
     sessions: strings(v.sessions, "outcome.sessions"),
+    sessionsTruncated: bool(v.sessionsTruncated, "outcome.sessionsTruncated"),
     sessionsIgnored: size(v.sessionsIgnored, "outcome.sessionsIgnored"),
     githost: nullableStr(v.githost, "outcome.githost"),
   };
@@ -370,6 +379,8 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     session:
       body.session === undefined ? null : nullableStr(body.session, "session"),
     propose: proposeOptions(body.propose),
+    // Absent from an older RepoService: the engine stored the pack, as it did then.
+    staged: body.staged === undefined ? false : bool(body.staged, "staged"),
   };
 }
 
@@ -390,6 +401,7 @@ export {
   parseFetchHead,
   parseReceiveCommit,
   parseReceiveHead,
+  parseReceiveStage,
   parseReceiveStart,
   parseRefsRequest,
   repoName,

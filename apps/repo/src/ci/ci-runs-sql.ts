@@ -697,6 +697,8 @@ interface JobUpdate {
   readonly steps: readonly Ci.Step[];
   readonly startedAt: number | null;
   readonly completedAt: number | null;
+  /** The check run's title and summary, when the Repo says why it ended (a job's runner never does). */
+  readonly output?: { readonly title: string; readonly summary: string };
 }
 
 /** A job's report, with its rank at its head kept, as CiSql.updateCheck keeps a check run's. */
@@ -709,12 +711,15 @@ function updateJob(
 ): Ci.CheckVal {
   sql.exec(
     "UPDATE ci_checks SET status = ?, conclusion = ?, steps = ?, started_at = ?, completed_at = ?, " +
+      "output_title = coalesce(?, output_title), output_summary = coalesce(?, output_summary), " +
       "version = version + 1, updated_at = ? WHERE check_id = ? AND kind = 'job'",
     u.status,
     u.conclusion,
     JSON.stringify(u.steps),
     u.startedAt,
     u.completedAt,
+    u.output?.title ?? null,
+    u.output?.summary ?? null,
     now,
     before.checkId,
   );
@@ -747,8 +752,11 @@ function selectJobPerms(sql: SqlStorage, jobId: number): JobPerms | null {
  * What attempt `attempt` of run `runId` costs, in minutes, as main's plans-ci counted it (and GitHub
  * counts Actions minutes): each job that ran, from its start to its end, rounded up to a minute on
  * its own. Not the jobs a re-run carried from an earlier attempt (they started before this attempt
- * did), nor the approval a fork's run waits on: no runner ran those. One walk of the attempt's jobs
- * (ci_checks_run), at most MAX_JOBS.
+ * did), nor the approval a fork's run waits on, nor a job that ended before a machine was asked for
+ * it (refused for minutes, cancelled, failed while it waited): no runner ran those. A job whose
+ * machine was asked for and that ended before it reported a start (cancelled while its container
+ * came up) has no start of its own, as GitHub shows it, and counts from when it was sent. One walk of the attempt's jobs (ci_checks_run), at most MAX_JOBS, each
+ * found by its key in ci_job_plans.
  */
 function selectAttemptMinutes(
   sql: SqlStorage,
@@ -758,11 +766,12 @@ function selectAttemptMinutes(
   return (
     sql
       .exec<{ minutes: number | null }>(
-        "SELECT SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000)) AS minutes " +
-          "FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
-          "WHERE c.run_id = ?1 AND c.attempt = ?2 AND c.kind = 'job' " +
-          "AND c.started_at IS NOT NULL AND c.completed_at IS NOT NULL " +
-          "AND c.started_at >= r.started_at AND c.conclusion IS NOT 'action_required'",
+        "SELECT SUM(MAX(1, (c.completed_at - COALESCE(c.started_at, p.sent_at) + 59999) / 60000)) " +
+          "AS minutes FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
+          "JOIN ci_job_plans p ON p.job_id = c.check_id AND p.sent_at IS NOT NULL " +
+          "WHERE c.run_id = ?1 AND c.attempt = ?2 AND c.kind = 'job' AND c.completed_at IS NOT NULL " +
+          "AND COALESCE(c.started_at, p.sent_at) >= r.started_at " +
+          "AND c.conclusion IS NOT 'action_required'",
         runId,
         attempt,
       )
@@ -878,6 +887,20 @@ function setJobLog(
   );
 }
 
+/**
+ * Job `jobId`, carried over by a re-run from job `from`, shows `from`'s stored log: the same key
+ * (log_of, the job that stored it), size and times. A log `from` never stored stays none.
+ */
+function carryJobLog(sql: SqlStorage, jobId: number, from: number): void {
+  sql.exec(
+    "UPDATE ci_checks SET (log_bytes, log_at, log_gone_at, log_of) = " +
+      "(SELECT log_bytes, log_at, log_gone_at, coalesce(log_of, check_id) FROM ci_checks WHERE check_id = ?) " +
+      "WHERE check_id = ? AND kind = 'job'",
+    from,
+    jobId,
+  );
+}
+
 /** Who approved a held run, and when (CiControlOps.approve): the run's `approved`. */
 function setApproved(
   sql: SqlStorage,
@@ -904,6 +927,7 @@ export {
   setApproved,
   RUN_WINDOW,
   setJobLog,
+  carryJobLog,
   MAX_JOBS_PAGE,
   registerWorkflow,
   selectWorkflow,

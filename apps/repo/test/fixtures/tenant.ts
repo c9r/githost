@@ -480,6 +480,7 @@ const TENANT_FIXTURES = {
           repos: 0,
           shared: [],
           sharedMore: false,
+          now: null,
         },
       ],
     },

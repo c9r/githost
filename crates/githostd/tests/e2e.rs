@@ -6,6 +6,7 @@ mod support;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 use support::{Fake, git};
 
 struct Runner {
@@ -164,6 +165,8 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     std::fs::write(
         folder.join(".fake-claude.json"),
         json!({
+            // githostd clones `work` after the session is launched: a start never waits on a clone.
+            "waitFor": ["work"],
             "write": { "work/new.txt": "pushed\n", "work/scratch.txt": "not committed\n" },
             "git": [["-C", "work", "checkout", "-q", "-b", "topic"], ["-C", "work", "add", "new.txt"], ["-C", "work", "commit", "-qm", "topic"], ["-C", "work", "push", "-q", "origin", "topic"]],
             "sh": ["env > env-seen.txt"],
@@ -1219,16 +1222,63 @@ fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
         1,
         "the clone was released before the stop was acked"
     );
-    assert!(
-        fake.calls("/api/runner/jobs/g1/ack").is_empty(),
-        "gus's start finished early"
-    );
 
-    // Released, gus's start finishes.
-    fake.release("slow");
+    // A start never waits on a clone: gus's session is running while its clone is still held, and
+    // was told it's coming. The folder isn't there until the clone is whole.
     let a = ack_of(&fake, "g1", 60);
     assert_eq!(a["ok"], true, "{a}");
-    assert!(r.home.join("agents/gus/slow/README.md").exists());
+    assert_eq!(
+        fake.held(),
+        1,
+        "the clone was released before gus's start was acked"
+    );
+    let gus = r.home.join("agents/gus");
+    assert!(
+        !gus.join("slow").exists(),
+        "a clone still coming is in the folder"
+    );
+    let told = std::fs::read_to_string(r.home.join("claude/fake/roster.json")).unwrap();
+    assert!(
+        told.contains("cloning these for you now") && told.contains("slow.git into"),
+        "{told}"
+    );
+
+    // Released, the clone is moved into place whole.
+    fake.release("slow");
+    let until = Instant::now() + Duration::from_secs(60);
+    while !gus.join("slow/README.md").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(gus.join("slow/README.md").exists());
+    assert!(!gus.join("slow.clone-failed").exists());
+}
+
+#[test]
+fn a_clone_that_never_finished_is_made_again() {
+    let fake = Fake::start();
+    fake.agent("hal", "x");
+    let url = fake.repo("work");
+    let r = start_runner(&fake, json!({}), json!({}));
+    // What a start cut off mid-clone leaves, saved and brought back: `.git` with HEAD at
+    // refs/heads/.invalid, no refs, nothing checked out (audit-seen's clone on githost.ai).
+    let git_dir = r.home.join("agents/hal/work/.git");
+    std::fs::create_dir_all(git_dir.join("refs/heads")).unwrap();
+    std::fs::create_dir_all(git_dir.join("objects/pack")).unwrap();
+    std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/.invalid\n").unwrap();
+    std::fs::write(git_dir.join("shallow.lock"), "").unwrap();
+    fake.push_job(json!({ "id": "h1", "kind": "start", "agent": { "login": "hal" }, "session": "s-hal-1", "repos": [{ "url": url }] }));
+    let a = ack_of(&fake, "h1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let work = r.home.join("agents/hal/work");
+    let until = Instant::now() + Duration::from_secs(60);
+    while !work.join("README.md").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(work.join("README.md").exists(), "cloned again");
+    assert_eq!(
+        git(&work, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(),
+        "main"
+    );
 }
 
 #[test]
@@ -1328,5 +1378,107 @@ fn a_wake_after_a_copy_that_wrote_nothing_resumes_the_conversation_it_copied() {
         asked,
         vec![first.as_str(), first.as_str()],
         "each wake goes on from the conversation with a file, never the empty copy"
+    );
+}
+
+#[test]
+fn a_remove_job_frees_a_folder_inside_the_agents_and_nothing_outside() {
+    let fake = Fake::start();
+    fake.agent("ivy", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    let folder = r.home.join("agents/ivy");
+    std::fs::create_dir_all(folder.join("old/.git/objects")).unwrap();
+    std::fs::write(folder.join("old/.git/objects/pack"), vec![7u8; 64 << 10]).unwrap();
+    std::fs::write(folder.join("keep.txt"), "kept\n").unwrap();
+    // Outside the agent's folder: a link to it is removed, never what it points at.
+    let outside = r.home.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("precious"), "not the agent's\n").unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("link")).unwrap();
+
+    let push = |id: &str, path: &str| {
+        fake.push_job(json!({ "id": id, "kind": "remove", "agent": { "login": "ivy" }, "session": "", "path": path, "by": "owner" }));
+        ack_of(&fake, id, 60)
+    };
+    let a = push("rm1", "old");
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(a["reclaimed"]["bytes"].as_u64().unwrap() >= 64 << 10, "{a}");
+    assert!(!folder.join("old").exists());
+    assert!(folder.join("keep.txt").exists(), "the agent's folder stays");
+
+    // Through a link to outside: refused, its target untouched.
+    let a = push("rm1b", "link/precious");
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(outside.join("precious").exists());
+
+    let a = push("rm2", "link");
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(std::fs::symlink_metadata(folder.join("link")).is_err());
+    assert!(
+        outside.join("precious").exists(),
+        "a link's target outside is untouched"
+    );
+
+    // Past the folder, or the folder itself: refused, nothing removed.
+    for (id, path) in [("rm3", "../outside"), ("rm4", "."), ("rm5", "keep.txt/..")] {
+        let a = push(id, path);
+        assert_eq!(a["ok"], false, "{path}: {a}");
+    }
+    assert!(outside.join("precious").exists() && folder.join("keep.txt").exists());
+
+    // Not there: done, nothing freed.
+    let a = push("rm6", "gone");
+    assert_eq!(a["ok"], true, "{a}");
+    assert_eq!(a["reclaimed"]["bytes"], 0);
+}
+
+#[test]
+fn a_stop_answers_when_nothing_can_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = Fake::start();
+    fake.agent("kim", "x");
+    let url = fake.repo("work");
+    let r = start_runner(&fake, json!({}), json!({}));
+    let folder = r.home.join("agents/kim");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".fake-claude.json"),
+        json!({ "waitFor": ["work"], "write": { "work/new.txt": "not committed\n" }, "stayAlive": true, "idleMs": 500 })
+            .to_string(),
+    )
+    .unwrap();
+    fake.push_job(json!({ "id": "k1", "kind": "start", "agent": { "login": "kim" }, "session": "s-kim-1", "repos": [{ "url": url }] }));
+    assert_eq!(ack_of(&fake, "k1", 60)["ok"], true);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !folder.join("work/new.txt").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // As on a full disk: nothing new can be written in githostd's home or the agent's folder.
+    let mode = |p: &Path, m: u32| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    struct Back(Vec<PathBuf>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
+    let locked = vec![
+        r.home.clone(),
+        folder.clone(),
+        folder.join("work"),
+        folder.join("work/.git"),
+    ];
+    for p in &locked {
+        mode(p, 0o555);
+    }
+    let _back = Back(locked);
+    fake.push_job(json!({ "id": "k2", "kind": "stop", "agent": { "login": "kim" }, "session": "s-kim-1", "by": "owner" }));
+    let a = ack_of(&fake, "k2", 120);
+    assert_eq!(
+        a["ok"], true,
+        "the stop is answered, and the session ends: {a}"
     );
 }

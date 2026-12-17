@@ -5,8 +5,14 @@
 //   GET /api/v3/users/:agent/timeline           one agent's; ?with=<login> narrows to its messages with one account
 //   GET /api/v3/users/:login/timeline/agents    an agent's agents (those it made), or every agent a person or organization owns, together
 //
-// ?kinds=message,status,push,act, ?before=<next>, ?per_page= (30; at most 100). The answer is
-// {events, next}: `next` is the next page's `before`, null at the end.
+// ?kinds=message,status,push,act,session, ?told=steering, ?before=<next>, ?per_page= (30; at most
+// 100). The answer is {events, next}: `next` is the next page's `before`, null at the end. One
+// agent's whole read (no `with`) also says how many steering notes it hasn't heard
+// (`unread_steering`), and whether the caller may send it one (`viewer.can_steer`).
+//
+// The stream (`kinds=status,message,session&told=steering`): what the agent said beside the notes
+// that steer it, from a person or an agent above it in its chain, each with when and in which
+// session it heard it (`read_at`, `read_in`), placed against its sessions' moments.
 //
 // The agent's home Tenant decides who reads (tenant/timeline/timeline-ops.ts): the agent, its chain
 // and its home's owners; the account named in `with`, only that conversation. Pushes are the
@@ -35,12 +41,21 @@ import {
 } from "./statuses-ops.ts";
 
 const PAGE = 30;
-const KINDS: readonly Timeline.Kind[] = ["message", "status", "push", "act"];
+const KINDS: readonly Timeline.Kind[] = [
+  "message",
+  "status",
+  "push",
+  "act",
+  "session",
+];
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** `kinds`, `before` and `per_page`. */
+/** `kinds`, `told`, `before` and `per_page`. */
 function askOf(url: URL): Omit<Timeline.Query, "of" | "with"> {
+  const told = url.searchParams.get("told");
+  if (told !== null && told !== "steering")
+    throw fail(422, "told is steering, or not given");
   const kinds = (url.searchParams.get("kinds") ?? "")
     .split(",")
     .map((k) => k.trim())
@@ -53,6 +68,7 @@ function askOf(url: URL): Omit<Timeline.Query, "of" | "with"> {
   const per = Number(url.searchParams.get("per_page") ?? PAGE);
   return {
     kinds: known,
+    steering: told === "steering",
     before: url.searchParams.get("before"),
     limit: Number.isInteger(per) && per > 0 ? Math.min(per, 100) : PAGE,
   };
@@ -114,9 +130,16 @@ async function page(
         ? [e.agentId, e.status.removed.by]
         : e.kind === "act" && e.by !== null
           ? [e.agentId, e.by.id]
-          : [e.agentId],
+          : e.kind === "session" && e.by !== null
+            ? [e.agentId, e.by]
+            : [e.agentId],
   );
   const login = await loginsOf(call, ids);
+  const party = (id: number, kind: Timeline.AccountKind) => ({
+    login: login(id),
+    type: typeOf(kind),
+    avatar_url: call.url.origin + "/avatars/" + login(id),
+  });
   const events = answer.events.flatMap((e): Record<string, unknown>[] => {
     const base = { id: e.id, at: iso(e.at), agent: login(e.agentId) };
     switch (e.kind) {
@@ -126,10 +149,20 @@ async function page(
             ...base,
             kind: "message",
             direction: e.direction,
-            from: { login: login(e.fromId), type: typeOf(e.fromKind) },
-            to: { login: login(e.toId), type: typeOf(e.toKind) },
+            from: party(e.fromId, e.fromKind),
+            to: party(e.toId, e.toKind),
             text: e.text,
             session: e.session,
+            ...(e.direction === "received"
+              ? {
+                  steering: e.steering,
+                  read_at: e.heard === null ? null : iso(e.heard.at),
+                  read_in:
+                    e.heard === null || e.heard.session === null
+                      ? null
+                      : { session: e.heard.session, at: iso(e.heard.at) },
+                }
+              : {}),
           },
         ];
       case "status":
@@ -155,6 +188,26 @@ async function page(
               },
             ];
       }
+      case "session":
+        return [
+          {
+            ...base,
+            kind: "session",
+            session: e.session,
+            moment: e.moment,
+            why: e.why,
+            until: e.until === null ? null : iso(e.until),
+            detail: e.detail,
+            // Who stopped or retired it. An agent's login is always owner/name.
+            by:
+              e.by === null
+                ? null
+                : {
+                    login: login(e.by),
+                    type: login(e.by).includes("/") ? "Bot" : "User",
+                  },
+          },
+        ];
       case "act":
         return [
           {
@@ -178,7 +231,21 @@ async function page(
         ];
     }
   });
-  return json({ events, next: answer.next });
+  return json({
+    events,
+    next: answer.next,
+    ...(answer.unheard === null
+      ? {}
+      : {
+          unread_steering: answer.unheard,
+          // Whoever reads its whole timeline answers for it (its chain, its owner, its home's
+          // owners), and its Inbox takes their messages; the agent itself doesn't steer itself.
+          viewer: {
+            can_steer:
+              of.kind === "agent" && caller.principal.id !== of.accountId,
+          },
+        }),
+  });
 }
 
 /** @route GET /api/v3/users/:agent/timeline */

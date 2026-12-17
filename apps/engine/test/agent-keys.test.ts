@@ -297,6 +297,29 @@ void describe("askUse", () => {
     assert.deepEqual(asked[0].body, { uses: [QUESTION] });
   });
 
+  void it("reads the id a restored key's box was sealed under, and nothing that isn't a key's id", async () => {
+    const box = await sealed();
+    const { githost } = githostWith(() =>
+      Response.json({
+        answers: [{ may: true, box, where: PLACE, sealedAs: "r7.3" }],
+      }),
+    );
+    assert.deepEqual(await AgentKeys.askUse(githost, AGENT, QUESTION), {
+      may: true,
+      box,
+      where: { hosts: PLACE.hosts, headers: PLACE.headers },
+      sealedAs: "r7.3",
+    });
+    for (const sealedAs of [null, 7, "", "r7", "x.y"]) {
+      const { githost: other } = githostWith(() =>
+        Response.json({
+          answers: [{ may: true, box, where: PLACE, sealedAs }],
+        }),
+      );
+      await assert.rejects(AgentKeys.askUse(other, AGENT, QUESTION));
+    }
+  });
+
   void it("passes a refusal's words on", async () => {
     const { githost } = githostWith(() =>
       Response.json({ answers: [{ may: false, message: "taken away" }] }),
@@ -390,7 +413,7 @@ void describe("a repository's mirror's key", () => {
     await AgentKeys.askUse(githost, MIRROR, question);
     const [call] = asked;
     assert.ok(call !== undefined);
-    assert.deepEqual(call.body, { mirror: true, uses: [question] });
+    assert.deepEqual(call.body, { mirror: 12, uses: [question] });
     const verify = await importIssuerKeys(
       keys.principalPublic,
       keys.servicePublic,

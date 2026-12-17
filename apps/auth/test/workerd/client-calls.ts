@@ -115,6 +115,22 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.openOidcSession(access, ref);
   },
+  "POST /browser/code": (
+    f: Fixture<Credential.BrowserCodeBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.browserCode(access, ref, f.body);
+  },
+  "POST /browser/sessions": (
+    f: Fixture<Credential.BrowserSignInBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.openBrowser(access, ref, f.body);
+  },
   "DELETE /sessions/current": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -235,6 +251,19 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return CredentialClient.revokeToken(access, ref, arg(f, 0));
+  },
+  "POST /tokens/:tokenId/exported": (
+    f: Fixture<{ readonly repository: number | null }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.recordTokenExport(
+      access,
+      ref,
+      arg(f, 0),
+      f.body.repository,
+    );
   },
   "POST /tokens/made-by": (
     f: Fixture<{ readonly memberId: number }, unknown>,
@@ -459,6 +488,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.rechainAgent(access, ref, f.body);
   },
+  "POST /tree/children/:id/reassign": (
+    f: Fixture<Agents.ReassignBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.reassignAgent(access, ref, Number(arg(f, 0)), f.body);
+  },
   "DELETE /tree/children/:id": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -538,10 +575,13 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.startSession(access, ref, f.body);
   },
-  "PUT /stop": (f: AnyFixture, sent: Sent[]) => {
+  "PUT /stop": (
+    f: Fixture<{ readonly why: string | null }, unknown>,
+    sent: Sent[],
+  ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return SessionClient.stopAgent(access, ref);
+    return SessionClient.stopAgent(access, ref, f.body);
   },
   "DELETE /stop": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -628,6 +668,10 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.sessionMoved(access, ref, f.body);
   },
+  "POST /session/disk": (
+    f: Fixture<Inbound.RunnerDiskMessage, unknown>,
+    sent: Sent[],
+  ) => SessionClient.runnerDisk(account(f, sent), refOf(f), f.body),
   "POST /session/wake-check": (
     f: Fixture<Session.WakeCheckBody, unknown>,
     sent: Sent[],
@@ -672,6 +716,14 @@ const CALLS = {
     f: Fixture<Readonly<Record<string, unknown>>, unknown>,
     sent: Sent[],
   ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
+  "GET /usage/goals": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.getUsageGoals(access, ref, {
+      limit: num(params, "limit"),
+    });
+  },
   "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -750,6 +802,18 @@ const CALLS = {
       sessions: params.get("sessions"),
     });
   },
+  "POST /budget/fundable": (
+    f: Fixture<Budget.FundableBody, Budget.Fundable>,
+    sent: Sent[],
+  ) => BudgetClient.fundable(account(f, sent), refOf(f), f.body),
+  "POST /budget/give": (
+    f: Fixture<Budget.GiveBody, Budget.Given>,
+    sent: Sent[],
+  ) => BudgetClient.give(account(f, sent), refOf(f), f.body),
+  "POST /budget/land": (
+    f: Fixture<Budget.LandBody, Budget.Landed>,
+    sent: Sent[],
+  ) => BudgetClient.land(account(f, sent), refOf(f), f.body),
   "PUT /budget": (
     f: Fixture<Budget.SetBody, Budget.SetAnswer>,
     sent: Sent[],

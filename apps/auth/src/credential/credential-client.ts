@@ -68,6 +68,38 @@ async function openOidcSession(
   return response.json<Credential.SessionOpened>();
 }
 
+/** `POST /browser/sessions`: auth's sign-in trades an agent's browser code for its page session. */
+async function openBrowser(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.BrowserSignInBody,
+): Promise<Credential.BrowserOpened> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/browser/sessions",
+    { json: body },
+  );
+  return response.json<Credential.BrowserOpened>();
+}
+
+/** `POST /browser/code`: the agent's own session asks for a code to sign its browser in with. */
+async function browserCode(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.BrowserCodeBody,
+): Promise<Credential.BrowserCode> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/browser/code",
+    { json: body },
+  );
+  return response.json<Credential.BrowserCode>();
+}
+
 /** `DELETE /sessions/current`: sign out: the session's own token (`access.token`) ends it. */
 async function endSession(
   access: Client.AccountAccess,
@@ -140,6 +172,25 @@ async function revokeTokensMadeBy(
   await Client.callAccount(access, ref, "POST", "/tokens/made-by", {
     json: { memberId },
   });
+}
+
+/**
+ * `POST /tokens/:tokenId/exported`: an export a backup token started (`repository`, null for the
+ * accounts), in its account's audit log (api's `S(api, instance-export)` acting for the account).
+ */
+async function recordTokenExport(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  tokenId: string,
+  repository: number | null,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/" + segment(tokenId) + "/exported",
+    { json: { repository } },
+  );
 }
 
 /** `POST /tokens/ending`: tell the person an agent answers to that its tokens end (auth `tree`). */
@@ -323,6 +374,8 @@ export {
   verifyForFront,
   openSession,
   openOidcSession,
+  openBrowser,
+  browserCode,
   endSession,
   listTokens,
   listTokenAgents,
@@ -338,6 +391,7 @@ export {
   issueToken,
   createFullToken,
   revokeToken,
+  recordTokenExport,
   revokeTokensMadeBy,
   rotateToken,
   endCredentials,

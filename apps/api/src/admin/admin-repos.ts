@@ -7,6 +7,10 @@
 // - `GET /api/admin/repos/{r}/reclaim` → 200 reclaim's state (Packs.ReclaimState): what the
 //   repository stores against what it holds, and what reclaim does next or why it does nothing.
 //   For measurements and operators, administrators only (repo takes api's `reclaim-state` seal).
+// - `POST /api/admin/repos/{r}/reclaim` → 202 reclaim's state: reclaim's next step due now, and
+//   nothing else changed. A scan then looks at every pack, and a rewrite follows where one is due:
+//   how an operator has a repository looked at again after a fix to the scan (repo takes api's
+//   `reclaim-due` seal).
 // - `GET /api/admin/repos/{r}/check[?id=]`: the read-only connectivity check, every object the
 //   repository's roots reach that no stored pack holds, named with the root it hangs from. Without
 //   `id` it starts one (202 `{id, running}`; 200 `{id: null, empty}` for a repository storing
@@ -23,7 +27,7 @@ import { reads, repoByName } from "@githost/directory/read";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import { checkState, startCheck } from "@githost/repo/check-client";
-import { reclaimState } from "@githost/repo/reclaim-client";
+import { reclaimDue, reclaimState } from "@githost/repo/reclaim-client";
 import { expireKept } from "@githost/repo/refs-client";
 import { ACCEPTANCE_OWNER } from "../acceptance/acceptance.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
@@ -78,7 +82,7 @@ async function repoNamed(
 async function adminAccess(
   call: AdminCall,
   who: Awaited<ReturnType<typeof siteAdmin>>,
-  purpose: "kept-expire" | "reclaim-state" | "check",
+  purpose: "kept-expire" | "reclaim-state" | "reclaim-due" | "check",
 ): Promise<{ RepoDomain: AdminCall["env"]["RepoDomain"]; token: string }> {
   return {
     RepoDomain: call.env.RepoDomain,
@@ -144,6 +148,22 @@ async function getReclaimState(
   }
 }
 
+/**
+ * @route POST /api/admin/repos/:repo/reclaim
+ */
+async function postReclaim(call: AdminCall, repo: string): Promise<Response> {
+  const who = await siteAdmin(call);
+  const found = await repoNamed(call, repo);
+  try {
+    return Response.json(
+      await reclaimDue(await adminAccess(call, who, "reclaim-due"), found.id),
+      { status: 202 },
+    );
+  } catch (error) {
+    return goneAsNotFound(error);
+  }
+}
+
 /** A check's id, as the engine names its job (the gateway's ^[A-Za-z0-9-]{1,64}$). */
 const CHECK_ID = /^[A-Za-z0-9-]{1,64}$/;
 
@@ -172,4 +192,4 @@ async function getCheck(call: AdminCall, repo: string): Promise<Response> {
   }
 }
 
-export { getCheck, getReclaimState, postKeptExpire };
+export { getCheck, getReclaimState, postKeptExpire, postReclaim };
