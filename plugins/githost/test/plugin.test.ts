@@ -48,6 +48,7 @@ import {
   Nudge,
   STRETCH_MS,
   ASK_EVERY_MS,
+  PILE_MS,
   asks,
   parseSince,
   renderAsk,
@@ -186,6 +187,7 @@ void describe("the message", () => {
     message: undefined,
     reach: undefined,
     meantFor: undefined,
+    tier: "in_it",
     said: [],
   };
 
@@ -289,7 +291,7 @@ void describe("the message", () => {
     const [head, from, text] = render(d).split("\n");
     assert.equal(
       head,
-      "githost delivery m2: a message for you, and 2 subjects settled since you last looked. Opening a subject (MCP issue or pull_request) marks it read.",
+      "githost delivery m2: a message for you, and 2 subjects settled since you last looked.",
     );
     assert.equal(from, "- Message from maya (your person):");
     assert.equal(text, "  > Look at #4.");
@@ -374,12 +376,8 @@ void describe("the message", () => {
     assert.ok(d !== null && d !== undefined);
     assert.deepEqual(render(d).split("\n").slice(1), [
       '- acme/web#4 "Parser": you\'re mentioned; 2 comments, mentioned you. Read: https://git.example.com/acme/web/issues/4',
-      "  bo:",
-      "    > Looks fine.",
-      "  ana, mentioning you:",
-      "    > @helper can you take",
-      "    > the parser?",
-      "    (more: https://git.example.com/acme/web/issues/4#issuecomment-2)",
+      "  > bo: Looks fine.",
+      "  > ana, naming you: @helper can you take the parser? … (more: https://git.example.com/acme/web/issues/4#issuecomment-2)",
     ]);
   });
 
@@ -388,7 +386,7 @@ void describe("the message", () => {
     assert.equal(
       text,
       [
-        "githost delivery abc: 3 subjects settled for you since you last looked. Opening one (MCP issue or pull_request) marks it read.",
+        "githost delivery abc: 3 subjects settled for you since you last looked.",
         `- acme/web watch "docs/**": your watch; 5 pushes by bo. Read: git diff 111111111111..222222222222 -- docs/a.md docs/b.md docs/c.md (+1 more)`,
         "- and 2 more, in the next delivery.",
       ].join("\n"),
@@ -735,10 +733,12 @@ void describe("delivery, against githost's wire", () => {
     await c.tick();
     assert.equal(session.submitted, 0);
     assert.deepEqual(s.acks, []);
-    assert.notEqual(c.held, undefined);
+    assert.equal(c.refused, true);
+    assert.equal(c.inbox.size, 1);
     await c.retry();
     assert.equal(session.submitted, 1);
-    assert.equal(c.held, undefined);
+    assert.equal(c.refused, false);
+    assert.equal(c.inbox.size, 0);
     assert.equal(s.acks.length, 1);
   });
 
@@ -766,38 +766,236 @@ void describe("delivery, against githost's wire", () => {
     reach: "send",
   });
 
-  void test("a mention only sent waits for the turn's end: not mid-turn, not a turn of its own", async () => {
-    const s = await stub();
-    const session = new Session();
-    const { c, acked } = offering(s, session, "d-send", [sent(1)]);
-    // Offered while the agent works (or idles): held, not acknowledged, said to no one.
-    await c.tick();
-    await c.tick();
-    assert.equal(session.submitted, 0);
-    assert.deepEqual(acked, []);
-    assert.equal(c.held?.id, "d-send");
-    // The turn ends: it goes in now, named as sent.
-    c.pause = true;
-    await c.retry();
-    assert.equal(session.submitted, 1);
-    assert.match(
-      session.transcript[0] ?? "",
-      /you're mentioned \(sent for your next pause\)/,
-    );
-    assert.deepEqual(acked, ["d-send"]);
+  /** githost's line for comments where the agent is only in it, with what was said (#96). */
+  const inIt = (n: number, said: Record<string, unknown>[]): StubLine => ({
+    ...issue(n),
+    reason: "comment",
+    tier: "in_it",
+    change: `${said.length} comments since you looked`,
+    said,
+  });
+  const comment = (id: number, author: string, quote: string, extra = {}) => ({
+    kind: "comment",
+    author,
+    quote,
+    more: false,
+    mentions_you: false,
+    url: `https://git.example.com/acme/web/issues/1#issuecomment-${id}`,
+    ...extra,
   });
 
-  void test("a pause the courier was busy for is kept for its next tick", async () => {
+  void test("in it waits, unacknowledged, and goes in beside the next turn's prompt as one summary", async () => {
     const s = await stub();
     const session = new Session();
-    const { c } = offering(s, session, "d-send", [sent(1)]);
+    const { c, acked } = offering(s, session, "d-in", [
+      inIt(1, [comment(1, "acme/ana", "I'd keep the old route.")]),
+    ]);
+    await c.tick();
+    await c.tick();
+    assert.equal(session.submitted, 0, "no turn of its own");
+    assert.deepEqual(acked, [], "held, not acknowledged");
+    assert.equal(
+      c.inbox.size,
+      1,
+      "a re-offer of the same thread is one subject",
+    );
+    // A turn starts anyway: the summary goes beside its prompt.
+    const p = c.beside();
+    assert.ok(p !== undefined);
+    assert.equal(c.beside(), undefined, "one out at a time");
+    assert.match(p.text, /^githost delivery d-in: 1 subject settled/);
+    assert.match(p.text, /\n {2}> acme\/ana: I'd keep the old route\.$/);
+    await p.commit();
+    assert.deepEqual(acked, ["d-in"]);
+    assert.equal(c.inbox.size, 0);
+    assert.equal(c.beside(), undefined, "nothing left");
+  });
+
+  void test("with no turn for about a minute, the plugin starts one for what piled up", async () => {
+    const s = await stub();
+    const session = new Session();
+    let t = 0;
+    const acked: string[] = [];
+    let offers = [
+      {
+        id: "d1",
+        lines: [inIt(1, [comment(1, "acme/ana", "first")])],
+        more: 0,
+      },
+      {
+        id: "d2",
+        lines: [inIt(2, [comment(2, "acme/bo", "second")])],
+        more: 0,
+      },
+    ];
+    const c = new Courier(
+      {
+        ...port(host(s, session)),
+        take: () => Promise.resolve({ delivery: offers.shift() ?? null }),
+        ack: (a) => (acked.push(a), Promise.resolve()),
+      },
+      () => t,
+    );
+    await c.tick();
+    t = 30_000;
+    await c.tick();
+    await c.due();
+    assert.equal(session.submitted, 0);
+    t = PILE_MS - 1;
+    await c.due();
+    assert.equal(session.submitted, 0, "a minute from the oldest");
+    t = PILE_MS;
+    await c.due();
+    assert.equal(session.submitted, 1);
+    const msg = session.transcript[0] ?? "";
+    assert.match(msg, /githost delivery d1 \(with d2\): 2 subjects/);
+    assert.match(msg, /acme\/ana: first/);
+    assert.match(msg, /acme\/bo: second/);
+    assert.deepEqual(acked.toSorted(), ["d1", "d2"]);
+    assert.equal(c.counts.ownTurn, 1);
+    offers = [];
+  });
+
+  void test("ready for you goes in at once, with what piled up, ready first", async () => {
+    const s = await stub();
+    const session = new Session();
+    const acked: string[] = [];
+    const offers = [
+      {
+        id: "d1",
+        lines: [inIt(1, [comment(1, "acme/ana", "chatter")])],
+        more: 0,
+      },
+      {
+        id: "d2",
+        lines: [
+          {
+            ...issue(2),
+            reason: "mention",
+            tier: "ready_for_you",
+            said: [
+              comment(9, "acme/bo", "@you can you take this?", {
+                mentions_you: true,
+                more: true,
+              }),
+            ],
+          },
+        ],
+        more: 0,
+      },
+    ];
+    const c = new Courier({
+      ...port(host(s, session)),
+      take: () => Promise.resolve({ delivery: offers.shift() ?? null }),
+      ack: (a) => (acked.push(a), Promise.resolve()),
+    });
     await c.tick();
     assert.equal(session.submitted, 0);
-    // turn.complete while a long-poll was out: retry found the courier busy, the mark stays.
-    c.pause = true;
     await c.tick();
     assert.equal(session.submitted, 1);
-    assert.equal(c.pause, false);
+    const lines = (session.transcript[0] ?? "").split("\n");
+    assert.match(lines[1] ?? "", /#2 "Issue 2": you're mentioned/);
+    assert.equal(
+      lines[2],
+      "  > acme/bo, naming you: @you can you take this? … (more: https://git.example.com/acme/web/issues/1#issuecomment-9)",
+    );
+    assert.match(lines[3] ?? "", /#1 "Issue 1": you're in it/);
+    assert.deepEqual(acked.toSorted(), ["d1", "d2"]);
+  });
+
+  void test("a thread offered again keeps what was said in both, each once", async () => {
+    const s = await stub();
+    const session = new Session();
+    const offers = [
+      { id: "d1", lines: [inIt(1, [comment(1, "acme/ana", "one")])], more: 0 },
+      {
+        id: "d2",
+        lines: [
+          inIt(1, [
+            comment(1, "acme/ana", "one"),
+            comment(2, "acme/bo", "two"),
+            comment(3, "acme/cy", "three"),
+            comment(4, "acme/di", "four"),
+          ]),
+        ],
+        more: 0,
+      },
+    ];
+    const c = new Courier({
+      ...port(host(s, session)),
+      take: () => Promise.resolve({ delivery: offers.shift() ?? null }),
+      ack: () => Promise.resolve(),
+    });
+    await c.tick();
+    await c.tick();
+    const text = c.beside()?.text ?? "";
+    assert.equal(
+      text.match(/acme\/ana/g)?.length ?? 0,
+      0,
+      "the oldest folds into a count",
+    );
+    assert.match(
+      text,
+      /> \(1 earlier one: https:\/\/git\.example\.com\/acme\/web\/issues\/1\)\n {2}> acme\/bo: two\n {2}> acme\/cy: three\n {2}> acme\/di: four/,
+    );
+  });
+
+  void test("machinery is dropped and acknowledged by default; kept, it waits as in it", async () => {
+    const s = await stub();
+    const machinery: StubLine = {
+      ...issue(3),
+      reason: "account",
+      tier: "machinery",
+    };
+    const session = new Session();
+    const dropped = offering(s, session, "d-m", [machinery]);
+    await dropped.c.tick();
+    assert.deepEqual(dropped.acked, ["d-m"]);
+    assert.equal(dropped.c.inbox.size, 0);
+    const kept = offering(s, session, "d-k", [machinery]);
+    kept.c.dropMachinery = false;
+    await kept.c.tick();
+    assert.deepEqual(kept.acked, []);
+    assert.equal(kept.c.inbox.size, 1);
+    assert.equal(session.submitted, 0);
+  });
+
+  void test("before githost says the tier, the reason does; a new reason is ready for you", () => {
+    const tiers = (
+      [
+        "comment",
+        "watch",
+        "hook",
+        "mention",
+        "watch_done",
+        "next",
+        "account",
+        "brand_new",
+      ] as const
+    ).map(
+      (reason) =>
+        parseDelivery({
+          delivery: { id: "x", more: 0, lines: [{ ...issue(1), reason }] },
+        })?.lines[0]?.tier,
+    );
+    assert.deepEqual(tiers, [
+      "in_it",
+      "in_it",
+      "in_it",
+      "ready_for_you",
+      "ready_for_you",
+      "ready_for_you",
+      "machinery",
+      "ready_for_you",
+    ]);
+    const sentForAPause = parseDelivery({
+      delivery: {
+        id: "x",
+        more: 0,
+        lines: [{ ...issue(1), reason: "mention", reach: "send" }],
+      },
+    })?.lines[0]?.tier;
+    assert.equal(sentForAPause, "in_it");
   });
 
   void test("a sent line with one asked now goes in at once, each named", async () => {
@@ -1988,6 +2186,85 @@ void describe("in Claude Code", () => {
         for (let r = first; r.done !== true;) r = await run.next();
       }
       assert.equal(sent, 0);
+    } finally {
+      await s.close();
+    }
+  });
+
+  void test("what piled up goes beside a prompt that starts a turn anyway, framed as the plugin's, and is acknowledged", async () => {
+    const copy = "../hooks/register.ts?beside";
+    const { register: start } = (await import(copy)) as {
+      register: typeof register;
+    };
+    const hooks = new Map<string, Hook>();
+    const on = ((event: string, a: unknown, b?: unknown) => {
+      if (event !== "turn.step") hooks.set(event, (b ?? a) as Hook);
+    }) as Parameters<typeof register>[0];
+    start(on);
+    const s = await startStub();
+    try {
+      s.settle(
+        {
+          ...issue(1),
+          reason: "comment",
+          tier: "in_it",
+          said: [
+            {
+              kind: "comment",
+              author: "acme/ana",
+              quote: "Looks fine to me.",
+              more: false,
+              mentions_you: false,
+              url: "https://git.example.com/acme/web/issues/1#issuecomment-5",
+            },
+          ],
+        },
+        "a",
+      );
+      const session = new Session();
+      const h = host(s, session);
+      let ticker: (() => unknown) | undefined;
+      h.clock.every = (_ms, fn) => {
+        ticker = fn;
+      };
+      const next = (e: unknown) => Promise.resolve(e);
+      await hooks.get("session.start")?.(h, {}, next);
+      assert.ok(ticker !== undefined);
+      await ticker();
+      assert.equal(session.submitted, 0, "in it starts no turn");
+      assert.deepEqual(s.acks, []);
+      const submit = hooks.get("prompt.submit");
+      assert.ok(submit !== undefined);
+      // A refused prompt takes nothing with it.
+      const refused = await submit(
+        h,
+        { text: "go on", context: ["kept"] },
+        () => Promise.resolve({ drop: "a Stop stands" }),
+      );
+      assert.deepEqual(refused, { drop: "a Stop stands" });
+      assert.deepEqual(s.acks, []);
+      // One that enters carries it, after the context already there.
+      let seen: unknown;
+      await submit(h, { text: "go on", context: ["kept"] }, (e) => {
+        seen = e;
+        return Promise.resolve({ text: "go on" });
+      });
+      assert.ok(isObj(seen) && Array.isArray(seen.context));
+      assert.equal(seen.context[0], "kept");
+      assert.match(
+        String(seen.context[1]),
+        /^The githost plugin, with what piled up while you worked: githost delivery [0-9a-f]{16}: 1 subject settled/,
+      );
+      assert.match(String(seen.context[1]), /> acme\/ana: Looks fine to me\./);
+      for (let i = 0; i < 100 && s.acks.length === 0; i++) await sleep(10);
+      assert.deepEqual(s.acks, [s.taken[0]?.id]);
+      // Nothing waits now: the next prompt goes as it came.
+      let again: unknown;
+      await submit(h, { text: "next" }, (e) => {
+        again = e;
+        return Promise.resolve({ text: "next" });
+      });
+      assert.deepEqual(again, { text: "next" });
     } finally {
       await s.close();
     }
