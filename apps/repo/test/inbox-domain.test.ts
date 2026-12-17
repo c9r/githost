@@ -326,8 +326,11 @@ const inboxName = (as: Account): string => "i" + String(A[as]);
 const stubOf = (name: string): DurableObjectStub => {
   const stub = env.InboxDomain.getByName(name);
   return new Proxy(stub, {
-    get(target, key, receiver) {
-      if (key !== "fetch") return Reflect.get(target, key, receiver);
+    get(target, key, receiver): unknown {
+      if (key !== "fetch") {
+        const kept: unknown = Reflect.get(target, key, receiver);
+        return kept;
+      }
       return async (...args: Parameters<DurableObjectStub["fetch"]>) => {
         await withFakes(name);
         return target.fetch(...args);
