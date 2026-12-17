@@ -122,11 +122,6 @@ export function shots(s: Seed): Shot[] {
       path: "/geo/orbit",
     },
     {
-      id: "standing",
-      title: "Where the work stands, for someone who comes back (orbit)",
-      path: "/geo/orbit/standing",
-    },
-    {
       id: "project",
       title:
         "A project's overview: geocoding in orbit (status, plan, what's being worked)",
