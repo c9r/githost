@@ -1,10 +1,11 @@
 // Ingest (design/tenant.md, "Ingest"): a batch of ≤ MAX_DELIVER_EVENTS from one stream, applied in
 // order and once, in one transaction. Account's stream (auth → repo) and each Repo's stream (repo)
 // deliver here with an ack in the answer: `acked` lets the sender prune, `resendFrom` says where to
-// pick up after a gap. An event the Tenant can't apply (a contract bug between versions) is
+// pick up after a gap. An event the Tenant can't apply (a contract bug between versions, or one
+// that throws, such as a CHECK its row breaks) is rolled back alone,
 // recorded in `refused` and acked past, never retried.
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "../audit-acts.ts";
@@ -773,12 +774,54 @@ function applyEvent(
 }
 
 /**
+ * Apply one event in a savepoint of its own (nested transactions are savepoints): undefined when it
+ * applied, else why not. One that throws (a CHECK its row breaks, a bug) is rolled back alone and
+ * refused, so the events behind it go on. Thrown out of the batch, one such event stalled its
+ * whole stream, an agent's grant changes with it, until someone found it (githost/lead's, 2026-12-17:
+ * a session's `remote-control` moment a CHECK refused held its stream half an hour).
+ */
+function applied(
+  context: Tenant.Context,
+  apply: () => boolean,
+): string | undefined {
+  try {
+    return context.storage.transactionSync(apply)
+      ? undefined
+      : "not for this Tenant";
+  } catch (error) {
+    return errorText(error);
+  }
+}
+
+/**
  * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
  * ack are acked again (a resend); a batch that starts past the next seq is answered `resendFrom`
  * and nothing is applied.
  */
 function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
   const batch = parseDeliver(body);
+  try {
+    return applyBatch(context, batch);
+  } catch (error) {
+    // The whole batch failed: its sender retries it, so say here what it met, in words a log keeps.
+    console.error(
+      "stream: delivery failed at tenant t" +
+        String(context.entity.tenantId) +
+        " from " +
+        batch.stream.kind +
+        " " +
+        String(batch.stream.id) +
+        ": " +
+        errorText(error),
+    );
+    throw error;
+  }
+}
+
+function applyBatch(
+  context: Tenant.Context,
+  batch: ParsedBatch,
+): DeliverAnswer {
   return context.storage.transactionSync((): DeliverAnswer => {
     const here = IngestSql.selectStream(context.sql, batch.stream);
     const epoch = batch.stream.epoch ?? 0;
@@ -803,7 +846,31 @@ function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
     const now = Date.now();
     for (const { seq, event, raw } of batch.events) {
       if (seq <= acked) continue;
-      if (event === null || !applyEvent(context, batch.stream, event)) {
+      const why =
+        event === null
+          ? "unreadable"
+          : applied(context, () => {
+              if (!applyEvent(context, batch.stream, event)) return false;
+              // Search's facts follow what this changed (facts-ops.ts), from this Tenant's queue.
+              if (batch.stream.kind === "repo")
+                FactsOps.changed(
+                  context,
+                  event.type,
+                  batch.stream.id,
+                  epoch,
+                  seq,
+                  now,
+                );
+              else
+                FactsOps.ownerChanged(
+                  context,
+                  event.type,
+                  batch.stream.id,
+                  now,
+                );
+              return true;
+            });
+      if (why !== undefined) {
         IngestSql.insertRejected(context.sql, batch.stream, seq, now, raw);
         RetentionOps.written(context, now);
         console.error(
@@ -814,13 +881,14 @@ function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
             " " +
             String(batch.stream.id) +
             " seq " +
-            String(seq),
+            String(seq) +
+            " (" +
+            (event === null ? "" : event.type + ": ") +
+            why +
+            ")",
         );
         refused.push(seq);
-      } else if (batch.stream.kind === "repo")
-        // Search's facts follow what this changed (facts-ops.ts), from this Tenant's queue.
-        FactsOps.changed(context, event.type, batch.stream.id, epoch, seq, now);
-      else FactsOps.ownerChanged(context, event.type, batch.stream.id, now);
+      }
       last = seq;
     }
     if (last > acked) IngestSql.setAckedSeq(context.sql, batch.stream, last);

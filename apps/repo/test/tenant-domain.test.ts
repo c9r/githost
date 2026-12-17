@@ -940,6 +940,42 @@ describe("ingest", () => {
     ).toEqual({ acked: 2, refused: [2] });
   });
 
+  it("refuses an event that throws in apply, rolled back alone, and applies the ones behind it", async () => {
+    const t = tenantName("person");
+    const stream = { kind: "repo" as const, id: REPOS.personRepo };
+    const renamed = (seq: number, name: string): Ingest.StreamEvent => ({
+      type: "repo/renamed",
+      seq,
+      at: 0,
+      repoId: REPOS.personRepo,
+      name,
+    });
+    // A name the directory's rows won't take, as a CHECK refuses a row: the write throws.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_d: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "CREATE TRIGGER refuse_bad BEFORE UPDATE OF name ON repos WHEN NEW.name = 'bad' " +
+            "BEGIN SELECT RAISE(ABORT, 'no bad names'); END",
+        );
+      },
+    );
+    expect(
+      await deliver(t, stream, [
+        renamed(1, "first"),
+        renamed(2, "bad"),
+        renamed(3, "kiosk-3"),
+      ]),
+    ).toEqual({ acked: 3, refused: [2] });
+    const list = await ok(
+      t,
+      "GET",
+      "/directory/repos?after=0&limit=100",
+      auth("list"),
+    );
+    expect(list).toMatchObject({ repos: [{ name: "kiosk-3" }] });
+  });
+
   it("refuses a batch that isn't contiguous", async () => {
     const res = await call(
       tenantName("person"),
