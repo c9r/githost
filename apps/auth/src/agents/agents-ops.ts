@@ -2192,9 +2192,19 @@ async function listTree(
   };
 }
 
-/** GET /agents/:name: the live agent the name names. Anything else is the one 404. */
-function resolveAgent(access: Account.ContextAccess, name: string): Agents.Key {
-  const agent = AgentsSql.selectLiveByName(access.context.sql, name);
+/**
+ * GET /agents/:name: the live agent the name names, or with `retired`, the retired one that had it
+ * when none lives (a retired agent's name is never taken again). Anything else is the one 404.
+ */
+function resolveAgent(
+  access: Account.ContextAccess,
+  name: string,
+  retired = false,
+): Agents.Key {
+  const sql = access.context.sql;
+  const agent =
+    AgentsSql.selectLiveByName(sql, name) ??
+    (retired ? AgentsSql.selectRetiredByName(sql, name) : undefined);
   if (agent === undefined || !agent.made)
     throw new HttpError({
       status: 404,

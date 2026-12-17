@@ -725,6 +725,13 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     )
       return await SessionsOps.usageGoalsRoute(call, login);
     const slash = login.indexOf("/");
+    // A person's login names no agent to retire, hand on or adopt: the docs' 404, not a 405.
+    if (
+      (what === "retire" || what === "reassign" || what === "adopt") &&
+      rest.length === 0 &&
+      slash <= 0
+    )
+      return notFound();
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
         PrincipalsOps.postRetire(

@@ -339,7 +339,7 @@ class AccountDomain extends DurableObject<Env> {
       case "GET /agents":
         return await AgentsDomain.getAgents(access, url);
       case "GET /agents/:name":
-        return AgentsDomain.getAgent(access, params["name"] ?? "");
+        return AgentsDomain.getAgent(access, params["name"] ?? "", url);
       case "GET /tree":
         return await AgentsDomain.getTree(access);
       case "POST /revoke":

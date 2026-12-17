@@ -954,11 +954,26 @@ export async function lockIssue(
   await IssuesClient.lock(collab(deps), repo.id, number, { locked, reason });
 }
 
-/** The ids an event names: its actor, and whom it assigned or asked to review. */
+/** The retired agent a hand-back event names, on the events that carry one. */
+function handedFromOf(
+  d: Issues.EventVal["data"],
+): Issues.HandedFrom | undefined {
+  return d.event === "assigned" ||
+    d.event === "unassigned" ||
+    d.event === "review_requested" ||
+    d.event === "review_request_removed" ||
+    d.event === "auto_merge_disabled"
+    ? d.handedFrom
+    : undefined;
+}
+
+/** The ids an event names: its actor, whom it assigned or asked to review, and whose work it was. */
 function eventIds(e: Issues.EventVal): number[] {
   const d = e.data;
+  const handedFrom = handedFromOf(d);
   return [
     ...actorIds(e.actor),
+    ...(handedFrom === undefined ? [] : actorIds(handedFrom)),
     ...(d.event === "assigned" || d.event === "unassigned" ? [d.assignee] : []),
     ...((d.event === "review_requested" ||
       d.event === "review_request_removed") &&
@@ -1001,6 +1016,7 @@ function sourceShape(s: Shaping, source: Issues.Source) {
 function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
   const api = repoApiUrl(s.origin, s.repo);
   const d = e.data;
+  const handedFrom = handedFromOf(d);
   const commit =
     d.event === "closed"
       ? d.commitOid
@@ -1084,6 +1100,8 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
     ...(d.event === "merged" && d.bypass !== undefined
       ? { bypass: d.bypass }
       : {}),
+    // Ours: a retired agent's work handed back, and whose it was (docs/api/accounts.md).
+    ...(handedFrom === undefined ? {} : { handed_from: actor(s, handedFrom) }),
   };
 }
 
