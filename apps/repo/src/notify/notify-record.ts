@@ -70,6 +70,8 @@ interface Told {
   readonly accountId: number;
   readonly reason: Inbox.Reason;
   readonly reach: Inbox.ReachChoice | null;
+  /** The actor, told of its own act (ci-jobs-ops.ts failedTell). */
+  readonly mine?: boolean;
 }
 
 const reachOf = (v: unknown): Inbox.ReachChoice | null =>
@@ -106,6 +108,7 @@ function toldOf(event: Events.Val): Told[] {
         accountId,
         reason,
         reach: reachOf(Reflect.get(t, "reach")),
+        ...(Reflect.get(t, "mine") === true ? { mine: true } : {}),
       });
   }
   return out;

@@ -1931,10 +1931,18 @@ describe("forks", () => {
         return {
           goneAt: PullsSql.selectRow(context.sql, number)?.headGoneAt ?? null,
           keys: (await codeGrant(context, null, "code", number)).scope.keys,
+          deletedBy: context.sql
+            .exec<{ actor: number | null }>(
+              "SELECT actor_id AS actor FROM issue_events WHERE number = ? AND json_extract(data, '$.event') = 'head_ref_deleted'",
+              number,
+            )
+            .toArray(),
         };
       },
     );
     expect(gone.goneAt).not.toBeNull();
+    // The timeline's head_ref_deleted names who deleted the fork (githost#18).
+    expect(gone.deletedBy).toEqual([{ actor: 4303 }]);
     expect(gone.keys).toEqual([parentPack, forkPack]);
     expect(await borrows(parentId)).toContain(
       `${forkPack}@${String(parentId)}`,
@@ -2073,6 +2081,7 @@ describe("forks", () => {
               }),
             ),
             false,
+            null,
             Date.now(),
           ),
         ).toEqual({ marked: 1, more: false });
@@ -2274,6 +2283,7 @@ describe("forks", () => {
                 },
               ],
               false,
+              null,
               Date.now(),
             ),
           ).toEqual({ marked: 1, more: false });
