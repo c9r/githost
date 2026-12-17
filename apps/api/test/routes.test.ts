@@ -1573,6 +1573,7 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ],
   ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
   ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
+  ["/api/v3/meta", "/api/v3/meta"],
   ["/api/v3/rate_limit", "/api/v3/rate_limit"],
   // Five repositories, each one call: the bound's worst.
   [
@@ -4214,6 +4215,7 @@ describe("each route's subrequest bound", () => {
         3 + Orgs.BOUNDS.orgTeamMembership,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
+      "/api/v3/meta": 3,
       "/api/v3/rate_limit": 3,
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
       "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
