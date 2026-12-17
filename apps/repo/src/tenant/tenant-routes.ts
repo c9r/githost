@@ -291,15 +291,6 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "POST",
-    path: "/reach/together",
-    accepts: [service(["repo"], "authorize")],
-    subrequests: 0,
-    summary:
-      "{accounts: [a, b]} to whether one repository here gave each a role (its owner's, an organization's owner's, a team's or a direct grant; never public or base read), and the other Tenants each stands in when homed here (≤200): an Inbox's check of who may message whom across owners.",
-  },
-  {
-    aspect: "reach",
-    method: "POST",
     path: "/reach/roles",
     whileStopped: true,
     accepts: [
@@ -896,7 +887,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "timeline")],
     subrequests: 1,
     summary:
-      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
+      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`) and carries its newest status, however far back (`latest`, null where it removed it). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
   },
   // status
   {

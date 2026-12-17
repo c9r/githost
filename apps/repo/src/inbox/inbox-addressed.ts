@@ -15,6 +15,7 @@ const ADDRESSED: Readonly<Record<Inbox.Reason, boolean>> = {
   next: true,
   goal_closed: true,
   message: true,
+  key_ask: true,
   author: false,
   comment: false,
   state_change: false,

@@ -2,6 +2,7 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -20,6 +21,8 @@ import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
 import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
 import migration0014 from "../../migrations/refs/0014-squashed.sql";
 import migration0015 from "../../migrations/refs/0015-ref-log-new.sql";
+import migration0016 from "../../migrations/refs/0016-ref-oids.sql";
+import migration0017 from "../../migrations/refs/0017-kept-oids.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -64,6 +67,8 @@ const refsMigrations: readonly Migration[] = [
   },
   { aspect: "refs", version: 14, name: "squashed", sql: migration0014 },
   { aspect: "refs", version: 15, name: "ref-log-new", sql: migration0015 },
+  { aspect: "refs", version: 16, name: "ref-oids", sql: migration0016 },
+  { aspect: "refs", version: 17, name: "kept-oids", sql: migration0017 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -165,28 +170,6 @@ function iterateBranches(
     "refs/heads/",
     "refs/heads/" + TOP,
   );
-}
-
-/**
- * The distinct commits refs point at (peeled) that start with hex `prefix`, at most two: enough to
- * tell one from ambiguous. Two seeks of refs_target, however many refs share a commit.
- */
-function targetsWithPrefix(sql: SqlStorage, prefix: string): string[] {
-  // Hex sorts below "g", so [prefix, prefix + "g") is every id starting with prefix.
-  const seek = (op: ">=" | ">", from: string): string | undefined =>
-    sql
-      .exec<{ o: string }>(
-        "SELECT COALESCE(peeled, oid) AS o FROM refs WHERE COALESCE(peeled, oid) " +
-          op +
-          " ? AND COALESCE(peeled, oid) < ? ORDER BY COALESCE(peeled, oid) LIMIT 1",
-        from,
-        prefix + "g",
-      )
-      .toArray()[0]?.o;
-  const first = seek(">=", prefix);
-  if (first === undefined) return [];
-  const second = seek(">", first);
-  return second === undefined ? [first] : [first, second];
 }
 
 /** Every object a ref shows its readers: each one's target, and an annotated tag's own object. */
@@ -821,8 +804,17 @@ function selectLogSeq(sql: SqlStorage): number {
 /**
  * The first ref to move away from a commit since ref_log's `seq`, and how: a deletion or a forced
  * update (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
- * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
+ * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key. `kept`: whether
+ * a move whose tip is kept counts (a deletion or forced update of any other ref). What a kept tip
+ * reaches any reader may read by id (98, plan.ts holdsUnreadable), so a cover counted from the refs
+ * needn't answer to it; a removal for good drops every cover itself (ReclaimOps.noteExpired).
  */
+/** The ref_log condition of a move away: with kept tips' moves, or a merge queue ref's alone. */
+const movedAway = (kept: boolean): string =>
+  kept
+    ? "(replaced = 1 OR (ref LIKE ?2 AND old != ?3))"
+    : "(ref LIKE ?2 AND old != ?3)";
+
 /** A ref_log row a ref moved away by: its seq, the ref, the tip it left, and how. */
 interface MovedAway {
   readonly seq: number;
@@ -840,6 +832,7 @@ function movedAwayRows(
   seq: number,
   prefixes: readonly string[],
   limit: number,
+  kept: boolean,
 ): MovedAway[] {
   const within = prefixes
     .map(
@@ -855,7 +848,7 @@ function movedAwayRows(
       new: string;
       replaced: number;
     }>(
-      `SELECT seq, ref, old, new, replaced FROM ref_log WHERE seq > ?1 AND (replaced = 1 OR (ref LIKE ?2 AND old != ?3)) AND (${within}) ORDER BY seq LIMIT ?4`,
+      `SELECT seq, ref, old, new, replaced FROM ref_log WHERE seq > ?1 AND ${movedAway(kept)} AND (${within}) ORDER BY seq LIMIT ?4`,
       seq,
       QUEUE_REFS + "%",
       ZERO_OID,
@@ -879,7 +872,8 @@ function movedAwayRows(
 function movedAwaySince(
   sql: SqlStorage,
   seq: number,
-  prefixes: readonly string[] = [""],
+  prefixes: readonly string[],
+  kept: boolean,
 ): { readonly ref: string; readonly how: string } | undefined {
   // Only refs under `prefixes` (a clone's cover: the branches and tags a clone is given), each a
   // range of names, so the ref_log rows of other refs (land.ts's queue refs, review refs) don't count.
@@ -891,7 +885,7 @@ function movedAwaySince(
     .join(" OR ");
   const row = sql
     .exec<{ ref: string; new: string; replaced: number }>(
-      `SELECT ref, new, replaced FROM ref_log WHERE seq > ?1 AND (replaced = 1 OR (ref LIKE ?2 AND old != ?3)) AND (${within}) ORDER BY seq LIMIT 1`,
+      `SELECT ref, new, replaced FROM ref_log WHERE seq > ?1 AND ${movedAway(kept)} AND (${within}) ORDER BY seq LIMIT 1`,
       seq,
       QUEUE_REFS + "%",
       ZERO_OID,
@@ -1143,7 +1137,6 @@ export {
   hasBranches,
   selectRefs as selectMany,
   selectNamed,
-  targetsWithPrefix,
   branchesAt,
   selectTargets,
   selectTips,

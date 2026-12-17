@@ -104,6 +104,20 @@ describe("REST v3 messages", () => {
     expect(sent?.body).toEqual({ text: "hello", repoId: null });
   });
 
+  it("sends one to the caller themself, a handover to their next session, to their own Inbox", async () => {
+    const w = world();
+    // mona (101) to mona: no longer refused (githost#105); the Inbox takes it.
+    const r = await call(w, "POST", "/api/v3/users/mona/messages", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { text: "pick up at the parser" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ from: "mona", to: "mona" });
+    const sent = w.sent.find((s) => s.path === "/messages");
+    expect(sent?.name).toBe("i101");
+    expect(sent?.body).toEqual({ text: "pick up at the parser", repoId: null });
+  });
+
   it("says who has one sent to a retired agent", async () => {
     const w = world((s) =>
       s.path === "/messages"

@@ -14,7 +14,7 @@ import Who from "../../../../../components/Who.astro";
 import Session from "../../../../../components/Session.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { kindOf, ms } from "../../../../../lib/collab";
+import { abilities, kindOf, ms } from "../../../../../lib/collab";
 import { commitPath, pullCommitPath, commitsPath, subject, repoParam } from "../../../../../lib/format";
 import { PULL_COMMITS_PAGE } from "../../../../../lib/code/reads";
 import { flash, load } from "../../../../../lib/page";
@@ -69,7 +69,7 @@ const rows: Row[] = [
 ---
 <Layout title={`Commits · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
-    <PullHeader me={Astro.locals.me?.name} repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={total} />
+    <PullHeader me={Astro.locals.me?.name} canWeighIn={abilities(Astro.locals.me, repo, pull).can_review.ok} repo={name} pull={pull} tab="commits" note={flash(Astro.url)} commits={total} />
     {listed === 0 ? (
       <Blankslate level={2} icon="git-commit" title={pull.merged ? "Its commits are in the base branch" : "No commits beyond the base"}>
         {pull.merged ? <>Merged{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(name, pull.merge_commit_sha)} /></>}: its commits are in the history of {pull.base.ref}.</> : <>The head is already in {pull.base.ref}.</>}

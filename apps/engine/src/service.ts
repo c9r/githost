@@ -9,7 +9,12 @@
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { IssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import type { ListPage, PartedPack, Purpose } from "./engine.ts";
+import {
+  type ListPage,
+  MAX_TAIL_BYTES,
+  type PartedPack,
+  type Purpose,
+} from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { storeLog } from "./logs.ts";
@@ -27,7 +32,7 @@ import { MAX_CONCAT, MAX_CONCAT_GETS } from "./routes.ts";
 import { splitAt } from "./split-stream.ts";
 
 /** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
-export { MAX_CONCAT, concatenated };
+export { MAX_CONCAT, concatenated, tailOf };
 /** Most keys one delete takes (R2's own limit for a batched delete). */
 export const MAX_DELETE = 1000;
 
@@ -83,6 +88,115 @@ export async function packsRoute(
   }
 }
 
+/**
+ * POST /packs/concat, framed (its head the request, then a tail's bytes): the grant's packs, then
+ * the tail's entries, under one header and trailer. The tail is checked whole first (tailOf).
+ */
+export async function concatTailRoute(
+  body: ReadableStream<Uint8Array>,
+  ctx: { packs: R2Bucket; keys: IssuerKeys },
+): Promise<Response> {
+  const { head, rest } = await readFramed(body);
+  const v = await verifyGranted(head, ctx.keys, PURPOSES.concat ?? []);
+  const field = (name: string): unknown =>
+    typeof head === "object" && head !== null
+      ? Reflect.get(head, name)
+      : undefined;
+  const tail = await tailOf(await readAll(rest, MAX_TAIL_BYTES));
+  return concat(ctx.packs, v, field("packs"), field("objects"), tail);
+}
+
+/** At most `max` bytes of `body`, as the chunks they came in (never joined); a 413 past them. */
+async function readAll(
+  body: ReadableStream<Uint8Array>,
+  max: number,
+): Promise<Uint8Array[]> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return chunks;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel().catch(() => undefined);
+      throw new HttpError({
+        status: 413,
+        type: "tail-too-large",
+        message: `A tail is at most ${String(max)} bytes`,
+      });
+    }
+    chunks.push(value);
+  }
+}
+
+/** A tail's entries, as views into the chunks it came in, and their count. */
+interface Tail {
+  readonly entries: readonly Uint8Array[];
+  readonly objects: number;
+}
+
+/** Views of bytes `from`..`to` of `chunks` taken as one run: no byte copied. */
+function spanOf(
+  chunks: readonly Uint8Array[],
+  from: number,
+  to: number,
+): Uint8Array[] {
+  const out: Uint8Array[] = [];
+  let at = 0;
+  for (const c of chunks) {
+    const start = Math.max(from - at, 0);
+    const end = Math.min(to - at, c.byteLength);
+    if (start < end) out.push(c.subarray(start, end));
+    at += c.byteLength;
+  }
+  return out;
+}
+
+/** Bytes `from`..`to` of `chunks` taken as one run, copied: for a header or a trailer. */
+function bytesOf(
+  chunks: readonly Uint8Array[],
+  from: number,
+  to: number,
+): Uint8Array {
+  const out = new Uint8Array(to - from);
+  let at = 0;
+  for (const part of spanOf(chunks, from, to)) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out;
+}
+
+/**
+ * `chunks` checked as one whole version 2 pack, its trailer the SHA-1 of what precedes it, hashed
+ * as the chunks are with no copy: its entries and count, spliced after the packs. Its entries
+ * aren't parsed: the engine wrote them (tail.rs), and git's index-pack checks each as it reads.
+ */
+async function tailOf(chunks: readonly Uint8Array[]): Promise<Tail> {
+  const length = chunks.reduce((n, c) => n + c.byteLength, 0);
+  const head = bytesOf(chunks, 0, Math.min(12, length));
+  const view = new DataView(head.buffer);
+  if (
+    length < 32 ||
+    view.getUint32(0) !== 0x5041434b ||
+    view.getUint32(4) !== 2
+  )
+    throw bad("The tail isn't a version 2 pack");
+  const hash = new crypto.DigestStream("SHA-1");
+  const hashing = hash.getWriter();
+  for (const part of spanOf(chunks, 0, length - 20)) await hashing.write(part);
+  await hashing.close();
+  const sum = new Uint8Array(await hash.digest);
+  const trailer = bytesOf(chunks, length - 20, length);
+  if (!sum.every((b, i) => b === trailer[i]))
+    throw bad("The tail's trailer isn't its checksum");
+  return {
+    entries: spanOf(chunks, 12, length - 20),
+    objects: view.getUint32(8),
+  };
+}
+
 const isStrings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((s) => typeof s === "string");
 
@@ -120,6 +234,7 @@ function concat(
   v: Verified,
   keys: unknown,
   objects: unknown,
+  tail?: Tail,
 ): Response {
   if (
     !Array.isArray(keys) ||
@@ -141,7 +256,7 @@ function concat(
     typeof objects !== "number" ||
     !Number.isSafeInteger(objects) ||
     objects < 0 ||
-    objects >= 2 ** 32
+    objects + (tail?.objects ?? 0) >= 2 ** 32
   )
     throw bad("objects isn't a pack's object count");
   const live = new Set(v.scope.keys);
@@ -151,7 +266,7 @@ function concat(
     if (!live.has(k) || !read.has(prefixOf(k)))
       throw outside(`${k} isn't one of the grant's packs`);
   }
-  return new Response(concatenated(packs, entries, objects), {
+  return new Response(concatenated(packs, entries, objects, tail), {
     headers: { "content-type": "application/x-git-packfile" },
   });
 }
@@ -167,12 +282,25 @@ function concatenated(
   packs: R2Bucket,
   keys: readonly (string | PartedPack)[],
   objects: number,
+  tail?: Tail,
 ): ReadableStream<Uint8Array> {
   const hash = new crypto.DigestStream("SHA-1");
   const hashing = hash.getWriter();
-  const header = packHeader(objects);
+  const all = objects + (tail?.objects ?? 0);
+  const header = packHeader(all);
+  let tailed = 0;
   let i = 0;
   let cur: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  // One line when it ends, however it ends: a clone stream's end is logged nowhere else.
+  const started = Date.now();
+  let sent = header.byteLength;
+  const first = keys[0];
+  const what = `concat ${typeof first === "string" ? first : (first?.prefix ?? "?")}${keys.length > 1 ? ` and ${String(keys.length - 1)} more` : ""}${tail === undefined ? "" : `, a tail of ${String(tail.objects)} objects`}`;
+  const ended = (how: string): void => {
+    console.log(
+      `${what}: ${how} after ${String(sent)} bytes of ${String(all)} objects, in ${String(Date.now() - started)} ms`,
+    );
+  };
   return new ReadableStream<Uint8Array>(
     {
       async start(c) {
@@ -180,32 +308,53 @@ function concatenated(
         await hashing.write(header);
       },
       async pull(c) {
-        for (;;) {
-          if (cur === undefined) {
-            const key = keys[i++];
-            if (key === undefined) {
-              await hashing.close();
-              c.enqueue(new Uint8Array(await hash.digest));
-              return c.close();
+        try {
+          for (;;) {
+            if (cur === undefined) {
+              const key = keys[i++];
+              const entry =
+                key === undefined ? tail?.entries[tailed++] : undefined;
+              if (entry !== undefined) {
+                // The tail's entries, after every pack's, chunk by chunk as they came.
+                await hashing.write(entry);
+                sent += entry.byteLength;
+                c.enqueue(entry);
+                return;
+              }
+              if (key === undefined) {
+                await hashing.close();
+                const trailer = new Uint8Array(await hash.digest);
+                sent += trailer.byteLength;
+                c.enqueue(trailer);
+                ended("ended");
+                return c.close();
+              }
+              cur = (
+                typeof key === "string"
+                  ? readEntries(packs, key)
+                  : readPartedEntries(packs, key.prefix, key.parts, key.total)
+              ).getReader();
             }
-            cur = (
-              typeof key === "string"
-                ? readEntries(packs, key)
-                : readPartedEntries(packs, key.prefix, key.parts, key.total)
-            ).getReader();
+            const { done, value } = await cur.read();
+            if (done) {
+              cur = undefined;
+              continue;
+            }
+            // Hashed before it's handed on, so the hash never reads bytes the stream has let go of.
+            await hashing.write(value);
+            sent += value.byteLength;
+            c.enqueue(value);
+            return;
           }
-          const { done, value } = await cur.read();
-          if (done) {
-            cur = undefined;
-            continue;
-          }
-          // Hashed before it's handed on, so the hash never reads bytes the stream has let go of.
-          await hashing.write(value);
-          c.enqueue(value);
-          return;
+        } catch (e) {
+          ended(`failed (${e instanceof Error ? e.message : String(e)})`);
+          throw e;
         }
       },
       async cancel(reason) {
+        ended(
+          `cancelled (${reason instanceof Error ? reason.message : String(reason)})`,
+        );
         await cur?.cancel(reason);
         await hashing.abort(reason).catch(() => undefined);
       },

@@ -14,7 +14,7 @@ import KeyPaste from "../../../../../components/keys/KeyPaste.astro";
 import KeysFrame from "../../../../../components/keys/KeysFrame.astro";
 import KeyWhy from "../../../../../components/keys/KeyWhy.astro";
 import { viewerCan } from "../../../../../lib/can";
-import { accountPath, iso, longDate, repoParam, repoSettingsPath, runPath } from "../../../../../lib/format";
+import { accountPath, iso, longDay, repoParam, repoSettingsPath, runPath } from "../../../../../lib/format";
 import { formText } from "../../../../../lib/form";
 import { PASTE_AGAIN, callText, firstProblem, headerText, readKey, readTyped, readUntil, readWhere, refusal, samePlace, typedOf, type KeyProblems } from "../../../../../lib/keys-form";
 import { changeKey, giveKey, giveMirror, giveWorkflows, keyAgents, keyPage, keyPushers, keyUses, removeKey, takeKey, takeMirror, takeWorkflows, type KeyAct, type KeyTaken, type KeyUse, type KeyUser } from "../../../../../lib/repo/keys";
@@ -35,7 +35,12 @@ if (!viewerCan(found.detail, "secrets:write")) return Astro.rewrite(list);
 // token it doesn't take (made by an agent, or from another token) is told so beside the form.
 
 const posted = Astro.request.method === "POST" ? await Astro.request.formData() : undefined;
-let key = await keyPage(services, found, number);
+// Refused by Repo (a grant or token without secrets): the list says why.
+let key = await keyPage(services, found, number).catch((e: unknown) => {
+  if (e instanceof HttpError && e.status === 403) return null;
+  throw e;
+});
+if (key === null) return Astro.rewrite(list);
 if (key === undefined) {
   const was = posted === undefined ? "" : formText(posted, "was");
   return Astro.redirect(`${list}?${new URLSearchParams({ did: "gone", ...(was === "" ? {} : { key: was }) })}`, 303);
@@ -188,7 +193,8 @@ const pushers = wfConfirm === "give" ? await keyPushers(services, found) : null;
 const counted = (n: number, one: string, many: string) => `${String(n)} ${n === 1 ? one : many}`;
 const pushersText = (p: { people: number; agents: number }) =>
   p.agents === 0 ? counted(p.people, "person", "people") : `${counted(p.people, "person", "people")} and ${counted(p.agents, "agent", "agents")}`;
-const wfReach = `Any workflow in ${repo} can use it, on any branch pushed here, but not a fork’s pull request’s, except the default branch’s pull_request_target workflows, which run for anyone’s pull request.`;
+const wfReach = `Any workflow that runs in ${repo}, from any branch pushed here.`;
+const wfFork = "A fork’s pull request can’t use it. The default branch’s pull_request_target workflows can, and they run for anyone’s pull request.";
 const may = open === "give" ? await keyAgents(services, found) : { logins: [], more: false };
 const has = new Set(users.map((u) => u.login));
 const choices = may.logins.filter((l) => !has.has(l));
@@ -273,8 +279,9 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                 <div class="set-row-main">
                   <p class="set-row-h">Workflows in this repository</p>
                   <p class="set-row-d">{wfReach}</p>
+                  <p class="set-row-d">{wfFork}</p>
                   {key.workflows === null && key.taken !== null && key.taken.who === "workflows" && <p class="set-row-d">{key.taken.transferred ? <>Their use ended when the repository changed hands, <Time at={key.taken.at} />.</> : <>{tookBy(key.taken)} took it away <Time at={key.taken.at} />.</>}</p>}
-                  {key.workflows !== null && <p class="set-row-d key-fact">Given by {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <> · {key.workflows.until <= now ? "Ended" : "Until"} <time datetime={iso(key.workflows.until)}>{longDate(key.workflows.until)}</time></>} · {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
+                  {key.workflows !== null && <p class="set-row-d key-fact">Given by {key.workflows.fromViewer ? "you" : (key.workflows.from ?? "someone who’s gone")}{key.workflows.until !== null && <> · {key.workflows.until <= now ? "Ended" : "Until"} <time datetime={iso(key.workflows.until).slice(0, 10)}>{longDay(key.workflows.until)}</time></>} · {key.workflows.lastUsedAt === null ? "Not used yet" : <>Used <Time at={key.workflows.lastUsedAt} /></>}</p>}
                   <KeyWhy id="key-wf-why" why={wfRefused} />
                 </div>
               </div>
@@ -284,7 +291,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
             </div>
             {wfConfirm === "give" && (
               <Confirm id="wf" title={`Let workflows in ${repo} use ${key.name}?`} action={here} value="workflows" confirm="Let them use it" cancel={`${here}#who`} neutral>
-                Anyone who can push to {repo} can write a workflow that uses it{pushers === null ? "." : <>: <a href={repoSettingsPath(repo, "access")}>{pushersText(pushers)}</a> today.</>}{" "}{where.calls === null ? "Any request there is allowed, so a workflow may be able to get the key itself. A fork’s pull request can’t use it, except through the default branch’s pull_request_target workflows." : "Its jobs use it without ever holding it, and a fork’s pull request can’t use it, except through the default branch’s pull_request_target workflows."}
+                Anyone who can push to {repo} can write a workflow that uses it{pushers === null ? "." : <>: <a href={repoSettingsPath(repo, "access")}>{pushersText(pushers)}</a> today.</>}{" "}{where.calls === null ? `Any request there is allowed, so a workflow may be able to get the key itself. ${wfFork}` : `Its jobs use it without ever holding it. ${wfFork}`}
                 <Fragment slot="fields"><input type="hidden" name="was" value={key.name} /></Fragment>
               </Confirm>
             )}
@@ -336,7 +343,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
                     <IdentityMark name={u.login ?? "?"} kind={u.login === undefined ? "unknown" : "Bot"} size={32} />
                     <div class="set-row-main">
                       <p class="set-row-h">{u.login === undefined ? "An agent that’s gone" : <a class="set-name" href={accountPath(u.login, "Bot")}>{u.login}</a>}</p>
-                      <p class="set-row-d">{from(u)}{u.until !== null && <> · {u.until <= now ? "Ended" : "Until"} <time datetime={iso(u.until)}>{longDate(u.until)}</time></>}{u.mayPassOn && " · May pass it on"} · {u.lastUsedAt === null ? "Not used yet" : <>Used <Time at={u.lastUsedAt} /></>}</p>
+                      <p class="set-row-d">{from(u)}{u.until !== null && <> · {u.until <= now ? "Ended" : "Until"} <time datetime={iso(u.until).slice(0, 10)}>{longDay(u.until)}</time></>}{u.mayPassOn && " · May pass it on"} · {u.lastUsedAt === null ? "Not used yet" : <>Used <Time at={u.lastUsedAt} /></>}</p>
                     </div>
                   </div>
                   {taking !== u && <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take&agent=${String(u.agentId)}#take`} aria-label={`Take away from ${shown(u)}`}>Take away…</Button></div>}
@@ -425,7 +432,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
       ) : (
         <div class="set-sheet">
           <div class="set-body">
-            <p class="key-plain">{who(key.saved)} saved it on <time datetime={iso(key.saved.at)}>{longDate(key.saved.at)}</time>. Nobody can read it back here, you included.{key.changed.at > key.saved.at && <> {who(key.changed)} last changed where it may go on <time datetime={iso(key.changed.at)}>{longDate(key.changed.at)}</time>.</>}</p>
+            <p class="key-plain">{who(key.saved)} saved it on <Time at={key.saved.at} format="long" />. Nobody can read it back here, you included.{key.changed.at > key.saved.at && <> {who(key.changed)} last changed where it may go on <Time at={key.changed.at} format="long" />.</>}</p>
             {key.restored && <p class="key-plain">It came back with this repository from a backup, still sealed. It works only on the githost it was saved on: if its uses are refused here, replace it with the key itself.</p>}
             {!removing && <div class="key-acts"><Button href={`${here}?edit=key#key`}>Replace it</Button><Button href={`${here}?confirm=remove#remove`}>Remove it…</Button></div>}
             {!removing && <p class="key-meta">Remove it, and the next use fails.</p>}

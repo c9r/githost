@@ -2,8 +2,10 @@
 // - merge-queue/build {number, gen}: build the entry's group through MergePath (the engine's merge
 //   and the push hooks, as the enqueuer), then record it. Stale (another gen) is a no-op. An agent
 //   stopped since it entered it leaves the queue instead (merge-arranged.ts).
-// - merge-queue/land {number, gen}: MergePath's prepare re-judges the enqueuer (pulls:merge, path
-//   grants, hooks), then one transaction lands it through MergePath's apply.
+// - merge-queue/land {number, gen}: the first entry, and those locked behind it to land with it (at
+//   most MergeQueueOps.MAX_LAND_TOGETHER): MergePath's prepare re-judges each enqueuer in turn
+//   (pulls:merge, path grants, hooks), stopping at a refusal, then one transaction lands them in
+//   order through MergePath's apply.
 // - merge-queue/tick {base, due}: the base's next deadline (timeouts, stalls, the minimum wait).
 // All three may be dropped: a step whose message is lost is queued again by the tick (its entry's
 // step time is past the stall), and a tick's mark is cleared as it runs, so the next change arms
@@ -53,10 +55,26 @@ async function receiveWith(
     }
     case "merge-queue/land": {
       const ref = { number: message.number, gen: message.gen };
-      const ask = MergeQueueOps.landAsk(access, ref);
-      if (ask === null) return;
-      const verdict = await path.prepareLand(access, ask);
-      MergeQueueOps.land(access, path, ask, ref, verdict, Date.now());
+      const asks = MergeQueueOps.landAsks(access, ref);
+      if (asks.length === 0) return;
+      // In turn, not at once: a refusal stops the run (those behind it hold the refused change), and
+      // the prepares after it would be spent for nothing.
+      const verdicts: Path.LandVerdict[] = [];
+      try {
+        for (const ask of asks) {
+          const verdict = await path.prepareLand(access, ask);
+          verdicts.push(verdict);
+          if (verdict.ok) continue;
+          // Refused for its enqueuer's stop: it leaves saying so, and tells the agent, before `land`.
+          if (verdict.refused === "merge")
+            await MergeArranged.settle(access, path, ask.number);
+          break;
+        }
+        MergeQueueOps.land(access, path, asks, ref, verdicts, Date.now());
+      } finally {
+        // What each prepare kept and no apply used (a run that stopped partway, a stale step, a throw).
+        for (const ask of asks.slice(0, verdicts.length)) path.forgetLand(ask);
+      }
       return;
     }
     case "merge-queue/tick":
@@ -84,8 +102,8 @@ const mergeQueuePolicies: Queue.Policies<MergeQueueMessage> = {
   },
   "merge-queue/land": {
     kind: "may-be-dropped",
-    cost: 14,
     why: "Lands the first entries whose groups passed, at most MAX_LAND_TOGETHER (5) whatever the rule's max_entries_to_merge. A lost landing leaves its first entry locked past the stall time, and the base's tick queues it again. MergePath's prepare for each (LAND_SUBREQUESTS_PER_ENTRY, 6): can() for the enqueuer, its changed paths when path-limited (2), the hooks it registers (2), and the enqueuer's login.",
+    cost: MergeQueueOps.LAND_SUBREQUESTS,
   },
   "merge-queue/tick": {
     kind: "may-be-dropped",

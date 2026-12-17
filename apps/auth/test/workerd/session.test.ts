@@ -3347,7 +3347,7 @@ describe("a session's moments, for its supervisors", () => {
 });
 
 describe("the wake check", () => {
-  it("wakes an asleep session for its tree; asks once about anyone else; a teammate is trusted", async () => {
+  it("wakes an asleep session for its tree and for anyone's message, its own included; asks once about anyone else; a teammate is trusted", async () => {
     await world();
     expect(await wakeCheck({})).toEqual({ wake: false, why: "no-session" });
     const id = await started();
@@ -3392,7 +3392,7 @@ describe("the wake check", () => {
       wokenBy: stranger,
       wokenAt: expect.any(Number) as unknown,
     });
-    // A message from under the same root.
+    // A message from anyone.
     expect(
       await wakeCheck({
         authors: [stranger],
@@ -3401,7 +3401,8 @@ describe("the wake check", () => {
       }),
     ).toMatchObject({ wake: true, ask: null });
     // An agent of the same owner, whatever its chain (an organization's agents made by different
-    // members): a message wakes it, anything else doesn't; another owner's agent wakes nothing.
+    // members): a message wakes it, anything else doesn't. Another owner's agent's message wakes it
+    // too (githost#105: anyone may message anyone), and its mention doesn't.
     const peer = {
       id: stranger,
       chain: [ACCOUNTS.admin],
@@ -3421,13 +3422,29 @@ describe("the wake check", () => {
         asked: peer,
       }),
     ).toEqual({ wake: false, why: "not-trusted" });
+    const outsider = { ...peer, chain: [ACCOUNTS.org], ownerId: ACCOUNTS.org };
     expect(
       await wakeCheck({
         authors: [stranger],
         reasons: ["message"],
-        asked: { ...peer, ownerId: ACCOUNTS.org },
+        asked: outsider,
+      }),
+    ).toMatchObject({ wake: true, ask: null });
+    expect(
+      await wakeCheck({
+        authors: [stranger],
+        reasons: ["mention"],
+        asked: outsider,
       }),
     ).toEqual({ wake: false, why: "not-trusted" });
+    // A stranger's message wakes it without asking about them first.
+    expect(
+      await wakeCheck({ authors: [stranger], reasons: ["message"] }),
+    ).toMatchObject({ wake: true, ask: null });
+    // Its own message, a handover from its earlier session to its next, wakes it.
+    expect(
+      await wakeCheck({ authors: [AGENT], reasons: ["message"] }),
+    ).toMatchObject({ wake: true, ask: null });
     // A teammate the producer judged: trusted, in one call.
     expect(
       await wakeCheck({ authors: [stranger], writer: stranger }),

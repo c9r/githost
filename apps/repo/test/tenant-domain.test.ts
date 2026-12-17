@@ -3432,76 +3432,6 @@ describe("team slugs", () => {
 describe("roles for an Inbox's settle", () => {
   beforeEach(buildWorld);
 
-  it("says who works together: each given a role in one repository, not just able to read it", async () => {
-    const o = tenantName("org");
-    const together = async (a: number, b: number): Promise<unknown> =>
-      Reflect.get(
-        Object(
-          await ok(o, "POST", "/reach/together", repoSvc("authorize"), {
-            accounts: [a, b],
-          }),
-        ),
-        "together",
-      );
-    const write = (sql: string, ...args: (string | number)[]) =>
-      runInDurableObject(
-        env.TenantDomain.getByName(o),
-        (_: TenantDomain, state: DurableObjectState) => {
-          seeded(state, () => {
-            state.storage.sql.exec(sql, ...args);
-          });
-        },
-      );
-    const access = (repoId: number, id: number, role = "read") =>
-      write(
-        "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, ?, NULL, NULL)",
-        repoId,
-        id,
-        role,
-      );
-    await access(REPOS.orgRepo, A.stranger);
-    // A member who reads by the organization's base role wasn't given anything; its owner runs it.
-    expect(await together(A.member, A.stranger)).toBe(false);
-    expect(await together(A.person, A.stranger)).toBe(true);
-    expect(await together(A.stranger, A.person)).toBe(true);
-    expect(await together(A.stranger, A.stranger)).toBe(false);
-    // Reading is enough, when it was given.
-    await access(REPOS.orgRepo, A.orgAgent);
-    expect(await together(A.orgAgent, A.stranger)).toBe(true);
-    // A public repository brings no one together.
-    await write(
-      "UPDATE repos SET visibility = 'public' WHERE repo_id = ?",
-      REPOS.orgRepo,
-    );
-    expect(await together(A.member, A.stranger)).toBe(false);
-    // By a team; and out of it, no longer.
-    await write(
-      "INSERT INTO teams (team_id, slug, name) VALUES (901, 't', 'T')",
-    );
-    await write(
-      "INSERT INTO team_grants (repo_id, team_id, role) VALUES (?, 901, 'read')",
-      REPOS.orgRepo,
-    );
-    await write(
-      "INSERT INTO team_members (team_id, account_id) VALUES (901, ?)",
-      A.member,
-    );
-    expect(await together(A.member, A.stranger)).toBe(true);
-    await write("DELETE FROM access WHERE account_id = ?", A.stranger);
-    expect(await together(A.member, A.stranger)).toBe(false);
-    for (const accounts of [[1], [1, 2, 3], "x"]) {
-      const bad = await call(
-        o,
-        "POST",
-        "/reach/together",
-        repoSvc("authorize"),
-        { accounts },
-      );
-      expect(bad.status).toBe(400);
-      await bad.text();
-    }
-  });
-
   it("never answers a retired agent assignable or asked", async () => {
     const o = tenantName("org");
     await ok(
@@ -6277,6 +6207,16 @@ describe("the feed and reviews, as a reader sees them", () => {
       ["Move the carriers first.", { at: now - 25 * 60_000, session: "s-1" }],
     ]);
     expect(first.unheard).toBe(1);
+    // Its newest status comes with one agent's whole read, however far back the page reaches.
+    expect(first.latest).toMatchObject({ text: "Moving the carriers" });
+    const notes = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&kinds=message&limit=1",
+      as("person"),
+    )) as Timeline.Page;
+    expect(notes.events.map((e) => e.kind)).toEqual(["message"]);
+    expect(notes.latest).toMatchObject({ text: "Moving the carriers" });
     // Heard once: a second word of it changes nothing.
     await ok(home, "POST", "/timeline/messages", repoSvc("timeline"), {
       messages: [],
@@ -6568,6 +6508,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       why: "turn",
       until: null,
       detail: "API Error: 529 overloaded",
+      by: null,
       at: now - 10 * 60_000,
     });
     expect(byText(await list()).get("Landing the fix")).toMatchObject({
@@ -6627,6 +6568,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       ["ended", A.person],
       ["resumed", null],
     ]);
+    // A status says who ended its session too, so Standing can say "stopped by" them.
+    expect(byText(await list()).get("Landing the fix")).toMatchObject({
+      moment: "ended",
+      why: "stopped",
+      by: A.person,
+    });
   });
 
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {

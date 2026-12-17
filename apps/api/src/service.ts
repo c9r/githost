@@ -11,6 +11,7 @@ import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminAccounts from "./admin/admin-accounts.ts";
 import * as LegacyAccounts from "./rest/legacy-accounts-ops.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
+import * as AdminBackup from "./admin/admin-backup.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminCaps from "./admin/admin-caps.ts";
 import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
@@ -237,6 +238,16 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
       : notAllowed();
   if (s.length === 2 && s[0] === "export" && s[1] === "accounts")
     return get ? await AdminLists.getAccountsExport(call) : notAllowed();
+  if (s.length === 1 && s[0] === "backup")
+    return get
+      ? await AdminBackup.getBackup(call)
+      : routing.request.method === "POST"
+        ? await AdminBackup.postBackup(call)
+        : notAllowed();
+  if (s.length === 2 && s[0] === "instance" && s[1] === "deploy")
+    return routing.request.method === "POST"
+      ? await AdminBackup.postDeploy(call)
+      : notAllowed();
   if (s.length === 1 && s[0] === "pitr")
     return routing.request.method === "POST"
       ? await AdminPitr.postPitr(call)
@@ -2453,10 +2464,13 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
     return await routeSignInLinks({ ...routing, path });
   if (admin === "admin" && signin === "signin")
     return await routeSignIn({ ...routing, path: p2 });
+  // The instance: its name is auth's (admin-signin.ts), its line on Home the engine's (admin-backup.ts).
   if (admin === "admin" && signin === "instance" && isPathEnd(p2))
     return routing.request.method === "PUT"
       ? await AdminSignIn.putInstance(adminCall(routing))
-      : notAllowed();
+      : routing.request.method === "GET"
+        ? await AdminBackup.getInstance(adminCall(routing))
+        : notAllowed();
   if (admin === "admin") return await routeAdmin({ ...routing, path: p1 });
   return notFound();
 }

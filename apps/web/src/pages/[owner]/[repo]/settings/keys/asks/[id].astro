@@ -30,7 +30,11 @@ const repo = found.detail.name;
 const list = repoSettingsPath(repo, "keys");
 if (!viewerCan(found.detail, "secrets:write")) return Astro.rewrite(list);
 const id = Number(Astro.params.id);
-const listed = await keysList(services, found);
+const listed = await keysList(services, found).catch((e: unknown) => {
+  if (e instanceof HttpError && e.status === 403) return undefined;
+  throw e;
+});
+if (listed === undefined) return Astro.rewrite(list);
 const ask = Number.isSafeInteger(id) ? listed.asks.find((a) => a.id === id) : undefined;
 if (ask === undefined) return Astro.redirect(`${list}?did=ask-gone`, 303);
 const here = `${list}/asks/${String(ask.id)}`;
