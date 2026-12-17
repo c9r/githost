@@ -19,6 +19,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import {
   AGENT,
+  OTHER,
   OWNER,
   T0,
   acting,
@@ -651,6 +652,47 @@ describe("issues import", () => {
         "placeholder",
       );
       expect(issue.importedFrom?.credit).toBe("push");
+    });
+    // One pushed by someone outside the owner (here a person who isn't it) borrows no legacy name.
+    await withCollab(async (plain) => {
+      const base = withEngine(plain, []);
+      const access: Repo.ContextAccess = {
+        ...base,
+        context: {
+          ...base.context,
+          ports: {
+            ...base.context.ports,
+            directory: {
+              ...base.context.ports.directory,
+              placeholders: () => Promise.resolve(new Map([["sweep", SWEEP]])),
+            },
+          },
+        },
+      };
+      const number = seed(access);
+      // The comment's commit pushed again first by an outsider: the push row keeps its first pusher.
+      access.context.sql.exec("DELETE FROM commit_pushes WHERE oid = ?", NOTE);
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [NOTE],
+        person(OTHER),
+        9,
+        T0,
+      );
+      await IssuesImport.importIssue(
+        access,
+        acting(OWNER, "admin"),
+        PATH,
+        T0 + HOUR,
+      );
+      expect(
+        access.context.sql
+          .exec<{ author: number }>(
+            "SELECT author_id AS author FROM issue_comments WHERE number = ?",
+            number,
+          )
+          .one().author,
+      ).toBe(0);
     });
     // An import begun no later than the commit's push leaves it nobody's.
     await withCollab(async (plain) => {

@@ -152,11 +152,19 @@ function creditor(
         mappedIn: mapping.sha,
       };
     // Step 3: the owner's imported identity (a placeholder agent) of the commit's bare agent name,
-    // for a commit githost recorded pushed before the import began: one written under the name since
-    // is anyone's.
+    // for a commit githost recorded pushed before the import began, by the owner itself or one of its
+    // own agents (projects-ux, by id from the push row: no read): one written under the name since is
+    // anyone's, and one an outsider with write access pushed doesn't borrow a legacy name.
     const name = AGENT_NAME.exec(c.author.email.trim().toLowerCase())?.[1];
+    const ownPush =
+      push !== undefined &&
+      (push.agentId === placeholders.ownerId ||
+        push.ownerId === placeholders.ownerId);
     const placeholder =
-      name === undefined || push === undefined || push.at >= placeholders.before
+      name === undefined ||
+      push === undefined ||
+      !ownPush ||
+      push.at >= placeholders.before
         ? undefined
         : placeholders.to.get(name);
     if (placeholder !== undefined)

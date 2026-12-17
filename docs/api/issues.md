@@ -467,7 +467,7 @@ Each part is credited by the commit it came from:
 3. Otherwise, a commit by a legacy agent address, `<name>@agents.invalid`, is credited to the owner's
    imported identity of that name, a placeholder agent (`POST /api/v3/orgs/:org/agents/placeholders`),
    never to a real agent of the name. Only for commits githost recorded pushed before the import
-   began.
+   began, by the repository's owner or one of the owner's own agents.
 4. Otherwise the part is credited to nobody (ghost). A commit carried in by someone else's push, as a
    history move carries every older commit, lands here unless the mapping or a placeholder names it.
 
