@@ -9,7 +9,7 @@
 // `a..b` and `@today` (`@today-7d`); `has:` and `no:` on any field; and a field by its name: a single
 // select's option, an iteration's title or `@current|@next|@previous`, a text's value, a number or a
 // date with the comparisons above.
-import type * as Projects from "./projects.ts";
+import * as Projects from "./projects.ts";
 
 /** One part of a filter: free words, or a qualifier and its values. */
 type Term =
@@ -89,18 +89,18 @@ function fieldNamed(
 }
 
 const factsOf = (i: Projects.ItemVal): Projects.ContentFacts | undefined =>
-  i.content.type === "DraftIssue" ? undefined : i.content.facts;
+  Projects.contentFacts(i.content);
 
 function titleOf(i: Projects.ItemVal): string {
   return i.content.type === "DraftIssue"
     ? i.content.draft.title
-    : i.content.facts.title;
+    : (factsOf(i)?.title ?? "");
 }
 
 function assigneesOf(i: Projects.ItemVal): readonly Projects.ProjectPerson[] {
   return i.content.type === "DraftIssue"
     ? i.content.draft.assignees
-    : i.content.facts.assignees;
+    : (factsOf(i)?.assignees ?? []);
 }
 
 /** When its content last changed: an issue's, or a draft item's own. */
@@ -287,7 +287,7 @@ function valueMatch(
         lc(
           i.content.type === "DraftIssue"
             ? i.creator.login
-            : (i.content.facts.author?.login ?? ""),
+            : (factsOf(i)?.author?.login ?? ""),
         ) === want;
     }
     case "label":

@@ -1285,7 +1285,7 @@ describe("handing an agent on", () => {
     });
   });
 
-  it("stopping an agent passes its reports up to its creator, their budgets with them; a retired one stays", async () => {
+  it("suspending an agent keeps its reports and their budgets, so a lift gives it back whole", async () => {
     await world();
     const lead = madeOf(
       await send(
@@ -1323,36 +1323,22 @@ describe("handing an agent on", () => {
     );
     expect(stopped.status).toBe(200);
     await settle(all);
-    for (const report of [one, two])
-      expect(await treeOf(report.id)).toEqual({
-        creatorId: lead.id,
-        chain: [lead.id, ACCOUNTS.person],
+    // Nothing moves: its reports, their chains and budgets are as they were.
+    const stands = async () => {
+      for (const report of [one, two])
+        expect(await treeOf(report.id)).toEqual({
+          creatorId: middle.id,
+          chain: [middle.id, lead.id, ACCOUNTS.person],
+        });
+      expect(await childrenOf(middle.id)).toEqual([one.id, two.id, gone.id]);
+      expect(await childrenOf(lead.id)).toEqual([middle.id]);
+      expect(await budgetOf(middle.id)).toEqual({
+        budget: 3_000_000,
+        spent: 0,
+        allotted: 1_500_000,
       });
-    expect((await treeOf(gone.id))?.creatorId).toBe(middle.id);
-    expect(await childrenOf(middle.id)).toEqual([gone.id]);
-    expect(await childrenOf(lead.id)).toEqual([middle.id, one.id, two.id]);
-    // The middle's budget and allotted both drop by what went, its headroom as it was.
-    expect(await budgetOf(middle.id)).toEqual({
-      budget: 1_500_000,
-      spent: 0,
-      allotted: 0,
-    });
-    expect(await rowsOf(middle.id)).toEqual([
-      { childId: gone.id, allotted: 0, returned: 1 },
-    ]);
-    // The lead's row for the middle shrinks by as much, onto rows of their own; its totals stay.
-    expect(await budgetOf(lead.id)).toEqual({
-      budget: 5_000_000,
-      spent: 0,
-      allotted: 3_000_000,
-    });
-    expect(await rowsOf(lead.id)).toEqual([
-      { childId: middle.id, allotted: 1_500_000, returned: 0 },
-      { childId: one.id, allotted: 1_000_000, returned: 0 },
-      { childId: two.id, allotted: 500_000, returned: 0 },
-    ]);
-    expect(await budgetOf(one.id)).toMatchObject({ budget: 1_000_000 });
-    // Starting it again doesn't bring them back.
+    };
+    await stands();
     expect(
       (
         await send(
@@ -1364,59 +1350,7 @@ describe("handing an agent on", () => {
       ).status,
     ).toBe(204);
     await settle(all);
-    expect(await childrenOf(lead.id)).toEqual([middle.id, one.id, two.id]);
-  });
-
-  it("stopping an agent a person made passes its reports to that person, each keeping its budget", async () => {
-    await world();
-    const lead = madeOf(
-      await send(
-        ACCOUNTS.person,
-        await principalSeal("person", "session"),
-        "POST",
-        "/agents",
-        body("lead", GRANT, 5_000_000),
-      ),
-    );
-    const worker = madeOf(await makes(lead, body("worker", READ, 2_000_000)));
-    const all = [lead, worker];
-    const stopped = await send(
-      lead.id,
-      await principalSeal("person", "session"),
-      "PUT",
-      "/stop",
-    );
-    expect(stopped.status).toBe(200);
-    for (let i = 0; i < 16; i++) {
-      let ran = false;
-      for (const { id } of all)
-        ran = (await runDurableObjectAlarm(stub(id))) || ran;
-      ran = (await runDurableObjectAlarm(stubOf("person"))) || ran;
-      if (!ran) break;
-    }
-    expect(await treeOf(worker.id)).toEqual({
-      creatorId: ACCOUNTS.person,
-      chain: [ACCOUNTS.person],
-    });
-    expect(await childrenOf(lead.id)).toEqual([]);
-    expect(await budgetOf(lead.id)).toEqual({
-      budget: 3_000_000,
-      spent: 0,
-      allotted: 0,
-    });
-    expect(await budgetOf(worker.id)).toMatchObject({ budget: 2_000_000 });
-    expect(
-      await runInDurableObject(
-        stubOf("person"),
-        (_i, state) =>
-          state.storage.sql
-            .exec<{ childId: number }>(
-              "SELECT childId FROM TreeChild WHERE childId = ?",
-              worker.id,
-            )
-            .toArray().length,
-      ),
-    ).toBe(1);
+    await stands();
   });
 
   const grantOf = (id: number) =>
@@ -1640,7 +1574,7 @@ describe("handing an agent on", () => {
     expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
   });
 
-  it("writes a moved report's creator and funds to its audit log, in the reassign's act and the stop's, copied to its home", async () => {
+  it("writes a moved report's creator to its audit log, in the reassign's act, copied to its home; a suspension moves nothing", async () => {
     await world();
     const lead = madeOf(
       await send(
@@ -1664,7 +1598,8 @@ describe("handing an agent on", () => {
     );
     expect(stopped.status).toBe(200);
     await settle(all);
-    expect((await treeOf(worker.id))?.creatorId).toBe(lead.id);
+    // Its creator's suspension leaves it where it is.
+    expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
     const entriesOf = (id: number) =>
       within(id, (c) => AuditSql.selectAfter(c.sql, 0, 10).map((r) => r.entry));
     // Its moves', past its token's from when it was made.
@@ -1694,39 +1629,11 @@ describe("handing an agent on", () => {
         { creator: lead.id },
         { creator: second.id },
       ],
-      [
-        "creator",
-        ACCOUNTS.person,
-        { act: null, why: "supervisor-stopped" },
-        who,
-        on,
-        { creator: second.id },
-        { creator: lead.id },
-      ],
-      [
-        "funds",
-        ACCOUNTS.person,
-        { act: null, why: "supervisor-stopped" },
-        who,
-        on,
-        { allotted: 1_000_000, heldBy: second.id },
-        { allotted: 1_000_000, heldBy: lead.id },
-      ],
     ]);
-    // Each pair is one act: the reassign's, by the lead on its own token, and the stop's, which the
-    // second's own log has its stop in.
-    const [reassigned, , passed] = entries;
-    expect(entries.map((e) => e.act)).toEqual([
-      reassigned?.act,
-      reassigned?.act,
-      passed?.act,
-      passed?.act,
-    ]);
-    expect(reassigned?.act).not.toBe(passed?.act);
+    // The act is the reassign's, by the lead on its own token.
+    const [reassigned] = entries;
     expect(reassigned?.by?.kind).toBe("agent");
     expect(reassigned?.through?.kind).toBe("token");
-    const stop = (await entriesOf(second.id)).find((e) => e.what === "stop");
-    expect(stop?.act).toBe(passed?.act);
     // Copied to its home, the person's Tenant, from its own queue.
     const copies = (
       await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))
@@ -1747,90 +1654,9 @@ describe("handing an agent on", () => {
             ? field(JSON.parse(text), "what")
             : null;
         })
-        .filter((what) => typeof what === "string" && MOVES.includes(what)),
-    ).toEqual(["creator", "funds", "creator", "funds"]);
+        .filter((what) => what === "creator"),
+    ).toEqual(["creator"]);
     expect(await within(worker.id, (c) => AuditSql.drained(c.sql))).toBe(true);
-  });
-
-  it("a pass up records what the creator above took on when people had raised the stopped agent's budget past it", async () => {
-    await world();
-    const lead = madeOf(
-      await send(
-        ACCOUNTS.person,
-        await principalSeal("person", "session"),
-        "POST",
-        "/agents",
-        body("lead", GRANT, 5_000_000),
-      ),
-    );
-    const middle = madeOf(await makes(lead, body("middle", GRANT, 1_000_000)));
-    // The person gives the middle two dollars more than the lead allotted it.
-    const funded = await send(
-      middle.id,
-      await principalSeal("person", "session"),
-      "POST",
-      "/budget/fund",
-      { amount: 2_000_000 },
-    );
-    expect(funded.status).toBe(200);
-    const worker = madeOf(await makes(middle, body("worker", READ, 2_500_000)));
-    const all = [lead, middle, worker];
-    const stopped = await send(
-      middle.id,
-      await principalSeal("person", "session"),
-      "PUT",
-      "/stop",
-    );
-    expect(stopped.status).toBe(200);
-    await settle(all);
-    expect((await treeOf(worker.id))?.creatorId).toBe(lead.id);
-    // The lead holds for the worker only the dollar it had allotted the middle.
-    expect(await rowsOf(lead.id)).toEqual([
-      { childId: middle.id, allotted: 0, returned: 0 },
-      { childId: worker.id, allotted: 1_000_000, returned: 0 },
-    ]);
-    const entries = await within(worker.id, (c) =>
-      AuditSql.selectAfter(c.sql, 0, 10).map((r) => r.entry),
-    );
-    expect(
-      entries.filter((e) => e.what === "funds").map((e) => [e.before, e.after]),
-    ).toEqual([
-      [
-        { allotted: 2_500_000, heldBy: middle.id },
-        { allotted: 1_000_000, heldBy: lead.id },
-      ],
-    ]);
-    // Asked again, the lead answers the same amount.
-    const again = await send(
-      lead.id,
-      await serviceSeal("auth", "tree", { for: lead.id }),
-      "POST",
-      "/tree/children",
-      {
-        childId: worker.id,
-        tokenId: null,
-        moved: { from: middle.id, allotted: 2_500_000, kind: "passed" },
-      },
-    );
-    expect(again).toEqual({ status: 200, body: { held: 1_000_000 } });
-    // Every ledger balances: each one's allotted is what its rows hold.
-    for (const { id } of all) {
-      const rows = await rowsOf(id);
-      expect((await budgetOf(id)).allotted).toBe(
-        rows.reduce((sum, r) => sum + r.allotted, 0),
-      );
-    }
-    expect(await budgetOf(lead.id)).toEqual({
-      budget: 5_000_000,
-      spent: 0,
-      allotted: 1_000_000,
-    });
-    expect(await budgetOf(middle.id)).toEqual({
-      budget: 500_000,
-      spent: 0,
-      allotted: 0,
-    });
-    expect(await budgetOf(worker.id)).toMatchObject({ budget: 2_500_000 });
   });
 
   it("a reassign its report refuses to be narrowed for, for good, is undone, the budget back where it was", async () => {
@@ -1890,7 +1716,7 @@ describe("handing an agent on", () => {
     expect(whats).not.toContain("funds");
   });
 
-  it("keeps an agent's reports when its session sleeps or ends on its own; a stop passes them up", async () => {
+  it("keeps an agent's reports when its session sleeps, ends, or is ended for it, and when it's suspended", async () => {
     await world();
     const lead = madeOf(
       await send(
@@ -1961,18 +1787,17 @@ describe("handing an agent on", () => {
       ),
     ).toMatchObject({ state: "ended" });
     await stays();
-    const stopped = await send(
-      middle.id,
-      await principalSeal("person", "session"),
-      "PUT",
-      "/stop",
-    );
-    expect(stopped.status).toBe(200);
-    await settle(all);
-    expect(await treeOf(report.id)).toEqual({
-      creatorId: lead.id,
-      chain: [lead.id, ACCOUNTS.person],
-    });
-    expect(await childrenOf(middle.id)).toEqual([]);
+    for (const [method, path] of [
+      ["DELETE", "/session"],
+      ["PUT", "/stop"],
+    ] as const) {
+      await send(
+        middle.id,
+        await principalSeal("person", "session"),
+        method,
+        path,
+      );
+      await stays();
+    }
   });
 });

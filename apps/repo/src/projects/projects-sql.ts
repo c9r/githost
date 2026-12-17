@@ -587,7 +587,7 @@ function takeItemId(sql: SqlStorage): number {
 function insertItem(
   sql: SqlStorage,
   itemId: number,
-  c: Projects.ItemContent,
+  c: Projects.StoredContent,
   creator: Projects.ProjectPerson,
   at: number,
 ): number {
