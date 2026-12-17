@@ -16,17 +16,17 @@ place in a repository. In time a folder's board becomes one of these (`gh issue 
 The REST endpoints at [docs.github.com/en/rest/projects](https://docs.github.com/en/rest/projects), each
 under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 
-| Endpoint | |
-|---|---|
-| `GET …/projectsV2` | The owner's projects, newest first. Private ones only to the owner's people. `q` matches titles. |
-| `GET …/projectsV2/{number}` | A project. |
-| `GET`, `POST …/projectsV2/{number}/fields` | Its fields; add a text, number, date, single select or iteration field. |
-| `GET …/projectsV2/{number}/fields/{field_id}` | A field. |
-| `GET`, `POST …/projectsV2/{number}/items` | A page of its items (`fields`, `per_page`, `after`); add an issue or pull request. |
-| `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}` | An item; set its field values; remove it. |
-| `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft. |
-| `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views` | Add a table, board or roadmap view. |
-| `GET …/projectsV2/{number}/views/{view_number}/items` | A page of a view's items, its filter applied, in its order. |
+| Endpoint                                                                                         |                                                                                                  |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `GET …/projectsV2`                                                                               | The owner's projects, newest first. Private ones only to the owner's people. `q` matches titles. |
+| `GET …/projectsV2/{number}`                                                                      | A project.                                                                                       |
+| `GET`, `POST …/projectsV2/{number}/fields`                                                       | Its fields; add a text, number, date, single select or iteration field.                          |
+| `GET …/projectsV2/{number}/fields/{field_id}`                                                    | A field.                                                                                         |
+| `GET`, `POST …/projectsV2/{number}/items`                                                        | A page of its items (`fields`, `per_page`, `after`); add an issue or pull request.               |
+| `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}`                                   | An item; set its field values; remove it.                                                        |
+| `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft.                                                                                     |
+| `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views`  | Add a table, board or roadmap view.                                                              |
+| `GET …/projectsV2/{number}/views/{view_number}/items`                                            | A page of a view's items, its filter applied, in its order.                                      |
 
 Where githost differs:
 
@@ -47,6 +47,7 @@ Where githost differs:
 
   A part it can't read is left out, and the rest still applies, as on GitHub. githost's web shows
   which part.
+
 - **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
 - **A view** answers with githost's own settings beside GitHub's shape: `slice_by`, `field_sums`,
   `roadmap` (its start and target fields, zoom and markers) and `columns` (a board's column limits and
@@ -116,13 +117,22 @@ Where githost differs:
   - `read` reads them, and writes nothing.
   - Without it, an agent the organization owns still reads them, as its members do. A person's agent
     working inside the organization doesn't.
-  An agent's own account owns no projects.
+    An agent's own account owns no projects.
 - A project's admins share it with people and agents by GraphQL `updateProjectV2Collaborators`
   (`READER`, `WRITER`, `ADMIN`, or `NONE` to take it away), at most 100 collaborators. A collaborator's
-  role applies wherever it's higher than what they'd have otherwise. Teams can't be collaborators yet,
-  and the payload's `collaborators` answers them all on one page.
+  role applies wherever it's higher than what they'd have otherwise, up to what the caller's grant and
+  token allow (below). Teams can't be collaborators yet, and the payload's `collaborators` answers them
+  all on one page.
+- A person on a fine-grained token stands by its `organization_projects`, as on GitHub. `write` keeps
+  their standing, `read` reads, and without it they stand outside an organization's projects. GitHub
+  has no user permission for Projects, so a fine-grained token doesn't reach a person's own projects
+  (a public one still reads). A session or a classic token isn't limited. The same permission caps
+  what a collaborator's role gives an agent or a person on a token.
 - Anyone reads a public project.
 - Adding an issue also takes reading it: its repository decides.
+- An item whose repository the caller doesn't read is GitHub's `REDACTED` item: no content, with the
+  project's own field values. For now, an item from a repository the project's owner doesn't own is
+  always redacted.
 - A fine-grained token can't change a project over REST yet, as for every account- or
   organization-level write.
 

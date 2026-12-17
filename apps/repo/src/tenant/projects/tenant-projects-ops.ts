@@ -56,6 +56,46 @@ const orgAgent = (access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean =>
  */
 function standing(access: Tenant.ContextAccess): Projects.ProjectStanding {
   const p = TenantAuth.principalOf(access);
+  const held = standingHeld(access, p);
+  if (p.kind === "agent" || p.token === null || held === "outside") return held;
+  // A person on a fine-grained token stands by its Projects permission, as on GitHub: write keeps
+  // the standing, read reads, and without it they stand outside.
+  const level = tokenProjects(access, p);
+  return level === "write" ? held : level === "read" ? "reader" : "outside";
+}
+
+/**
+ * What a person's fine-grained token gives here: its organization_projects at an org. GitHub has no
+ * user permission for Projects, so at a person's own Tenant it gives none.
+ */
+const tokenProjects = (
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+): "read" | "write" | undefined =>
+  access.context.entity.kind === "User"
+    ? undefined
+    : p.token?.scopes["organization_projects"];
+
+/**
+ * The cap on what a collaborator's role gives the caller: an agent's grant and token, and a person's
+ * fine-grained token, by their Projects permission ("none" without it); null for a full credential.
+ */
+function collaboratorCap(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+): Projects.StandingAnswer["cap"] {
+  if (p.kind === "agent")
+    return access.grant === null && p.token === null
+      ? null
+      : (orgProjects(access, p) ?? "none");
+  return p.token === null ? null : (tokenProjects(access, p) ?? "none");
+}
+
+/** The standing the caller's account holds here, before a person's token narrows it. */
+function standingHeld(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+): Projects.ProjectStanding {
   const kind = access.context.entity.kind;
   if (TenantAuth.isOwner(access, p)) return "owner";
   if (kind !== "User" && p.kind === "agent") {
@@ -73,8 +113,8 @@ function standing(access: Tenant.ContextAccess): Projects.ProjectStanding {
 }
 
 /**
- * POST /projects/standing: the caller's standing, an agent's cap on a collaborator's role (its grant's
- * and token's organization_projects, as GitHub's fine-grained permission bounds it), and which of `repos` (a Project's items'
+ * POST /projects/standing: the caller's standing, the cap on a collaborator's role (collaboratorCap),
+ * and which of `repos` (a Project's items'
  * repositories) the caller reads here, as GET /reach/role judges it: an agent's chain, grant and token
  * narrow it; a public one for anyone, signed out too. A repository that isn't this Tenant's isn't
  * read here. A Project redacts an item whose repository isn't in it. No subrequests.
@@ -102,10 +142,7 @@ function standingWith(
   const p = TenantAuth.principalOf(access);
   return {
     standing: standing(access),
-    cap:
-      p.kind !== "agent" || (access.grant === null && p.token === null)
-        ? null
-        : (orgProjects(access, p) ?? "none"),
+    cap: collaboratorCap(access, p),
     readable: unique.filter(
       (id) =>
         TenantAuth.rankWithin(access, p, id, { public: true, direct: true }) >=
