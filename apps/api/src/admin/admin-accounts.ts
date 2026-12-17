@@ -25,16 +25,24 @@
 // an administrator's, which only an administrator undoes. Subrequests: the caller's
 // (CALLER_CALLS), auth's site-admin (1), the directory (1), the Account (1).
 //
-//   PUT /api/admin/accounts/:login/grant {grant} → 200 {login, grant}   (B-22)
+//   PUT /api/admin/accounts/:login/grant {grant, chosen?} → 200 {login, grant, chosen}   (B-22)
 //
 // A restored agent's grant, once its repositories are back (backup.ts's regrantAgents): main's
 // API shape, {permissions, repositories: "all" | ["owner/name"], refs?, paths?, expires_at?},
 // its repositories resolved to ids here (422 for one not here). Administrators only, never on a
 // fine-grained token (adminCaller), as main. The agent's Account sets it with S(api, admin) only
 // while it has the restore's empty grant (409 after); grants don't nest (#105), so its creator's
-// doesn't bound it. Subrequests: the caller's (CALLER_CALLS), auth's site-admin (1), the agent on the
-// directory's primary (1), its repositories in one batch (≤1), its Account's PUT /grant (1).
-import { revokeAccount, setGrant } from "@githost/auth/agents-client";
+// doesn't bound it. With `chosen` ({by: login | null, at: ISO, grant}, as GET /api/admin/accounts/:name
+// exported it), the choice a person made of it is put back with it (#105). `by` is a login, and a
+// login here may be someone else's than when it was kept (another instance, or a name taken again),
+// so it counts only for a person who is the agent's owner or in its chain as the restore rebuilt it
+// (its Account's GET /tree). Any other (null, gone, no person, a stranger by that name) is attributed
+// to the agent's owner when that's a person, else to the administrator restoring it, so a choice is
+// never lost to no ceiling (rev-auth). Its grant's end may have passed. Subrequests: the caller's
+// (CALLER_CALLS), auth's site-admin (1), the agent and the chooser on the directory's primary (1),
+// both grants' repositories in one batch (≤1), the agent's GET /tree when a chooser is found (≤1),
+// its Account's PUT /grant (1).
+import { getTree, revokeAccount, setGrant } from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import { restoreIdentity } from "@githost/auth/service-client";
 import {
@@ -201,7 +209,12 @@ interface GrantInput {
 }
 
 /** main's parseGrant: 422 with its words for anything else. */
-function grantInputOf(v: unknown, now: number): GrantInput {
+function grantInputOf(
+  v: unknown,
+  now: number,
+  /** A kept choice's grant: its end may have passed since. */
+  ended = false,
+): GrantInput {
   if (!isRecord(v))
     return unprocessable(
       'grant must be an object: {"permissions", "repositories", "refs"?, "paths"?, "expires_at"?}',
@@ -262,7 +275,7 @@ function grantInputOf(v: unknown, now: number): GrantInput {
       typeof rawExpiry === "string" || typeof rawExpiry === "number"
         ? Date.parse(String(rawExpiry))
         : Number.NaN;
-    if (!Number.isFinite(expiresAt) || expiresAt <= now)
+    if (!Number.isFinite(expiresAt) || (!ended && expiresAt <= now))
       return unprocessable(
         "grant.expires_at must be an ISO 8601 time in the future",
       );
@@ -274,6 +287,48 @@ function grantInputOf(v: unknown, now: number): GrantInput {
   const makesRepos =
     makes ?? (repositories === "all" && scopes["administration"] === "write");
   return { scopes, repositories, refs, paths, expiresAt, makesRepos };
+}
+
+/** A kept choice as the backup exported it, before its person and repositories are resolved. */
+interface ChosenInput {
+  readonly by: string | null;
+  readonly at: number;
+  readonly grant: GrantInput;
+}
+
+/** `chosen`: {by: login | null, at: ISO no later than now, grant}; null or absent: none. */
+function chosenInputOf(v: unknown, now: number): ChosenInput | null {
+  if (v === undefined || v === null) return null;
+  if (!isRecord(v))
+    return unprocessable('chosen must be {"by", "at", "grant"}');
+  const unknown = unknownFields(v, ["by", "at", "grant"]);
+  if (unknown !== undefined) return unprocessable("chosen: " + unknown);
+  const by = v["by"] ?? null;
+  if (by !== null && (typeof by !== "string" || by === "" || by.includes("/")))
+    return unprocessable("chosen.by must be a person's login, or null");
+  const rawAt = v["at"];
+  const at = typeof rawAt === "string" ? Date.parse(rawAt) : Number.NaN;
+  if (!Number.isFinite(at) || at <= 0 || at > now)
+    return unprocessable("chosen.at must be an ISO 8601 time, not ahead");
+  return { by, at, grant: grantInputOf(v["grant"], now, true) };
+}
+
+/** A grant in auth's terms, its repositories by id from `ids` (every name resolved already). */
+function grantOf(
+  input: GrantInput,
+  ids: ReadonlyMap<string, number>,
+): Agents.Grant {
+  return {
+    scopes: input.scopes,
+    repos:
+      input.repositories === "all"
+        ? "all"
+        : input.repositories.map((n) => ids.get(n) ?? 0),
+    refs: input.refs,
+    paths: input.paths,
+    expiresAt: input.expiresAt,
+    makesRepos: input.makesRepos,
+  };
 }
 
 /**
@@ -295,13 +350,25 @@ async function putAccountGrant(
   const v = isRecord(body) ? body["grant"] : undefined;
   if (v === undefined || v === null) return unprocessable(REQUIRED);
   const input = grantInputOf(v, req.now);
+  const kept = chosenInputOf(
+    isRecord(body) ? body["chosen"] : undefined,
+    req.now,
+  );
   const directory = reads(call.env.directory);
-  const [agents] = await primary(directory, [
+  const [agents, choosers] = await primary(directory, [
     agentsByLoginsQuery([login]),
+    accountsByLoginsQuery(kept === null || kept.by === null ? [] : [kept.by]),
   ] as const);
   const agent = agents[0];
   if (agent === undefined) return notFoundAs("no such agent");
-  const names = input.repositories === "all" ? [] : input.repositories;
+  const names = [
+    ...new Set([
+      ...(input.repositories === "all" ? [] : input.repositories),
+      ...(kept === null || kept.grant.repositories === "all"
+        ? []
+        : kept.grant.repositories),
+    ]),
+  ];
   const found =
     names.length === 0
       ? []
@@ -312,30 +379,48 @@ async function putAccountGrant(
             return repoByNameQuery(n.slice(0, i), n.slice(i + 1));
           }),
         );
-  const ids: number[] = [];
+  const ids = new Map<string, number>();
   const named = new Map<number, string>();
   for (const [i, n] of names.entries()) {
     const repo = found[i]?.[0];
     if (repo === undefined)
       return unprocessable(`grant.repositories: no repository ${n}`);
-    ids.push(repo.id);
+    ids.set(n, repo.id);
     named.set(repo.id, repo.owner + "/" + repo.name);
   }
-  const grant: Agents.Grant = {
-    scopes: input.scopes,
-    repos: input.repositories === "all" ? "all" : ids,
-    refs: input.refs,
-    paths: input.paths,
-    expiresAt: input.expiresAt,
-    makesRepos: input.makesRepos,
+  const grant = grantOf(input, ids);
+  const auth = {
+    AccountDomain: call.env.AccountDomain,
+    token: (await adminAccess(call.env, caller, req)).token,
   };
+  // The person who chose it, if still one here and one with standing over this agent: its owner, or
+  // a person its chain runs through. Else its owner, if a person; else whoever restores it.
+  const person = choosers.find(
+    (a) => a.type === "User" && a.retired_at === null,
+  );
+  const chooser =
+    person === undefined
+      ? undefined
+      : person.id === agent.owner_id ||
+          (await getTree(auth, { accountId: agent.id })).chain.includes(
+            person.id,
+          )
+        ? person
+        : undefined;
+  const by =
+    chooser !== undefined
+      ? { id: chooser.id, login: chooser.login }
+      : agent.owner_type === "User"
+        ? { id: agent.owner_id, login: agent.owner }
+        : { id: caller.principal.id, login: caller.principal.login };
+  const chosen: Agents.Chosen | null =
+    kept === null
+      ? null
+      : { by: by.id, at: kept.at, grant: grantOf(kept.grant, ids) };
   const view = await setGrant(
-    {
-      AccountDomain: call.env.AccountDomain,
-      token: (await adminAccess(call.env, caller, req)).token,
-    },
+    auth,
     { accountId: agent.id },
-    { grant, version: null },
+    { grant, version: null, chosen },
   );
   const set = view.grant ?? grant;
   return Response.json({
@@ -352,6 +437,10 @@ async function putAccountGrant(
         set.expiresAt === null ? null : new Date(set.expiresAt).toISOString(),
       make_repositories: set.makesRepos,
     },
+    chosen:
+      kept === null
+        ? null
+        : { by: by.login, at: new Date(kept.at).toISOString() },
   });
 }
 

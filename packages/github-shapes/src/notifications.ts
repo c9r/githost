@@ -412,6 +412,11 @@ const TIERS: Readonly<Record<string, Tier>> = {
   hook: "in_it",
 };
 
+/** The reasons that are ready for you: what may wake a sleeping agent (the Inbox's wake judge). */
+export const READY_FOR_YOU: readonly string[] = Object.keys(TIERS).filter(
+  (r) => TIERS[r] === "ready_for_you",
+);
+
 /** A reason's tier; a reason not named here is machinery. */
 export const tierOf = (reason: string): Tier => TIERS[reason] ?? "machinery";
 

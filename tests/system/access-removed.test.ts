@@ -221,7 +221,9 @@ void describe("access taken away holds on the next request", () => {
     deepStrictEqual(await reads(scout, DEN), READS);
   });
 
-  void it("someone writes to another owner's agent while both were given the repository", async () => {
+  // Anyone may message anyone (#105): a message never waited on a repository in common, so taking
+  // access away doesn't take it away either.
+  void it("someone writes to another owner's agent, with no repository in common", async () => {
     const write = async (words: string): Promise<number> => {
       const res = await call(
         bob,
@@ -233,15 +235,6 @@ void describe("access taken away holds on the next request", () => {
       return res.status;
     };
     await did(ada, "PUT", scoutAt, { permission: "pull" });
-    strictEqual(await write("No repository in common yet"), 404);
-    const bobAt = `/api/v3/repos/${DEN}/collaborators/${KEEPER}`;
-    const invited = await did(ada, "PUT", bobAt, { permission: "pull" });
-    strictEqual(await write("Invited, and not yet in"), 404);
-    await did(
-      bob,
-      "PATCH",
-      `/api/v3/user/repository_invitations/${String(field(invited, "id"))}`,
-    );
     const text = "Is the den ready?";
     strictEqual(await write(text), 201);
     // It reaches the agent, among what has no repository: GitHub's list holds only what has one.
@@ -254,9 +247,10 @@ void describe("access taken away holds on the next request", () => {
       );
     }
     ok(heard.includes(text), heard.slice(0, 600));
-    ok(!heard.includes("yet"), heard.slice(0, 600));
-    await did(ada, "DELETE", bobAt);
-    strictEqual(await write("Taken out"), 404);
+    // Only messaging is open: the den is still not bob's to read.
+    const den = await call(bob, "GET", `/api/v3/repos/${DEN}`);
+    await den.arrayBuffer();
+    strictEqual(den.status, 404);
   });
 
   void it("an agent mentioned before it's let in hears of it once it is, and not before", async () => {

@@ -1,0 +1,289 @@
+// The codespaces aspect's DO SQL (migrations/codespaces/0001-secrets.sql). Only codespaces-ops writes it.
+// A value here is always a box sealed to the engine's keys ring; nothing here opens it.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import * as KeyPlace from "@githost/lib/key-place";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/codespaces/0001-secrets.sql";
+import * as Codespaces from "./codespaces.ts";
+
+/** Append only. */
+const migrations: readonly Migration[] = [
+  { aspect: "codespaces", version: 1, name: "secrets", sql: migration0001 },
+];
+
+type Row = {
+  readonly name: string;
+  readonly box: string;
+  readonly version: number;
+  readonly place: string | null;
+  readonly visibility: Codespaces.Visibility;
+  readonly created_at: number;
+  readonly updated_at: number;
+  readonly updated_by: number;
+};
+
+/** A stored place was checked when it was written, so one that doesn't read is a damaged row. */
+function placeOf(text: string | null): KeyPlace.Place | null {
+  if (text === null) return null;
+  const place = KeyPlace.readPlace(JSON.parse(text));
+  if (typeof place === "string") throw new Error("codespaces secret: " + place);
+  return place;
+}
+
+const secretOf = (r: Row): Codespaces.SecretVal => ({
+  name: r.name,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  updatedBy: r.updated_by,
+  version: r.version,
+  visibility: r.visibility,
+  place: placeOf(r.place),
+});
+
+function selectSecret(
+  sql: SqlStorage,
+  name: string,
+): Codespaces.SecretVal | undefined {
+  const [row] = sql
+    .exec<Row>("SELECT * FROM codespaces_secrets WHERE name = ?", name)
+    .toArray();
+  return row === undefined ? undefined : secretOf(row);
+}
+
+function selectSecrets(
+  sql: SqlStorage,
+  limit: number,
+  offset: number,
+): Codespaces.SecretVal[] {
+  return sql
+    .exec<Row>(
+      "SELECT * FROM codespaces_secrets ORDER BY name LIMIT ? OFFSET ?",
+      limit,
+      offset,
+    )
+    .toArray()
+    .map(secretOf);
+}
+
+const countSecrets = (sql: SqlStorage): number =>
+  sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM codespaces_secrets").one()
+    .n;
+
+interface Write {
+  readonly name: string;
+  /** Undefined: the value is kept. */
+  readonly box: string | undefined;
+  readonly place: KeyPlace.Place | null;
+  readonly visibility: Codespaces.Visibility;
+  readonly now: number;
+  readonly by: number;
+}
+
+/** Insert or update; the caller checked the box is given for a new one. */
+function putSecret(sql: SqlStorage, w: Write): void {
+  const place = w.place === null ? null : JSON.stringify(w.place);
+  if (w.box === undefined)
+    sql.exec(
+      "UPDATE codespaces_secrets SET place = ?, visibility = ?, updated_at = ?, updated_by = ? WHERE name = ?",
+      place,
+      w.visibility,
+      w.now,
+      w.by,
+      w.name,
+    );
+  else
+    sql.exec(
+      `INSERT INTO codespaces_secrets (name, box, version, place, visibility, created_at, updated_at, updated_by)
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET box = excluded.box, version = version + 1, place = excluded.place,
+         visibility = excluded.visibility, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      w.name,
+      w.box,
+      place,
+      w.visibility,
+      w.now,
+      w.now,
+      w.by,
+    );
+}
+
+/**
+ * A holder's write-back (a refreshed login): the box replaced, its version kept, and only while it is still
+ * `version`. Whether it was.
+ */
+function writeBack(
+  sql: SqlStorage,
+  name: string,
+  version: number,
+  box: string,
+  now: number,
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE codespaces_secrets SET box = ?, updated_at = ? WHERE name = ? AND version = ?",
+      box,
+      now,
+      name,
+      version,
+    ).rowsWritten > 0
+  );
+}
+
+/** Whether there was one; its selections go with it. */
+function deleteSecret(sql: SqlStorage, name: string): boolean {
+  sql.exec("DELETE FROM codespaces_selected WHERE name = ?", name);
+  return (
+    sql.exec("DELETE FROM codespaces_secrets WHERE name = ?", name)
+      .rowsWritten > 0
+  );
+}
+
+function selectSelected(
+  sql: SqlStorage,
+  name: string,
+  limit: number,
+  offset: number,
+): number[] {
+  return sql
+    .exec<{ repo_id: number }>(
+      "SELECT repo_id FROM codespaces_selected WHERE name = ? ORDER BY repo_id LIMIT ? OFFSET ?",
+      name,
+      limit,
+      offset,
+    )
+    .toArray()
+    .map((r) => r.repo_id);
+}
+
+const countSelected = (sql: SqlStorage, name: string): number =>
+  sql
+    .exec<{
+      n: number;
+    }>("SELECT COUNT(*) AS n FROM codespaces_selected WHERE name = ?", name)
+    .one().n;
+
+function setSelected(
+  sql: SqlStorage,
+  name: string,
+  repoIds: readonly number[],
+): void {
+  sql.exec("DELETE FROM codespaces_selected WHERE name = ?", name);
+  for (const id of new Set(repoIds)) addSelected(sql, name, id);
+}
+
+function addSelected(sql: SqlStorage, name: string, repoId: number): void {
+  sql.exec(
+    "INSERT INTO codespaces_selected (name, repo_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+    name,
+    repoId,
+  );
+}
+
+function removeSelected(sql: SqlStorage, name: string, repoId: number): void {
+  sql.exec(
+    "DELETE FROM codespaces_selected WHERE name = ? AND repo_id = ?",
+    name,
+    repoId,
+  );
+}
+
+/**
+ * The secrets that apply to a start in `repoId`, with their boxes: every one at "all", the "private" ones
+ * when it's private, and the "selected" ones selected for it. With no repository, only "all". At most
+ * MAX_SECRETS, which is all a level keeps. Never the login (Codespaces.LOGIN_NAME): it's handed only to its
+ * lease's holder, through the container door, and never goes in a start's answer or an environment.
+ */
+function selectForStart(
+  sql: SqlStorage,
+  repoId: number | null,
+  isPrivate: boolean,
+  max: number,
+): Codespaces.StartSecret[] {
+  return sql
+    .exec<Row>(
+      `SELECT * FROM codespaces_secrets s
+       WHERE s.name <> ?
+         AND (s.visibility = 'all'
+          OR (s.visibility = 'private' AND ?)
+          OR (s.visibility = 'selected' AND EXISTS (
+                SELECT 1 FROM codespaces_selected c WHERE c.name = s.name AND c.repo_id = ?)))
+       ORDER BY s.name LIMIT ?`,
+      Codespaces.LOGIN_NAME,
+      repoId !== null && isPrivate ? 1 : 0,
+      repoId ?? 0,
+      max,
+    )
+    .toArray()
+    .map((r) => {
+      const place = placeOf(r.place);
+      // With a place, no box leaves: the value goes only through the key door, asked per use.
+      return {
+        name: r.name,
+        box: place === null ? r.box : null,
+        place,
+        updatedAt: r.updated_at,
+      };
+    });
+}
+
+/** One secret's box, for the per-use asks of a secret with a place and for spend's runtime credential. */
+function selectBox(sql: SqlStorage, name: string): string | undefined {
+  const [row] = sql
+    .exec<{
+      box: string;
+    }>("SELECT box FROM codespaces_secrets WHERE name = ?", name)
+    .toArray();
+  return row?.box;
+}
+
+interface KeyRow {
+  readonly keyId: string;
+  readonly publicKey: string;
+  readonly privateKey: string;
+}
+
+function selectKey(sql: SqlStorage): KeyRow | undefined {
+  const [row] = sql
+    .exec<{ key_id: string; public_key: string; private_key: string }>(
+      "SELECT key_id, public_key, private_key FROM codespaces_key WHERE one = 1",
+    )
+    .toArray();
+  return row === undefined
+    ? undefined
+    : {
+        keyId: row.key_id,
+        publicKey: row.public_key,
+        privateKey: row.private_key,
+      };
+}
+
+function putKey(sql: SqlStorage, key: KeyRow): void {
+  sql.exec(
+    `INSERT INTO codespaces_key (one, key_id, public_key, private_key) VALUES (1, ?, ?, ?)
+     ON CONFLICT (one) DO UPDATE SET key_id = excluded.key_id, public_key = excluded.public_key,
+       private_key = excluded.private_key`,
+    key.keyId,
+    key.publicKey,
+    key.privateKey,
+  );
+}
+
+export type { KeyRow, Write };
+export {
+  addSelected,
+  countSecrets,
+  countSelected,
+  deleteSecret,
+  migrations,
+  putKey,
+  putSecret,
+  removeSelected,
+  selectBox,
+  selectForStart,
+  selectKey,
+  selectSecret,
+  selectSecrets,
+  selectSelected,
+  setSelected,
+  writeBack,
+};
