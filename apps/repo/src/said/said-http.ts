@@ -111,21 +111,6 @@ async function routeSaid(
         }),
       );
     }
-    case "PUT": {
-      const b = Parse.record(await readBody(request));
-      const at = b["at"] === null ? null : Parse.id(b["at"], "at");
-      SaidOps.answered(
-        access.context,
-        refOf(params),
-        {
-          agentId: Parse.id(b["agentId"], "agentId"),
-          n: Parse.id(b["n"], "n"),
-        },
-        at === null ? null : { at, path: null, byId: null },
-        true,
-      );
-      return noContent();
-    }
     case "DELETE": {
       const ref = refOf(params);
       // The agent's home, which judged the removal and empties its own after this.

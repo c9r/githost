@@ -103,7 +103,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
             <div class="sx-assuming">
               <p class="sx-label" id={`${e.id}-a`}>Assuming</p>
               <ul aria-labelledby={`${e.id}-a`}>
-                {e.assuming.map((g, i) => <li>{g}{e.answered.includes(i + 1) && <> <Label size="sm" variant="success">answered</Label></>}</li>)}
+                {e.assuming.map((g) => <li>{g}</li>)}
               </ul>
             </div>
           )}

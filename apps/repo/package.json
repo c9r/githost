@@ -3,8 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./answers": "./src/answers/answers.ts",
-    "./answers-client": "./src/answers/answers-client.ts",
     "./code-client": "./src/code/code-client.ts",
     "./ci": "./src/ci/ci.ts",
     "./ci-client": "./src/ci/ci-client.ts",

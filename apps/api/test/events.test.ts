@@ -132,6 +132,12 @@ describe("GET /api/events", () => {
         event(3, "releases.created", { releaseId: 1, tag: "v9-secret" }),
         event(4, "webhooks.created", { url: "https://hooks.example" }),
         event(5, "protection.created", { pattern: "main" }),
+        event(
+          6,
+          "provenance.session_attached",
+          { session: "https://claude.ai/code/s-1", commits: ["b".repeat(40)] },
+          { kind: "commit", id: "b".repeat(40) },
+        ),
       ]),
     );
     const r = await call(w, "GET", "/api/events?after=c1.here", { auth });
@@ -152,12 +158,57 @@ describe("GET /api/events", () => {
             outcome: "approved",
           },
         },
+        {
+          type: "provenance.session_attached",
+          payload: {
+            session: "https://claude.ai/code/s-1",
+            commits: ["b".repeat(40)],
+          },
+        },
       ],
     });
     const text = JSON.stringify(r.body);
     expect(text).not.toMatch(
       /secret|hooks\.example|protection|tell|holder|note/,
     );
+  });
+
+  it("gives a stranger following a public repository a session's attachment as a commit's provenance shows it, no more", async () => {
+    // A commit's provenance (docs/api/provenance.md) shows its sessions' URLs to whoever reads the
+    // repository, signed in or not: the feed's event carries the same URL and commits, and only them.
+    const { w } = feedWorld(
+      page([
+        event(
+          1,
+          "provenance.session_attached",
+          {
+            session: "https://claude.ai/code/s-1",
+            commits: ["b".repeat(40)],
+            delegated_by: "someone",
+            on_behalf_of: "someone",
+          },
+          { kind: "commit", id: "b".repeat(40) },
+        ),
+      ]),
+    );
+    const r = await call(
+      w,
+      "GET",
+      "/api/events?repo=acceptance/pin&after=c1.here",
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      events: [
+        {
+          type: "provenance.session_attached",
+          payload: {
+            session: "https://claude.ai/code/s-1",
+            commits: ["b".repeat(40)],
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(r.body)).not.toMatch(/someone/);
   });
 
   it("says what it left out: owners, permissions it lacks, and what came before it followed one", async () => {
