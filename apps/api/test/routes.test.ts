@@ -3504,7 +3504,7 @@ const CASES: readonly Case[] = [
   {
     method: "POST",
     route: "/api/runner/secrets",
-    name: "a container start's codespace secrets: auth, the directory, and three levels' keys objects",
+    name: "a container start's codespace secrets: auth, the directory, the repository's Repo, and three levels' keys objects",
     exact: true,
     async run() {
       const claim = "Bearer v2.engine-claim.signature";
@@ -3517,11 +3517,16 @@ const CASES: readonly Case[] = [
                   agentId: 2 ** 40 + 77,
                   ownerId: 9,
                   personId: 101,
+                  chain: [101],
                   repo: "acceptance/pin",
                   remoteControl: false,
                   remoteControlBy: null,
                 },
               }
+            : undefined,
+        repo: (s) =>
+          s.path === "/codespaces/may-write"
+            ? { status: 200, body: { may: true } }
             : undefined,
         keys: (s) =>
           s.path === "/codespaces/start"
@@ -4872,7 +4877,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 2,
-      "POST /api/runner/secrets": 5,
+      "POST /api/runner/secrets": 6,
       "PUT /api/runner/claude-login": 2,
       "POST /api/runner/claude-login/lease": 2,
       "DELETE /api/runner/claude-login/lease": 2,

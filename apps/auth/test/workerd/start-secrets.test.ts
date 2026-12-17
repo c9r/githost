@@ -80,6 +80,7 @@ describe("POST /runner/start-secrets", () => {
       agentId: ACCOUNTS.agent,
       ownerId: ACCOUNTS.person,
       personId: ACCOUNTS.person,
+      chain: [ACCOUNTS.person],
       repo: "mona/site",
       remoteControl: false,
       remoteControlBy: null,
