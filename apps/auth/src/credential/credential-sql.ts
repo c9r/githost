@@ -633,6 +633,23 @@ function deleteBrowserSession(
   );
 }
 
+/** Delete the agent session token with this hash (it was found leaked); whether there was one. */
+function deleteSessionTokenByHash(
+  sql: SqlStorage,
+  accountId: number,
+  hash: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM SessionToken WHERE accountId = ? AND hash = ? RETURNING hash",
+        accountId,
+        hash,
+      )
+      .toArray().length > 0
+  );
+}
+
 export type { TokenPage as Page, CredentialRetentionVal as RetentionVal };
 export {
   credentialMigrations as migrations,
@@ -651,6 +668,7 @@ export {
   insertTokenRunner,
   pageTokenRunners,
   deleteTokenSession as deleteSession,
+  deleteSessionTokenByHash,
   deleteSessionsOpenedBy,
   deleteExpiredTokenSessions as deleteExpiredSessions,
   pruneEndedTokens as pruneEnded,

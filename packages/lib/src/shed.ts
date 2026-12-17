@@ -96,3 +96,9 @@ export async function chargeCredential(
 ): Promise<boolean> {
   return await charge(limiter, "cred:" + sealKey);
 }
+
+/**
+ * The longest credential auth reads: a token is far shorter, so a longer one can't be valid. The
+ * fronts refuse it as any bad credential, without asking auth; auth refuses it as malformed.
+ */
+export const MAX_CREDENTIAL_LENGTH = 256;

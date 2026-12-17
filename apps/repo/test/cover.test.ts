@@ -8,10 +8,11 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type {
-  ConcatRequest,
-  JobRequest,
-  PackJobReport,
+import {
+  type ConcatRequest,
+  JOB_LOST,
+  type JobRequest,
+  type PackJobReport,
 } from "@githost/engine/contract";
 import type { Principal } from "@githost/lib/claims";
 import type { EnginePort } from "../src/packs/engine-port.ts";
@@ -527,7 +528,7 @@ describe("a clone's cover", () => {
     if (first === undefined) throw new Error("no rest asked for at the base");
     await finish(963, first.jobId, {
       ok: false,
-      error: "the engine doesn't know the job: it restarted",
+      error: JOB_LOST.restarted,
     });
     const second = await inRepo(963, (c) =>
       CoverSql.selectCoverBuilding(c.sql, "rest"),
@@ -537,7 +538,7 @@ describe("a clone's cover", () => {
     expect(second.jobId).not.toBe(first.jobId);
     await finish(963, second.jobId, {
       ok: false,
-      error: "the engine stopped: the job was lost",
+      error: JOB_LOST.stopped,
     });
     await inRepo(963, (c) => {
       expect(CoverSql.selectCoverBuilding(c.sql, "rest")).toBeUndefined();
@@ -1037,7 +1038,7 @@ async function building(
 }
 
 describe("RepoService, a clone with no cover ready", () => {
-  it("has the engine build it while a base, then a rest, is asked for, then streams both", async () => {
+  it("has the engine build it while a base is asked for, then waits for the rest beside it", async () => {
     await messy(971, []);
     const concats: ConcatRequest[] = [];
     const engine = concatOnly(concats);
@@ -1056,35 +1057,31 @@ describe("RepoService, a clone with no cover ready", () => {
         },
       },
     };
-    // RepoService asks for no lines: a clone never waits on a cover, so with no base and rest
-    // ready the engine builds this one, as before covers, while they're asked for.
-    const engineBuilt = async (): Promise<void> => {
-      const answer = answerReader(await relayed(971, withUpload));
-      // A line before the build, which git's Worker answers git on at once.
-      expect(await answer.line()).toEqual({ progress: "" });
-      expect(await answer.line()).toEqual({
-        engine: { bytes: 0, sideband: 0 },
-      });
-      expect(await answer.line()).toEqual({ pack: true });
-      expect(await answer.rest()).toBe("the engine's clone");
-    };
-    await engineBuilt();
+    // With no base ready, a clone never waits: the engine builds this one, as before covers.
+    const answer = answerReader(await relayed(971, withUpload));
+    // A line before the build, which git's Worker answers git on at once.
+    expect(await answer.line()).toEqual({ progress: "" });
+    expect(await answer.line()).toEqual({
+      engine: { bytes: 0, sideband: 0 },
+    });
+    expect(await answer.line()).toEqual({ pack: true });
+    expect(await answer.rest()).toBe("the engine's clone");
     const base = await building(971, "base");
     await built(971, base.jobId, 20, 2000);
-    await engineBuilt();
+    // A base ready asks for its rest at once, a fetch's work: RepoService takes lines, so the next
+    // clone waits for it, told so, and streams both.
     const rest = await building(971, "rest");
-    await built(971, rest.jobId, 5, 150);
-    expect(uploads).toHaveLength(2);
-    expect(concats).toEqual([]);
-    // Both built: the next clone streams them, with their length.
     const next = answerReader(await relayed(971, withUpload));
     expect(await next.line()).toEqual({ stream: NEGOTIATED });
-    expect(await next.line()).toEqual({
+    await built(971, rest.jobId, 5, 150);
+    let line = await next.line();
+    while ("progress" in Object(line)) line = await next.line();
+    expect(line).toEqual({
       pack: true,
       bytes: 12 + (2000 - 32) + (150 - 32) + 20,
     });
     expect(await next.rest()).toBe("PACK the cover");
     expect(concats.map((c) => c.packs)).toEqual([[base.key, rest.key]]);
-    expect(uploads).toHaveLength(2);
+    expect(uploads).toHaveLength(1);
   });
 });
