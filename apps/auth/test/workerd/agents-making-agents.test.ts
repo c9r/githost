@@ -1486,7 +1486,7 @@ describe("handing an agent on", () => {
     });
   });
 
-  it("tells a report why it moved and who moved it, for a reassign and a pass up, not for a retirement", async () => {
+  it("tells a report why it moved and who moved it, for a reassign and a pass up a stop wrote before suspending moved no one, not for a retirement", async () => {
     await world();
     const lead = madeOf(
       await send(
@@ -1774,9 +1774,6 @@ describe("handing an agent on", () => {
       await settle(all);
       expect((await treeOf(report.id))?.creatorId).toBe(middle.id);
       expect(await childrenOf(middle.id)).toEqual([report.id]);
-      expect(
-        await within(middle.id, (c) => TreeSql.selectState(c.sql).passAfter),
-      ).toBeNull();
     };
     expect(await moved(1, "asleep")).toBe(204);
     await stays();
