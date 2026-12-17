@@ -33,6 +33,21 @@ interface ProjectPerson {
   readonly type: "User" | "Organization" | "Bot";
 }
 
+/** A collaborator: a person or an agent given a role on the Project itself (updateProjectV2Collaborators). */
+interface Collaborator {
+  readonly person: ProjectPerson;
+  readonly role: ProjectRole;
+}
+
+/** One collaborator's change: a role given, or "none" taking it away (GitHub's NONE). */
+interface CollaboratorSet {
+  readonly person: ProjectPerson;
+  readonly role: ProjectRole | "none";
+}
+
+/** A Project's collaborators, at most. */
+const MAX_COLLABORATORS = 100;
+
 /** GitHub's ProjectV2FieldType: the kinds of field a Project has. */
 type FieldType =
   | "TITLE"
@@ -510,6 +525,10 @@ type FramedView = Framed & { readonly view: ViewVal };
 /** GET /views: every view, in order (≤ MAX_VIEWS). */
 type FramedViews = Framed & { readonly views: readonly ViewVal[] };
 
+type FramedCollaborators = Framed & {
+  readonly collaborators: readonly Collaborator[];
+};
+
 /** The most views a Project has (GitHub's 50). */
 const MAX_VIEWS = 50;
 /** The longest view name and filter. */
@@ -851,6 +870,7 @@ export type {
   FieldSums,
   FramedView,
   FramedViews,
+  FramedCollaborators,
   RoadmapMarker,
   RoadmapSettings,
   RoadmapZoom,
@@ -897,6 +917,8 @@ export type {
   ProjectPerson,
   ProjectRole,
   ProjectStanding,
+  Collaborator,
+  CollaboratorSet,
   ProjectVal,
   ProjectView,
   ValueSet,
@@ -922,5 +944,6 @@ export {
   MAX_PAGE,
   MAX_TITLE,
   ROLE_RANK,
+  MAX_COLLABORATORS,
   projectName,
 };
