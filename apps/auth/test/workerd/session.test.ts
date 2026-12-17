@@ -2790,6 +2790,34 @@ describe("a turn the model proxy refused for a spent budget (githost#126)", () =
     expect((await told()).length).toBeGreaterThan(before);
   });
 
+  it("put to sleep plainly with less left than a call may have (githostd's hold), funding resumes it", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // A cent left: under what the proxy lets a call have, and not yet read as spent.
+    await inAccount(AGENT, (context) => {
+      const now = Date.now();
+    });
+    await move(moveOf(id, 2, "asleep"));
+    const funded = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(funded.body).toMatchObject({ resumed: true });
+    // Funded again with plenty left, it's not waiting on budget: nothing to resume.
+    const more = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(more.body).toMatchObject({ resumed: false });
+  });
+
   it("started again once funded, wakes the same session rather than answering busy", async () => {
     await world();
     const id = await started();
