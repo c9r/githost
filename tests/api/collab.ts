@@ -2880,11 +2880,9 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         0,
         "fork commit on main",
       );
-      // Deleting the fork: its open pull requests keep their head, as "unknown repository". Eight,
-      // three past what the repository deleted event lists: the event marks the first five (attributed
-      // to the deleter); the sixth is found gone when GET pull reads it, the seventh when v3's does
-      // (so the audit measures both routes' first read after the deletion, GET pull's worst case),
-      // the eighth when the pull request page's bundle (…/pulls/:n/page) does.
+      // Deleting the fork: its open pull requests keep their head, as "unknown repository". The
+      // deletion marks every pull it heads (a page of 100 at a time), each head_ref_deleted by the
+      // deleter (port-backup-auth on githost#18); reading the pulls afterwards finds them gone too.
       const heads: string[] = [];
       for (let k = 0; k < 8; k++) {
         await git(fw, "checkout", "-q", "-B", `fy${k}`, f2);
@@ -2934,7 +2932,11 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       for (let i = 0; i < 60 && (by = await deletedBy(fy(0))) === null; i++)
         await new Promise((res) => setTimeout(res, 500));
       eq(by, rita.name, "the event marks the first, attributed to the deleter");
-      eq(await deletedBy(fy(5)), null, "the sixth is past the event's list");
+      eq(
+        await deletedBy(fy(5)),
+        rita.name,
+        "the sixth too: every pull it heads",
+      );
       // Made again under the same name: another repository, not the pull requests' head.
       eq(
         (
