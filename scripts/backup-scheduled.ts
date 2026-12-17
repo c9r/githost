@@ -16,6 +16,12 @@
 //                   and a token for it alone (targetFromEnv), as `pnpm backup upload` takes them
 //   BACKUP_MIN_FREE_BYTES  free disk below which the run stops (default 1 GiB)
 //
+// What it says: its log has counts, sizes and seconds, never a repository's name or an error that
+// carries one, since a Container's output goes to Cloudflare's logs whatever its logging is set to.
+// The names and the errors go in its report, POSTed to githost.internal/report however the run ends
+// (sendReport), which BackupDomain keeps with the run for a site administrator to read (api's
+// GET /api/admin/backup).
+//
 // The known limit: the whole instance is exported to the Container's disk before any of it is
 // uploaded, so the disk (20 GB on standard-4, image included, the largest Cloudflare
 // offers) bounds the instance this can back up. githost.ai is about 3 GB today. Rather than fail at
@@ -25,6 +31,10 @@
 // then delete it here, with index.json still written last, so the disk bounds the largest
 // repository instead (projects/selfhost/notebooks/restore-plan.md).
 import { mkdirSync, rmSync, statfsSync } from "node:fs";
+import type {
+  BackupFailure,
+  BackupReportBody,
+} from "../packages/lib/src/backup-run.ts";
 import { join } from "node:path";
 import {
   backupAll,
@@ -32,6 +42,7 @@ import {
   dropExportsOnSignal,
   dropOpenExports,
   verifyExport,
+  type Failure,
 } from "./backup.ts";
 import { targetFromEnv, upload } from "./backup-upload.ts";
 import { env } from "./env.ts";
@@ -66,6 +77,33 @@ const dir = join(env("BACKUP_DIR") ?? "/backup", "run");
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });
 
+/** What failed, as the report names it: a repository, the accounts, a team, an account. */
+const failureOf = (f: Failure): BackupFailure => ({
+  what:
+    f.repo ??
+    (f.accounts === true ? "accounts" : (f.team ?? f.account ?? "backup")),
+  error: f.error,
+});
+
+/**
+ * The report, to BackupDomain through the egress: once, however the run ends. A report that doesn't
+ * arrive is said (without names) and the run goes on to its exit: the bucket's copy is what counts.
+ */
+async function sendReport(r: Omit<BackupReportBody, "sha">): Promise<void> {
+  try {
+    const res = await fetch(`${url}/report`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sha, ...r } satisfies BackupReportBody),
+      signal: AbortSignal.timeout(30_000),
+    });
+    await res.arrayBuffer();
+    if (!res.ok) log(`the report wasn't kept: ${String(res.status)}`);
+  } catch (e) {
+    log(`the report wasn't sent: ${(e as Error).name}`);
+  }
+}
+
 /** Free and total bytes on the disk `dir` is on. */
 function disk(at: string): { free: number; total: number } {
   const s = statfsSync(at);
@@ -85,7 +123,17 @@ const watch = setInterval(() => {
   );
   rmSync(dir, { recursive: true, force: true });
   // An exit skips exportRepo's `finally`: the export it holds open is dropped here instead.
-  void dropOpenExports().finally(() => process.exit(3));
+  void dropOpenExports()
+    .then(() =>
+      sendReport({
+        accounts: null,
+        done: [],
+        failed: [],
+        uploaded: null,
+        stopped: `the disk is nearly full after exporting ${gib(start.free - now.free)}`,
+      }),
+    )
+    .finally(() => process.exit(3));
 }, 5_000);
 watch.unref();
 
@@ -98,19 +146,31 @@ const b = await backupAll(client(url, ""), dir);
 log(
   `exported ${b.done.length} repositories and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, in ${Math.round((Date.now() - t0) / 1000)} s`,
 );
-for (const f of b.failed) log(`failed: ${JSON.stringify(f)}`);
+// Which, and why, are the report's: an error names its repository.
 log(`disk: ${gib(start.free - disk(dir).free)} exported`);
 // upload verifies every repository's files against its export's checksums first and sends nothing
 // if any differ: a copy that isn't what githost served is worse than none. A backup in which some
 // repositories failed to export is still sent, as what there is, but its index entry counts them,
 // and a deploy's check and a download pass over an entry with failures.
+const exported = {
+  accounts: b.accounts,
+  done: b.done,
+  failed: b.failed.map(failureOf),
+};
 try {
   const u = await upload(dir, host, sha, target, verifyExport);
   log(
     `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all`,
   );
+  await sendReport({ ...exported, uploaded: u.entry.dir, stopped: null });
 } catch (e) {
-  log(`not uploaded: ${(e as Error).message}`);
+  // Its message may name a repository (a verify that failed): the report carries it, the log doesn't.
+  log("not uploaded: see the report");
+  await sendReport({
+    ...exported,
+    uploaded: null,
+    stopped: `not uploaded: ${(e as Error).message}`,
+  });
   process.exit(1);
 }
 // The scratch folder holds a whole copy of the instance: it goes with the run.

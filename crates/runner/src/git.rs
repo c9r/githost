@@ -10,6 +10,7 @@ use gix::objs::FindExt;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -26,20 +27,20 @@ impl Objects {
         Objects { full: std::sync::Mutex::new(None), base, token, dir }
     }
 
-    /// The commit with `depth` of its history (0: all of it), into `dir`.
-    pub fn at_depth(&self, sha: &ObjectId, depth: u32, dir: &Path) -> Res<Store> {
-        fetch(&self.base, &self.token, sha, depth, dir)
+    /// The commit with `depth` of its history (0: all of it), into `dir`, by `deadline`.
+    pub fn at_depth(&self, sha: &ObjectId, depth: u32, dir: &Path, deadline: Instant) -> Res<Store> {
+        fetch(&self.base, &self.token, sha, depth, dir, deadline)
     }
 
     /// The commit's whole tree, one deep: fetched by the first step that asks, kept for the next.
-    pub fn full(&self, sha: &ObjectId) -> Res<std::sync::Arc<Store>> {
+    pub fn full(&self, sha: &ObjectId, deadline: Instant) -> Res<std::sync::Arc<Store>> {
         let mut g = self.full.lock().unwrap();
         if let Some(s) = g.as_ref() {
             return Ok(s.clone());
         }
         let dir = self.dir.join("full");
         std::fs::remove_dir_all(&dir).ok();
-        let s = std::sync::Arc::new(fetch(&self.base, &self.token, sha, 1, &dir)?);
+        let s = std::sync::Arc::new(fetch(&self.base, &self.token, sha, 1, &dir, deadline)?);
         *g = Some(s.clone());
         Ok(s)
     }
@@ -72,7 +73,18 @@ fn read_pkt(r: &mut dyn Read) -> Res<Option<Vec<u8>>> {
 
 /// Fetch commit `want` (and history `depth` deep; 0 = all of it) from `base` (githost's git front,
 /// `<origin>/<owner>/<name>`) with the job's GITHUB_TOKEN, into `dir`.
-pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path) -> Res<Store> {
+/// How long the fetch's connection may take to open: githost answers at once or not at all.
+const CONNECT: Duration = Duration::from_secs(30);
+
+/// A fetch that's over by `deadline` (its step's, or its job's `timeout-minutes`), answered or not:
+/// one whose answer stops coming would otherwise hold its step past any timeout, since it runs in
+/// the runner, not in a process the step's deadline can stop (githost/mq-proof, 17 Dec: two
+/// checkouts waited on a pack that never came, past their job's 10 minutes).
+pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path, deadline: Instant) -> Res<Store> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(format!("fetching {want} from githost: no time left before the step's timeout").into());
+    }
     let pack_dir = dir.join("pack");
     std::fs::create_dir_all(&pack_dir)?;
     let mut body = Vec::new();
@@ -82,7 +94,13 @@ pub fn fetch(base: &str, token: &str, want: &ObjectId, depth: u32, dir: &Path) -
     }
     body.extend_from_slice(b"0000");
     body.extend(pkt("done\n"));
-    let resp = ureq::post(format!("{base}/git-upload-pack"))
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(left))
+        .timeout_connect(Some(CONNECT.min(left)))
+        .build()
+        .into();
+    let resp = agent
+        .post(format!("{base}/git-upload-pack"))
         .header("authorization", &format!("Bearer {token}"))
         .header("content-type", "application/x-git-upload-pack-request")
         .send(&body[..])
@@ -236,5 +254,35 @@ impl Store {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// githost answers the fetch's headers and then nothing more, as a pack whose stream stopped
+    /// does: the fetch fails at its deadline rather than holding its step for good.
+    #[test]
+    fn a_fetch_whose_answer_stops_ends_at_its_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/x-git-upload-pack-result\r\ntransfer-encoding: chunked\r\n\r\n");
+                std::thread::sleep(Duration::from_secs(30));
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("githost-runner-fetch-{}", std::process::id()));
+        let want = ObjectId::from_hex(b"29e042b336126709a09e3bef42f19126aa5e10d4").unwrap();
+        let t = Instant::now();
+        let r = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, t + Duration::from_secs(2));
+        assert!(r.is_err(), "a stalled fetch fails");
+        assert!(t.elapsed() < Duration::from_secs(10), "at its deadline: {:?}", t.elapsed());
+        let past = fetch(&format!("http://{addr}"), "t", &want, 1, &dir, Instant::now());
+        assert!(past.err().is_some_and(|e| e.to_string().contains("no time left")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
