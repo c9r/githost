@@ -4,7 +4,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import * as KeyPlace from "@githost/lib/key-place";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/codespaces/0001-secrets.sql";
-import type * as Codespaces from "./codespaces.ts";
+import * as Codespaces from "./codespaces.ts";
 
 /** Append only. */
 const migrations: readonly Migration[] = [
@@ -190,7 +190,8 @@ function removeSelected(sql: SqlStorage, name: string, repoId: number): void {
 /**
  * The secrets that apply to a start in `repoId`, with their boxes: every one at "all", the "private" ones
  * when it's private, and the "selected" ones selected for it. With no repository, only "all". At most
- * MAX_SECRETS, which is all a level keeps.
+ * MAX_SECRETS, which is all a level keeps. Never the login (Codespaces.LOGIN_NAME): it's handed only to its
+ * lease's holder, through the container door, and never goes in a start's answer or an environment.
  */
 function selectForStart(
   sql: SqlStorage,
@@ -201,11 +202,13 @@ function selectForStart(
   return sql
     .exec<Row>(
       `SELECT * FROM codespaces_secrets s
-       WHERE s.visibility = 'all'
+       WHERE s.name <> ?
+         AND (s.visibility = 'all'
           OR (s.visibility = 'private' AND ?)
           OR (s.visibility = 'selected' AND EXISTS (
-                SELECT 1 FROM codespaces_selected c WHERE c.name = s.name AND c.repo_id = ?))
+                SELECT 1 FROM codespaces_selected c WHERE c.name = s.name AND c.repo_id = ?)))
        ORDER BY s.name LIMIT ?`,
+      Codespaces.LOGIN_NAME,
       repoId !== null && isPrivate ? 1 : 0,
       repoId ?? 0,
       max,

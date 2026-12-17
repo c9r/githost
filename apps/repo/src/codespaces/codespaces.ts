@@ -14,6 +14,12 @@ const MAX_SECRET_BYTES = 48 * 1024;
 /** Most repositories one account-level secret is selected for. */
 const MAX_SELECTED = 1000;
 
+/**
+ * The login a person's Remote Control sessions hold (`.credentials.json`'s text): a user secret handed only to
+ * its lease's holder through the container door, never in a start's answer or an environment.
+ */
+const LOGIN_NAME = "REMOTE_CONTROL_CREDENTIALS_JSON";
+
 /** A level's object, by GitHub's word for it: whose secrets they are. */
 type Scope =
   | { readonly kind: "repository"; readonly repoId: number }
@@ -129,6 +135,7 @@ export type {
   Visibility,
 };
 export {
+  LOGIN_NAME,
   MAX_SECRETS,
   MAX_SECRET_BYTES,
   MAX_SELECTED,
