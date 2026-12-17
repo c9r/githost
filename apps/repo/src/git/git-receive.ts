@@ -791,8 +791,8 @@ function applyReceive(
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
-      // Its check saw no hidden pack.
-      visibleOnly: true,
+      // Its check saw no hidden pack, and what it brought named nothing only one holds.
+      ...(req.stored === true ? {} : { visibleOnly: true }),
     };
     const results =
       going.length === 0
