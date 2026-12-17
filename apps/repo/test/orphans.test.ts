@@ -128,6 +128,7 @@ describe("the orphan sweep", () => {
         at("r9311/6-young.pack", now),
         at("r9311/7-roots.roots", old),
         at("r9311/8-orphan.pack", old),
+        at("r9311/cover-9-serving.pack", old),
       ],
       segments: [
         at("search/r9311/1-manifest.seg", old),
@@ -157,6 +158,13 @@ describe("the orphan sweep", () => {
           now,
         );
         PacksSql.insertGarbage(c.sql, "r9311/2-garbage.pack", "repacked", now);
+        // A base serving clones for longer than the sweep's age: a cover row names it.
+        c.sql.exec(
+          "INSERT INTO pack_covers (job_id, kind, ref, tip, base_id, state, key, packs, log_seq, started_at, deadline) VALUES ('j9', 'base', 'refs/heads/main', ?, NULL, 'ready', 'r9311/cover-9-serving.pack', '[]', 0, ?, ?)",
+          "a".repeat(40),
+          old,
+          old,
+        );
         // A rewrite to collect again: its key and extras are stored, named by nothing else.
         PacksSql.setCollect(c.sql, {
           pick: "r9311/1-listed.pack",

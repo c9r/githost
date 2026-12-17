@@ -5,6 +5,8 @@ import migration0002 from "../../migrations/runner-queue/runner/0002-agent.sql";
 import migration0003 from "../../migrations/runner-queue/runner/0003-budgets.sql";
 import migration0004 from "../../migrations/runner-queue/runner/0004-size.sql";
 import migration0005 from "../../migrations/runner-queue/runner/0005-image.sql";
+import migration0006 from "../../migrations/runner-queue/runner/0006-asked.sql";
+import migration0007 from "../../migrations/runner-queue/runner/0007-ended.sql";
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { Migration } from "@githost/lib/migrate";
@@ -16,6 +18,8 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 3, name: "budgets", sql: migration0003 },
   { aspect: "runner-queue", version: 4, name: "size", sql: migration0004 },
   { aspect: "runner-queue", version: 5, name: "image", sql: migration0005 },
+  { aspect: "runner-queue", version: 6, name: "asked", sql: migration0006 },
+  { aspect: "runner-queue", version: 7, name: "ended", sql: migration0007 },
 ];
 
 type RunnerRow = {
@@ -29,6 +33,7 @@ type RunnerRow = {
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly seenAt: number | null;
+  readonly askedAt: number | null;
   readonly diskFree: number | null;
   readonly budgets: number | null;
   readonly size: AgentSize | null;
@@ -38,7 +43,7 @@ type RunnerRow = {
 const COLUMNS =
   "runner_id AS runnerId, owner_id AS ownerId, owner_type AS ownerType, name, kind, capacity, " +
   "agent_id AS agentId, " +
-  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, disk_free AS diskFree, budgets, size, image";
+  "created_at AS createdAt, revoked_at AS revokedAt, seen_at AS seenAt, asked_at AS askedAt, disk_free AS diskFree, budgets, size, image";
 
 const valOf = (row: RunnerRow | undefined): RunnerQueue.Val | undefined =>
   row === undefined
@@ -140,8 +145,28 @@ function seen(
   return valOf(rows[0]);
 }
 
+/** The runner asked for work (POST /jobs/take) at `now`. */
+function asked(sql: SqlStorage, now: number): void {
+  sql.exec("UPDATE runner SET asked_at = ? WHERE k = 1", now);
+}
+
+/** The end of the container started at `start` is heard: false if it, or a later one's, was already. */
+function endedFirst(sql: SqlStorage, start: number): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE runner SET ended_start = ? WHERE k = 1 AND (ended_start IS NULL OR ended_start < ?) RETURNING k",
+        start,
+        start,
+      )
+      .toArray().length > 0
+  );
+}
+
 export {
   runnerMigrations as migrations,
+  asked,
+  endedFirst,
   insertRunner as insert,
   revokeRunner as revoke,
   seen,

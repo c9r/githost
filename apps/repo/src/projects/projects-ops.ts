@@ -227,6 +227,19 @@ function create(
       },
       now,
     );
+  // GitHub's first view: "View 1", a table.
+  ProjectsSql.insertView(
+    sql,
+    {
+      ...viewDefaults(ProjectsSql.selectFields(sql), "table"),
+      name: "View 1",
+      filter: null,
+      sortBy: [],
+      groupBy: [],
+      creator: c.creator,
+    },
+    now,
+  );
   return made;
 }
 
@@ -1113,6 +1126,249 @@ async function setFolder(
   return next;
 }
 
+// ---- views ----
+
+/** Fields GitHub won't group by (docs.github.com/rest/projects/views). */
+const UNGROUPABLE = new Set<Projects.FieldType>([
+  "TITLE",
+  "REVIEWERS",
+  "LINKED_PULL_REQUESTS",
+  "SUB_ISSUES_PROGRESS",
+]);
+
+/** What a new view of `layout` shows: GitHub's Title, Assignees and Status, and a board's Status columns. */
+function viewDefaults(
+  fields: readonly Projects.FieldVal[],
+  layout: Projects.ViewLayout,
+): Pick<
+  Projects.ViewVal,
+  | "layout"
+  | "visibleFields"
+  | "verticalGroupBy"
+  | "sliceBy"
+  | "fieldSums"
+  | "roadmap"
+  | "columns"
+> {
+  const named = (name: string) => fields.find((f) => f.name === name)?.fieldId;
+  const status = named("Status");
+  return {
+    layout,
+    visibleFields:
+      layout === "roadmap"
+        ? []
+        : [named("Title"), named("Assignees"), status].filter(
+            (id) => id !== undefined,
+          ),
+    verticalGroupBy: layout === "board" && status !== undefined ? [status] : [],
+    sliceBy: null,
+    fieldSums: Projects.SUMS_DEFAULT,
+    roadmap: Projects.ROADMAP_DEFAULT,
+    columns: Projects.COLUMNS_DEFAULT,
+  };
+}
+
+function checkViewName(name: string): string {
+  const n = name.trim();
+  if (n === "") invalid("name can't be blank");
+  if (n.length > Projects.MAX_VIEW_NAME)
+    invalid(`name is longer than ${String(Projects.MAX_VIEW_NAME)} characters`);
+  return n;
+}
+
+function checkFilter(filter: string | null): string | null {
+  if (filter === null) return null;
+  const f = filter.trim();
+  if (f.length > Projects.MAX_FILTER)
+    invalid(`filter is longer than ${String(Projects.MAX_FILTER)} characters`);
+  return f === "" ? null : f;
+}
+
+/** The view's settings checked against the Project's fields: 422 naming what's wrong. */
+function checkView(
+  fields: readonly Projects.FieldVal[],
+  v: Projects.ViewVal,
+): Projects.ViewVal {
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
+  const field = (id: number, what: string): Projects.FieldVal =>
+    byId.get(id) ?? invalid(`${what}: ${String(id)} isn't a field here`);
+  for (const id of v.visibleFields) field(id, "visible_fields");
+  if (new Set(v.visibleFields).size !== v.visibleFields.length)
+    invalid("visible_fields names a field twice");
+  for (const s of v.sortBy) field(s.fieldId, "sort_by");
+  for (const [what, ids] of [
+    ["group_by", v.groupBy],
+    ["vertical_group_by", v.verticalGroupBy],
+  ] as const) {
+    if (ids.length > 1) invalid(`${what} takes at most one field`);
+    for (const id of ids) {
+      const f = field(id, what);
+      if (UNGROUPABLE.has(f.dataType))
+        invalid(`${what}: ${f.name} can't be grouped by`);
+    }
+  }
+  for (const id of v.verticalGroupBy) {
+    const f = field(id, "vertical_group_by");
+    if (f.dataType !== "SINGLE_SELECT" && f.dataType !== "ITERATION")
+      invalid(
+        `vertical_group_by: a board's columns are a single select's or an iteration's, not ${f.name}`,
+      );
+  }
+  const dated = (id: number | null, what: string): void => {
+    if (id === null) return;
+    const f = field(id, what);
+    if (f.dataType !== "DATE" && f.dataType !== "ITERATION")
+      invalid(`${what}: ${f.name} is no date or iteration field`);
+  };
+  dated(v.roadmap.startField, "roadmap.start_field");
+  dated(v.roadmap.targetField, "roadmap.target_field");
+  if (v.sliceBy !== null) {
+    const f = field(v.sliceBy, "slice_by");
+    if (UNGROUPABLE.has(f.dataType))
+      invalid(`slice_by: ${f.name} can't slice a view`);
+  }
+  for (const id of v.fieldSums.fields) {
+    const f = field(id, "field_sums");
+    if (f.dataType !== "NUMBER")
+      invalid(`field_sums: ${f.name} is no number field`);
+  }
+  const limits = Object.entries(v.columns.limits);
+  if (
+    limits.length > MAX_COLUMN_SETTINGS ||
+    v.columns.hidden.length > MAX_COLUMN_SETTINGS
+  )
+    invalid(
+      `columns: at most ${String(MAX_COLUMN_SETTINGS)} limits and hidden columns`,
+    );
+  for (const [, n] of limits)
+    if (!Number.isSafeInteger(n) || n < 1 || n > MAX_COLUMN_LIMIT)
+      invalid(`columns.limits: a limit is 1 to ${String(MAX_COLUMN_LIMIT)}`);
+  if (v.roadmap.markers.length > MAX_MARKERS)
+    invalid(`roadmap.markers: at most ${String(MAX_MARKERS)}`);
+  const markerKeys = v.roadmap.markers.map((m) =>
+    m.kind === "milestone" ? m.kind : m.kind + ":" + String(m.fieldId),
+  );
+  if (new Set(markerKeys).size !== markerKeys.length)
+    invalid("roadmap.markers names a marker twice");
+  for (const m of v.roadmap.markers)
+    if (m.kind !== "milestone") {
+      const f = field(m.fieldId, "roadmap.markers");
+      if (f.dataType !== (m.kind === "date" ? "DATE" : "ITERATION"))
+        invalid(`roadmap.markers: ${f.name} is no ${m.kind} field`);
+    }
+  return v;
+}
+
+/** The most markers a roadmap draws. */
+const MAX_MARKERS = 10;
+/** The most column limits, and hidden columns, a view keeps (a single select's options and "none"). */
+const MAX_COLUMN_SETTINGS = 51;
+const MAX_COLUMN_LIMIT = 1000;
+
+async function views(ctx: ProjectContext): Promise<Projects.FramedViews> {
+  await allowed(ctx, "read");
+  return { ...framed(ctx), views: ProjectsSql.selectViews(ctx.sql) };
+}
+
+async function viewOne(
+  ctx: ProjectContext,
+  number: number,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "read");
+  return {
+    ...framed(ctx),
+    view: ProjectsSql.selectView(ctx.sql, number) ?? notFound(),
+  };
+}
+
+/** createProjectV2View; REST's POST …/views: a writer's. */
+async function createView(
+  ctx: ProjectContext,
+  c: Projects.ViewCreate,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "write");
+  if (ProjectsSql.countViews(ctx.sql) >= Projects.MAX_VIEWS)
+    invalid(`a Project has at most ${String(Projects.MAX_VIEWS)} views`);
+  if (c.layout === "roadmap" && c.visibleFields !== null)
+    invalid("visible_fields is not applicable to roadmap layout views");
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  const defaults = viewDefaults(fields, c.layout);
+  const caller = ctx.caller ?? notFound();
+  const v = checkView(fields, {
+    viewId: 0,
+    number: 0,
+    position: 0,
+    createdAt: ctx.now,
+    updatedAt: ctx.now,
+    ...defaults,
+    name: checkViewName(c.name),
+    filter: checkFilter(c.filter),
+    visibleFields: c.visibleFields ?? defaults.visibleFields,
+    sortBy: c.sortBy,
+    groupBy: c.groupBy,
+    verticalGroupBy:
+      c.verticalGroupBy.length > 0
+        ? c.verticalGroupBy
+        : defaults.verticalGroupBy,
+    creator: caller,
+  });
+  const view = ProjectsSql.insertView(ctx.sql, v, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), view };
+}
+
+/** updateProjectV2View, and githost's web's settings: a writer's. */
+async function patchView(
+  ctx: ProjectContext,
+  number: number,
+  p: Projects.ViewPatch,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "write");
+  const had = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  const layout = p.layout ?? had.layout;
+  if (layout === "roadmap" && p.visibleFields !== null)
+    invalid("visible_fields is not applicable to roadmap layout views");
+  const fields = ProjectsSql.selectFields(ctx.sql);
+  // A view made a board gets Status columns unless it has columns already, as GitHub's does.
+  const columns =
+    p.verticalGroupBy ??
+    (layout === "board" && had.verticalGroupBy.length === 0
+      ? viewDefaults(fields, "board").verticalGroupBy
+      : had.verticalGroupBy);
+  const v = checkView(fields, {
+    ...had,
+    name: p.name === null ? had.name : checkViewName(p.name),
+    layout,
+    filter: p.filter === null ? had.filter : checkFilter(p.filter),
+    visibleFields: p.visibleFields ?? had.visibleFields,
+    sortBy: p.sortBy ?? had.sortBy,
+    groupBy: p.groupBy ?? had.groupBy,
+    verticalGroupBy: columns,
+    sliceBy: p.sliceBy === null ? had.sliceBy : p.sliceBy.field,
+    fieldSums: p.fieldSums ?? had.fieldSums,
+    roadmap: p.roadmap ?? had.roadmap,
+    columns: p.columns ?? had.columns,
+    updatedAt: ctx.now,
+  });
+  ProjectsSql.updateView(ctx.sql, v, ctx.now);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), view: v };
+}
+
+/** deleteProjectV2View: a writer's; the view as it was. A Project keeps at least one. */
+async function deleteView(
+  ctx: ProjectContext,
+  number: number,
+): Promise<Projects.FramedView> {
+  await allowed(ctx, "write");
+  const had = ProjectsSql.selectView(ctx.sql, number) ?? notFound();
+  if (ProjectsSql.countViews(ctx.sql) <= 1)
+    invalid("a Project keeps at least one view");
+  ProjectsSql.deleteView(ctx.sql, number);
+  ProjectsSql.touchProject(ctx.sql, ctx.now);
+  return { ...framed(ctx), view: had };
+}
+
 export type {
   ProjectCaller,
   ProjectContext,
@@ -1121,6 +1377,11 @@ export type {
   WithItem,
 };
 export {
+  createView,
+  deleteView,
+  patchView,
+  viewOne,
+  views,
   ItemConflict,
   STATUS_OPTIONS,
   addDraft,
