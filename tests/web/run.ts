@@ -5852,7 +5852,7 @@ jobs:
           ?.replaceAll("&amp;", "&");
       const first = sinceIsland(r.html);
       expect(first !== undefined, "no Since you were last caught up island");
-      const never = await b.get(first ?? "");
+      const never = await b.get(first);
       expect(
         never.status === 200 && never.html.includes("I&#39;m caught up"),
         `the island before she's ever caught up: ${never.status}`,
