@@ -161,10 +161,11 @@ async function postFetch(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
-        // No `accept: LINES` yet: a clone with no base and rest ready has the engine build it while
-        // they're asked for (cover-ops.ts), rather than waiting on them. A wait that ends with a rest
-        // failed or superseded now falls back to the engine (waited, builtPack); lines come back once
-        // a system test has run a wait end to end and a busy repository's rests are measured.
+        // Lines: a full clone waiting for its cover gets its negotiation at once, then the cover's
+        // progress, then the plan that streams it (git-lines.ts). A wait that ends with a rest failed
+        // or superseded falls back to the engine (waited, builtPack); git hears a keepalive through
+        // a quiet stretch and band 3 if the pack is cut (tests/system/git-sideband.test.ts).
+        Accept: LINES,
       },
       body: JSON.stringify(head),
     },
