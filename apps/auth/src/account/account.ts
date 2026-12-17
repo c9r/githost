@@ -13,6 +13,7 @@ import type {
 } from "@cloudflare/workers-types";
 import type * as Budget from "../budget/budget.ts";
 import type { Env } from "../cloudflare.ts";
+import type * as RateLimitMemory from "../ratelimit/ratelimit-memory.ts";
 import type { Caller } from "../route-guard.ts";
 import type * as Session from "../session/session.ts";
 
@@ -181,6 +182,8 @@ interface AccountContext {
   entity: AccountVal;
   /** The queued message running now, if any (lib's actor queue). */
   activeStream: AbortController | undefined;
+  /** The rate limits' buckets, leases and caps, held for this wake (ratelimit-memory.ts). */
+  readonly rate: RateLimitMemory.Memory;
 }
 
 /** The Context, and who is calling (route-guard.ts): what a route's ops take. */

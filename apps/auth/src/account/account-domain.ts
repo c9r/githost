@@ -51,6 +51,7 @@ import * as PlanSql from "../plan/plan-sql.ts";
 import * as CapsDomain from "../caps/caps-domain.ts";
 import * as CapsSql from "../caps/caps-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
+import * as RateLimitMemory from "../ratelimit/ratelimit-memory.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import * as RunnerDomain from "../runner/runner-domain.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
@@ -195,6 +196,7 @@ class AccountDomain extends DurableObject<Env> {
       selfName: this.self(),
       entity,
       activeStream: undefined,
+      rate: RateLimitMemory.empty(),
     };
     return this.context;
   }
