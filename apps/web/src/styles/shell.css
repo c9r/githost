@@ -412,7 +412,8 @@ summary.avatar-btn {
   background: var(--bg-selected);
 }
 /* A primary button stays primary while its panel is open: shown pressed, never grayed as if disabled. */
-.popover:has(> .pop-panel:is(:popover-open, :not([popover]))) > .pop-btn:is(.btn-primary, .primary) {
+.popover:has(> .pop-panel:is(:popover-open, :not([popover])))
+  > .pop-btn:is(.btn-primary, .primary) {
   background: var(--bg-primary-active);
 }
 /* The sheet every floating panel is: an overlay with its border, radius and shadow. Its padding
@@ -452,7 +453,11 @@ summary.avatar-btn {
   overflow-y: auto;
   overscroll-behavior: contain;
   position-anchor: auto;
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --pop-fit;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline,
+    --pop-fit;
 }
 @position-try --pop-fit {
   max-block-size: calc(100% - var(--space-2));
