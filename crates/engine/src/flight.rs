@@ -818,7 +818,7 @@ fn free_bytes(p: &Path) -> u64 {
 }
 
 /// The bytes of the filesystem holding `p` (0 if it can't be read).
-fn disk_bytes(p: &Path) -> u64 {
+pub(crate) fn disk_bytes(p: &Path) -> u64 {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return 0 };
     // SAFETY: statvfs fills the zeroed struct it's given, for a NUL-terminated path.
