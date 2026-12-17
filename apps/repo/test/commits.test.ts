@@ -95,7 +95,27 @@ function world(
       // The fake's answer is the engine's JSON for dirs, which the caller types.
       return Promise.resolve(answer as Engine.Answer<T>);
     },
-    putPack(_granted, key) {
+    putPack(_granted, key, pack, index) {
+      // Every commit's pack comes with its index: a version 2 index of as many objects, naming the
+      // pack's own checksum (crates/commit checks it byte for byte against git index-pack's).
+      const view = new DataView(
+        index.buffer,
+        index.byteOffset,
+        index.byteLength,
+      );
+      const objects = new DataView(pack.buffer, pack.byteOffset).getUint32(8);
+      const same = (a: Uint8Array, b: Uint8Array): boolean =>
+        a.length === b.length && a.every((x, i) => x === b[i]);
+      if (
+        view.getUint32(0) !== 0xff744f63 ||
+        view.getUint32(4) !== 2 ||
+        view.getUint32(8 + 255 * 4) !== objects ||
+        !same(
+          index.subarray(index.length - 40, index.length - 20),
+          pack.subarray(pack.length - 20),
+        )
+      )
+        return Promise.reject(new Error("a pack put without its index"));
       calls.push("put " + key);
       onPut(key);
       return Promise.resolve();

@@ -777,7 +777,7 @@ fn store_pack(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value, tips: &[Obj
 
 /// Store `objects` as a pack of their own, whole, as `store_pack` stores a merge's.
 pub(crate) fn store_objects(cfg: &Cfg, repo: &str, o: &Value, objects: &[githost_commit::Obj]) -> Res<Value> {
-    let pack = githost_commit::pack(objects)?;
+    let (pack, _) = githost_commit::pack(objects)?;
     store(cfg, repo, o, |file| Ok(file.write_all(&pack)?))
 }
 

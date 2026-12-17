@@ -468,7 +468,7 @@ async function commitFiles(
         fail(409, "changed", "changed since you read it: " + named);
       }
       if ("refused" in built) fail(422, "validation", built.refused);
-      const { out, pack } = built;
+      const { out, pack, index } = built;
       const key =
         storageKey(repo.repoId) +
         "/" +
@@ -483,6 +483,7 @@ async function commitFiles(
         await codeGrant(context, id, "push"),
         key,
         pack,
+        index,
       );
       // Judged as a push of this commit would be: the caller's role, and the
       // paths whole.

@@ -500,7 +500,7 @@ fn keep_inner(
         ctx.branch.to_string()
     };
     let refname = format!("refs/heads/{branch}");
-    let p = pack(&objects)?;
+    let (p, _) = pack(&objects)?;
     push(http, &url, ctx, &refname, target, &p)?;
     k.result = "kept";
     k.ref_name = Some(branch);
