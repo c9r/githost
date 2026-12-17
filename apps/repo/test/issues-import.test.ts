@@ -326,12 +326,13 @@ describe("issues import", () => {
       expect(step.outcome).toBe("walked");
       expect(step.issue.body).toBe("What's wrong, and why.");
       expect((await walk()).outcome).toBe("done");
-      // Done: the same issue, nothing read or written.
+      // Done: the same issue, its credits read again from the pinned commit (the file's history, its
+      // comments' and the mapping's) and, all as they were, nothing written.
       const reads = calls.length;
       const again = await walk();
       expect(again.outcome).toBe("done");
       expect(again.issue.number).toBe(number);
-      expect(calls.length).toBe(reads);
+      expect(calls.length).toBe(reads + 3);
       expect(comments()).toHaveLength(1);
     });
   });
@@ -580,12 +581,15 @@ describe("issues import", () => {
       ),
       texts: new Map([...PLAIN.texts, [MAP, text]]),
     });
-    const run = (story: Story) =>
+    const run = (
+      story: Story,
+      agents: Record<string, number> = {
+        "acme/builder": AGENT,
+        "acme/sweep": SWEEP,
+      },
+    ) =>
       withCollab(async (plain) => {
-        const access = withDirectory(withEngine(plain, [], story), {
-          "acme/builder": AGENT,
-          "acme/sweep": SWEEP,
-        });
+        const access = withDirectory(withEngine(plain, [], story), agents);
         const number = seed(access);
         const { sql } = access.context;
         // Another of the owner's agents re-pushed the builder's commits (a history push): no
@@ -984,6 +988,181 @@ describe("issues import", () => {
       expect(issues()).toBe(count);
       expect(IssuesSql.selectRow(sql, number)).toEqual(before);
     });
+  });
+
+  it("credits an import again, from its pinned commit, when the mapping changes: credits only, native parts untouched", async () => {
+    const MAP = "9".repeat(40);
+    const LEAD = 66;
+    const host = new URL(env.PUBLIC_ORIGIN).hostname;
+    const builder = String(AGENT) + "+acme.builder@noreply." + host;
+    const own = (c: CodeEngineCommit): CodeEngineCommit => ({
+      ...c,
+      author: { ...c.author, email: builder },
+    });
+    const before: Story = { ...PLAIN, history: [own(closed), own(added)] };
+    const after: Story = {
+      ...before,
+      mapping: commit(
+        MAP,
+        String(OWNER) + "+owner@noreply.githost.test",
+        T0 - 4 * HOUR,
+        "owner",
+      ),
+      texts: new Map([
+        ...PLAIN.texts,
+        [
+          MAP,
+          "identities:\n  " +
+            builder +
+            ": acme/builder\n  sweep@agents.invalid: acme/sweep\n",
+        ],
+      ]),
+    };
+    // Once as imported, once with a native close by lead after the imported one: a re-credit never
+    // moves a native act, so lead stays who closed it.
+    for (const native of [false, true])
+      await withCollab(async (plain) => {
+        const agents = { "acme/builder": AGENT, "acme/sweep": SWEEP };
+        const unmapped = withDirectory(withEngine(plain, [], before), agents);
+        const mapped = withDirectory(withEngine(plain, [], after), agents);
+        const number = seed(unmapped);
+        const { sql } = plain.context;
+        // lead's history push carried the builder's commits; the record's comment row is stale.
+        sql.exec("DELETE FROM commit_pushes WHERE oid IN (?, ?)", ADD, CLOSE);
+        ProvenanceSql.recordCommits(
+          sql,
+          [ADD, CLOSE],
+          {
+            act: actOf(LEAD, OWNER),
+            reason: "push",
+            session: null,
+          },
+          1,
+          T0,
+        );
+        sql.exec(
+          "UPDATE record_files SET added_sha = ? WHERE path = ?",
+          "e".repeat(40),
+          COMMENT,
+        );
+        const admin = acting(OWNER, "admin");
+        const call = (access: Repo.ContextAccess) =>
+          IssuesImport.importIssue(access, admin, PATH, T0);
+        let outcome = (await call(unmapped)).outcome;
+        while (outcome === "made" || outcome === "walked")
+          outcome = (await call(unmapped)).outcome;
+        expect(outcome).toBe("done");
+        // A native comment, written after the import, and the issue as it stands.
+        sql.exec(
+          "INSERT INTO issue_comments (number, author_id, author_owner_id, author_relation, body, created_at) VALUES (?, ?, ?, 'owner', 'Live now.', ?)",
+          number,
+          LEAD,
+          OWNER,
+          T0 + HOUR,
+        );
+        if (native) {
+          sql.exec(
+            "INSERT INTO issue_events (number, event, actor_id, actor_owner_id, at, data) VALUES (?, 'closed', ?, ?, ?, '{}')",
+            number,
+            LEAD,
+            OWNER,
+            T0 + HOUR,
+          );
+          sql.exec(
+            "UPDATE issues SET closed_by_id = ?, closed_by_owner_id = ? WHERE number = ?",
+            LEAD,
+            OWNER,
+            number,
+          );
+        }
+        const rows = () => ({
+          issue: sql
+            .exec(
+              "SELECT number, title, body, state, created_at, updated_at, closed_at FROM issues WHERE number = ?",
+              number,
+            )
+            .toArray(),
+          comments: sql
+            .exec(
+              "SELECT comment_id, body, created_at FROM issue_comments WHERE number = ? ORDER BY comment_id",
+              number,
+            )
+            .toArray(),
+          native: sql
+            .exec(
+              "SELECT * FROM issue_comments WHERE number = ? AND body = 'Live now.'",
+              number,
+            )
+            .toArray(),
+          events: sql
+            .exec(
+              "SELECT event_id, event, at, data FROM issue_events WHERE number = ? ORDER BY event_id",
+              number,
+            )
+            .toArray(),
+          parts: sql
+            .exec(
+              "SELECT part FROM issue_import_credits WHERE number = ? ORDER BY part",
+              number,
+            )
+            .toArray(),
+        });
+        const was = rows();
+        const audits = () =>
+          sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM audit_log").one()
+            .n;
+        const ghost = IssuesSql.selectRow(sql, number);
+        expect(ghost?.authorId).toBe(0);
+
+        // The mapping as the owner now says it: the same call credits again.
+        ProvenanceSql.recordCommits(sql, [MAP], person(OWNER), 3, T0);
+        const n = audits();
+        const again = await call(mapped);
+        expect(again.outcome).toBe("recredited");
+        expect(again.issue).toMatchObject({
+          author: { accountId: AGENT },
+          closedBy: { accountId: native ? LEAD : AGENT },
+          importedFrom: { sha: ADD, credit: "mapped", mappedIn: MAP },
+        });
+        const credits = IssuesImportSql.selectCredits(sql, number);
+        expect(
+          credits.map((c) => [c.part.split("/")[0], c.credit, c.sha, c.source]),
+        ).toEqual([
+          ["comment", "mapped", NOTE, "sweep <sweep@agents.invalid>"],
+          ["event", "mapped", CLOSE, "builder <" + builder + ">"],
+          ["issue", "mapped", ADD, "builder <" + builder + ">"],
+        ]);
+        expect(
+          sql
+            .exec<{ actor: number | null }>(
+              "SELECT actor_id AS actor FROM issue_events WHERE number = ? ORDER BY event_id",
+              number,
+            )
+            .toArray()
+            .map((r) => r.actor),
+        ).toEqual(native ? [AGENT, LEAD] : [AGENT]);
+        // Numbers, words, times, parts and the native comment: as they were, byte for byte.
+        expect(rows()).toEqual(was);
+        // One audit entry, saying it was a re-credit, the mapping it read, and before and after.
+        expect(audits()).toBe(n + 1);
+        const entry = sql
+          .exec<{ entry: string }>(
+            "SELECT entry FROM audit_log ORDER BY rowid DESC LIMIT 1",
+          )
+          .one().entry;
+        const parsed: unknown = JSON.parse(entry);
+        expect(parsed).toMatchObject({
+          what: "import",
+          before: { number },
+          after: { number, step: "recredited", mapping: MAP },
+        });
+        // Before, as the import credited them: ghost.
+        expect(entry).toContain('"credit":"ghost"');
+
+        // Again with nothing changed: nothing written.
+        expect((await call(mapped)).outcome).toBe("done");
+        expect(audits()).toBe(n + 1);
+      });
   });
 
   it("is a repository admin's alone", async () => {
