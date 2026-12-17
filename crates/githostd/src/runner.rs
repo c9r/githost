@@ -499,6 +499,61 @@ struct Behind {
     clones: Vec<Coming>,
     /// Clones the memory brought back without their objects, to put back (`wake_clones`).
     wake: bool,
+    /// Its codespace's devcontainer.json to apply, once the clones are made (`apply_codespace`).
+    devcontainer: bool,
+}
+
+/// An agent's codespace, as githostd keeps it between its jobs: the config from the start that
+/// carried it, and how far applying it got. In githostd's own home, never the agent's folder.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct Codespace {
+    config: crate::devcontainer::Devcontainer,
+    /// The goal repository's clone: where its commands run.
+    workspace: PathBuf,
+    /// The last phase done (devcontainer::Phase's name), none before the first.
+    #[serde(default)]
+    phase: Option<String>,
+    #[serde(default)]
+    at: i64,
+    /// What stopped it, as its creation log says.
+    #[serde(default)]
+    failed: Option<String>,
+    /// The environment its features added, as written.
+    #[serde(default)]
+    feature_env: Vec<(String, String)>,
+    /// The container start its features were installed in (`boot_id`): a new container has none.
+    #[serde(default)]
+    boot: String,
+}
+
+/// The repository folder a job's repository is cloned into: its `dir`, else its URL's last part.
+fn repo_dir(r: &crate::api::Repo) -> String {
+    r.dir.clone().unwrap_or_else(|| {
+        r.url
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("repo")
+            .trim_end_matches(".git")
+            .to_string()
+    })
+}
+
+/// The goal repository's folder among a job's repositories: the one whose URL names the goal's
+/// repository, else the first (an `open` from REST create puts the codespace's repository first).
+fn goal_dir(job: &Job) -> Option<String> {
+    let goal = job
+        .goal
+        .as_ref()
+        .and_then(|g| g["repo"].as_str())
+        .map(|r| format!("/{}", r.trim_matches('/')));
+    let named = goal.and_then(|g| {
+        job.repos.iter().find(|r| {
+            let u = r.url.trim_end_matches('/').trim_end_matches(".git");
+            u.ends_with(&g)
+        })
+    });
+    named.or(job.repos.first()).map(repo_dir)
 }
 
 fn quote(s: &str) -> String {
@@ -1691,6 +1746,13 @@ impl Runner {
                 env.insert(k.clone(), v.into());
             }
         }
+        // Its codespace's containerEnv and remoteEnv, and what its features add: never a name githostd
+        // sets or depends on (PATH included), nor over what the session's own settings set.
+        for (k, v) in self.codespace_env(&s.agent.login) {
+            if !env.contains_key(&k) {
+                env.insert(k, v.into());
+            }
+        }
         // The agent's secrets Claude Code would sign in with: for its commands alone, in a file of
         // the session's temporary folder (never saved, removed when the session ends) that Claude
         // Code sources before each Bash command.
@@ -2502,6 +2564,7 @@ impl Runner {
         })?;
         let r = (|| {
             self.token_for(&session)?;
+            self.keep_devcontainer(job, &workdir);
             let (behind, note) = self.plan_behind(&s, &job.repos)?;
             let l = self.launch(&s, self.telling(&session, self.prompt(job)) + &note)?;
             record(
@@ -2652,15 +2715,7 @@ impl Runner {
         let mut note = String::new();
         let mut clones = Vec::new();
         for r in repos {
-            let name = r.dir.clone().unwrap_or_else(|| {
-                r.url
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("repo")
-                    .trim_end_matches(".git")
-                    .to_string()
-            });
+            let name = repo_dir(r);
             if name.is_empty() || name.contains("..") || name.starts_with('/') {
                 return Err(format!("repository folder {name:?} isn't a plain name"));
             }
@@ -2716,6 +2771,21 @@ impl Runner {
             note += &disk_note(&s.workdir);
         }
         note += &kept_note(&s.workdir);
+        let devcontainer = self.cfg.container.is_some() && self.codespace(&s.agent.login).is_some();
+        if devcontainer {
+            note += &format!(
+                "\n\nThis codespace's devcontainer.json is applied once its repository is cloned: \
+                 its features installed and its lifecycle commands run, in the background. What it \
+                 says is in {}. Its environment, PATH included, is in {}: source it in a shell that \
+                 needs what its features installed.",
+                crate::devcontainer::CREATION_LOG,
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_default()
+                    .join(".githost/devcontainer.sh")
+                    .display()
+            );
+        }
         if !clones.is_empty() {
             note += "\n\ngithostd is cloning these for you now, in the background, so you can begin \
                      meanwhile:";
@@ -2727,13 +2797,229 @@ impl Runner {
                      again; one that can't be made leaves why in <folder>.clone-failed beside it, and \
                      you can clone it yourself.";
         }
-        Ok((Behind { clones, wake }, note))
+        Ok((
+            Behind {
+                clones,
+                wake,
+                devcontainer,
+            },
+            note,
+        ))
     }
 
     /// Note what `plan_behind` left for the session, now that it's launched.
     fn leave_behind(&self, session: &str, b: Behind) {
-        if b.wake || !b.clones.is_empty() {
+        if b.wake || !b.clones.is_empty() || b.devcontainer {
             self.behind.lock().unwrap().insert(session.to_string(), b);
+        }
+    }
+
+    /// Where githostd keeps an agent's codespace (`Codespace`), and its copy of the creation log.
+    fn codespace_path(&self, login: &str, ext: &str) -> PathBuf {
+        self.home
+            .join("codespaces")
+            .join(format!("{}.{ext}", login.replace('/', "~")))
+    }
+
+    fn codespace(&self, login: &str) -> Option<Codespace> {
+        std::fs::read(self.codespace_path(login, "json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+    }
+
+    fn save_codespace(&self, login: &str, cs: &Codespace) {
+        let p = self.codespace_path(login, "json");
+        if let Some(up) = p.parent() {
+            let _ = std::fs::create_dir_all(up);
+        }
+        if let Ok(b) = serde_json::to_vec(cs) {
+            let _ = crate::util::write_private(&p, &b);
+        }
+    }
+
+    /// In a container, the devcontainer.json a start carries, kept for the agent's later jobs. The same
+    /// file in the same place keeps how far it got; another starts over.
+    fn keep_devcontainer(&self, job: &Job, workdir: &Path) {
+        if self.cfg.container.is_none() {
+            return;
+        }
+        let Some(dc) = &job.devcontainer else {
+            // A start reads the file afresh: without it, the repository has none now.
+            if job.kind == "start" || job.kind == "fresh" {
+                let _ = std::fs::remove_file(self.codespace_path(&job.agent.login, "json"));
+            }
+            return;
+        };
+        let Some(dir) = goal_dir(job) else {
+            return;
+        };
+        let workspace = workdir.join(dir);
+        if let Some(cs) = self.codespace(&job.agent.login)
+            && cs.config.hash == dc.hash
+            && cs.config.commit == dc.commit
+            && cs.workspace == workspace
+        {
+            return;
+        }
+        self.save_codespace(
+            &job.agent.login,
+            &Codespace {
+                config: dc.clone(),
+                workspace,
+                ..Codespace::default()
+            },
+        );
+    }
+
+    /// Where and as whom an agent's codespace is applied: the container's user, and githostd's own
+    /// environment less anything of a session's (`base_env`).
+    fn place_of(&self, login: &str, cs: &Codespace) -> crate::devcontainer::Place {
+        use sha2::Digest;
+        let user = std::env::var("USER").unwrap_or_else(|_| "agent".into());
+        let home = std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("/"));
+        crate::devcontainer::Place {
+            workspace: cs.workspace.clone(),
+            user,
+            home,
+            id: crate::util::hex(&sha2::Sha256::digest(login.as_bytes()))[..32].to_string(),
+            base_env: self.base_env(),
+            pass_env: self.cfg.pass_env.clone(),
+        }
+    }
+
+    /// The codespace's environment for a session's settings: what its config and features add to
+    /// githostd's own, less every name githostd sets or depends on, PATH included
+    /// (`devcontainer::launch_env`). A feature's PATH reaches the codespace's login shells and its
+    /// lifecycle commands, and a session is told to source the shells' script for it.
+    fn codespace_env(&self, login: &str) -> Vec<(String, String)> {
+        if self.cfg.container.is_none() {
+            return Vec::new();
+        }
+        let Some(cs) = self.codespace(login).filter(|c| !c.config.recovery) else {
+            return Vec::new();
+        };
+        let place = self.place_of(login, &cs);
+        crate::devcontainer::launch_env(
+            crate::devcontainer::env_of(&cs.config, &place, &cs.feature_env),
+            &place.base_env,
+            &place.pass_env,
+        )
+    }
+
+    /// Apply an agent's devcontainer.json in its container, once its repository is cloned, the way
+    /// Codespaces does: the first time, its features and onCreate, updateContent and postCreate; in a
+    /// new container after that, its features again (they're in the container, not the folder); and
+    /// at each start, postStart. Its login shells get its environment and postAttach. All of it goes
+    /// to the creation log, and each phase to githost with the next report: `updated` is when a
+    /// prebuild's snapshot may be taken.
+    fn apply_codespace(&self, s: &Session) {
+        static APPLYING: Mutex<()> = Mutex::new(());
+        let _one = APPLYING.lock().unwrap_or_else(PoisonError::into_inner);
+        let login = s.agent.login.clone();
+        let Some(mut cs) = self.codespace(&login) else {
+            return;
+        };
+        let dc = cs.config.clone();
+        let place = self.place_of(&login, &cs);
+        let log = crate::devcontainer::Log::open(&[
+            PathBuf::from(crate::devcontainer::CREATION_LOG),
+            self.codespace_path(&login, "log"),
+        ]);
+        let boot = boot_id();
+        let registry = crate::devcontainer::Registry::new();
+        let cache = self.home.join("features");
+        let began = Instant::now();
+        let r: Res<()> = (|| {
+            if !cs.workspace.is_dir() {
+                return Err(format!(
+                    "{} isn't there: its repository wasn't cloned, so nothing of devcontainer.json is applied",
+                    cs.workspace.display()
+                ));
+            }
+            if cs.failed.is_some() {
+                // As in Codespaces, a creation that failed isn't tried again: its log says why.
+                return Ok(());
+            }
+            if cs.phase.is_none() {
+                let mut at = |ph: crate::devcontainer::Phase, fe: &crate::devcontainer::Env| {
+                    cs.phase = Some(ph.name().into());
+                    cs.at = now();
+                    cs.feature_env = fe.to_vec();
+                    cs.boot = boot.clone();
+                    self.save_codespace(&login, &cs);
+                    record(
+                        &self.home,
+                        json!({ "session": s.session, "devcontainer": ph.name(), "secs": began.elapsed().as_secs() }),
+                    );
+                    if ph == crate::devcontainer::Phase::Updated {
+                        self.report();
+                    }
+                };
+                let fe =
+                    crate::devcontainer::create(&dc, &place, &cache, &registry, &log, &mut at)?;
+                cs.feature_env = fe;
+                cs.boot = boot.clone();
+            } else if cs.boot != boot && !dc.recovery {
+                crate::devcontainer::header(&dc, &log);
+                log.line("A new container: its features are installed again.");
+                cs.feature_env =
+                    crate::devcontainer::features(&dc, &place, &cache, &registry, &log)?;
+                cs.boot = boot.clone();
+            }
+            self.write_shell(&dc, &place, &cs.feature_env);
+            if !dc.recovery {
+                let env = crate::devcontainer::env_of(&dc, &place, &cs.feature_env);
+                crate::devcontainer::start(&dc, &place, &env, &log)?;
+            }
+            cs.phase = Some(crate::devcontainer::Phase::Started.name().into());
+            cs.at = now();
+            log.line("The codespace is ready.");
+            Ok(())
+        })();
+        if let Err(e) = r {
+            log.line(&e);
+            cs.failed = Some(e.clone());
+            cs.at = now();
+            record(
+                &self.home,
+                json!({ "session": s.session, "devcontainer_failed": e }),
+            );
+        }
+        self.save_codespace(&login, &cs);
+        record(
+            &self.home,
+            json!({ "session": s.session, "devcontainer": cs.phase, "secs": began.elapsed().as_secs() }),
+        );
+    }
+
+    /// What the codespace's login shells source (`devcontainer::shell_script`), from ~/.profile and
+    /// ~/.bashrc, each told once.
+    fn write_shell(
+        &self,
+        dc: &crate::devcontainer::Devcontainer,
+        place: &crate::devcontainer::Place,
+        feature_env: &[(String, String)],
+    ) {
+        let script = place.home.join(".githost").join("devcontainer.sh");
+        if let Some(up) = script.parent() {
+            let _ = std::fs::create_dir_all(up);
+        }
+        let _ = std::fs::write(
+            &script,
+            crate::devcontainer::shell_script(dc, place, feature_env),
+        );
+        let line = format!(
+            "[ -f {0} ] && . {0} # githost codespace\n",
+            quote(&script.display().to_string())
+        );
+        for rc in [".profile", ".bashrc"] {
+            let p = place.home.join(rc);
+            let had = std::fs::read_to_string(&p).unwrap_or_default();
+            if !had.contains("# githost codespace") {
+                let _ = std::fs::write(&p, had + "\n" + &line);
+            }
         }
     }
 
@@ -2759,16 +3045,18 @@ impl Runner {
             // What it says is in the clone's own files (clones::AGAIN, LOST), and the record.
             let _ = self.wake_clones(&s);
         }
-        if b.clones.is_empty() {
-            return;
+        if !b.clones.is_empty() {
+            let env = self.git_as(&s);
+            std::thread::scope(|scope| {
+                for c in &b.clones {
+                    let (s, env) = (&s, &env);
+                    scope.spawn(move || self.clone_behind(s, c, env));
+                }
+            });
         }
-        let env = self.git_as(&s);
-        std::thread::scope(|scope| {
-            for c in &b.clones {
-                let (s, env) = (&s, &env);
-                scope.spawn(move || self.clone_behind(s, c, env));
-            }
-        });
+        if b.devcontainer {
+            self.apply_codespace(&s);
+        }
     }
 
     /// One clone for a running session: into githostd's own folder for the session, then moved
@@ -2967,6 +3255,7 @@ impl Runner {
         })?;
         let r = (|| {
             self.token_for(&session)?;
+            self.keep_devcontainer(job, &workdir);
             let (behind, note) = self.plan_behind(&s, &job.repos)?;
             let l = self.launch(&s, self.telling(&session, self.prompt(job)) + &note)?;
             let native = self.claude.wake(&s.native, &l)?;
@@ -3709,6 +3998,11 @@ impl Runner {
                 if let Some(p) = &s.remote_control_problem {
                     v["remote_control_problem"] = json!(p);
                 }
+                if self.cfg.container.is_some()
+                    && let Some(cs) = self.codespace(&s.agent.login)
+                {
+                    v["devcontainer"] = json!({ "phase": cs.phase, "at": cs.at, "failed": cs.failed, "hash": cs.config.hash, "commit": cs.config.commit, "wait_for": cs.config.wait_for });
+                }
                 v
             })
             .collect();
@@ -4278,6 +4572,33 @@ fn goal_line(g: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_codespace_runs_in_its_goal_repositorys_clone() {
+        let job = |goal: serde_json::Value, urls: &[&str]| -> Job {
+            serde_json::from_value(json!({
+                "id": "j", "kind": "start",
+                "agent": { "login": "o/a", "name": "a", "email": "a@x" },
+                "goal": goal,
+                "repos": urls.iter().map(|u| json!({ "url": u })).collect::<Vec<_>>(),
+            }))
+            .unwrap()
+        };
+        let urls = ["https://h/o/program.git", "https://h/o/app.git"];
+        assert_eq!(
+            goal_dir(&job(json!({ "repo": "o/app" }), &urls)).as_deref(),
+            Some("app")
+        );
+        assert_eq!(
+            goal_dir(&job(json!({ "repo": "o/pp" }), &urls)).as_deref(),
+            Some("program")
+        );
+        assert_eq!(
+            goal_dir(&job(json!(null), &urls)).as_deref(),
+            Some("program")
+        );
+        assert_eq!(goal_dir(&job(json!({ "repo": "o/app" }), &[])), None);
+    }
 
     #[test]
     fn a_goal_line_names_an_issue_a_file_or_words() {
