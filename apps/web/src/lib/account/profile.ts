@@ -527,6 +527,8 @@ function streamShown(
 export interface AgentHalt {
   readonly at: number;
   readonly by: string;
+  /** In the suspender's words: '' when they gave none. */
+  readonly why: string;
   /** From its home; null off the overview, or where its home doesn't answer the viewer. */
   readonly left: {
     /** Every repository it worked in lately answered; otherwise the counts are so far. */
@@ -996,6 +998,7 @@ export async function agentProfile(
         : {
             at: halted.at,
             by: halted.by,
+            why: halted.why,
             left:
               left === null
                 ? null
@@ -1212,9 +1215,11 @@ export type AgentAct =
       readonly goal: Goal | null;
       readonly message: string | null;
     }
-  /** Stop the agent, with a session or without: from its next request it can't change anything. */
-  | { readonly kind: "stop" }
-  /** Let a stopped agent work again without starting a session, as one working outside githost. */
+  /** End its live session, and only that: it isn't suspended. */
+  | { readonly kind: "end" }
+  /** Suspend the agent, with a session or without: from its next request it can't change anything. */
+  | { readonly kind: "suspend"; readonly why: string | null }
+  /** Lift its suspension, starting no session. */
   | { readonly kind: "lift" }
   /** Its tokens that ended, or end last, go on until then: its owner, signed in. */
   | { readonly kind: "carry"; readonly until: number }
@@ -1279,14 +1284,19 @@ export async function agentAct(
         }),
       );
       return none;
-    case "stop": {
-      const r = await onAccount(s, "auth stop agent", (a) =>
-        SessionClient.stopAgent(a, ref, { why: null }),
+    case "end":
+      await onAccount(s, "auth stop session", (a) =>
+        SessionClient.stopSession(a, ref),
+      );
+      return none;
+    case "suspend": {
+      const r = await onAccount(s, "auth suspend agent", (a) =>
+        SessionClient.stopAgent(a, ref, { why: act.why }),
       );
       return { resumed: false, session: r.session?.id ?? null };
     }
     case "lift":
-      await onAccount(s, "auth lift stop", (a) =>
+      await onAccount(s, "auth lift suspension", (a) =>
         SessionClient.liftStop(a, ref),
       );
       return none;

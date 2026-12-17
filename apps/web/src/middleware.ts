@@ -1,14 +1,19 @@
 import { defineMiddleware } from "astro:middleware";
+import { verifiable } from "@githost/auth/credential";
+import { HttpError } from "@githost/lib/http-error";
 import { count as countUnread } from "@githost/repo/inbox";
-import { BUDGET, Budget } from "./lib/budget";
+import { BUDGET, Budget, serverTiming } from "./lib/budget";
+import type { Env } from "./cloudflare";
 import { api } from "./lib/api";
 import {
   addressKey,
   chargeAddress,
   identify,
   tokenOf,
+  type Identity,
 } from "./lib/services/identity";
 import { services } from "./lib/services/request";
+import { timedEnv } from "./lib/services/timed";
 import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
@@ -33,6 +38,8 @@ import {
   HOST_SESSION_COOKIE,
   SESSION_COOKIE,
   deleteSessionCookie,
+  sessionCookieCounts,
+  sessionLine,
 } from "./lib/session-cookie";
 // The sign-in pages (auth's own /signin/* endpoints redirect to them), including a new person
 // choosing a username and the first-admin claim, and the status pages a page rewrites to (a
@@ -139,6 +146,7 @@ async function signImages(res: Response): Promise<Response> {
 const over = new Map<string, number>();
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
+  const began = Date.now();
   // An outside image from rendered Markdown (lib/image-proxy/serve.ts): no session, no page view,
   // its own few subrequests, and nothing of the viewer's goes out with it.
   if (ctx.url.pathname.startsWith(PROXY_PREFIX)) {
@@ -179,6 +187,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // and past the budget the page fails (in every mode: no UI page needs more).
   const budget = new Budget(BUDGET, true);
   budget.label = `UI ${ctx.url.pathname}`;
+  // The page's bindings, each call timed into its budget for the Server-Timing header.
+  let timedBound: Promise<Env> | undefined;
+  const pageEnv = (): Promise<Env> =>
+    (timedBound ??= boundEnv().then((e) => timedEnv(e, budget)));
   // Read-your-writes across a redirect: the browser's bookmark goes on every directory read, and a
   // render that wrote hands the new one back (lib/bookmark.ts).
   const bookmarks = new Bookmarks(
@@ -240,7 +252,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // page renders, the 429 page included.
   const setServices = (): void => {
     ctx.locals.services = services({
-      env: boundEnv,
+      env: pageEnv,
       seal,
       viewerId,
       rid,
@@ -273,21 +285,49 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   };
   if (credential !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
-    const id = await identify(
-      {
-        cookie: credential,
-        ip,
-        method: ctx.request.method,
-        rid,
-        token: bearer !== null,
-      },
-      {
-        AccountDomain: env.AccountDomain,
-        AnonLimiter: env.AnonLimiter,
-        spend: (what) => budget.spend(what),
-        now: Date.now(),
-        over,
-      },
+    // One line per session check, accepted or not (lib/session-cookie.ts): the only record of why
+    // a page asked someone to sign in.
+    const logSession = (outcome: string, drop: boolean): void => {
+      if (bearer !== null) return;
+      console.log(
+        sessionLine({
+          cookies: sessionCookieCounts(ctx.request.headers.get("cookie")),
+          account: verifiable(credential)?.accountId ?? null,
+          outcome,
+          drop,
+          method: ctx.request.method,
+          rid,
+        }),
+      );
+    };
+    let id: Identity;
+    try {
+      id = await identify(
+        {
+          cookie: credential,
+          ip,
+          method: ctx.request.method,
+          rid,
+          token: bearer !== null,
+        },
+        {
+          AccountDomain: env.AccountDomain,
+          AnonLimiter: env.AnonLimiter,
+          spend: (what) => budget.spend(what),
+          now: Date.now(),
+          over,
+        },
+      );
+    } catch (e) {
+      logSession(
+        `threw ${e instanceof HttpError ? String(e.status) : "error"}`,
+        false,
+      );
+      throw e;
+    }
+    logSession(
+      id.kind === "limited" ? `limited by ${id.by}` : id.kind,
+      id.kind === "anonymous" && id.dropCookie && !download,
     );
     if (id.kind === "limited") {
       // The 429 page renders the header, which reads services: they exist, with no viewer.
@@ -509,6 +549,11 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       : null;
   if (flashed !== null) res.headers.append("set-cookie", flashed);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
+  // What the page waited on, to its headers: read in the viewer's own devtools.
+  res.headers.set(
+    "server-timing",
+    serverTiming(Date.now() - began, budget.took),
+  );
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   res.headers.set("x-frame-options", "DENY");

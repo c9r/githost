@@ -61,7 +61,7 @@ const { id, user, at, verb = "commented", body, html, reactions, target, canReac
 const credited = imported === undefined ? null : ({
   push: "which they pushed themselves.",
   mapped: "credited by the owner's identity mapping at",
-  placeholder: "an identity from before githost.",
+  placeholder: "credited to an identity from before githost.",
   ghost: "which githost can't tie to an account.",
 } as const)[imported.from.credit];
 // "and asked builder-7 and scout to look now": what its author did (lib/reach.ts markWords).
@@ -158,6 +158,12 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   /* The head's links are 24px targets: a narrow head wraps the time under the name, and two 21px
      lines stacked put the targets too close (WCAG 2.5.8). */
   .comment-who :global(.who > a), .comment-verb a { display: inline-block; line-height: 24px; }
+  /* A byline's agent login stays whole ("prod-budget", never "prod-" over "budget"): where the head
+     runs out, the agent Label wraps after the name instead (#68). The byline shows the agent by its
+     short name, so it fits; one wider than the head still ends in the global ellipsis, the link's
+     title whole. */
+  .comment-who :global(.who) { flex-wrap: wrap; }
+  .comment-who :global(.who.who-agent > a) { white-space: nowrap; overflow-wrap: normal; }
   .comment-body { display: flex; flex-direction: column; gap: var(--gap-rows); font-size: var(--text-body); line-height: var(--lh-body); }
   /* A bare verdict: a row, its line centered, its mark centered beside it. */
   .comment-bare { align-items: center; }

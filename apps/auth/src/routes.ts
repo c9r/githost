@@ -727,6 +727,42 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Read at the agent (GET /session/ends, 1). With a message call in the body ({call}), the agent asks the budget it spends from instead (POST /budget/ask, 1): `ended` once it was stopped or retired, `budget` when nothing is left, else `budgetId`, the budget that takes what the call costs (POST /usage/claude).",
   },
   {
+    aspect: "claude",
+    method: "POST",
+    path: "/claude-login",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "The owner's claude.ai sign-in (sealed to the engine), for the engine's claim for one opted-in agent's container, once per container start ({seed, boot}), with a 5-minute lease: {kind: given, box, generation, until}. The agent's standing is read at it (GET /session/ends, 1): its own account's, live, a container runner, not stopped or retired, Remote Control on. {kind: held, until} while another container start holds it, the same agent's included (never who); {kind: refused} otherwise, or for a boot given it already. A new CLAUDE_LOGIN (seed's digest) re-seeds first: the pair replaced, a new generation, the lease let go.",
+  },
+  {
+    aspect: "claude",
+    method: "PUT",
+    path: "/claude-login",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "A refreshed pair from the container start holding `generation`'s lease ({seed, boot, generation, box, expiresAt}), kept only if it expires later; the lease renewed: {kind: held, until, kept}. Standing as POST /claude-login (GET /session/ends, 1). {kind: lost} when the caller doesn't hold that generation's lease; {kind: refused} when it may not hold the sign-in, which lets its lease go.",
+  },
+  {
+    aspect: "claude",
+    method: "POST",
+    path: "/claude-login/lease",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "The container start holding `generation`'s lease, still there ({seed, boot, generation}): its lease renewed, {kind: held, until, kept: false}. Standing as POST /claude-login (GET /session/ends, 1), so a stop or Remote Control turned off cuts the holder here: {kind: refused}, its lease let go. {kind: lost} after a re-seed or once another agent took the lapsed lease.",
+  },
+  {
+    aspect: "claude",
+    method: "DELETE",
+    path: "/claude-login/lease",
+    accepts: [service(["engine"], "container")],
+    subrequests: 0,
+    summary:
+      "The container start in the body ({boot}) of the agent the engine's claim names lets go of the sign-in's lease, if it holds it; 204 either way.",
+  },
+  {
     aspect: "runner",
     method: "POST",
     path: "/runners/pick",
@@ -740,7 +776,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 15,
+    subrequests: 14,
     summary:
       "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A suspended agent isn't started (409 suspended): its suspension is lifted first (DELETE /stop). The owner's /runners/pick (1), which keeps a computer to whoever registered it and its list. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and whether the starter may have a role's guide is asked on their seal (the directory 1, the Repo's GET /record/guide/check 1, which reads no file; 422 no-role). Recorded as starting and answered 202, `pending` the guide and the runner: the agent's own queue reads the guide and queues RunnerQueue's job (session/prepare), and a start it can't finish within ten minutes, or that's refused for good, ends `failed: …`. The same start asked again by the same caller while its session is live answers it, 200; another is 409 busy. An agent with no budget of its own isn't started while the one it spends from is spent (POST /budget/below/ask there, 1, and 1 for each it's passed on to).",
   },
@@ -750,7 +786,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,
-    summary: "Stop the agent by its session (404 without one): as PUT /stop.",
+    summary:
+      "End the agent's session, and only that (404 no-session without one): whoever may suspend it. Its runner's stop job (1) pushes its work and ends it; its owner's list hears (1). The agent isn't suspended: its other tokens go on, and the agents it made stay its own.",
   },
   {
     aspect: "stop",
@@ -759,7 +796,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,
     summary:
-      "Stop the agent, with a session or without one (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's started again every token of its own may read and save its work, and nothing else. Its grant version and the stop reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1). The agents it made pass up to its creator, from its `tree/step` saga; starting it again doesn't bring them back.",
+      "Suspend the agent, with a session or without one, saying who, when and why (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's lifted (DELETE /stop) every token of its own may read and save its work, and nothing else, and it isn't started. Its grant version and the suspension reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1) for a session it has. The agents it made stay its own.",
   },
   {
     aspect: "session",
@@ -777,7 +814,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 3,
     summary:
-      "Lift the agent's stop without starting a session, for one working outside githost: whoever may start it again (403 stopped), as POST /session judges it (2). It reaches its home Tenant (1) before this answers.",
+      "Lift the agent's suspension, starting no session: whoever suspended it, or someone level with them or above (403 stopped), as StopOps.requireMayLift judges it (2). It reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "session",
@@ -1374,6 +1411,13 @@ const CONSUMERS: readonly Consumer[] = [
     subrequestsPerMessage: 2,
     summary:
       "A repository's mod asked to start an agent: its Account starts it or says why not, and the answer goes back to the repository's hook run.",
+  },
+  {
+    queue: "githost-credential-leaked",
+    maxBatchSize: 10,
+    subrequestsPerMessage: 1,
+    summary:
+      "githost tokens a refused push held: their holder's Account ends each live credential a hash names, once, and tells its people where.",
   },
   {
     queue: "githost-usage-notice",

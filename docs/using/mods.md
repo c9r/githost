@@ -196,10 +196,9 @@ an issue, `"issues.labeled"` that one.
   ```
 
   A hook notifies at most 5 times a run, so tell the newest five, or gather the rest in one notice.
-  githost's own repository runs this as its `mainMoved` mod, in its
-  [`.githost/register.ts`](https://githost.ai/githost/githost/blob/main/.githost/register.ts): it
-  groups the work by person, names four of them with their branches, and tells everyone past them
-  in one shared notice.
+  It earns its place where work lands by hand. Where every landing already goes through a queue that
+  merges the default branch in and checks again (githost's own repository does this), the notice
+  only repeats what the queue is about to do. Don't run both.
 
 - **Saved work sets nothing off:** a push to `ended/…`, where a stopped agent's unfinished work is kept.
 - **A draft release is heard only while whoever landed `register.ts` can write here,** since

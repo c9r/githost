@@ -1,5 +1,6 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
+import * as Ending from "@githost/auth/ending";
 import { ApiError, type Api } from "./api";
 import type { LedgerEntry, LedgerState } from "./ledger.ts";
 import { issuePath } from "./format";
@@ -69,6 +70,10 @@ export interface AgentSession {
   freshWhy: string | null;
   /** What its runner kept of its work when it ended, repository by repository; null before an end. */
   kept: Kept[] | null;
+  /** It runs under Remote Control: its runner has said its link. */
+  remoteControl: boolean;
+  /** Its claude.ai/code link, given only to the person whose Claude login it runs on; null otherwise. */
+  remoteControlUrl: string | null;
 }
 
 /** One repository's work at a session's end, as its runner kept it (or couldn't). */
@@ -341,7 +346,17 @@ export function sessionOf(s: Json): AgentSession {
     resumed: typeof s.resumed === "boolean" ? s.resumed : null,
     freshWhy: str(s.fresh_why),
     kept: keptListOf(s.kept),
+    remoteControl: s.remote_control === true,
+    remoteControlUrl: remoteControlUrlOf(s.remote_control_url),
   };
+}
+
+/** A Remote Control link as Claude Code prints it, or null: nothing else becomes a link on the page. */
+export function remoteControlUrlOf(v: unknown): string | null {
+  return typeof v === "string" &&
+    /^https:\/\/claude\.ai\/code\/[A-Za-z0-9_-]{1,200}$/.test(v)
+    ? v
+    : null;
 }
 
 export function roleOf(v: unknown): Role | null {
@@ -708,21 +723,21 @@ export function shownState(s: AgentSession, budget?: Budget | null): string {
 }
 
 /**
- * How it ended, in words: "Stopped by ines", "Renewed by ines", "Retired", "Failed to start: …".
+ * How it ended, in a person's words (@githost/auth/ending): "Stopped by ines", "Lost contact with
+ * its machine", "Couldn't fetch its repository". Never the runner's text: that's `endedDetail`.
  * `renewedBy`: who started the session that renewed it (its newer session's started_by).
  */
 export function endedWords(s: AgentSession, renewedBy: string | null): string {
-  const why = s.endedWhy ?? "";
-  const by = (who: string | null) =>
-    who !== null && who !== "" ? ` by ${who}` : "";
-  if (why === "stopped") return `Stopped${by(s.endedBy)}`;
-  if (why.startsWith("stopped, not confirmed"))
-    return `Stopped${by(s.endedBy)}, but its runner never confirmed it`;
-  if (why === "renewed") return `Renewed${by(renewedBy ?? s.endedBy)}`;
-  if (why === "retired") return `Retired${by(s.endedBy)}`;
-  if (why.startsWith("failed")) return "Failed to start";
-  if (why === "") return "Ended";
-  return `Ended on the runner: ${why.replace(/^ended on the runner:?\s*/, "") !== "" ? why.replace(/^ended on the runner:?\s*/, "") : "no reason given"}`;
+  const e = Ending.endingOf({
+    state: "ended",
+    endedWhy: s.endedWhy,
+    wakeRefused: null,
+    waitsUntil: null,
+    exhausted: false,
+    by: renewedBy ?? s.endedBy,
+  });
+  const why = e?.why ?? "ended";
+  return why.charAt(0).toUpperCase() + why.slice(1);
 }
 
 /** Bytes in words: "182 GB", "412 MB". */
@@ -802,10 +817,17 @@ export async function runnersPost(
   }
 }
 
-/** Why a start failed, in the runner's words ("claude: not logged in on this machine"), or null. */
-export function failedWhy(s: AgentSession): string | null {
-  const why = s.endedWhy ?? "";
-  if (!why.startsWith("failed")) return null;
-  const rest = why.replace(/^failed:?\s*/, "");
-  return rest === "" ? null : rest;
+/** What its machine said of how it ended, for whoever asks; null when it said nothing more. */
+export function endedDetail(s: AgentSession): string | null {
+  if (s.state !== "ended") return null;
+  return (
+    Ending.endingOf({
+      state: "ended",
+      endedWhy: s.endedWhy,
+      wakeRefused: null,
+      waitsUntil: null,
+      exhausted: false,
+      by: s.endedBy,
+    })?.detail ?? null
+  );
 }

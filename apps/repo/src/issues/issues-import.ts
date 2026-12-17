@@ -17,6 +17,11 @@
 // - Nothing is announced: no subscription, notification, webhook or feed entry. An assignee is
 //   history, as the file named them, and nobody is asked to act.
 //
+// A file the record reads from a project's own branch is imported from there, from the tip pinned
+// when the issue is made. A later merge of that branch into main keeps the issue one, under its
+// number (tested). That such a merge isn't announced as a new issue file is not tested: if one ever
+// is, the fix is in the record's events path, not here.
+//
 // Idempotent by number: importing a file already imported answers the issue and writes nothing.
 // Only a repository admin may import. Bounds: can() 1, then for a file not yet imported its history
 // (1 engine read) and its comment folder's (1, when it has comments), its text when it was added
@@ -29,6 +34,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import { parse as parseYaml } from "yaml";
 import * as AuditActs from "../audit/audit-acts.ts";
 import { codeGrant } from "../code/code-ops.ts";
+import { noreplyHost } from "../merge/merge-path.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordOps from "../record/record-ops.ts";
 import * as RecordPeople from "../record/record-people.ts";
@@ -52,6 +58,9 @@ const GHOST: Repo.Actor = { accountId: 0, ownerId: null };
 
 /** githost's noreply address with its account id: `<id>+<login>@noreply.<host>`. */
 const NOREPLY_ID = /^(\d+)\+[^@\s]+@(?:users\.)?noreply\.[^@\s]+$/i;
+
+/** A noreply address as a mapping key, lowercased: its account id, its login and its host. */
+const NOREPLY_KEY = /^(\d+)\+([^@\s]+)@noreply\.([^@\s]+)$/;
 
 const fail = (status: number, type: string, message: string): never => {
   throw new HttpError({ status, type, message });
@@ -231,13 +240,25 @@ async function placeholdersOf(
   return { ownerId, to, before };
 }
 
-/** The default branch's tip. */
-function tipOf(context: Repo.Context): string {
+/**
+ * The tip of `branch` (a short name, as the record names a project's own branch), or of the default
+ * branch for null. The branch is only ever the record's for the path, never the caller's.
+ */
+function tipOf(context: Repo.Context, branch: string | null): string {
   const { sql, entity } = context;
-  const head = RefsSql.selectHead(sql, entity.defaultBranch);
-  const tip = head === undefined ? undefined : RefsSql.select(sql, head)?.oid;
+  const ref =
+    branch === null
+      ? RefsSql.selectHead(sql, entity.defaultBranch)
+      : "refs/heads/" + branch;
+  const tip = ref === undefined ? undefined : RefsSql.select(sql, ref)?.oid;
   if (tip === undefined)
-    return fail(404, "not-found", "the repository has no default branch");
+    return fail(
+      404,
+      "not-found",
+      branch === null
+        ? "the repository has no default branch"
+        : "no branch " + branch,
+    );
   return tip;
 }
 
@@ -316,11 +337,14 @@ async function mappingOf(
         String(DirectoryPort.MAX_OWNER_NAMES) +
         " identities",
     );
+  // Live and retired agents alike (codeOwners reads retired ones too): a retired agent is still
+  // credited for its own words (product-head, rev-auth), and its login is never anyone else's.
   const found = await ports.directory.codeOwners(
     entity.ownerId,
     pairs.map(([, name]) => name),
   );
   const owner = found.owner?.login.toLowerCase();
+  const host = noreplyHost(context.env.PUBLIC_ORIGIN);
   const to = new Map<string, Repo.Actor>();
   for (const [email, name] of pairs) {
     const account = found.ids.get(name);
@@ -332,9 +356,75 @@ async function mappingOf(
       return refuse(
         "maps " + email + " to " + name + ", which isn't this owner's agent",
       );
+    // A githost noreply address names its account by construction: the mapping may say it's that
+    // account only, by id and by login (`owner.name` for an agent), never another's (rev-auth). It's
+    // how an owner speaks for its agents' own commits that someone else pushed, as a history push is.
+    // Only this deployment's own: another host's noreply (GitHub's) is an ordinary email to map.
+    const noreply = NOREPLY_KEY.exec(email);
+    if (
+      noreply !== null &&
+      noreply[3] === host &&
+      (Number(noreply[1]) !== account || noreply[2] !== name.replace("/", "."))
+    )
+      return refuse(
+        "maps " +
+          email +
+          " to " +
+          name +
+          ", which isn't the account that address names",
+      );
     to.set(email, { accountId: account, ownerId: entity.ownerId });
   }
   return { sha: last.oid, by, cutoff: push.at, to };
+}
+
+/**
+ * The commit that added a comment file, among those the engine walked for its folder, and who the
+ * record says wrote it. The record's own commit when the walk has it; otherwise (a history push gave
+ * the commit a new sha the record hasn't caught up with) the one walked commit by the same author name
+ * at the same time, or none. Only the commit found is credited, by its own author and push: the
+ * record's signer is never a credit, only the identity a ghost part keeps, as `name`.
+ */
+function commentCommit(
+  commits: ReadonlyMap<string, CodeEngineCommit>,
+  c: RecordSql.ListedRow,
+): [string | null, string] {
+  const who = whoOf(c.added_by);
+  return [found(commits, c.added_sha, who, c.added_at), who];
+}
+
+/** `sha` when the walk has it, else the one walked commit by `name` at `at`, else none. */
+function found(
+  commits: ReadonlyMap<string, CodeEngineCommit>,
+  sha: string | null,
+  name: string,
+  at: number | null,
+): string | null {
+  if (sha !== null && commits.has(sha)) return sha;
+  const same =
+    at === null || name === ""
+      ? []
+      : [...commits.values()].filter(
+          (k) => k.author.at === at && k.author.name === name,
+        );
+  return same.length === 1 ? (same[0]?.oid ?? null) : null;
+}
+
+/** The git name of the record's signer (stored as JSON `{accountId, name}`), or "" for none. */
+function whoOf(stored: string | null): string {
+  if (stored === null) return "";
+  let v: unknown;
+  try {
+    v = JSON.parse(stored);
+  } catch {
+    return stored;
+  }
+  return typeof v === "object" &&
+    v !== null &&
+    "name" in v &&
+    typeof v.name === "string"
+    ? v.name
+    : "";
 }
 
 /** The engine's history of `path` from the default branch's tip, oldest last. */
@@ -381,8 +471,8 @@ async function readFile(
   path: string,
   title: string,
   comments: number,
+  tip: string,
 ): Promise<Read> {
-  const tip = tipOf(context);
   const own = await historyOf(context, tip, path);
   const folder =
     comments === 0
@@ -438,16 +528,16 @@ async function importIssue(
   // Imported already: walk its next commit, or answer it as it is when the walk is done.
   const walk = IssuesImportSql.selectWalk(sql, path);
   if (walk !== undefined) {
-    const outcome = walk.done ? "done" : await step(access, path, walk, now);
+    const outcome = walk.done
+      ? await again(access, path, walk, now)
+      : await step(access, path, walk, now);
     return { issue: IssuesOps.mustIssue(access, walk.number), outcome };
   }
   const row = RecordSql.selectListed(sql, path);
-  if (row === undefined || row.kind !== "issue" || row.branch !== null)
-    return fail(
-      404,
-      "not-found",
-      path + " is no issue file on the default branch",
-    );
+  // The record's own reading of the path: the default branch, or the project's own branch it reads
+  // that project's issues from (`branch: project/{name}`). Nobody else picks the branch.
+  if (row === undefined || row.kind !== "issue")
+    return fail(404, "not-found", path + " is no issue file the record reads");
   const comments = RecordSql.selectComments(sql, path, MAX_IMPORT_COMMENTS + 1);
   if (comments.length > MAX_IMPORT_COMMENTS)
     fail(
@@ -455,8 +545,16 @@ async function importIssue(
       "too-large",
       path + " has more than " + String(MAX_IMPORT_COMMENTS) + " comments",
     );
-  const read = await readFile(context, path, row.title, comments.length);
-  const mapping = await mappingOf(access, tipOf(context));
+  // Pinned: every later step walks from this commit, never from the branch's tip as it moves.
+  const pinned = tipOf(context, row.branch);
+  const read = await readFile(
+    context,
+    path,
+    row.title,
+    comments.length,
+    pinned,
+  );
+  const mapping = await mappingOf(access, tipOf(context, null));
   const placeholders = await placeholdersOf(
     context,
     read.commits.values(),
@@ -535,6 +633,7 @@ async function importIssue(
       path,
       acting.actor.accountId,
       now,
+      pinned,
     );
     IssuesImportSql.updateWalk(sql, number, read.opening.oid, false, []);
     const credited: Credited[] = [];
@@ -574,7 +673,7 @@ async function importIssue(
     }
 
     for (const c of comments) {
-      const by = credit(c.added_sha, c.added_by ?? "");
+      const by = credit(...commentCommit(read.commits, c));
       const id = IssuesImportSql.insertComment(
         sql,
         number,
@@ -645,7 +744,7 @@ async function importIssue(
 /** What an import call did: made the issue, walked one more commit of its file, or found it done. */
 interface Imported {
   readonly issue: Issues.Val;
-  readonly outcome: "made" | "walked" | "done";
+  readonly outcome: "made" | "walked" | "done" | "recredited";
 }
 
 /** Someone credited by a commit, as the versions table names who made a change; no act of theirs here. */
@@ -677,7 +776,8 @@ async function step(
   const issue = IssuesSql.selectRow(sql, walk.number);
   if (issue === undefined)
     return fail(404, "not-found", "no issue " + String(walk.number));
-  const tip = tipOf(context);
+  // The commit pinned when the import began (an import from before 0020 was the default branch's).
+  const tip = walk.tip ?? tipOf(context, null);
   const oldestFirst = (await historyOf(context, tip, path)).toReversed();
   const at =
     walk.walked === null
@@ -693,7 +793,10 @@ async function step(
         ", where its import stood",
     );
   const next = oldestFirst[at + 1];
-  const mapping = next === undefined ? undefined : await mappingOf(access, tip);
+  const mapping =
+    next === undefined
+      ? undefined
+      : await mappingOf(access, tipOf(context, null));
   const placeholders = await placeholdersOf(
     context,
     next === undefined ? [] : [next],
@@ -787,6 +890,121 @@ async function step(
     }
     IssuesImportSql.updateWalk(sql, walk.number, next.oid, false, peeled);
     return "walked";
+  });
+}
+
+/**
+ * An import done, credited again by the same rules from the same pinned commit (product-head,
+ * rev-auth): what a fresh import would credit each part now, with the mapping as it stands. Only who
+ * each part is credited to changes, its actor and its credit row; never a number, a body, a part or
+ * its order, and nothing at all when every credit is as it was. Each change is in the audit entry,
+ * before and after. Bounds: can() 1, the file's history 1 and its comments' 1, the mapping ≤ 4,
+ * placeholders 1: 8 subrequests.
+ */
+async function again(
+  access: Repo.ContextAccess,
+  path: string,
+  walk: IssuesImportSql.Walk,
+  now: number,
+): Promise<"done" | "recredited"> {
+  const { context } = access;
+  const { sql } = context;
+  const stored = IssuesImportSql.selectStoredCredits(sql, walk.number);
+  const tip = walk.tip ?? tipOf(context, null);
+  const own = await historyOf(context, tip, path);
+  const folder = stored.some((c) => c.part.startsWith("comment/"))
+    ? await historyOf(context, tip, path.replace(/\.md$/, ""))
+    : [];
+  const commits = new Map<string, CodeEngineCommit>();
+  for (const c of [...own, ...folder]) commits.set(c.oid, c);
+  const mapping = await mappingOf(access, tipOf(context, null));
+  const placeholders = await placeholdersOf(context, commits.values(), walk.at);
+  return AuditActs.byCaller(access, { now }, () => {
+    const credit = creditor(sql, commits, mapping, placeholders);
+    const changes: {
+      readonly part: string;
+      readonly before: IssuesImportSql.StoredCredit;
+      readonly after: Credited;
+    }[] = [];
+    let closer:
+      | { readonly id: number; readonly by: Credited; readonly was: number }
+      | undefined;
+    // Read again inside: another call may have credited it while this one read the engine.
+    for (const was of IssuesImportSql.selectStoredCredits(sql, walk.number)) {
+      // A comment's commit a history push replaced is found as the import finds it.
+      const name = whoOf(was.source);
+      const sha = was.part.startsWith("comment/")
+        ? found(commits, was.sha, name, was.at)
+        : was.sha;
+      const by = credit(sha, sha === null || !commits.has(sha) ? name : "");
+      // The record's signer never stands as a ghost's identity, only its name; another part's
+      // commit gone from the walk keeps the credit row's own.
+      const is =
+        sha === null || commits.has(sha)
+          ? by
+          : {
+              ...by,
+              sha: was.sha,
+              source: was.part.startsWith("comment/") ? name : was.source,
+            };
+      const someone = is.credit !== "ghost" ? is.actor.accountId : null;
+      // Ghost is account 0 on an issue or comment, none on an event or version: either is nobody.
+      const held = was.accountId === 0 ? null : was.accountId;
+      if (was.event === "closed") {
+        const id = Number(was.part.slice("event/".length));
+        if (closer === undefined || id > closer.id)
+          closer = { id, by: is, was: held ?? 0 };
+      }
+      if (
+        is.credit === was.credit &&
+        is.sha === was.sha &&
+        is.source === was.source &&
+        is.mappedIn === was.mappedIn &&
+        someone === held
+      )
+        continue;
+      IssuesImportSql.recredit(sql, walk.number, was.part, is.actor, is);
+      changes.push({ part: was.part, before: was, after: is });
+    }
+    if (changes.length === 0) return "done";
+    // Who closed it, only while its latest close is that imported one and still names who the import
+    // said: a close since (a native act) is never moved (projects-ux, rev-auth).
+    if (closer !== undefined && changes.some((c) => c.after === closer.by))
+      IssuesImportSql.setClosedBy(
+        sql,
+        walk.number,
+        closer.id,
+        closer.was,
+        closer.by.actor,
+      );
+    AuditSql.entry(sql, {
+      what: "import",
+      who: null,
+      on: { kind: "repository", id: context.entity.repoId },
+      before: {
+        number: walk.number,
+        credits: changes.map((c) => ({
+          part: c.part,
+          credit: c.before.credit,
+          account: c.before.accountId,
+          sha: c.before.sha,
+        })),
+      },
+      after: {
+        number: walk.number,
+        step: "recredited",
+        mapping: mapping?.sha ?? null,
+        mappedBy: mapping?.by ?? null,
+        mappedBefore: mapping?.cutoff ?? null,
+        credits: changes.map((c) => ({
+          part: c.part,
+          credit: c.after.credit,
+          account: c.after.credit !== "ghost" ? c.after.actor.accountId : null,
+          sha: c.after.sha,
+        })),
+      },
+    });
+    return "recredited";
   });
 }
 

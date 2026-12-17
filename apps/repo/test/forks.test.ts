@@ -9,6 +9,7 @@ import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
   DurableObjectStub,
+  SqlStorage,
 } from "@cloudflare/workers-types";
 import { describe, expect, it, vi } from "vitest";
 import * as Queue from "@githost/lib/queue";
@@ -18,6 +19,7 @@ import type * as Forks from "../src/forks/forks.ts";
 import * as ForksAdopt from "../src/forks/forks-adopt.ts";
 import * as ForksOps from "../src/forks/forks-ops.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
+import * as GitSql from "../src/git/git-sql.ts";
 import type { NetworkDomain } from "../src/network/network-domain.ts";
 import * as PacksActor from "../src/packs/packs-actor.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
@@ -230,6 +232,17 @@ async function borrows(networkId: number): Promise<string[]> {
 
 const isCreated = (v: unknown): v is Forks.Created =>
   typeof v === "object" && v !== null && "networkId" in v;
+
+/** Whether a repository advertises pull `number`'s head, as upload-pack's refs say it. */
+function advertisesPull(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): boolean {
+  return GitSql.selectAdvertised(sql, repoId, undefined, false).some(
+    (r) => r.name === `refs/pull/${String(number)}/head`,
+  );
+}
 
 describe("forks", () => {
   it("forks a repository: its refs and packs lent, the ledger told, the rest of its refs copied", async () => {
@@ -1930,11 +1943,22 @@ describe("forks", () => {
         if (context === undefined) throw new Error("no parent");
         return {
           goneAt: PullsSql.selectRow(context.sql, number)?.headGoneAt ?? null,
+          advertised: advertisesPull(context.sql, parentId, number),
           keys: (await codeGrant(context, null, "code", number)).scope.keys,
+          deletedBy: context.sql
+            .exec<{ actor: number | null }>(
+              "SELECT actor_id AS actor FROM issue_events WHERE number = ? AND json_extract(data, '$.event') = 'head_ref_deleted'",
+              number,
+            )
+            .toArray(),
         };
       },
     );
     expect(gone.goneAt).not.toBeNull();
+    // The public head's packs are listed here now, so refs/pull/<n>/head is said still (githost#18).
+    expect(gone.advertised).toBe(true);
+    // The timeline's head_ref_deleted names who deleted the fork (githost#18).
+    expect(gone.deletedBy).toEqual([{ actor: 4303 }]);
     expect(gone.keys).toEqual([parentPack, forkPack]);
     expect(await borrows(parentId)).toContain(
       `${forkPack}@${String(parentId)}`,
@@ -2073,6 +2097,7 @@ describe("forks", () => {
               }),
             ),
             false,
+            null,
             Date.now(),
           ),
         ).toEqual({ marked: 1, more: false });
@@ -2080,6 +2105,8 @@ describe("forks", () => {
           parentPack,
           sharedPack,
         ]);
+        // Not here yet, so not said: git would ask for a commit this repository can't serve.
+        expect(advertisesPull(context.sql, parentId, number)).toBe(false);
         // The adopt chain: the pull, then a release for each owner; the borrow before them.
         for (let i = 0; i < 5; i++) {
           const [row] = context.sql
@@ -2099,6 +2126,8 @@ describe("forks", () => {
           );
         }
         const keys = PacksSql.select(context.sql).map((p) => p.key);
+        // Adopted: the head is this repository's own, and refs/pull/<n>/head is said again.
+        expect(advertisesPull(context.sql, parentId, number)).toBe(true);
         instance.ports = real;
         instance.context = undefined;
         return keys;
@@ -2274,6 +2303,7 @@ describe("forks", () => {
                 },
               ],
               false,
+              null,
               Date.now(),
             ),
           ).toEqual({ marked: 1, more: false });
@@ -2299,6 +2329,8 @@ describe("forks", () => {
             );
           }
           const keys = PacksSql.select(context.sql).map((p) => p.key);
+          // Not adopted, so never this repository's own: its ref stays unsaid.
+          expect(advertisesPull(context.sql, parentId, number)).toBe(false);
           instance.ports = real;
           instance.context = undefined;
           return keys;

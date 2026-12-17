@@ -453,7 +453,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <CommitTable repo={repo} commits={commits} caption="CommitTable: same pusher and author, a claimed author, and a commit within a push" />
       </Specimen>
       <Specimen title="RoadmapLayout" note="a Project view's roadmap: rows in the view's groups, bars from its start to its target field (dates or iterations), one date as a day, undated rows set dates on their track; Date fields, Markers, Zoom, Today; milestone, iteration and date markers; an agenda below 720px" wide scope="rm">
-        <RoadmapLayout project={roadmap.read.project} view={roadmap.read.view} read={roadmap.read} href={roadmapHref} can={{ write: true, admin: false }} gap={undefined} today={new Date(now).toISOString().slice(0, 10)} />
+        <RoadmapLayout project={roadmap.read.project} view={roadmap.read.view} read={roadmap.read} href={roadmapHref} can={{ write: true, admin: false }} gap={undefined} marked={undefined} today={new Date(now).toISOString().slice(0, 10)} />
       </Specimen>
       <Specimen title="Facts and inline values" note="dl.facts; Time (absolute in its title), Oid, Ref (middle-shortened), the kind, a diff stat">
         <dl class="facts">

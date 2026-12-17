@@ -13,7 +13,8 @@ import type {
   Granted,
   HookChanges,
 } from "@githost/engine/contract";
-import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import { describe, expect, it, vi } from "vitest";
 import { HttpError } from "@githost/lib/http-error";
 import { BRANCH_LOCKED } from "../src/repo/can.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
@@ -1421,6 +1422,49 @@ describe("MergePath", () => {
       login: "queuer",
       reason: "queue",
     });
+  });
+
+  it("a queue's landing arms its closing range as the act that enqueued it, its credential too (githost#58)", async () => {
+    const land = (paths: Acts.Credential["paths"]) =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged(), {
+          ...CLEAN,
+          paths: { paths: ["team/a.md"], truncated: false },
+        });
+        const n = openPull(w.access);
+        const by = actOf(OWNER);
+        const ask = {
+          number: n,
+          base: "main",
+          head: B,
+          groupBase: A,
+          groupHead: C,
+          method: "merge" as const,
+          enqueuer: { accountId: OWNER, ownerId: null },
+          by: { ...by, credential: { ...by.credential, paths } },
+        };
+        const verdict = await MergePath.queuePrepareLand(w.access, ask);
+        const landed = MergePath.queueApplyLand(w.access, ask);
+        const { sql } = w.access.context;
+        return {
+          verdict: verdict.ok,
+          landed,
+          ranges: sql
+            .exec<{ actor: number; act: number }>(
+              "SELECT actor_id AS actor, act FROM issue_closing",
+            )
+            .toArray()
+            .map((r) => [r.actor, ActsSql.select(sql, r.act).credential.paths]),
+        };
+      });
+    const team = [{ source: "this token", paths: ["team/"] }];
+    expect(await land(team)).toEqual({
+      verdict: true,
+      landed: "ok",
+      ranges: [[OWNER, team]],
+    });
+    // One that narrows nothing.
+    expect((await land([])).ranges).toEqual([[OWNER, []]]);
   });
 
   it("a queue's landing registers the hooks its pull brought, as its enqueuer landed them, and building the group doesn't", async () => {

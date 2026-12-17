@@ -56,6 +56,8 @@ interface RepoEnv {
   readonly MemberLeftQueue: Queue;
   /** A payer's plan limits crossed (80%, 100%), consumed in auth, which tells its people. */
   readonly UsageNoticeQueue: Queue;
+  /** githost tokens a refused push held, consumed in auth, which ends them at their holders' Accounts. */
+  readonly CredentialLeakedQueue: Queue;
 
   /**
    * Which upload this code is (config/workers.ts `version`): its tag is the commit deployed. The

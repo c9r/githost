@@ -11,6 +11,7 @@
 import {
   accountByLogin,
   accountsByIds,
+  namedByIds,
   type DirectoryAccount,
 } from "@githost/directory/read";
 import {
@@ -1099,7 +1100,9 @@ class ItemNode {
       ? "DRAFT_ISSUE"
       : t === "Issue"
         ? "ISSUE"
-        : "PULL_REQUEST";
+        : t === "PullRequest"
+          ? "PULL_REQUEST"
+          : "REDACTED";
   }
   isArchived(): boolean {
     return this.item.archivedAt !== null;
@@ -1116,11 +1119,17 @@ class ItemNode {
   project(): ProjectNode {
     return this.projectNode;
   }
-  content(): ContentNode | DraftNode {
+  /** null for a redacted item: its repository isn't the caller's to read (GitHub's REDACTED). */
+  content(): ContentNode | DraftNode | null {
     const c = this.item.content;
-    return c.type === "DraftIssue"
-      ? new DraftNode(this.ctx, this.projectNode.projectId, this.item, c.draft)
-      : new ContentNode(this.ctx, c.facts);
+    if (c.type === "DraftIssue")
+      return new DraftNode(
+        this.ctx,
+        this.projectNode.projectId,
+        this.item,
+        c.draft,
+      );
+    return c.type === "Redacted" ? null : new ContentNode(this.ctx, c.facts);
   }
   /** Each field's value it has, in the fields' order: GitHub's built-ins from its facts, then its own. */
   fieldValues(a: PageArgs) {
@@ -1142,7 +1151,7 @@ class ItemNode {
   /** One field's value on this item, in GitHub's shape for its kind; null for none. */
   valueFor(field: FieldNode, f: Projects.FieldVal): object | null {
     const c = this.item.content;
-    const facts = c.type === "DraftIssue" ? undefined : c.facts;
+    const facts = Projects.contentFacts(c);
     const common = {
       id: valueId(this.projectNode.projectId, this.item.itemId, f.fieldId),
       field,
@@ -1155,11 +1164,13 @@ class ItemNode {
         return {
           __typename: "ProjectV2ItemFieldTextValue",
           ...common,
-          text: c.type === "DraftIssue" ? c.draft.title : c.facts.title,
+          text: c.type === "DraftIssue" ? c.draft.title : (facts?.title ?? ""),
         };
       case "ASSIGNEES": {
         const people =
-          c.type === "DraftIssue" ? c.draft.assignees : c.facts.assignees;
+          c.type === "DraftIssue"
+            ? c.draft.assignees
+            : (facts?.assignees ?? []);
         if (people.length === 0) return null;
         const users = people.map((p) => new PersonNode(this.ctx, p));
         return {
@@ -1905,6 +1916,102 @@ const projectMutations = {
     return {
       clientMutationId: mutationId(i),
       projectV2View: ViewNode.ofFramed(ctx, got),
+    };
+  },
+
+  /**
+   * GitHub's collaborators: each person or agent by node id (`U_` or `BOT_`), looked up together in
+   * the directory (1), then the Project's one write (1), an admin's. A team isn't one here yet.
+   */
+  async updateProjectV2Collaborators(
+    {
+      input: i,
+    }: Mutation<{
+      readonly projectId: string;
+      readonly collaborators: readonly {
+        readonly userId: string | null | undefined;
+        readonly teamId: string | null | undefined;
+        readonly role: "ADMIN" | "NONE" | "READER" | "WRITER";
+      }[];
+    }>,
+    ctx: ProjectsContext,
+  ) {
+    const { projectId } = idOf(i.projectId, ["ProjectV2"]);
+    const asked = i.collaborators.map((c) => {
+      if (given(c.teamId) !== undefined)
+        throw unprocessable(
+          "Teams aren't a Project's collaborators here yet: name each person or agent.",
+        );
+      const userId = given(c.userId);
+      if (userId === undefined)
+        throw unprocessable("A collaborator names a userId.");
+      let decoded = "";
+      try {
+        decoded = atob(userId);
+      } catch {
+        decoded = "";
+      }
+      const n = /^(?:U|BOT)_(\d{1,15})$/.exec(decoded)?.[1];
+      if (n === undefined)
+        throw new GqlFail(
+          "NOT_FOUND",
+          "Could not resolve to a User with the global id of '" + userId + "'.",
+        );
+      return { id: Number(n), userId, role: c.role };
+    });
+    // People and owned agents together: one batch (1).
+    const named = await failing(
+      namedByIds(
+        ctx.projects.deps.directory,
+        asked.map((a) => a.id),
+      ),
+    );
+    const sets = asked.map((a): Projects.CollaboratorSet => {
+      const agent = named.agents.get(a.id);
+      const account = named.accounts.get(a.id);
+      const person: Projects.ProjectPerson | undefined =
+        agent !== undefined && agent.retiredAt === undefined
+          ? { id: agent.id, login: agent.login, type: "Bot" }
+          : account !== undefined && account.type === "User" && a.id > 0
+            ? { id: account.id, login: account.login, type: "User" }
+            : undefined;
+      if (person === undefined)
+        throw new GqlFail(
+          "NOT_FOUND",
+          "Could not resolve to a User with the global id of '" +
+            a.userId +
+            "'.",
+        );
+      return {
+        person,
+        role:
+          a.role === "ADMIN"
+            ? "admin"
+            : a.role === "WRITER"
+              ? "write"
+              : a.role === "READER"
+                ? "read"
+                : "none",
+      };
+    });
+    const got = await failing(
+      ProjectsClient.updateCollaborators(ctx.projects.access, projectId, sets),
+    );
+    const nodes = got.collaborators.map((c) => new PersonNode(ctx, c.person));
+    const cursor = (n: number) => btoa("cursor:" + String(n));
+    return {
+      clientMutationId: mutationId(i),
+      collaborators: {
+        nodes,
+        edges: nodes.map((node, n) => ({ cursor: cursor(n + 1), node })),
+        totalCount: nodes.length,
+        pageInfo: {
+          hasNextPage: false,
+          hasPreviousPage: false,
+          startCursor: nodes.length === 0 ? null : cursor(1),
+          endCursor: nodes.length === 0 ? null : cursor(nodes.length),
+        },
+      },
     };
   },
 

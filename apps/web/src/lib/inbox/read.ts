@@ -17,7 +17,6 @@ import {
   issuePath,
   pullPath,
   releasePath,
-  repoActionsPath,
   repoPath,
   runPath,
 } from "../format";
@@ -63,6 +62,12 @@ function hookPage(repo: string, url: string): string | null {
   }
 }
 
+/** A page on this host from a full URL: its path and fragment, so it opens here whatever the origin. */
+export const localOf = (url: string): string =>
+  url.startsWith("http")
+    ? new URL(url).pathname + new URL(url).search + new URL(url).hash
+    : url;
+
 /** The page a thread with a repository opens: its pull, its issue, or else its repository's. */
 export function pageOf(
   t: Thread & { repository: NonNullable<Thread["repository"]> },
@@ -75,9 +80,8 @@ export function pageOf(
     return issuePath(r, n);
   if (t.subject.type === "Hook" && t.subject.url !== null)
     return hookPage(r, t.subject.url) ?? repoPath(r);
-  // A build's thread has no URL on the wire, as GitHub sends a CheckSuite's: its repository's runs,
-  // where the failed one is first, until the thread carries its own page.
-  if (t.subject.type === "CheckSuite") return repoActionsPath(r);
+  // A build's thread has no API url, as GitHub sends a CheckSuite's: its run's page, ours.
+  if (t.subject.type === "CheckSuite") return localOf(t.subject.html_url);
   // GitHub's URL for accepting or declining (design-pages builds the page).
   if (t.subject.type === "RepositoryInvitation")
     return `${repoPath(r)}/invitations`;

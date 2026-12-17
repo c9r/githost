@@ -128,12 +128,10 @@ function world(access: Repo.ContextAccess): void {
 const owner: MergeQueueOps.Enterer = {
   acting: acting(OWNER, "admin"),
   bypass: false,
-  version: null,
 };
 const bypasser: MergeQueueOps.Enterer = {
   acting: acting(OWNER, "admin"),
   bypass: true,
-  version: null,
 };
 /** MergePath's prepare letting the owner land, as can() answered them. */
 const LANDS: Path.LandVerdict = {
@@ -348,7 +346,6 @@ describe("merge queue: entering", () => {
       const agent: MergeQueueOps.Enterer = {
         acting: acting(AGENT, "write", OWNER),
         bypass: false,
-        version: 3,
       };
       MergeQueueOps.enqueue(access, path, agent, a, {}, T0);
       await drain(access, path, 1);
@@ -761,6 +758,44 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
 });
 
 describe("merge queue: building and landing", () => {
+  it("keeps each enqueuer's credential as they enqueued with its entry, and lands within it (githost#58)", async () => {
+    const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
+    const paths = [{ source: "this token", paths: ["team/"] }];
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const path = fakePath(
+        [
+          { ok: true, oid: "3".repeat(40), login: "mona" },
+          { ok: true, oid: "4".repeat(40), login: "mona" },
+        ],
+        LANDS,
+        calls,
+      );
+      const { credential } = owner.acting.act;
+      const narrowed = withAct(owner.acting, {
+        credential: { ...credential, paths },
+      });
+      MergeQueueOps.enqueue(
+        access,
+        path,
+        { ...owner, acting: narrowed },
+        a,
+        {},
+        T0,
+      );
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      const kept = [a, b].map((n) => entryAct(access, n)?.credential.paths);
+      await drain(access, path, 8);
+      return { kept };
+    });
+    expect(out.kept).toEqual([paths, []]);
+    // Each landing carries its enqueuer's act to MergePath (which hands it to the closing it arms).
+    expect(calls.lands.map((l) => l.by.credential.paths)).toEqual([paths, []]);
+  });
+
   it("builds each group on the one ahead and lands them in order through MergePath", async () => {
     const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
     const out = await withCollab(async (access) => {

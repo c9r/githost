@@ -26,6 +26,11 @@ export const TOKEN_PERMISSIONS = [
   },
   { key: "administration", label: "Administration", hint: "settings, delete" },
   { key: "metadata", label: "Metadata", hint: "read repository metadata" },
+  {
+    key: "organization_projects",
+    label: "Projects (organization)",
+    hint: "read the organization's Projects; write also makes and edits them",
+  },
 ] as const;
 export type TokenPermission = (typeof TOKEN_PERMISSIONS)[number]["key"];
 export type Access = "read" | "write";

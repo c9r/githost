@@ -34,10 +34,8 @@ import { dayLabel, dayOf, firstOf, isoOf, monthKey, monthLines, monthSpan, range
 interface Props extends LayoutProps<Projects.Roadmap> {
   /** Today (YYYY-MM-DD): where the window opens. */
   today: string;
-  /** The item a write just landed on: its bar takes focus, as a card does after a move. */
-  landed?: number | undefined;
 }
-const { view, read, href, can, today: todayIso, landed } = Astro.props;
+const { view, read, href, can, today: todayIso, marked } = Astro.props;
 const o = href.overrides;
 const at = o.at;
 // The settings as applied: the view's roadmap, with the address's unsaved changes over it.
@@ -51,7 +49,8 @@ const settings: Projects.RoadmapSettings = {
 type Change = { zoom?: Zoom; at?: string | undefined; startField?: number; targetField?: number; markers?: readonly Projects.RoadmapMarker[] };
 const go = (c: Change): string => href.with(c);
 const more = (group: string, after: string) => href.loadMore({ group, column: "all", after });
-const action = href.base;
+// Writes post to this address, so the redirect after one keeps the zoom, the window and every other override.
+const action = href.with({});
 type R = Projects.RoadmapRow;
 const m = roadmapOf<R>(read, settings, { zoom: settings.zoom, at, today: todayIso });
 const w = m.window;
@@ -150,7 +149,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
         </ul>
       </Menu>
       <Menu label={`Zoom: ${ZL[zoom]}`} caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
-        <span slot="summary"><Icon name="search" /> {ZL[zoom]}</span>
+        <span slot="summary">{ZL[zoom]}</span>
         <ul class="menu-list">
           {ZOOMS.map((z) => <li><a href={go({ zoom: z })} aria-current={z === zoom ? "true" : undefined}><span class="rm-check" aria-hidden="true">{z === zoom && <Icon name="check" />}</span>{ZL[z]}</a></li>)}
         </ul>
@@ -251,7 +250,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                         ) : (
                           <>
                             <a href={url} role={url === undefined ? "button" : undefined} tabindex="0"
-                              class:list={["rm-bar", stateClass(r), { "rm-one": b.has !== "both", "rm-day": b.s === b.e, "rm-cut-s": b.clipStart, "rm-cut-e": b.clipEnd, "rm-outside": !inside(r, b), "rm-landed": landed === r.itemId }]}
+                              class:list={["rm-bar", stateClass(r), { "rm-one": b.has !== "both", "rm-day": b.s === b.e, "rm-cut-s": b.clipStart, "rm-cut-e": b.clipEnd, "rm-outside": !inside(r, b), "rm-landed": marked === r.itemId }]}
                               style={`--s:${b.left / w.px};--n:${b.width / w.px}`}
                               aria-label={words(row)} data-bar data-item={r.itemId} data-has={b.has} data-s={b.s - w.start} data-e={b.e - w.start} data-title={r.title} data-edit={edit && b.has === "both" && r.start !== null && "date" in r.start && r.target !== null && "date" in r.target ? "" : undefined} data-pop={pop(r)}>
                               {inside(r, b) && <span class="rm-bar-t"><TitleText text={r.title} /></span>}
@@ -445,8 +444,12 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-gcount { flex: none; padding: 0 6px; border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--fg-default); }
   :global(.rm-fold) { flex: none; color: var(--fg-muted); transition: rotate .12s; }
   details[open] > summary :global(.rm-fold) { rotate: 90deg; }
-  .rm-gspan { position: absolute; top: 9px; height: 22px; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); border: 1px solid var(--border-control, var(--border-default)); border-radius: var(--radius-full); background: var(--bg-canvas); display: flex; align-items: center; overflow: visible; }
-  .rm-gspan-t { position: sticky; left: calc(var(--title) + var(--space-2)); padding: 0 var(--space-2); font-size: var(--text-meta); white-space: nowrap; color: var(--fg-default); }
+  /* A group's span: a quiet rule under its dates, with a tick at each end, so it never reads as one more item. */
+  .rm-gspan { position: absolute; top: 9px; height: 22px; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); box-sizing: border-box; display: flex; align-items: flex-start; overflow: visible; border-inline: 1px solid color-mix(in srgb, var(--fg-muted) 60%, transparent); }
+  .rm-gspan::before { content: ""; position: absolute; inset-inline: 0; bottom: 4px; border-block-start: 1px solid color-mix(in srgb, var(--fg-muted) 60%, transparent); }
+  .rm-gspan.rm-cut-s { border-inline-start-color: transparent; }
+  .rm-gspan.rm-cut-e { border-inline-end-color: transparent; }
+  .rm-gspan-t { position: sticky; left: calc(var(--title) + var(--space-2)); padding: 0 var(--space-2); font-size: var(--text-xs); line-height: 14px; white-space: nowrap; color: var(--fg-muted); }
   .rm-more { margin: 0; padding: var(--space-1) var(--space-3); }
 
   /* A bar: a sheet, as a card is, with the item's state as a thin rule at its start. */
@@ -454,9 +457,9 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-bar[data-edit] { cursor: grab; }
   .rm-bar:hover { border-color: var(--fg-muted); text-decoration: none; }
   .rm-bar:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
-  /* One date: round-ended; a single day is a small filled mark, its title beside it. */
+  /* One date: round-ended; a single day is a small dot at that day, its title beside it. */
   .rm-bar.rm-one { border-radius: var(--radius-full); }
-  .rm-bar.rm-day { top: 11px; height: 14px; padding: 0; border-radius: var(--radius-full); background: color-mix(in srgb, var(--fg-muted) 35%, var(--bg-canvas)); box-shadow: none; }
+  .rm-bar.rm-day { top: 13px; width: 10px; height: 10px; margin-inline-start: calc(var(--day) / 2 - 5px); padding: 0; border: 0; border-radius: 50%; background: var(--fg-muted); box-shadow: none; }
   /* The title stays in view when the bar starts under the titles' column (clip, not hidden, so it can stick). */
   .rm-bar-t { position: sticky; left: calc(var(--title) + 8px); min-width: 0; max-width: var(--vis, none); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); }
   .rm-who { margin-inline-start: auto; display: inline-flex; flex: none; position: relative; }

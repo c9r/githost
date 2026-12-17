@@ -15,4 +15,6 @@ export interface LayoutProps<R> {
   can: ProjectCan;
   /** Where a cell shows a later page right after its first (Load more past its second page). */
   gap: CellGap | undefined;
+  /** The item the viewer's last write was about, marked where it's drawn; undefined for none. */
+  marked: number | undefined;
 }

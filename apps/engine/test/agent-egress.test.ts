@@ -88,7 +88,10 @@ async function engineWith(token: string): Promise<Miniflare> {
     type: "worker" as const,
     worker: built.config.name,
     exportName: "ContainerEgress",
-    props: of === undefined ? {} : { of },
+    props:
+      of === undefined
+        ? {}
+        : { of, boot: "11111111-1111-4111-8111-111111111111" },
   });
   const engine = new Miniflare({
     workers: [

@@ -10,8 +10,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 
 /** What a Project reaches beyond itself, each one subrequest, on the caller's own seal. */
 interface ProjectPorts {
-  /** The caller's standing with the owner (the owner's Tenant, GET /reach/standing). */
-  readonly standing: (ownerId: number) => Promise<Projects.ProjectStanding>;
+  /**
+   * The caller's standing with the owner, and which of `repos` (items' repositories) it reads there
+   * (the owner's Tenant, POST /projects/standing).
+   */
+  readonly standing: (
+    ownerId: number,
+    repos: readonly number[],
+  ) => Promise<Projects.StandingAnswer>;
   /** An issue or pull request, as the caller may read it (its Repo's GET /issues/:n). */
   readonly issue: (repoId: number, number: number) => Promise<Issues.Val>;
   /**
@@ -98,34 +104,103 @@ function projectOf(ctx: ProjectContext): Projects.ProjectVal {
   return ProjectsSql.selectProject(ctx.sql) ?? notFound();
 }
 
+/** The repositories of the items a caller is about to be shown, which the caller must read to see them. */
+type Readable = ReadonlySet<number>;
+
 /**
  * The caller's role here: the owner's owners admin; an organization's members its base role; anyone
- * reads a public Project. One Tenant call for a principal, none for a stranger.
+ * reads a public Project. And which of `repos`, the repositories of the items it's about to be shown,
+ * it reads. One Tenant call for a principal, or for a stranger shown items; none for a stranger shown
+ * none.
  */
 async function roleOf(
   ctx: ProjectContext,
   p: Projects.ProjectVal,
-): Promise<Projects.ProjectRole | "none"> {
-  const standing =
-    ctx.caller === undefined ? "outside" : await ctx.ports.standing(p.ownerId);
+  repos: readonly number[],
+): Promise<{
+  readonly role: Projects.ProjectRole | "none";
+  readonly readable: Readable;
+}> {
+  const answer: Projects.StandingAnswer =
+    ctx.caller === undefined && repos.length === 0
+      ? { standing: "outside", readable: [], cap: null }
+      : await ctx.ports.standing(
+          p.ownerId,
+          repos.slice(0, Projects.MAX_STANDING_REPOS),
+        );
+  const readable = new Set(answer.readable);
+  const standing = answer.standing;
   const role: Projects.ProjectRole | "none" =
     standing === "owner"
       ? "admin"
       : standing === "member"
         ? p.baseRole
-        : "none";
-  if (p.public && Projects.ROLE_RANK[role] < Projects.ROLE_RANK.read)
-    return "read";
-  return role;
+        : standing === "owner-reader" ||
+            (standing === "reader" && p.baseRole !== "none")
+          ? "read"
+          : "none";
+  // A collaborator's own role here, when it's higher (GitHub's project collaborators).
+  // An agent's is no more than its grant and token give it (organization_projects).
+  const named =
+    ctx.caller === undefined
+      ? undefined
+      : ProjectsSql.selectCollaboratorRole(ctx.sql, ctx.caller.id);
+  const cap = answer.cap;
+  const own =
+    named === undefined || cap === null
+      ? named
+      : cap === "none"
+        ? undefined
+        : Projects.ROLE_RANK[named] > Projects.ROLE_RANK[cap]
+          ? cap
+          : named;
+  const best =
+    own !== undefined && Projects.ROLE_RANK[own] > Projects.ROLE_RANK[role]
+      ? own
+      : role;
+  if (p.public && Projects.ROLE_RANK[best] < Projects.ROLE_RANK.read)
+    return { role: "read", readable };
+  return { role: best, readable };
+}
+
+/** The distinct repositories of these items (drafts have none), for roleOf. */
+function reposOf(items: readonly Projects.ItemVal[]): number[] {
+  const ids = new Set<number>();
+  for (const i of items)
+    if (i.content.type === "Issue" || i.content.type === "PullRequest")
+      ids.add(i.content.facts.repoId);
+  return [...ids];
+}
+
+/** One item's repository, or none (a draft, or no such item), for roleOf. */
+function reposOfItem(ctx: ProjectContext, itemId: number): number[] {
+  const had = ProjectsSql.selectItem(ctx.sql, itemId);
+  return had === undefined ? [] : reposOf([had]);
+}
+
+/**
+ * The item as the caller may see it: an issue or pull request in a repository it doesn't read is
+ * GitHub's REDACTED item, its content gone and the Project's own values kept.
+ */
+function seen(readable: Readable, item: Projects.ItemVal): Projects.ItemVal {
+  const c = item.content;
+  if (c.type !== "Issue" && c.type !== "PullRequest") return item;
+  if (readable.has(c.facts.repoId)) return item;
+  return { ...item, content: { type: "Redacted" } };
 }
 
 /** At least `need`, or 404 for one who can't read it and 403 for one who reads but can't do this. */
 async function allowed(
   ctx: ProjectContext,
   need: Projects.ProjectRole,
-): Promise<{ project: Projects.ProjectVal; role: Projects.ProjectRole }> {
+  repos: readonly number[] = [],
+): Promise<{
+  project: Projects.ProjectVal;
+  role: Projects.ProjectRole;
+  readable: Readable;
+}> {
   const project = projectOf(ctx);
-  const role = await roleOf(ctx, project);
+  const { role, readable } = await roleOf(ctx, project, repos);
   if (role === "none") return notFound();
   if (Projects.ROLE_RANK[role] < Projects.ROLE_RANK[need])
     return forbidden(
@@ -135,7 +210,7 @@ async function allowed(
     );
   if (need !== "read" && ctx.caller === undefined)
     return forbidden("Sign in to change a Project");
-  return { project, role };
+  return { project, role, readable };
 }
 
 /** The directory's counts, as the Project holds them now (after an item or a field comes or goes). */
@@ -452,9 +527,13 @@ const withField = (ctx: ProjectContext, fieldId: number): WithField => ({
   field: ProjectsSql.selectField(ctx.sql, fieldId) ?? notFound(),
 });
 
-const withItem = (ctx: ProjectContext, itemId: number): WithItem => ({
+const withItem = (
+  ctx: ProjectContext,
+  itemId: number,
+  readable: Readable,
+): WithItem => ({
   ...framed(ctx),
-  item: ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound(),
+  item: seen(readable, ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound()),
 });
 
 async function createField(
@@ -567,18 +646,18 @@ async function items(
     readonly after: string | undefined;
   },
 ): Promise<Projects.FramedItems> {
-  await allowed(ctx, "read");
   const first = Math.min(Math.max(q.first, 0), Projects.MAX_PAGE);
   const page = ProjectsSql.selectItems(ctx.sql, {
     archived: q.archived,
     first,
     after: q.after === undefined ? undefined : parseCursor(q.after),
   });
+  const { readable } = await allowed(ctx, "read", reposOf(page.items));
   const last = page.items.at(-1);
   return {
     ...framed(ctx),
     page: {
-      rows: page.items,
+      rows: page.items.map((i) => seen(readable, i)),
       total: page.total,
       after: page.more && last !== undefined ? cursorOf(last) : null,
     },
@@ -586,8 +665,8 @@ async function items(
 }
 
 async function item(ctx: ProjectContext, itemId: number): Promise<WithItem> {
-  await allowed(ctx, "read");
-  return withItem(ctx, itemId);
+  const { readable } = await allowed(ctx, "read", reposOfItem(ctx, itemId));
+  return withItem(ctx, itemId, readable);
 }
 
 /** An issue's or pull request's facts, from its Repo's answer and the directory's logins. */
@@ -662,9 +741,11 @@ async function addItem(
   const { project } = await allowed(ctx, "write");
   const creator = callerOf(ctx);
   const had = ProjectsSql.itemOfContent(ctx.sql, add.repoId, add.number);
+  // The caller reads it: its Repo answered for the caller (the issue read, or the join).
+  const reads: Readable = new Set([add.repoId]);
   if (had !== undefined) {
     await ctx.ports.issue(add.repoId, add.number);
-    return withItem(ctx, had);
+    return withItem(ctx, had, reads);
   }
   roomForItem(ctx.sql);
   // Its id first, so its Repo records which item it is.
@@ -676,7 +757,7 @@ async function addItem(
   const facts = await factsOf(ctx, add, issue, extras);
   // Added by another call meanwhile: that one's the item (its Repo learns its id at the next facts).
   const raced = ProjectsSql.itemOfContent(ctx.sql, add.repoId, add.number);
-  if (raced !== undefined) return withItem(ctx, raced);
+  if (raced !== undefined) return withItem(ctx, raced, reads);
   ProjectsSql.insertItem(
     ctx.sql,
     itemId,
@@ -686,7 +767,7 @@ async function addItem(
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
-  return withItem(ctx, itemId);
+  return withItem(ctx, itemId, reads);
 }
 
 /**
@@ -716,7 +797,7 @@ async function contentChanged(
     ctx,
     {
       repoId: told.repoId,
-      owner: before.content.facts.owner,
+      owner: Projects.contentFacts(before.content)?.owner ?? notFound(),
       repo: told.repo,
       number: told.issue.number,
     },
@@ -725,9 +806,9 @@ async function contentChanged(
   );
   // As it is after the read: deleted meanwhile, it's gone.
   const now = find() ?? notFound();
-  if (now.content.type === "DraftIssue") return notFound();
+  const was = Projects.contentFacts(now.content) ?? notFound();
   ProjectsSql.setFacts(ctx.sql, now.itemId, facts, ctx.now);
-  if (now.content.facts.state === "open" && facts.state === "closed")
+  if (was.state === "open" && facts.state === "closed")
     toStatus(ctx, now.itemId, "Done");
   return { itemId: now.itemId, status: statusOf(ctx, now.itemId) };
 }
@@ -779,7 +860,7 @@ async function addDraft(
   );
   ProjectsSql.touchProject(ctx.sql, ctx.now);
   await recount(ctx);
-  return withItem(ctx, itemId);
+  return withItem(ctx, itemId, new Set());
 }
 
 type Stored =
@@ -876,10 +957,11 @@ function itemExpected(
   ctx: ProjectContext,
   itemId: number,
   expect: number | null,
+  readable: Readable,
 ): Projects.ItemVal {
   const had = ProjectsSql.selectItem(ctx.sql, itemId) ?? notFound();
   if (expect !== null && expect !== had.updatedAt)
-    throw new ItemConflict(withItem(ctx, itemId));
+    throw new ItemConflict(withItem(ctx, itemId, readable));
   return had;
 }
 
@@ -935,9 +1017,13 @@ async function patchItem(
   itemId: number,
   p: Projects.ItemPatch,
 ): Promise<Projects.ChangedItem> {
-  const { project } = await allowed(ctx, "write");
+  const { project, readable } = await allowed(
+    ctx,
+    "write",
+    reposOfItem(ctx, itemId),
+  );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, p.expect);
+  const had = itemExpected(ctx, itemId, p.expect, readable);
   const before = beforeOf(
     ctx,
     had,
@@ -992,13 +1078,11 @@ async function patchItem(
   if (p.archived !== null && p.archived !== (had.archivedAt !== null))
     await recount(ctx);
   const statusId = ProjectsSql.fieldNamed(ctx.sql, "Status");
-  if (
-    statusId !== undefined &&
-    sets.some((x) => x.fieldId === statusId) &&
-    had.content.type !== "DraftIssue"
-  )
-    await tellStatus(ctx, had.content.facts, itemId);
-  return { ...withItem(ctx, itemId), before };
+  if (statusId !== undefined && sets.some((x) => x.fieldId === statusId)) {
+    const facts = Projects.contentFacts(had.content);
+    if (facts !== undefined) await tellStatus(ctx, facts, itemId);
+  }
+  return { ...withItem(ctx, itemId, readable), before };
 }
 
 /** The item's Status option now, by its id and name; null for none. */
@@ -1044,14 +1128,18 @@ async function moveItem(
   itemId: number,
   move: Projects.ItemMove,
 ): Promise<Projects.ChangedItem> {
-  const { project } = await allowed(ctx, "write");
+  const { project, readable } = await allowed(
+    ctx,
+    "write",
+    reposOfItem(ctx, itemId),
+  );
   await mayWriteItems(ctx, project);
-  const had = itemExpected(ctx, itemId, move.expect);
+  const had = itemExpected(ctx, itemId, move.expect, readable);
   const before = beforeOf(ctx, had, []);
   moveTo(ctx, itemId, move.after);
   ProjectsSql.touchItem(ctx.sql, itemId, ctx.now);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
-  return { ...withItem(ctx, itemId), before };
+  return { ...withItem(ctx, itemId, readable), before };
 }
 
 /**
@@ -1064,15 +1152,13 @@ async function deleteItem(ctx: ProjectContext, itemId: number): Promise<void> {
   const { project } = await allowed(ctx, "write");
   const content =
     ProjectsSql.selectItem(ctx.sql, itemId)?.content ?? notFound();
+  const facts = Projects.contentFacts(content);
   // The folder's repository judges the leave itself; a draft, or an issue elsewhere, is judged here.
-  if (
-    content.type === "DraftIssue" ||
-    content.facts.repoId !== folderOf(project.folder)?.repoId
-  )
+  if (facts === undefined || facts.repoId !== folderOf(project.folder)?.repoId)
     await mayWriteItems(ctx, project);
-  if (content.type !== "DraftIssue")
+  if (facts !== undefined)
     await ctx.ports
-      .leave(content.facts.repoId, content.facts.number, project.id)
+      .leave(facts.repoId, facts.number, project.id)
       .catch((error: unknown) => {
         if (error instanceof HttpError && error.status === 403) throw error;
         console.error(
@@ -1360,6 +1446,33 @@ async function patchView(
   return { ...framed(ctx), view: v };
 }
 
+/**
+ * updateProjectV2Collaborators: an admin's. Each set gives a person or an agent a role on this
+ * Project, or takes it away ("none"); the answer is every collaborator after it.
+ */
+async function updateCollaborators(
+  ctx: ProjectContext,
+  sets: readonly Projects.CollaboratorSet[],
+): Promise<Projects.FramedCollaborators> {
+  await allowed(ctx, "admin");
+  // Counted before anything is written: a refusal leaves the collaborators as they were.
+  const after = new Map(
+    ProjectsSql.selectCollaborators(ctx.sql).map((c) => [c.person.id, c.role]),
+  );
+  for (const s of sets)
+    if (s.role === "none") after.delete(s.person.id);
+    else after.set(s.person.id, s.role);
+  if (after.size > Projects.MAX_COLLABORATORS)
+    invalid(
+      `a Project has at most ${String(Projects.MAX_COLLABORATORS)} collaborators`,
+    );
+  ProjectsSql.setCollaborators(ctx.sql, sets, ctx.now);
+  return {
+    ...framed(ctx),
+    collaborators: ProjectsSql.selectCollaborators(ctx.sql),
+  };
+}
+
 /** deleteProjectV2View: a writer's; the view as it was. A Project keeps at least one. */
 async function deleteView(
   ctx: ProjectContext,
@@ -1383,7 +1496,8 @@ async function grid(
   number: number,
   query: Projects.GridQuery,
 ): Promise<Projects.Grid> {
-  const { project, role } = await allowed(ctx, "read");
+  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
   const view = views.find((v) => v.number === number) ?? notFound();
   const fields = ProjectsSql.selectFields(ctx.sql);
@@ -1399,7 +1513,8 @@ async function grid(
     fields,
     view,
     query,
-    items: ProjectsSql.selectLiveItems(ctx.sql),
+    // Redacted before filtering, so a filter can't find what the caller can't read.
+    items: live.map((i) => seen(readable, i)),
     callerLogin: ctx.caller?.login,
     now: ctx.now,
     role,
@@ -1416,7 +1531,8 @@ async function roadmap(
   number: number,
   query: Projects.RoadmapQuery,
 ): Promise<Projects.Roadmap> {
-  const { project, role } = await allowed(ctx, "read");
+  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
   const view = views.find((v) => v.number === number) ?? notFound();
   const fields = ProjectsSql.selectFields(ctx.sql);
@@ -1438,7 +1554,8 @@ async function roadmap(
     fields,
     view,
     query,
-    items: ProjectsSql.selectLiveItems(ctx.sql),
+    // Redacted before filtering, so a filter can't find what the caller can't read.
+    items: live.map((i) => seen(readable, i)),
     callerLogin: ctx.caller?.login,
     now: ctx.now,
     role,
@@ -1474,7 +1591,8 @@ async function viewItems(
   number: number,
   q: Projects.ViewItemsQuery,
 ): Promise<Projects.FramedItems> {
-  const { project, role } = await allowed(ctx, "read");
+  const live = ProjectsSql.selectLiveItems(ctx.sql);
+  const { project, role, readable } = await allowed(ctx, "read", reposOf(live));
   const views = ProjectsSql.selectViews(ctx.sql);
   const view = views.find((v) => v.number === number) ?? notFound();
   const fields = ProjectsSql.selectFields(ctx.sql);
@@ -1483,7 +1601,8 @@ async function viewItems(
       project,
       fields,
       view,
-      items: ProjectsSql.selectLiveItems(ctx.sql),
+      // Redacted before filtering, so a filter can't find what the caller can't read.
+      items: live.map((i) => seen(readable, i)),
       callerLogin: ctx.caller?.login,
       now: ctx.now,
       role,
@@ -1507,6 +1626,7 @@ export type {
 };
 export {
   grid,
+  updateCollaborators,
   page,
   roadmap,
   viewItems,

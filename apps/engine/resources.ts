@@ -15,6 +15,11 @@ export const resources: ResourcesOf = (mode) => ({
   r2: [
     { binding: "packs", name: "githost-packs" },
     { binding: "folders", name: "githost-folders" },
+    // The instance's scheduled backups (src/backup-egress.ts): written only by the backup Container,
+    // through BackupEgress; its layout is scripts/backup-upload.ts's, which a deploy's check reads.
+    // The account's, not the instance's (scripts/selfhost/backup-check.ts BACKUP_BUCKET, which a deploy
+    // reads): named as it is, and never removed with the instance.
+    { binding: "backups", name: "githost-backups", account: true },
   ],
   queues: {
     producers: [{ binding: "PackJobQueue", queue: "githost-pack-jobs" }],
@@ -95,6 +100,8 @@ export const resources: ResourcesOf = (mode) => ({
   // RUNNER_SECRET: the runner's door, and its Container's environment (job-domain.ts).
   // CLAUDE_TOKEN: the operator's own Claude token, for CLAUDE_TOKEN_ACCOUNT's agents; optional.
   // CLAUDE_KEYS: what opens a Claude key someone gave, for one call at a time (agent-githost.ts).
+  // CLAUDE_LOGIN: the owner's claude.ai sign-in (`.credentials.json`'s JSON), for CLAUDE_LOGIN_ACCOUNT's agents under
+  // Remote Control (agent-login.ts); optional, and a new one re-seeds the kept sign-in.
   // KEYS_PRIVATE_KEYS: what opens a saved key, per request, and agents' stand-ins (agent-keys.ts); optional,
   // and without it no container gets a key.
   secrets: [
@@ -102,13 +109,8 @@ export const resources: ResourcesOf = (mode) => ({
     "RUNNER_SECRET",
     "CLAUDE_KEYS",
     "CLAUDE_TOKEN",
+    "CLAUDE_LOGIN",
     "KEYS_PRIVATE_KEYS",
-    // The backup bucket's S3 endpoint, name and token, for the backup Container (backup-domain.ts);
-    // optional, and without them no scheduled backup starts.
-    "BACKUP_R2_ENDPOINT",
-    "BACKUP_R2_BUCKET",
-    "BACKUP_R2_ACCESS_KEY_ID",
-    "BACKUP_R2_SECRET_ACCESS_KEY",
   ],
   required: ["SERVICE_KEYS", "RUNNER_SECRET", "CLAUDE_KEYS"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.
@@ -126,6 +128,10 @@ export const resources: ResourcesOf = (mode) => ({
     // The origin serving /api/runner: an instance sets its own public origin, as api's PUBLIC_ORIGIN.
     RUNNER_GATEWAY: LOCAL_ORIGIN,
     CLAUDE_TOKEN_ACCOUNT: "",
+    // The account whose opted-in agents may hold CLAUDE_LOGIN; auth's too.
+    CLAUDE_LOGIN_ACCOUNT: "",
+    // The half that seals a Claude key or sign-in, as auth's: the engine seals a sign-in before auth keeps it.
+    CLAUDE_PUBLIC_KEYS: "",
     AGENT_MAX_MINUTES: "",
     CLAUDE_API: "https://api.anthropic.com",
   },

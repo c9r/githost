@@ -48,6 +48,20 @@ export interface AgentNow {
   readonly actedAt: number | null;
 }
 
+/**
+ * Past this, words under a card read as an agent's last word rather than what it's doing now. A
+ * guess: agents at work say what they're on every hour or so, and someone back after a day read a
+ * 22-hour-old status about since-landed work as current (design-head, githost/program live).
+ */
+export const OLD_MS = 6 * 60 * 60 * 1000;
+
+/** Whether words said at `at` under a card may no longer hold: said before the card last changed, or long ago. */
+export const isOld = (
+  at: number,
+  changedAt: number | null,
+  now: number,
+): boolean => (changedAt !== null && at < changedAt) || now - at > OLD_MS;
+
 /** What standing reads of a card. */
 export interface BoardCard {
   readonly path: string;
@@ -108,6 +122,35 @@ export interface Assumption<C extends BoardCard> {
   readonly card: C | null;
 }
 
+/** One agent's beliefs together, under the status they're in: one byline, its card named once. */
+export interface AgentAssuming<C extends BoardCard> {
+  readonly agentId: number;
+  readonly said: Status;
+  readonly card: C | null;
+  readonly beliefs: readonly Assumption<C>[];
+}
+
+/**
+ * Beliefs grouped by agent, in the order each agent first comes: four agents' guesses show the spread
+ * where four of one agent's filled the section (design-head, githost/program live).
+ */
+export function byAgent<C extends BoardCard>(
+  assuming: readonly Assumption<C>[],
+): AgentAssuming<C>[] {
+  const groups = new Map<number, Assumption<C>[]>();
+  for (const a of assuming) {
+    const list = groups.get(a.agentId);
+    if (list === undefined) groups.set(a.agentId, [a]);
+    else list.push(a);
+  }
+  return [...groups.values()].flatMap((beliefs) => {
+    const head = beliefs[0];
+    return head === undefined
+      ? []
+      : [{ agentId: head.agentId, said: head.said, card: head.card, beliefs }];
+  });
+}
+
 /** How many agents the first line counts, and where each one says it is. They add up to `total`. */
 export interface Count {
   readonly total: number;
@@ -143,6 +186,15 @@ export interface Standing<C extends BoardCard> {
     readonly cards: readonly C[];
   }[];
   readonly assuming: readonly Assumption<C>[];
+  /**
+   * The agents read and counted nowhere above: not working here, not revoked. Each with the
+   * repository its newest status names, or null when it named none or said nothing. So someone who
+   * comes back sees every agent of theirs, not only those on this board (product-head).
+   */
+  readonly away: readonly {
+    readonly agentId: number;
+    readonly repo: string | null;
+  }[];
   /** Null without a first card: there is nothing to count against. */
   readonly count: Count | null;
 }
@@ -301,6 +353,11 @@ export function standingOf<C extends BoardCard>(
       return cards.length === 0 ? [] : [{ agentId, cards }];
     }),
     assuming,
+    away: input.agents.flatMap((a) =>
+      isRevoked(a.agentId) || here.includes(a)
+        ? []
+        : [{ agentId: a.agentId, repo: a.status?.issue?.repo ?? null }],
+    ),
     count: first === null ? null : countOf(first),
   };
 
@@ -377,6 +434,11 @@ export function countWords(
     readonly yours: boolean;
     /** What the page calls an agent. */
     readonly name: (agentId: number) => string;
+    /**
+     * Whom the first card is assigned to, as the page names them: when no status names the card, the
+     * lede says this rather than "nobody", which read as nobody working on it (design-head, live).
+     */
+    readonly assigned: readonly string[];
   },
 ): string | null {
   const { total, onFirst, other, unnamed, silent, notNow } = c;
@@ -418,13 +480,22 @@ export function countWords(
   ].filter((x) => x !== "");
   const lead =
     onFirst === 0
-      ? "Nobody has said they're on it yet."
+      ? assignedWords(opts.assigned)
       : `${capital(word(onFirst))} ${agents} ${all} agents ${onFirst === 1 ? "is" : "are"} on it.`;
   if (clauses.length === 0) return lead;
   const rest = listed(clauses);
   return onFirst === 0
     ? `${lead} ${capital(agents)} ${all} agents, ${rest}.`
     : `${lead} ${capital(rest)}.`;
+}
+
+/** The lede's first words when no status names the first card: whom it's assigned to, if anyone. */
+function assignedWords(assigned: readonly string[]): string {
+  if (assigned.length === 0) return "Nobody has said they're on it yet.";
+  const whom = listed(assigned);
+  if (assigned.length === 1)
+    return `It's assigned to ${whom}, who hasn't said they're on it.`;
+  return `It's assigned to ${whom}; ${assigned.length === 2 ? "neither" : "none"} has said they're on it.`;
 }
 
 /** "a", "a and b", "a, b, and c": each is a clause of its own. */
@@ -447,4 +518,21 @@ export function orderWords(ranked: number, open: number): string | null {
   return ranked === 1
     ? `It's the only one of ${word(open)} open cards with a place in the order.`
     : `${capital(word(ranked))} of ${word(open)} open cards have a place in the order.`;
+}
+
+/** The viewer's agents counted nowhere on the page, grouped: those that named no issue first, then by repository. */
+export function awayGroups(
+  away: readonly { readonly name: string; readonly repo: string | null }[],
+): { readonly repo: string | null; readonly names: readonly string[] }[] {
+  const groups = new Map<string | null, string[]>();
+  for (const a of away) {
+    const g = groups.get(a.repo) ?? [];
+    g.push(a.name);
+    groups.set(a.repo, g);
+  }
+  return [...groups.entries()]
+    .map(([repo, names]) => ({ repo, names: names.toSorted() }))
+    .toSorted((a, b) =>
+      a.repo === null ? -1 : b.repo === null ? 1 : a.repo.localeCompare(b.repo),
+    );
 }

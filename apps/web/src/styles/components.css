@@ -683,6 +683,15 @@
   --c: var(--fg-attention);
   --bgc: var(--bg-attention-subtle);
 }
+/* Quiet: a routine outcome (a Project view's move), on the page's subtle ground, in ink. */
+.flash-quiet {
+  --c: var(--fg-muted);
+  --bgc: var(--bg-subtle);
+  border-color: var(--border-default);
+}
+.flash-quiet strong {
+  color: var(--fg-default);
+}
 .notice strong,
 .flash strong {
   color: var(--c);

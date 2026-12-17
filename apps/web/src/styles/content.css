@@ -307,7 +307,8 @@ pre.cmd {
 .file tr[id] {
   scroll-margin-top: calc(var(--file-bar) + var(--space-3));
 }
-.file > header {
+.file > header,
+.file > .fd > .fd-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -316,7 +317,8 @@ pre.cmd {
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-default);
 }
-.file > header h3 {
+.file > header h3,
+.file > .fd > .fd-head h3 {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: var(--fw-semibold);
@@ -324,7 +326,7 @@ pre.cmd {
 }
 /* A changed file's head (Diff and collab's FileDiff): the path in mono, its directory muted and its
    name in ink; the status; +/− and GitHub's five blocks at the right. */
-.file > header .fd-path { margin: 0; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: var(--fw-normal); overflow-wrap: anywhere; }
+.file > header .fd-path, .file > .fd > .fd-head .fd-path { margin: 0; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: var(--fw-normal); overflow-wrap: anywhere; }
 .fd-dir { color: var(--fg-muted); }
 .fd-name { color: var(--fg-default); font-weight: var(--fw-semibold); }
 .fd-stat { display: inline-flex; align-items: baseline; gap: var(--space-1); margin-left: auto; font-family: var(--font-mono); font-size: var(--text-xs); }
@@ -733,6 +735,18 @@ table.code tr.note td {
   margin: var(--space-2) 0;
   overflow-x: auto;
   max-width: 100%;
+}
+/* An inline formula wider than the line scrolls inside itself, as a code block does, rather than
+   pushing the page sideways on a phone (#68: a 459px span panned a 390px page by 130px). WebKit
+   lays inline math out as display: inline, where max-width and overflow don't apply, so the
+   renderer wraps it in span.math-inline and the wrapper scrolls (design-head measured both
+   engines: contained, the formula about 1px off the text's baseline). */
+.markdown .math-inline {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
 }
 .markdown code.math-error { color: var(--fg-danger); }
 

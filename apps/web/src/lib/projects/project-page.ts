@@ -25,6 +25,7 @@ import type { Services } from "../services/request";
 import { onProject } from "./on-project";
 import { viewHref, type DrawnLayout, type ViewHref } from "./view-href";
 import { dayOf, isoOf, windowOf } from "../roadmap";
+import { outcomeOf, type Outcome } from "./moves";
 
 /** Whose Projects a route is under: an organization's (`/orgs/:org`) or a person's (`/users/:user`). */
 export type OwnerRoute = "orgs" | "users";
@@ -69,6 +70,8 @@ export interface ProjectPage {
   readonly roadmap: Roadmap | undefined;
   /** Today (YYYY-MM-DD, UTC): where a roadmap opens. */
   readonly today: string;
+  /** What the viewer's last write did, from its redirect's address (lib/projects/project-write.ts). */
+  readonly outcome: Outcome | undefined;
 }
 
 /** The parts of a Grid that a roadmap's read answers too. */
@@ -94,6 +97,7 @@ function framed(
   roadmap: Roadmap | undefined,
   gap: CellGap | undefined,
   today: string,
+  outcome: Outcome | undefined,
 ): ProjectPage {
   return {
     project: frame.project,
@@ -111,6 +115,7 @@ function framed(
     gap,
     roadmap,
     today,
+    outcome,
   };
 }
 
@@ -120,7 +125,7 @@ const is404 = (e: unknown): boolean =>
   e instanceof HttpError && e.status === 404;
 
 /** The Project a route names, from the directory; undefined for none (or one of another kind of owner). */
-async function located(
+export async function located(
   s: Services,
   route: ProjectRoute,
 ): Promise<DirectoryProject | undefined> {
@@ -243,6 +248,7 @@ export async function projectPage(
         roadmap,
         undefined,
         today,
+        outcomeOf(url.searchParams),
       );
     }
     const grid = read.grid;
@@ -271,6 +277,7 @@ export async function projectPage(
       undefined,
       gap,
       today,
+      outcomeOf(url.searchParams),
     );
   } catch (e) {
     if (is404(e)) return undefined;
