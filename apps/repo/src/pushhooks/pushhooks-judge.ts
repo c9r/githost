@@ -353,8 +353,14 @@ const REASON_MAX = 100;
  * which survives a pusher's `| tail` when the `remote:` lines above it don't (program#396).
  */
 const reasonOf = (refuse: string): string => {
-  const first = refuse.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
-  return first.length > REASON_MAX ? `${first.slice(0, REASON_MAX - 1)}…` : first;
+  const first =
+    refuse
+      .split("\n")
+      .find((l) => l.trim() !== "")
+      ?.trim() ?? "";
+  return first.length > REASON_MAX
+    ? `${first.slice(0, REASON_MAX - 1)}…`
+    : first;
 };
 
 const ngOf = (v: { refuse: string; by: string }): string => {

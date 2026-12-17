@@ -3512,7 +3512,10 @@ describe("push hooks on a push", () => {
     });
     expect(calls.map((c) => c.path)).toEqual(["/pre-receive"]);
     expect(got.report.refs).toEqual([
-      { ref: "refs/heads/topic", error: "refused by hook no-secrets: a secret in x.env" },
+      {
+        ref: "refs/heads/topic",
+        error: "refused by hook no-secrets: a secret in x.env",
+      },
     ]);
     // The hook's logs, then its refusal (main's order).
     expect(got.report.messages).toEqual([
