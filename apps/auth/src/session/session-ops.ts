@@ -50,6 +50,7 @@ import * as BudgetOps from "../budget/budget-ops.ts";
 import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
+import * as EndingOps from "../credential/ending-ops.ts";
 import * as RunnerClient from "../runner/runner-client.ts";
 import type * as Runner from "../runner/runner.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
@@ -2851,6 +2852,41 @@ function endedOf(
   };
 }
 
+/**
+ * GET /session/start-of: for auth's own call from the agent's owner (`start-secrets`, POST
+ * /runner/start-secrets), what a container start's codespace secrets are chosen by. 404 for an agent
+ * revoked, retired or stopped, or with no session open, so a start that's over gets nothing.
+ */
+function startOf(access: Account.ContextAccess): Session.StartOf {
+  const { caller, context } = access;
+  const agent = context.entity;
+  if (agent.type !== "Bot" || caller.kind !== "claims") throw notFound();
+  const { claims } = caller.opened;
+  if (
+    caller.opened.iss !== "auth" ||
+    claims.kind !== "service" ||
+    claims.purpose !== "start-secrets" ||
+    claims.acting.kind !== "for" ||
+    claims.acting.id !== agent.ownerId
+  )
+    throw notFound();
+  if (
+    agent.revokedAt !== null ||
+    agent.retiredAt !== null ||
+    StopSql.selectMark(context.sql, agent.accountId) !== undefined
+  )
+    throw notFound();
+  const open = SessionSql.selectOpen(context.sql, agent.accountId);
+  if (open === undefined) throw notFound();
+  return {
+    personId: EndingOps.personOf(context, agent),
+    // Who caps its role, nearest first, as its seals carry them: R's secrets only if it may write R as it stands.
+    chain: AgentsSql.selectTree(context.sql, agent.accountId)?.chain ?? [],
+    repo: open.goal === null ? null : (Session.goalRepo(open.goal) ?? null),
+    ...remoteControlOf(context.sql, agent.accountId),
+  };
+}
+
 /** Whether the agent runs under Remote Control, and who turned it on, as /session/ends says them. */
 function remoteControlOf(
   sql: SqlStorage,
@@ -3817,6 +3853,7 @@ export {
   reachOf,
   endedOf,
   endsOf,
+  startOf,
   sessionToken,
   setGoal,
   setRole,

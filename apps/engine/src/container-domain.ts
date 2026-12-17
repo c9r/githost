@@ -37,6 +37,7 @@ import { prefixOf } from "./agent-egress.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import * as AgentKeys from "./agent-keys.ts";
 import * as AgentLogin from "./agent-login.ts";
+import * as CodespaceSecrets from "./codespace-secrets.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import { GATEWAY_HOST, agentStart, imageOf } from "./agent-start.ts";
 import { StartOnce } from "./container-start.ts";
@@ -58,6 +59,11 @@ const RECORD = "container";
 const SIZE = "size";
 /** The image its next start runs, as the last boot that said one asked (lib's agent-image.ts). */
 const IMAGE = "image";
+/**
+ * Whose user-level codespace secrets the running container holds (CodespaceSecrets.forStart's userOf), set at
+ * every start and deleted when it holds none: a machine call by anyone else is refused (plat-codespaces).
+ */
+export const SECRETS_OF = "secrets-of";
 
 const isId = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
@@ -138,6 +144,13 @@ class ContainerDomain extends DurableObject<EngineEnv> {
                   standIns,
                 }),
               );
+            const secrets = await CodespaceSecrets.forStart(
+              githostOf(env),
+              of,
+              env.KEYS_PRIVATE_KEYS,
+            );
+            if (secrets.userOf === null) kv.delete(SECRETS_OF);
+            else kv.put(SECRETS_OF, secrets.userOf);
             return agentStart(
               imageOf(
                 container.images,
@@ -147,6 +160,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
               claude,
               keys.env,
               kv.get<AgentSize>(SIZE) ?? DEFAULT_AGENT_SIZE,
+              CodespaceSecrets.besides(secrets, keys.env),
             );
           },
           idleMs: ContainerLife.INACTIVE_MS,

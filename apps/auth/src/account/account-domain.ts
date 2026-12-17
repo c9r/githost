@@ -415,6 +415,8 @@ class AccountDomain extends DurableObject<Env> {
             CodespacesOps.parseClaim(await AccountOps.readJson(request)),
           ),
         );
+      case "POST /runner/start-secrets":
+        return await RunnerDomain.postStartSecrets(access);
       case "PUT /claude-key":
         return await ClaudeDomain.putKey(access, request);
       case "GET /claude-key":
@@ -461,6 +463,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postMod(access, request);
       case "GET /session/ends":
         return SessionDomain.getEnds(access);
+      case "GET /session/start-of":
+        return SessionDomain.getStartOf(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
       case "POST /session/disk":
