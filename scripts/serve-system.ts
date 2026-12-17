@@ -61,7 +61,7 @@ import { startClaudeKeyStandIn } from "./claude-key-stand-in.ts";
 import { copyOutputs, missingFrom } from "./prebuild.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 import { listenFree } from "../tests/port.ts";
-import { asker, takeTurn } from "./turns.ts";
+import { takeTurn } from "./turns.ts";
 import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -230,7 +230,7 @@ const kept =
   lifecycle === "acceptance:serve" ||
   lifecycle.startsWith("demo:");
 const machineTurn = await takeTurn({
-  who: `${asker()}-serve`,
+  what: "serve",
   group: `serve-of-${String(process.ppid)}`,
   say: log,
 });

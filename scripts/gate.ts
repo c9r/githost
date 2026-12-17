@@ -52,7 +52,7 @@ import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
 import { env } from "./env.ts";
 import { EVERY, reached } from "./gate-reach.ts";
-import { asker, takeTurn, type Turn } from "./turns.ts";
+import { takeTurn, type Turn } from "./turns.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
@@ -587,7 +587,7 @@ if (chosen.length === 0) finish();
 /** A turn on the shared machine (scripts/turns.ts), its wait said in the gate's own lines. */
 const turn = (what: string): Promise<Turn> =>
   takeTurn({
-    who: `${asker()}-gate-${what.replace("/", "-")}`,
+    what: `gate-${what}`,
     say: (l) => say(`${what}: ${l}`),
   });
 
