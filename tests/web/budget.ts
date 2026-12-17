@@ -62,6 +62,7 @@ export const CEILINGS: Record<string, number> = {
   "-/read/transcript.ts": 8, // the agent, one page of the transcript, its goal's repository, and its words rendered (3)
   "-/ui.astro": 2,
   "404.astro": 2,
+  "-/refused.astro": 2, // a 403 the middleware rewrites to: the shell's alone
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
   "[org].astro": 7,
