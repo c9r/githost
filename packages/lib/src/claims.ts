@@ -1416,14 +1416,86 @@ async function verifySeal(
     // A seal already past its expiry is expired, whatever else: a changeover's 503 would have its
     // holder retry a seal that will never open instead of renewing it. Saying so unverified admits
     // nothing.
-    if (
+    const thrown =
       error instanceof HttpError &&
       error.status === 503 &&
       pastExpiry(token, params.now)
-    )
-      throw refused("claims-expired", "The seal has expired");
-    throw error;
+        ? refused("claims-expired", "The seal has expired")
+        : error;
+    if (thrown instanceof HttpError) logRefusal(token, params, nested, thrown);
+    throw thrown;
   }
+}
+
+/** Most seal refusals one isolate logs a minute; past it, one line says how many went unlogged. */
+const REFUSALS_LOGGED_PER_MINUTE = 20;
+const refusalLog = { minute: 0, logged: 0, skipped: 0 };
+
+/**
+ * One line for a seal this Worker refused (401) or couldn't open yet (503), so a failure leaves a
+ * trace in the Worker's logs: the Worker, which check failed (`type`) and why, and what the seal
+ * claims of itself, read unverified: its kind, issuer, key id and audience. Never the seal, which
+ * opens a session while it lives. What it claims is the caller's to write, so each is cut short and
+ * kept to printable characters. At most REFUSALS_LOGGED_PER_MINUTE lines a minute per isolate, so a
+ * burst can't flood the logs; the next line says how many were skipped.
+ */
+function logRefusal(
+  token: string,
+  params: ClaimsOpenParams,
+  nested: boolean,
+  error: HttpError,
+): void {
+  const minute = Math.floor(params.now / 60_000);
+  if (minute !== refusalLog.minute) {
+    if (refusalLog.skipped > 0)
+      console.warn(
+        `claims: ${String(refusalLog.skipped)} more seal refusals at ${params.self} went unlogged`,
+      );
+    refusalLog.minute = minute;
+    refusalLog.logged = 0;
+    refusalLog.skipped = 0;
+  }
+  if (refusalLog.logged >= REFUSALS_LOGGED_PER_MINUTE) {
+    refusalLog.skipped += 1;
+    return;
+  }
+  refusalLog.logged += 1;
+  const said = claimedOf(token);
+  console.warn(
+    `claims: ${params.self} refused a${nested ? " nested" : ""} seal, ${String(error.status)} ${error.type ?? "?"}: ${error.message}` +
+      ` (kind ${said.kind}, iss ${said.iss}, kid ${said.kid}, aud ${said.aud})`,
+  );
+}
+
+/** What a seal says of itself, read unverified, each cut to 64 printable characters ("-" when absent). */
+function claimedOf(token: string): {
+  kind: string;
+  iss: string;
+  kid: string;
+  aud: string;
+} {
+  const shown = (v: unknown): string =>
+    typeof v === "string" && v !== ""
+      ? v.replace(/[^\x20-\x7e]/g, "?").slice(0, 64)
+      : "-";
+  const body = unb64url(token.split(".")[1] ?? "");
+  let payload: unknown;
+  try {
+    payload = body === undefined ? undefined : JSON.parse(decoder.decode(body));
+  } catch {
+    payload = undefined;
+  }
+  if (!isRecord(payload)) return { kind: "-", iss: "-", kid: "-", aud: "-" };
+  const sub = payload.sub;
+  const aud = payload.aud;
+  return {
+    kind: shown(isRecord(sub) ? sub.kind : undefined),
+    iss: shown(payload.iss),
+    kid: shown(payload.kid),
+    aud: Array.isArray(aud)
+      ? shown(aud.filter((a) => typeof a === "string").join(","))
+      : shown(aud),
+  };
 }
 
 /** Whether `token`'s payload, read without verifying, states an `exp` already past the skew. */
