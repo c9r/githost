@@ -3380,11 +3380,35 @@ impl gix::Count for CountStep {
 /// commits behind on every branch got 750-900 MB of history it held. Per path, as git's own
 /// walk and gix's: an object the client has elsewhere (a moved file) may still be sent.
 fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId], prefetch: &dyn Fn(&[ObjectId])) -> Res<Vec<ObjectId>> {
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    let mut out = Vec::new();
+    // A batch at a time: a merge's comparison with its other side holds all that side changed, which
+    // is never sent, so every commit's at once held far more than the fetch is weighed at (rev-eng).
+    for batch in commits.chunks(NEW_OBJECTS_BATCH) {
+        for (c, added) in batch.iter().zip(batch_additions(db, batch, prefetch)?) {
+            if seen.insert(*c) {
+                out.push(*c);
+            }
+            for id in added {
+                if seen.insert(id) {
+                    out.push(id);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Commits `new_objects` compares at once.
+const NEW_OBJECTS_BATCH: usize = 256;
+
+/// What each of `commits` adds (`new_objects`): each against each of its parents (none: a root,
+/// against nothing), compared a level of the trees at a time across all of them, so that each
+/// level's trees are read ahead together (`prefetch`): read by range, one tree after another was a
+/// round trip each.
+fn batch_additions(db: &impl gix::objs::Find, commits: &[ObjectId], prefetch: &dyn Fn(&[ObjectId])) -> Res<Vec<HashSet<ObjectId>>> {
     use gix::objs::FindExt;
     let mut buf = Vec::new();
-    // Each commit against each of its parents (none: a root, against nothing), compared a level of
-    // the trees at a time across all of them, so that each level's trees are read ahead together
-    // (`prefetch`): read by range, one tree after another was a round trip each.
     prefetch(commits);
     let mut pairs: Vec<(usize, Option<ObjectId>, ObjectId)> = Vec::new();
     let mut parents = Vec::new();
@@ -3401,7 +3425,6 @@ fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId], prefetch: &dyn F
     for (i, tree, p) in parents {
         pairs.push((i, Some(db.find_commit(&p, &mut buf)?.tree()), tree));
     }
-    // Per pair, what its new side adds.
     let mut adds: Vec<HashSet<ObjectId>> = vec![HashSet::new(); pairs.len()];
     let mut level: Vec<(usize, Option<ObjectId>, ObjectId)> = pairs.iter().enumerate().map(|(j, (_, old, new))| (j, *old, *new)).collect();
     while !level.is_empty() {
@@ -3424,19 +3447,7 @@ fn new_objects(db: &impl gix::objs::Find, commits: &[ObjectId], prefetch: &dyn F
             }
         });
     }
-    let mut seen: HashSet<ObjectId> = HashSet::new();
-    let mut out = Vec::new();
-    for (c, a) in commits.iter().zip(added) {
-        if seen.insert(*c) {
-            out.push(*c);
-        }
-        for id in a.unwrap_or_default() {
-            if seen.insert(id) {
-                out.push(id);
-            }
-        }
-    }
-    Ok(out)
+    Ok(added.into_iter().map(Option::unwrap_or_default).collect())
 }
 
 /// One level of a tree comparison: `new` itself when it differs from `old`, the blobs it holds that
@@ -6951,6 +6962,6 @@ mod by_range_fetch_bench {
         write_pack_with(&&store, &spec(), None, None, None, &mut remote, &mut built).unwrap();
         let (gets, bytes) = store.cost();
         eprintln!("by range (rtt {rtt:?}): {} bytes in {:?}, {gets} gets of {bytes} bytes: {built}", remote.len(), t.elapsed());
-        assert_eq!(local.len(), remote.len());
+        assert!(local == remote, "the same pack, byte for byte");
     }
 }
