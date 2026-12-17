@@ -298,3 +298,44 @@ fn code_read_bench() {
     }
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// A commit's page (code.rs `commit`) on a cold engine, by range (by_range.rs) and then by a fill,
+/// each on an empty cache: GITHOST_BENCH_COMMIT names it (default the tip); GITHOST_BENCH_HL=0
+/// leaves highlighting out, and only then must the two answers match (highlighting waits at most
+/// HL_WAIT, so what it finishes in time varies).
+#[test]
+#[ignore = "a benchmark: GITHOST_BENCH_REPO names the repository"]
+fn commit_read_bench() {
+    let Some(src) = std::env::var_os("GITHOST_BENCH_REPO").map(PathBuf::from) else {
+        panic!("GITHOST_BENCH_REPO: a repository's git dir");
+    };
+    let net = Net::from_env();
+    let root = std::env::var_os("GITHOST_BENCH_DIR").map_or_else(std::env::temp_dir, PathBuf::from).join(format!("commit-bench-{}", std::process::id()));
+    std::fs::remove_dir_all(&root).ok();
+    let remote = root.join("remote");
+    let keys = store_packs(&src, &remote);
+    let gets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let url = gateway(remote, net, gets.clone());
+    let oid = std::env::var("GITHOST_BENCH_COMMIT").unwrap_or_else(|_| tips(&src)[0].to_string());
+    let hl = std::env::var("GITHOST_BENCH_HL").map_or(true, |v| v != "0");
+    // As the engine does at start (main.rs `highlight::warm`): the grammars load before any request.
+    crate::highlight::tokens("x.ts", b"let x = 1;\n");
+    let body = serde_json::to_vec(&serde_json::json!({"repo": "r", "packs": keys, "oid": oid, "hl": hl})).unwrap();
+    let mut answers = Vec::new();
+    for (label, data) in [("by range", "ranged"), ("filled", "filled")] {
+        let cfg = Cfg { data: root.join(data), ..crate::upload_tests::cfg(&url) };
+        let before = gets.load(std::sync::atomic::Ordering::Relaxed);
+        let t = Instant::now();
+        if label == "filled" {
+            drop(View::of(&cfg, "r", &keys).unwrap());
+        }
+        let out = crate::code::handle(&cfg, "commit", &body, None);
+        let crate::api::Out::Json(200, v) = out else { panic!("{out:?}") };
+        eprintln!("bench code commit {label}: {} files in {:?}, {} gets; gets wait {:?}, at {:?} MB/s", v["totalFiles"], t.elapsed(), gets.load(std::sync::atomic::Ordering::Relaxed) - before, net.rtt, net.mbps);
+        answers.push(v);
+    }
+    if !hl {
+        assert_eq!(answers[0], answers[1], "by range and filled answer differently");
+    }
+    std::fs::remove_dir_all(&root).ok();
+}

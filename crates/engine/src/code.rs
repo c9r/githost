@@ -787,13 +787,70 @@ impl DiffHl {
         }
     }
 
+    /// Highlight, a few at once, the blobs of `changes` (in order, within the budget) that aren't
+    /// cached yet, waiting at most HL_WAIT; from then on the response's files read only the cache.
+    /// One after another, a cold highlight of a commit's few large files was most of its page: 4 s
+    /// of githost's 9.5 s first view (syntect, ~100 KB/s). What isn't done by HL_WAIT goes on behind
+    /// the response, into the cache, so the next view has it.
+    pub(crate) fn prewarm(&mut self, g: &gix::Repository, changes: &[&api::Changed]) {
+        let mut todo = std::collections::VecDeque::new();
+        let mut seen = std::collections::HashSet::new();
+        for c in changes {
+            for (path, (id, mode)) in [(c.from.as_deref().unwrap_or(&c.path), &c.old), (c.path.as_str(), &c.new)] {
+                if id.is_null() || !mode.is_blob() || !seen.insert((*id, hl_ext(path))) || self.cached(path, id) {
+                    continue;
+                }
+                let size = g.find_header(*id).map_or(usize::MAX, |h| usize::try_from(h.size()).unwrap_or(usize::MAX));
+                if size == 0 || size > highlight::MAX_BYTES || size > self.budget {
+                    continue;
+                }
+                let Ok(data) = api::blob_data(g, id, *mode) else { continue };
+                self.budget -= size;
+                todo.push_back((path.to_owned(), *id, data));
+            }
+        }
+        self.budget = 0;
+        if todo.is_empty() {
+            return;
+        }
+        let n = todo.len();
+        let workers = std::thread::available_parallelism().map_or(2, |p| p.get()).clamp(1, HL_THREADS).min(n);
+        let todo = std::sync::Arc::new(std::sync::Mutex::new(todo));
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        for _ in 0..workers {
+            let (todo, done, cache) = (todo.clone(), done.clone(), self.cache.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let next = todo.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+                    let Some((path, id, data)) = next else { break };
+                    hl_store(&cache, &path, &id, &data);
+                    // Past HL_WAIT the response has gone and nobody hears this; the rest still
+                    // goes into the cache.
+                    done.send(()).ok();
+                }
+            });
+        }
+        drop(done);
+        let deadline = std::time::Instant::now() + HL_WAIT;
+        for _ in 0..n {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if finished.recv_timeout(left).is_err() {
+                eprintln!("code hl: {n} blobs to highlight, not all within {HL_WAIT:?}: the rest go on into the cache");
+                return;
+            }
+        }
+    }
+
+    fn cached(&self, path: &str, id: &gix::oid) -> bool {
+        hl_file(&self.cache, path, id).exists()
+    }
+
     /// One blob's lines as `[[class, text], …]` (class "t-<kind>" or "" for plain), or None.
     fn lines(&mut self, path: &str, id: &gix::oid, data: &[u8]) -> Option<Vec<Value>> {
         if id.is_null() || data.is_empty() || data.len() > highlight::MAX_BYTES {
             return None;
         }
-        let ext: String = path.rsplit('/').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
-        let file = self.cache.join(format!("{id}-{ext}.json"));
+        let file = hl_file(&self.cache, path, id);
         if let Ok(v) = std::fs::read(&file).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) {
             return v.as_array().cloned();
         }
@@ -801,23 +858,42 @@ impl DiffHl {
             return None;
         }
         self.budget -= data.len();
-        let v = match highlight::tokens(path, data) {
-            Some((_, lines)) => Value::Array(
-                lines
-                    .into_iter()
-                    .map(|l| Value::Array(l.into_iter().map(|(k, t)| json!([k.map(|k| format!("t-{k}")).unwrap_or_default(), t])).collect()))
-                    .collect(),
-            ),
-            None => Value::Null,
-        };
-        if std::fs::create_dir_all(&self.cache).is_ok() {
-            let tmp = self.cache.join(format!(".{}", super::unique_id()));
-            if serde_json::to_vec(&v).ok().is_some_and(|b| std::fs::write(&tmp, b).is_ok()) {
-                std::fs::rename(&tmp, &file).ok();
-            }
-        }
-        v.as_array().cloned()
+        hl_store(&self.cache, path, id, data).as_array().cloned()
     }
+}
+
+/// Blobs highlighted at once for one response (`DiffHl::prewarm`).
+const HL_THREADS: usize = 4;
+/// How long a response waits for its highlighting (`DiffHl::prewarm`).
+const HL_WAIT: std::time::Duration = std::time::Duration::from_millis(1_000);
+
+fn hl_ext(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect()
+}
+
+/// Where a blob's tokens are cached, by blob and extension.
+fn hl_file(cache: &std::path::Path, path: &str, id: &gix::oid) -> PathBuf {
+    cache.join(format!("{id}-{}.json", hl_ext(path)))
+}
+
+/// Highlight `data` (the blob `id` at `path`) and cache its tokens → them (null: not highlighted).
+fn hl_store(cache: &std::path::Path, path: &str, id: &gix::oid, data: &[u8]) -> Value {
+    let v = match highlight::tokens(path, data) {
+        Some((_, lines)) => Value::Array(
+            lines
+                .into_iter()
+                .map(|l| Value::Array(l.into_iter().map(|(k, t)| json!([k.map(|k| format!("t-{k}")).unwrap_or_default(), t])).collect()))
+                .collect(),
+        ),
+        None => Value::Null,
+    };
+    if std::fs::create_dir_all(cache).is_ok() {
+        let tmp = cache.join(format!(".{}", super::unique_id()));
+        if serde_json::to_vec(&v).ok().is_some_and(|b| std::fs::write(&tmp, b).is_ok()) {
+            std::fs::rename(&tmp, hl_file(cache, path, id)).ok();
+        }
+    }
+    v
 }
 
 /// `hl` for a file's patch: one entry per line of the patch (split on `\n`, without a final empty
@@ -875,6 +951,9 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
         Some(p) => (changes.iter().filter(|c| c.path == p).collect(), api::Budget::one()),
         None => (changes.iter().take(MAX_FILES).collect(), api::Budget::page()),
     };
+    if let Some(h) = hl.as_deref_mut() {
+        h.prewarm(g, &picked);
+    }
     let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, hl.as_deref_mut())).collect::<Res<_>>()?;
     let (add, del) = sums(&Value::Array(files.clone()));
     let unread = files.iter().any(|f| f["additions"].is_null());
@@ -886,7 +965,7 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
 /// `{oid, hl?}` → the commit (as `commits`) with `files` against its first parent (or the empty
 /// tree), capped like compare, and `stats`. `hl` (default false): each file's per-line
 /// highlighting tokens, as compare's files[] carry them.
-fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     let id = api::oid(o, "oid")?;
     let Ok(c) = g.find_commit(id) else { return Ok(api::not_found("commit")) };
     let parent = match c.parent_ids().next() {
