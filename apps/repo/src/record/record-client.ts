@@ -42,6 +42,20 @@ async function readGuide(
   ).json<Record_.Guide>();
 }
 
+/** `GET /record/guide/check`: whether the starter may read a role's guide, without reading it (auth's). */
+async function checkGuide(
+  access: CollabAccess,
+  repoId: number,
+  role: string,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "GET",
+    "/record/guide/check" + query({ role }),
+  );
+}
+
 /** `GET /record/projects`: the projects at and below `under`, a page after `after`. */
 async function listProjects(
   access: CollabAccess,
@@ -421,6 +435,7 @@ async function deleteCommentFile(
 
 export type { WireReach };
 export {
+  checkGuide,
   readRecord,
   readTranscripts,
   readGuide,

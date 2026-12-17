@@ -746,6 +746,29 @@ function selectChecksAt(
     .map((r) => fromCheckRow(repoId, r, retention));
 }
 
+/** The newest check run named `name` at `head`, if there is one. */
+function selectCheckNamed(
+  sql: SqlStorage,
+  repoId: number,
+  head: Repo.Oid,
+  name: string,
+): Ci.CheckVal | undefined {
+  const row = sql
+    .exec<CheckRow>(
+      "SELECT " +
+        CHECK_COLUMNS +
+        " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id" +
+        CHECK_RUN_JOIN +
+        " WHERE l.head_oid = ? AND l.name = ?",
+      ProvenanceSql.codeOf(sql, head),
+      name,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : fromCheckRow(repoId, row, retentionMs(sql));
+}
+
 /** The most check runs a commit's count walks (countChecksAt). */
 const MAX_COUNTED_CHECKS = 5000;
 
@@ -1664,6 +1687,7 @@ export {
   setNeeds,
   updateCheck,
   selectChecksAt,
+  selectCheckNamed,
   selectChecksByState,
   countChecksAt,
   MAX_COUNTED_CHECKS,

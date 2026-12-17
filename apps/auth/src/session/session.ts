@@ -256,6 +256,19 @@ interface SessionStartBody {
   readonly image?: AgentImage | undefined;
 }
 
+/** What a start or recast still has to do from the agent's queue: its role's guide to read, its runner's job to queue. */
+type SessionPending = "guide" | "runner";
+
+/**
+ * POST /session's and PUT /session/role's answer: the session, what's still `pending` for it (none
+ * once it's all done), and whether this was the same start asked again (`again`), answered with the
+ * session it started.
+ */
+interface SessionStarted extends SessionView {
+  readonly pending: readonly SessionPending[];
+  readonly again: boolean;
+}
+
 /** PUT /session/goal. */
 interface SessionGoalBody {
   readonly goal: SessionGoal | null;
@@ -589,6 +602,33 @@ interface TranscriptPage {
   /** The `from` for the next page; null: the end so far. */
   readonly next: number | null;
   readonly final: boolean;
+}
+
+/**
+ * Where a session's whole transcript stands (GET /transcripts/:session/whole, program#390): ready to
+ * read (its bytes from `from` to `to`; `objectKey` null when it has none), or being assembled, `done`
+ * of `of` bytes so far, or failed.
+ */
+type TranscriptWholeState =
+  | {
+      readonly ready: true;
+      readonly objectKey: string | null;
+      readonly from: number;
+      readonly to: number;
+      readonly final: boolean;
+    }
+  | {
+      readonly ready: false;
+      readonly done: number;
+      readonly of: number;
+      readonly failed: string | null;
+    };
+
+/** A download link's key for a session's whole transcript, open until `until` (program#390). */
+interface TranscriptWholeLink {
+  readonly key: string;
+  readonly until: number;
+  readonly state: TranscriptWholeState;
 }
 
 /** A session's address: its agent and its id. */
@@ -1054,6 +1094,8 @@ export type {
   SessionView as View,
   SessionCompact as Compact,
   SessionStartBody as StartBody,
+  SessionStarted as Started,
+  SessionPending as Pending,
   SessionGoalBody as GoalBody,
   SessionRoleBody as RoleBody,
   SessionLine as Line,
@@ -1091,6 +1133,8 @@ export type {
   TranscriptCheck,
   TranscriptAppended,
   TranscriptPage,
+  TranscriptWholeLink,
+  TranscriptWholeState,
 };
 
 export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };

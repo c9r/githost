@@ -1927,6 +1927,9 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       };
     return { status: 200, body: null, text: "PK zip of run " + String(zip[1]) };
   }
+  // Job 9 is still running: no whole log yet.
+  if (s.method === "GET" && read !== null && read[2] === "9")
+    return { status: 404, body: { type: "not-found", message: "Not Found" } };
   if (s.method === "GET" && read !== null)
     return { status: 200, body: null, text: "job " + String(read[2]) + "\n" };
   // Imports, on S(api, imports) on the caller's seal: a start, no direct parts, a part, a complete.
@@ -3480,14 +3483,15 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 1000,
       } satisfies Ci.CheckVal,
     };
-  if (s.method === "GET" && s.path.startsWith("/ci/jobs/7/log/live")) {
+  const live = /^\/ci\/jobs\/(7|9)\/log\/live/.exec(s.path);
+  if (s.method === "GET" && live !== null) {
     const after = Number(
       new URL("https://repo" + s.path).searchParams.get("after") ?? "0",
     );
     return {
       status: 200,
       body: {
-        jobId: 7,
+        jobId: Number(live[1]),
         status: "in_progress",
         complete: false,
         parts: 3,

@@ -450,6 +450,26 @@ function tenantHandler(
       ],
       cursor: "next",
     } satisfies Views.ReceivedAnswer;
+  // What Mona's home holds for her: an invitation to kiosk for her agent, which she answers for.
+  if (path === "GET /views/invitations" && id === MONA)
+    return {
+      invitations: [
+        {
+          tenantId: MONA,
+          inviteId: 15,
+          kind: "repo",
+          repoId: KIOSK,
+          inviteeId: AGENT,
+          role: "read",
+          refs: null,
+          paths: null,
+          invitedBy: MONA,
+          createdAt: 1_700_000_000_000,
+          expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+        },
+      ],
+      cursor: null,
+    } satisfies Views.ReceivedAnswer;
   // Accepting or declining at the inviting Tenant: only Mona's invitation 12 is the caller's; her 14
   // refuses the caller's credential (an agent's own, or a fine-grained token), as the Tenant does.
   const invitation = /^\/reach\/invitations\/(\d+)(\/accept)?$/.exec(

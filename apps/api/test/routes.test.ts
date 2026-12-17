@@ -3386,6 +3386,13 @@ const CASES: readonly Case[] = [
         "person",
       ],
       [
+        "GET",
+        "/:session_id/transcript.jsonl",
+        "/" + SESSION + "/transcript.jsonl",
+        undefined,
+        "person",
+      ],
+      [
         "POST",
         "/:session_id/usage",
         "/" + SESSION + "/usage",
@@ -4099,7 +4106,7 @@ describe("each route's subrequest bound", () => {
         ]),
       ),
     ).toEqual({
-      "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id/logs": 3 + 4,
       "GET /actions/jobs/:job_id/summary": 3 + 2,
       "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
       "GET /actions/workflows": 3 + Actions.BOUNDS.listWorkflows,
