@@ -1,27 +1,26 @@
 ---
-// One session of an agent's: what it is (state, goal, runner, who started it, how it ended) and its
-// transcript, tailed live as a CI job's log is (islands/Transcript.tsx), with each act it made placed
-// after the line it followed. Like a job page, its facts sit over the log. Under a live session's
-// log is the agent's note box (program#379): what's written there reaches this session, and shows in
-// the log as it hears it. Calls: the agent's sessions, the transcript's first page, the agent's
-// latest activity, and the owner's runners (for the runner's name): four, plus the shell's two; a
-// note sent is one call, then a redirect.
-import Blankslate from "../../../../components/Blankslate.astro";
+// One session of an agent's, on the agent's own page (ProfileLayout, its Sessions tab): who started
+// it and why, how it stands or how it ended, what it cost, and then the conversation
+// (islands/Transcript.tsx), read as people read one: who said what, what it did between its words,
+// folded, and what came of it on githost, placed where it happened (program#393, journey 3). The
+// machine's side (its computer, folder, role and the sessions it follows) is under Details. Under a
+// live session is the agent's note box (program#379): what's written there reaches this session.
+// Calls: sessionPage's 12 at most, then its goal's repository 1, and together the conversation's
+// first chunk rendered (ROWS_CALLS, 3) and the goal's title 1, plus the shell's two: 19. A note sent is one call, then a redirect.
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
-import PageHeader from "../../../../components/PageHeader.astro";
 import StateLabel from "../../../../components/StateLabel.astro";
 import Time from "../../../../components/Time.astro";
 import Transcript from "../../../../islands/Transcript.tsx";
-import Layout from "../../../../layouts/Layout.astro";
+import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
+import { PROFILE_TABS } from "../../../../lib/nav";
+import { goalRepo, goalTitle, rowsOf } from "../../../../lib/account/transcript-view";
 import { HttpError } from "@githost/lib/http-error";
 import { sessionPage, type SessionPage } from "../../../../lib/account/sessions";
-import { agentPath, agentsPath, blobPath, commitPath, loginParam, repoPath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
+import { agentPath, blobPath, commitPath, loginParam, repoPath, treePath, runnersPath, profilePath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
 import { endedWords, endedDetail, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
-import { anchor, parse } from "../../../../lib/transcript";
 import { sessionActs } from "../../../../lib/acts";
-import Icon from "../../../../components/Icon.astro";
 import NoteBox from "../../../../components/agents/NoteBox.astro";
 import * as Inbox from "../../../../lib/inbox/read";
 
@@ -75,200 +74,240 @@ const older = read.older;
 const resumedFrom = read.resumedFrom;
 const here = sessionPath(name, id);
 const acts = sessionActs([...read.events], { id, start: s.startedAt, end: s.endedAt, url: here });
-const page = read.transcript;
-// The line each act follows, where the first page reaches it (the island places the rest).
-const lineOf = new Map<string, number>();
-if (offset === 0) for (const [n, as] of anchor(parse(page.text).rows, acts)) for (const a of as) lineOf.set(a.key, n);
+// The conversation's words render in its goal's repository, where its `#n` and `@name` mean what
+// they say; with no goal there, they read as written.
+// Its goal's title is read with it, so the page says what the work is, not only its number.
+const goalFull = s.goal !== null && "repo" in s.goal ? s.goal.repo : null;
+const repo = await goalRepo(services, goalFull);
+const [first, issueTitle] = await Promise.all([
+  rowsOf(services, read.transcript, 1, repo),
+  repo !== null && s.goal !== null && "number" in s.goal ? goalTitle(services, repo, s.goal.number) : Promise.resolve(null),
+]);
 // The top says what it did last where people read, and, asleep, that it's done for now and what
 // wakes it: a person watching only this page read "Asleep" as stuck when the agent had answered
 // them on the issue (agent-programs' staffing trial; design-head).
 const latest = acts.at(-1);
 const asleep = state === "asleep";
-const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "Session");
+// Its title is what it was for: its goal, else that it had none (the brief is the conversation's first entry).
+const title = issueTitle ?? (s.goal !== null ? goalWords(s.goal) : "A session with no goal");
+const goalRef = issueTitle !== null && s.goal !== null ? goalWords(s.goal) : null;
+// A goal in words is the title itself, quoted as said; an issue's words, if its setter gave any, go under it.
+const inWords = s.goal !== null && !("repo" in s.goal) ? s.goal.text : null;
+const goalText = s.goal !== null && "repo" in s.goal ? (s.goal.text ?? null) : null;
+const tabs = [
+  ...PROFILE_TABS.map((t) => ({ label: t.label, href: t.key === "overview" ? agentPath(name) : `${agentPath(name)}?tab=${t.key}`, icon: t.icon, current: false, count: null })),
+  { label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: true, count: null },
+];
+const api = `/-/read/transcript?${new URLSearchParams({ agent: name, session: id, ...(goalFull !== null ? { repo: goalFull } : {}) })}`;
+const ended = !isLive ? endedWords(s, newer?.startedBy ?? null) : null;
 const goalLink = s.goal === null ? null : goalHref(s.goal);
 const note = flash(Astro.url);
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
 ---
-<Layout title={`${title} · ${name}'s session`} section="agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name, href: agentPath(name) }, { label: "Sessions", href: sessionsPath(name) }, { label: id.slice(0, 7) }]}>
-  <div class="stack-lg">
-    <div class="stack">
-      {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-      <PageHeader title={title}>
-        <StateLabel slot="status" id="ss-state" kind="session" state={state} />
+<ProfileLayout sub login={name} kind="Bot" owner={owner !== "acceptance" ? owner : null} title={`${title} · ${name}'s session`} tabs={tabs} labels={read.agent.retiredAt !== undefined ? [{ text: "Retired" }] : []}>
+  {read.agent.createdAt !== undefined && <Fragment slot="facts"><dt>Since</dt><dd><Time at={read.agent.createdAt} /></dd></Fragment>}
+  <div class="ss">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <header class="ss-head">
+      <p class="ss-up"><a href={sessionsPath(name)}>Sessions</a></p>
+      <div class="ss-title-row">
+        <h1 class="ss-title">{inWords !== null ? <q>{inWords}</q> : goalLink !== null ? <a href={goalLink}>{title}</a> : title}{goalRef !== null && <span class="ss-ref"> {goalRef}</span>}</h1>
         {canAct && (
-          <Fragment slot="actions">
-            {state === "exhausted" && <Button variant="primary" href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
+          <div class="ss-actions">
+            {state === "exhausted" && <Button variant="primary" size="sm" href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
             {s.state === "asleep" && state !== "exhausted" && (
-              <form method="post" action={sessionsPath(name)} class="ss-inline"><input type="hidden" name="session" value={s.id} /><Button type="submit" name="action" value="wake">Wake</Button></form>
+              <form method="post" action={sessionsPath(name)} class="ss-inline"><input type="hidden" name="session" value={s.id} /><Button type="submit" size="sm" name="action" value="wake">Wake</Button></form>
             )}
-            {s.state !== "stopping" && <Button href={sessionsPath(name, { confirm: "renew" })}>Renew…</Button>}
-            {s.state !== "stopping" && <form method="post" action={agentPath(name)} class="ss-inline"><Button type="submit" variant="outline-danger" name="action" value="stop">Stop</Button></form>}
-          </Fragment>
+            {s.state !== "stopping" && <Button size="sm" href={sessionsPath(name, { confirm: "renew" })}>Renew…</Button>}
+            {s.state !== "stopping" && <form method="post" action={agentPath(name)} class="ss-inline"><Button type="submit" size="sm" variant="outline-danger" name="action" value="stop">Stop</Button></form>}
+          </div>
         )}
-        <Fragment slot="description"><a href={agentPath(name)}>{name.slice(name.indexOf("/") + 1)}</a>'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
-      </PageHeader>
+      </div>
+      {goalText !== null && goalText !== "" && <p class="ss-goal">{goalText}</p>}
+      <p class="ss-facts ink-links">
+        <StateLabel id="ss-state" kind="session" state={state} size="sm" />
+        <span>
+          {isLive
+            ? state === "exhausted"
+              ? <>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></>
+              : <>since <Time at={s.since} />{state === "running" && s.usage !== null && s.usage.activity !== null && <>, {s.usage.activity === "working" ? "working" : "idle"}</>}</>
+            : <>{ended}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}
+        </span>
+        <span class="ss-sep" aria-hidden="true">·</span>
+        <span>Started <Time at={s.startedAt} /> by <a href={s.startedBy.includes("/") ? agentPath(s.startedBy) : profilePath(s.startedBy)}>{s.startedBy}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <>, goal set by {s.goalSetBy} <Time at={s.goalSetAt} /></>}</span>
+        {limited && budget.budget !== null ? (
+          <><span class="ss-sep" aria-hidden="true">·</span><span><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a><span class:list={{ "ss-out": budgetWords(budget).over }}> · {budgetWords(budget).rest}</span></span></>
+        ) : s.usage !== null && (
+          <><span class="ss-sep" aria-hidden="true">·</span><span>{usageWords(s.usage.models)}</span></>
+        )}
+      </p>
       {(asleep || latest !== undefined) && (
         <p class="ss-latest ink-links">
           {asleep && <span>Asleep: nothing for it to do now. A comment, a message or an assignment wakes it.</span>}
-          {latest !== undefined && <span>{asleep ? "Last" : "Latest"}, it {latest.verb} <a href={latest.href}>{latest.what}{latest.code !== undefined && <> <span class="mono">{latest.code}</span></>}</a> <Time at={latest.at} />{latest.said !== undefined && <>: <q>{latest.said}</q></>}</span>}
+          {latest !== undefined && <span>{asleep ? "Last" : "Latest"}, it {latest.verb} <a href={latest.href}>{latest.what}</a> <Time at={latest.at} />{latest.said !== undefined && <>: <q>{latest.said}</q></>}</span>}
         </p>
       )}
-      {state === "unheard" && (
-        <Flash variant="danger" title="Unreachable.">
-          It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
-        </Flash>
-      )}
-      <dl class="summary panel ss-sum ink-links">
-        <div><dt>{isLive ? "State" : "Ended"}</dt><dd><span>{isLive ? <>{state === "exhausted" ? <span>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></span> : <span>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></span>}{state === "running" && s.usage !== null && s.usage.activity !== null && <span class="muted"> · {s.usage.activity === "working" ? "working" : "idle"}{s.usage.activitySince !== null && <> since <Time at={s.usage.activitySince} /></>}</span>}</> : <>{endedWords(s, newer?.startedBy ?? null)}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}{endedDetail(s) !== null && <span class="muted"> · its machine said: {endedDetail(s)}</span>}</>}</span></dd></div>
-        {!isLive && <div><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>}
-        {s.kept !== null && s.kept.length > 0 && (
-          <div><dt>Its work</dt><dd><ul class="ss-kept">
-            {s.kept.map((k) => {
-              const where = k.repository ?? (k.folder === "." ? "its folder" : k.folder);
-              return (
-                <li>
-                  {k.repository !== null ? <a href={repoPath(k.repository)}>{where}</a> : <span class="mono">{where}</span>}{" "}
-                  <span class:list={{ muted: k.result === "nothing", "ss-out": k.result === "failed" || k.result === "skipped" }}>{keptWords(k)}</span>
-                  {k.ref !== null && (k.repository !== null
-                    ? <> <a class="mono" href={treePath(k.repository, k.ref)}>{k.ref}</a></>
-                    : <> <span class="mono">{k.ref}</span></>)}
-                  {k.sha !== null && k.repository !== null && <> at <a class="mono" href={commitPath(k.repository, k.sha)}>{k.sha.slice(0, 7)}</a></>}
-                  {k.result !== null && k.result !== "nothing" && k.notes[0] !== undefined && <span class="muted">: {k.notes[0]}</span>}
-                </li>
-              );
-            })}
-          </ul></dd></div>
-        )}
-        <div><dt>Started</dt><dd><span><Time at={s.startedAt} /> by {s.startedBy}</span></dd></div>
-        <div><dt>Goal</dt><dd>{s.goal !== null ? <>{goalLink !== null ? <a href={goalLink}>{goalWords(s.goal)}</a> : <q>{goalWords(s.goal)}</q>}{"repo" in s.goal && s.goal.text !== undefined && <span>: <q>{s.goal.text}</q></span>}{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
-        {s.role !== null && <div><dt>Role</dt><dd><span>{s.role.role} <span class="muted">from</span> <a href={s.role.files[0] !== undefined ? blobPath(s.role.program, s.role.commit, s.role.files[0]) : treePath(s.role.program, s.role.commit)} title={`The guide as read at ${s.role.commit}`}>{s.role.program}@<span class="mono">{s.role.commit.slice(0, 7)}</span></a></span></dd></div>}
-        {s.remoteControl && <div><dt>Remote Control</dt><dd>{s.remoteControlUrl !== null && isLive ? <a href={s.remoteControlUrl} target="_blank" rel="noopener noreferrer">Talk to it in the Claude app</a> : <span>{isLive ? "On, in its person's Claude app" : "It ran under Remote Control"}</span>}</dd></div>}
-        <div><dt>Runner</dt><dd>{runner !== null ? <a href={runnersPath(owner === me?.name ? null : owner, s.runner)}>{runner}</a> : <span class="mono">{s.runner.slice(0, 8)}</span>}</dd></div>
-        {older && <div><dt>Renewed from</dt><dd><a href={sessionPath(name, older.id)}>the session of <Time at={older.startedAt} /></a></dd></div>}
-        {s.resumes !== null && s.resumed !== false && <div><dt>Resumed from</dt><dd>{resumedFrom !== undefined ? <a href={sessionPath(name, resumedFrom.id)}>the session of <Time at={resumedFrom.startedAt} /></a> : <a href={sessionPath(name, s.resumes)}>an earlier session</a>}{s.resumed === null && <span class="muted"> · not yet confirmed</span>}</dd></div>}
-        {s.resumes !== null && s.resumed === false && <div><dt>Started fresh</dt><dd><span>couldn't resume <a href={sessionPath(name, s.resumes)}>{resumedFrom !== undefined ? <>the session of <Time at={resumedFrom.startedAt} /></> : "its earlier session"}</a>{s.freshWhy !== null ? <>: {s.freshWhy}</> : null}</span></dd></div>}
-        {newer && <div><dt>Renewed as</dt><dd><a href={sessionPath(name, newer.id)}>the session of <Time at={newer.startedAt} /></a></dd></div>}
-        {s.usage !== null && <div><dt>Reported use</dt><dd><span title={s.usage.models.map((m) => `${m.model}: ${m.requests} requests`).join("\n")}>{usageWords(s.usage)}</span></dd></div>}
-        {limited && budget.budget !== null && <div><dt>Budget</dt><dd><a href={`${agentPath(name)}#budget`}>{budgetWords(budget).spent}</a><span class:list={{ "ss-out": budgetWords(budget).over }}>· {budgetWords(budget).rest}</span></dd></div>}
-        {s.workdir !== null && <div><dt>Folder</dt><dd><span class="mono ss-path" title={s.workdir}>{s.workdir}</span></dd></div>}
-      </dl>
-    </div>
-
-    {acts.length > 0 && (
-      <section aria-labelledby="acts-h" class="stack">
-        <h2 id="acts-h">What it did</h2>
-        <ul class="sheet sheet-rows ss-acts">
-          {acts.map((a) => (
-            <li class="ss-act">
-              <span class="disc tone-done" aria-hidden="true"><Icon name={a.icon} size={14} /></span>
-              <span class="ss-act-what">{a.verb} <a href={a.href}>{a.what}{a.code !== undefined && <> <span class="mono">{a.code}</span></>}</a>{a.said !== undefined && <span class="ss-said">“{a.said}”</span>}</span>
-              <span class="ss-act-meta"><a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>{lineOf.has(a.key) ? `after line ${lineOf.get(a.key)}` : "in the transcript"}</a> <span class="ss-act-when"><Time at={a.at} /></span></span>
-            </li>
-          ))}
+    </header>
+    {state === "unheard" && (
+      <Flash variant="danger" title="Unreachable.">
+        It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
+      </Flash>
+    )}
+    {s.kept !== null && s.kept.length > 0 && (
+      <section class="ss-kept-box" aria-labelledby="kept-h">
+        <h2 id="kept-h" class="ss-h">Its work</h2>
+        <ul class="ss-kept">
+          {s.kept.map((k) => {
+            const where = k.repository ?? (k.folder === "." ? "its folder" : k.folder);
+            return (
+              <li>
+                {k.repository !== null ? <a href={repoPath(k.repository)}>{where}</a> : <span class="mono">{where}</span>}{" "}
+                <span class:list={{ muted: k.result === "nothing", "ss-out": k.result === "failed" || k.result === "skipped" }}>{keptWords(k)}</span>
+                {k.ref !== null && (k.repository !== null
+                  ? <> <a class="mono" href={treePath(k.repository, k.ref)}>{k.ref}</a></>
+                  : <> <span class="mono">{k.ref}</span></>)}
+                {k.sha !== null && k.repository !== null && <> at <a class="mono" href={commitPath(k.repository, k.sha)}>{k.sha.slice(0, 7)}</a></>}
+                {k.result !== null && k.result !== "nothing" && k.notes[0] !== undefined && <span class="muted">: {k.notes[0]}</span>}
+              </li>
+            );
+          })}
         </ul>
       </section>
     )}
+    <details class="ss-details">
+      <summary>Details</summary>
+      <dl class="facts ss-dl">
+        {endedDetail(s) !== null && <><dt>Its computer said</dt><dd>{endedDetail(s)}</dd></>}
+        {!isLive && <><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></>}
+        {s.usage !== null && <><dt>Reported use</dt><dd><span title={s.usage.models.map((m) => `${m.model}: ${usageWords([m])}`).join("\n")}>{usageWords(s.usage.models)}</span></dd></>}
+        {s.role !== null && <><dt>Role</dt><dd>{s.role.role}, from <a href={s.role.files[0] !== undefined ? blobPath(s.role.program, s.role.commit, s.role.files[0]) : treePath(s.role.program, s.role.commit)} title={`The guide as read at ${s.role.commit}`}>{s.role.program}</a></dd></>}
+        {s.remoteControl && <><dt>Remote Control</dt><dd>{s.remoteControlUrl !== null && isLive ? <a href={s.remoteControlUrl} target="_blank" rel="noopener noreferrer">Talk to it in the Claude app</a> : <span>{isLive ? "On, in its person's Claude app" : "It ran under Remote Control"}</span>}</dd></>}
+        <dt>Computer</dt><dd>{runner !== null ? <a href={runnersPath(owner === me?.name ? null : owner, s.runner)}>{runner}</a> : <span class="mono">{s.runner.slice(0, 8)}</span>}</dd>
+        {s.workdir !== null && <><dt>Folder</dt><dd><span class="mono ss-path">{s.workdir}</span></dd></>}
+        {older && <><dt>Renewed from</dt><dd><a href={sessionPath(name, older.id)}>the session of <Time at={older.startedAt} /></a></dd></>}
+        {s.resumes !== null && s.resumed !== false && <><dt>Resumed from</dt><dd>{resumedFrom !== undefined ? <a href={sessionPath(name, resumedFrom.id)}>the session of <Time at={resumedFrom.startedAt} /></a> : <a href={sessionPath(name, s.resumes)}>an earlier session</a>}{s.resumed === null && <span class="muted"> · not yet confirmed</span>}</dd></>}
+        {s.resumes !== null && s.resumed === false && <><dt>Started fresh</dt><dd>couldn't resume <a href={sessionPath(name, s.resumes)}>{resumedFrom !== undefined ? <>the session of <Time at={resumedFrom.startedAt} /></> : "its earlier session"}</a>{s.freshWhy !== null ? <>: {s.freshWhy}</> : null}</dd></>}
+        {newer && <><dt>Renewed as</dt><dd><a href={sessionPath(name, newer.id)}>the session of <Time at={newer.startedAt} /></a></dd></>}
+      </dl>
+    </details>
 
-    <section aria-labelledby="tx-h" class="stack">
-      <h2 id="tx-h" class="ss-tx-h">Transcript</h2>
-      {page.text === "" && !isLive && offset === 0 ? (
-        <Blankslate icon="history" title="No transcript" level={3}>This session sent no transcript. A runner keeps one when <code>transcripts</code> is <code>keep</code>, the default for sessions githost starts.</Blankslate>
-      ) : (
-        <Transcript client:load agent={name} session={id} page={here} api={`/-/read/transcript?${new URLSearchParams({ agent: name, session: id })}`} start={s.startedAt} end={s.endedAt} state={state} text={page.text} next={page.next} bytes={page.end} complete={page.final} acts={acts} turns={s.usage?.turns ?? 0} />
-      )}
+    <section aria-labelledby="tx-h" class="ss-conv">
+      <h2 id="tx-h" class="sr-only">Conversation</h2>
+      <Transcript client:load agent={name} session={id} page={here} api={api} start={s.startedAt} end={s.endedAt} state={state} first={first} acts={acts} reported={s.usage !== null} />
     </section>
 
     {canWrite && (
-      <div class="stack">
+      <div class="stack ss-note">
         {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
-        {sent && noteRefused === null && <Flash variant="success" title="Sent." focus>It shows in the transcript above when {short} hears it.</Flash>}
+        {sent && noteRefused === null && <Flash variant="success" title="Sent." focus>It shows in the conversation above when {short} hears it.</Flash>}
         <NoteBox to={name} short={short} action={here} draft={noteRefused?.text ?? ""} />
       </div>
     )}
   </div>
-</Layout>
+</ProfileLayout>
 <style>
-  .ss-sum { padding: var(--space-4) var(--card-pad); }
-  .ss-path { min-width: 0; max-width: 36ch; overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+  .ss { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+  /* The session's head: back to its sessions, what it was for, then how it stands in one line. */
+  .ss-head { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+  .ss-up { margin: 0; font-size: var(--text-sm); }
+  .ss-up a { color: var(--fg-muted); }
+  .ss-up a::before { content: "‹ "; }
+  .ss-title-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-4); }
+  .ss-title { margin: 0; font-size: var(--text-xl); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+  .ss-title a { color: var(--fg-default); }
+  .ss-ref { font-weight: var(--fw-normal); color: var(--fg-muted); }
+  .ss-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .ss-inline { display: contents; }
+  .ss-goal { margin: 0; max-inline-size: var(--measure); font-size: var(--text-body); line-height: var(--lh-body); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .ss-facts { margin: var(--space-1) 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
+  .ss-facts a { color: var(--fg-default); }
+  .ss-sep { color: var(--fg-subtle); }
   .ss-out { color: var(--fg-attention); }
-  .ss-kept { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; min-width: 0; overflow-wrap: anywhere; }
-  /* The transcript's island sits between its head and its sheet: the head takes the sheet's inset itself. */
-  .ss-tx-h { padding-inline: var(--head-inset); }
-  .ss-acts { list-style: none; margin: 0; padding: 0; }
-  .ss-act { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); }
-  .ss-act-meta { display: flex; gap: var(--space-3); align-items: baseline; white-space: nowrap; }
-  @media (max-width: 33.99rem) {
-    .ss-act { grid-template-columns: 1.75rem minmax(0, 1fr); align-items: start; }
-    .ss-act-meta { grid-column: 2; }
-  }
-  .ss-act + .ss-act { border-top: 1px solid var(--border-muted); }
-  .ss-act-what { min-width: 0; overflow-wrap: anywhere; }
-  .ss-act-what a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--border-default); }
-  .ss-act-what a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
-  .ss-act-line, .ss-act-when { font-size: var(--text-meta); color: var(--fg-muted); }
-  .ss-act-line:hover { color: var(--fg-accent); }
+  .ss-latest { margin: var(--space-2) 0 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .ss-latest q { color: var(--fg-default); }
+  .ss-h { margin: 0 0 var(--space-2); font-size: var(--text-md); }
+  .ss-kept { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+  /* The machine's side, folded: its computer, folder and role are there for whoever looks. */
+  .ss-details { font-size: var(--text-sm); color: var(--fg-muted); border-top: 1px solid var(--border-muted); border-bottom: 1px solid var(--border-muted); padding: var(--space-2) 0; }
+  .ss-details > summary { cursor: pointer; width: fit-content; }
+  .ss-details > summary:hover { color: var(--fg-default); }
+  .ss-dl { margin: var(--space-3) 0 var(--space-1); }
+  .ss-path { overflow-wrap: anywhere; }
+  .ss-conv { min-width: 0; }
+  .ss-note { margin-top: var(--space-2); }
 </style>
 <style is:global>
-  /* The transcript: one sheet of rows, each a line of the harness's log: its number, how far into
-     the session, then what was said or done. Words read at reading size; tools are one quiet mono
-     line that opens onto their input and answer; acts are the events of the record, set apart. */
-  .tx { display: flex; flex-direction: column; gap: var(--space-3); }
-  .tx-bar { margin: 0; display: flex; align-items: baseline; gap: var(--space-2); padding-inline: var(--head-inset); font-size: var(--text-meta); color: var(--fg-muted); }
+  /* The conversation: who spoke leads each entry (their mark and name, then when, in the reader's
+     zone), and their words read at talk size under it. Others' words sit on a sheet, as a comment
+     does; the agent's own are the page's prose. What it did between them is one quiet line that
+     opens onto each step; what came of it on githost is an event in the gutter, as on an issue. */
+  .tx { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+  .tx-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+  .tx-entry, .tx-event, .tx-steps, .tx-note { scroll-margin-block: var(--space-8); min-width: 0; }
+  .tx-entry { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); column-gap: var(--space-3); row-gap: var(--space-2); }
+  .tx-head { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
+  .tx-head > .mark, .tx-head > .tx-disc { justify-self: center; }
+  .tx-head .tx-by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .tx-head { position: relative; }
+  .tx-head .tx-when { position: absolute; right: 0; top: 50%; translate: 0 -50%; }
+  .tx-name { color: var(--fg-default); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+  .tx-name:hover { color: var(--fg-accent); }
+  .tx-when { font-size: var(--text-meta); color: var(--fg-subtle); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tx-head .tx-by { padding-right: 5.5rem; }
+  .tx-md { grid-column: 2; min-width: 0; }
+  .tx-plain { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-talk); line-height: var(--lh-talk); }
+  .tx-from .tx-md { padding: var(--space-3) var(--space-4); background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
+  .tx-from .tx-md { justify-self: start; width: fit-content; max-width: 100%; }
+  .tx-disc { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); color: var(--fg-muted); background: var(--bg-neutral); flex: none; }
+  .tx-disc.tone-done { color: var(--fg-done); background: var(--bg-done-subtle); }
+  /* What came of it, and githost's own notices: a line in the gutter. */
+  .tx-event { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); column-gap: var(--space-3); align-items: start; font-size: var(--text-sm); }
+  .tx-event-body { min-width: 0; padding-top: 0.3rem; }
+  .tx-event-head { margin: 0; color: var(--fg-muted); overflow-wrap: anywhere; }
+  .tx-event-head .tx-when { margin-left: var(--space-2); }
+  .tx-event a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--border-default); }
+  .tx-event a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
+  .tx-who { color: var(--fg-default); font-weight: var(--fw-medium); }
+  .tx-said-there { margin: 2px 0 0; color: var(--fg-muted); overflow-wrap: anywhere; }
+  .tx-subjects { margin: var(--space-1) 0 0; padding-left: 1.1em; color: var(--fg-muted); overflow-wrap: anywhere; }
+  .tx-subjects li + li { margin-top: 2px; }
+  .tx-quote { margin: var(--space-1) 0 var(--space-2); padding-left: var(--space-3); border-left: 3px solid var(--border-default); color: var(--fg-default); }
+  .tx-quote .tx-md { max-width: 68ch; }
+  /* What it did between its words: one quiet line, its steps under it when opened. */
+  .tx-steps { padding-left: calc(1.75rem + var(--space-3)); font-size: var(--text-sm); color: var(--fg-muted); }
+  .tx-steps > details > summary { cursor: pointer; width: fit-content; max-width: 100%; }
+  .tx-steps > details > summary:hover .tx-steps-words { color: var(--fg-default); text-decoration: underline; }
+  .tx-step-list { list-style: none; margin: var(--space-2) 0 0; padding: 0 0 0 var(--space-3); border-left: 2px solid var(--border-muted); display: flex; flex-direction: column; gap: 2px; }
+  .tx-step summary { cursor: pointer; padding: 2px 0; overflow-wrap: anywhere; }
+  .tx-step-name { font-weight: var(--fw-medium); color: var(--fg-default); }
+  .tx-step-what { font-family: var(--font-mono); font-size: var(--text-meta); word-break: break-all; }
+  /* Folded, a long command shows its first two lines; opened, all of it. */
+  .tx-step details:not([open]) > summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .tx-err { color: var(--fg-danger); font-weight: var(--fw-medium); }
+  .tx-wait { color: var(--fg-subtle); }
+  .tx-step-detail { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-1) 0 var(--space-3); }
+  .tx-label { margin: 0; font-size: var(--text-xs); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .tx-pre { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); max-height: 24rem; overflow: auto; background: var(--bg-inset); border-radius: var(--radius-control); font-family: var(--font-mono); font-size: var(--text-meta); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
+  .tx-more { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
+  .tx-thought { margin: 0; white-space: pre-wrap; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .tx-note { padding-left: calc(1.75rem + var(--space-3)); font-size: var(--text-sm); color: var(--fg-muted); font-style: italic; }
+  .tx-note .tx-when { font-style: normal; }
+  .tx-day { display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .tx-day::before, .tx-day::after { content: ""; flex: 1; border-top: 1px solid var(--border-muted); }
+  .tx-target { border-radius: var(--radius-control); outline: 2px solid var(--border-current); outline-offset: 4px; }
+  .tx-bar { margin: 0; display: flex; align-items: baseline; gap: var(--space-2); padding-left: calc(1.75rem + var(--space-3)); font-size: var(--text-meta); color: var(--fg-muted); }
   .tx-dot { align-self: center; display: inline-flex; color: var(--fg-muted); }
   .tx-dot-success { color: var(--fg-success); }
   .tx-dot-danger { color: var(--fg-danger); }
   .tx-dot-attention { color: var(--fg-attention); }
   .tx-empty { margin: 0; padding: var(--space-4) var(--card-pad); border: 1px dashed var(--border-default); border-radius: var(--radius-container); color: var(--fg-muted); font-size: var(--text-sm); }
-  .tx-rows { list-style: none; margin: 0; padding: var(--space-2) 0; background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
-  .tx-row { display: grid; grid-template-columns: 3.5rem 4.25rem minmax(0, 1fr); align-items: baseline; padding: var(--space-1) var(--card-pad) var(--space-1) 0; scroll-margin-block: var(--space-8); }
-  .tx-n { justify-self: end; padding-right: var(--space-3); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-subtle); text-decoration: none; font-variant-numeric: tabular-nums; }
-  a.tx-n:hover { color: var(--fg-default); text-decoration: underline; }
-  .tx-t { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .tx-body { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-  .tx-act .tx-body > span { min-width: 0; }
-  .tx-body p { margin: 0; }
-  .tx-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .tx-said .tx-text { font-size: var(--text-body); line-height: var(--lh-body); color: var(--fg-default); }
-  .tx-label { font-size: var(--text-xs); font-weight: var(--fw-medium); color: var(--fg-muted); text-transform: none; }
-  /* What the session was told starts a turn: a hairline above, the words on a quiet band. */
-  .tx-told { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
-  .tx-rows > .tx-told:first-child { margin-top: 0; padding-top: var(--space-1); border-top: 0; }
-  .tx-told .tx-body { padding: var(--space-2) var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-control); }
-  .tx-told .tx-text { font-size: var(--text-body); line-height: var(--lh-body); }
-  .tx-tool summary, .tx-thought summary { cursor: pointer; display: flex; align-items: baseline; gap: var(--space-2); min-height: 24px; font-size: var(--text-sm); color: var(--fg-muted); list-style: none; }
-  .tx-tool summary::-webkit-details-marker, .tx-thought summary::-webkit-details-marker { display: none; }
-  /* The system's disclosure chevron (components.css "Disclosure"), as a flex item: on the words'
-     baseline, dropped so its middle is on their x-height's. */
-  .tx-tool summary::before, .tx-thought summary::before { flex: none; align-self: baseline; position: relative; top: calc(var(--chevron) / 2 - 0.5ex); }
-  .tx-tool-name { flex: none; font-weight: var(--fw-medium); color: var(--fg-default); }
-  .tx-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--text-meta); }
-  .tx-err { flex: none; color: var(--fg-danger); font-weight: var(--fw-medium); }
-  .tx-wait { flex: none; color: var(--fg-subtle); }
-  .tx-tool summary:hover .tx-tool-name, .tx-thought summary:hover { text-decoration: underline; }
-  .tx-detail { display: flex; flex-direction: column; gap: var(--space-1); margin: var(--space-2) 0 var(--space-2); }
-  .tx-pre { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); max-height: 24rem; overflow: auto; background: var(--bg-inset); border-radius: var(--radius-control); font-family: var(--font-mono); font-size: var(--text-meta); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .tx-more { font-size: var(--text-meta); color: var(--fg-muted); }
-  .tx-thought .tx-text { margin-top: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); }
-  .tx-note .tx-text { font-size: var(--text-meta); color: var(--fg-muted); font-style: italic; }
-  /* An act: the record's event, where it happened in the conversation. */
-  .tx-act .tx-body { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--text-sm); }
-  .ss-latest { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-body); color: var(--fg-muted); }
-  .ss-latest q { color: var(--fg-default); }
-  /* What it said there, quoted under the act: an answer reads as one, not as a bare "commented". */
-  .tx-said, .ss-said { display: block; margin-top: 2px; color: var(--fg-muted); font-weight: var(--fw-normal); overflow-wrap: anywhere; }
-  .tx-act .disc { flex: none; }
-  .tx-act a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--border-default); }
-  .tx-act a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
-  .tx-who { font-weight: var(--fw-medium); }
-  .tx-row:target, .tx-row.tx-target { background: var(--bg-attention-subtle); }
   .tx-more-page { margin: 0; font-size: var(--text-sm); }
   .tx .jump-latest { position: sticky; bottom: var(--space-3); display: flex; justify-content: flex-end; pointer-events: none; }
   .tx .jump-latest .btn { pointer-events: auto; box-shadow: var(--shadow-overlay); }
   @media (max-width: 37.49rem) {
-    /* On a phone the number and time share a narrow column over nothing: the time goes, the number stays. */
-    .tx-row { grid-template-columns: 2.5rem minmax(0, 1fr); }
-    .tx-t { display: none; }
-    .tx-n { padding-right: var(--space-2); }
+    /* On a phone the words take the width: the mark stays in the head, the body starts under it. */
+    .tx-md { grid-column: 1 / -1; }
+    .tx-from .tx-md { padding: var(--space-3); }
+    .tx-steps, .tx-note, .tx-bar { padding-left: 0; }
   }
 </style>

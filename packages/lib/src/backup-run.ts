@@ -43,6 +43,12 @@ interface BackupReportBody {
   /** The repositories exported whole, by name. */
   readonly done: readonly string[];
   readonly failed: readonly BackupFailure[];
+  /**
+   * Repositories the run listed that were deleted before their export started (its start answered
+   * 404), by name: neither saved nor failed, and out of the run's N of M. Absent from a Container
+   * older than this, read as none.
+   */
+  readonly gone: readonly string[];
   /** Its folder in the bucket (`backups/<stamp>-<sha12>`), or null when nothing was uploaded. */
   readonly uploaded: string | null;
   /** Why the run stopped short of an upload (the disk, a failed verify), or null. */
@@ -59,6 +65,94 @@ interface BackupStatus {
   readonly running: boolean;
   readonly last: BackupRun | null;
   readonly report: BackupReport | null;
+}
+
+/** The newest run whose upload verified: what the instance could be restored from now. Times in epoch ms. */
+interface InstanceBackup {
+  /** When its report came, at the end of its upload. */
+  readonly at: number;
+  /** Repositories saved whole. */
+  readonly repositories: number;
+  /** Repositories and the rest it tried: `repositories` and its failures, as the bucket's index counts them. */
+  readonly of: number;
+  /** What it couldn't save, by count; the report names them (GET /api/admin/backup). */
+  readonly failed: number;
+}
+
+/** How a deploy ended, as the deploying tool tells the instance (POST /api/admin/instance/deploy). */
+type DeployOutcome = "held" | "rolled_back";
+
+/**
+ * The newest verified run after a report comes `at`: the report's run when its upload verified
+ * (`uploaded` is named only then, scripts/backup-upload.ts writing the index entry last), else the
+ * one kept before, unchanged, so a run that fails never hides the last good one. Pure, so it's
+ * tested without a Container (BackupDomain.report keeps what this answers).
+ */
+function verifiedAfter(
+  kept: InstanceBackup | null,
+  report: BackupReportBody,
+  at: number,
+): InstanceBackup | null {
+  if (report.uploaded === null) return kept;
+  return {
+    at,
+    repositories: report.done.length,
+    of: report.done.length + report.failed.length,
+    failed: report.failed.length,
+  };
+}
+
+/** A deploy as the deploying tool sends it. */
+interface InstanceDeployBody {
+  /** The commit, or the tag, it deployed. */
+  readonly version: string;
+  readonly outcome: DeployOutcome;
+  /** Why it rolled back, in a sentence; null when it held. */
+  readonly why: string | null;
+}
+
+/** A deploy as kept: the body, and when it came. */
+interface InstanceDeploy extends InstanceDeployBody {
+  readonly at: number;
+}
+
+/**
+ * GET /api/admin/instance: the instance's line on Home for a site administrator (program#393, J10),
+ * in one read. Snake case and epoch ms, as Home's Time takes them.
+ */
+interface InstanceStatus {
+  /** The engine's deployed commit (its version tag, or GITHOST_COMMIT); null where none is bound (development). */
+  readonly version: string | null;
+  /** When that version was uploaded; null where none is bound. */
+  readonly deployed_at: number | null;
+  /** The newest verified run, or null when none has verified since BackupDomain began keeping it. */
+  readonly backup: InstanceBackup | null;
+  /** A run is going now. */
+  readonly backup_running: boolean;
+  /** The last deploy the deploying tool recorded, or null when none has. */
+  readonly deploy: InstanceDeploy | null;
+}
+
+/** The longest `why` kept, and the longest `version`. */
+const WHY_MAX_CHARS = 300;
+const VERSION_MAX_CHARS = 64;
+
+/** A deploy's body as sent, checked, its `why` scrubbed and cut; undefined for anything else. */
+function parseDeploy(v: unknown): InstanceDeployBody | undefined {
+  if (!isRecord(v)) return undefined;
+  const { version, outcome, why } = v;
+  if (
+    typeof version !== "string" ||
+    !/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(version) ||
+    version.length > VERSION_MAX_CHARS
+  )
+    return undefined;
+  if (outcome !== "held" && outcome !== "rolled_back") return undefined;
+  if (why !== null && typeof why !== "string") return undefined;
+  const said = why === null ? null : cut(why).slice(0, WHY_MAX_CHARS);
+  if (outcome === "rolled_back" && (said === null || said.trim() === ""))
+    return undefined;
+  return { version, outcome, why: outcome === "held" ? null : said };
 }
 
 /** POST /api/admin/backup: whether a run started, on which commit, and if not, why (the cron's words). */
@@ -115,7 +209,7 @@ function cut(s: string): string {
 /** A report's body as the Container sent it, checked, its errors scrubbed and cut; undefined for anything else. */
 function parseReport(v: unknown): BackupReportBody | undefined {
   if (!isRecord(v)) return undefined;
-  const { sha, accounts, done, failed, uploaded, stopped } = v;
+  const { sha, accounts, done, failed, gone, uploaded, stopped } = v;
   if (typeof sha !== "string" || !/^[0-9a-f]{12,40}$/.test(sha))
     return undefined;
   if (
@@ -134,6 +228,8 @@ function parseReport(v: unknown): BackupReportBody | undefined {
     if (!isName(what) || typeof error !== "string") return undefined;
     failures.push({ what, error: cut(error) });
   }
+  if (gone !== undefined && (!Array.isArray(gone) || !gone.every(isName)))
+    return undefined;
   if (uploaded !== null && !isName(uploaded)) return undefined;
   if (stopped !== null && typeof stopped !== "string") return undefined;
   return {
@@ -141,6 +237,7 @@ function parseReport(v: unknown): BackupReportBody | undefined {
     accounts,
     done: [...done],
     failed: failures,
+    gone: gone === undefined ? [] : [...gone],
     uploaded,
     stopped: stopped === null ? null : cut(stopped),
   };
@@ -153,5 +250,17 @@ export type {
   BackupRun,
   BackupStarted,
   BackupStatus,
+  DeployOutcome,
+  InstanceBackup,
+  InstanceDeploy,
+  InstanceDeployBody,
+  InstanceStatus,
 };
-export { BACKUP_PURPOSE, REPORT_MAX_BYTES, parseReport, cut as scrubError };
+export {
+  BACKUP_PURPOSE,
+  REPORT_MAX_BYTES,
+  parseDeploy,
+  parseReport,
+  cut as scrubError,
+  verifiedAfter,
+};

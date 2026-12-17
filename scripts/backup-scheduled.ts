@@ -129,6 +129,7 @@ const watch = setInterval(() => {
         accounts: null,
         done: [],
         failed: [],
+        gone: [],
         uploaded: null,
         stopped: `the disk is nearly full after exporting ${gib(start.free - now.free)}`,
       }),
@@ -144,7 +145,7 @@ const t0 = Date.now();
 // No token: the egress adds the instance-export seal to each request (BackupEgress).
 const b = await backupAll(client(url, ""), dir);
 log(
-  `exported ${b.done.length} repositories and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, in ${Math.round((Date.now() - t0) / 1000)} s`,
+  `exported ${b.done.length} repositories and ${b.accounts ?? 0} accounts, ${b.failed.length} failed, ${b.gone.length} deleted during the run, in ${Math.round((Date.now() - t0) / 1000)} s`,
 );
 // Which, and why, are the report's: an error names its repository.
 log(`disk: ${gib(start.free - disk(dir).free)} exported`);
@@ -156,11 +157,12 @@ const exported = {
   accounts: b.accounts,
   done: b.done,
   failed: b.failed.map(failureOf),
+  gone: b.gone,
 };
 try {
   const u = await upload(dir, host, sha, target, verifyExport);
   log(
-    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all`,
+    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all; sending took ${u.took.seconds} s, ${u.took.calls} calls at ${u.took.meanMs} ms each, ${u.took.width} at once, the Container's peak ${u.took.peakRssMiB} MiB`,
   );
   await sendReport({ ...exported, uploaded: u.entry.dir, stopped: null });
 } catch (e) {

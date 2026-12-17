@@ -126,6 +126,8 @@ export interface ThreadFacts {
     readonly type: string;
     readonly title: string;
     readonly url: string;
+    /** An issue's, a pull request's or a numbered issue file's. */
+    readonly number?: number | undefined;
   };
   readonly reason: string;
   readonly unread: boolean;
@@ -171,6 +173,12 @@ const threadUrl = (origin: string, threadId: number): string =>
 /** A stored subject path's repository part: `/repos/<id>`, which names it by id. */
 const BY_ID = /^\/repos\/\d+/;
 
+/**
+ * Where a subject whose repository has no name here is read: the reader's notifications. Its
+ * by-id path is no page anyone can open (walker's, 2026-12-17: every issue file's link was a 404).
+ */
+const INBOX_PAGE = "/notifications";
+
 /** What a stored subject path names that GitHub's API serves: its kind and the rest after it. */
 const API_KINDS =
   /^\/repos\/\d+\/(issues|pulls?|commits|compare|releases)\/([^?#]+)$/;
@@ -186,17 +194,22 @@ export function subjectLinks(
   fullName: string | null,
   type: string,
   stored: string,
+  number?: number,
 ): { readonly url: string | null; readonly html_url: string } {
   if (!stored.startsWith("/")) return { url: null, html_url: stored };
-  if (fullName === null || !BY_ID.test(stored))
-    return { url: null, html_url: origin + stored };
-  // An issue file is named by its path in the record: its page is the record's, which opens a `.md`
-  // as the issue it is.
+  if (!BY_ID.test(stored)) return { url: null, html_url: origin + stored };
+  if (fullName === null) return { url: null, html_url: origin + INBOX_PAGE };
+  // An issue file is the issue people read: its number's page, else the one at its path.
   const file = /^\/repos\/\d+\/record\/file\?path=([^#&]+)$/.exec(stored)?.[1];
+  if (type === "File" && number !== undefined)
+    return {
+      url: null,
+      html_url: origin + "/" + fullName + "/issues/" + String(number),
+    };
   if (file !== undefined)
     return {
       url: null,
-      html_url: origin + "/" + fullName + "/record/" + decodeURIComponent(file),
+      html_url: origin + "/" + fullName + issuePage(decodeURIComponent(file)),
     };
   const page = stored.replace(BY_ID, "/" + fullName);
   const m = type === "CheckSuite" ? null : API_KINDS.exec(stored);
@@ -235,6 +248,7 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     s.fullName,
     t.subject.type,
     t.subject.url,
+    t.subject.number,
   );
   const said =
     t.change === null
@@ -306,7 +320,6 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
 export interface LineFacts extends ThreadFacts {
   readonly repo: { readonly repoId: number } | null;
   readonly subject: ThreadFacts["subject"] & {
-    readonly number?: number | undefined;
     readonly path?: string | undefined;
   };
   readonly change:
@@ -347,21 +360,21 @@ const LINE_TYPES: Readonly<Record<string, string>> = {
   CheckSuite: "build",
 };
 
+/** An issue file's page by its path: the issue as people read it (`/issues/<path>`), not the file. */
+const issuePage = (path: string): string =>
+  "/issues/" + issueSlug(path).split("/").map(encodeURIComponent).join("/");
+
 /** The page to open: a numbered subject's by its repository's name now, else the subject's own. */
 function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
+  // A subject by repository id whose repository has no name here has no page of its own.
+  if (repo === "" && BY_ID.test(s.url)) return origin + INBOX_PAGE;
   if (s.number !== undefined && s.type === "PullRequest")
     return origin + "/" + repo + "/pull/" + String(s.number);
-  if (s.number !== undefined && s.type === "Issue")
+  // An issue file with a number is that issue, at its number's page like any other.
+  if (s.number !== undefined && (s.type === "Issue" || s.type === "File"))
     return origin + "/" + repo + "/issues/" + String(s.number);
-  // An issue file's page is the issue as people read it (`/issues/<path>`), not the file's.
-  if (s.type === "File" && s.path !== undefined && repo !== "")
-    return (
-      origin +
-      "/" +
-      repo +
-      "/issues/" +
-      issueSlug(s.path).split("/").map(encodeURIComponent).join("/")
-    );
+  if (s.type === "File" && s.path !== undefined)
+    return origin + "/" + repo + issuePage(s.path);
   // A build's or its commit's page, by the repository's name now in place of its id.
   if (s.type === "CheckSuite" && repo !== "")
     return origin + s.url.replace(/^\/repos\/\d+/, "/" + repo);
@@ -398,6 +411,11 @@ const TIERS: Readonly<Record<string, Tier>> = {
   watch: "in_it",
   hook: "in_it",
 };
+
+/** The reasons that are ready for you: what may wake a sleeping agent (the Inbox's wake judge). */
+export const READY_FOR_YOU: readonly string[] = Object.keys(TIERS).filter(
+  (r) => TIERS[r] === "ready_for_you",
+);
 
 /** A reason's tier; a reason not named here is machinery. */
 export const tierOf = (reason: string): Tier => TIERS[reason] ?? "machinery";
@@ -533,7 +551,7 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
                   /** Whether the sender is the agent's own person: an organization has several owners. */
                   your_person: t.relation === "person",
-                  /** An agent of another owner, who shares a repository with it. */
+                  /** An agent of another owner. */
                   ...(t.relation === "reader" ? { other_owner: true } : {}),
                 },
               }),

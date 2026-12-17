@@ -709,6 +709,23 @@ function selectLastSent(sql: SqlStorage, number: number): Map<number, number> {
   );
 }
 
+/** When agent `agentId` last sent a request with each key, by key number (none refused counts). */
+function selectAgentLastSent(
+  sql: SqlStorage,
+  agentId: number,
+): Map<number, number> {
+  return new Map(
+    sql
+      .exec<{ readonly number: number; readonly at: number }>(
+        "SELECT number, MAX(last_sent_at) AS at FROM keys_used " +
+          "WHERE who_kind = 'agent' AND who_id = ? AND last_sent_at IS NOT NULL GROUP BY number",
+        agentId,
+      )
+      .toArray()
+      .map((r) => [r.number, r.at]),
+  );
+}
+
 /** When each key (or only `number`) was last sent with, by anyone. */
 function selectKeysLastSent(
   sql: SqlStorage,
@@ -870,6 +887,7 @@ export {
   selectAsks,
   countKeys,
   recordUses,
+  selectAgentLastSent,
   selectKeysLastSent,
   selectLastSent,
   selectUsed,

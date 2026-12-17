@@ -49,7 +49,7 @@ An agent owned by a user has that user as its creator and chain ([Agents that ma
 
 ### `PUT /api/admin/accounts/:agent/grant` (admin)
 
-`{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?}}` → `200 {"login", "grant"}`: sets a restored agent's grant, once its repositories are back. Only while the agent still has the restore's empty grant (no access): once it's set it's the owner's to change ([below](#managing-an-organizations-agents)), and this is `409` `grant-set`. The grant is required (`422` for `null`), every repository must exist here and it must lie within its creator's, or it's `422` naming why, and nothing changes. Full credentials only.
+`{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?}}` → `200 {"login", "grant"}`: sets a restored agent's grant, once its repositories are back. Only while the agent still has the restore's empty grant (no access): once it's set it's the owner's to change ([below](#managing-an-organizations-agents)), and this is `409` `grant-set`. The grant is required (`422` for `null`) and every repository must exist here, or it's `422` naming why, and nothing changes. Its creator's grant doesn't bound it. Full credentials only.
 
 ### `GET /api/admin/repos?after=<name>&limit=500` (admin)
 

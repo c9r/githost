@@ -562,12 +562,19 @@ async function react(
   subject: "issue" | "issue-comment",
   subjectId: number,
   content: Issues.Reaction,
-): Promise<Issues.ReactionVal> {
-  return (
-    await callRepo(access, repoId, "POST", reactionsPath(subject, subjectId), {
-      content,
-    })
-  ).json<Issues.ReactionVal>();
+): Promise<Issues.ReactionMade> {
+  const res = await callRepo(
+    access,
+    repoId,
+    "POST",
+    reactionsPath(subject, subjectId),
+    { content },
+  );
+  // 201 a new one, 200 one the caller had already made (as GitHub answers).
+  return {
+    ...(await res.json<Issues.ReactionVal>()),
+    created: res.status === 201,
+  };
 }
 
 /** `DELETE …/reactions/:content`: the caller's own. */

@@ -7,7 +7,7 @@ import Session from "../../../../components/Session.astro";
 import Who from "../../../../components/Who.astro";
 import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { bodyOf, pullCommitPath, comparePath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
+import { bodyOf, commitPath, pullCommitPath, comparePath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
 import { shownOwner } from "../../../../lib/collab";
@@ -31,6 +31,13 @@ const from = /^[1-9]\d{0,8}$/.test(pullParam) ? Number(pullParam) : undefined;
 // more calls, whatever the count. Eight at most.
 const checksAfter = Astro.url.searchParams.get("checks_after") ?? undefined;
 const s = Astro.locals.services;
+// An abbreviated id (repo looks it up among every commit, and says when it's ambiguous) moves to
+// the whole id's page, where the pull requests and checks are found by it: one call more, only here.
+if (!/^[0-9a-f]{40}$/.test(oid)) {
+  const whole = await load(Astro, () => code.commit(name, oid, { pull: from }));
+  if (whole instanceof Response) return whole;
+  if (whole.oid !== oid) return Astro.redirect(commitPath(name, whole.oid) + Astro.url.search, 302);
+}
 const loaded = await load(Astro, () =>
   Promise.all([
     code.commit(name, oid, { hl: 1, pull: from }),

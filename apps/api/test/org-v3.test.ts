@@ -3,6 +3,7 @@
 // own, `acceptance/deployer`. Each call goes to the Domain that decides on the caller's own seal;
 // these check what api sends there and the GitHub shape it answers with. The person calling is
 // hubot (102), whom the fake directory doesn't name: their login reads "ghost", so these match ids.
+import type { Reach } from "@githost/repo/tenant";
 import { describe, expect, it } from "vitest";
 import { API_ROUTES } from "../src/routes.ts";
 import { fakeWorld, type FakeWorld } from "./fakes.ts";
@@ -335,6 +336,47 @@ describe("invitations and the caller's memberships at GitHub's paths", () => {
     expect(domainCalls(del.w)).toEqual([
       ["tenant", "DELETE", "/reach/invitations/12", null],
     ]);
+  });
+
+  it("answers a repository's invitations 404 to whoever doesn't administer it, an invitee too", async () => {
+    // The Tenant says the caller doesn't administer pin, though it lists the caller's own: the
+    // repository's list is its admins' (docs/api/v3.md, members:admin), so it isn't there, as a name
+    // that isn't. The caller's own is at /user/repository_invitations.
+    const w = fakeWorld({
+      tenant: (s) =>
+        s.method === "GET" && s.path.startsWith("/reach/invitations?")
+          ? {
+              status: 200,
+              body: {
+                invitations: [
+                  {
+                    inviteId: 12,
+                    kind: "repo",
+                    repoId: 501,
+                    inviteeId: 102,
+                    role: "read",
+                    refs: null,
+                    paths: null,
+                    invitedBy: 101,
+                    createdAt: 1_700_000_000_000,
+                    expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+                    answerable: true,
+                  },
+                ],
+                more: false,
+                omitted: false,
+                administers: false,
+              } satisfies Reach.InvitationsAnswer,
+            }
+          : undefined,
+    });
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/invitations", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status).toBe(404);
+    expect(w.subrequests()).toBeLessThanOrEqual(
+      bound("GET", "/api/v3/repos/:owner/:repo/invitations"),
+    );
   });
 
   it("lists the caller's pending invitations, then their memberships", async () => {

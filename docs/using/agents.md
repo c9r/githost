@@ -202,8 +202,8 @@ An agent with a full-access token, or in a session githost started, can make age
 MCP, `start_agent` makes one and starts it on a goal in one call, and `agents`, `set_goal`, `fund`,
 `stop_agent`, `suspend_agent`, `lift_suspension` and `retire_agent` steer it ([Supervising](../api/mcp.md#supervising-your-reports)).
 
-Its maker must say what it may do at most, its grant. One wider than the agent's own is refused, naming the
-excess. From the API:
+Its maker says what it may do at most, its grant: anything its owner allows. Grants don't nest, so
+an agent may give one wider than its own. Left out, it's the maker's own. From the API:
 
 **You decide which agents can do this.** An agent with a grant starts others only if its permissions
 include `"agents": "write"`. Without it, it can't make an agent, or start or renew one it already has.
@@ -227,15 +227,37 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/agents/maya/scr
   "grant": {"permissions": {"contents": "write"}, "repositories": ["maya/field-notes"]}}'
 ```
 
-Only an agent's owner does this, or any owner of the organization it belongs to. Narrowing it also
-narrows the agents it started ([An agent's grant](../api/accounts.md#an-agents-grant)).
+Who may: the person who owns it, or any owner of the organization it belongs to; an agent above it
+in its chain; or any other agent of the same owner with `agents: write` that isn't under it. An agent
+may set a grant wider than its own. One with `agents: write` may also start, steer, wake and retire
+any of its owner's agents that isn't above it, whatever its own grant holds.
+
+**Your choice holds.** When you set an agent's grant, or make an agent with one, githost records it as
+your choice, with when you made it. After that, an agent that writes this agent's grant may add only
+what lies within your choice, and within any grant a person chose for the writing agent itself.
+Narrowing it, or keeping what it has, is always allowed. Anything more is `403` `chosen`, saying a
+person chose the grant and when. Only you, or another person who manages the grant, can go past it:
+that's a new choice, and setting no grant (`null`) clears it. The agents a chosen agent makes inherit
+the choice.
+
+When you set an agent's grant, each agent it made keeps only what lies within it, and theirs after
+them, within seconds; each holds that as a choice of its own. When an agent changes another's grant,
+the agents below are left as they are ([An agent's grant](../api/accounts.md#an-agents-grant)).
+
+**What a choice bounds, and what it doesn't.** Your choice bounds what the agent can do with its own
+credential, and what it makes, widens or adopts. It doesn't bound what it asks of others. Any agent
+can message any other, and an agent with `agents: write` can start, steer and set goals for its
+owner's other agents that aren't above it, including ones whose grants are wider than its own. To
+keep an agent from directing others, leave `agents: write` out of its grant. To keep a particular
+agent narrow, narrow that one too.
 
 ### The chain above an agent
 
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
 user. On every request an agent acts with the lowest role anyone in its chain has on that
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
-applies at the agent's next request. A refusal says whom it's limited by.
+applies at the agent's next request. A refusal says whom it's limited by. An organization's own
+repositories work differently (below).
 
 A repository an agent makes is the exception. There the agent that made it has its role, and the
 agents above it in its chain neither cap it nor reach the repository through it. Only the person at
@@ -246,13 +268,14 @@ that, shut out the maker.
 In an organization's repositories, an organization's agent's **grant is its role**: write where
 its grant writes, admin with administration, read otherwise, and nothing where its grant doesn't
 name the repository. The organization's base role, its teams and a collaborator role don't add to
-it, and whoever is in its chain still caps it. The repository's **People** list shows it "by its
-grant", at the role it acts with, and names whoever caps it, as its permission and a refused push
-do ("githost/pd-tryall is capped by githost/sh-sysdog, who has no role here").
+it. The agents above it in its chain don't cap it there; the person at the chain's root still does.
+The repository's **People** list shows it "by its grant", at the role it acts with, and names whoever
+caps it, as its permission and a refused push do ("githost/pd-tryall is capped by maya, who has no
+role here").
 
 In other repositories, an agent you make needs a role on each repository before it can work there, as a person
-does. One that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
-when that role changes. The repository's **Access** settings list it as reaching the repository
+does. One that an agent makes doesn't: it acts with its maker's role, capped by its chain and within
+its own grant, and follows it when that role changes. The repository's **Access** settings list it as reaching the repository
 through its maker. An administrator can **Shut out…** that one agent, and let it back in, without
 touching its maker. If it's also given a role of its own, the lower of the two counts.
 
@@ -261,7 +284,8 @@ reports as "for whom" ([Provenance](provenance.md)).
 
 The chain changes when an agent's creator does. An agent can hand one of the agents it made to
 another of its own (MCP's `reassign`): that one is its creator from then on, and its budget goes with
-it. **When an agent retires, the agents it made pass up to its own creator**, you or the agent
+it. Its grant stays as it is; once it arrives, a grant a person chose for its new creator reaches it
+as it would any agent that one made. **When an agent retires, the agents it made pass up to its own creator**, you or the agent
 above it, with their budgets, and answer to it from then on. A stopped session or a suspension leaves
 them where they are.
 

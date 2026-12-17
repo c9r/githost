@@ -18,6 +18,7 @@ import type * as Ctx from "../src/inbox/inbox-context.ts";
 import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ChainSql from "../src/inbox/chain/chain-sql.ts";
+import * as ThreadsSql from "../src/inbox/threads/threads-sql.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -135,11 +136,6 @@ interface Fake {
   /** Each roles call's body. */
   asked: Reach.RolesBody[];
   /** Who stands in an organization, as `<orgId>:<accountId>`; anyone else is no one there. */
-  standing: Map<string, "owner" | "member">;
-  /** Each Tenant's repositories, as who was given a role in each. */
-  working: Map<number, readonly (readonly number[])[]>;
-  /** The other Tenants an account stands in, by "home:account". */
-  elsewhere: Map<string, readonly number[]>;
   grantVersion: number;
   /** The agent's grant at its home; null for one with no limits. */
   grant: Reach.AgentGrant | null;
@@ -172,9 +168,6 @@ const freshFake = (): Fake => ({
   readableThrows: false,
   readableCalls: 0,
   asked: [],
-  standing: new Map(),
-  working: new Map(),
-  elsewhere: new Map(),
   grantVersion: AGENT_GRANT,
   grant: null,
   heirs: new Map(),
@@ -270,23 +263,6 @@ const ports: Ctx.Ports = {
         resumedAt: null,
         retiredAt: null,
       };
-    },
-    async together(tenantId, [a, b]) {
-      fake.calls.push("together:" + String(tenantId));
-      const key = (id: number): string => String(tenantId) + ":" + String(id);
-      return {
-        together: (fake.working.get(tenantId) ?? []).some(
-          (repo) => repo.includes(a) && repo.includes(b),
-        ),
-        elsewhere: [
-          fake.elsewhere.get(key(a)) ?? [],
-          fake.elsewhere.get(key(b)) ?? [],
-        ],
-      };
-    },
-    async standing(orgId, personId) {
-      fake.calls.push("standing");
-      return fake.standing.get(String(orgId) + ":" + String(personId)) ?? null;
     },
     async recordMessages(homeId, body) {
       if (fake.recordFails !== null)
@@ -699,9 +675,9 @@ describe("the Inbox's edge", () => {
     expect(fake.calls).toContain("roles");
   });
 
-  it("takes a message from under the recipient's own root, as a Message thread, and from no one else", async () => {
+  it("takes a message from anyone, its own account and a stranger included, as a Message thread", async () => {
     const name = inboxName("person");
-    // The directory names person a person: a message reaches them from their own agents.
+    // The directory names person a person: a message reaches them, from their own agents or anyone.
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     const sent = await ok(name, "POST", "/messages", as("agent"), {
       text: "Can you look at the kiosk build?\nIt drops a frame.",
@@ -755,19 +731,31 @@ describe("the Inbox's edge", () => {
     );
     expect(unknown.status).toBe(400);
     await unknown.text();
-    const self = await call(name, "POST", "/messages", as("person"), {
-      text: "hi",
+    // To themself (a note to their own next session), and from someone under another root
+    // (githost#105: anyone may message anyone).
+    fake.calls = [];
+    await ok(name, "POST", "/messages", as("person"), {
+      text: "Note to self.",
       repoId: null,
     });
-    expect(self.status).toBe(422);
-    await self.text();
-    // Someone under another root is told there's no one there (main's rootOf).
-    const stranger = await call(name, "POST", "/messages", as("stranger"), {
-      text: "hi",
+    await ok(name, "POST", "/messages", as("stranger"), {
+      text: "Hello from elsewhere.",
       repoId: null,
     });
-    expect(stranger.status).toBe(404);
-    await stranger.text();
+    // No Tenant is asked who may.
+    expect(fake.calls).toEqual([]);
+    await settle(name);
+    const from = (await threadsOf(name, "person", "?all=true&reason=message"))
+      .threads;
+    expect(
+      from
+        .map((t) => [t.text, t.actor?.accountId])
+        .toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    ).toEqual([
+      ["Can you look at the kiosk build?\nIt drops a frame.", A.agent],
+      ["Hello from elsewhere.", A.stranger],
+      ["Note to self.", A.person],
+    ]);
   });
 
   it("tells a comment's repository when the agent it mentions heard it, and in which session", async () => {
@@ -1009,8 +997,6 @@ describe("the Inbox's edge", () => {
       .bind(A.orgAgent, A.org)
       .run();
     const bot = await fresh("orgAgent");
-    // Person's agent and the organization's work in one repository there.
-    fake.working.set(A.org, [[A.agent, A.orgAgent]]);
     fake.recorded = [];
     fake.recordFails = 500;
     const sent = (await ok(bot, "POST", "/messages", as("agent"), {
@@ -1100,7 +1086,6 @@ describe("the Inbox's edge", () => {
       .bind(A.orgAgent, A.org)
       .run();
     const bot = await fresh("orgAgent");
-    fake.standing.set(String(A.org) + ":" + String(A.person), "owner");
     fake.recorded = [];
     fake.recordFails = null;
     // The person's own id, through their Claude connector.
@@ -1138,7 +1123,7 @@ describe("the Inbox's edge", () => {
     ]);
   });
 
-  it("takes a message between an organization's agent and its owners, or whoever made it while they're a member", async () => {
+  it("takes a message to and from an organization's agent from anyone, member or not, and none to the organization", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     await addAccount(env.directory, { id: A.member, login: LOGINS.member });
     await env.directory
@@ -1162,31 +1147,29 @@ describe("the Inbox's edge", () => {
       await res.text();
       return res.status;
     };
-    const of = (who: Account): string => String(A.org) + ":" + String(A[who]);
-    // Its owner, who didn't make it; then back.
-    fake.standing.set(of("person"), "owner");
-    expect(await send(bot, "person")).toBe(201);
+    fake.calls = [];
+    // Whoever made it, an owner, another owner's agent, a member, someone who left: the
+    // organization stands nowhere in it (githost#105), and its Tenant is never asked.
+    for (const from of ["person", "agent", "member", "stranger"] as const)
+      expect([from, await send(bot, from)]).toEqual([from, 201]);
     const person = await fresh("person");
     expect(await send(person, "orgAgent")).toBe(201);
-    // Its owner's own agent isn't its owner, and a member who didn't make it isn't either.
-    expect(await send(bot, "agent")).toBe(404);
-    fake.standing.set(of("member"), "member");
-    expect(await send(bot, "member")).toBe(404);
-    // Who made it, as a member; and once they've left.
-    await chainOf(
-      bot,
-      { owner: A.org, chain: [A.member], version: 0 },
-      "orgAgent",
-    );
-    expect(await send(bot, "member")).toBe(201);
-    fake.standing.delete(of("member"));
-    expect(await send(bot, "member")).toBe(404);
-    // Someone messaging an organization's agent costs its Tenant one read; a person's Inbox, none.
-    const before = fake.calls.filter((c) => c === "standing").length;
-    expect(await send(bot, "stranger")).toBe(404);
-    expect(await send(person, "stranger")).toBe(404);
-    expect(fake.calls.filter((c) => c === "standing")).toHaveLength(before + 1);
-    // It wakes the agent: whoever may message it may.
+    expect(fake.calls.filter((c) => c !== "grant")).toEqual([]);
+    // The organization itself hears no message: there's no one there.
+    const org = await fresh("org");
+    expect(await send(org, "person")).toBe(404);
+    expect(await send(org, "orgAgent")).toBe(404);
+    // Nor does an agent once it's revoked.
+    await env.directory
+      .prepare("UPDATE agents SET revoked = 1 WHERE id = ?")
+      .bind(A.orgAgent)
+      .run();
+    expect(await send(bot, "person")).toBe(404);
+    await env.directory
+      .prepare("UPDATE agents SET revoked = 0 WHERE id = ?")
+      .bind(A.orgAgent)
+      .run();
+    // It wakes the agent: whoever may message it may, and anyone may.
     const first = await stubOf(bot).fetch(
       "https://inbox.local/deliveries/take",
       {
@@ -1196,13 +1179,13 @@ describe("the Inbox's edge", () => {
     );
     expect(first.status).toBe(200);
     await first.text();
-    expect(await send(bot, "person")).toBe(201);
+    expect(await send(bot, "stranger")).toBe(201);
     await settle(bot);
     const w = fake.wakes.find((m) => m.kind === "wake");
-    expect(w?.kind === "wake" ? w.writers : null).toContain(A.person);
+    expect(w?.kind === "wake" ? w.writers : null).toContain(A.stranger);
   });
 
-  it("takes a message across owners between two given a role in one repository, and wakes no one for it", async () => {
+  it("takes a message across owners from another owner's agent that shares no repository, and wakes the agent for it", async () => {
     // The person's agent, and one that a stranger owns.
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
     await addAccount(env.directory, { id: A.stranger, login: LOGINS.stranger });
@@ -1225,8 +1208,6 @@ describe("the Inbox's edge", () => {
         chain: [A.stranger],
       },
     });
-    const asks = (): string[] =>
-      fake.calls.filter((c) => c.startsWith("together")).toSorted();
     const send = async (text: string): Promise<number> => {
       fake.calls = [];
       const res = await stubOf(inbox).fetch("https://inbox.local/messages", {
@@ -1240,28 +1221,14 @@ describe("the Inbox's edge", () => {
       await res.text();
       return res.status;
     };
-    const homes = [A.person, A.stranger]
-      .map((id) => "together:" + String(id))
-      .toSorted();
-    // Nothing in common: the two homes are asked, and no one else.
-    expect(await send("no")).toBe(404);
-    expect(asks()).toEqual(homes);
-    // Both stand in an organization, and in no one repository of it.
-    fake.elsewhere.set(String(A.stranger) + ":" + String(theirs), [A.org, 9]);
-    fake.elsewhere.set(String(A.person) + ":" + String(A.agent), [8, A.org]);
-    fake.working.set(A.org, [[A.agent], [theirs]]);
-    expect(await send("no")).toBe(404);
-    expect(asks()).toEqual([...homes, "together:" + String(A.org)].toSorted());
-    // In one of its repositories; and taken out of it, they stop at once.
-    fake.working.set(A.org, [[A.agent, theirs]]);
+    // Nothing in common, in no repository and no organization: taken, and no Tenant is asked.
     await ok(inbox, "POST", "/deliveries/take", as("agent"));
     expect(await send("Are you on the kiosk too?")).toBe(201);
-    fake.working.set(A.org, [[A.agent]]);
-    expect(await send("no")).toBe(404);
+    expect(fake.calls.filter((c) => c !== "grant")).toEqual([]);
     await settle(inbox);
-    // Its sender isn't among those who may wake it: that would spend the person's money.
+    // Its sender is among those who may wake it (githost#105): a message is meant to be heard.
     const w = fake.wakes.find((m) => m.kind === "wake");
-    expect(w).toMatchObject({ authors: [theirs], writers: [] });
+    expect(w).toMatchObject({ authors: [theirs], writers: [theirs] });
     // And the agent is told it's someone else's agent.
     const taken = await ok(inbox, "POST", "/deliveries/take", as("agent"));
     expect(taken).toMatchObject({
@@ -1271,20 +1238,36 @@ describe("the Inbox's edge", () => {
     });
   });
 
-  it("asks at most three Tenants two accounts have in common", async () => {
+  it("takes an agent's message to itself as a handover to its next session, which steers and wakes it", async () => {
     await addAccount(env.directory, { id: A.person, login: LOGINS.person });
-    await addAccount(env.directory, { id: A.stranger, login: LOGINS.stranger });
-    const inbox = await fresh("person");
-    const many = [11, 12, 13, 14, 15];
-    fake.elsewhere.set(String(A.stranger) + ":" + String(A.stranger), many);
-    fake.elsewhere.set(String(A.person) + ":" + String(A.person), many);
-    const res = await call(inbox, "POST", "/messages", as("stranger"), {
-      text: "hi",
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'helper', 'helper')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const inbox = await fresh("agent");
+    fake.recorded = [];
+    fake.recordFails = null;
+    await ok(inbox, "POST", "/deliveries/take", as("agent"));
+    fake.calls = [];
+    await ok(inbox, "POST", "/messages", as("agent"), {
+      text: "Next session: the parser's half done; pick up at its tests.",
       repoId: null,
     });
-    expect(res.status).toBe(404);
-    await res.text();
-    expect(fake.calls.filter((c) => c.startsWith("together"))).toHaveLength(5);
+    expect(fake.calls.filter((c) => c !== "grant")).toEqual([]);
+    await settle(inbox, 2 * 60_000);
+    // Kept at its home as a note that steers it, as its person's would.
+    expect(
+      fake.recorded.flatMap((r) =>
+        r.body.messages
+          .filter((m) => m.direction === "received")
+          .map((m) => [r.homeId, m.fromId, m.steering]),
+      ),
+    ).toEqual([[A.person, A.agent, true]]);
+    // And it wakes the agent, the agent itself the one asking.
+    const w = fake.wakes.find((m) => m.kind === "wake");
+    expect(w?.kind === "wake" ? w.writers : null).toEqual([A.agent]);
   });
 
   it("names a read marker as main did: slashes and up to 300 characters, never a control character", async () => {
@@ -1614,6 +1597,33 @@ describe("threads: settling, counts and reads", () => {
       as("stranger"),
     );
     expect(await unread(name, "stranger")).toBe(1);
+    // Every signed-in page's header asks for this count: it reads the unread open threads alone
+    // (threads_unread), never every open thread the Inbox has kept.
+    const plan = await runInDurableObject(
+      stubOf(name),
+      (_: InboxDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ detail: string }>(
+            "EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM threads INDEXED BY threads_unread WHERE unread = 1 AND done = 0 AND 1",
+          )
+          .toArray()
+          .map((r) => r.detail)
+          .join(" "),
+    );
+    expect(plan).toMatch(/threads_unread/);
+    // Counted to at most UNREAD_MOST, whatever the Inbox holds: the header needs "99+", no more.
+    await runInDurableObject(
+      stubOf(name),
+      (_: InboxDomain, state: DurableObjectState) => {
+        for (let i = 0; i < ThreadsSql.UNREAD_MOST + 20; i++)
+          state.storage.sql.exec(
+            "INSERT INTO threads (key, subject, reason, updated_at) VALUES (?, '{}', 'mention', ?)",
+            "0|Issue|many-" + String(i),
+            i,
+          );
+      },
+    );
+    expect(await unread(name, "stranger")).toBe(ThreadsSql.UNREAD_MOST);
     const all = await threadsOf(name, "stranger", "?all=true");
     expect(all.threads.map((t) => t.threadId)).not.toContain(second.threadId);
     expect(
@@ -2170,6 +2180,64 @@ describe("threads: settling, counts and reads", () => {
       repo: null,
       reason: "account",
     });
+  });
+
+  it("folds account notices that share a cause into one line, counting the agents (program#393 journey 6)", async () => {
+    const name = await fresh("stranger");
+    const ended = (n: number, agent: number) =>
+      ok(name, "POST", "/deliver", auth("deliver"), {
+        ...delivery(0, { event: "ended:" + String(agent) + ":" + String(n) }),
+        repo: null,
+        subject: {
+          type: "AccountNotice",
+          id: "runner:r1:1000",
+          title: "agent-" + String(agent) + " stopped without being asked",
+          url: "/agents/stranger/agent-" + String(agent),
+          many: {
+            title: "{n} of your agents stopped at once, without being asked",
+            url: "/agents",
+          },
+        },
+        reason: "account",
+        actor: { accountId: agent, kind: "Bot", ownerId: null },
+      });
+    await ended(1, 2 ** 40 + 1);
+    expect((await threadsOf(name, "stranger")).threads).toMatchObject([
+      {
+        subject: {
+          title: "agent-1099511627777 stopped without being asked",
+          url: "/agents/stranger/agent-1099511627777",
+        },
+      },
+    ]);
+    await ended(2, 2 ** 40 + 2);
+    await ended(3, 2 ** 40 + 3);
+    // The same agent again counts once.
+    await ended(4, 2 ** 40 + 3);
+    const { threads } = await threadsOf(name, "stranger");
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({
+      unread: true,
+      subject: {
+        title: "3 of your agents stopped at once, without being asked",
+        url: "/agents",
+      },
+    });
+    // Another cause is a line of its own.
+    await ok(name, "POST", "/deliver", auth("deliver"), {
+      ...delivery(0, { event: "ended:9:9" }),
+      repo: null,
+      subject: {
+        type: "AccountNotice",
+        id: "runner:r2:2000",
+        title: "agent-9 stopped without being asked",
+        url: "/agents/stranger/agent-9",
+        many: { title: "{n} of your agents stopped at once", url: "/agents" },
+      },
+      reason: "account",
+      actor: { accountId: 2 ** 40 + 9, kind: "Bot", ownerId: null },
+    });
+    expect((await threadsOf(name, "stranger")).threads).toHaveLength(2);
   });
 
   it("refuses a delivery sealed for another account, and takes one sealed for its own (repo's key asks)", async () => {
@@ -3496,7 +3564,7 @@ describe("a retired agent", () => {
     expect(new Set(got.threads.map((t) => t.subject.number)).size).toBe(45);
   });
 
-  it("hands on a message as it was sent, where its sender may message the heir", async () => {
+  it("hands on a message as it was sent, whoever sent it, but the heir's own", async () => {
     const { agent, heir } = await working();
     const other = A.agent + 1;
     const message = (id: string, from: number, ownerId: number | null) =>
@@ -3520,7 +3588,7 @@ describe("a retired agent", () => {
       chain: [A.person],
       session: null,
     });
-    // Someone who could message the agent, and may not message its heir.
+    // A stranger: anyone may message the heir too (githost#105).
     fake.senders.set(A.stranger, {
       kind: "user",
       id: A.stranger,
@@ -3531,6 +3599,7 @@ describe("a retired agent", () => {
     });
     await deliver(agent, message("a1", other, A.person));
     await deliver(agent, message("a2", A.stranger, null));
+    // The heir's own: they know.
     await deliver(agent, message("a3", A.person, null));
     await deliver(agent, message("a4", other, A.person));
     await retire(agent);
@@ -3545,6 +3614,7 @@ describe("a retired agent", () => {
         .toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))),
     ).toEqual([
       ["Done.\na1", other, A.agent],
+      ["Done.\na2", A.stranger, A.agent],
       ["Done.\na4", other, A.agent],
     ]);
   });
@@ -3592,7 +3662,7 @@ describe("a retired agent", () => {
     expect((await threadsOf(heir, "person")).threads).toHaveLength(2);
   });
 
-  it("has a message passed on, and its sender told to whom", async () => {
+  it("has anyone's message passed on, and its sender told to whom", async () => {
     const { gone, heir } = await retired();
     const other = A.agent + 1;
     const seal = await testSeal({
@@ -3628,14 +3698,22 @@ describe("a retired agent", () => {
         retiredMentionId: A.agent,
       },
     ]);
-    // Whoever stands in for it is told so, a stranger that there's no one, and so is anyone once no
-    // one stands in.
+    // Whoever stands in for it is told so; a stranger's goes on too (anyone may message anyone),
+    // and anyone is told there's no one once no one stands in.
     const own = await send(gone, (await sealFor(as("person"))) ?? "");
     expect(own.status).toBe(422);
-    await own.text();
+    expect(await own.json()).toMatchObject({ type: "retired" });
     const stranger = await send(gone, (await sealFor(as("stranger"))) ?? "");
-    expect(stranger.status).toBe(404);
-    await stranger.text();
+    expect(stranger.status).toBe(201);
+    expect(await stranger.json()).toMatchObject({
+      to: { id: A.person, login: LOGINS.person },
+    });
+    await settle(heir);
+    expect(
+      (await threadsOf(heir, "person")).threads.find(
+        (t) => t.actor?.accountId === A.stranger,
+      ),
+    ).toMatchObject({ reason: "message", retiredMentionId: A.agent });
     fake.heirs.clear();
     const none = await send(gone, seal);
     expect(none.status).toBe(404);
@@ -3922,6 +4000,22 @@ describe("who's asking", () => {
     expect(wakes().at(-1)?.[0]).toEqual([A.stranger]);
   });
 
+  it("wakes for what's ready for the agent, never for what it's only in, until that's ready too", async () => {
+    const name = await gone();
+    // A comment on an issue it's in: it waits for the agent's next turn.
+    await deliver(
+      name,
+      delivery(1, { event: "c1", actor: member, reason: "comment" }),
+    );
+    await settle(name);
+    await settle(name, 5 * 60_000);
+    expect(wakes()).toEqual([]);
+    // A mention on another: that wakes it.
+    await deliver(name, delivery(2, { event: "m2", actor: member }));
+    await settle(name);
+    expect(wakes()).toEqual([[[A.member], []]]);
+  });
+
   it("wakes no one for what was only sent, until something else waits with it", async () => {
     const name = await gone();
     await deliver(
@@ -3939,8 +4033,8 @@ describe("who's asking", () => {
   });
 
   it("doesn't wake an agent for a register.ts's notice, though the agent's own person set the hook off", async () => {
-    // Sent with no actor and to wait (pushhooks-effects.ts). Either keeps an agent asleep: with its
-    // own person as the actor and no `reach`, it woke on their say-so, with another's words.
+    // Sent with no actor and to wait (pushhooks-effects.ts), and a hook's reason is never ready for
+    // the agent, so it stays asleep either way.
     const said = (
       event: string,
       sent: Partial<Inbox.Delivery>,
@@ -3985,10 +4079,13 @@ describe("who's asking", () => {
         ],
       },
     });
+    // Sent with its own person as the actor and no `reach`, it still waits: a hook's notice is
+    // something the agent is in, never ready for it (githost#96).
     const without = await gone();
     await deliver(without, said("h2", { actor: person }));
     await settle(without);
-    expect(wakes()).toEqual([[[A.person], []]]);
+    await settle(without, 5 * 60_000);
+    expect(wakes()).toEqual([]);
   });
 
   it("forgets how a change asked to be heard once it has been", async () => {

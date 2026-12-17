@@ -6,7 +6,8 @@
 //! before reading those few; here each object is read from R2 by range through its pack's stored
 //! index, deltas through ranged reads of their bases (ranged.rs `Store`), and nothing is filled.
 //! Only the reads that name a path at a commit and walk no history come here: `blob`, `blobs`
-//! and `contents` of a file. A directory's listing sizes every entry, and everything else walks
+//! and `contents` of a file, a page of `log`, and `prefix` (commits by abbreviated ids: the packs'
+//! indexes and a few headers). A directory's listing sizes every entry, and everything else walks
 //! history, so those fill (code.rs `handle`).
 //!
 //! The answers are code.rs's, word for word. Whatever this can't answer the same way (an object
@@ -29,7 +30,7 @@ use crate::readable::{self, Judge, Readable};
 use crate::{Cfg, Res, Using, adopt_local, cached, reclaim};
 
 /// The actions read here when the cache doesn't hold every listed pack.
-pub(crate) const ACTIONS: [&str; 4] = ["blob", "blobs", "contents", "log"];
+pub(crate) const ACTIONS: [&str; 5] = ["blob", "blobs", "contents", "log", crate::code::PREFIX];
 
 /// The most ranged gets one read makes: a path of a few trees and a blob, each down its delta
 /// chain, is tens. Past it (a pathological chain), the fill answers: one download, not minutes of
@@ -55,8 +56,12 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
             return Ok(None);
         }
     };
-    if let Some(r) = Readable::of(o)?
-        && let Some(id) = Judge::of_packs(cfg, repo, &packs, &r)?.refused(&r.ids)
+    let judge = match Readable::of(o)? {
+        Some(r) => Some((Judge::of_packs(cfg, repo, &packs, &r)?, r.ids)),
+        None => None,
+    };
+    if let Some((j, ids)) = &judge
+        && let Some(id) = j.refused(ids)
     {
         return Ok(Some(Out::Json(404, json!({"error": readable::absent(id)}))));
     }
@@ -68,6 +73,7 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
         "blobs" => blobs(&store, o),
         "contents" => contents(&store, o),
         "log" => log(&store, o).map(Some),
+        crate::code::PREFIX => prefix(&store, o, judge.as_ref().map(|(j, _)| j)).map(Some),
         _ => Ok(None),
     };
     let (gets, bytes) = store.cost();
@@ -79,6 +85,28 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
     let how = if out.is_some() { "by range" } else { "filled instead" };
     eprintln!("code {action} {repo}: {how}, packs opened in {opened:?}, {gets} gets of {bytes} bytes, {:?} in all", started.elapsed());
     Ok(out)
+}
+
+/// Commits by abbreviated ids (code.rs `prefix_answer`): the candidates from each pack's index,
+/// the first PREFIX_HEADERS of each, and their kinds read by range, a few gets. A cold engine
+/// answered a short id's page only after filling every pack: on llvm, a download of gigabytes.
+fn prefix(store: &Store, o: &Value, judge: Option<&Judge>) -> Res<Out> {
+    crate::code::prefix_answer(
+        o,
+        |prefix| {
+            let mut ids = Vec::new();
+            for p in &store.packs {
+                let mut found = 0..0;
+                p.idx.lookup_prefix(prefix, Some(&mut found));
+                ids.extend(found.take(crate::code::PREFIX_HEADERS).map(|i| p.idx.oid_at_index(i).to_owned()));
+            }
+            Ok(ids)
+        },
+        // A failed read fails the answer (the fill answers then): a candidate left out could
+        // make an ambiguous prefix look unique.
+        |id| Ok(gix::objs::FindHeader::try_header(store, id)?.map(|h| h.kind)),
+        |id| judge.is_none_or(|j| j.holds(id)),
+    )
 }
 
 /// The most ranged gets one fetch makes. A fetch 145 commits behind on githost (2,258 objects)
@@ -427,6 +455,9 @@ mod tests {
             ("contents", at(&tree, json!({"path": "top.md"}))),
             ("blobs", at(&tip, json!({"paths": ["top.md", "a/b/text.txt", "a/big.bin", "a/link", "sub", "", "a", "gone"]}))),
             ("blob", at(&tip, json!({"path": "top.md", "readable": {"fresh": [], "ids": [tip]}}))),
+            // Abbreviated ids: a commit's, a tree's (no commit), none, and one not readable.
+            ("prefix", json!({"repo": "r", "packs": keys, "prefixes": [&tip[..7], &tree[..9], "0000000"]})),
+            ("prefix", json!({"repo": "r", "packs": keys, "prefixes": [&first[..12]], "readable": {"fresh": [], "ids": []}})),
         ];
         let answer = |action: &str, o: &serde_json::Value| format!("{:?}", code::handle(&cfg, action, &serde_json::to_vec(o).unwrap(), None));
         let cold: Vec<String> = calls.iter().map(|(a, o)| answer(a, o)).collect();
@@ -439,6 +470,7 @@ mod tests {
             assert_eq!(cold, &answer(action, o), "{action} {o}");
         }
         assert!(cold[0].contains("Blob") && cold[9].contains("\"content\"") && cold[16].contains("Json(404"), "{cold:?}");
+        assert!(cold[17].contains(&format!("Array [String(\"{tip}\")]")) && cold[18].contains("Array []"), "{:?}", &cold[17..]);
         std::fs::remove_dir_all(&root).ok();
     }
 }

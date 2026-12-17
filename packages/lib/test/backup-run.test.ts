@@ -3,7 +3,7 @@
 // githost.ai 02:17 run's own (2026-12-17), as backup.ts's client wrote them.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseReport, scrubError } from "../src/backup-run.ts";
+import { parseReport, scrubError, verifiedAfter } from "../src/backup-run.ts";
 
 const ID = "c29aff8d-6218-474c-8e27-eb85a9954f5e";
 const TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v";
@@ -83,5 +83,65 @@ void describe("a backup report's errors", () => {
       },
     ]);
     assert.equal(report.stopped, "not uploaded: GET https://r2.example/x?…");
+  });
+
+  void it("read a repository deleted during the run as gone, and an older Container's report as none gone", () => {
+    const base = {
+      sha: "0123456789ab",
+      accounts: 1,
+      done: ["acme/pin"],
+      failed: [],
+      uploaded: "backups/a",
+      stopped: null,
+    };
+    assert.deepEqual(parseReport({ ...base, gone: ["acme/gone"] })?.gone, [
+      "acme/gone",
+    ]);
+    assert.deepEqual(parseReport(base)?.gone, []);
+    assert.equal(parseReport({ ...base, gone: [""] }), undefined);
+  });
+});
+
+void describe("the newest verified run, as the instance's line reads it", () => {
+  const report = (
+    uploaded: string | null,
+    done: number,
+    failed: number,
+  ): Parameters<typeof verifiedAfter>[1] => ({
+    sha: "0123456789ab",
+    accounts: 3,
+    done: Array.from({ length: done }, (_, i) => "acme/r" + String(i)),
+    failed: Array.from({ length: failed }, (_, i) => ({
+      what: "acme/f" + String(i),
+      error: "a 404",
+    })),
+    gone: [],
+    uploaded,
+    stopped: uploaded === null ? "not uploaded: the disk" : null,
+  });
+
+  void it("is a verified run's, with what it saved of what it tried", () => {
+    assert.deepEqual(verifiedAfter(null, report("backups/a", 79, 1), 5), {
+      at: 5,
+      repositories: 79,
+      of: 80,
+      failed: 1,
+    });
+  });
+
+  void it("stays the last good one when a run uploads nothing, and is none until one verifies", () => {
+    const good = verifiedAfter(null, report("backups/a", 80, 0), 5);
+    assert.equal(verifiedAfter(good, report(null, 10, 70), 9), good);
+    assert.equal(verifiedAfter(null, report(null, 80, 0), 9), null);
+  });
+
+  void it("is replaced by a newer verified run, failures and all", () => {
+    const good = verifiedAfter(null, report("backups/a", 80, 0), 5);
+    assert.deepEqual(verifiedAfter(good, report("backups/b", 78, 2), 9), {
+      at: 9,
+      repositories: 78,
+      of: 80,
+      failed: 2,
+    });
   });
 });

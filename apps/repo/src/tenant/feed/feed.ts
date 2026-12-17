@@ -182,4 +182,12 @@ export type {
   AgentStats,
   SharedRepo,
 };
-export { MAX_PULL_SCAN, NO_SIG, SHARED_LISTED };
+/**
+ * The most events one merged page of the feed reads (pull's `events`, the reads' merge): deeper
+ * than other pages' 100 so Home reads back to its reader's marker in one call after its first
+ * (#393 J1: five pages of 100 one after another were most of a slow Home). Each source still scans
+ * at most MAX_SCAN rows for it.
+ */
+const EVENTS_PAGE_DEEP = 400;
+
+export { EVENTS_PAGE_DEEP, MAX_PULL_SCAN, NO_SIG, SHARED_LISTED };
