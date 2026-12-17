@@ -48,7 +48,8 @@ const described = (c: GridColumn): boolean => c.description !== null && c.descri
     </nav>
   )}
   {laned ? (
-    <div class="pj-lanes" style={`--pj-cols: ${shown.length}`}>
+    <div class="pj-lanes-room">
+    <div class="pj-lanes" data-cols={String(shown.length)} style={`--pj-cols: ${shown.length}`}>
       <div class="pj-heads">
         {shown.map((c, ci) => (
           <div class="pj-head">
@@ -94,6 +95,7 @@ const described = (c: GridColumn): boolean => c.description !== null && c.descri
           </section>
         );
       })}
+    </div>
     </div>
   ) : (
     <div class="pj-cols">
@@ -168,8 +170,11 @@ const described = (c: GridColumn): boolean => c.description !== null && c.descri
   .pj-cols > .pj-hidden { flex: 0 0 auto; min-width: 0; padding: var(--space-2) var(--space-1); }
   .pj-hidden-h { display: flex; align-items: center; gap: var(--space-1); min-height: 32px; margin: 0; }
   .pj-hidden ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; white-space: nowrap; }
-  /* Swimlanes: one scroll box, so the column heads stick at its top and the lane heads at its left
-     whichever way it scrolls; the heads and each lane share the box's columns (subgrid). */
+  /* Swimlanes: the heads and each lane share the lanes' columns (subgrid). Where the columns fit the
+     room (design-head), the page scrolls: the column heads stick to the viewport's top, and every lane
+     follows in the page, none hiding the next. Where they don't fit, the lanes are one scroll box, so
+     the column heads stick at its top and the lane heads at its left whichever way it scrolls. */
+  .pj-lanes-room { container-type: inline-size; }
   .pj-lanes { display: grid; grid-template-columns: repeat(var(--pj-cols), minmax(14rem, 1fr)); column-gap: var(--space-3); overflow: auto; max-height: max(24rem, calc(100dvh - var(--space-5))); overscroll-behavior-x: contain; border-radius: var(--radius-container); }
   .pj-heads, .pj-lane { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
   .pj-heads { position: sticky; top: 0; z-index: 2; background: var(--bg-page); }
@@ -185,6 +190,19 @@ const described = (c: GridColumn): boolean => c.description !== null && c.descri
   .pj-cell-h { display: none; }
   .pj-cell-empty { min-height: 2.5rem; }
   .pj-none { min-height: 3rem; }
+  /* The columns fit at 14rem each, gaps included: up to 3 in 44rem, 4 in 59rem, 5 in 74rem. */
+  @container (min-width: 44rem) {
+    .pj-lanes:is([data-cols="1"], [data-cols="2"], [data-cols="3"]) { grid-template-columns: repeat(var(--pj-cols), minmax(0, 1fr)); overflow: visible; max-height: none; }
+    .pj-lanes:is([data-cols="1"], [data-cols="2"], [data-cols="3"]) .pj-lane-h { position: static; }
+  }
+  @container (min-width: 59rem) {
+    .pj-lanes[data-cols="4"] { grid-template-columns: repeat(var(--pj-cols), minmax(0, 1fr)); overflow: visible; max-height: none; }
+    .pj-lanes[data-cols="4"] .pj-lane-h { position: static; }
+  }
+  @container (min-width: 74rem) {
+    .pj-lanes[data-cols="5"] { grid-template-columns: repeat(var(--pj-cols), minmax(0, 1fr)); overflow: visible; max-height: none; }
+    .pj-lanes[data-cols="5"] .pj-lane-h { position: static; }
+  }
   @media (max-width: 719.98px) {
     /* A phone reads lanes down: each lane's head, then its cells with items, each under its column's name. */
     .pj-lanes { display: block; overflow: visible; max-height: none; }
