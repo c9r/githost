@@ -218,6 +218,21 @@ function lease(sql: SqlStorage, seq: number, until: number): JobRow {
     .one();
 }
 
+/**
+ * The container that held these leases has ended, and nothing it took will be answered: each job is
+ * queued again, to be the next container's first take. Queued, not left leased: a lease, lapsed or
+ * not, would be failed SILENT_MS on as never answered, and a leased start would hold its own place.
+ */
+function releaseHeld(
+  sql: SqlStorage,
+): { readonly kind: RunnerQueue.JobKind; readonly session: string }[] {
+  return sql
+    .exec<{ readonly kind: RunnerQueue.JobKind; readonly session: string }>(
+      "UPDATE jobs SET state = 'queued', lease_until = NULL WHERE state = 'leased' RETURNING kind, session",
+    )
+    .toArray();
+}
+
 /** Leases that lapsed for the last time, or SILENT_MS ago (at most 20 a call). */
 function selectDead(sql: SqlStorage, now: number): JobRow[] {
   return sql
@@ -343,6 +358,7 @@ export {
   lease,
   markDone,
   pruneDone,
+  releaseHeld,
   selectDead,
   selectJob,
   selectNext,
