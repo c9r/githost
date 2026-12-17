@@ -46,6 +46,7 @@ import * as MirrorOps from "../mirror/mirror-ops.ts";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
+  isStray,
   mergedCut,
   objectsOf,
   repackPlan,
@@ -296,6 +297,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     if (job.state === "running") {
       if (now >= job.deadline) {
         refuse(context, job.jobId, "no report by its deadline", now);
+        logSwap(context, job, now);
         RemovalOps.swapped(context, job.jobId, now);
         ReclaimOps.afterJob(sql, now);
         SearchOps.afterJob(sql, now);
@@ -359,6 +361,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         noteInsert(sql, now);
       }
     } else swapRepack(context, job, result.value, now);
+    logSwap(context, job, now);
     // A reclaim step or an index build that found this job running goes now, and a repack that
     // did (a repack's own swap marks the next, and its refusal waits for an insert). A removal's
     // look leaves `looking` first, so another can be asked.

@@ -7,7 +7,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
 import type { Claims } from "@githost/lib/claims";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Job, JobRequest, PackJobReport } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -337,6 +337,62 @@ describe("reclaim and repack", () => {
 });
 
 describe("reclaim", () => {
+  it("logs each swap's outcome with the list it leaves", async () => {
+    const started: JobRequest[] = [];
+    const keys = await repository(9269, 2, started);
+    const [, pick] = keys;
+    if (pick === undefined) throw new Error("two packs");
+    await inRepo(9269, (c) => {
+      PacksSql.replaceLive(
+        c.sql,
+        [
+          {
+            key: pick,
+            bytes: 1000,
+            live: 500,
+            unreachable: 500,
+            duplicates: 0,
+          },
+        ],
+        1,
+      );
+    });
+    await step(9269);
+    const req = started.at(-1);
+    if (req === undefined) throw new Error("no job");
+    const job = rewriteOf(req);
+    await inRepo(9269, (c) =>
+      c.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/moved', ?, NULL)",
+        oid(41),
+      ),
+    );
+    const info = vi.spyOn(console, "info");
+    try {
+      await reportAndSwap(9269, req, {
+        ok: true,
+        kind: "rewrite",
+        value: {
+          key: job.key,
+          objects: 4,
+          bytes: 400,
+          deduplicated: 0,
+          kept: null,
+          extras: [],
+        },
+      });
+      expect(info.mock.calls.map((c) => String(c[0]))).toContainEqual(
+        expect.stringMatching(
+          new RegExp(
+            `^packs: r9269 swap rewrite ${req.job_id} refused: a root moved[^,]*, [0-9]+ s after its start; 2 listed \\(0 hidden, 0 marked, 2 held by a rewrite\\)$`,
+          ),
+        ),
+      );
+    } finally {
+      info.mockRestore();
+    }
+  });
+
   it("puts a scan's reachable set in force at its swap, beside the packs listed since that may be read whole", async () => {
     const started: JobRequest[] = [];
     const [p0, p1] = await repository(9250, 2, started);

@@ -65,14 +65,11 @@ void test("an ended or failed session is over, in a fixed word, with the runner'
   };
   assert.equal(
     words(at("ended", 1, { why: "runner-lost" })),
-    "its runner was lost",
+    "lost contact with its machine",
   );
   assert.equal(words(at("ended", 1, { why: "stopped" })), "stopped");
-  assert.equal(words(at("ended", 1, { why: "budget" })), "out of budget");
-  assert.equal(
-    words(at("failed", 1, { why: "start" })),
-    "its session couldn't start",
-  );
+  assert.equal(words(at("ended", 1, { why: "budget" })), "ran out of budget");
+  assert.equal(words(at("failed", 1, { why: "start" })), "couldn't start");
   assert.equal(
     words(
       at("failed", 1, {
@@ -80,11 +77,11 @@ void test("an ended or failed session is over, in a fixed word, with the runner'
         detail: "API Error: 529 overloaded\nretrying…",
       }),
     ),
-    "its last turn failed: API Error: 529 overloaded",
+    "Claude refused its last turn: API Error: 529 overloaded",
   );
   assert.equal(
     words(at("failed", 1, { why: "turn", detail: "" })),
-    "its last turn failed",
+    "Claude refused its last turn",
   );
   const long = words(at("failed", 1, { why: "turn", detail: "x".repeat(200) }));
   assert.ok(long.length < 120 && long.endsWith("…"));
@@ -115,7 +112,7 @@ void test("at work in a newer session is back, without having said on what; a re
       session: "b",
     }),
   );
-  assert.equal(r.kind === "over" ? r.words : r.kind, "out of budget");
+  assert.equal(r.kind === "over" ? r.words : r.kind, "ran out of budget");
 });
 
 void test("its own session's word is newer than an older one's elsewhere", () => {
@@ -132,6 +129,8 @@ void test('what happened to it, after its name or as "It"', () => {
   const failed = {
     kind: "over",
     words: "its last turn failed",
+    cause: "turn-failed",
+    next: "restart",
     at: 0,
     detail: undefined,
   } as const;
@@ -144,6 +143,18 @@ void test('what happened to it, after its name or as "It"', () => {
   assert.equal(
     notNowWords("It", { ...failed, words: "out of budget" }),
     "It is out of budget",
+  );
+  assert.equal(
+    notNowWords("tiler", { ...failed, words: "lost contact with its machine" }),
+    "tiler lost contact with its machine",
+  );
+  assert.equal(
+    notNowWords("tiler", { ...failed, words: "no machine was free to run it" }),
+    "tiler: no machine was free to run it",
+  );
+  assert.equal(
+    notNowWords("tiler", { ...failed, words: "its access was revoked" }),
+    "tiler: its access was revoked",
   );
   assert.equal(
     notNowWords("pricer", { kind: "back", at: 0 }),

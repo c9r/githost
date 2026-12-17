@@ -160,6 +160,8 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
           const count = laned ? inLane.length : c.count;
           const open = !folded(c.value);
           const unseen = laned ? 0 : c.count - cards.length;
+          // "Next" is a claim someone made by putting the card first: a column nobody ordered (no rank
+          // on its top card, so it runs by number) has no Next, never the newest issue called it.
           const list = (
             <>
               <ol class="board-list" aria-labelledby={named} data-column={value(c.value)}>
@@ -171,7 +173,7 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
                     page={board.project}
                     me={me}
                     hide={cardHidden}
-                    next={open && c.value !== null && !c.unlisted && card.path === c.cards[0]?.path}
+                    next={open && c.value !== null && !c.unlisted && card.path === c.cards[0]?.path && card.rank !== null}
                     landed={steer?.focus === card.path}
                     steer={steer !== undefined && card.movable ? {
                       can: { top: place(board, card.path, { to: "top" }) !== undefined, up: place(board, card.path, { to: "up" }) !== undefined, down: place(board, card.path, { to: "down" }) !== undefined, bottom: place(board, card.path, { to: "bottom" }) !== undefined },
