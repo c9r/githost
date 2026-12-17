@@ -143,8 +143,8 @@ pub(crate) const LOG_COMMITS: usize = 100_000;
 
 /// History from `start` (minus everything reachable from `hide`), newest first by commit time,
 /// skipping through `after` (exclusive), at most `limit`; with `noMerges`, merge commits (more
-/// than one parent) are walked through but not listed, and each commit a left-out merge joined
-/// carries `landedIn`: the newest such merge, whose checks and push are the landing's.
+/// than one parent) are walked through but not listed, and each commit that landed on the line by a
+/// left-out merge carries `landedIn`: that merge, whose checks and push are the landing's.
 pub(crate) fn log(g: &gix::Repository, o: &Value) -> Res<Out> {
     log_capped(g, o, LOG_TIME, LOG_COMMITS)
 }
@@ -175,18 +175,31 @@ pub(crate) fn log_page(walk: &impl gix::objs::Find, read: &impl gix::objs::Find,
         .sorting(gix::traverse::commit::simple::Sorting::ByCommitTime(Default::default()))?
         .hide(hide)?;
     let mut skipping = after.is_some();
-    // A left-out merge's parents, each to the newest merge that joined it (walked newest first).
-    let mut landed: std::collections::HashMap<ObjectId, ObjectId> = std::collections::HashMap::new();
+    // With merges left out: the merge each commit landed in (walked newest first). A merge's first
+    // parent is the line it landed on, so it inherits the merge's own landing (none on the start's
+    // line); its other parents, and everything behind them until that line, landed in it. A commit
+    // reached both ways keeps "none": it was on the line already.
+    let mut landed: std::collections::HashMap<ObjectId, Option<ObjectId>> = std::collections::HashMap::new();
     let mut out = Vec::new();
     let mut buf = Vec::new();
     for info in commits {
         let info = info?;
-        // Before the cursor too, so a page's first commit still knows the merge that joined it.
-        if no_merges && info.parent_ids.len() > 1 {
-            for p in &info.parent_ids {
-                landed.entry(*p).or_insert(info.id);
+        // Before the cursor too, so a page's first commit still knows the merge that landed it.
+        let here = landed.get(&info.id).copied().flatten();
+        let mut mark = |p: ObjectId, to: Option<ObjectId>| match landed.get(&p) {
+            Some(None) => {}
+            Some(Some(_)) if to.is_some() => {}
+            _ => {
+                landed.insert(p, to);
             }
-            continue;
+        };
+        if no_merges {
+            for (i, p) in info.parent_ids.iter().enumerate() {
+                mark(*p, if i == 0 { here } else { Some(here.unwrap_or(info.id)) });
+            }
+            if info.parent_ids.len() > 1 {
+                continue;
+            }
         }
         if skipping {
             if Some(info.id.to_string()) == after {
@@ -196,7 +209,7 @@ pub(crate) fn log_page(walk: &impl gix::objs::Find, read: &impl gix::objs::Find,
         }
         let data = read.try_find(&info.id, &mut buf)?.ok_or_else(|| format!("commit {} not found", info.id))?;
         let mut v = commit_value(&info.id, &gix::objs::CommitRef::from_bytes(data.data, gix::hash::Kind::Sha1)?)?;
-        if let Some(m) = landed.get(&info.id) {
+        if let Some(m) = here {
             v["landedIn"] = json!(m.to_string());
         }
         out.push(v);
