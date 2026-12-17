@@ -619,6 +619,7 @@ pub const REMOTE_CONTROL_HOSTS: &[&str] = &[
 pub fn remote_control_denies(
     person: &Path,
     workdir: &Path,
+    tmp: &Path,
     githostd: &Path,
     doors: &[&str],
 ) -> Vec<String> {
@@ -633,7 +634,6 @@ pub fn remote_control_denies(
         format!("Edit({})", abs(&person.join(".gitconfig"))),
         format!("Edit({})", abs(&person.join(".bashrc"))),
         format!("Edit({})", abs(&person.join(".profile"))),
-        format!("Edit({}/**)", abs(githostd)),
         format!("Edit({work}/.claude/**)"),
         format!("Edit({work}/**/.claude/**)"),
         format!("Edit({work}/.mcp.json)"),
@@ -643,6 +643,14 @@ pub fn remote_control_denies(
         format!("Edit({work}/**/.git/config)"),
         format!("Edit({work}/**/.git/hooks/**)"),
     ];
+    for own in githostd_own(githostd, &[workdir, tmp]) {
+        let own = abs(&own);
+        rules.push(format!("Edit({own})"));
+        rules.push(format!("Edit({own}/**)"));
+    }
+    for name in GITHOSTD_SECRET {
+        rules.push(format!("Read({})", abs(&githostd.join(name))));
+    }
     for d in doors {
         let rule = format!("WebFetch(domain:{})", host_of(d));
         if !rules.contains(&rule) {
@@ -651,6 +659,65 @@ pub fn remote_control_denies(
     }
     rules
 }
+
+/// What githostd keeps in its own folder by name, whether or not it's there yet: its state, its
+/// token, its socket and records, the login's lease, each session's settings and its clones.
+const GITHOSTD_OWN: &[&str] = &[
+    "config.json",
+    "state.json",
+    "runner-token",
+    "githostd.sock",
+    "helper-addr",
+    "records.jsonl",
+    "browsers.log",
+    LEASE_FILE,
+    "sessions",
+    "clones",
+];
+
+/// githostd's own entries in its folder, each kept from a session's tools: the names it keeps, and
+/// whatever else is there when the session starts, except the folders a session writes in (its
+/// agent's folder and its temporary one, which live in githostd's folder in a container: a deny on
+/// the whole folder made the session's sandbox read-only everywhere, githost.ai, 17 Dec). Along the
+/// way down to each of those, whatever sits beside it is kept from the session too: another
+/// agent's folder, another session's temporary one. (Remote Control runs only in a container, one
+/// agent to it, where there are none; this keeps it so anywhere.)
+fn githostd_own(githostd: &Path, writes: &[&Path]) -> Vec<PathBuf> {
+    let mut names: Vec<std::ffi::OsString> =
+        GITHOSTD_OWN.iter().map(std::ffi::OsString::from).collect();
+    for n in entries(githostd) {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    let mut own = Vec::new();
+    for n in names {
+        beside(&githostd.join(n), writes, &mut own);
+    }
+    own
+}
+
+/// `p` if no folder a session writes in is at or under it; otherwise, for a folder above one,
+/// what's beside the way down, the same way.
+fn beside(p: &Path, writes: &[&Path], own: &mut Vec<PathBuf>) {
+    if !writes.iter().any(|w| w.starts_with(p)) {
+        own.push(p.to_path_buf());
+    } else if !writes.contains(&p) {
+        for n in entries(p) {
+            beside(&p.join(n), writes, own);
+        }
+    }
+}
+
+fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
+    std::fs::read_dir(dir)
+        .map(|es| es.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default()
+}
+
+/// What githostd keeps that a session may not even read: its own credential to githost, the
+/// address of the helper that answers for it, and the login's lease.
+const GITHOSTD_SECRET: &[&str] = &["runner-token", "helper-addr", LEASE_FILE];
 
 /// The host of a URL: `http://login.internal:80/x` is `login.internal`.
 fn host_of(url: &str) -> &str {
@@ -1568,6 +1635,7 @@ impl Runner {
                 settings["permissions"]["deny"] = json!(remote_control_denies(
                     &self.person,
                     &s.workdir,
+                    &tmp,
                     &self.home,
                     &[&c.gateway, c.login_door()],
                 ));
@@ -4082,6 +4150,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// In a container the agent's folder and its temporary one are inside githostd's: githostd's own
+    /// entries are kept from the session's tools, never those two (a deny on the whole of githostd's
+    /// folder left the first live session unable to write anywhere).
+    #[test]
+    fn a_remote_control_session_writes_its_folders_inside_githostds() {
+        let d = std::env::temp_dir().join(format!("githostd-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let home = d.join(".githostd");
+        let work = home.join("agents").join("githost").join("lead");
+        let tmp = home.join("tmp").join("s1");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(home.join("state.json"), "{}").unwrap();
+        std::fs::write(home.join("objects.waking"), "").unwrap();
+        let other = home.join("agents").join("githost").join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(home.join("tmp").join("s0")).unwrap();
+        let deny = remote_control_denies(&d, &work, &tmp, &home, &[]);
+        let abs = |p: &Path| format!("/{}", p.display());
+        let (h, w, t) = (abs(&home), abs(&work), abs(&tmp));
+        for rule in [
+            format!("Edit({h}/state.json)"),
+            format!("Edit({h}/runner-token)"),
+            format!("Edit({h}/objects.waking)"),
+            format!("Edit({h}/sessions/**)"),
+            format!("Edit({h}/{LEASE_FILE})"),
+            format!("Edit({})", abs(&other)),
+            format!("Edit({h}/tmp/s0/**)"),
+            format!("Read({h}/runner-token)"),
+            format!("Read({h}/helper-addr)"),
+            format!("Read({h}/{LEASE_FILE})"),
+        ] {
+            assert!(deny.contains(&rule), "{rule} in {deny:?}");
+        }
+        // No rule names githostd's folder itself, or any folder the session writes in or above it.
+        for rule in &deny {
+            let Some(path) = rule
+                .strip_prefix("Edit(")
+                .and_then(|r| r.strip_suffix(')'))
+                .map(|r| r.trim_end_matches("/**"))
+            else {
+                continue;
+            };
+            for write in [&w, &t] {
+                assert!(
+                    !write.starts_with(path) || path.starts_with(&format!("{w}/")),
+                    "{rule} covers {write}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_remote_control_sandbox_hides_the_login_and_never_runs_unsandboxed() {
         let person = Path::new("/srv/person");
@@ -4126,6 +4247,7 @@ mod tests {
         let deny = remote_control_denies(
             person,
             Path::new("/srv/person/agents/lead"),
+            Path::new("/srv/person/.githostd/tmp/s1"),
             Path::new("/srv/person/.githostd"),
             &["http://gateway.internal", "http://login.internal:80/"],
         );
@@ -4133,7 +4255,8 @@ mod tests {
             "Read(//srv/person/.claude/.credentials.json)",
             "Edit(//srv/person/.claude/.credentials.json)",
             "Edit(//srv/person/.claude/**)",
-            "Edit(//srv/person/.githostd/**)",
+            "Edit(//srv/person/.githostd/runner-token)",
+            "Edit(//srv/person/.githostd/sessions/**)",
             "Edit(//srv/person/agents/lead/**/.git/hooks/**)",
             "WebFetch(domain:gateway.internal)",
             "WebFetch(domain:login.internal)",

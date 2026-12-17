@@ -60,11 +60,42 @@ function framed(b: Uint8Array): Uint8Array[] {
 const KEEPALIVE = enc.encode("0005\x01");
 const FLUSH = enc.encode("0000");
 
+/** The first line a clone waiting for its cover hears (git-routes.ts waitLines). */
+const WAITING = "githost: building one pack for this repository's clones";
+
+/** As waitLines writes them: the first line, then a count every few seconds, between keepalives. */
+function waiting(): Uint8Array[] {
+  return [
+    band(2, enc.encode(WAITING + "\n")),
+    KEEPALIVE,
+    band(2, enc.encode(WAITING + ", 5 s so far\r")),
+    KEEPALIVE,
+  ];
+}
+
+/** A clone with --progress in protocol `version`, strict and at HEAD. → what git said. */
+async function cloneLoud(version: "0" | "2", dir: string): Promise<string> {
+  const { stderr } = await run(
+    "git",
+    ["-c", `protocol.version=${version}`, "clone", "--progress", url, dir],
+    {
+      cwd: tmp,
+      encoding: "utf8",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    },
+  );
+  strictEqual((await git(dir, "rev-parse", "HEAD")).trim(), head);
+  await git(dir, "fsck", "--strict");
+  return stderr;
+}
+
 /** A repository of a few commits, and the whole pack a clone of it gets. */
 let head = "";
 let pack = new Uint8Array(0);
 /** What the fetch answers, for the case each test sets. */
 let answer: () => Uint8Array[] = () => [];
+/** What a protocol v0 fetch answers (git-upload-pack, after the wants and `done`), for the case. */
+let answerV0: () => Uint8Array[] = () => [];
 let server: Server | undefined;
 let url = "";
 
@@ -108,6 +139,24 @@ before(async () => {
     req.on("end", () => {
       void (async () => {
         const body = Buffer.concat(chunks).toString("latin1");
+        const v2 = String(req.headers["git-protocol"] ?? "").includes(
+          "version=2",
+        );
+        if (req.method === "GET" && !v2) {
+          res.writeHead(200, {
+            "Content-Type": "application/x-git-upload-pack-advertisement",
+          });
+          res.write(pkt("# service=git-upload-pack\n"));
+          res.write(FLUSH);
+          res.write(
+            pkt(
+              `${head} HEAD\0multi_ack_detailed side-band-64k ofs-delta symref=HEAD:refs/heads/main agent=git/sideband-test\n`,
+            ),
+          );
+          res.write(pkt(`${head} refs/heads/main\n`));
+          res.end(FLUSH);
+          return;
+        }
         if (req.method === "GET") {
           res.writeHead(200, {
             "Content-Type": "application/x-git-upload-pack-advertisement",
@@ -129,6 +178,14 @@ before(async () => {
           res.write(pkt(`${head} HEAD symref-target:refs/heads/main\n`));
           res.write(pkt(`${head} refs/heads/main\n`));
           res.end(FLUSH);
+          return;
+        }
+        if (!body.includes("command=")) {
+          for (const piece of answerV0()) {
+            res.write(piece);
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          res.end();
           return;
         }
         // command=fetch: the packfile section, a pause between its pieces as between a pack's parts.
@@ -168,6 +225,26 @@ void describe("git reads the Worker's packfile section", () => {
     await git(tmp, "-c", "protocol.version=2", "clone", "-q", url, dir);
     strictEqual((await git(dir, "rev-parse", "HEAD")).trim(), head);
     await git(dir, "fsck", "--strict");
+  });
+
+  void it("clones through the lines a clone waiting for its pack hears, --progress", async () => {
+    answer = () => [pkt("packfile\n"), ...waiting(), ...framed(pack), FLUSH];
+    const stderr = await cloneLoud("2", join(tmp, "waited"));
+    ok(stderr.includes("remote: " + WAITING), stderr);
+    ok(stderr.includes("5 s so far"), stderr);
+  });
+
+  void it("clones through the waiting lines after the NAK in protocol v0, --progress", async () => {
+    // v0 has no packfile header: the side-band starts after the last ACK or NAK, so that's where the
+    // waiting lines go (protocol.ts `opened`); before it, git reads pkt-lines of the negotiation.
+    answerV0 = () => [pkt("NAK\n"), ...waiting(), ...framed(pack), FLUSH];
+    const stderr = await cloneLoud("0", join(tmp, "waited-v0"));
+    ok(stderr.includes("remote: " + WAITING), stderr);
+  });
+
+  void it("refuses a clone in protocol v0 whose waiting lines come before the NAK", async () => {
+    answerV0 = () => [...waiting(), pkt("NAK\n"), ...framed(pack), FLUSH];
+    await rejects(cloneLoud("0", join(tmp, "early-v0")));
   });
 
   void it("stops with the Worker's words when the pack is cut short", async () => {

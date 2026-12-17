@@ -1238,7 +1238,11 @@ pub(crate) trait Parts: Sync {
     fn put(&self, repo: &str, hash: &str, part: Part<'_>) -> Res<u64>;
     /// Store the failed marker, its body the reason.
     fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()>;
-    /// Delete parts `0..parts` and the failed marker.
+    /// Store the pack's end (`end`: total, trailer, parts) for a flight whose last part couldn't say
+    /// it (a growing one): a follower that finds the flight only in R2, its engine's follow gone,
+    /// ends on it (plat-git's long follow).
+    fn end(&self, repo: &str, hash: &str, finish: &Finish) -> Res<()>;
+    /// Delete parts `0..parts`, the failed marker and the end.
     fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()>;
 }
 
@@ -1391,7 +1395,13 @@ fn store_parts(flight: &Flight, parts: &dyn Parts, size: u64) -> Res<()> {
                 lock(&flight.state).stored = n + 1;
                 flight.grew.notify_all();
                 if written == end && lock(&flight.state).done.is_some() {
-                    return Ok(Finish { total: end, trailer: body.trailer(end)?, parts: n + 1 });
+                    let finish = Finish { total: end, trailer: body.trailer(end)?, parts: n + 1 };
+                    // Before the follow's done: a follower that finds the short last part with no
+                    // end of its own then finds this one. Failed, the live follow still ends on done.
+                    if let Err(e) = parts.end(&flight.repo, &flight.hash, &finish) {
+                        eprintln!("flight {} {}: its end wasn't stored ({e}); a follower from R2 alone can't finish it", flight.repo, flight.hash);
+                    }
+                    return Ok(finish);
                 }
                 start = end;
                 n += 1;
@@ -1964,12 +1974,18 @@ mod tests {
             Ok(())
         }
 
+        fn end(&self, repo: &str, hash: &str, finish: &Finish) -> Res<()> {
+            lock(&self.0).insert(format!("flights/{repo}/{hash}/end"), (Vec::new(), Some(finish.clone())));
+            Ok(())
+        }
+
         fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
             let mut m = lock(&self.0);
             for n in 0..parts {
                 m.remove(&format!("flights/{repo}/{hash}/{n}"));
             }
             m.remove(&format!("flights/{repo}/{hash}/failed"));
+            m.remove(&format!("flights/{repo}/{hash}/end"));
             Ok(())
         }
     }
@@ -2036,9 +2052,6 @@ mod tests {
         assert!(room_for(10) >= 10 + disk_margin());
     }
 
-    /// A fileless flight's pack: its parts as a file's would be, each past PIECE put a piece at a
-    /// time as it's built, the build's end cutting the last short; the follow's end says its total
-    /// and trailer (a growing part's object says none), and the spool never holds more than SPOOL.
     #[test]
     fn a_repack_forgets_no_r2_flight_a_clone_may_still_follow() {
         let repo = format!("forget-{}", crate::unique_id());
@@ -2051,6 +2064,9 @@ mod tests {
         assert!(find(&repo, &hash).is_some(), "forget dropped an R2 flight a clone was about to follow");
     }
 
+    /// A fileless flight's pack: its parts as a file's would be, each past PIECE put a piece at a
+    /// time as it's built, the build's end cutting the last short; the follow's end says its total
+    /// and trailer (a growing part's object says none), and the spool never holds more than SPOOL.
     #[test]
     fn a_flight_in_memory_stores_its_parts_as_they_are_built() {
         let repo = format!("mem-{}", crate::unique_id());
@@ -2085,6 +2101,9 @@ mod tests {
                 fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()> {
                     self.0.failed(repo, hash, reason)
                 }
+                fn end(&self, repo: &str, hash: &str, finish: &Finish) -> Res<()> {
+                    self.0.end(repo, hash, finish)
+                }
                 fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
                     self.0.delete(repo, hash, parts)
                 }
@@ -2116,6 +2135,8 @@ mod tests {
         let whole: Vec<u8> = (0..3).flat_map(|n| part(n).0.clone()).collect();
         assert!(whole.iter().enumerate().all(|(i, b)| *b == byte(i as u64)), "the pack, byte for byte");
         assert!(part(2).1.is_none(), "a growing part can't say it's the last when it starts");
+        let end = m.get(&format!("flights/{repo}/{}/end", flight.hash)).expect("its end, apart").1.clone().unwrap();
+        assert_eq!((end.total, end.parts), (total, 3));
         assert!(most.load(std::sync::atomic::Ordering::Relaxed) <= SPOOL);
         assert_eq!(lock(&flight.spool.as_ref().unwrap().held).data.capacity(), 0, "its memory gone once stored");
         assert!(std::fs::metadata(&flight.path).is_err(), "no file, ever");
