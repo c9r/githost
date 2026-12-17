@@ -139,7 +139,8 @@ export type ForkShape = ReturnType<typeof forkShape>;
  * `GET /repos/:owner/:repo/forks?sort=newest&per_page=`: the parent's direct forks the caller may
  * see (public, or its own), newest first, a page at a time with Link's next. Only `newest` is
  * kept in order (repo's keyset), so another sort is refused, never approximated. Calls: directory
- * repoByName (1), the parent's GET /forks (1), the owners' names (1).
+ * repoByName (1), the parent's GET /forks (1), the forks' current rows and owners' names in one
+ * batch (1).
  */
 export async function listForks(
   deps: Deps,
@@ -159,23 +160,32 @@ export async function listForks(
     skip,
     cursor: cursor ?? null,
   });
+  // The parent's rows are snapshots from when each fork was made: a transfer or rename later
+  // never reaches them. So each fork is rendered as the directory has it now, and a private one
+  // whose owner has changed is dropped: the parent let this caller see it as its owner (or its
+  // maker) under the owner it was made under, which says nothing about the new owner's.
   const names = await namesOf(
     deps,
-    [],
+    page.forks.map((f) => f.repoId),
     page.forks.map((f) => f.ownerId),
   );
-  return {
-    items: page.forks.map((f) =>
-      forkShape(
-        deps,
-        names.accounts.get(f.ownerId) ?? {
+  const items: ForkShape[] = [];
+  for (const f of page.forks) {
+    const now = names.repos.get(f.repoId);
+    if (now === undefined) continue;
+    const moved = now.ownerId !== f.ownerId;
+    if (moved && f.visibility !== "public") continue;
+    const owner: Account = moved
+      ? { id: now.ownerId, login: now.owner, type: now.ownerType }
+      : (names.accounts.get(f.ownerId) ?? {
           id: f.ownerId,
-          login: "ghost",
-          type: "User",
-        },
-        f,
-      ),
-    ),
+          login: now.owner,
+          type: now.ownerType,
+        });
+    items.push(forkShape(deps, owner, { ...f, name: now.name }));
+  }
+  return {
+    items,
     next: page.next === null ? null : cursorOf("forks", page.next),
   };
 }

@@ -3018,7 +3018,8 @@ async function fakeRepo(
         parentId: 501,
       } satisfies Forks.MergedUpstream,
     };
-  // A parent's forks: one public fork of the caller's (its owner the pin's org), and no more.
+  // A parent's forks, as its rows were written when each was made (under the pin's org): one public
+  // fork of the caller's, and two since transferred (where a test's directory has them now).
   if (s.method === "GET" && path === "/forks")
     return {
       status: 200,
@@ -3030,6 +3031,20 @@ async function fakeRepo(
             name: "pin",
             visibility: "public",
             createdAt: 1_797_235_200_000,
+          },
+          {
+            repoId: 502,
+            ownerId: 1,
+            name: "pin-private",
+            visibility: "private",
+            createdAt: 1_797_235_100_000,
+          },
+          {
+            repoId: 503,
+            ownerId: 1,
+            name: "pin-public",
+            visibility: "public",
+            createdAt: 1_797_235_000_000,
           },
         ],
         next: null,

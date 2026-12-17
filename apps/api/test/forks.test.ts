@@ -68,15 +68,31 @@ describe("forks", () => {
     expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
   });
 
-  it("lists the forks as minimal repositories marked fork", async () => {
-    const w = fakeWorld();
+  it("lists the forks as minimal repositories marked fork, each as it is now", async () => {
+    // Two of pin's forks as the directory has them now, both made under acceptance: a private one
+    // transferred to octo-org, and a public one transferred to mona and renamed.
+    const w = fakeWorld({
+      repos: [
+        { id: 502, owner_id: 3, name: "pin-private" },
+        { id: 503, owner_id: 101, name: "renamed" },
+      ],
+    });
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/forks", {
       auth: "Bearer " + w.accounts.person.token,
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
+    // 502 was private and made under acceptance; transferred to octo-org, neither its maker nor its
+    // old owner sees it any more. 503, public, is listed where it lives now.
     expect(r.body).toMatchObject([
       { id: 501, full_name: "acceptance/pin", fork: true, private: false },
+      {
+        id: 503,
+        full_name: "mona/renamed",
+        owner: { login: "mona", id: 101 },
+        fork: true,
+      },
     ]);
+    expect((r.body as unknown[]).length).toBe(2);
     expect(r.headers.get("link")).toBeNull();
     expect(
       (
