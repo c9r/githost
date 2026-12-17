@@ -257,9 +257,15 @@ pub fn for_merge(g: &gix::Repository, base: ObjectId, head: ObjectId, changed: O
 /// caller sees `len() > max` when there are more. The pull request's own paths, for code owners and
 /// for overlap (the gateway's branch_paths once a pull request states its base).
 pub fn changed_paths(g: &gix::Repository, base: ObjectId, head: ObjectId, max: usize) -> Res<Vec<String>> {
+    Ok(changed_paths_from(g, base, head, max)?.0)
+}
+
+/// changed_paths, with the merge base they're from (None: the two share no commit, and the paths
+/// are every file of `head`).
+pub fn changed_paths_from(g: &gix::Repository, base: ObjectId, head: ObjectId, max: usize) -> Res<(Vec<String>, Option<ObjectId>)> {
     // Through compare's caps: past them, compare's message as the error.
     let from = super::code::merge_base(g, base, head).map_err(|v| v["error"].as_str().unwrap_or("Timeout").to_owned())?;
-    paths_between(g, from, head, max)
+    Ok((paths_between(g, from, head, max)?, from))
 }
 
 /// Every path that differs between two commits, in path order, stopping as changed_paths does. From
@@ -314,6 +320,21 @@ mod tests {
     fn owners_of(text: &str, path: &str) -> Vec<String> {
         let rules = parse(text);
         rules.iter().rev().find(|r| r.matches(path, &mut Budget::new(MAX_STEPS))).map(|r| r.owners.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn changed_paths_say_when_there_is_no_merge_base() {
+        let r = crate::merge::tests::Repo::new("owners-unrelated");
+        let base = r.commit("a.md", "a", "base");
+        let b = r.commit("b.md", "b", "b");
+        r.git(&["checkout", "-q", "--orphan", "other"]);
+        let other = r.commit("c.md", "c", "another history");
+        let g = r.open();
+        assert_eq!(changed_paths_from(&g, base, b, MAX_PATHS).unwrap(), (vec!["b.md".to_owned()], Some(base)));
+        // No commit in common: every file of the head, and no base to say they're its change.
+        let (paths, from) = changed_paths_from(&g, base, other, MAX_PATHS).unwrap();
+        assert_eq!(from, None);
+        assert_eq!(paths, ["a.md", "b.md", "c.md"]);
     }
 
     #[test]

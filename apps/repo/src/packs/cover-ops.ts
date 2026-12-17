@@ -25,7 +25,8 @@
 // 3. The report comes back on githost-pack-jobs as every job's does (jobs-ops recordReport finds
 //    no pack job of its id and hands it here), and packs/cover-swap makes it the ready one of its
 //    kind, the one before it garbage. Whoever waits on it is woken (wait). A rest grown past
-//    REBASE_SHARE of its base asks for a new base, built beside the one serving.
+//    REBASE_SHARE of its base since the first rest beside it (the base's floor, 0014), once the
+//    default branch has moved past the base's tip, asks for a new base, built beside the one serving.
 // 4. covered: a full clone streams [base, rest, ...since], or it's dropped, its key garbage, and the
 //    next clone asks for another.
 import {
@@ -63,7 +64,12 @@ interface PacksCoverSwapMessage {
 /** Ended covers whose rows stay, for what the last ones say. */
 const COVERS_KEPT = 8;
 
-/** A rest this share of its base's bytes asks for a new base: the default branch has moved on. */
+/**
+ * A rest grown by this share of its base's bytes since the first rest beside it asks for a new base,
+ * once the default branch has moved past the base's tip. Growth, not size: what a rest holds that the
+ * default branch doesn't reach (other heads' history) a new base wouldn't hold either, so measured
+ * whole it asked for the same base again after every rest (githost/program, 2026-12-16).
+ */
 const REBASE_SHARE = 0.1;
 
 /** The least time between a base and the next one a rest asks for: a base costs a whole clone's build. */
@@ -556,21 +562,39 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     console.info(
       `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms${result.ms === undefined ? "" : ` (${result.ms})`}`,
     );
-    // The default branch has moved on past the base by this much: a new base, beside the one serving.
-    // Only where it has moved (a rest of other branches stays the size it is whatever the base), and
-    // no sooner than REBASE_AFTER_MS after the last: else each rest asks a base whose rest asks again,
-    // a whole base built every minute or two (githost/program, 2026-12-16, 11 GiB in 40 minutes).
-    if (
-      cover.kind === "rest" &&
-      base !== undefined &&
-      result.bytes > base.bytes * REBASE_SHARE &&
-      now - base.startedAt > REBASE_AFTER_MS &&
-      RefsSql.select(sql, base.ref ?? "")?.oid !== base.tip
-    )
-      askBase(context, PacksSql.select(sql), now);
+    // The default branch has moved on past the base, the rest has grown by the share since the first
+    // one beside it, and the base is REBASE_AFTER_MS old: a new base, beside the one serving.
+    if (cover.kind === "rest" && base !== undefined) {
+      if (base.restFloor === null)
+        CoverSql.setRestFloor(sql, base.id, result.bytes);
+      if (rebaseDue(sql, base, result.bytes, now))
+        askBase(context, PacksSql.select(sql), now);
+    }
     return true;
   });
   if (ended) wake(message.jobId);
+}
+
+/**
+ * Whether a rest of `bytes` beside `base` asks for a new base: the default branch has moved past the
+ * base's tip (a base at the same tip would hold the same), the rest has grown past REBASE_SHARE of
+ * the base since its floor (none yet: this rest is the floor), and the base is older than
+ * REBASE_AFTER_MS, the rate limit: a rest held by other heads stays its size whatever the base, so
+ * measured whole it asked the same base again after every rest (githost/program, 2026-12-16, 11 GiB in
+ * 40 minutes). Other heads' growth past the floor still asks one, but not again: the next base's
+ * first rest is its floor, so it's bound by real pushes, never a loop.
+ */
+function rebaseDue(
+  sql: SqlStorage,
+  base: Ready,
+  bytes: number,
+  now: number,
+): boolean {
+  if (base.restFloor === null || base.ref === null) return false;
+  if (now - base.startedAt <= REBASE_AFTER_MS) return false;
+  const tip = RefsSql.select(sql, base.ref)?.oid;
+  if (tip === undefined || tip === base.tip) return false;
+  return bytes - base.restFloor > base.bytes * REBASE_SHARE;
 }
 
 /** A cover's answer: what it holds, and the engine's account of its time, when it gave one. */
