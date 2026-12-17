@@ -150,9 +150,17 @@ function collisions(sql: SqlStorage, t: string): string {
  * trigger's, so under an upsert an OR IGNORE save failed the change on the saved table's unique
  * _rowid_ (main's lesson: a one-row table's every upsert failed while an export was open).
  */
-function installTriggers(sql: SqlStorage, t: string, top: number): void {
+function installTriggers(
+  sql: SqlStorage,
+  t: string,
+  top: number,
+  columns: readonly string[],
+): void {
+  // Its columns by name, never `*`: a migration that adds a column leaves the trigger, and the
+  // snapshot, working (a `*` copy would be a column short and fail every UPDATE).
+  const cols = columns.map(q).join(", ");
   const save = (where: string): string =>
-    `INSERT INTO ${q(saved(t))} SELECT rowid, * FROM ${q(t)} WHERE rowid <= ${String(top)} AND (${where}) AND rowid NOT IN (SELECT _rowid_ FROM ${q(saved(t))});`;
+    `INSERT INTO ${q(saved(t))} (_rowid_, ${cols}) SELECT rowid, ${cols} FROM ${q(t)} WHERE rowid <= ${String(top)} AND (${where}) AND rowid NOT IN (SELECT _rowid_ FROM ${q(saved(t))});`;
   const hit = collisions(sql, t);
   sql.exec(
     `CREATE TRIGGER ${q(`_x_u_${t}`)} BEFORE UPDATE ON ${q(t)} BEGIN ${save(`rowid = OLD.rowid OR ${hit}`)} END`,
@@ -211,7 +219,7 @@ function snapshot(sql: SqlStorage): {
       sql.exec(
         `CREATE UNIQUE INDEX ${q(`_x_ix_${t.name}`)} ON ${q(saved(t.name))} (_rowid_)`,
       );
-      installTriggers(sql, t.name, top);
+      installTriggers(sql, t.name, top, columnsOf(sql, t.name));
     }
     // Who the rows name, as they are now: the moment. Not the ghost (GHOST_ID, 0), whom an earlier
     // restore made of a login it didn't have: it's no account, has no login to carry, and comes back
@@ -335,60 +343,101 @@ function sameMigrations(sql: SqlStorage, m: Manifest): boolean {
   return [...appliedMigrations(sql)].sort().join() === m.migrations.join();
 }
 
-/**
- * Drop a snapshot an upgrade outlived, and say whether one was dropped. Its triggers copy each
- * changed row with `SELECT rowid, *` into tables shaped at its moment, so once a migration adds a
- * column every UPDATE of that table throws (githost.ai, 2026-12-16: repo/0003 and issues/0016
- * under a snapshot left every push to githost/program failing). The snapshot is lost the moment
- * the migrations change (`page` answers 409), so nothing is kept by leaving it. Triggers with no
- * export row are a snapshot whose row is gone: dropped too.
- */
-function dropOutdated(sql: SqlStorage): boolean {
+const SNAPSHOT_TRIGGERS =
+  "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'";
+
+/** Whether any snapshot trigger is there; with `legacy`, only one that copies `SELECT rowid, *`. */
+function hasTriggers(sql: SqlStorage, legacy: boolean): boolean {
+  return sql
+    .exec<{ name: string; sql: string }>(SNAPSHOT_TRIGGERS)
+    .toArray()
+    .some((t) => !legacy || t.sql.includes("SELECT rowid, *"));
+}
+
+/** Whether a snapshot is open, or its triggers are left on the live tables. */
+function hasSnapshot(sql: SqlStorage): boolean {
   if (!hasTable(sql, "exports")) return false;
-  const triggers = sql
-    .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
-    )
-    .one().n;
-  const open = sql
-    .exec<{ manifest: string }>("SELECT manifest FROM exports")
-    .toArray();
-  if (open.length === 0 && triggers === 0) return false;
-  const current =
-    open.length > 0 &&
-    open.every((row) => {
-      const manifest: unknown = JSON.parse(row.manifest);
-      return isManifest(manifest) && sameMigrations(sql, manifest);
-    });
-  if (current) return false;
+  return (
+    sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM exports").one().n > 0 ||
+    hasTriggers(sql, false)
+  );
+}
+
+/**
+ * Before migrating: drop a snapshot whose triggers copy `SELECT rowid, *` (taken by code before
+ * they named their columns), and say whether one was dropped. Under those, a migration that adds a
+ * column and fills it fires the trigger a column short and throws on every wake (githost.ai,
+ * 2026-12-16). A snapshot with named columns stays: migrate tries the migrations under it.
+ */
+function dropBeforeMigrating(sql: SqlStorage): boolean {
+  if (!hasTable(sql, "exports") || !hasTriggers(sql, true)) return false;
   drop(sql);
   return true;
 }
 
 /**
- * Before `list` migrates: drop any snapshot if one of its migrations is still to apply, and say
- * whether one was dropped. A migration that adds a column and fills it (ALTER, then UPDATE) would
- * fire the snapshot's trigger inside itself, a column short, and throw on every wake, so the
- * repository could never migrate (rev-wire). The snapshot is lost once the migrations change.
+ * After migrating: keep the open snapshot if the migrations left it whole, else drop it, and say
+ * which ("unchanged" when there was nothing to look at). Whole means every table it holds is still
+ * there with the columns it was taken with and the triggers it was given, and its saved rows' and
+ * copies' tables are too. A column renamed or dropped, or a table rebuilt (which drops its
+ * triggers), is not. A kept snapshot's triggers are put back
+ * from its manifest, so a unique index a migration added is one a REPLACE's deleted row is saved
+ * for, and a trigger a rebuilt table lost comes back only if its table is still whole. Triggers
+ * with no export row are a snapshot whose row is gone: dropped too.
  */
-function dropBeforeMigrating(
-  sql: SqlStorage,
-  list: readonly Migration[],
-): boolean {
-  if (!hasTable(sql, "exports")) return false;
-  const done = appliedMigrations(sql);
-  if (list.every((m) => done.has(m.aspect + "/" + String(m.version))))
-    return false;
+function keepAfterMigrating(sql: SqlStorage): "unchanged" | "kept" | "dropped" {
+  if (!hasTable(sql, "exports")) return "unchanged";
+  const rows = sql
+    .exec<{ export_id: string }>("SELECT export_id FROM exports")
+    .toArray();
   const open =
-    sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM exports").one().n +
+    rows.length === 1 ? selectExport(sql, rows[0]?.export_id ?? "") : undefined;
+  if (open === undefined) {
+    if (rows.length === 0 && !hasTriggers(sql, false)) return "unchanged";
+    drop(sql);
+    return "dropped";
+  }
+  if (sameMigrations(sql, open.manifest) && !hasTriggers(sql, true))
+    return "unchanged";
+  // A table rebuilt (SQLite's recipe for what ALTER can't do: copy into a new table, drop, rename)
+  // may have renumbered its rowids, so the moment's top and saved rows name other rows (rev-wire).
+  // Dropping it took its triggers with it, so a held table without them isn't whole, even one
+  // rebuilt with its rowids kept: a lost snapshot, never a wrong one.
+  // By the table each is on, not its name alone: a table renamed away keeps its triggers' names
+  // (rev-wire), so `t_old` left behind would otherwise pass for `t`.
+  const triggers = new Set(
     sql
-      .exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
+      .exec<{ name: string; tbl_name: string }>(
+        "SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
       )
-      .one().n;
-  if (open === 0) return false;
-  drop(sql);
-  return true;
+      .toArray()
+      .map((t) => t.tbl_name + "\u0000" + t.name),
+  );
+  const whole = open.manifest.tables.every((t) => {
+    const top = open.tops[t.name];
+    if (top === undefined) return true; // people: the export's own, not a table's
+    if (top === "copied") return hasTable(sql, copied(t.name));
+    const live = new Set(columnsOf(sql, t.name));
+    return (
+      hasTable(sql, saved(t.name)) &&
+      t.columns.every((c) => live.has(c)) &&
+      triggers.has(`${t.name}\u0000_x_u_${t.name}`) &&
+      triggers.has(`${t.name}\u0000_x_d_${t.name}`)
+    );
+  });
+  if (!whole) {
+    drop(sql);
+    return "dropped";
+  }
+  for (const t of sql
+    .exec<{ name: string; sql: string }>(SNAPSHOT_TRIGGERS)
+    .toArray())
+    sql.exec(`DROP TRIGGER ${q(t.name)}`);
+  for (const t of open.manifest.tables) {
+    const top = open.tops[t.name];
+    if (typeof top === "number") installTriggers(sql, t.name, top, t.columns);
+  }
+  return "kept";
 }
 
 /** A value as JSON: a blob as {"$base64"}. */
@@ -409,6 +458,7 @@ function encode(v: SqlStorageValue | undefined): unknown {
  * and PAGE_BYTES of JSON.
  */
 function selectPage(sql: SqlStorage, t: Table, top: Top, after: number): Page {
+  const cols = t.columns.map(q).join(", ");
   const page =
     top === "copied"
       ? sql.exec<Record<string, SqlStorageValue>>(
@@ -416,9 +466,10 @@ function selectPage(sql: SqlStorage, t: Table, top: Top, after: number): Page {
           after,
         )
       : sql.exec<Record<string, SqlStorageValue>>(
+          // The moment's columns by name: a column a migration added since isn't the snapshot's.
           `SELECT * FROM (
-             SELECT rowid AS _rowid_, * FROM ${q(t.name)} WHERE rowid > ?1 AND rowid <= ?2 AND rowid NOT IN (SELECT _rowid_ FROM ${q(saved(t.name))} WHERE _rowid_ > ?1)
-             UNION ALL SELECT * FROM ${q(saved(t.name))} WHERE _rowid_ > ?1
+             SELECT rowid AS _rowid_, ${cols} FROM ${q(t.name)} WHERE rowid > ?1 AND rowid <= ?2 AND rowid NOT IN (SELECT _rowid_ FROM ${q(saved(t.name))} WHERE _rowid_ > ?1)
+             UNION ALL SELECT _rowid_, ${cols} FROM ${q(saved(t.name))} WHERE _rowid_ > ?1
            ) ORDER BY _rowid_ LIMIT ${String(PAGE_ROWS)}`,
           after,
           top,
@@ -467,7 +518,8 @@ export {
   PINNED,
   drop,
   dropBeforeMigrating,
-  dropOutdated,
+  hasSnapshot,
+  keepAfterMigrating,
   holdExport as hold,
   insertExport as insert,
   sameMigrations,
