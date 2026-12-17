@@ -1,9 +1,10 @@
-// An organization's agent with agents: write administering the organization's other agents
-// (DeputyOps): it stops any not above it, saying why, and starts, wakes, steers and retires one only
-// while that one's grant lies within its own. rev-authority's case: A (agents: write, repository 501)
-// and B (repositories 501 and 502, from a person) outside each other's chains. A can't widen B,
-// start or steer B, or retire it; B, without agents: write, does nothing to A; A stops B, recorded
-// with who and why. A grant it narrows freely, and widens only within its own.
+// An owner's agent with agents: write administering the owner's other agents (DeputyOps), an
+// organization's or, since #105, a person's: it stops, starts, wakes, steers and retires any not above
+// it, saying why it stops one, whatever its own grant holds. rev-authority's case: A (agents: write,
+// repository 501) and B (repositories 501 and 502, from a person) outside each other's chains. A
+// starts, steers and retires B; B, without agents: write, does nothing to A; A stops B, recorded with
+// who and why. A grant it narrows freely, and widens past its own, but never past what a person chose
+// for the agent, or for A itself (403 `chosen`).
 import { env, runInDurableObject } from "cloudflare:test";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -144,7 +145,7 @@ const START = {
   resume: false,
 };
 
-/** What a deputy may do to an agent only while that one's grant lies within its own. */
+/** What a deputy does to any agent not above it, whatever either one's grant holds (#105). */
 const STARTS: readonly (readonly [string, string, unknown])[] = [
   ["POST", "/session", START],
   ["PUT", "/session/goal", { goal: null, message: "add repository 502 to A" }],
@@ -160,32 +161,32 @@ beforeEach(async () => {
 });
 
 describe("an organization's agent with agents: write", () => {
-  it("can't widen, start, steer, wake or retire a sibling with more than it has", async () => {
+  it("starts, steers, wakes and retires a sibling with more than it has, but widens none past a person's choice", async () => {
     const a = await ofOrg("a", A_GRANT);
     const b = await ofOrg("b", B_GRANT);
     const seal = await sealOf(a);
-    // (1) A widens B: a grant is set by the agent's owner alone.
+    // (1) A widens B past what the person chose for it: refused, naming what's beyond.
     const widen = await send(b.id, seal, "PUT", "/grant", {
       version: 0,
       grant: { ...B_GRANT, scopes: { contents: "write", agents: "write" } },
     });
-    expect(widen.status).toBe(403);
-    // (2) A starts or steers B, to have it add repository 502 to A.
+    expect([widen.status, field(widen.body, "type")]).toEqual([403, "chosen"]);
+    expect(String(field(widen.body, "message"))).toContain(
+      "(agents: write (yours: none))",
+    );
+    // (2) A starts, steers and wakes B, though B holds repository 502 and A doesn't: past who may,
+    // nothing here to renew, steer or wake. And it retires it.
     for (const [method, path, body] of STARTS) {
-      const refused = await send(b.id, seal, method, path, body);
-      expect([refused.status, field(refused.body, "type")], path).toEqual([
-        403,
-        "forbidden",
-      ]);
-      expect(String(field(refused.body, "message")), path).toContain(
-        "(repos: 502)",
-      );
+      const answer = await send(b.id, seal, method, path, body);
+      if (path === "/retire") expect(answer.status, path).toBe(202);
+      else expect(field(answer.body, "type"), path).toBe("no-session");
     }
-    // (3) B widens A, or acts on it at all: B has no agents: write.
-    const bSeal = await sealOf(b);
+    // (3) C, as B was, widens A, or acts on it at all: C has no agents: write.
+    const c = await ofOrg("c", B_GRANT);
+    const cSeal = await sealOf(c);
     expect(
       (
-        await send(a.id, bSeal, "PUT", "/grant", {
+        await send(a.id, cSeal, "PUT", "/grant", {
           version: 0,
           grant: { ...A_GRANT, repos: [501, 502] },
         })
@@ -196,12 +197,12 @@ describe("an organization's agent with agents: write", () => {
       ["PUT", "/stop", null] as const,
     ])
       // A retire is refused in words (403), as for anyone outside its chain; the rest as if there were no such agent.
-      expect((await send(a.id, bSeal, method, path, body)).status, path).toBe(
+      expect((await send(a.id, cSeal, method, path, body)).status, path).toBe(
         path === "/retire" ? 403 : 404,
       );
   });
 
-  it("stops a wider sibling, recorded with who and why, and can't lift it; the person can", async () => {
+  it("stops a wider sibling, recorded with who and why, and lifts it; not a person's stop, which the person lifts", async () => {
     const a = await ofOrg("a", A_GRANT);
     const b = await ofOrg("b", B_GRANT);
     const seal = await sealOf(a);
@@ -218,31 +219,22 @@ describe("an organization's agent with agents: write", () => {
       { id: a.id, login: "octo-org/a", rank: "agent" },
       why,
     ]);
-    const page = await send(
-      b.id,
-      await principalSeal("person", "session"),
-      "GET",
-      "/tree",
-    );
+    const person = await principalSeal("person", "session");
+    const page = await send(b.id, person, "GET", "/tree");
     expect(field(page.body, "stopped")).toMatchObject({
       reason: "stopped",
       by: "octo-org/a",
       why,
     });
+    // Its own stop it lifts, B's grant notwithstanding (#105).
+    expect((await send(b.id, seal, "DELETE", "/stop")).status).toBe(204);
+    // A person's stop outranks it.
+    expect((await send(b.id, person, "PUT", "/stop", null)).status).toBe(200);
     expect((await send(b.id, seal, "DELETE", "/stop")).status).toBe(403);
-    expect(
-      (
-        await send(
-          b.id,
-          await principalSeal("person", "session"),
-          "DELETE",
-          "/stop",
-        )
-      ).status,
-    ).toBe(204);
+    expect((await send(b.id, person, "DELETE", "/stop")).status).toBe(204);
   });
 
-  it("starts, steers and lifts the stop of one within its grant", async () => {
+  it("starts, steers and lifts the stop of one within its grant too", async () => {
     const a = await ofOrg("a", A_GRANT);
     const c = await ofOrg("c", C_GRANT);
     const seal = await sealOf(a);
@@ -283,7 +275,7 @@ describe("an organization's agent with agents: write", () => {
     expect(await reader(c.id, deputy)).toEqual({ reader: false });
   });
 
-  it("reads a sibling's grant it may set, and widens it within its own: lead's case, live", async () => {
+  it("reads a sibling's grant it may set, and widens it as far as a person's choice: lead's case, live", async () => {
     // lead: every repository with agents: write and making repositories; back-word: two repositories.
     const lead = await ofOrg("lead", {
       ...A_GRANT,
@@ -295,11 +287,37 @@ describe("an organization's agent with agents: write", () => {
     const seal = await sealOf(lead);
     const read = await send(word.id, seal, "GET", "/grant");
     expect([read.status, field(read.body, "version")]).toEqual([200, 0]);
-    const widened = await send(word.id, seal, "PUT", "/grant", {
+    // What the person chose for it is in the answer: what holds the lead's widening.
+    expect(field(read.body, "chosen", "grant")).toEqual(B_GRANT);
+    expect(field(read.body, "chosen", "by")).toBe(ACCOUNTS.person);
+    const narrowed = await send(word.id, seal, "PUT", "/grant", {
       version: 0,
+      grant: { ...B_GRANT, repos: [501] },
+    });
+    expect([narrowed.status, field(narrowed.body, "version")]).toEqual([
+      200, 1,
+    ]);
+    const widened = await send(word.id, seal, "PUT", "/grant", {
+      version: 1,
+      grant: B_GRANT,
+    });
+    expect([widened.status, field(widened.body, "version")]).toEqual([200, 2]);
+    const past = await send(word.id, seal, "PUT", "/grant", {
+      version: 2,
       grant: { ...B_GRANT, repos: [501, 502, 503, 504], makesRepos: true },
     });
-    expect([widened.status, field(widened.body, "version")]).toEqual([200, 1]);
+    expect([past.status, field(past.body, "type")]).toEqual([403, "chosen"]);
+    expect(String(field(past.body, "message"))).toContain(
+      "(repos: 503, repos: 504, makesRepos: true)",
+    );
+    // An agent's change isn't a choice: the person's stands.
+    expect(
+      field(
+        (await send(word.id, seal, "GET", "/grant")).body,
+        "chosen",
+        "grant",
+      ),
+    ).toEqual(B_GRANT);
   });
 
   it("reads no grant it may not set, and says why", async () => {
@@ -321,7 +339,7 @@ describe("an organization's agent with agents: write", () => {
     );
   });
 
-  it("sets a sibling's grant: narrower freely, wider only within its own", async () => {
+  it("sets a sibling's grant: narrower freely, wider past its own, never past a person's choice", async () => {
     const a = await ofOrg("a", A_GRANT);
     const b = await ofOrg("b", B_GRANT);
     const c = await ofOrg("c", C_GRANT);
@@ -334,18 +352,22 @@ describe("an organization's agent with agents: write", () => {
     expect([narrowed.status, field(narrowed.body, "version")]).toEqual([
       200, 1,
     ]);
-    // C's lies within A's: A widens it to all of its own, and no further.
-    const widened = await send(c.id, seal, "PUT", "/grant", {
+    // And widens it back, with 501 beside the 502 that A's own grant never held: within the person's
+    // choice for B, and what's beyond A's choice for itself, 502, B holds already.
+    const back = await send(b.id, seal, "PUT", "/grant", {
+      version: 1,
+      grant: B_GRANT,
+    });
+    expect([back.status, field(back.body, "version")]).toEqual([200, 2]);
+    // C's choice is C_GRANT: A widens it no further, even within its own.
+    const past = await send(c.id, seal, "PUT", "/grant", {
       version: 0,
       grant: A_GRANT,
     });
-    expect([widened.status, field(widened.body, "version")]).toEqual([200, 1]);
-    const past = await send(c.id, seal, "PUT", "/grant", {
-      version: 1,
-      grant: { ...A_GRANT, repos: [501, 502] },
-    });
-    expect([past.status, field(past.body, "type")]).toEqual([403, "forbidden"]);
-    expect(String(field(past.body, "message"))).toContain("(repos: 502)");
+    expect([past.status, field(past.body, "type")]).toEqual([403, "chosen"]);
+    expect(String(field(past.body, "message"))).toContain(
+      "(contents: write (yours: read), agents: write (yours: none))",
+    );
     // An organization's agent with no grant covers what Repo gives it, without agents: write.
     const e = await make(
       ACCOUNTS.org,
@@ -364,8 +386,8 @@ describe("an organization's agent with agents: write", () => {
     expect(
       (
         await send(c.id, await sealOf(e), "PUT", "/grant", {
-          version: 1,
-          grant: C_GRANT,
+          version: 0,
+          grant: { ...C_GRANT, repos: [] },
         })
       ).status,
     ).toBe(403);
@@ -461,13 +483,121 @@ describe("an organization's agent with agents: write", () => {
     );
   });
 
-  it("isn't one among a person's own agents, whose person owns them all", async () => {
+  it("adopts a sibling a person made as its own report, never one above it (#105)", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const b = await ofOrg("b", B_GRANT);
+    const aSeal = await sealOf(a);
+    const adopted = await send(b.id, aSeal, "PUT", "/creator", {
+      creatorId: a.id,
+    });
+    expect([adopted.status, field(adopted.body, "chain")]).toEqual([
+      200,
+      [a.id, ACCOUNTS.person],
+    ]);
+    // Again, nothing changes.
+    expect(
+      (await send(b.id, aSeal, "PUT", "/creator", { creatorId: a.id })).status,
+    ).toBe(200);
+    // b, under a now and without agents: write, adopts nothing; nor does a adopt itself.
+    expect(
+      (
+        await send(a.id, await sealOf(b), "PUT", "/creator", {
+          creatorId: b.id,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await send(a.id, aSeal, "PUT", "/creator", { creatorId: a.id })).status,
+    ).toBe(403);
+    // One it made can't take it from above.
+    const d = await make(ACCOUNTS.org, aSeal, "d", A_GRANT);
+    expect(
+      (
+        await send(a.id, await sealOf(d), "PUT", "/creator", {
+          creatorId: d.id,
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it("adopting keeps the ceiling a person set on the adopted, under a wider adopter (#105)", async () => {
+    // The person gives the adopter everything, and b only B_GRANT: b's ceiling.
+    const a = await ofOrg("a", {
+      ...A_GRANT,
+      scopes: { contents: "write", issues: "write", agents: "write" },
+      repos: "all",
+    });
+    const b = await ofOrg("b", B_GRANT);
+    const aSeal = await sealOf(a);
+    expect(
+      (await send(b.id, aSeal, "PUT", "/creator", { creatorId: a.id })).status,
+    ).toBe(200);
+    const person = await principalSeal("person", "session");
+    const held = await send(b.id, person, "GET", "/grant");
+    expect([
+      field(held.body, "grant"),
+      field(held.body, "chosen", "grant"),
+      field(held.body, "chosen", "by"),
+    ]).toEqual([B_GRANT, B_GRANT, ACCOUNTS.person]);
+    // Its new creator widens it past the person's choice: refused; within it, fine.
+    const wider = await send(b.id, aSeal, "PUT", "/grant", {
+      version: 0,
+      grant: { ...B_GRANT, repos: [501, 502, 503] },
+    });
+    expect([wider.status, field(wider.body, "type")]).toEqual([403, "chosen"]);
+    const narrower = await send(b.id, aSeal, "PUT", "/grant", {
+      version: 0,
+      grant: { ...B_GRANT, repos: [501] },
+    });
+    expect(narrower.status).toBe(200);
+  });
+
+  it("is one among a person's own agents too (#105)", async () => {
     const seal = await principalSeal("person", "session");
     const a = await make(ACCOUNTS.person, seal, "a", A_GRANT);
     const c = await make(ACCOUNTS.person, seal, "c", C_GRANT);
-    expect((await send(c.id, await sealOf(a), "PUT", "/stop")).status).toBe(
+    // c has no agents: write: it's no deputy of a.
+    expect((await send(a.id, await sealOf(c), "PUT", "/stop")).status).toBe(
       404,
     );
+    expect((await send(c.id, await sealOf(a), "PUT", "/stop")).status).toBe(
+      200,
+    );
+  });
+
+  it("among a person's own agents, sets a sibling's grant wider than its own (#105)", async () => {
+    // The person makes m, then sets its grant to none: no choice holds what m, or the agents it
+    // makes, give.
+    const person = await principalSeal("person", "session");
+    const m = await make(ACCOUNTS.person, person, "m", {
+      ...A_GRANT,
+      repos: "all",
+    });
+    const unchosen = await send(m.id, person, "PUT", "/grant", {
+      version: 0,
+      grant: null,
+    });
+    expect(unchosen.status).toBe(200);
+    const mSeal = await sealOf(m);
+    // d, the deputy: agents: write in 501 alone; s, its sibling, reads 501.
+    const d = await make(ACCOUNTS.person, mSeal, "d", A_GRANT);
+    const s = await make(ACCOUNTS.person, mSeal, "s", C_GRANT);
+    const wider: Agents.Grant = {
+      ...A_GRANT,
+      scopes: { contents: "write", issues: "write" },
+      repos: [501, 502, 503],
+      makesRepos: true,
+    };
+    const widened = await send(s.id, await sealOf(d), "PUT", "/grant", {
+      version: 0,
+      grant: wider,
+    });
+    expect([widened.status, field(widened.body, "version")]).toEqual([200, 1]);
+    const held = await send(s.id, person, "GET", "/grant");
+    expect([field(held.body, "grant"), field(held.body, "chosen")]).toEqual([
+      wider,
+      null,
+    ]);
   });
 });
 

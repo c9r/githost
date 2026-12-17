@@ -362,8 +362,7 @@ function chainOf(context: Account.Context): readonly number[] {
 
 /**
  * mayRun: the principal acting when it is this agent's person owner, an account in its chain, an
- * agent of its organization outside the chain whose grant covers this one's (DeputyOps, 2; 403 when
- * it doesn't), or a site administrator (one call to its own Account, only when nothing nearer
+ * agent of its owner outside the chain with agents: write (DeputyOps, 2), or a site administrator (one call to its own Account, only when nothing nearer
  * settles it). 404 otherwise, as if there were no such agent. `what` is said in a refusal.
  */
 async function requireMayRun(
@@ -383,10 +382,7 @@ async function requireMayRun(
   if (await AccountOps.isChainMember(access, chainOf(context)))
     return principal;
   const deputy = await DeputyOps.deputyOf(access, now);
-  if (deputy !== undefined) {
-    DeputyOps.requireWithin(deputy, DeputyOps.grantHere(context), what);
-    return principal;
-  }
+  if (deputy !== undefined) return principal;
   if (await AccountOps.isSiteAdmin(access)) return principal;
   throw notFound();
 }
