@@ -496,13 +496,13 @@ export function codeReads(d: CodeReadDeps) {
     /** A page of branches: each with protection, its tip author's account and its open pull request. */
     branches: async (
       r: string,
-      q: { page?: number; per_page?: number } = {},
+      q: { page?: number; per_page?: number; q?: string | undefined } = {},
     ) => {
       const out = await json(
         d,
         r,
         "branches",
-        given({ page: q.page ?? 1, perPage: q.per_page ?? 30 }),
+        given({ page: q.page ?? 1, perPage: q.per_page ?? 30, q: q.q }),
       );
       const [pulls, person] = await Promise.all([
         out.total > 1 && out.branches.length > 0

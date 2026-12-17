@@ -832,6 +832,12 @@ describe("RepoService /code", () => {
       ok: true,
       value: { default: null, branches: [{ protected: false }] },
     });
+    // A filter sends only the branches whose name past refs/heads/ contains it, ignoring case.
+    await codeClient.read(a, {
+      repo,
+      action: "branches",
+      params: { q: " DE " },
+    });
     expect(calls.map((c) => [c.action, c.params])).toEqual([
       [
         "branches",
@@ -852,6 +858,16 @@ describe("RepoService /code", () => {
           base: null,
           default: null,
           tips: [["refs/tags/v1", TAGGED]],
+          page: 1,
+          perPage: 30,
+        },
+      ],
+      [
+        "branches",
+        {
+          base: MAIN,
+          default: "refs/heads/main",
+          tips: [["refs/heads/dev", DEV]],
           page: 1,
           perPage: 30,
         },
