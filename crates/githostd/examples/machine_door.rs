@@ -1,5 +1,5 @@
 //! The machine door on its own, for trying `gh codespace ssh` and `cp` against githostd's
-//! `/tunnel` on this machine (crates/githostd/gh-tunnel.ts says how): the door on 127.0.0.1:$PORT
+//! `/tunnel` on this machine (crates/githostd/tests/gh-tunnel.ts says how): the door on 127.0.0.1:$PORT
 //! with key $KEY, showing the current folder, its shells getting this process's PATH, HOME, USER
 //! and LANG, and `TRY_SECRET`, a value that is hard to quote.
 fn main() {

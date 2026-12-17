@@ -3,7 +3,7 @@
 // that passes gh's WebSocket to the door, adding the door's key (as githost's engine does).
 //
 //   KEY=k cargo run -p githostd --example machine_door &   # the door on 127.0.0.1:7703
-//   KEY=k node crates/githostd/gh-tunnel.ts &               # this, on 7790 (relay on 7791)
+//   KEY=k node crates/githostd/tests/gh-tunnel.ts &               # this, on 7790 (relay on 7791)
 //   export GITHUB_API_URL=http://127.0.0.1:7790 GITHUB_SERVER_URL=http://127.0.0.1:7790 \
 //     GH_TOKEN=x HTTP_PROXY=http://127.0.0.1:7790 NO_PROXY=127.0.0.1
 //   gh codespace ssh -c agent-machine -- 'echo "$TRY_SECRET"'
@@ -53,25 +53,46 @@ http
       res.end(JSON.stringify(v));
     };
     let m: RegExpMatchArray | null;
-    if (u.pathname === `/user/codespaces/${codespace.name}`) return json(200, codespace);
-    if (u.pathname === "/user/codespaces") return json(200, { total_count: 1, codespaces: [codespace] });
+    if (u.pathname === `/user/codespaces/${codespace.name}`)
+      return json(200, codespace);
+    if (u.pathname === "/user/codespaces")
+      return json(200, { total_count: 1, codespaces: [codespace] });
     if (u.pathname === "/user") return json(200, { login: "me" });
     if (u.pathname === "/tunnels/t1")
       return json(200, {
         tunnelId: "t1",
         clusterId: "local",
         domain: host,
-        endpoints: [{ hostId: "h1", connectionMode: "TunnelRelay", clientRelayUri: `ws://127.0.0.1:${relayPort}/relay` }],
+        endpoints: [
+          {
+            hostId: "h1",
+            connectionMode: "TunnelRelay",
+            clientRelayUri: `ws://127.0.0.1:${relayPort}/relay`,
+          },
+        ],
         ports: [...ports.values()],
       });
-    if (u.pathname === "/tunnels/t1/ports") return json(200, { value: [...ports.values()] });
-    if ((m = u.pathname.match(/^\/tunnels\/t1\/ports\/(\d+)$/))) {
+    if (u.pathname === "/tunnels/t1/ports")
+      return json(200, { value: [...ports.values()] });
+    if ((m = u.pathname.match(/^\/tunnels\/t1\/ports\/(\d+)$/)) !== null) {
       const n = Number(m[1]);
-      if (req.method === "GET") return ports.has(n) ? json(200, ports.get(n)) : json(404, { title: "no" });
+      if (req.method === "GET")
+        return ports.has(n)
+          ? json(200, ports.get(n))
+          : json(404, { title: "no" });
       let body = "";
       req.on("data", (c) => (body += c));
       req.on("end", () => {
-        const p = { ...JSON.parse(body || "{}"), portNumber: n, tunnelId: "t1", clusterId: "local" };
+        const sent = JSON.parse(body === "" ? "{}" : body) as Record<
+          string,
+          unknown
+        >;
+        const p = {
+          ...sent,
+          portNumber: n,
+          tunnelId: "t1",
+          clusterId: "local",
+        };
         ports.set(n, p);
         json(200, p);
       });
@@ -106,4 +127,6 @@ net
     c.on("data", onData);
   })
   .listen(relayPort, "127.0.0.1");
-console.log(`fake githost on ${port}, relay on ${relayPort}, door on ${doorPort}`);
+console.log(
+  `fake githost on ${port}, relay on ${relayPort}, door on ${doorPort}`,
+);
