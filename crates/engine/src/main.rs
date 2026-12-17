@@ -788,7 +788,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 "receive {repo} {key}: done in {:?}, {} objects, {}; refs {refs}{}",
                 started.elapsed(),
                 r.objects,
-                if r.stored { "a pack stored" } else { "no pack stored" },
+                stored_said(r),
                 r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))
             ),
             Err(e) => eprintln!("receive {repo} {key}: failed in {:?}: {}", started.elapsed(), chain(&**e)),
@@ -2155,6 +2155,20 @@ struct ReceiveReq {
     stored: bool,
 }
 
+/// Whether a receive stored a pack, for its done line, and if so whether a clone can stream it
+/// beside others: its duplicates (objects earlier packs hold; never streamed, since git's strict
+/// index-pack refuses an object twice) and its cut (cut.rs; none, it's left to the engine's fetches).
+fn stored_said(r: &ReceiveRes) -> String {
+    if !r.stored {
+        return "no pack stored".into();
+    }
+    match (&r.cut, r.duplicates) {
+        (Some(c), _) => format!("a pack stored, cut on {} heads {} bottoms", c.heads.len(), c.bottom.len()),
+        (None, 0) => "a pack stored, no cut".into(),
+        (None, d) => format!("a pack stored, {d} duplicates, no cut"),
+    }
+}
+
 /// Most refs a receive's done line names; past it, how many more.
 const REFS_SAID: usize = 8;
 
@@ -2400,18 +2414,28 @@ fn look_made(
     }
     std::fs::remove_dir_all(scratch).ok();
     let _gone = Gone(scratch);
-    let out = index_in(&scratch.join("pack"), &mut std::io::BufReader::new(std::fs::File::open(pack)?))?;
-    let (Some(idx_path), Some(data_path)) = (out.index_path.as_ref(), out.data_path.as_ref()) else {
-        return Ok(Vec::new());
+    let mut out = index_in(&scratch.join("pack"), &mut std::io::BufReader::new(std::fs::File::open(pack)?))?;
+    let (Some(idx_path), Some(data_path)) = (out.index_path.clone(), out.data_path.clone()) else {
+        clean()?;
+        return Ok(out);
     };
-    let found = references(idx_path, data_path)?;
+    let found = references(&idx_path, &data_path)?;
     let db = gix::odb::at(scratch, gix::hash::Kind::Sha1)?;
     let commits: Vec<ObjectId> = found.commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
-        let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
     if !found.tokens.is_empty() {
         return Err(Box::new(leaked::TokensFound { found: found.tokens.found(&db, &commits)?, more: found.tokens.more }));
     }
-    Ok(Vec::new())
+    clean()?;
+    // The data first, then the index that makes a reader see it, as indexing in place writes them. Both under
+    // the data folder, so each is a rename.
+    std::fs::create_dir_all(into)?;
+    let named = |p: &Path| into.join(p.file_name().unwrap_or_default());
+    let (data_to, idx_to) = (named(&data_path), named(&idx_path));
+    std::fs::rename(&data_path, &data_to)?;
+    std::fs::rename(&idx_path, &idx_to)?;
+    out.data_path = Some(data_to);
+    out.index_path = Some(idx_to);
+    Ok(out)
 }
 
 /// Decode every object of a pack once, in parallel, walking its delta trees (each base is
