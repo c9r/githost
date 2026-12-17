@@ -128,7 +128,12 @@ class AccountDomain extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
-    let left = maxSubrequests();
+    // The larger of its routes' and its messages' fixed costs: a step of a whole transcript's
+    // assembly (Transcript.WHOLE_COST) reads more parts than any request does (program#390).
+    let left = Math.max(
+      maxSubrequests(),
+      QueueOps.maxCost(AccountActor.policies),
+    );
     try {
       await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
         entity: "account:" + context.selfName,
@@ -441,6 +446,17 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["session"] ?? "",
           url,
+        );
+      case "GET /transcripts/:session/whole":
+        return await TranscriptDomain.getWhole(
+          access,
+          params["session"] ?? "",
+          url,
+        );
+      case "POST /transcripts/:session/whole/link":
+        return await TranscriptDomain.postWholeLink(
+          access,
+          params["session"] ?? "",
         );
       case "PUT /transcripts/:session":
         return await TranscriptDomain.putTranscript(

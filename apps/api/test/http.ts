@@ -66,7 +66,7 @@ async function call(
     body:
       answer === ""
         ? null
-        : (r.headers.get("content-type") ?? "").includes("json")
+        : /\bjson\b/.test(r.headers.get("content-type") ?? "")
           ? JSON.parse(answer)
           : answer,
   };

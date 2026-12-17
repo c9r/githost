@@ -4676,6 +4676,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id/transcript.jsonl",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The session's whole transcript as a download, byte for byte, streamed from one R2 object: the agent (1), auth's GET /transcripts/:session/whole (1), which assembles it on its queue first (202 with Retry-After until then).",
+  },
+  {
+    aspect: "principals",
     method: "POST",
     path: "/api/v3/users/:agent/sessions/:session_id/usage",
     accepts: [raw],

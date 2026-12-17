@@ -9,6 +9,7 @@
 //   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
+//   GET   /api/v3/users/:agent/sessions/:id/transcript.jsonl: all of it, a download (202 until assembled)
 //   POST  /api/v3/users/:agent/sessions/:id/usage       {turns}: the agent's own report
 //   POST  /api/v3/user/sessions/:id/usage               the same, for the caller itself
 //
@@ -650,6 +651,56 @@ async function transcript(
   return new Response(page.text, { headers });
 }
 
+/**
+ * The session's whole transcript, as its harness wrote it, as a download: streamed from the one R2
+ * object auth assembles it into (program#390), never held here. Until it's assembled, 202 with
+ * Retry-After and how far it is. Headers say which bytes it holds (past 512 MiB the oldest go) and
+ * whether the session had closed.
+ */
+async function wholeTranscript(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const r = await resolve(call, login, false);
+  const whole = await SessionClient.getWholeTranscript(
+    access(call, r),
+    ref(r),
+    id,
+  );
+  if (!whole.ready)
+    return json(
+      {
+        message:
+          "The transcript is being put together whole; try again shortly",
+        done: whole.done,
+        of: whole.of,
+        ...(whole.failed === null ? {} : { retried: whole.failed }),
+      },
+      202,
+      { "Retry-After": String(WHOLE_RETRY_S) },
+    );
+  const from = whole.response.headers;
+  const headers = new Headers({
+    "content-type": "application/x-ndjson",
+    "content-disposition": `attachment; filename="${id}.jsonl"`,
+    "cache-control": "private, no-store",
+  });
+  for (const name of [
+    "content-length",
+    "x-githost-transcript-from",
+    "x-githost-transcript-to",
+    "x-githost-transcript-complete",
+  ]) {
+    const v = from.get(name);
+    if (v !== null) headers.set(name, v);
+  }
+  return new Response(whole.response.body, { headers });
+}
+
+/** How long a whole transcript's downloader waits before asking again, in seconds. */
+const WHOLE_RETRY_S = 3;
+
 /** A count main's report took, 0 when left out. */
 function countOf(m: object, k: string): number {
   const v: unknown = Reflect.get(m, k);
@@ -1031,6 +1082,7 @@ const notAllowed = (): HttpError =>
  * @route POST /api/v3/users/:agent/sessions/:session_id/stop
  * @route POST /api/v3/users/:agent/sessions/:session_id/wake
  * @route GET /api/v3/users/:agent/sessions/:session_id/transcript
+ * @route GET /api/v3/users/:agent/sessions/:session_id/transcript.jsonl
  * @route POST /api/v3/users/:agent/sessions/:session_id/usage
  */
 async function sessionsRoute(
@@ -1053,6 +1105,10 @@ async function sessionsRoute(
   }
   if (act === "transcript") {
     if (m === "GET") return await transcript(call, agent, id);
+    throw notAllowed();
+  }
+  if (act === "transcript.jsonl") {
+    if (m === "GET") return await wholeTranscript(call, agent, id);
     throw notAllowed();
   }
   if (m !== "POST") throw notAllowed();

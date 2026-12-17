@@ -52,6 +52,24 @@ const GONE_GRACE_MS = 5 * 60_000;
 /** Parts dropped from the front at most per append, to keep MAX_BYTES. */
 const DROP_PER_APPEND = 64;
 
+/**
+ * One window of a whole transcript's assembly (program#390): every part of its multipart upload but
+ * the last is this long, as R2 requires one size for them, and at least its 5 MiB minimum.
+ */
+const WHOLE_PART = 5 << 20;
+/**
+ * Parts one window can overlap, at most: settled parts are SMALL or more, but for the one small part
+ * a large one cut off before each (2 × WHOLE_PART / SMALL + 1), and the run after them is under
+ * MERGE_AT while it isn't due. A window that would need more waits for the merge.
+ */
+const WHOLE_GETS = 2 * Math.ceil(WHOLE_PART / SMALL) + 1 + MERGE_AT;
+/** One assembly step's R2 calls: its range gets, the upload's create, the part's put, and complete. */
+const WHOLE_COST = WHOLE_GETS + 3;
+/** How long a whole transcript's download link opens it, from when it's made. */
+const WHOLE_LINK_MS = 10 * 60_000;
+/** A live session's whole transcript is served this long after it's assembled, though it has grown. */
+const WHOLE_FRESH_MS = 5 * 60_000;
+
 /** Row shapes are types, not interfaces, so DO SQL can read them. A transcript's address: its agent and its session. */
 type TranscriptRef = {
   readonly accountId: number;
@@ -94,6 +112,36 @@ type TranscriptRetention = {
   readonly dueAt: number;
   readonly generation: number;
 };
+
+/** A whole transcript's assembly, as kept. */
+type TranscriptWhole = TranscriptRef & {
+  readonly keptFrom: number;
+  readonly upTo: number;
+  readonly objectKey: string;
+  readonly uploadId: string | null;
+  readonly done: number;
+  readonly etags: string;
+  readonly askedAt: number;
+  readonly readyAt: number | null;
+  readonly failed: string | null;
+  readonly linkHash: string | null;
+  readonly linkUntil: number | null;
+};
+
+/** Where a whole transcript stands for its reader (the session aspect's wire type). */
+type TranscriptWholeState = Session.TranscriptWholeState;
+
+/** A whole transcript's R2 key: beside its parts, with a nonce of its own. */
+function wholeKey(ref: TranscriptRef, nonce: string): string {
+  return (
+    "transcripts/" +
+    String(ref.accountId) +
+    "/" +
+    ref.session +
+    "/whole-" +
+    nonce
+  );
+}
 
 /** A part's R2 key: the agent, the session, where it starts, and a nonce of its own. */
 function partKey(ref: TranscriptRef, start: number, nonce: string): string {
@@ -141,9 +189,17 @@ export type {
   TranscriptPart as Part,
   TranscriptMergePlan as MergePlan,
   TranscriptRetention as Retention,
+  TranscriptWhole as Whole,
+  TranscriptWholeState as WholeState,
 };
 export {
   check,
+  wholeKey,
+  WHOLE_COST,
+  WHOLE_FRESH_MS,
+  WHOLE_LINK_MS,
+  WHOLE_GETS,
+  WHOLE_PART,
   emptyOf,
   partKey,
   DAY_MS,
