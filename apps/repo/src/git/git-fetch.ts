@@ -172,7 +172,7 @@ async function planFetch(
   };
   if (head.haves.length === 0 && !(complete && head.done))
     clonePath(
-      `built by the engine: ${complete ? "not done" : "shallow, a filter, a deepen, a want to check or a fork's"}`,
+      `built by the engine: ${complete ? "not done" : incomplete(head, readable !== undefined, keys.length > 0)}`,
     );
   if (complete && head.done && head.haves.length === 0) {
     const declined = cloneDeclined(packs);
@@ -378,6 +378,22 @@ async function grantFor(
  * live keys sit under (a fork's borrowed packs live under their ancestor's), then the repository's
  * own, in that order and once each, so the digest is stable (the gateway's readsNamed).
  */
+/** Why a clone isn't complete, each reason that applies, so its log line says which. */
+function incomplete(head: FetchHead, byId: boolean, forked: boolean): string {
+  const why = [
+    head.shallow.length > 0 ? "shallow" : "",
+    head.deepen !== null ||
+    head.deepenSince !== null ||
+    head.deepenNot.length > 0
+      ? "a deepen"
+      : "",
+    head.filter !== null ? `a filter (${head.filter})` : "",
+    byId ? "a want to check" : "",
+    forked ? "a fork's" : "",
+  ].filter((w) => w !== "");
+  return why.join(", ");
+}
+
 function readPrefixes(keys: readonly string[], repo: string): string[] {
   const prefixes = keys.map((k) => k.slice(0, Math.max(0, k.indexOf("/"))));
   return [...new Set([...prefixes.filter((p) => p !== ""), repo])];

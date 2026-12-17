@@ -17,7 +17,6 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { HttpError } from "@githost/lib/http-error";
 import { BRANCH_LOCKED } from "../src/repo/can.ts";
-import type * as Inbox from "../src/inbox/inbox.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -1354,6 +1353,52 @@ describe("MergePath", () => {
     expect(out.entry).toBeUndefined();
     expect(out.auto).toBeNull();
     expect(out.dry).toEqual(["mergeability"]);
+  });
+
+  it("marks the hidden packs for a queue's group only when it carried objects in or a side stopped being a root", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const { sql } = w.access.context;
+      openPull(w.access);
+      sql.exec(
+        "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, hidden) VALUES ('r1001/hidden.pack', 1, 1, 0, 'x', 0, 1)",
+      );
+      const marked = () => {
+        const stray =
+          PacksSql.select(sql).find((p) => p.key === "r1001/hidden.pack")
+            ?.stray ?? [];
+        sql.exec(
+          "UPDATE packs SET stray = NULL WHERE key = 'r1001/hidden.pack'",
+        );
+        return stray;
+      };
+      const group = (n: number, from?: readonly string[]) => {
+        MergePath.queueWriteRefs(
+          w.access,
+          [
+            {
+              ref: `refs/heads/gh-readonly-queue/main/pr-${String(n)}`,
+              old: null,
+              new: String(n).repeat(40),
+            },
+          ],
+          actOf(OWNER),
+          from,
+        );
+        return marked();
+      };
+      return {
+        // Made from main's tip and the pull's head here: both roots a clone reaches.
+        visible: group(5, [A, B]),
+        // A side no ref is at any more (the group before it dropped meanwhile).
+        gone: group(6, [A, "9".repeat(40)]),
+        // A fork's head carried in: no `from`.
+        carried: group(7),
+      };
+    });
+    expect(out.visible).toEqual([]);
+    expect(out.gone).toEqual([PacksSql.UNKNOWN_TIP]);
+    expect(out.carried).toEqual([PacksSql.UNKNOWN_TIP]);
   });
 
   it("a queue's group ref names its enqueuer in the ref log, as its landing does (githost#18)", async () => {

@@ -55,7 +55,6 @@ function readableFor(
  * the API. Reclaim copies
  * them first, so a root that's both is visible.
  */
-// visibleAmong asks the same roots per id: a change here is a change there.
 const visibleQueries = (repoId: number): readonly string[] => [
   "SELECT rowid AS k, oid FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
   "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL AND name NOT LIKE 'refs/reviews/%'",
@@ -66,28 +65,16 @@ const visibleQueries = (repoId: number): readonly string[] => [
  * Of `oids`, the roots a clone may reach already (visibleQueries). What one reaches is in packs a
  * clone is given, or in a hidden pack marked since a ref came to reach into it: a ref write that
  * points only at them, or builds only on their trees and what it stores itself, takes no ref into
- * an unmarked hidden pack (Refs.Write.visibleOnly). One query.
+ * an unmarked hidden pack (Refs.Write.visibleOnly). One query, an index probe per id (PacksSql.selectRootsAmong).
  */
 function visibleAmong(
   context: Repo.Context,
   oids: readonly string[],
 ): Set<string> {
-  const asked = [...new Set(oids)];
-  if (asked.length === 0) return new Set();
-  // visibleQueries' roots, asked per id through refs_oid, refs_peeled and pulls_head_oid: a probe
-  // each, so a ref write costs the tips it sets, never the repository's every ref.
-  return new Set(
-    context.sql
-      .exec<{ oid: string }>(
-        `SELECT j.value AS oid FROM json_each(?1) j WHERE
-          EXISTS (SELECT 1 FROM refs WHERE oid = j.value AND name NOT LIKE 'refs/reviews/%')
-          OR EXISTS (SELECT 1 FROM refs WHERE peeled = j.value AND name NOT LIKE 'refs/reviews/%')
-          OR EXISTS (SELECT 1 FROM pulls WHERE head_oid = j.value AND head_repo_id = ?2 AND let_go_at IS NULL)`,
-        JSON.stringify(asked),
-        context.entity.repoId,
-      )
-      .toArray()
-      .map((r) => r.oid),
+  return PacksSql.selectRootsAmong(
+    context.sql,
+    visibleQueries(context.entity.repoId),
+    [...new Set(oids)],
   );
 }
 

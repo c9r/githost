@@ -66,6 +66,55 @@ void describe("backupEgress", () => {
     assert.equal(h.heard(), 1);
   });
 
+  void it("states the digest of a digested answer as it reached the egress, and leaves others streaming", async () => {
+    const digest = async (text: string) =>
+      "sha-256=:" +
+      Buffer.from(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+      ).toString("base64") +
+      ":";
+    const page = '{"manifest":{"tables":[]}}';
+    const h = harness();
+    const answers = [
+      new Response(page, {
+        status: 201,
+        headers: {
+          "content-type": "application/json",
+          // As if api had digested other bytes: the egress says what it got, not what api claimed.
+          "content-digest": await digest("{}"),
+        },
+      }),
+      new Response("pack bytes", {
+        headers: { "content-type": "application/octet-stream" },
+      }),
+    ];
+    h.to.send = (r: Request) => {
+      h.sent.push(r);
+      const next = answers.shift();
+      assert.ok(next !== undefined);
+      return Promise.resolve(next);
+    };
+    const start = await backupEgress(
+      new Request("http://githost.internal/api/repos/o%2Fr/export", {
+        method: "POST",
+        body: "{}",
+      }),
+      h.to,
+    );
+    assert.equal(start.status, 201);
+    assert.equal(start.headers.get("content-digest"), await digest("{}"));
+    assert.equal(start.headers.get("x-egress-digest"), await digest(page));
+    assert.equal(await start.text(), page);
+    const object = await backupEgress(
+      new Request(
+        "http://githost.internal/api/repos/o%2Fr/export/1/object?path=p",
+      ),
+      h.to,
+    );
+    assert.equal(object.headers.get("x-egress-digest"), null);
+    assert.equal(await object.text(), "pack bytes");
+  });
+
   void it("passes an export's start and deletion, with its body", async () => {
     const h = harness();
     await backupEgress(
