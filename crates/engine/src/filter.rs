@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use gix::ObjectId;
-use gix::objs::{Find, Kind};
+use gix::objs::Kind;
 
 type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -141,7 +141,7 @@ pub(crate) fn parse(spec: Option<&str>) -> Result<Filter, Refused> {
 /// Trees and blobs fewer than `limit` levels below `roots` (each at depth 0), with the shallowest
 /// depth each was found at. Like git's tree:<depth> walk, a tree seen before is opened again only
 /// when it turns up shallower. Gitlinks are left out.
-pub(crate) fn within_depth(db: &gix::odb::Handle, roots: &[ObjectId], limit: u32) -> Res<HashMap<ObjectId, (Kind, u32)>> {
+pub(crate) fn within_depth(db: &impl crate::Odb, roots: &[ObjectId], limit: u32) -> Res<HashMap<ObjectId, (Kind, u32)>> {
     let mut found: HashMap<ObjectId, (Kind, u32)> = HashMap::new();
     if limit == 0 {
         return Ok(found);
@@ -156,7 +156,7 @@ pub(crate) fn within_depth(db: &gix::odb::Handle, roots: &[ObjectId], limit: u32
         if depth + 1 >= limit {
             continue;
         }
-        let tree = db.try_find(&id, &mut buf)?.ok_or("missing tree")?.decode()?.into_tree().ok_or("not a tree")?;
+        let tree = gix::objs::Find::try_find(db, &id, &mut buf)?.ok_or("missing tree")?.decode()?.into_tree().ok_or("not a tree")?;
         for e in &tree.entries {
             let child = e.oid.to_owned();
             if e.mode.is_tree() {

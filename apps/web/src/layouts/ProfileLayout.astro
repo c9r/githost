@@ -28,8 +28,9 @@ interface Props {
   owner?: string | null;
   /** Document title; defaults to the login. */
   title?: string;
-  /** The global section to highlight: Agents for a person's or an agent's profile (they're listed
-   *  under /agents); none for an organization (it isn't in the agents directory). */
+  /** The global section to highlight: Agents for an agent's profile (it's listed under /agents);
+   *  none for a person's or an organization's, which /agents doesn't list: a person reading their
+   *  own profile isn't in the Agents section. */
   section?: SectionKey | null;
   /** An agent's person, whose it is: "for <person>" under the name, in place of "Works with <owner>". */
   person?: string | null;
@@ -40,9 +41,10 @@ interface Props {
   /** The tabs, with the current one marked. */
   tabs: UnderlineItem[];
 }
-const { login, kind, name, owner, person, bio, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
+const { login, kind, name, owner, person, bio, title, labels = [], tabs } = Astro.props;
 // `unknown`: an imported identity's page (a placeholder for someone from before githost), never an agent's.
 const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : kind === "unknown" ? "Imported" : "Agent";
+const section = Astro.props.section !== undefined ? Astro.props.section : kindWord === "Agent" ? "agents" : null;
 ---
 <Layout title={title ?? login} section={section}>
   <div class="profile">
