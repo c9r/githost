@@ -26,7 +26,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:603",
     check:
       "A claims seal presented from outside is refused before anything reads the request.",
-    system: "apps/git/src/serve.ts:623",
+    system: "apps/git/src/serve.ts:642",
     anchor: "if (isSeal(credential))",
     status: "different",
     how: "[G-git-1] As strong since git-caller-auth-1 (49c9c465b) and git-job-seal-1 (364a07459): identify refuses any seal presented from outside with git's 401 challenge before the body is read, except a job's seal, which is the system's job token (main's ghs_) and goes to repo to be verified whole and held to its live job (can.ts); a Basic, Bearer or token credential past 256 characters is refused by auth (422), which git now answers with the same 401 challenge, never a 500.",
@@ -37,7 +37,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/index.ts:615",
     check: "Declared Content-Length over 100 MB gets 413.",
-    system: "apps/git/src/serve.ts:446",
+    system: "apps/git/src/serve.ts:457",
     anchor: "refsForInfo(route.repo, service, v2),",
     status: "different",
     how: '[G-git-2] Same 100 MB cap. Main answered a 413 whose text git never shows (it prints "RPC failed; HTTP 413"); the system reads the command list and the rest of the body, then refuses in report-status, so git prints the cap and each ref rejected, and a client without report-status still gets the 413. On githost.ai the edge\'s own 413 comes first (notebooks/push-limits.md).',
@@ -48,7 +48,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/git.ts:482",
     check: "A chunked push body is counted and refused past 100 MB.",
-    system: "apps/git/src/serve.ts:451",
+    system: "apps/git/src/serve.ts:462",
     anchor: "if (isRefusedResult(r)) return refusedResponse(r, caller);",
     status: "same",
     how: "[G-git-3] Both count the raw (pre-gunzip) bytes; the refusal is G-2's.",
@@ -121,7 +121,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:89",
     check:
       'Credential places: Bearer, `token`, Basic, session cookie, and the ACCEPTANCE_TOKEN admin bearer. A malformed Authorization header is "invalid", so 401.',
-    system: "apps/git/src/serve.ts:587",
+    system: "apps/git/src/serve.ts:606",
     anchor: "if (credential === MALFORMED) return challenge();",
     status: "different",
     how: "[G-git-9] As strong since git-caller-auth-1 (49c9c465b): git reads Basic, `Bearer <t>` and `token <t>`, and a header nothing reads (another scheme, bad base64, a blank token) gets the 401 challenge, never anonymous service. Differences, none adding authority: a Basic pair without `:` is taken as a token alone (main refused it 401), so it still has to verify; a session cookie is not read over git, so its caller is anonymous (public reads only, which dropping the cookie gets anyway); the acceptance admin bearer has no git path and is challenged (stricter; nothing in the battery clones with it).",
@@ -192,7 +192,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:275",
     check:
       "Anonymous git: GitLimiter per IP (IPv6 /64), 200 per 10 s, 429 with Retry-After in plain words, charged only once the request is served.",
-    system: "apps/git/src/serve.ts:600",
+    system: "apps/git/src/serve.ts:619",
     anchor: "await deps.admitAnonymous(ip, start)",
     status: "different",
     how: "[G-git-15] Anonymous git has its own limits per IP (IPv6 /64), answered 429 with Retry-After, as main; both now split them (main alike): a GET info/refs begins a conversation, 100 per 10 s (GitStartLimiter), where git prints the refusal's words, and the POSTs that follow, 300 per 10 s (GitLimiter). Stricter: the system charges every anonymous request at identify, including git's credential-less probe and requests that end in a challenge or 404, so on one address authenticated git's probes can spend the bucket; main never charged a challenged probe.",
@@ -604,7 +604,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1382",
     check:
       "Command list at most 1 MiB, refused as report-status `unpack <reason>` so git prints it.",
-    system: "apps/git/src/serve.ts:508",
+    system: "apps/git/src/serve.ts:519",
     anchor:
       'if (e instanceof ListTooLong && e.capabilities.includes("report-status"))',
     status: "same",
@@ -629,7 +629,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1646",
     check:
       "Pack object count against the engine class (objects in the repo plus the pack header's count over max_objects)",
-    system: "crates/engine/src/main.rs:2403",
+    system: "crates/engine/src/main.rs:2523",
     anchor: "if needs > max {",
     status: "same",
     how: "[G-git-53] ",
@@ -641,7 +641,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1756",
     check:
       "Every referenced object and tip must be in the pushed pack or a listed one (connectivity)",
-    system: "crates/engine/src/main.rs:2551",
+    system: "crates/engine/src/main.rs:2671",
     anchor: 'return Err(format!("missing object {id}").into());',
     status: "same",
     how: "[G-git-54] ",
@@ -728,7 +728,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:208",
     check:
       "The upload-pack request is parsed by crates/wire; malformed gives 400.",
-    system: "apps/git/src/serve.ts:414",
+    system: "apps/git/src/serve.ts:425",
     anchor: "return answer;",
     status: "same",
     how: "[G-git-61] SYSTEM is slightly stricter on `deepen`.",
@@ -1002,7 +1002,7 @@ const IMPORTS: readonly Row[] = [
     main: "crates/engine/src/main.rs:2555",
     check:
       "A bundle may name at most 5,000 refs: the engine checks and so does the gateway.",
-    system: "crates/engine/src/main.rs:3823",
+    system: "crates/engine/src/main.rs:3968",
     anchor: "if refs.len() == MAX_REF_UPDATES {",
     status: "same",
     how: "[G-import-19] I1 fixed.",
@@ -1014,7 +1014,7 @@ const IMPORTS: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:2496",
     check: "Each bundle header line is at most 8 KiB.",
-    system: "crates/engine/src/main.rs:3719",
+    system: "crates/engine/src/main.rs:3864",
     anchor: "const MAX_BUNDLE_LINE: u64 = 8 << 10;",
     status: "same",
     how: "[G-import-20] I7 fixed.",
@@ -1026,7 +1026,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "crates/engine/src/main.rs:2523",
     check: "The engine reads only an object under its own repo's prefix.",
-    system: "crates/engine/src/main.rs:3782",
+    system: "crates/engine/src/main.rs:3927",
     anchor:
       "if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {",
     status: "same",
@@ -2939,7 +2939,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:516",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:524",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2951,7 +2951,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:473",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:481",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2964,7 +2964,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:457",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:465",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -3036,7 +3036,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:306",
     check:
       "transcript append: offset is required digits; ≤ MAX_PIECE (4 MiB) by both Content-Length and bytes read.",
-    system: "apps/auth/src/transcript/transcript-domain.ts:84",
+    system: "apps/auth/src/transcript/transcript-domain.ts:134",
     anchor: "const bytes = await readCapped(request, Transcript.MAX_PIECE);",
     status: "same",
     how: "[G-ci-86] ",
@@ -3094,7 +3094,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:64",
     check: "an agent can't fund itself.",
-    system: "apps/auth/src/budget/budget-ops.ts:678",
+    system: "apps/auth/src/budget/budget-ops.ts:693",
     anchor: "if (AccountOps.isSelf(access))",
     status: "same",
     how: "[G-ci-91] ",
@@ -3106,7 +3106,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/budget-routes.ts:68",
     check:
       "an agent funds only agents it made, out of its own headroom (allot first)",
-    system: "apps/auth/src/budget/budget-ops.ts:673",
+    system: "apps/auth/src/budget/budget-ops.ts:688",
     anchor: 'caller.opened.claims.acting.kind === "for"',
     status: "same",
     how: "[G-ci-92] SYSTEM also needs a full credential to fund (351).",
@@ -3117,7 +3117,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/budget-routes.ts:85",
     check: "an owner of the org that owns the agent may fund it.",
-    system: "apps/auth/src/budget/budget-ops.ts:641",
+    system: "apps/auth/src/budget/budget-ops.ts:656",
     anchor: "async function requireFunder(",
     status: "different",
     how: "[G-ci-93] Stricter: requireFunder takes the person owner, the chain and site admins but not an owner of the org that owns the agent, who gets 403 where main let them fund it. No one gains funding power.",
@@ -3128,7 +3128,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:5098",
     check: "a retired agent isn't funded (422)",
-    system: "apps/auth/src/budget/budget-ops.ts:707",
+    system: "apps/auth/src/budget/budget-ops.ts:722",
     anchor:
       'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
     status: "same",
@@ -4068,7 +4068,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:625",
     check: "POST /orgs/:org/repos: org owners only (members 403, others 404)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1917",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1924",
     anchor:
       "* at MAX_ASSIGNABLE_IDS kept or MAX_ASSIGNABLE_SCANNED ranked, with candidates left. The reader must",
     status: "same",
@@ -4080,7 +4080,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-accounts.ts:159",
     check: "Create in an org as site admin (standing = owner for siteAdmin)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1914",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1921",
     anchor:
       "* `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:",
     status: "different",
@@ -4251,7 +4251,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:391",
     check: 'GET collaborators: public-only reader 403 "Must have push access".',
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1407",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1414",
     anchor: "ViewsOps.standingChanged(context, accountId, now);",
     status: "same",
     how: "[G-rest-78] Ranked within token and grant.",
@@ -4263,7 +4263,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:397",
     check:
       "GET collaborators: outsider of owning org without write sees direct grants only; `affiliation=outside` 403; site admins exempt.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1489",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1496",
     anchor: "const PEOPLE_WINDOW = 1_000;",
     status: "different",
     how: "[G-rest-79] Stricter: site admins aren't exempt, so a site admin's GET ?affiliation=outside on an org repository they aren't in gets 403 where main answered 200.",
@@ -4286,7 +4286,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:409",
     check:
       "GET collaborators: offset paging cap (skip+per_page > 400, or 5000 for direct -> 422)",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1387",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1394",
     anchor: "home: number | null,",
     status: "different",
     how: "[G-rest-81] Moot and as strong: collaborators page by keyset cursor within a PEOPLE_WINDOW of 1,000, so there is no offset to cap.",
@@ -4321,7 +4321,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:945",
     check: "PUT collaborators/:username requires members:admin.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1198",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1205",
     anchor:
       "if (agentsOrg === null) TenantAuth.requireRepoAdmin(access, repoId);",
     status: "same",
@@ -4381,7 +4381,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-invitations.ts:103",
     check:
       "PUT collaborator (H6): an agent is granted at once only when owned by the inviter or the repo's owner.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1223",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1230",
     anchor: "(owner !== caller.id &&",
     status: "same",
     how: "[G-rest-89] Direct-grant restriction held.",
@@ -4406,7 +4406,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-invitations.ts:69",
     check:
       "PUT collaborator: an ownerless (site) agent is added at once only by a site admin.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1222",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1229",
     anchor: "owner === null ||",
     status: "different",
     how: "[G-rest-91] Stricter: an ownerless agent is refused for everyone (owner === null), site admins included, where main let a site admin add it.",
@@ -4441,7 +4441,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:951",
     check:
       "DELETE collaborators/:username requires members:admin; removes grant and hides it from the index at once.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1198",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1205",
     anchor: "TenantAuth.requireRepoAdmin(access, repoId);",
     status: "same",
     how: "[G-rest-94] Same since rest-parity-2 (77dc78c99): DELETE collaborators/:username is served; the owner's Tenant withdraws the grant only for a repository admin within the token (removeAccess) and delivers the grantee's home before answering (main's hideRemoved). An unknown login answers 422 (404 to a stranger) where main answered 204.",
@@ -4489,7 +4489,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:522",
     check:
       "Legacy GET /api/repos/:name: grants listed only to callers inside the repo; teams only to org members/writers/site admins; first LISTED_GRANTS=500.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1541",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1548",
     anchor: "if (own === 0)",
     status: "different",
     how: "[G-rest-98] Stricter: GET /repos/:owner/:repo carries no grants or teams. Grants are listed only by GET /repos/:owner/:repo/collaborators, which refuses a reader with no role of their own (403 \"Must have push access\"), outsiders seeing direct grants only, paged at most 100 at a time rather than cut at 500; teams by GET …/teams, which only the repository's maintainers read (narrower than main's org members and writers). The legacy route itself is 404.",
@@ -4526,7 +4526,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:589",
     check:
       "Legacy PUT/DELETE /api/repos/:name/grants/:login: members:admin; role enum; refs patterns; paths (parsePaths); org 404; H6 via inviteOrAdd.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1198",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1205",
     anchor: "TenantAuth.requireRepoAdmin(access, repoId);",
     status: "different",
     how: "[G-rest-101] PUT and DELETE /repos/:owner/:repo/collaborators/:username (and invitations): the repository's admin in the Tenant; the role enum, refs (or ref_patterns) and paths validated, one left out kept and any other field 422 (packages/rest/src/collaborators.ts), an organization 404, H6 for agents. A malformed value is 422 where main said 400, and main's reader/writer role names aren't taken (GitHub's are). The legacy route itself is 404.",
@@ -4538,7 +4538,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:659",
     check:
       "Legacy PUT/DELETE /api/repos/:name/teams/:slug: members:admin; org repos only; slug valid.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:714",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:721",
     anchor: 'TenantAuth.requireOwner(access, "write");',
     status: "different",
     how: "[G-rest-102] Stricter: GitHub's PUT and DELETE /orgs/:org/teams/:team_slug/repos/:owner/:repo (and web's access page) reach the org Tenant's team grant, which takes the org's own repositories only (422 on REST, 404 in the Tenant), the team by slug (404 for none), and an org owner on a full credential, more than main's repository admin; GET there answers 204 or 404 to anyone inside the org. The legacy route itself is 404.",
@@ -4611,7 +4611,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1898",
     check:
       "Legacy POST /api/repos: name validRepoName 400; owner must be self, site admin, or org owner 403.",
-    system: "apps/repo/src/tenant/reach/reach-ops.ts:1976",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1983",
     anchor:
       'return ReachSql.selectMember(context.sql, accountId)?.role === "owner";',
     status: "different",
@@ -4730,7 +4730,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:135",
     check:
       "Path grants on the edited paths, and on the default branch `.githost/register.ts` writable only by an admin or a grant naming it.",
-    system: "apps/repo/src/commits/commits-ops.ts:397",
+    system: "apps/repo/src/commits/commits-ops.ts:390",
     anchor: "answer.paths.check(",
     status: "different",
     how: "[G-rest-118] commitFiles checks the edited paths, known whole, against the caller's path grants, as main. The hooks are no admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -4742,7 +4742,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
-    system: "apps/repo/src/commits/commits-ops.ts:672",
+    system: "apps/repo/src/commits/commits-ops.ts:680",
     anchor: "forced: false,",
     status: "same",
     how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
@@ -4754,7 +4754,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:176",
     check:
       "Push hooks judge the server-side commit; a change to the hooks registration (register.ts or builtins in .githost/config) by a non-admin without a .githost/ grant is refused.",
-    system: "apps/repo/src/commits/commits-ops.ts:578",
+    system: "apps/repo/src/commits/commits-ops.ts:586",
     anchor: ": await PushHooksWrite.judgeWrite(access, {",
     status: "different",
     how: "[G-rest-120] commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: registered hooks and builtins), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite). A change to the registration isn't an admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -4896,7 +4896,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5569",
     check: "Per-edit base conflict, 409 naming the files.",
-    system: "apps/repo/src/commits/commits-ops.ts:541",
+    system: "apps/repo/src/commits/commits-ops.ts:549",
     anchor: 'fail(409, "changed", "changed since you read it: " + named);',
     status: "same",
     how: "The commit crate checks each edit's base against the tip it commits on: 409 naming the files, nothing written. Typed changed, or gone when none of the files is there now, so a contents delete can answer 404.",
@@ -5547,7 +5547,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/code/routes.ts:410",
     check: "Legacy raw over 100 MB -> 413.",
-    system: "crates/engine/src/api.rs:281",
+    system: "crates/engine/src/api.rs:286",
     anchor: "if size > crate::code::MAX_BLOB {",
     status: "different",
     how: "Main's legacy /api/repos/:repo/ code routes aren't GitHub's and aren't served here: web and mcp read repo's /code (RepoService POST /code/:action) directly, and REST v3 serves the GitHub routes. The check holds where the read moved, in repo's /code: a file's bytes past MAX_BLOB (100 MB) are refused by the engine from the blob's header, 413, which RepoService passes on (REST v3 answers 403 too_large).",

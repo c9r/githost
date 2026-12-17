@@ -33,6 +33,7 @@ import {
   makeWorld,
   principalSeal,
   runnerSeal,
+  serviceSeal,
   setChain,
   setMembers,
   storeRunner,
@@ -1020,3 +1021,145 @@ async function openSeal(bearer: string): Promise<OpenedClaims> {
   if (opened === undefined) throw new Error("the seal didn't open");
   return opened;
 }
+
+describe("the whole transcript (program#390)", () => {
+  async function whole(as: "person" | "agent" | "stranger" = "person") {
+    const response = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: AGENT }),
+    ).fetch("https://auth/transcripts/s1/whole", {
+      headers: {
+        Authorization: "Bearer " + (await principalSeal(as, "session")),
+      },
+    });
+    return {
+      status: response.status,
+      headers: response.headers,
+      bytes: new Uint8Array(await response.arrayBuffer()),
+    };
+  }
+
+  /** Run the agent's alarm until no assembly step is queued: how many alarms it took. */
+  async function drainWholes(): Promise<number> {
+    let alarms = 0;
+    for (;;) {
+      const queued = await inAgent(
+        (c) =>
+          c.sql
+            .exec<{ n: number }>(
+              "SELECT count(*) AS n FROM TranscriptWholeMark WHERE accountId = ?",
+              AGENT,
+            )
+            .one().n,
+      );
+      if (queued === 0) return alarms;
+      await runDurableObjectAlarm(
+        env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+      );
+      alarms++;
+      if (alarms > 50) throw new Error("assembling never settles");
+    }
+  }
+
+  it("is assembled on the queue, then served whole and byte for byte, to its readers only", async () => {
+    await world();
+    await emptyBucket();
+    const text = LINE1 + "é→" + LINE2;
+    await append(0, LINE1);
+    await append(LINE1.length, text.slice(LINE1.length), true);
+    expect((await whole("stranger")).status).toBe(404);
+    const asked = await whole();
+    expect(asked.status).toBe(202);
+    expect(JSON.parse(new TextDecoder().decode(asked.bytes))).toMatchObject({
+      ready: false,
+      done: 0,
+    });
+    await drainWholes();
+    const got = await whole("agent");
+    expect(got.status).toBe(200);
+    expect(new TextDecoder().decode(got.bytes)).toBe(text);
+    expect(got.headers.get("x-githost-transcript-from")).toBe("0");
+    expect(got.headers.get("x-githost-transcript-complete")).toBe("true");
+  });
+
+  it("past one window is an R2 multipart upload, a uniform part a step, each step within WHOLE_COST", async () => {
+    await world();
+    await emptyBucket();
+    const piece = (n: number) =>
+      ("x".repeat(Transcript.MAX_PIECE - 1) + "\n").replace(/^x/, String(n));
+    const pieces = [piece(1), piece(2), piece(3)];
+    let start = 0;
+    for (const [i, p] of pieces.entries()) {
+      await append(start, p, i === pieces.length - 1);
+      start += p.length;
+    }
+    expect((await whole()).status).toBe(202);
+    // 12 MiB in 5 MiB windows: three steps, the last one shorter.
+    await drainWholes();
+    const got = await whole();
+    expect(got.status).toBe(200);
+    expect(got.bytes.byteLength).toBe(start);
+    expect(new TextDecoder().decode(got.bytes)).toBe(pieces.join(""));
+    expect(Transcript.WHOLE_COST).toBeLessThan(64);
+    // One object of three uniform parts: a multipart upload's etag ends in its count of parts.
+    const keys = (await objects()).filter((k) => k.includes("/whole-"));
+    expect(keys).toHaveLength(1);
+    const head = await env.transcripts.head(keys[0] ?? "");
+    expect(head?.etag).toMatch(/-3$/);
+  });
+
+  it("is assembled again once the session has written more and its last is no longer fresh", async () => {
+    await world();
+    await emptyBucket();
+    await append(0, LINE1);
+    expect((await whole()).status).toBe(202);
+    await drainWholes();
+    expect((await whole()).status).toBe(200);
+    await append(LINE1.length, LINE2);
+    // Fresh: still served, as far as it went, while the session writes on.
+    const fresh = await whole();
+    expect(fresh.status).toBe(200);
+    expect(fresh.headers.get("x-githost-transcript-to")).toBe(
+      String(LINE1.length),
+    );
+    expect(fresh.headers.get("x-githost-transcript-complete")).toBe("false");
+    // Its session closes: no longer fresh enough, it's assembled again to the end.
+    await append(LINE1.length + LINE2.length, "", true);
+    expect((await whole()).status).toBe(202);
+    await drainWholes();
+    const after = await whole();
+    expect(new TextDecoder().decode(after.bytes)).toBe(LINE1 + LINE2);
+    expect(after.headers.get("x-githost-transcript-complete")).toBe("true");
+  });
+
+  it("opens to a download link's key for ten minutes, through api, and to nothing else", async () => {
+    await world();
+    await emptyBucket();
+    await append(0, LINE1, true);
+    const made = await call(
+      await principalSeal("person", "session"),
+      "POST",
+      "/transcripts/s1/whole/link",
+      null,
+    );
+    expect(made.status).toBe(201);
+    const { key, until } = made.body as { key: string; until: number };
+    expect(until - Date.now()).toBeLessThanOrEqual(Transcript.WHOLE_LINK_MS);
+    await drainWholes();
+    const linked = async (k: string) =>
+      await env.AccountDomain.getByName(
+        Account.objectName({ accountId: AGENT }),
+      ).fetch("https://auth/transcripts/s1/whole?key=" + k, {
+        headers: {
+          Authorization:
+            "Bearer " +
+            (await serviceSeal("api", "transcript-link", { anonymous: true })),
+        },
+      });
+    const got = await linked(key);
+    expect(got.status).toBe(200);
+    expect(await got.text()).toBe(LINE1);
+    // Another key, or none, opens nothing.
+    expect((await linked("x" + key)).status).toBe(404);
+    expect((await linked("")).status).toBe(404);
+  });
+});
