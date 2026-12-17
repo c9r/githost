@@ -7,10 +7,11 @@
  *
  * @example <Comment id="issuecomment-4" user={c.user} at={c.created_at} body={c.body} html={c.body_html} reactions={c.reactions} target="comment:4" canReact />
  */
-import type { ImportedFrom, Reactions as R, User } from "../../lib/collab";
+import type { ImportedFrom, Mentioned, Reactions as R, User } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
 import IdentityMark from "../IdentityMark.astro";
-import { agentPath, moment } from "../../lib/format";
+import { agentPath, moment, sessionPath } from "../../lib/format";
+import Icon from "../Icon.astro";
 import { markWords, type ReachMark } from "../../lib/reach";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
@@ -55,8 +56,10 @@ interface Props {
   /** Where it was imported from, and the repository's commit page prefix (`/<owner>/<repo>/commit/`) to
       link its commits: a line under the head says whose commit it was and why it's credited as it is. */
   imported?: { from: ImportedFrom; commits: string } | undefined;
+  /** The agents it mentions that the viewer may see heard (lib/collab.ts heardBy): a line at its foot says which have heard it, and when. */
+  heard?: Mentioned[] | undefined;
 }
-const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, actions, editing, deleting, reach = [], imported } = Astro.props;
+const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, actions, editing, deleting, reach = [], imported, heard = [] } = Astro.props;
 // Why an imported part names whom it does, after "Imported from <identity>'s commit <sha>".
 const credited = imported === undefined ? null : ({
   push: "which they pushed themselves.",
@@ -70,6 +73,10 @@ const joinOf = (i: number, n: number) => (i === 0 ? "" : i === n - 1 ? " and " :
 const editedAt = edited !== null ? ms(edited) : NaN;
 // A review that is only its verdict (no body, nothing below it) is a row, not a card with an empty
 // body: it gets a row's padding and centers its line, whether or not it has a border.
+// Who has heard it, and who hasn't yet (program#393, journeys 2 and 8): an agent by its own name.
+const shortName = (login: string) => login.slice(login.indexOf("/") + 1);
+const heardYet = heard.filter((m) => m.at !== null);
+const notYet = heard.filter((m) => m.at === null);
 const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !target;
 ---
 <div class:list={["comment-item", `comment-${variant}`, bare && "comment-bare"]}>
@@ -121,6 +128,16 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
       <slot />
       {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
     </div>}
+    {heard.length > 0 && editing === undefined && (
+      <ul class="comment-heard" aria-label="Who has heard it">
+        {heardYet.map((m) => (
+          <li class="heard-yes"><Icon name="check" /><a class="heard-who" href={agentPath(m.agent)}>{shortName(m.agent)}</a> heard it {m.session !== null ? <a href={sessionPath(m.agent, m.session)}><Time at={ms(m.at ?? "")} /></a> : <Time at={ms(m.at ?? "")} />}</li>
+        ))}
+        {notYet.map((m) => (
+          <li class="heard-not"><span class="heard-dot" aria-hidden="true"></span><a class="heard-who" href={agentPath(m.agent)}>{shortName(m.agent)}</a> hasn't heard it yet</li>
+        ))}
+      </ul>
+    )}
   </article>
 </div>
 <style>
@@ -144,6 +161,16 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   .comment-verb a.comment-reached { color: var(--fg-default); font-weight: var(--fw-medium); }
   .comment-verb a.comment-reached:hover { color: var(--fg-accent); text-decoration: underline; }
   .comment-edited { color: var(--fg-muted); }
+  /* Who has heard it: each agent's name in ink (a fact about this comment), the time muted; one not
+     heard yet keeps a dot, the line the reader looks for. Wraps as a run of short facts. */
+  .comment-heard { list-style: none; margin: 0; padding: var(--space-2) 0 0; border-top: 1px solid var(--border-muted); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-meta); color: var(--fg-muted); }
+  .comment-heard li { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 24px; }
+  .comment-heard a { color: inherit; }
+  .comment-heard a.heard-who { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; }
+  .comment-heard a:hover { color: var(--fg-accent); text-decoration: underline; }
+  .comment-heard :global(svg) { color: var(--fg-success); flex-shrink: 0; }
+  .comment-heard .heard-not { color: var(--fg-default); }
+  .heard-dot { width: 0.5rem; height: 0.5rem; border-radius: var(--radius-full); background: var(--fg-attention); flex: none; }
   .comment-imported { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .comment-imported a { color: inherit; }
   .comment-imported a:hover { color: var(--fg-accent); }
