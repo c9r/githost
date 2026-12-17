@@ -629,7 +629,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1646",
     check:
       "Pack object count against the engine class (objects in the repo plus the pack header's count over max_objects)",
-    system: "crates/engine/src/main.rs:2523",
+    system: "crates/engine/src/main.rs:2533",
     anchor: "if needs > max {",
     status: "same",
     how: "[G-git-53] ",
@@ -641,7 +641,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1756",
     check:
       "Every referenced object and tip must be in the pushed pack or a listed one (connectivity)",
-    system: "crates/engine/src/main.rs:2671",
+    system: "crates/engine/src/main.rs:2681",
     anchor: 'return Err(format!("missing object {id}").into());',
     status: "same",
     how: "[G-git-54] ",
@@ -678,7 +678,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:151",
     check:
       "Storage refusal at discovery: info/refs for receive-pack asks the owner's plan, so git shows the refusal before building a pack.",
-    system: "apps/repo/src/git/git-routes.ts:278",
+    system: "apps/repo/src/git/git-routes.ts:287",
     anchor: "async function refs(",
     status: "different",
     how: "[G-git-57] As strong, later: an owner over the plan's refusal point is refused at receive start (the Tenant's reserve) before anything is stored, rather than at info/refs discovery; git builds and begins sending the pack before it hears. Fails closed.",
@@ -1002,7 +1002,7 @@ const IMPORTS: readonly Row[] = [
     main: "crates/engine/src/main.rs:2555",
     check:
       "A bundle may name at most 5,000 refs: the engine checks and so does the gateway.",
-    system: "crates/engine/src/main.rs:3968",
+    system: "crates/engine/src/main.rs:3978",
     anchor: "if refs.len() == MAX_REF_UPDATES {",
     status: "same",
     how: "[G-import-19] I1 fixed.",
@@ -1014,7 +1014,7 @@ const IMPORTS: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:2496",
     check: "Each bundle header line is at most 8 KiB.",
-    system: "crates/engine/src/main.rs:3864",
+    system: "crates/engine/src/main.rs:3874",
     anchor: "const MAX_BUNDLE_LINE: u64 = 8 << 10;",
     status: "same",
     how: "[G-import-20] I7 fixed.",
@@ -1026,7 +1026,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "crates/engine/src/main.rs:2523",
     check: "The engine reads only an object under its own repo's prefix.",
-    system: "crates/engine/src/main.rs:3927",
+    system: "crates/engine/src/main.rs:3937",
     anchor:
       "if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {",
     status: "same",
@@ -1039,7 +1039,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/internal.ts:69",
     check:
       "The egress read of `/internal/imports` checks the token scope, `validImportObject`, and that the prefix is the token's own or granted.",
-    system: "apps/engine/src/egress.ts:168",
+    system: "apps/engine/src/egress.ts:172",
     anchor: "(c.repo !== undefined && scope.w !== c.repo) ||",
     status: "same",
     how: "[G-import-22] ",
