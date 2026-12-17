@@ -28,10 +28,10 @@ const called = (u: User) => (u.type === "Bot" ? agentShown(u.login, u.agent_owne
 <div class="asked">
   <p class="asked-q ink-links">You asked {agents.map((a, i) => <>{i > 0 && (i === agents.length - 1 ? " and " : ", ")}{called(a.agent)}</>)} on <a href={`${href}#issuecomment-${asked.commentId}`}>{title ?? `#${asked.issue}`}</a>, <Time at={asked.at} />{asked.words !== "" && <>: <q>{asked.words}</q></>}</p>
   <ul class="asked-a">
-    {agents.map(({ agent, since, run }) => { const why = since === null ? notNowWords(called(agent), run) : undefined; const again = run.kind === "over" ? restart?.(agent) : undefined; return (
+    {agents.map(({ agent, since, run }) => { const why = since === null ? notNowWords("It", run) : undefined; const again = run.kind === "over" ? restart?.(agent) : undefined; return (
       <li>
         <span>{since === null
-          ? <><a href={accountPath(agent.login, "agent")}>{called(agent)}</a> hasn't said anything since.{run.kind === "over" && why !== undefined && <> {why.charAt(0).toUpperCase() + why.slice(1)} <Time at={run.at} />{run.detail !== undefined && <> ({run.detail})</>}, so it hasn't heard you.{again !== undefined && <> <a href={again}>Restart it</a>.</>}</>}{run.kind === "waiting" && <> It's asleep until <Time at={run.until} />, and hears you then.</>}</>
+          ? <><a href={accountPath(agent.login, "agent")}>{called(agent)}</a> hasn't said anything since.{run.kind === "over" && why !== undefined && <> {why} <Time at={run.at} />{run.detail !== undefined && <> ({run.detail})</>}, so it hasn't heard you.{again !== undefined && <> <a href={again}>Restart it</a>.</>}</>}{run.kind === "waiting" && <> It's asleep until <Time at={run.until} />, and hears you then.</>}</>
           : <><a href={accountPath(agent.login, "agent")}>{called(agent)}</a> has said what it's on since, <Time at={since.at} />: <q>{firstWords(since.text)}</q></>}</span>
       </li>
     ); })}
