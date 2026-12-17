@@ -181,7 +181,7 @@ export async function findDeployment(
     environment: t.host,
     per_page: "1",
   });
-  const found = await call(t, "GET", `/deployments?${q}`);
+  const found = await call(t, "GET", `/deployments?${q.toString()}`);
   if (found.status !== 200) return undefined;
   try {
     const v: unknown = JSON.parse(found.text);

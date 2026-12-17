@@ -128,11 +128,12 @@ void describe("startDeployment and endDeployment", () => {
       description: "it broke",
       environment_url: "https://example.test",
     });
-    const headers = seen[0]?.headers;
-    assert.equal(headers?.get("authorization"), "Bearer tok");
+    const first = seen.at(0);
+    assert.ok(first !== undefined);
+    assert.equal(first.headers.get("authorization"), "Bearer tok");
     assert.equal(
-      headers?.get("content-length"),
-      String(Buffer.byteLength(JSON.stringify(seen[0]?.body))),
+      first.headers.get("content-length"),
+      String(Buffer.byteLength(JSON.stringify(first.body))),
     );
   });
 
