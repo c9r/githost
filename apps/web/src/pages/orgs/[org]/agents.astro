@@ -1,14 +1,16 @@
 ---
 // An org's agents (/orgs/<org>/agents): the org's Bot accounts, managed by its owners: list,
 // create (`?new=1`; its first token is shown once, in this response), revoke and restore, the same
-// panel as your own agents (AgentsPanel). Members see the list read-only; anyone else gets a 404.
+// panel as your own agents (AgentsPanel). Members see the list read-only; anyone else gets a 404,
+// and one in the org whom auth refuses the list (an org's agent) a 403 that says so.
 // On the org's Account's agents (auth, through lib/account/agents.ts), after readOrg (who you are
 // in it); auth decides who may manage them.
 import AgentsPanel from "../../../components/AgentsPanel.astro";
 import Button from "../../../components/Button.astro";
 import Flash from "../../../components/Flash.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
-import { agentsAction, listOwned, type ShownToken } from "../../../lib/account/agents";
+import { HttpError } from "@githost/lib/http-error";
+import { agentsAction, listOwned, type AgentsPage, type ShownToken } from "../../../lib/account/agents";
 import { readOrg } from "../../../lib/account/orgs";
 import { exactly, keyAt, keyLinks, keyQuery, nameKey } from "../../../lib/paging";
 import { orgAgentsPath, settingsPath } from "../../../lib/format";
@@ -34,12 +36,23 @@ if (Astro.request.method === "POST") {
 }
 
 const at = keyAt(Astro.url, nameKey);
-const agents = await listOwned(services, o, at.after, { stats: true });
+// auth decides who sees an org's agents; one of the org's own agents can be in the org and still
+// refused (walker, with a wide grant). That's a refusal, said as one, never a 500.
+let agents: AgentsPage;
+let refused = false;
+try {
+  agents = await listOwned(services, o, at.after, { stats: true });
+} catch (e) {
+  if (!(e instanceof HttpError) || e.status !== 403) throw e;
+  Astro.response.status = 403;
+  agents = { items: [], next: null, total: 0 };
+  refused = true;
+}
 const links = keyLinks(Astro.url, at, agents.next);
 const q = Astro.url.searchParams;
 const showForm = owner && (q.get("new") === "1" || formError !== null);
 const note = flash(Astro.url);
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents", count: t.key === "agents" ? exactly(agents.total) : null }));
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "agents", count: t.key === "agents" && !refused ? exactly(agents.total) : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Agents · ${o.login}`} tabs={tabs}>
   <div class="stack-lg">
@@ -52,6 +65,9 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
       {owner && !showForm && <Button variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
     </div>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    {refused ? (
+      <p>{o.login}'s agents are shown to its people, and githost refused this list to you. The agents you answer for are on <a href="/agents">Agents</a>.</p>
+    ) : (
     <AgentsPanel
       agents={agents.items}
       total={exactly(agents.total)}
@@ -70,6 +86,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
       confirmLogin={q.get("login")}
       empty={owner ? `No agents yet. Create one per job ${o.login} runs (reviewing, deploying, triage), so each has its own tokens and history.` : `${o.login} has no agents yet.`}
     />
+    )}
   </div>
 </ProfileLayout>
 <style>

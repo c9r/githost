@@ -1958,13 +1958,21 @@ async function requireOwnerReader(
   if (AccountOps.isSelf(access)) return "self";
   const { context } = access;
   const principal = AccountOps.principalOf(access);
-  // A person, by hand or through their connector, which acts as them.
-  if (
-    context.entity.type !== "Organization" ||
-    principal === undefined ||
-    principal.kind === "agent"
-  )
+  if (context.entity.type !== "Organization" || principal === undefined)
     throw forbidden();
+  // The organization's own agent, where its grant has agents (only ever "write") and hasn't ended, or
+  // it has no grant: it may see its colleagues as a member does, and starts none it isn't above.
+  if (principal.kind === "agent") {
+    if (principal.owner !== context.entity.accountId) throw forbidden();
+    const { covers } = await grantAt(access, principal.id);
+    const reaches =
+      covers === null ||
+      (covers.scopes["agents"] === "write" &&
+        (covers.expiresAt === null || covers.expiresAt > Date.now()));
+    if (!reaches) throw forbidden();
+    return { owner: false, member: false };
+  }
+  // A person, by hand or through their connector, which acts as them.
   const standing = await AccountOps.orgStandingOf(
     access,
     context.entity.accountId,
@@ -1974,7 +1982,7 @@ async function requireOwnerReader(
   return standing;
 }
 
-/** Who reads an owner's agents: the owner itself, or a member of its organization, and whether an owner. */
+/** Who reads an owner's agents: the owner itself, a member of its organization (and whether an owner), or one of its agents (neither). */
 type OwnerReader =
   | "self"
   | { readonly owner: boolean; readonly member: boolean };

@@ -1375,6 +1375,26 @@ describe("the runners a token registered", () => {
   });
 });
 
+describe("an organization's agents, listed", () => {
+  it("are shown to its members and to its own agents whose grant reaches agents; nobody else", async () => {
+    const maker = await signedIn("person");
+    const reads = await makeAgent(maker, "walker", {
+      ...GRANT,
+      scopes: { contents: "read", agents: "write" },
+    });
+    const plain = await makeAgent(maker, "deployer");
+    const listed = async (seal: string) =>
+      (await call(ACCOUNTS.org, seal, "GET", "/agents")).status;
+    expect(await listed(maker)).toBe(200);
+    // One of its own agents with agents in its grant reads it as a member does (walker, on
+    // /orgs/<org>/agents); one without is refused.
+    expect(await listed(await sealFor(reads.id, reads.token))).toBe(200);
+    expect(await listed(await sealFor(plain.id, plain.token))).toBe(403);
+    // Someone who isn't in the organization.
+    expect(await listed(await signedIn("stranger"))).toBe(403);
+  });
+});
+
 describe("an organization's agent's budget", () => {
   it("is its owners' to read and fund, in its chain or not, and nobody's who left", async () => {
     const maker = await signedIn("person");
