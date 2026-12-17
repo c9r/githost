@@ -122,6 +122,26 @@ void describe("threads", () => {
     assert.equal("watch" in t, false);
     assert.equal("retired_mention" in t, false);
   });
+  void it("answers a build's thread with no API url, as GitHub answers a CheckSuite's", () => {
+    const t = threadShape(
+      {
+        ...thread,
+        subject: {
+          type: "CheckSuite",
+          title: "CI workflow run failed for main branch",
+          url: "/repos/42/actions/runs/5",
+        },
+        reason: "ci_activity",
+      },
+      { origin: ORIGIN, repository, people: lookup },
+    );
+    assert.deepEqual(t.subject, {
+      title: "CI workflow run failed for main branch",
+      url: null,
+      latest_comment_url: null,
+      type: "CheckSuite",
+    });
+  });
   void it("leaves out names it wasn't given, and carries a message, a watch and a retired mention", () => {
     const t = threadShape(
       {
