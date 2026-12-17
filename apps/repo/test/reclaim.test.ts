@@ -408,7 +408,10 @@ describe("reclaim", () => {
       // The branch is deleted: its old tip is kept, and no clone may be streamed the packs now.
       move(c, "refs/heads/topic", oid(3), "0".repeat(40), true);
       const listed = PacksSql.select(c.sql);
-      expect(listed.map((p) => p.stray)).toEqual([["moved"], ["moved"]]);
+      expect(listed.map((p) => p.stray)).toEqual([
+        ["moved:" + oid(3)],
+        ["moved:" + oid(3)],
+      ]);
       // A read by id still may be given the merge, which main reaches.
       expect(ReadableOps.readableFor(c, [merge])).toEqual({
         reach,
@@ -435,8 +438,8 @@ describe("reclaim", () => {
     expect(expired.status).toBe(202);
     await inRepo(9262, (c) => {
       expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([
-        ["moved", "unknown"],
-        ["moved", "unknown"],
+        ["moved:" + oid(3), "unknown"],
+        ["moved:" + oid(3), "unknown"],
       ]);
       expect(ReadableOps.readableFor(c, [merge])).toEqual({
         reach,
@@ -489,7 +492,9 @@ describe("reclaim", () => {
         );
       });
       // Before any scan, a deletion's mark leaves the pack readable by id.
-      expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([["moved"]]);
+      expect(PacksSql.select(c.sql).map((p) => p.stray)).toEqual([
+        ["moved:" + tip],
+      ]);
       expect(PacksSql.selectReadable(c.sql).fresh).toEqual([p0]);
       const [kept] = c.sql
         .exec<{ seq: number }>("SELECT seq FROM kept_tips")

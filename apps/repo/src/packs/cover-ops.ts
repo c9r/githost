@@ -38,12 +38,7 @@ import {
   type PackJobReport,
   type PartedPack,
 } from "@githost/engine/contract";
-import {
-  PART0_BYTES,
-  PARTS_MAX,
-  PARTS_PLANNED,
-  PART_MAX_BYTES,
-} from "@githost/engine/flights";
+import { PART0_BYTES, PARTS_MAX, PARTS_PLANNED } from "@githost/engine/flights";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -56,7 +51,12 @@ import type * as Repo from "../repo/repo.ts";
 import * as CoverSql from "./cover-sql.ts";
 import { JOB_DEADLINE_MS } from "./jobs.ts";
 import * as PacksSql from "./packs-sql.ts";
-import { MAX_STREAM_PACKS, objectsOf, planStream } from "./plan.ts";
+import {
+  MAX_STREAM_PACKS,
+  objectsOf,
+  planStream,
+  reheadDeclined,
+} from "./plan.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 
 /** packs/cover: start the cover job `jobId` that ask recorded. */
@@ -108,6 +108,17 @@ const REBASE_AFTER_MS = 30 * 60_000;
  */
 const CLONE_PREFIXES: readonly string[] = ["refs/heads/", "refs/tags/"];
 
+/**
+ * The refs a re-headed whole cover answers to: every one, since it holds whatever any visible pack
+ * does, which pull and review refs reach too (rev-auth). Wider than what's advertised (review refs
+ * aren't), so it only ever checks more: a move away of one is checked against every advertised tip.
+ */
+const EVERY_REF: readonly string[] = [""];
+
+/** The refs whose moves away `cover` must answer to. */
+const prefixesOf = (cover: CoverSql.Cover): readonly string[] =>
+  cover.reheaded ? EVERY_REF : CLONE_PREFIXES;
+
 /** A roots line: an oid and a newline (reclaim's ROOT_LINE). */
 const ROOT_LINE = 41;
 
@@ -121,12 +132,13 @@ const COVER_PARTS = 16;
 /** The least a whole cover's part is: the engine's own floor for a flight's (flight.rs part_size). */
 const COVER_PART_MIN = 8 << 20;
 
-/** A whole cover's part size, for an estimate of `bytes` (the live packs it's built from). */
+/**
+ * A whole cover's part size, for an estimate of `bytes` (the live packs it's built from): with no
+ * cap, so a cover of any size is about COVER_PARTS parts, each past 64 MiB a multipart object
+ * (flight-bounds.ts PIECE_BYTES).
+ */
 function coverPartSize(bytes: number): number {
-  return Math.min(
-    PART_MAX_BYTES,
-    Math.max(COVER_PART_MIN, Math.ceil(bytes / COVER_PARTS)),
-  );
+  return Math.max(COVER_PART_MIN, Math.ceil(bytes / COVER_PARTS));
 }
 
 /** A cover that's ready: its count and length known. */
@@ -228,11 +240,10 @@ function restCovered(
     );
     return undefined;
   }
-  const live = new Set(packs.map((p) => p.key));
-  const gone = cover.packs.find((k) => !live.has(k));
+  const gone = sourceLost(cover, packs);
   const moved =
     gone === undefined
-      ? RefsSql.movedAwaySince(sql, checkedThrough(cover), CLONE_PREFIXES)
+      ? RefsSql.movedAwaySince(sql, checkedThrough(cover), prefixesOf(cover))
       : undefined;
   // Suspended while its reach check runs (refsMoved): never served unsure, and not dropped either.
   if (gone === undefined && moved !== undefined && cover.checkingSeq !== null)
@@ -242,7 +253,7 @@ function restCovered(
       sql,
       cover,
       gone !== undefined
-        ? `a pack it was built from (${gone}) left the list`
+        ? gone
         : `a ref moved away from what it holds: ${moved?.ref ?? "?"} ${moved?.how ?? "moved"}`,
       now,
     );
@@ -267,6 +278,25 @@ function restCovered(
     return undefined;
   }
   return { base, rest: cover, since: stream.packs };
+}
+
+/**
+ * Why `cover` no longer holds what it did when asked for, as far as its packs say: one it was built
+ * from left the list, or, re-headed, one it copied is hidden now (a removal's: what only unadvertised
+ * refs reach, perhaps a secret), which drops it, never suspends it (rev-auth). Undefined: neither.
+ */
+function sourceLost(
+  cover: CoverSql.Cover,
+  packs: readonly PacksSql.Val[],
+): string | undefined {
+  const listed = new Map(packs.map((p) => [p.key, p]));
+  for (const k of cover.packs) {
+    const p = listed.get(k);
+    if (p === undefined) return `a pack it was built from (${k}) left the list`;
+    if (cover.reheaded && p.hidden)
+      return `a pack it was re-headed from (${k}) is hidden`;
+  }
+  return undefined;
 }
 
 /** A cover's concat plan: the grant, the keys, the summed count and the length. */
@@ -375,7 +405,7 @@ function ask(
     // following it started before the move, as any clone in progress did.
     if (
       cover === undefined ||
-      RefsSql.movedAwaySince(context.sql, cover.logSeq, CLONE_PREFIXES) !==
+      RefsSql.movedAwaySince(context.sql, cover.logSeq, prefixesOf(cover)) !==
         undefined
     )
       return { jobId: asked.jobId, waits: false, flight: undefined };
@@ -424,20 +454,46 @@ function askIn(context: Repo.Context, now: number): Asked | undefined {
     ),
   ];
   if (heads.length === 0) return undefined;
+  // With no base, a whole cover: re-headed from the visible packs when they're clean, so its first
+  // byte waits for their indexes rather than a count of every object (program cover-flight.md).
+  const declined = base === undefined ? reheadWhy(sql, packs) : "a base serves";
+  const visible = packs.filter((p) => !p.hidden);
+  const reheaded = declined === undefined;
+  if (base === undefined && declined !== undefined)
+    console.info(`packs: whole cover counted, not re-headed: ${declined}`);
   const flightSize =
     base === undefined
       ? coverPartSize(
-          packsFor(context, heads, packs).reduce((n, p) => n + p.bytes, 0),
+          (reheaded ? visible : packsFor(context, heads, packs)).reduce(
+            (n, p) => n + p.bytes,
+            0,
+          ),
         )
       : null;
-  const cover = insert(context, packs, now, heads, {
+  const cover = insert(context, reheaded ? visible : packs, now, heads, {
     kind: "rest",
     ref: null,
     tip: null,
     baseId: base?.id ?? null,
     flightSize,
+    reheaded,
   });
   return askedOf(cover, base);
+}
+
+/**
+ * Why the next whole cover isn't re-headed (plan.ts reheadDeclined), or undefined. Nor after a
+ * re-head that failed, so a cover the engine can't re-head (an index missing from R2) is counted
+ * next rather than failing again on every clone.
+ */
+function reheadWhy(
+  sql: SqlStorage,
+  packs: readonly PacksSql.Val[],
+): string | undefined {
+  const last = CoverSql.selectPrevious(sql, "rest", Number.MAX_SAFE_INTEGER);
+  if (last?.reheaded === true && last.state === "failed")
+    return `the last re-head failed: ${last.error ?? "?"}`;
+  return reheadDeclined(packs);
 }
 
 /**
@@ -480,7 +536,7 @@ function suspend(
   const rows = RefsSql.movedAwayRows(
     sql,
     checkedThrough(rest),
-    CLONE_PREFIXES,
+    prefixesOf(rest),
     MAX_REACH + 1,
   );
   const [first] = rows;
@@ -525,17 +581,22 @@ async function reach(
     const rows = RefsSql.movedAwayRows(
       sql,
       checkedThrough(rest),
-      CLONE_PREFIXES,
+      prefixesOf(rest),
       MAX_REACH,
     ).filter((r) => r.seq <= through);
+    // Re-headed, what the advertised refs reach (rev-auth): no unadvertised ref vouches for anything.
+    // Nor a pull's head, read from the pulls table, which moves or is let go with no ref write, so
+    // no ref_log row would ever ask again (plat-mainfix's 97, the same subset).
     const tips = [
       ...new Set(
         GitSql.selectAdvertised(
           sql,
           context.entity.repoId,
-          CLONE_PREFIXES,
+          rest.reheaded ? undefined : CLONE_PREFIXES,
           false,
-        ).map((r) => r.oid),
+        )
+          .filter((r) => !r.name.startsWith("refs/pull/"))
+          .map((r) => r.oid),
       ),
     ];
     return { rows, tips, through, packs: PacksSql.select(sql) };
@@ -615,6 +676,7 @@ function askBase(
     tip,
     baseId: null,
     flightSize: null,
+    reheaded: false,
   }).jobId;
 }
 
@@ -645,6 +707,7 @@ function insert(
     readonly tip: string | null;
     readonly baseId: number | null;
     readonly flightSize: number | null;
+    readonly reheaded: boolean;
   },
 ): CoverSql.Cover {
   const { sql, entity } = context;
@@ -717,6 +780,24 @@ async function start(
       "a job's roots",
       now + JOB_DEADLINE_MS,
     );
+    // Re-headed, the packs it copies, as they're listed now: one gone or hidden since the ask fails
+    // it, and the next clone asks again.
+    const listed = new Map(
+      cover.reheaded ? PacksSql.select(sql).map((p) => [p.key, p]) : [],
+    );
+    const sources = cover.reheaded ? cover.packs.map((k) => listed.get(k)) : [];
+    const usable = sources.filter(
+      (p): p is PacksSql.Val => p !== undefined && !p.hidden,
+    );
+    if (usable.length !== sources.length) {
+      fail(
+        sql,
+        cover,
+        "a pack it was to be re-headed from left the list or was hidden",
+        now,
+      );
+      return undefined;
+    }
     // Built as a flight, its parts are its key's; the job's own key is where a pack of it would be.
     const job: Job = {
       kind: "cover",
@@ -724,14 +805,33 @@ async function start(
       key: cover.flightSize === null ? cover.key : cover.key + ".pack",
       ...(cover.flightSize === null
         ? {}
-        : { flight: { prefix: cover.key, size: cover.flightSize } }),
+        : {
+            flight: {
+              prefix: cover.key,
+              size: cover.flightSize,
+              ...(cover.reheaded
+                ? {
+                    sources: usable.map((p) => ({
+                      key: p.key,
+                      bytes: p.bytes,
+                    })),
+                  }
+                : {}),
+            },
+          }),
       ...(cover.kind === "base" ? { index: true as const } : {}),
       ...(base?.tip == null
         ? {}
         : { beyond: { key: base.key, tip: base.tip } }),
     };
-    // Not the hidden packs, unless a head may reach into one (readable-ops.ts packsFor).
-    return { cover, heads, job, packs: packsFor(context, heads) };
+    // Not the hidden packs, unless a head may reach into one (readable-ops.ts packsFor). Re-headed,
+    // exactly the packs it copies.
+    return {
+      cover,
+      heads,
+      job,
+      packs: cover.reheaded ? usable : packsFor(context, heads),
+    };
   });
   if (started === undefined) {
     wake(message.jobId);
@@ -860,6 +960,14 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
         fail(sql, cover, `its ref moved away: ${cover.ref}`, now);
         return true;
       }
+    }
+    // Re-headed, a pack it copied hidden or gone while it was built: it may hold what was removed.
+    const lost = cover.reheaded
+      ? sourceLost(cover, PacksSql.select(sql))
+      : undefined;
+    if (lost !== undefined) {
+      fail(sql, cover, lost, now);
+      return true;
     }
     const before = CoverSql.selectCoverReady(sql, cover.kind);
     if (before !== undefined)
@@ -1117,6 +1225,13 @@ function replaced(
     if (cover === undefined) continue;
     const taken = cover.packs.filter((k) => merged.has(k)).length;
     if (taken === 0) continue;
+    // Re-headed, it holds every object its packs did, and a rewrite leaves out what nothing reaches
+    // (perhaps a removed secret): dropped, whichever this was. Another is seconds to re-head.
+    if (cover.reheaded) {
+      drop(sql, cover, "a pack it was re-headed from was replaced", now);
+      if (cover.state !== "ready") queueMicrotask(() => wake(cover.jobId));
+      continue;
+    }
     if (taken < merged.size && cover.kind === "rest") {
       drop(sql, cover, "a repack merged some of its packs with others", now);
       if (cover.state !== "ready") queueMicrotask(() => wake(cover.jobId));
