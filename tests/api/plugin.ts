@@ -374,7 +374,7 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "plugin: a message sent with MCP send reaches the recipient's session whole, labeled as its sender's",
     async () => {
-      // A person, two of her agents (one root), and an outsider.
+      // A person, two of her agents (one root), an outsider, and a login nobody has.
       const ada = await t.mk("pl-ada", "user");
       // Her agents' logins are `ada…/name` (scoped agents); the first token comes with each.
       const agent = async (bare: string, grant?: unknown) => {
@@ -391,6 +391,7 @@ export async function run(t: Helpers): Promise<void> {
       const lead = await agent(`pl-lead-${R}`);
       const worker = await agent(`pl-worker-${R}`);
       const outsider = await t.mk("pl-out", "user");
+      const nobody = `pl-nobody-${R}`;
       const from = await session(t.BASE, lead.token);
       const to = await session(t.BASE, worker.token);
       try {
@@ -398,21 +399,22 @@ export async function run(t: Helpers): Promise<void> {
           "Rebase on main first.\n\n    pnpm gate --only plugin\nThen land.";
         const r = await from.client.callTool({
           name: "send",
-          arguments: { to: [worker.name, outsider.name], text },
+          arguments: { to: [worker.name, outsider.name, nobody], text },
         });
         const out = r.structuredContent as {
           sent: { to: string; id: string }[];
           refused?: { to: string; status: number }[];
         };
-        assert.equal(r.isError, undefined, "sent to one of two");
+        // Anyone may message anyone (githost#105): the outsider too; only a login nobody has is 404.
+        assert.equal(r.isError, undefined, "sent to two of three");
         assert.deepEqual(
           out.sent.map((x) => x.to),
-          [worker.name],
+          [worker.name, outsider.name],
         );
         assert.match(out.sent[0]?.id ?? "", /^[0-9a-f]{16}$/);
         assert.deepEqual(
           out.refused?.map((x) => [x.to, x.status]),
-          [[outsider.name, 404]],
+          [[nobody, 404]],
         );
         await ok(
           "POST",
