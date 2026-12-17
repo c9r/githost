@@ -16,7 +16,7 @@
 //
 // Every fault ends the stream in an error, which git's Worker says on band 3 ("cut short; fetch
 // again"): a part missing, a length other than planned, a total or trailer that doesn't add up, a
-// failed build, the follow lost, or past FOLLOW_CAP_MS. Never a short pack that looks whole.
+// failed build, the follow lost, or past FOLLOW_CAP_MS waiting on the build. Never a short pack that looks whole.
 import type {
   R2Bucket,
   R2ObjectBody,
@@ -230,6 +230,9 @@ interface Alive {
  */
 export const KEEPALIVE_MS = 5_000;
 
+/** How much of a part is left to relay when the next part's GET starts. */
+export const PREFETCH_BYTES = 8 * 1024 * 1024;
+
 interface End {
   total: number;
   trailer: string;
@@ -249,7 +252,12 @@ async function* follow(
   const now = f.now ?? Date.now;
   const sleep =
     f.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const until = now() + FOLLOW_CAP_MS;
+  /**
+   * Time spent waiting on the build, in take(): FOLLOW_CAP_MS bounds it, never the relay. A client
+   * that reads a big pack slowly takes as long as it takes; only the wait for parts the build hasn't
+   * stored yet is the build's, and an event already sent answers at once, adding nothing.
+   */
+  let waited = 0;
   if (!ownPrefix(f.repo, f.prefix))
     throw new FollowError(
       `the pack's parts aren't this repository's (${f.prefix})`,
@@ -289,7 +297,16 @@ async function* follow(
 
   /** One event: from the follow, opened again when it's cut, or from R2 once it's unknown. */
   const take = async (): Promise<Event> => {
-    if (now() > until)
+    const t0 = now();
+    try {
+      return await event();
+    } finally {
+      waited += now() - t0;
+    }
+  };
+
+  const event = async (): Promise<Event> => {
+    if (waited > FOLLOW_CAP_MS)
       throw new FollowError(
         `the pack took longer than ${String(FOLLOW_CAP_MS / 60_000)} minutes to build`,
       );
@@ -363,7 +380,7 @@ async function* follow(
     return get(n);
   };
 
-  /** The next part's GET, started while this one relays, so a part costs no round trip. */
+  /** The next part's GET, started near this one's end (PREFETCH_BYTES), so a part costs no round trip. */
   const prefetch = (): void => {
     const n = next + 1;
     if (ahead !== undefined || n > stored) return;
@@ -436,7 +453,6 @@ async function* follow(
           trailer: meta.trailer,
           parts: next + 1,
         };
-      prefetch();
       const planned = flightPartSize(f.plan, next);
       if (got.size !== planned) {
         // Only the last part runs short of its plan: relayed once the end says it is the last.
@@ -473,6 +489,11 @@ async function* follow(
           read += chunk.byteLength;
           if (read > got.size)
             throw new FollowError(`part ${String(next)} runs past its length`);
+          // The next part's GET once this one is nearly relayed, if it's known stored by then: its
+          // round trip hidden behind the last PREFETCH_BYTES, never a body left unread while a slow
+          // client takes this one. Events are read only as parts are needed, so that's seldom (the
+          // end known, a reopen); otherwise the next part costs one round trip, which is all.
+          if (got.size - read <= PREFETCH_BYTES) prefetch();
           counted(chunk);
           yield chunk;
         }
