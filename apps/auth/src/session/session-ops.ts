@@ -1156,6 +1156,10 @@ async function startAs(
       });
     renewed = live;
   } else {
+    // Asleep only for want of budget, and funded since (requireRunnable refused it otherwise): it's
+    // woken where it stopped, with its memory, rather than refused as busy (githost#126).
+    if (live !== undefined && Session.waitsOnBudget(live))
+      return await wakeFunded(access, live, by);
     if (live !== undefined) throw busy();
     resumes = resumable(sql, accountId, body);
   }
@@ -1818,6 +1822,21 @@ function requireUnspent(
         : " (it handed " + Budget.usd(state.allotted) + " to agents it made)") +
       ": fund it first",
   });
+}
+
+/** A start on a session asleep for want of budget, funded since: its wake, and the session. */
+async function wakeFunded(
+  access: Account.ContextAccess,
+  live: Session.Val,
+  by: Pick<Principal, "id" | "login">,
+): Promise<Session.Started> {
+  await enqueueWake(access, live, by);
+  const woken = SessionSql.select(access.context.sql, live) ?? live;
+  return {
+    ...Session.viewOf(woken),
+    pending: pendingOf(access.context, live),
+    again: false,
+  };
 }
 
 const busy = (): HttpError =>
@@ -2888,6 +2907,7 @@ async function tellWakeRefused(
 async function tellWaiting(
   access: Account.ContextAccess,
   agent: Account.BotDef,
+  until: number,
   now: number,
 ): Promise<void> {
   await tellMaker(
@@ -2897,6 +2917,11 @@ async function tellWaiting(
       " is waiting for its owner's Claude usage limit to reset, and carries on by itself then",
     "waiting",
     now,
+    // Every agent waiting on the same reset: one line for them all.
+    {
+      incident: "claude-limit:" + String(until),
+      many: "{n} of your agents are waiting for their owner's Claude usage limit to reset, and carry on by themselves then",
+    },
   );
 }
 
@@ -3043,6 +3068,19 @@ async function runnerDisk(
   );
 }
 
+/**
+ * One cause that many agents' notices share, and how its one line reads for more than one
+ * (`{n}`): a person's Inbox folds them into one thread (threads-sql.ts foldNotice), so thirty agents a
+ * lost machine stopped are one line, not thirty (program#393 journey 6). An agent hears each its own.
+ */
+interface Fold {
+  readonly incident: string;
+  readonly many: string;
+}
+
+/** The page a folded line opens: the person's agents, where each one's state is. */
+const AGENTS_PAGE = "/agents";
+
 /** One delivery to whoever made the agent, about where it stands (1); a failure is logged. */
 async function tellMaker(
   access: RunnerAccess,
@@ -3050,13 +3088,14 @@ async function tellMaker(
   title: string,
   kind: string,
   now: number,
+  fold?: Fold,
 ): Promise<void> {
   const to = AgentsSql.selectTree(
     access.context.sql,
     agent.accountId,
   )?.creatorId;
   if (to === undefined) return;
-  await tellAbout(access, agent, to, title, kind, now);
+  await tellAbout(access, agent, to, title, kind, now, fold);
 }
 
 /** What tellAbout says that asks nothing of a person: it reaches them as information. */
@@ -3085,6 +3124,7 @@ async function tellAbout(
   title: string,
   kind: string,
   now: number,
+  fold?: Fold,
 ): Promise<void> {
   const { context } = access;
   const toAgent = isAgentId(to);
@@ -3103,11 +3143,16 @@ async function tellAbout(
       {
         event: kind + ":" + String(agent.accountId) + ":" + String(now),
         repo: null,
-        subject: {
-          type: toAgent ? "Session" : "AccountNotice",
-          title,
-          url,
-        },
+        subject:
+          toAgent || fold === undefined
+            ? { type: toAgent ? "Session" : "AccountNotice", title, url }
+            : {
+                type: "AccountNotice",
+                id: fold.incident,
+                title,
+                url,
+                many: { title: fold.many, url: AGENTS_PAGE },
+              },
         // A failure is ready for the person who answers for it; being back at work, or waiting on
         // a limit it carries on from by itself, is only for their information (program#393).
         reason: toAgent || INFORMATION.has(kind) ? "state_change" : "account",
@@ -3484,6 +3529,13 @@ async function sessionMoved(
         ),
       "ended",
       now,
+      // One runner's report that ended several sessions at once: their maker hears one line.
+      moment.why === "runner-lost" && body.incident !== undefined
+        ? {
+            incident: body.incident,
+            many: "{n} of your agents stopped at once, without being asked: their machine ended them",
+          }
+        : undefined,
     );
   if (moved?.state !== "asleep") return;
   if (body.why !== null) {
@@ -3493,7 +3545,7 @@ async function sessionMoved(
   }
   // Each time a wait begins: at most once a reset, since it must have run since the last.
   if (until !== null && session.waitsUntil === null)
-    await tellWaiting(access, context.entity, now);
+    await tellWaiting(access, context.entity, until, now);
   // Asleep: whatever take its plugin held is dead. Its Inbox ends it and judges a wake now.
   try {
     const token = await signService({

@@ -2758,6 +2758,80 @@ describe("moves", () => {
   });
 });
 
+describe("a turn the model proxy refused for a spent budget (githost#126)", () => {
+  const refusedWhy =
+    "failed: its last turn failed: API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+
+  it("reads as waiting on funds, and funding it resumes it where it stopped", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // The proxy refused with a little headroom left, so the budget never read as spent.
+    await move(moveOf(id, 2, "asleep", { why: refusedWhy }));
+    expect(await newest()).toMatchObject({
+      state: "asleep",
+      wakeRefused: refusedWhy,
+    });
+    const told = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter((s) =>
+        JSON.stringify(s.body).includes("Budget: funded"),
+      );
+    const before = (await told()).length;
+    const funded = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(funded.body).toMatchObject({ resumed: true });
+    // Its tell is what wakes it, from the agent's queue.
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await told()).length).toBeGreaterThan(before);
+  });
+
+  it("put to sleep plainly with less left than a call may have (githostd's hold), funding resumes it", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // A cent left: under what the proxy lets a call have, and not yet read as spent.
+    await inAccount(AGENT, (context) => {
+      const now = Date.now();
+    });
+    await move(moveOf(id, 2, "asleep"));
+    const funded = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(funded.body).toMatchObject({ resumed: true });
+    // Funded again with plenty left, it's not waiting on budget: nothing to resume.
+    const more = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(more.body).toMatchObject({ resumed: false });
+  });
+
+  it("started again once funded, wakes the same session rather than answering busy", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await move(moveOf(id, 2, "asleep", { why: refusedWhy }));
+    const queued = (await jobs()).length;
+    const again = await start({ message: "Carry on." });
+    expect(again.status, JSON.stringify(again.body)).toBe(202);
+    expect(again.body).toMatchObject({ id, again: false, wokenBy: 101 });
+    const woken = (await jobs()).slice(queued);
+    expect(woken).toMatchObject([{ spec: { kind: "wake", session: id } }]);
+  });
+});
+
 describe("a wake its runner refused", () => {
   it("isn't the session going to sleep: the Inbox isn't told, so its wakes keep their backoff", async () => {
     await world();

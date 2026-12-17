@@ -117,6 +117,10 @@ function subjectOf(v: unknown): Inbox.Subject | undefined {
   const path = optional(v.path, isStr);
   const id = optional(v.id, isStr);
   if (!number.ok || !path.ok || !id.ok) return undefined;
+  const many = manyOf(v.many);
+  if (many === null) return undefined;
+  const folded = optional(v.folded, isFolded);
+  if (!folded.ok) return undefined;
   return {
     type: v.type,
     title: v.title,
@@ -124,8 +128,28 @@ function subjectOf(v: unknown): Inbox.Subject | undefined {
     ...(number.value === undefined ? {} : { number: number.value }),
     ...(path.value === undefined ? {} : { path: path.value }),
     ...(id.value === undefined ? {} : { id: id.value }),
+    ...(many === undefined ? {} : { many }),
+    ...(folded.value === undefined ? {} : { folded: folded.value }),
   };
 }
+
+/** A folding notice's title for many (with `{n}`) and its page; undefined when absent, null when malformed. */
+function manyOf(v: unknown): Inbox.Subject["many"] | null {
+  if (v === undefined) return undefined;
+  return isObject(v) &&
+    isStr(v.title) &&
+    v.title.includes("{n}") &&
+    v.title.length <= MANY_TITLE_MAX &&
+    isStr(v.url)
+    ? { title: v.title, url: v.url }
+    : null;
+}
+
+/** The longest title for many a notice may carry. */
+const MANY_TITLE_MAX = 300;
+
+const isFolded = (v: unknown): v is readonly number[] =>
+  Array.isArray(v) && v.every(isInt);
 
 function actorOf(v: unknown): Inbox.ActorRef | undefined {
   if (!isObject(v) || !isInt(v.accountId) || !isIntOrNull(v.ownerId))

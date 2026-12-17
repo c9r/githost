@@ -1546,6 +1546,110 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
     ).toBe(401);
   });
 
+  it("keeps what a rule's sessions spent, the larger each time, and answers it to a reader (githost#114)", async () => {
+    const f = fakes();
+    const { stub } = await repo("private", f);
+    const tellRule = async (
+      agentId: number,
+      body: Record<string, unknown>,
+      purpose = "usage/cause",
+    ): Promise<number> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: { kind: "service", purpose, for: agentId },
+      });
+      const res = await stub.fetch("https://repo/spend/rule", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      return res.status;
+    };
+    const rule = {
+      ownerId: OWNER,
+      kind: "mod",
+      rule: "staleStatus",
+      budgetId: MINE,
+      microUsd: 300,
+      at: 9,
+    };
+    expect(await tellRule(MINE, rule)).toBe(204);
+    // A late or repeated message never takes it back.
+    expect(
+      await tellRule(MINE, {
+        ...rule,
+        microUsd: 100,
+        at: 6,
+      }),
+    ).toBe(204);
+    expect(
+      await tellRule(STRANGER, {
+        ...rule,
+        ownerId: STRANGER_OWNER,
+        microUsd: 900,
+      }),
+    ).toBe(204);
+    expect(
+      await tellRule(MINE, {
+        ...rule,
+        kind: "assignment",
+        rule: "",
+        microUsd: 40,
+      }),
+    ).toBe(204);
+    expect(await tellRule(MINE, { ...rule, kind: "Not a kind" })).toBe(400);
+    expect(await tellRule(MINE, { ...rule, ownerId: 0 })).toBe(400);
+    expect(await tellRule(MINE, { ...rule, budgetId: 0 })).toBe(400);
+    // Only auth's usage/cause claim is let in.
+    expect(await tellRule(MINE, rule, "usage/goal")).toBe(401);
+    const read = async (
+      query: string,
+      who: number,
+    ): Promise<{ status: number; body?: unknown }> => {
+      const seal = await testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: {
+          kind: "service",
+          purpose: "collab",
+          on: await testSeal({
+            iss: "auth",
+            key: TEST_KEYS.authPrivate,
+            sub: user(who),
+          }),
+        },
+      });
+      const res = await stub.fetch("https://repo/spend/rules" + query, {
+        headers: { Authorization: "Bearer " + seal },
+      });
+      return res.status === 200
+        ? { status: 200, body: await res.json() }
+        : { status: res.status };
+    };
+    expect(await read("?limit=2", OWNER)).toEqual({
+      status: 200,
+      body: {
+        rows: [
+          {
+            ...rule,
+            agentId: STRANGER,
+            ownerId: STRANGER_OWNER,
+            microUsd: 900,
+          },
+          { ...rule, agentId: MINE, ownerId: OWNER },
+        ],
+        more: true,
+      },
+    });
+    expect((await read("?limit=0", OWNER)).status).toBe(400);
+    // Someone who can't read this private repository learns nothing of it.
+    expect((await read("", 4242)).status).toBe(404);
+  });
+
   it("answers what was spent here to a reader, largest first, and one issue's by number (GET /spend)", async () => {
     const f = fakes();
     const { stub } = await repo("private", f);

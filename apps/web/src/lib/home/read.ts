@@ -114,7 +114,7 @@ export async function readHome(s: Services): Promise<Home> {
     first,
     seen,
     s.budget.limit - s.budget.used - after - FEED_SPARE,
-    (cursor) => readEvents(s, { ...ask, cursor }),
+    (cursor, limit) => readEvents(s, { ...ask, cursor, limit }),
   );
   const kept = shownEvents(feed, ask);
   // Which of the decisions' repositories the viewer reads now: the Inbox keeps a card after its

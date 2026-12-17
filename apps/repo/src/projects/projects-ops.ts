@@ -6,7 +6,12 @@ import type * as Issues from "../issues/issues.ts";
 import * as Projects from "./projects.ts";
 import * as ProjectsGrid from "./projects-grid.ts";
 import * as ProjectsSql from "./projects-sql.ts";
-import type { SqlStorage } from "@cloudflare/workers-types";
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
+import type * as Audit from "@githost/lib/audit";
+import * as ProjectsAudit from "./projects-audit.ts";
 
 /** What a Project reaches beyond itself, each one subrequest, on the caller's own seal. */
 interface ProjectPorts {
@@ -59,8 +64,14 @@ interface ProjectPorts {
   readonly people: (
     ids: readonly number[],
   ) => Promise<readonly Projects.ProjectPerson[]>;
-  /** The caller may read the repository (its Repo's GET /), or it throws as the Repo answered. */
-  readonly repoReadable: (repoId: number) => Promise<void>;
+  /**
+   * The caller's permission on the repository, as its Repo's GET / computes it (can(), the caller's
+   * grant and token included); null when it reads it only as a visitor. Throws as the Repo answered
+   * (404 for one it can't read).
+   */
+  readonly repoPermission: (
+    repoId: number,
+  ) => Promise<Projects.RepoPermission | null>;
   /** The directory's row: title, visibility, state and folder now. */
   readonly indexSet: (p: Projects.ProjectVal) => Promise<void>;
   /** The directory's counts: items not archived, and fields. */
@@ -83,6 +94,10 @@ type ProjectCaller = Projects.ProjectPerson | undefined;
 
 interface ProjectContext {
   readonly sql: SqlStorage;
+  /** For an act the audit log records (projects-audit.ts). */
+  readonly storage: DurableObjectStorage;
+  /** Who the claims say acts, for the audit log. */
+  readonly actor: Audit.Actor;
   readonly ports: ProjectPorts;
   readonly caller: ProjectCaller;
   readonly now: number;
@@ -140,7 +155,9 @@ async function roleOf(
           ? "read"
           : "none";
   // A collaborator's own role here, when it's higher (GitHub's project collaborators).
-  // An agent's is no more than its grant and token give it (organization_projects).
+  // An agent's is no more than its grant and token give it (organization_projects): none gives
+  // nothing and read reads. Write is the most a grant gives here (there's no admin level), so it
+  // leaves a named admin its role: the creator's (githost#133) or one an admin gave.
   const named =
     ctx.caller === undefined
       ? undefined
@@ -151,7 +168,7 @@ async function roleOf(
       ? named
       : cap === "none"
         ? undefined
-        : Projects.ROLE_RANK[named] > Projects.ROLE_RANK[cap]
+        : cap === "read" && Projects.ROLE_RANK[named] > Projects.ROLE_RANK.read
           ? cap
           : named;
   const best =
@@ -180,13 +197,15 @@ function reposOfItem(ctx: ProjectContext, itemId: number): number[] {
 
 /**
  * The item as the caller may see it: an issue or pull request in a repository it doesn't read is
- * GitHub's REDACTED item, its content gone and the Project's own values kept.
+ * GitHub's REDACTED item, its content gone and its values with it ("You don't have permission to
+ * see this item"): a Project's field on it (a status, a note) can say what the issue is, so a public
+ * Project shows none of it to someone who doesn't read the repository (rev-auth, githost#133).
  */
 function seen(readable: Readable, item: Projects.ItemVal): Projects.ItemVal {
   const c = item.content;
   if (c.type !== "Issue" && c.type !== "PullRequest") return item;
   if (readable.has(c.facts.repoId)) return item;
-  return { ...item, content: { type: "Redacted" } };
+  return { ...item, content: { type: "Redacted" }, values: [] };
 }
 
 /** At least `need`, or 404 for one who can't read it and 403 for one who reads but can't do this. */
@@ -289,6 +308,7 @@ function create(
   now: number,
 ): Projects.ProjectVal {
   const made = ProjectsSql.insertProject(sql, c, now);
+  ProjectsAudit.creatorAdmin(sql, made);
   for (const f of BUILT_IN)
     ProjectsSql.insertField(
       sql,
@@ -404,7 +424,16 @@ async function link(
   linked: boolean,
 ): Promise<void> {
   const { project } = await allowed(ctx, "admin");
-  if (linked) await ctx.ports.repoReadable(repoId);
+  // GitHub's rule: linking takes write on the repository too, so a Project admin can't attach one
+  // it only reads (rev-auth, githost#133). Unlinking is the Project's own act.
+  if (linked) {
+    const permission = await ctx.ports.repoPermission(repoId);
+    if (
+      permission === null ||
+      Projects.REPO_RANK[permission] < Projects.REPO_RANK.write
+    )
+      forbidden("Linking a repository takes write on it");
+  }
   await ctx.ports.indexLink(project.id, repoId, linked);
   ProjectsSql.touchProject(ctx.sql, ctx.now);
 }
@@ -1466,7 +1495,13 @@ async function updateCollaborators(
     invalid(
       `a Project has at most ${String(Projects.MAX_COLLABORATORS)} collaborators`,
     );
-  ProjectsSql.setCollaborators(ctx.sql, sets, ctx.now);
+  ProjectsAudit.act(
+    ctx.storage,
+    { actor: ctx.actor, ownerId: projectOf(ctx).ownerId, now: ctx.now },
+    () => {
+      ProjectsSql.setCollaborators(ctx.sql, sets, ctx.now);
+    },
+  );
   return {
     ...framed(ctx),
     collaborators: ProjectsSql.selectCollaborators(ctx.sql),

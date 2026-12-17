@@ -62,6 +62,7 @@ export const CEILINGS: Record<string, number> = {
   "-/read/transcript.ts": 8, // the agent, one page of the transcript, its goal's repository, and its words rendered (3)
   "-/ui.astro": 2,
   "404.astro": 2,
+  "-/refused.astro": 2, // a 403 the middleware rewrites to, counted in the page it stands for; requested directly, the shell's alone
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
   "[org].astro": 7,
@@ -454,14 +455,15 @@ export function budgetRecorder(pagesDir: string) {
       for (const f of Object.keys(CEILINGS))
         if (!files.includes(f))
           problems.push(`a ceiling for a page that doesn't exist: ${f}`);
-      // 404.astro, 429.astro and 500.astro render inside another page's invocation (a rewrite, a
-      // throw), so they're counted there; their ceilings bind only a direct request.
+      // 404.astro, 429.astro, 500.astro and -/refused.astro render inside another page's invocation
+      // (a rewrite, a throw), so they're counted there; their ceilings bind only a direct request.
       for (const f of files)
         if (
           !max.has(f) &&
           f !== "404.astro" &&
           f !== "429.astro" &&
-          f !== "500.astro"
+          f !== "500.astro" &&
+          f !== "-/refused.astro"
         )
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,
