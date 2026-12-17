@@ -1678,6 +1678,8 @@ describe("when an agent's run ends", () => {
       spentAt: null,
       remoteControl: false,
       remoteControlBy: null,
+      // The person it answers to, whose Remote Control login it may use (cs-2).
+      personId: ACCOUNTS.person,
     });
     // Whether it runs under Remote Control and who turned it on, as of now (the login store asks).
     await inAccount(AGENT, (c) => {
