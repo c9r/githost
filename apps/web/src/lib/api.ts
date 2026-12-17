@@ -308,8 +308,6 @@ export interface TreeCommits {
 export interface Commit {
   oid: string;
   parents: string[];
-  /** In a list that leaves merges out: the newest left-out merge that joined it (its landing). */
-  landedIn?: string | undefined;
   author: Signature;
   committer: Signature;
   message: string;

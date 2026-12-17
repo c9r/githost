@@ -2020,8 +2020,6 @@ mod tests {
         let mut subjects: Vec<_> = plain.iter().map(subject).collect();
         subjects.sort();
         assert_eq!(subjects, ["base", "main x", "side y"]);
-        let landed: Vec<_> = plain.iter().filter_map(|c| c.get("landedIn").and_then(|v| v.as_str())).collect();
-        assert_eq!(landed, [tip.as_str(), tip.as_str()]);
     }
 
     /// `hide`: a landing's own commits, through a merge, without what the branch already had; and no

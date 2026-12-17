@@ -528,8 +528,6 @@ export interface CodeEngineCommit {
   committer: CodeSignature;
   message: string;
   sessions?: string[];
-  /** In a log that leaves merges out: the newest left-out merge that joined this commit. */
-  landedIn?: string | undefined;
 }
 
 /** A commit on the /code path: the Repo DO drops `tree` and `sessions` and joins who pushed it. */

@@ -143,8 +143,7 @@ pub(crate) const LOG_COMMITS: usize = 100_000;
 
 /// History from `start` (minus everything reachable from `hide`), newest first by commit time,
 /// skipping through `after` (exclusive), at most `limit`; with `noMerges`, merge commits (more
-/// than one parent) are walked through but not listed, and each commit a left-out merge joined
-/// carries `landedIn`: the newest such merge, whose checks and push are the landing's.
+/// than one parent) are walked through but not listed (`git log --no-merges`).
 pub(crate) fn log(g: &gix::Repository, o: &Value) -> Res<Out> {
     log_capped(g, o, LOG_TIME, LOG_COMMITS)
 }
@@ -175,17 +174,11 @@ pub(crate) fn log_page(walk: &impl gix::objs::Find, read: &impl gix::objs::Find,
         .sorting(gix::traverse::commit::simple::Sorting::ByCommitTime(Default::default()))?
         .hide(hide)?;
     let mut skipping = after.is_some();
-    // A left-out merge's parents, each to the newest merge that joined it (walked newest first).
-    let mut landed: std::collections::HashMap<ObjectId, ObjectId> = std::collections::HashMap::new();
     let mut out = Vec::new();
     let mut buf = Vec::new();
     for info in commits {
         let info = info?;
-        // Before the cursor too, so a page's first commit still knows the merge that joined it.
         if no_merges && info.parent_ids.len() > 1 {
-            for p in &info.parent_ids {
-                landed.entry(*p).or_insert(info.id);
-            }
             continue;
         }
         if skipping {
@@ -195,11 +188,7 @@ pub(crate) fn log_page(walk: &impl gix::objs::Find, read: &impl gix::objs::Find,
             continue;
         }
         let data = read.try_find(&info.id, &mut buf)?.ok_or_else(|| format!("commit {} not found", info.id))?;
-        let mut v = commit_value(&info.id, &gix::objs::CommitRef::from_bytes(data.data, gix::hash::Kind::Sha1)?)?;
-        if let Some(m) = landed.get(&info.id) {
-            v["landedIn"] = json!(m.to_string());
-        }
-        out.push(v);
+        out.push(commit_value(&info.id, &gix::objs::CommitRef::from_bytes(data.data, gix::hash::Kind::Sha1)?)?);
         if out.len() >= limit {
             break;
         }

@@ -104,7 +104,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
   {(total > 1 || filter !== "") && (
     <form method="get" action={branchesPath(name)} class="br-filter" role="search" aria-label="Branches">
       <Icon name="search" />
-      <input id="branch-q" type="search" name="q" value={filter} placeholder="Search branches…" aria-label="Search branches" autocomplete="off" spellcheck="false" maxlength="100" />
+      <input id="branch-q" type="search" name="q" value={filter} placeholder="Search branches..." aria-label="Search branches" autocomplete="off" spellcheck="false" maxlength="100" />
       <button type="submit" class="btn btn-sm">Find</button>
     </form>
   )}
