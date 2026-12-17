@@ -1634,7 +1634,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         process.argv[5],
       );
       log(
-        `downloaded ${a}/${d.entry.dir}, taken ${d.entry.at} on githost ${d.entry.sha}: ${d.repositories.length} repositories verified, ${d.fetched} files fetched (${(d.bytes / 2 ** 20).toFixed(0)} MiB), ${d.held} already here. Restore it on that commit: deploy it, then restore-all ${resolve(b)}`,
+        `downloaded ${a}/${d.entry.dir}, taken ${d.entry.at} on githost ${d.entry.sha}: ${d.repositories.length} repositories verified${d.entry.failed > 0 ? ` (${d.entry.failed} failed when it was taken and aren't in it: see its backup.json)` : ""}, ${d.fetched} files fetched (${(d.bytes / 2 ** 20).toFixed(0)} MiB), ${d.held} already here. Restore it on that commit: deploy it, then restore-all ${resolve(b)}`,
       );
     } else if (cmd === "verify" && a !== undefined) {
       const p = await verifyExport(resolve(a));
