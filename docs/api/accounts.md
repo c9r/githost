@@ -359,8 +359,7 @@ is. Once it arrives, a grant a person chose for the new creator, if any, reaches
 agent that one made: it keeps only what lies within it. A budget of its own goes with it, with what's
 left of it; with none, it spends from the new creator's from then on. Only direct reports, both
 of them; `404` for one it didn't make, `422` for a `to` it didn't make, the same agent, or a chain
-deeper than 8; `409` for a retired agent, a `to` revoked or retired, or an agent with a budget handed
-to one with none of its own to hold it. Asked again while it moves, the same answer.
+deeper than 8; `409` for a retired agent, or a `to` revoked or retired. Asked again while it moves, the same answer.
 
 ### Retiring an agent
 

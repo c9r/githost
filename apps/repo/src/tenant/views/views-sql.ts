@@ -39,7 +39,7 @@ const viewsMigrations: readonly Migration[] = [
     name: "branches-and-tags",
     sql: migration0012,
   },
-  // reach's shut_out table, emptied by reach 20: dropped here, once this aspect's triggers on it are.
+  // reach's shut_out table, emptied by reach 21: dropped here, once this aspect's triggers on it are.
   { aspect: "views", version: 13, name: "shut-out-gone", sql: migration0013 },
 ];
 

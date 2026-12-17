@@ -1,0 +1,387 @@
+// GitHub's Codespaces secrets in the keys object of their level, in the Workers runtime: a value is kept only
+// sealed to the engine (bound to its level, id and name), a sealed PUT opens only with that level's key, an
+// account's object answers only auth's claim for that very account and a repository's only Repo's, and a
+// start's read gets boxes by GitHub's visibility, with none for a secret that has a place. Every value here
+// is made up.
+import { env } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+import type * as KeyPlace from "@githost/lib/key-place";
+import { openBox } from "@githost/lib/sealed-box";
+import { b64, sealTo, unb64 } from "../src/ci/ci-secrets-ops.ts";
+import * as Codespaces from "../src/codespaces/codespaces.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+
+const encoder = new TextEncoder();
+let next = 9100;
+const fresh = (): number => (next += 1);
+
+const VALUE = "made-up-" + "v".repeat(24);
+const WHERE: KeyPlace.Place = {
+  hosts: ["api.example.com"],
+  headers: [{ header: "authorization", how: "bearer" }],
+  calls: null,
+};
+
+interface Answered<T> {
+  readonly status: number;
+  readonly body: T;
+}
+
+async function call<T>(
+  name: string,
+  token: string,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Answered<T>> {
+  const stub = env.KeysDomain.getByName(name);
+  const res = await stub.fetch("https://keys.local/codespaces" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  return {
+    status: res.status,
+    body: (text === "" ? null : JSON.parse(text)) as T,
+  };
+}
+
+const KEYS_BY_ISS = {
+  auth: TEST_KEYS.authPrivate,
+  repo: TEST_KEYS.repoPrivate,
+  api: TEST_KEYS.apiPrivate,
+  mcp: TEST_KEYS.mcpPrivate,
+} as const;
+
+const claim = (
+  iss: keyof typeof KEYS_BY_ISS,
+  purpose: string,
+  forId: number,
+): Promise<string> =>
+  testSeal({
+    iss,
+    key: KEYS_BY_ISS[iss],
+    sub: { kind: "service", purpose, for: forId },
+  });
+
+/** auth's claim for account `id`, and the object it's for. */
+async function account(
+  id: number,
+): Promise<{ name: string; token: string; scope: Codespaces.Scope }> {
+  return {
+    name: "a" + String(id),
+    token: await claim("auth", "codespaces", id),
+    scope: { kind: "account", accountId: id },
+  };
+}
+
+const opened = (scope: Codespaces.Scope, name: string, box: string) =>
+  openBox(TEST_KEYS.boxPrivate, Codespaces.boxContext(scope, name), box);
+
+describe("an account's codespace secrets", () => {
+  it("keeps a value only sealed to the engine, bound to its level, id and name, and never answers it", async () => {
+    const a = await account(fresh());
+    const put = await call<Codespaces.PutAnswer>(
+      a.name,
+      a.token,
+      "PUT",
+      "/secrets/my_token",
+      {
+        by: 7,
+        value: { value: VALUE },
+      },
+    );
+    expect(put.status).toBe(201);
+    expect(put.body.secret).toMatchObject({
+      name: "MY_TOKEN",
+      visibility: "all",
+      version: 1,
+      updatedBy: 7,
+      place: null,
+    });
+    expect(JSON.stringify(put.body)).not.toContain(VALUE);
+    const listed = await call<Codespaces.Secrets>(
+      a.name,
+      a.token,
+      "GET",
+      "/secrets",
+    );
+    expect(listed.body.totalCount).toBe(1);
+    expect(JSON.stringify(listed.body)).not.toContain(VALUE);
+    const got = await call(a.name, a.token, "GET", "/secrets/MY_TOKEN");
+    expect(JSON.stringify(got.body)).not.toContain(VALUE);
+
+    const start = await call<Codespaces.StartAnswer>(
+      a.name,
+      await claim("api", "codespaces-start", 1),
+      "POST",
+      "/start",
+      { repoId: null, private: false },
+    );
+    const [only] = start.body.secrets;
+    expect(only?.name).toBe("MY_TOKEN");
+    expect(await opened(a.scope, "MY_TOKEN", only?.box ?? "")).toBe(VALUE);
+    // Bound to its name and scope: it opens as nothing else.
+    expect(await opened(a.scope, "OTHER", only?.box ?? "")).toBeUndefined();
+    expect(
+      await opened(
+        {
+          kind: "repository",
+          repoId: a.scope.kind === "account" ? a.scope.accountId : 0,
+        },
+        "MY_TOKEN",
+        only?.box ?? "",
+      ),
+    ).toBeUndefined();
+
+    // Set again: a new box and the next version.
+    const again = await call<Codespaces.PutAnswer>(
+      a.name,
+      a.token,
+      "PUT",
+      "/secrets/MY_TOKEN",
+      {
+        by: 7,
+        value: { value: VALUE + "2" },
+      },
+    );
+    expect(again.status).toBe(200);
+    expect(again.body.secret.version).toBe(2);
+  });
+
+  it("opens a value sealed to this level's public key, as gh seals one, and refuses another level's key", async () => {
+    const a = await account(fresh());
+    const b = await account(fresh());
+    const key = await call<Codespaces.PublicKey>(
+      a.name,
+      a.token,
+      "GET",
+      "/public-key",
+    );
+    expect(key.status).toBe(200);
+    const pk = unb64(key.body.key);
+    if (pk === undefined) throw new Error("no key");
+    const encrypted = b64(sealTo(encoder.encode(VALUE), pk));
+    const put = await call(a.name, a.token, "PUT", "/secrets/SEALED", {
+      by: 7,
+      value: { encrypted, keyId: key.body.keyId },
+    });
+    expect(put.status).toBe(201);
+    const start = await call<Codespaces.StartAnswer>(
+      a.name,
+      await claim("api", "codespaces-start", 1),
+      "POST",
+      "/start",
+      { repoId: null, private: false },
+    );
+    expect(
+      await opened(a.scope, "SEALED", start.body.secrets[0]?.box ?? ""),
+    ).toBe(VALUE);
+
+    // b's own key is another: a's box, or a's key_id, doesn't set a secret at b.
+    const bKey = await call<Codespaces.PublicKey>(
+      b.name,
+      b.token,
+      "GET",
+      "/public-key",
+    );
+    expect(bKey.body.key).not.toBe(key.body.key);
+    const wrong = await call(b.name, b.token, "PUT", "/secrets/SEALED", {
+      by: 7,
+      value: { encrypted, keyId: bKey.body.keyId },
+    });
+    expect(wrong.status).toBe(422);
+    expect(JSON.stringify(wrong.body)).not.toContain(VALUE);
+  });
+
+  it("answers only auth's claim for this very account", async () => {
+    const id = fresh();
+    const name = "a" + String(id);
+    for (const token of [
+      await claim("auth", "codespaces", id + 1),
+      await claim("repo", "codespaces", id),
+    ])
+      expect((await call(name, token, "GET", "/secrets")).status).toBe(403);
+    // A claim of no accepted issuer or purpose never gets past the route.
+    for (const token of [
+      await claim("mcp", "codespaces", id),
+      await claim("auth", "keys", id),
+    ])
+      expect((await call(name, token, "GET", "/secrets")).status).toBe(401);
+    // A start's claim reads a start, and nothing else.
+    const start = await claim("api", "codespaces-start", 1);
+    expect((await call(name, start, "GET", "/secrets")).status).toBe(401);
+    const manage = await claim("auth", "codespaces", id);
+    expect(
+      (
+        await call(name, manage, "POST", "/start", {
+          repoId: null,
+          private: false,
+        })
+      ).status,
+    ).toBe(401);
+  });
+
+  it("gives a start what GitHub's visibility gives, and no box for a secret with a place", async () => {
+    const a = await account(fresh());
+    const put = (name: string, body: Record<string, unknown>) =>
+      call(a.name, a.token, "PUT", "/secrets/" + name, {
+        by: 7,
+        value: { value: VALUE },
+        ...body,
+      });
+    await put("ALL", {});
+    await put("PRIV", { visibility: "private" });
+    await put("SEL", { selected: [501, 502] });
+    await put("PLACED", { place: WHERE });
+    await put(Codespaces.LOGIN_NAME, {});
+    const names = async (repoId: number | null, isPrivate: boolean) =>
+      (
+        await call<Codespaces.StartAnswer>(
+          a.name,
+          await claim("api", "codespaces-start", 1),
+          "POST",
+          "/start",
+          { repoId, private: isPrivate },
+        )
+      ).body.secrets;
+    expect((await names(null, false)).map((s) => s.name)).toEqual([
+      "ALL",
+      "PLACED",
+    ]);
+    expect((await names(600, true)).map((s) => s.name)).toEqual([
+      "ALL",
+      "PLACED",
+      "PRIV",
+    ]);
+    expect((await names(501, false)).map((s) => s.name)).toEqual([
+      "ALL",
+      "PLACED",
+      "SEL",
+    ]);
+    const placed = (await names(null, false)).find((s) => s.name === "PLACED");
+    expect(placed).toMatchObject({ box: null, place: WHERE });
+
+    // Selection: set, add, remove, read; gone with its secret.
+    await call(a.name, a.token, "PUT", "/secrets/SEL/repositories", {
+      repoIds: [700],
+    });
+    await call(
+      a.name,
+      a.token,
+      "PUT",
+      "/secrets/SEL/repositories/701",
+      undefined,
+    );
+    await call(
+      a.name,
+      a.token,
+      "DELETE",
+      "/secrets/SEL/repositories/700",
+      undefined,
+    );
+    const sel = await call<Codespaces.Selected>(
+      a.name,
+      a.token,
+      "GET",
+      "/secrets/SEL/repositories",
+    );
+    expect(sel.body).toEqual({ totalCount: 1, repoIds: [701] });
+    expect((await call(a.name, a.token, "DELETE", "/secrets/SEL")).status).toBe(
+      204,
+    );
+    expect(
+      (await call(a.name, a.token, "GET", "/secrets/SEL/repositories")).status,
+    ).toBe(404);
+  });
+
+  it("holds GitHub's names and caps", async () => {
+    const a = await account(fresh());
+    for (const bad of [
+      "GITHUB_X",
+      "1ABC",
+      "GITHOST_API",
+      "GITHOSTD_DOOR_KEY",
+      "claude_env_file",
+    ])
+      expect(
+        (
+          await call(a.name, a.token, "PUT", "/secrets/" + bad, {
+            by: 7,
+            value: { value: "x" },
+          })
+        ).status,
+      ).toBe(422);
+    expect(
+      (
+        await call(a.name, a.token, "PUT", "/secrets/BIG", {
+          by: 7,
+          value: { value: "x".repeat(Codespaces.MAX_SECRET_BYTES + 1) },
+        })
+      ).status,
+    ).toBe(422);
+    // A change of the rest only, of a secret that isn't there, is 404.
+    expect(
+      (
+        await call(a.name, a.token, "PUT", "/secrets/NOPE", {
+          by: 7,
+          visibility: "all",
+        })
+      ).status,
+    ).toBe(404);
+  });
+});
+
+describe("a repository's codespace secrets", () => {
+  it("answers only Repo's claim, and every secret is for the whole repository", async () => {
+    const repoId = fresh();
+    const name = "r" + String(repoId);
+    const token = await claim("repo", "codespaces", 7);
+    const put = await call<Codespaces.PutAnswer>(
+      name,
+      token,
+      "PUT",
+      "/secrets/DEPLOY",
+      {
+        by: 7,
+        value: { value: VALUE },
+        visibility: "selected",
+        selected: [1],
+      },
+    );
+    expect(put.status).toBe(201);
+    expect(put.body.secret.visibility).toBe("all");
+    expect(
+      (
+        await call(
+          name,
+          await claim("auth", "codespaces", repoId),
+          "GET",
+          "/secrets",
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await call(name, token, "GET", "/secrets/DEPLOY/repositories")).status,
+    ).toBe(404);
+    const start = await call<Codespaces.StartAnswer>(
+      name,
+      await claim("api", "codespaces-start", 1),
+      "POST",
+      "/start",
+      { repoId, private: true },
+    );
+    expect(
+      await opened(
+        { kind: "repository", repoId },
+        "DEPLOY",
+        start.body.secrets[0]?.box ?? "",
+      ),
+    ).toBe(VALUE);
+  });
+});

@@ -30,4 +30,33 @@ async function listSpend(
   ).json<Spend.Rows>();
 }
 
-export { listSpend, tellGoal };
+/** `POST /spend/rule`: auth tells what an agent has spent in one rule's sessions (auth `usage/cause`). */
+async function tellRule(
+  access: CollabAccess,
+  repoId: number,
+  body: Spend.RuleBody,
+): Promise<void> {
+  await callRepo(access, repoId, "POST", "/spend/rule", body);
+}
+
+/** `POST /spend/spent`: auth tells that the budget an agent works on an issue from is used up (auth `usage/goal`). */
+async function tellSpent(
+  access: CollabAccess,
+  repoId: number,
+  body: Spend.SpentBody,
+): Promise<void> {
+  await callRepo(access, repoId, "POST", "/spend/spent", body);
+}
+
+/** `GET /spend/rules`: the largest rule rows here; unfiltered, so filter before showing. */
+async function listRules(
+  access: CollabAccess,
+  repoId: number,
+  limit: number,
+): Promise<Spend.RuleRows> {
+  return (
+    await callRepo(access, repoId, "GET", "/spend/rules?limit=" + String(limit))
+  ).json<Spend.RuleRows>();
+}
+
+export { listRules, listSpend, tellGoal, tellRule, tellSpent };
