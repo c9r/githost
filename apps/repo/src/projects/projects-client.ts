@@ -371,13 +371,8 @@ async function gridOf(
   ).json<Projects.Grid>();
 }
 
-/** A view's roadmap (GET /views/:n/roadmap), its query as parseRoadmapQuery reads it. */
-async function roadmapOf(
-  access: Projects.ProjectAccess,
-  projectId: number,
-  number: number,
-  q: Projects.RoadmapQuery,
-): Promise<Projects.Roadmap> {
+/** A roadmap's query as parseViewPageQuery reads it. */
+function roadmapParams(q: Projects.RoadmapQuery): URLSearchParams {
   const p = gridParams(q);
   if (q.startField !== null) p.set("startField", String(q.startField));
   if (q.targetField !== null) p.set("targetField", String(q.targetField));
@@ -385,6 +380,34 @@ async function roadmapOf(
     p.set("from", q.window.from);
     p.set("to", q.window.to);
   }
+  return p;
+}
+
+/** A view page (GET /views/:n/page): the roadmap or the grid, by the applied layout. */
+async function pageOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.RoadmapQuery,
+): Promise<Projects.ViewPage> {
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/page?" + roadmapParams(q).toString(),
+    )
+  ).json<Projects.ViewPage>();
+}
+
+/** A view's roadmap (GET /views/:n/roadmap), its query as parseRoadmapQuery reads it. */
+async function roadmapOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.RoadmapQuery,
+): Promise<Projects.Roadmap> {
+  const p = roadmapParams(q);
   return (
     await callProject(
       access,
@@ -417,6 +440,7 @@ async function viewItems(
 export type { ItemWrite };
 export {
   gridOf as grid,
+  pageOf as page,
   roadmapOf as roadmap,
   viewItems,
   createView,

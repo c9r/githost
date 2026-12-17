@@ -499,11 +499,11 @@ function parseGridQuery(url: URL): Projects.GridQuery {
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * GET /views/:n/roadmap's query: the grid's (parseGridQuery; a group's next page is `group`,
- * `column=all` and `after`), with `startField` and `targetField` overrides and `from`/`to`
- * (YYYY-MM-DD, together) for the milestones' window.
+ * GET /views/:n/page's query: the grid's (parseGridQuery), with a roadmap's `startField` and
+ * `targetField` overrides and `from`/`to` (YYYY-MM-DD, together) for its milestones' window, unused
+ * by a board or a table.
  */
-function parseRoadmapQuery(url: URL): Projects.RoadmapQuery {
+function parseViewPageQuery(url: URL): Projects.RoadmapQuery {
   const p = url.searchParams;
   const field = (name: string): number | null => {
     const v = p.get(name);
@@ -517,12 +517,20 @@ function parseRoadmapQuery(url: URL): Projects.RoadmapQuery {
     return contract("from and to are YYYY-MM-DD");
   return {
     ...parseGridQuery(url),
-    verticalGroupBy: null,
     startField: field("startField"),
     targetField: field("targetField"),
     window: from !== null && to !== null ? { from, to } : null,
   };
 }
+
+/**
+ * GET /views/:n/roadmap's query: the page's, with no columns (a group's next page is `group`,
+ * `column=all` and `after`).
+ */
+const parseRoadmapQuery = (url: URL): Projects.RoadmapQuery => ({
+  ...parseViewPageQuery(url),
+  verticalGroupBy: null,
+});
 
 /** GET /views/:n/items: `first` (≤ MAX_PAGE) and `after`. */
 function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
@@ -536,6 +544,7 @@ function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
 export {
   parseGridQuery,
   parseRoadmapQuery,
+  parseViewPageQuery,
   parseViewItemsQuery,
   parseViewCreate,
   parseViewPatch,

@@ -1259,6 +1259,26 @@ describe("a view's grid", () => {
       "/views/" + n + "/roadmap?targetField=" + String(title?.fieldId),
     );
     expect(refused.status).toBe(422);
+    // A view page: the roadmap for a saved roadmap, a grid when the query draws it as a table.
+    const page = (query: string) =>
+      ok(
+        call<Projects.ViewPage>(
+          P,
+          owner,
+          "GET",
+          "/views/" + n + "/page" + query,
+        ),
+      );
+    const asSaved = await page("?perCell=2");
+    expect([
+      asSaved.kind,
+      asSaved.kind === "roadmap" ? asSaved.roadmap.groups[0]?.span : undefined,
+    ]).toEqual(["roadmap", { start: "2026-12-10", target: "2027-01-10" }]);
+    const asTable = await page("?layout=table&from=2026-12-01&to=2026-12-31");
+    expect([
+      asTable.kind,
+      asTable.kind === "grid" ? asTable.grid.applied.layout : undefined,
+    ]).toEqual(["grid", "table"]);
   });
 
   it("slices a view by a field, counting each value under the filter, and sums its number fields per column, group and cell", async () => {

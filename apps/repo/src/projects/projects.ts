@@ -754,6 +754,11 @@ interface Roadmap extends Omit<Grid, "columns" | "groups" | "applied"> {
   }[];
 }
 
+/** A view page's one read (GET /views/:n/page): a roadmap's when the applied layout is one, else a grid. */
+type ViewPage =
+  | { readonly kind: "grid"; readonly grid: Grid }
+  | { readonly kind: "roadmap"; readonly roadmap: Roadmap };
+
 /** GET /views/:n/items (GitHub's view items): the filter applied, in the view's order, a page. */
 interface ViewItemsQuery {
   readonly first: number;
@@ -831,6 +836,7 @@ export type {
   RoadmapRow,
   Slice,
   Sums,
+  ViewPage,
   ViewTab,
   GridRow,
   Heading,
