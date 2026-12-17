@@ -10276,12 +10276,29 @@ jobs:
       inBudget(badPath, bad);
       v = await audit(badPath, bad.html);
       expect(v.length === 0, v.join("\n    "));
-      // The board as a table, and swimlanes by Status, from the address.
-      const lanesPath = `${boardPath}?group=${status.id}`;
+      // Swimlanes by Repository, from the address: the column heads drawn once, across the top,
+      // and each cell's list named for its column and its lane.
+      const repoField = must(
+        fields.find((f) => f.name === "Repository"),
+        "the Repository field",
+      );
+      const lanesPath = `${boardPath}?group=${repoField.id}`;
       const lanes = await b.get(lanesPath);
       expect(
         lanes.status === 200 && lanes.html.includes('class="pj-lane"'),
         `swimlanes: ${lanes.status}`,
+      );
+      const laneHeads = [
+        ...lanes.html.matchAll(/class="pj-col-name"[^>]*>([^<]*)</g),
+      ].map((m) => m[1]);
+      expect(
+        JSON.stringify(laneHeads) ===
+          JSON.stringify(["No Status", "Todo", "In Progress", "Done"]),
+        `the lanes' column heads, once: ${JSON.stringify(laneHeads)}`,
+      );
+      expect(
+        shows(lanes.html, "pj-org/plans") && shows(lanes.html, "pj-org/site"),
+        "no lane per repository",
       );
       v = await audit(lanesPath, lanes.html);
       expect(v.length === 0, v.join("\n    "));

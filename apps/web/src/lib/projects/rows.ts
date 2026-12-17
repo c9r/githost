@@ -30,7 +30,7 @@ export interface RowState {
 
 export function rowState(r: GridRow): RowState {
   if (r.type === "DraftIssue")
-    return { icon: "issue-opened", label: "Draft issue", tone: "draft" };
+    return { icon: "issue-draft", label: "Draft issue", tone: "draft" };
   if (r.type === "PullRequest") {
     if (r.merged)
       return {

@@ -2368,7 +2368,6 @@ async function fakeTenant(
       text: "Moving the carriers",
       issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       assuming: ["One server runs it; I haven't checked."],
-      answered: [{ n: 1, at: Date.UTC(2026, 11, 3) }],
       removed: null,
       sessionNow: {
         moment: "waiting",
@@ -2762,7 +2761,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
     exclude: [],
     branch: "project/{name}",
     issues: "issues",
-    decisions: "decisions",
   },
   ref: "refs/heads/main",
   builtFrom: "a".repeat(40),
@@ -2793,7 +2791,6 @@ const RECORD_SUMMARY: RecordPage.Summary = {
   projectActivity: [],
   activityMore: false,
   workers: [],
-  decisions: null,
   issues: null,
 };
 
@@ -2909,7 +2906,6 @@ async function fakeRepo(
             text: "",
             issue: { number: 7 },
             assuming: [],
-            answered: [],
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],
@@ -3025,8 +3021,8 @@ async function fakeRepo(
       } satisfies Forks.MergedUpstream,
     };
   // A parent's forks, as its rows were written when each was made (under the pin's org): one public
-  // fork of the caller's, and two since
-  // transferred (where a test's directory has them now).
+  // fork of the caller's, and four since
+  // transferred, made private or renamed (where a test's directory and readable have them now).
   if (s.method === "GET" && path === "/forks")
     return {
       status: 200,
@@ -3052,6 +3048,20 @@ async function fakeRepo(
             name: "pin-public",
             visibility: "public",
             createdAt: 1_797_235_000_000,
+          },
+          {
+            repoId: 504,
+            ownerId: 1,
+            name: "pin-hidden",
+            visibility: "public",
+            createdAt: 1_796_235_000_000,
+          },
+          {
+            repoId: 505,
+            ownerId: 1,
+            name: "pin-made",
+            visibility: "private",
+            createdAt: 1_796_135_000_000,
           },
         ],
         next: null,
@@ -3898,6 +3908,7 @@ function fakePulls(s: Sent): Answer | undefined {
     repoId: 501,
     commentId: 7,
     pull: 5,
+    threadResolved: false,
     reviewId: null,
     author: person,
     authorRelation: "owner",
@@ -4301,6 +4312,7 @@ function fakeIssues(s: Sent): Answer | undefined {
                 state: i === 0 ? "closed" : null,
                 draft: null,
                 mergedAt: i === 0 ? 1_700_000_000_000 : null,
+                closedAt: null,
                 sentence: null,
               },
             },

@@ -105,7 +105,7 @@ void describe("forks", () => {
     assert.deepEqual(asked, []);
   });
 
-  void it("lists the forks newest first as minimal repositories, an owner gone named ghost, with a next page", async () => {
+  void it("lists the forks newest first as minimal repositories as they are now, one whose owner is gone left out, with a next page", async () => {
     const { deps, counts, collabCalls } = world(stranger);
     const page = await listForks(deps, "hubber", "web", undefined, {
       limit: 2,
@@ -122,13 +122,12 @@ void describe("forks", () => {
         f.fork,
         f.created_at,
       ]),
-      [
-        [4001, "mona/web", false, true, "2026-12-15T08:00:00Z"],
-        [4002, "ghost/web", true, true, "2026-12-14T08:00:00Z"],
-      ],
+      // 4002's owner is gone, and its repository with it: the directory has no row for it.
+      [[4001, "mona/web", false, true, "2026-12-15T08:00:00Z"]],
     );
     assert.equal(page.next, cursorOf("forks", "1797235200000.4002"));
-    within(counts, BOUNDS.listForks, 3);
+    // The parent's row, its forks page, which of them the caller reads, and their rows now.
+    within(counts, BOUNDS.listForks, 4);
   });
 
   void it("pages on with repo's own cursor, and refuses another sort or another list's cursor", async () => {

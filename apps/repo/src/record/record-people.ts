@@ -43,9 +43,6 @@ function claimOf(email: string, host: string): Claim {
   return id === undefined ? { login } : { id: Number(id) };
 }
 
-/** The most accounts one pass asks about: a push that answers more tells the rest as it does anyone. */
-const MAX_CHECKED = 1000;
-
 /** Authors as accounts, and the accounts @names name. */
 interface People {
   readonly who: (a: GitAuthor) => Record_.Who;
@@ -53,24 +50,20 @@ interface People {
   readonly account: (name: string) => Repo.AccountId | null;
   /** The repository's owner, when it was read (a name asked, or `owner` asked): an organization or not. */
   readonly owner: { readonly organization: boolean } | null;
-  /** Of those asked about, the accounts revoked or retired: nobody is there to hear. */
-  readonly ended: ReadonlySet<Repo.AccountId>;
 }
 
 /**
  * Authors and names → accounts: the ids emails carry, then one directory batch for the logins emails
  * and names name (with the repository's owner, read in the same batch), then, when any name is bare,
  * one more for the owner's agents of those names. At most MAX_OWNER_NAMES names a batch; past them a
- * name is unknown (null), never guessed. `owner`: read the owner even with no name to look up.
- * `check` names accounts, once the rest are known, to ask about being at work still (one more). 0 to
- * 3 subrequests.
+ * name is unknown (null), never guessed. `owner`: read the owner even with no name to look up. 0 to
+ * 2 subrequests.
  */
 async function people(
   context: Repo.Context,
   emails: readonly string[],
   names: readonly string[] = [],
   owner = false,
-  check: (found: People) => readonly Repo.AccountId[] = () => [],
 ): Promise<People> {
   const host = hostOf(context.env.PUBLIC_ORIGIN);
   const claims = new Map<string, Claim>();
@@ -122,7 +115,7 @@ async function people(
     }
     return first.ids.get(n) ?? null;
   };
-  const found: People = {
+  return {
     who: (a) => {
       const c = claims.get(a.email.trim().toLowerCase()) ?? null;
       const accountId =
@@ -136,14 +129,9 @@ async function people(
       return { accountId, name: a.name };
     },
     account,
-    ended: new Set(),
     owner:
       first.owner === null ? null : { organization: first.owner.organization },
   };
-  const ids = [...new Set(check(found))].slice(0, MAX_CHECKED);
-  return ids.length === 0
-    ? found
-    : { ...found, ended: await context.ports.directory.ended(ids) };
 }
 
 export type { GitAuthor, People };
