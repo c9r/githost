@@ -473,6 +473,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/meta",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS,
+    summary:
+      "The instance's meta, in GitHub's shape: verifiable_password_authentication false, and githost's own githost_version (the commit deployed, VERSION's tag, no call), never GHES's installed_version, which clients parse as a release. GitHub.com's address ranges and SSH keys have no counterpart here.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/rate_limit",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS,
