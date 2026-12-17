@@ -23,6 +23,7 @@ import { frame } from "../src/packs/packs-client.ts";
 import * as CoverOps from "../src/packs/cover-ops.ts";
 import * as CoverSql from "../src/packs/cover-sql.ts";
 import * as JobsOps from "../src/packs/jobs-ops.ts";
+import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type { CoverFollow } from "../src/git/git.ts";
@@ -376,6 +377,16 @@ function reaching(
   reaches.set(repoId, { known, asked });
 }
 
+/** A merge queue ref's row moving away from BASE: a tip never kept, so every cover answers to it. */
+function queued(c: Repo.Context, n = 1): void {
+  c.sql.exec(
+    "INSERT INTO ref_log (ref, old, new, at, replaced, act) VALUES (?, ?, ?, 3, 0, 0)",
+    `refs/heads/gh-readonly-queue/main/pr-${String(n)}`,
+    BASE,
+    NEXT,
+  );
+}
+
 /** Ref `ref` deleted from `old`: its refs row goes, and the ref_log says so. */
 function deleted(c: Repo.Context, ref: string, old: string): void {
   c.sql.exec("DELETE FROM refs WHERE name = ?", ref);
@@ -559,10 +570,22 @@ describe("a clone's cover", () => {
     });
     expect(got.bytes).toBe(12 + (2000 - 32) + (150 - 32) + (3000 - 32) + 20);
 
-    // A forced update of a branch that isn't the base's: the rest may hold what no ref reaches now,
-    // and goes; the base stands, and the next clone waits for a rest beside it.
+    // A forced update of a branch: its old tip is kept, readable by id, and the rest stays.
     await inRepo(952, (c) => {
       forced(c, "refs/heads/base");
+      expect(
+        CoverOps.covered(
+          c.sql,
+          PacksSql.select(c.sql),
+          [NEXT, BASE],
+          Date.now(),
+        )?.rest?.id,
+      ).toBe(rest.id);
+    });
+    // A merge queue ref moved away, its tip never kept: the rest may hold what no ref reaches now,
+    // and goes; the base stands, and the next clone waits for a rest beside it.
+    await inRepo(952, (c) => {
+      queued(c);
     });
     const next = lineReader(
       await fetchPlan(952, cloneHead(952, [NEXT, BASE]), true),
@@ -579,7 +602,7 @@ describe("a clone's cover", () => {
       ).toEqual([
         {
           reason:
-            "a cover dropped: a ref moved away from what it holds: refs/heads/base forced",
+            "a cover dropped: a ref moved away from what it holds: refs/heads/gh-readonly-queue/main/pr-1 moved (a queue ref)",
         },
       ]);
       expect(CoverSql.selectCoverReady(c.sql, "base")?.id).toBe(base.id);
@@ -1222,7 +1245,7 @@ describe("a clone's cover", () => {
     const { base, rest } = await baseAndRest(955);
     // A ref moves away, so the next clone waits on a second rest while the base is still ready.
     await inRepo(955, (c) => {
-      forced(c, "refs/heads/base");
+      queued(c);
     });
     const next = lineReader(await fetchPlan(955, cloneHead(955), true));
     expect(await next()).toEqual({ wait: { stream: NEGOTIATED } });
@@ -1304,10 +1327,20 @@ describe("a clone's cover", () => {
       CoverOps.refsMoved(c, Date.now());
       expect(CoverSql.selectCoverReady(c.sql, "rest")?.id).toBe(rest.id);
     });
-    // A forced update: the rest is suspended, and its tip, reached by no clone ref, drops it; the
-    // next is building before any clone asks.
+    // A forced update keeps its old tip, which any reader the rest serves may read by id: it stays,
+    // unchecked.
     await inRepo(961, (c) => {
       forced(c, "refs/heads/base");
+      CoverOps.refsMoved(c, Date.now());
+      expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)).toMatchObject({
+        state: "ready",
+        checkingSeq: null,
+      });
+    });
+    // A merge queue ref moved away: the rest is suspended, and its tip, reached by no clone ref,
+    // drops it; the next is building before any clone asks.
+    await inRepo(961, (c) => {
+      queued(c);
       CoverOps.refsMoved(c, Date.now());
       expect(
         CoverSql.selectCoverByJob(c.sql, rest.jobId)?.checkingSeq,
@@ -1321,63 +1354,49 @@ describe("a clone's cover", () => {
       expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)).toMatchObject({
         state: "dropped",
         error:
-          "a ref moved away from what it holds: refs/heads/base forced, its tip reached by no clone ref",
+          "a ref moved away from what it holds: refs/heads/gh-readonly-queue/main/pr-1 moved (a queue ref), its tip reached by no clone ref",
       });
       expect(CoverSql.selectCoverReady(c.sql, "base")?.id).toBe(base.id);
       expect(CoverSql.selectCoverBuilding(c.sql, "rest")?.baseId).toBe(base.id);
     });
   });
 
-  it("keeps a rest through a branch deleted once it landed, suspended while the engine checks, and drops it when the engine can't say", async () => {
+  it("keeps a rest through a branch deleted, unchecked, and drops every cover once its kept tip is taken out for good", async () => {
     await messy(968, []);
     const { base, rest } = await baseAndRest(968);
     const now = Date.now();
-    // refs/heads/base landed in main and is deleted: suspended, not served, not dropped, and a full
-    // clone waits on it rather than asking for another.
+    const asked: string[] = [];
+    reaching(968, true, asked);
+    // refs/heads/base is deleted: its tip is kept, and any reader a cover serves may read what it
+    // reaches by id (98). The rest serves on, with no check asked.
     await inRepo(968, (c) => {
       deleted(c, "refs/heads/base", BASE);
       CoverOps.refsMoved(c, now);
-      expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)?.state).toBe("ready");
-      expect(
-        CoverOps.covered(c.sql, PacksSql.select(c.sql), [MAIN], now)?.rest,
-      ).toBeUndefined();
-      expect(CoverOps.ended(c.sql, rest.jobId)).toBe(false);
-      expect(CoverOps.ask(c, now, [])).toEqual({
-        jobId: rest.jobId,
-        waits: true,
-        flight: undefined,
+      expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)).toMatchObject({
+        state: "ready",
+        checkingSeq: null,
       });
-      expect(CoverSql.selectCoverBuilding(c.sql, "rest")).toBeUndefined();
-    });
-    // Main reaches the deleted tip: it serves again, checked through that row.
-    const asked: string[] = [];
-    reaching(968, true, asked);
-    await inRepo(968, async (c) => {
-      await CoverOps.reach(c, { type: "packs/cover-reach", jobId: rest.jobId });
-      expect(asked).toContain(BASE);
-      const after = CoverSql.selectCoverByJob(c.sql, rest.jobId);
-      expect(after).toMatchObject({ state: "ready", checkingSeq: null });
-      expect(after?.clearedSeq).not.toBeNull();
-      expect(CoverOps.ended(c.sql, rest.jobId)).toBe(true);
       expect(
         CoverOps.covered(c.sql, PacksSql.select(c.sql), [MAIN], now)?.rest?.id,
       ).toBe(rest.id);
-      expect(CoverSql.selectCoverBuilding(c.sql, "rest")).toBeUndefined();
     });
-    // Pushed again and forced: checked again, and the engine past its caps drops it.
-    reaching(968, "error", asked);
-    await inRepo(968, async (c) => {
-      forced(c, "refs/heads/base");
-      CoverOps.refsMoved(c, now);
+    expect(asked).toEqual([]);
+    // Its kept tip taken out for good (rev-auth): what only it reached may be given to no one now,
+    // and the covers may hold it. Every one is dropped at once, and the next clone isn't streamed
+    // from them.
+    await inRepo(968, (c) => {
+      c.storage.transactionSync(() => ReclaimOps.noteExpired(c.sql, now));
+      for (const id of [base.jobId, rest.jobId])
+        expect(CoverSql.selectCoverByJob(c.sql, id)?.state).toBe("dropped");
       expect(
-        CoverSql.selectCoverByJob(c.sql, rest.jobId)?.checkingSeq,
-      ).not.toBeNull();
-      await CoverOps.reach(c, { type: "packs/cover-reach", jobId: rest.jobId });
-      expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)?.state).toBe(
-        "dropped",
-      );
-      expect(CoverSql.selectCoverReady(c.sql, "base")?.id).toBe(base.id);
+        CoverOps.covered(c.sql, PacksSql.select(c.sql), [MAIN], now),
+      ).toBeUndefined();
     });
+    const next = await (
+      await fetchPlan(968, cloneHead(968, [MAIN]), false)
+    ).json<{ concat?: { packs: string[] } }>();
+    expect(next.concat?.packs ?? []).not.toContain(rest.key);
+    expect(next.concat?.packs ?? []).not.toContain(base.key);
   });
 
   it("drops a rest moved away from by more refs than one check asks about, without asking the engine", async () => {
@@ -1386,14 +1405,7 @@ describe("a clone's cover", () => {
     const asked: string[] = [];
     reaching(969, true, asked);
     await inRepo(969, (c) => {
-      for (let i = 0; i < 9; i++) {
-        c.sql.exec(
-          "INSERT INTO refs (name, oid, peeled) VALUES (?, ?, NULL)",
-          `refs/heads/t${String(i)}`,
-          MAIN,
-        );
-        deleted(c, `refs/heads/t${String(i)}`, MAIN);
-      }
+      for (let i = 0; i < 9; i++) queued(c, i);
       CoverOps.refsMoved(c, Date.now());
       expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)?.state).toBe(
         "dropped",
@@ -1418,19 +1430,19 @@ describe("a clone's cover", () => {
     });
     const rest = await built(962, r.jobId, 5, 150);
     expect(rest.state).toBe("ready");
-    // A forced update its tip is reached by no clone ref after: dropped once the engine says so, and
-    // another asked for at once. A deletion during that one's build: it never serves, and another is
+    // A merge queue ref moved away, its tip reached by no clone ref after: dropped once the engine says so, and
+    // another asked for at once. Another during that one's build: it never serves, and another is
     // asked for at once, which swaps in once a build passes with no move away.
     reaching(962, false, []);
     const next = await inRepo(962, async (c) => {
-      forced(c, "refs/heads/base");
+      queued(c);
       CoverOps.refsMoved(c, Date.now());
       await CoverOps.reach(c, { type: "packs/cover-reach", jobId: rest.jobId });
       return CoverSql.selectCoverBuilding(c.sql, "rest");
     });
     if (next === undefined) throw new Error("no rest asked for");
     await inRepo(962, (c) => {
-      forced(c, "refs/heads/base");
+      queued(c);
     });
     const key = await inRepo(
       962,

@@ -378,7 +378,12 @@ function restCovered(
   const gone = sourceLost(cover, packs);
   const moved =
     gone === undefined
-      ? RefsSql.movedAwaySince(sql, checkedThrough(cover), prefixesOf(cover))
+      ? RefsSql.movedAwaySince(
+          sql,
+          checkedThrough(cover),
+          prefixesOf(cover),
+          keptCounts(cover),
+        )
       : undefined;
   // Suspended while its reach check runs (refsMoved): never served unsure, and not dropped either.
   if (gone === undefined && moved !== undefined && cover.checkingSeq !== null)
@@ -536,8 +541,12 @@ function ask(
     // following it started before the move, as any clone in progress did.
     if (
       cover === undefined ||
-      RefsSql.movedAwaySince(context.sql, cover.logSeq, prefixesOf(cover)) !==
-        undefined
+      RefsSql.movedAwaySince(
+        context.sql,
+        cover.logSeq,
+        prefixesOf(cover),
+        keptCounts(cover),
+      ) !== undefined
     )
       return { jobId: asked.jobId, waits: false, flight: undefined };
     const heads = new Set(CoverSql.selectCoverHeads(context.sql, cover.id));
@@ -631,7 +640,8 @@ function reheadWhy(
  * Refs were written, in the write's transaction (RefsOps.applyRefs). A ready base that its ref moved
  * away from since it was built is dropped now, and the next asked for at once: the clone after finds
  * it built or building, instead of paying for it. A ready rest that a clone ref moved away from (a
- * deletion, a forced update, a queue ref: what it holds may be no one's to clone) is suspended, and
+ * queue ref, or for a re-headed one a deletion or forced update too, keptCounts: what it holds may be
+ * no one's to clone) is suspended, and
  * the engine asked whether the refs as they are now still reach each tip that moved away (reach):
  * a branch deleted once it landed leaves nothing unreachable, and the rest serves again. Moved away
  * by more refs than one check asks about, it's dropped as before. A fast-forward drops nothing: the
@@ -646,6 +656,18 @@ function refsMoved(context: Repo.Context, now: number): void {
   if (rest !== undefined && rest.checkingSeq === null)
     dropped = suspend(context, rest, now) || dropped;
   if (dropped) askIn(context, now);
+}
+
+/**
+ * Whether a ref's move away from a kept tip (a deletion, a forced update) counts against `cover`.
+ * Not for one counted from the refs: what it holds past them, a kept tip reaches, and a reader it
+ * serves (no `readable` limit, nothing lent: the clone path) may read that by id (98, plan.ts
+ * holdsUnreadable), so it serves on; a kept tip taken out for good drops every cover at once
+ * (ReclaimOps.noteExpired), as a removal does. A re-headed one, the stored packs as they were,
+ * answers to every move away (rev-auth: no unadvertised ref vouches for it).
+ */
+function keptCounts(cover: CoverSql.Cover): boolean {
+  return cover.reheaded;
 }
 
 /** The last ref_log row the rest `cover` holds against: built after it, or checked through it. */
@@ -669,6 +691,7 @@ function suspend(
     checkedThrough(rest),
     prefixesOf(rest),
     MAX_REACH + 1,
+    keptCounts(rest),
   );
   const [first] = rows;
   const last = rows.at(-1);
@@ -714,6 +737,7 @@ async function reach(
       checkedThrough(rest),
       prefixesOf(rest),
       MAX_REACH,
+      keptCounts(rest),
     ).filter((r) => r.seq <= through);
     // Re-headed, what the advertised refs reach (rev-auth): no unadvertised ref vouches for anything.
     // Nor a pull's head, read from the pulls table, which moves or is let go with no ref write, so
