@@ -870,13 +870,13 @@ export async function importIssue(
   if (path === undefined || path === "") throw invalid("path is required");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
-  const { issue, made } = await IssuesClient.importIssue(
+  const { issue, status } = await IssuesClient.importIssue(
     collab(deps),
     repo.id,
     path,
     flag(b, "partial") ?? false,
   );
-  return { issue: await shapedIssue(deps, repo, issue), made };
+  return { issue: await shapedIssue(deps, repo, issue), status };
 }
 
 /** `DELETE /repos/:owner/:repo/issues/:number/sub_issue {sub_issue_id}`: the parent after. 3 calls. */
