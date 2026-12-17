@@ -1604,8 +1604,14 @@ export type Job =
        * A whole cover built as a flight (program cover-flight.md): its parts at `<prefix>/<n>`,
        * each after part 0 (PART0) `size` bytes, so the clones waiting for it follow it as it's
        * written. Its flight's hash is sha256 of `<prefix>\nr2`. Never with `index` or `beyond`.
+       * `sources`: re-headed from these stored packs, oldest first, each with its length (the
+       * engine's rehead.rs), rather than counted and built; each one the job's grant lends.
        */
-      flight?: { prefix: string; size: number };
+      flight?: {
+        prefix: string;
+        size: number;
+        sources?: { key: string; bytes: number }[];
+      };
     }
   /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`

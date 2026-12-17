@@ -69,6 +69,28 @@ function cloneDeclined(all: readonly PacksSql.Val[]): string | undefined {
   return undefined;
 }
 
+/**
+ * Why a whole cover isn't re-headed from the stored packs (the engine's rehead.rs: every visible pack
+ * back to back under one header, duplicates dropped), or undefined when it is. It holds everything
+ * every visible pack holds, so it rests on what planClone's stream rests on: no hidden pack a ref may
+ * reach into, and no visible pack marked stray (a refused ref's, or a `moved` mark's: it may hold what
+ * no ref reaches, perhaps a removed secret). Unlike a stream, any number of packs and duplicates are
+ * fine; the flight's own bounds cap its size.
+ */
+function reheadDeclined(all: readonly PacksSql.Val[]): string | undefined {
+  const marked = all.find((p) => p.hidden && isStray(p));
+  if (marked !== undefined)
+    return `a hidden pack is marked (${marked.key}): a ref may reach into it`;
+  const packs = all.filter((p) => !p.hidden);
+  if (packs.length === 0) return "nothing stored";
+  const stray = packs.filter(isStray);
+  if (stray.length > 0)
+    return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.join(",") ?? ""})`;
+  if (objectsOf(packs) >= MAX_PACK_OBJECTS)
+    return `${String(objectsOf(packs))} objects, more than a pack holds`;
+  return undefined;
+}
+
 /** A full clone's stream: every live pack but the hidden ones, unless cloneDeclined says why not. */
 function planClone(all: readonly PacksSql.Val[]): StreamPlan | undefined {
   if (cloneDeclined(all) !== undefined) return undefined;
@@ -319,5 +341,6 @@ export {
   planClone,
   planStream,
   reclaimPick,
+  reheadDeclined,
   repackPlan,
 };

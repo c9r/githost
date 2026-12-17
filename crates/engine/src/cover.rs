@@ -54,13 +54,17 @@ struct CoverReq {
 struct CoverFlight {
     prefix: String,
     size: u64,
-    /// Re-headed from the stored packs (rehead.rs) rather than counted and built: RepoDomain found
-    /// every visible pack clean, with its index stored (cover-ops.ts `reheadable`).
+    /// Some: re-headed from these stored packs (rehead.rs), oldest first, rather than counted and
+    /// built. RepoDomain names them when every visible pack is clean (cover-ops.ts `reheadDeclined`).
     #[serde(default)]
-    reheaded: bool,
-    /// A re-head's: each of `packs`' length in bytes, as listed.
-    #[serde(default)]
-    sizes: Vec<u64>,
+    sources: Vec<CoverSource>,
+}
+
+/// A pack a cover is re-headed from: its key, and its length as listed.
+#[derive(Deserialize)]
+struct CoverSource {
+    key: String,
+    bytes: u64,
 }
 
 /// Whether `prefix` names a cover's parts of `repo`: `<repo>/cover-<name>`, the name URL- and
@@ -283,7 +287,7 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     if wants.is_empty() {
         return Err("a cover of nothing".into());
     }
-    if fl.reheaded {
+    if !fl.sources.is_empty() {
         return reheaded(cfg, repo, r, fl);
     }
     let t = std::time::Instant::now();
@@ -349,17 +353,18 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
 /// largest pack's table and what it reads ahead. → as [`flown`].
 fn reheaded(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_json::Value> {
     use crate::flight::{self, Start};
-    if fl.sizes.len() != r.packs.len() || r.packs.is_empty() {
-        return Err("a re-head names each pack's size".into());
-    }
-    for k in &r.packs {
-        // A key a rewrite replaced holds what it dropped (reclaim.rs `forget`): never sent.
-        if !crate::valid_key(k, repo) || crate::reclaim::tombstone(cfg, repo, k).exists() {
+    let granted: std::collections::HashSet<&str> = r.packs.iter().map(String::as_str).collect();
+    let mut seen = std::collections::HashSet::new();
+    for s in &fl.sources {
+        let k = s.key.as_str();
+        // Only what the job's grant lends, each once; never a key a rewrite replaced, which holds
+        // what it dropped (reclaim.rs `forget`).
+        if !granted.contains(k) || !seen.insert(k) || !crate::valid_key(k, repo) || crate::reclaim::tombstone(cfg, repo, k).exists() {
             return Err(format!("{k} isn't a pack a cover can be re-headed from").into());
         }
     }
     let t = std::time::Instant::now();
-    let keys: Vec<&str> = r.packs.iter().map(String::as_str).collect();
+    let keys: Vec<&str> = fl.sources.iter().map(|s| s.key.as_str()).collect();
     let mut idxs = Vec::with_capacity(keys.len());
     for (k, i) in keys.iter().zip(ranged::each(&keys, crate::rehead::AT_ONCE, |k| ranged::index(cfg, repo, k))) {
         idxs.push(i?.ok_or_else(|| format!("{k} has no index stored"))?);
@@ -371,7 +376,7 @@ fn reheaded(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_
         key: Some(fl.prefix.clone()),
         r2: true,
         weight: crate::rehead::table_bytes(largest) + crate::rehead::READ_AHEAD,
-        bytes: fl.sizes.iter().sum(),
+        bytes: fl.sources.iter().map(|s| s.bytes).sum(),
         cap: flight::WAIT_CAP,
         fetch: false,
     })
@@ -385,11 +390,11 @@ fn reheaded(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_
         }
         Start::Alone(_, why) => return Err(format!("the cover's flight couldn't start ({why})").into()),
     }
-    let sources: Vec<crate::rehead::Source<'_>> = keys
+    let sources: Vec<crate::rehead::Source<'_>> = fl
+        .sources
         .iter()
-        .zip(&fl.sizes)
         .zip(&idxs)
-        .map(|((key, &len), idx)| crate::rehead::Source { key, len, idx })
+        .map(|(s, idx)| crate::rehead::Source { key: &s.key, len: s.bytes, idx })
         .collect();
     let mut made: Option<(ObjectId, u32, Vec<u8>, u64)> = None;
     start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |w| {
