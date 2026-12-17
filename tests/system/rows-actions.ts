@@ -12,6 +12,9 @@
 // Each action runs REPEAT times, alone, with the serve's alarms quiet before and after, and its
 // rows are everything the trace holds between. Prints a Markdown table: per action, rows read and
 // written (mean of the runs), and the objects and alarms it reached.
+//
+// ONLY=<words> runs only the actions whose names contain them (the serve's setup still runs whole).
+// DETAIL=1 prints, on stderr, each invocation's rows and its costliest statements: where to look.
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -427,7 +430,10 @@ const rows: string[] = [
   "| Action | Read | Written | What it reached (invocations per action) |",
   "|---|--:|--:|---|",
 ];
-for (const [name, act] of [...RUNNING, ...ACTIONS]) {
+const ONLY = process.env.ONLY;
+for (const [name, act] of [...RUNNING, ...ACTIONS].filter(
+  ([n]) => ONLY === undefined || n.includes(ONLY),
+)) {
   await act(); // warm: a first use's own costs (a cache's fill) aren't the action's
   await alarmsQuiet(BASE);
   const since = await traceNow(BASE);
@@ -451,6 +457,16 @@ for (const [name, act] of [...RUNNING, ...ACTIONS]) {
   console.error(
     `${name}: ${String(Math.round(read))} read, ${String(Math.round(written))} written`,
   );
+  if (process.env.DETAIL === "1")
+    for (const u of uses) {
+      console.error(
+        `  ${useKey(u)}: ${String(u.read)} read, ${String(u.written)} written`,
+      );
+      for (const t of u.top.filter((x) => x.written > 0 || x.read > 50))
+        console.error(
+          `    ${String(t.read)} R ${String(t.written)} W  ${t.sql}`,
+        );
+    }
 }
 console.log(rows.join("\n"));
 rmSync(tmp, { recursive: true, force: true });
