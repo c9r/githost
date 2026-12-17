@@ -130,8 +130,8 @@ function valueWords(k: string, v: unknown): string {
   if (typeof v === "number" && k.endsWith("At")) return longDate(v);
   if (typeof v === "number" && k === "allotted")
     return `$${(v / 1e6).toFixed(2)}`;
-  if (k === "role" || k === "base") return roleWord(v) ?? String(v);
-  if (typeof v === "string") return v;
+  if (typeof v === "string")
+    return k === "role" || k === "base" ? (roleWord(v) ?? v) : v;
   if (Array.isArray(v) && v.every((x) => typeof x === "string"))
     return v.length === 0 ? "none" : v.join(", ");
   return JSON.stringify(v);
