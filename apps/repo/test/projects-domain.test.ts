@@ -369,8 +369,11 @@ describe("a Project", () => {
           title: "From " + String(id),
         })
       ).status;
-    // Administration alone isn't Projects, as on GitHub: the agent is outside them.
-    expect([await read(NONE), await make(NONE)]).toEqual([404, 404]);
+    // The org's own agent reads its Projects without the permission, as its members do; writing and
+    // making one take organization_projects:write.
+    expect([await read(NONE), await draft(NONE), await make(NONE)]).toEqual([
+      200, 403, 403,
+    ]);
     // Read reads, and writes nothing whatever the base role (write).
     expect([
       await read(READER),
