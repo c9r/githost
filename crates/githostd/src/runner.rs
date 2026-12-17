@@ -927,7 +927,7 @@ impl Runner {
             // The next save takes everything this one didn't. The person sees it in the report.
             Err(e) => {
                 let w = format!("{UNSAVED}: {e}");
-                eprintln!("githostd: {w}");
+                record(&self.home, json!({ "warning": w }));
                 // Once a report, however many saves failed since the last one.
                 let mut warnings = self.warnings.lock().unwrap();
                 warnings.retain(|x| !x.starts_with(UNSAVED));
@@ -1818,15 +1818,6 @@ impl Runner {
         let mut note = String::new();
         for (g, r, took) in woken {
             let repo = g.parent().unwrap_or(&g).display().to_string();
-            eprintln!(
-                "githostd: {repo}: {} ({} ms)",
-                match &r {
-                    Ok(said) if said.is_empty() => "its objects are back".to_string(),
-                    Ok(said) => format!("its objects are back, without: {}", said.join("; ")),
-                    Err(e) => format!("its objects couldn't be put back: {e}"),
-                },
-                took.as_millis()
-            );
             record(
                 &self.home,
                 match r {
@@ -2543,7 +2534,10 @@ impl Runner {
                 // session to wake them) has nothing to push until they're back.
                 let waiting = self.wake_clones_of(&s, true);
                 if !waiting.is_empty() {
-                    eprintln!("githostd: ending {session}:{waiting}");
+                    record(
+                        &self.home,
+                        json!({ "session": session, "ending_with_clones_waiting": waiting }),
+                    );
                 }
                 for repo in ended::find_repos(&s.workdir) {
                     let k = ended::keep(&s.workdir, &repo, &ctx, &self.git_http);

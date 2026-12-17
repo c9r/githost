@@ -25,8 +25,9 @@ pub struct Req {
 pub enum Out {
     Json(u16, Value),
     Bytes(Vec<u8>, String),
-    /// A blob's bytes (or their encoding), its id and its decoded size.
-    Blob { data: Vec<u8>, oid: String, size: usize },
+    /// A blob's bytes (or their encoding), its id and its decoded size; a large one's gate permit
+    /// (flight.rs `blob_permit`), held until it's answered.
+    Blob { data: Vec<u8>, oid: String, size: usize, permit: crate::flight::BlobPermit },
     /// A 200 JSON body already serialized (the gateway streams it through without parsing).
     JsonBytes(Vec<u8>),
 }
@@ -264,6 +265,11 @@ pub(crate) fn tree(g: &gix::Repository, o: &Value) -> Res<Out> {
     Ok(Out::Json(200, json!({"commit": commit.to_string(), "path": path, "entries": entries, "truncated": truncated, "total": total})))
 }
 
+/// A read the gate turned away: 503, for the caller to try again.
+pub(crate) fn busy_answer(busy: &crate::flight::Busy) -> Out {
+    Out::Json(503, json!({"type": "busy", "error": busy.to_string()}))
+}
+
 /// `{commit, path, head?}` → the file's bytes (at most `head` of them), `x-githost-oid` and
 /// `x-githost-size` (the whole size).
 pub(crate) fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
@@ -279,6 +285,11 @@ pub(crate) fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
     if size > crate::code::MAX_BLOB {
         return Ok(Out::Json(413, json!({"error": "blob too large", "size": size, "oid": e.object_id().to_string()})));
     }
+    // Held until the answer is made: a large read counts against the builds' memory (flight.rs).
+    let permit = match crate::flight::blob_permit(size, false) {
+        Ok(p) => p,
+        Err(busy) => return Ok(busy_answer(&busy)),
+    };
     // `head`: only the first `head` bytes cross (the gateway's /api blob inlines at most 1 MiB);
     // `x-githost-size` always carries the whole size. Large answers go out chunked, with no
     // content-length, so without it the gateway had to read every byte to count them (#104).
@@ -286,7 +297,7 @@ pub(crate) fn blob(g: &gix::Repository, o: &Value) -> Res<Out> {
     let size = data.len();
     let n = o.get("head").and_then(Value::as_u64).map_or(size, |h| (h as usize).min(size));
     data.truncate(n);
-    Ok(Out::Blob { data, oid: e.object_id().to_string(), size })
+    Ok(Out::Blob { data, oid: e.object_id().to_string(), size, permit })
 }
 
 /// `{commit, path}` → `{oid, language, lines}`: the file as highlighted HTML lines
@@ -1063,7 +1074,7 @@ mod open_tests {
     #[test]
     fn concurrent_first_opens_never_see_a_partial_head() {
         let root = std::env::temp_dir().join(format!("githost-open-race-{}", crate::unique_id()));
-        let cfg = std::sync::Arc::new(Cfg { data: root.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default() });
+        let cfg = std::sync::Arc::new(Cfg { data: root.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default(), wait: crate::flight::WAIT_CAP });
         for round in 0..300 {
             let repo = format!("race{round}");
             let barrier = std::sync::Arc::new(std::sync::Barrier::new(16));
