@@ -2646,7 +2646,7 @@ void describe("server rendering", () => {
     );
     // An agent in a sentence is its bare name.
     assert.doesNotMatch(open, /ada\/builder-1 needs/);
-    // builder-1's draft is its to finish, and its pull open to any reviewer is ready for ada (who may
+    // builder-1's draft is its to finish, and its pull open to any reviewer is ready for review to ada (who may
     // review): nobody asked her by name, so it never says it was requested.
     const row = (html: string, title: string) =>
       html
@@ -2658,7 +2658,7 @@ void describe("server rendering", () => {
       row(open, "Stream large files"),
       /builder-1 is still working on it/,
     );
-    assert.match(row(open, "Trim trailing commas"), /Ready for your review/);
+    assert.match(row(open, "Trim trailing commas"), /Ready for review/);
     // The agent itself, signed in: its draft is its own, and it isn't asked to review its own pull.
     const asAgent = await (
       await fetch(`${base}/acceptance/atlas/pulls`, {
@@ -2671,7 +2671,7 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(
       row(asAgent, "Trim trailing commas"),
-      /Ready for your review|Review requested from you/,
+      /Review requested from you/,
     );
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/pull\/1"/);

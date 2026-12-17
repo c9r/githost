@@ -114,7 +114,7 @@ export function waitOf(p: WaitInput): Wait | null {
   }
   const me = p.me;
   // As the pull request page's Next band says it: named, or open to anyone who may review and didn't write it.
-  // Requested of them by name, it says so; open to anyone, it's ready for them (PRINCIPLES.md), never
+  // Requested of them by name, it says so; open to anyone, it is ready for review (PRINCIPLES.md), never
   // "requested" when nobody asked.
   if (
     w.kind === "reviewers" &&
@@ -125,7 +125,7 @@ export function waitOf(p: WaitInput): Wait | null {
     return {
       text: w.logins.includes(me)
         ? "Review requested from you"
-        : "Ready for your review",
+        : "Ready for review",
       tone: "reviewers",
       icon: "eye",
       mine: true,
