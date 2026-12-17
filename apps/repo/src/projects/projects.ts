@@ -22,8 +22,17 @@ const ROLE_RANK: Readonly<Record<ProjectRole | "none", number>> = {
   admin: 3,
 };
 
-/** Who the caller is to a Project's owner; "reader": an org's agent whose grant reads its Projects only. */
-type ProjectStanding = "owner" | "member" | "reader" | "outside";
+/**
+ * Who the caller is to a Project's owner. "reader": an org's agent, or a person's fine-grained token,
+ * that reads its Projects only, where the base role lets members read. "owner-reader": an owner on a
+ * token that reads Projects only: every one, whatever its base role.
+ */
+type ProjectStanding =
+  | "owner"
+  | "owner-reader"
+  | "member"
+  | "reader"
+  | "outside";
 
 /** The owner's Tenant's answer (POST /projects/standing): the standing, and which of the repositories asked the caller reads. */
 interface StandingAnswer {

@@ -39,9 +39,20 @@ export interface Spender {
   spend(what: string): void;
 }
 
+/** One call's time, from asking to its answer's headers: what a page waited on (Server-Timing). */
+export interface Took {
+  readonly what: string;
+  readonly ms: number;
+}
+
+/** The most calls a Server-Timing header names: each call's own entry, then one for the rest. */
+export const TIMED = 24;
+
 export class Budget implements Spender {
   used = 0;
   readonly log: string[] = [];
+  /** Each timed call, in the order its answer came. */
+  readonly took: Took[] = [];
   /** What the budget is for, e.g. "GET /repo.git/info/refs", for messages. */
   label = "";
   // Declared, not parameter properties, so Node runs this module as it is (type stripping).
@@ -67,6 +78,10 @@ export class Budget implements Spender {
     this.log.push(`retry (${String(calls)}): ${what}`);
     return true;
   }
+  /** A call's answer came `ms` after it was asked. */
+  timed(what: string, ms: number): void {
+    this.took.push({ what, ms });
+  }
   spend(what: string): void {
     this.used++;
     this.log.push(what);
@@ -78,4 +93,33 @@ export class Budget implements Spender {
         `subrequests over budget (${this.limit}) at ${what} [${this.label}]: ${this.log.join(", ")}`,
       );
   }
+}
+
+/**
+ * A Server-Timing header for a page that took `totalMs` and the calls `took`: the slowest
+ * first, at most TIMED of them, then how many more and their time together. A browser's devtools
+ * shows it; a page someone finds slow says which call it waited on.
+ */
+export function serverTiming(totalMs: number, took: readonly Took[]): string {
+  const quote = (s: string): string =>
+    '"' +
+    s
+      .replace(/[\\"]/g, "")
+      .replace(/[^\x20-\x7e]/g, "?")
+      .slice(0, 120) +
+    '"';
+  const slowest = took.toSorted((a, b) => b.ms - a.ms);
+  const shown = slowest.slice(0, TIMED);
+  const rest = slowest.slice(TIMED);
+  return [
+    `total;dur=${String(totalMs)}`,
+    ...shown.map(
+      (t, i) => `c${String(i + 1)};desc=${quote(t.what)};dur=${String(t.ms)}`,
+    ),
+    ...(rest.length === 0
+      ? []
+      : [
+          `more;desc=${quote(String(rest.length) + " more")};dur=${String(rest.reduce((n, t) => n + t.ms, 0))}`,
+        ]),
+  ].join(", ");
 }
