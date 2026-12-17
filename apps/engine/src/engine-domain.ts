@@ -32,8 +32,8 @@ import {
 } from "./egress-auth.ts";
 import { PARTS_MAX } from "./flight-bounds.ts";
 import {
-  JOB_DEADLINE_MS,
   JOB_LOST,
+  jobDeadlineMs,
   LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
@@ -75,7 +75,13 @@ import {
 import { commandList, nativeHead } from "./framing.ts";
 import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
 import { Ingest } from "./ingest.ts";
-import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
+import {
+  deadlineOf,
+  jobKey,
+  type JobRecord,
+  LAUNCH_MS,
+  pollDelay,
+} from "./job-poll.ts";
 import {
   PART,
   packKey,
@@ -1277,11 +1283,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
     if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
       const now = Date.now();
+      const bytes: unknown =
+        typeof r === "object" && r !== null
+          ? Reflect.get(r, "bytes")
+          : undefined;
       const record: JobRecord = {
         jobId,
         repo: v.claim.repo,
         kind: job.kind,
         startedAt: now,
+        // From the Sizing repo worked its own deadline out from (jobDeadlineMs), so this one is no
+        // earlier: it may be later, by the time the start took to arrive.
+        deadline: now + jobDeadlineMs(typeof bytes === "number" ? bytes : 0),
         launched: false,
         polls: 0,
         due: now + LAUNCH_MS,
@@ -1427,7 +1440,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * repo's deadline; else polled again, later. A poll never starts a Container.
    */
   private async pollJob(record: JobRecord, now: number): Promise<void> {
-    if (now > record.startedAt + JOB_DEADLINE_MS) {
+    if (now > deadlineOf(record)) {
       await this.endJob(record, {
         ok: false,
         error: "past the job's deadline",
@@ -2227,10 +2240,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * outgrown or a push refused isn't held: the job would fail there anyway, and fails fast.
    */
   private restart(c: Container): void {
-    const at = restartAt(
-      this.jobRecords().map((j) => j.startedAt),
-      Date.now(),
-    );
+    const at = restartAt(this.jobRecords().map(deadlineOf), Date.now());
     if (at === undefined) {
       if (this.restartHeld !== null) clearTimeout(this.restartHeld);
       this.restartHeld = null;

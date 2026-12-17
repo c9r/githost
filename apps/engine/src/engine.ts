@@ -1848,6 +1848,27 @@ export interface AdoptResult extends Forgotten {
  */
 export const JOB_DEADLINE_MS = 30 * 60_000;
 
+/** The longest any job's deadline runs: under the engine's KEPT_FOR (jobs.rs, 2 hours), so an answer still waits. */
+export const JOB_DEADLINE_MAX_MS = 110 * 60_000;
+
+/** Pack bytes a job's deadline grows a minute for, past JOB_DEADLINE_MS: about 2 MiB/s. */
+const JOB_DEADLINE_BYTES_PER_MINUTE = 128 * 1024 * 1024;
+
+/**
+ * The deadline of a job over `bytes` of packs (its Sizing): JOB_DEADLINE_MS, a minute more per
+ * JOB_DEADLINE_BYTES_PER_MINUTE, at most JOB_DEADLINE_MAX_MS. Repo and the Engine DO each work it
+ * out from the same Sizing, so neither gives up on a job the other still waits for. A flat 30
+ * minutes refused every scan of githost/githost (4.4 GiB in 2,000+ packs) 8 to 122 s before the
+ * engine finished it, every half hour, and nothing past the scan ever ran (2026-12-17).
+ */
+export function jobDeadlineMs(bytes: number): number {
+  const more =
+    Number.isFinite(bytes) && bytes > 0
+      ? Math.floor(bytes / JOB_DEADLINE_BYTES_PER_MINUTE) * 60_000
+      : 0;
+  return Math.min(JOB_DEADLINE_MS + more, JOB_DEADLINE_MAX_MS);
+}
+
 /**
  * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the
  * engine (packs/plan.ts). A concat is one invocation of EngineService, of RepoService that pipes
