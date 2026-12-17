@@ -1,0 +1,10 @@
+---
+// A person's Project (target URL `/users/<user>/projects/<n>`), GitHub's: its first view, by
+// position (lib/projects/project-page.ts firstViewPath).
+import { firstViewPath } from "../../../../../lib/projects/project-page";
+
+const route = { kind: "users" as const, owner: Astro.params.user ?? "", number: Astro.params.n ?? "" };
+const to = await firstViewPath(Astro.locals.services, route, Astro.url.pathname);
+if (to === undefined) return Astro.rewrite("/404");
+return Astro.redirect(to, 302);
+---
