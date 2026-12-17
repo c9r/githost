@@ -99,6 +99,13 @@ async function told(id: number): Promise<unknown[]> {
     });
 }
 
+/** The reactions the issue's repository was asked to make. */
+async function reacted(): Promise<unknown[]> {
+  return (await sentTo(env.RepoDomain, "r" + String(REPO)))
+    .filter((s) => s.method === "POST" && s.path.endsWith("/reactions"))
+    .map((s) => ({ path: s.path, body: s.body }));
+}
+
 async function newest(): Promise<unknown> {
   const response = await env.AccountDomain.getByName(
     Account.objectName({ accountId: AGENT }),
@@ -123,7 +130,7 @@ describe("an assignment's start", () => {
         by: "mona",
         goal: { repo: "mona/site", number: 7 },
         message:
-          "mona assigned you mona/site#7, and githost started you with it as your goal.",
+          "mona assigned you mona/site#7, and githost started you with it as your goal. When you first push work for it, open a draft pull request that says `Fixes mona/site#7`, so it links back to the issue.",
       },
       agentId: AGENT,
     });
@@ -136,9 +143,14 @@ describe("an assignment's start", () => {
         by: { accountId: ACCOUNTS.person, login: "mona" },
       },
     });
+    // 👀 on the issue, as the agent: it picked the work up.
+    expect(await reacted()).toEqual([
+      { path: "/issues/7/reactions", body: { content: "eyes" } },
+    ]);
     // The same message again (a retry): nothing more started, and no one told anything.
     await ModStartQueue.assignStartOne(env, message());
     expect(await jobs()).toHaveLength(1);
+    expect(await reacted()).toHaveLength(1);
     expect(await told(ACCOUNTS.person)).toEqual([]);
   });
 
@@ -160,6 +172,7 @@ describe("an assignment's start", () => {
   it("tells an assigner who couldn't start it by hand why, linking the issue, and starts nothing", async () => {
     await world();
     await budget(false);
+    const before = (await reacted()).length;
     await ModStartQueue.assignStartOne(
       env,
       message({ by: { id: ACCOUNTS.stranger, kind: "user", login: "octo" } }),
@@ -174,6 +187,7 @@ describe("an assignment's start", () => {
       }),
     );
     expect(await jobs()).toEqual([]);
+    expect(await reacted()).toHaveLength(before);
     expect(await told(ACCOUNTS.stranger)).toEqual([
       {
         title:

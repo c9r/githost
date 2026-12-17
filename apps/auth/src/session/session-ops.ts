@@ -31,6 +31,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
 import type { Principal } from "@githost/lib/claims";
 import * as InboxClient from "@githost/repo/inbox";
+import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Inbound from "@githost/lib/inbound";
 import * as RecordClient from "@githost/repo/record-client";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
@@ -1653,6 +1654,7 @@ async function startByAssign(
   try {
     const started = await assignStart(access, m, now);
     answer = { key: m.key, session: started.id, why: null };
+    await reactSeen(access, m);
   } catch (error) {
     if (
       !(error instanceof HttpError) ||
@@ -1729,16 +1731,53 @@ async function assignStart(
   return await startAs(access, by, body, mark, cause, now, undefined);
 }
 
-/** The line githost writes as an assignment's start's first words. */
+/**
+ * 👀 on the issue or pull request, as the agent, once it's started: what a GitHub user sees when the
+ * coding agent they assigned picks the work up (1). Best effort: the start stands without it, and a
+ * reaction the agent can't make (it can't read the repository) is only logged.
+ */
+async function reactSeen(
+  access: Account.ContextAccess,
+  m: Inbound.AssignStartMessage,
+): Promise<void> {
+  const { context } = access;
+  try {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "session",
+      aud: ["repo"],
+      acting: { for: context.entity.accountId },
+      rid: access.rid,
+    });
+    await IssuesClient.react(
+      { RepoDomain: context.env.RepoDomain, token },
+      m.repo.repoId,
+      "issue",
+      m.issue,
+      "eyes",
+    );
+  } catch (error) {
+    console.error("session/assign: the 👀 on", m.repo.name, m.issue, error);
+  }
+}
+
+/**
+ * The line githost writes as an assignment's start's first words: what it was given, and the draft
+ * pull request that links back to it, as an assigned coding agent opens on GitHub.
+ */
 function assignLine(c: Session.AssignmentCause): string {
+  const it = c.repo.name + "#" + String(c.issue);
   return (
     c.by.login +
     " assigned you " +
     (c.pull === true ? "pull request " : "") +
-    c.repo.name +
-    "#" +
-    String(c.issue) +
-    ", and githost started you with it as your goal."
+    it +
+    ", and githost started you with it as your goal." +
+    (c.pull === true
+      ? ""
+      : " When you first push work for it, open a draft pull request that says `Fixes " +
+        it +
+        "`, so it links back to the issue.")
   );
 }
 
