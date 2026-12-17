@@ -658,8 +658,13 @@ function timedToTheEnd(
     );
   const body = res.body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
+      // A line that can't be made or written costs the page nothing: the body has ended.
       flush: () => {
-        console.log(line());
+        try {
+          console.log(line());
+        } catch {
+          // The page is answered either way.
+        }
       },
     }),
   );
