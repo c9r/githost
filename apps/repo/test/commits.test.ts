@@ -1100,6 +1100,41 @@ describe("POST /commits", () => {
     },
   );
 
+  it("lands every one of many commits to different files that arrive at once, each on the last", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const readme = one.blobs["README.md"];
+      if (readme === undefined) throw new Error("no README.md");
+      // Each commit's root, noted for the engine once it lands: the README and the files before it.
+      const rows: Rows = [["README.md", 0o100644, readme]];
+      const landed = await Promise.all(
+        Array.from({ length: 8 }, async (_, i) => {
+          const path = `n${String(i)}.md`;
+          const c = await CommitsOps.commitFiles(w.access, owner(), {
+            branch: "main",
+            message: "Add " + path + "\n",
+            edits: [edit(path, String(i) + "\n", null)],
+          });
+          const blob = c.blobs[path];
+          if (blob === undefined) throw new Error("no blob for " + path);
+          rows.push([path, 0o100644, blob]);
+          w.roots.set(
+            c.commit,
+            rows.toSorted((a, b) => a[0].localeCompare(b[0])),
+          );
+          return c;
+        }),
+      );
+      return { one, landed, tip: tipOf(w.access) };
+    });
+    // A chain: each on the one before it, from the first commit to the tip.
+    const byOld = new Map(out.landed.map((c) => [c.old, c]));
+    let at: string | null = out.one.commit;
+    for (let i = 0; i < 8; i++) at = byOld.get(at)?.commit ?? null;
+    expect(at).toBe(out.tip);
+  });
+
   it("refuses a path-limited caller's file outside its grant, and a bad request, before anything is called", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
