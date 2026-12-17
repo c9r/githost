@@ -124,10 +124,10 @@ function concat(
   if (
     !Array.isArray(keys) ||
     keys.length === 0 ||
-    keys.length > MAX_CONCAT ||
+    keys.length > MAX_CONCAT_GETS ||
     !keys.every((k) => typeof k === "string" || isParted(k))
   )
-    throw bad(`A concat takes 1 to ${String(MAX_CONCAT)} packs`);
+    throw bad(`A concat takes 1 to ${String(MAX_CONCAT_GETS)} packs`);
   const entries: readonly (string | PartedPack)[] = keys;
   const gets = entries.reduce(
     (n, k) => n + (typeof k === "string" ? 1 : k.parts),

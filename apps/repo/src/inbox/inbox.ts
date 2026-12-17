@@ -648,6 +648,15 @@ interface MessageAnswer {
   readonly messageId: string;
   /** Who has it, where the recipient is a retired agent; absent when the recipient does. */
   readonly to?: StandIn;
+  /** Sent while the sender's other acts are refused (held-ops.ts): what it can't do, and why. */
+  readonly held?: Held;
+}
+
+/** The state an agent was in when a message went through for it anyway (githost#77). */
+interface Held {
+  readonly state: "suspended" | "grant-not-home" | "narrowed";
+  /** Said of the agent, for whoever it wrote to: "it was suspended by mona at …". */
+  readonly why: string;
 }
 
 /**
@@ -694,6 +703,7 @@ export type {
   MarkBody,
   MarkAnswer,
   MessageBody,
+  Held,
   MessageAnswer,
   MessageState,
   Sender,
