@@ -1,0 +1,60 @@
+---
+/**
+ * A card's or a row's Move menu (lib/projects/steer.ts): one form posting `op=move` to the view,
+ * each choice a submit button, so every move works with no JavaScript and every drag has its menu
+ * choice. Move to top and to bottom when no sort applies; Move to each other column; and, where a
+ * write can set the lanes' field, Move to each other lane. ProjectDrag posts the same form in place.
+ *
+ * Always shown (a quiet ⋯), never only on hover: a touch screen has no hover, and someone scanning
+ * by eye should see that a card can move.
+ *
+ * @example <MoveMenu steer={steer} />
+ */
+import type { Steer } from "../../lib/projects/steer";
+import Icon from "../Icon.astro";
+import Menu from "../Menu.astro";
+
+interface Props {
+  steer: Steer;
+  class?: string;
+}
+const { steer: m, class: cls } = Astro.props;
+const reorder = m.top || m.bottom !== undefined;
+const laneName = m.lane?.name ?? "";
+---
+<Menu label={`Move “${m.title}”`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible pj-move-b" class:list={["pj-move", cls]}>
+  <form method="post" action={m.action} class="pj-move-menu" data-pj-op="move">
+    <input type="hidden" name="op" value="move" />
+    <input type="hidden" name="item" value={m.item} />
+    <input type="hidden" name="expect" value={m.expect} />
+    {m.field !== undefined && <input type="hidden" name="field" value={m.field.fieldId} />}
+    {m.lane !== undefined && m.lanes.length > 0 && <input type="hidden" name="laneField" value={m.lane.fieldId} />}
+    {m.top && <button type="submit" class="menu-item" name="after" value=""><Icon name="move-to-top" />Move to top</button>}
+    {m.bottom !== undefined && <button type="submit" class="menu-item" name="bottom" value={m.bottom}><Icon name="move-to-bottom" />Move to bottom</button>}
+    {m.columns.length > 0 && (
+      <>
+        <p class:list={["pj-move-h small muted", { first: !reorder }]}>Move to</p>
+        {m.columns.map((c) => <button type="submit" class="menu-item" name="to" value={c.key}>{c.name}</button>)}
+      </>
+    )}
+    {m.lanes.length > 0 && (
+      <>
+        <p class:list={["pj-move-h small muted", { first: !reorder && m.columns.length === 0 }]}>Move to another {laneName}</p>
+        {m.lanes.map((l) => <button type="submit" class="menu-item" name="lane" value={l.key}>{l.name}</button>)}
+      </>
+    )}
+    {!reorder && m.columns.length === 0 && m.lanes.length === 0 && <p class="pj-move-h first small muted">Sorted by a field, so it stays where the sort puts it.</p>}
+    <p class="pj-move-note small muted">You can also drag it, or press Space on its title and use the arrow keys.</p>
+  </form>
+</Menu>
+<style>
+  .pj-move-menu { display: grid; min-width: 13rem; margin: 0; padding: 0 var(--space-2); }
+  .pj-move-menu .menu-item:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
+  .pj-move-h { margin: var(--space-1) var(--space-2) 0; padding-top: var(--space-2); border-top: 1px solid var(--border-muted); }
+  .pj-move-h.first { margin-top: 0; padding-top: var(--space-1); border-top: 0; }
+  .pj-move-note { margin: var(--space-1) var(--space-2) var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border-muted); max-width: 15rem; }
+  /* It's about a mouse and a keyboard: on touch there may be neither. */
+  @media (pointer: coarse) { .pj-move-note { display: none; } }
+  :global(.pj-move-b) { padding-inline: var(--space-1); color: var(--fg-muted); min-width: 24px; min-height: 24px; }
+  @media (pointer: coarse) { :global(.pj-move-b) { min-width: 44px; min-height: 44px; } }
+</style>

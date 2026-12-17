@@ -1,0 +1,58 @@
+---
+/**
+ * "Add item" at the end of a column, a lane's cell or a table's group (VIEWS.md AddItem): a
+ * disclosure holding one field, the new draft's title, in a form posting `op=add` to the view,
+ * preset to the column and lane it's in. It works with no JavaScript; ProjectDrag posts it in place
+ * and opens it again for the next one.
+ *
+ * Drafts only for now. The seam for the rest: an issue or pull request picked by `#`, or a pasted
+ * URL, is another `what` in lib/projects/moves.ts AddForm, made by ProjectsClient.addItem; this
+ * field is where its picker attaches.
+ *
+ * @example <AddItem action={moves.action} where="Todo" presets={[{ fieldId: 3, key: "f75ad846" }]} />
+ */
+import type { KeySet } from "../../lib/projects/moves";
+import { keySetText } from "../../lib/projects/moves";
+import Icon from "../Icon.astro";
+
+interface Props {
+  action: string;
+  /** Where it adds, in words: "Todo", "Todo, High"; undefined for a table's one list. */
+  where: string | undefined;
+  /** The column's and lane's values the new draft takes. */
+  presets: readonly KeySet[];
+  /** The board's column field, which the outcome names its place by. */
+  field: number | undefined;
+  /** ProjectDrag finds it again after the board is drawn anew: the column's and lane's keys. */
+  slot: string;
+  /** Drawn as a table row's content (a full-width cell), not a column's foot. */
+  row?: boolean;
+}
+const { action, where, presets, field, slot, row = false } = Astro.props;
+const id = `pj-add-${crypto.randomUUID().slice(0, 8)}`;
+---
+<details class:list={["pj-add", { "pj-add-row": row }]} data-pj-add={slot}>
+  <summary class="pj-add-s"><Icon name="plus" />Add item{where !== undefined && <span class="sr-only"> to {where}</span>}</summary>
+  <form method="post" action={action} class="pj-add-f" data-pj-op="add">
+    <input type="hidden" name="op" value="add" />
+    {field !== undefined && <input type="hidden" name="field" value={field} />}
+    {presets.map((p) => <input type="hidden" name="v" value={keySetText(p)} />)}
+    <label for={id} class="sr-only">Title of the new draft{where !== undefined ? ` in ${where}` : ""}</label>
+    <input id={id} class="input pj-add-i" type="text" name="title" required maxlength="256" autocomplete="off" placeholder="Start typing to create a draft" />
+    <button type="submit" class="btn btn-sm pj-add-go">Add</button>
+  </form>
+</details>
+<style>
+  .pj-add { min-width: 0; }
+  .pj-add-s { display: flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: var(--space-1) var(--head-inset); border-radius: var(--radius-control); color: var(--fg-muted); font-size: var(--text-sm); cursor: pointer; list-style: none; }
+  /* A control, marked by its +: the disclosure chevron (components.css) goes. */
+  .pj-add-s::-webkit-details-marker { display: none; }
+  .pj-add-s::before { content: none; display: none; }
+  .pj-add-s:hover { background: var(--bg-hover); color: var(--fg-default); }
+  .pj-add[open] > .pj-add-s { color: var(--fg-default); }
+  .pj-add-f { display: flex; gap: var(--space-2); margin: var(--space-1) 0 0; min-width: 0; }
+  .pj-add-i { flex: 1; min-width: 0; }
+  .pj-add-row .pj-add-s { padding-inline: 0; }
+  .pj-add-row .pj-add-f { max-width: 36rem; }
+  @media (pointer: coarse) { .pj-add-s { min-height: 44px; } }
+</style>
