@@ -1535,7 +1535,7 @@ describe("a whole cover built as a flight", () => {
 });
 
 describe("RepoService, a clone with no cover ready", () => {
-  it("waits for a whole cover with no base, then for the rest beside the base it asks for", async () => {
+  it("waits for a whole cover with no base, planned again when its follow fails, then for the rest beside the base", async () => {
     await messy(971, []);
     const concats: ConcatRequest[] = [];
     const engine = concatOnly(concats);
@@ -1547,25 +1547,28 @@ describe("RepoService, a clone with no cover ready", () => {
         uploadPack: (_, head) => {
           uploads.push(head);
           return Promise.resolve({
-            kind: "whole",
-            body: streamOf("the engine's clone"),
+            kind: "stream",
+            lines: new TextEncoder().encode("000dpackfile\n"),
+            pack: streamOf("PACK the engine's"),
+            sideband: 2,
             forgotten: [],
           });
         },
       },
     };
-    // With no base ready, the clone waits on a whole cover built as a flight, and streams its parts.
+    // With no base ready, the clone waits on a whole cover built as a flight. Its follow fails
+    // before a byte (this engine follows nothing, as one restarted since would), so RepoService
+    // asks RepoDomain again, without lines, and serves the engine's pack under the negotiation sent.
     const answer = answerReader(await relayed(971, withUpload));
     expect(await answer.line()).toEqual({ stream: NEGOTIATED });
-    const whole = await building(971, "rest");
-    await built(971, whole.jobId, 30, 3000);
     let first = await answer.line();
     while ("progress" in Object(first)) first = await answer.line();
-    expect(first).toEqual({ pack: true, bytes: 3000 });
-    expect(await answer.rest()).toBe("PACK the cover");
-    expect(concats.map((c) => c.packs)).toEqual([
-      [{ prefix: whole.key, parts: 1, total: 3000 }],
-    ]);
+    expect(first).toEqual({ pack: true });
+    expect(await answer.rest()).toBe("PACK the engine's");
+    expect(uploads).toHaveLength(1);
+    expect(concats).toEqual([]);
+    const whole = await building(971, "rest");
+    await built(971, whole.jobId, 30, 3000);
     concats.length = 0;
     const base = await building(971, "base");
     await built(971, base.jobId, 20, 2000);
@@ -1583,6 +1586,6 @@ describe("RepoService, a clone with no cover ready", () => {
     });
     expect(await next.rest()).toBe("PACK the cover");
     expect(concats.map((c) => c.packs)).toEqual([[base.key, rest.key]]);
-    expect(uploads).toHaveLength(0);
+    expect(uploads).toHaveLength(1);
   });
 });
