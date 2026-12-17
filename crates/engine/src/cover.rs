@@ -287,12 +287,19 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     // while a cold engine fills, rather than give up on a flight not yet known and build their own
     // (cover-flight.md, the cold first wave). Weighed by RepoDomain's count, or the disk's if larger.
     let pack_dir = crate::objects_dir(cfg, repo).join("pack");
+    // The disk it needs counts the fill not yet on disk as well as the flight's own file: begin's
+    // check runs before the fill now (rev-eng). Room made for both first; short of it, the job fails
+    // before its flight (unflown), and its followers fall back at once rather than meet a full disk.
+    let on_disk = flight::pack_bytes(&pack_dir);
+    let missing = fl.bytes.saturating_sub(on_disk);
+    let bytes = fl.bytes.max(on_disk);
+    crate::evict::make_room_to(cfg, repo, Some(flight::room_for(bytes) + missing));
     let start = flight::begin(flight::Plan {
         repo: repo.to_owned(),
         key: Some(fl.prefix.clone()),
         r2: true,
         weight: flight::build_weight(fl.objects.max(flight::objects_in(&pack_dir))),
-        bytes: fl.bytes.max(flight::pack_bytes(&pack_dir)),
+        bytes: bytes + missing,
         // The clone it builds for, admitted as one: a job's longer cap would hold every clone of
         // every repository behind it at the front of the builds queue (rev-eng). Busy fails it, and
         // its followers fall back to the engine.
