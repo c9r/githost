@@ -86,17 +86,11 @@ async function jobs(): Promise<unknown[]> {
     .map((s) => s.body);
 }
 
-/** What `id` has been told, by title and link. */
+/** What `id` has been told: each delivery's body, whose subject has the title and link. */
 async function told(id: number): Promise<unknown[]> {
   return (await sentTo(env.InboxDomain, "i" + String(id)))
     .filter((s) => s.path === "/deliver")
-    .map((s) => {
-      const subject = Object(Reflect.get(Object(s.body), "subject"));
-      return {
-        title: Reflect.get(subject, "title"),
-        url: Reflect.get(subject, "url"),
-      };
-    });
+    .map((s) => s.body);
 }
 
 /** The reactions the issue's repository was asked to make. */
@@ -188,18 +182,22 @@ describe("an assignment's start", () => {
     );
     expect(await jobs()).toEqual([]);
     expect(await reacted()).toHaveLength(before);
-    expect(await told(ACCOUNTS.stranger)).toEqual([
+    expect(await told(ACCOUNTS.stranger)).toMatchObject([
       {
-        title:
-          "mona/scout wasn't started on mona/site#7: octo can't start mona/scout: only its owner, an owner of its organization, or someone in its chain can",
-        url: "/mona/site/issues/7",
+        subject: {
+          title:
+            "mona/scout wasn't started on mona/site#7: octo can't start mona/scout: only its owner, an owner of its organization, or someone in its chain can",
+          url: "/mona/site/issues/7",
+        },
       },
     ]);
-    expect(await told(ACCOUNTS.admin)).toEqual([
+    expect(await told(ACCOUNTS.admin)).toMatchObject([
       {
-        title:
-          "mona/scout wasn't started on mona/site#7: admin can't start mona/scout: only its owner, an owner of its organization, or someone in its chain can",
-        url: "/mona/site/pull/7",
+        subject: {
+          title:
+            "mona/scout wasn't started on mona/site#7: admin can't start mona/scout: only its owner, an owner of its organization, or someone in its chain can",
+          url: "/mona/site/pull/7",
+        },
       },
     ]);
   });
@@ -209,11 +207,13 @@ describe("an assignment's start", () => {
     await budget(true);
     await ModStartQueue.assignStartOne(env, message());
     expect(await jobs()).toEqual([]);
-    expect(await told(ACCOUNTS.person)).toEqual([
+    expect(await told(ACCOUNTS.person)).toMatchObject([
       {
-        title:
-          "mona/scout wasn't started on mona/site#7: mona/scout has nothing left of its $20.00 budget: fund it first",
-        url: "/mona/site/issues/7",
+        subject: {
+          title:
+            "mona/scout wasn't started on mona/site#7: mona/scout has nothing left of its $20.00 budget: fund it first",
+          url: "/mona/site/issues/7",
+        },
       },
     ]);
   });

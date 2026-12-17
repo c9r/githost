@@ -330,7 +330,12 @@ const assign = {
   route: "/session/assign",
   path: "/session/assign",
   account: "agent",
-  caller: { kind: "service", iss: "auth", purpose: "assign-start", for: "agent" },
+  caller: {
+    kind: "service",
+    iss: "auth",
+    purpose: "assign-start",
+    for: "agent",
+  },
   body: {
     kind: "assign-start",
     key: "a977.12",
