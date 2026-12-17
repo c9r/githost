@@ -1106,6 +1106,10 @@ const revoked = (): HttpError =>
     message: "The account is revoked",
   });
 
+/** A revoked or retired agent minted a token: the words docs/api/accounts.md promises. */
+const agentRevoked = (): HttpError =>
+  new HttpError({ status: 409, type: "revoked", message: "agent revoked" });
+
 /** A new credential's text and its hash, before anything is stored. */
 interface CredentialFresh {
   readonly text: string;
@@ -1150,7 +1154,8 @@ function store(
       type: "organization",
       message: "An organization holds no tokens",
     });
-  if (entity.revokedAt !== null || entity.retiredAt !== null) throw revoked();
+  if (entity.revokedAt !== null || entity.retiredAt !== null)
+    throw entity.type === "Bot" ? agentRevoked() : revoked();
   const { sql } = context;
   if (params.kind === "s")
     CredentialSql.deleteExpiredSessions(sql, entity.accountId, now);
