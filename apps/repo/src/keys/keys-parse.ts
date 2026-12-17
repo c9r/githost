@@ -63,7 +63,7 @@ function aboutOf(value: unknown): string {
       );
 }
 
-/** PUT /asks/:id/told's body, from Repo: {told: [{id, login}]}, at most Keys.MAX_TOLD. */
+/** PUT /asks/:id/told's body, from Repo: {told: [{id, login, chain}]}, at most Keys.MAX_TOLD. */
 function parseTold(body: Body): readonly Keys.Told[] {
   const told: unknown = body.told;
   if (!Array.isArray(told) || told.length > Keys.MAX_TOLD)
@@ -71,9 +71,12 @@ function parseTold(body: Body): readonly Keys.Told[] {
   return told.map((t: unknown): Keys.Told => {
     const id: unknown = Reflect.get(Object(t), "id");
     const login: unknown = Reflect.get(Object(t), "login");
-    return typeof login === "string" && login !== ""
-      ? { id: idOf(id, "told.id"), login }
-      : contract("told: [{id, login}]");
+    const chain: unknown = Reflect.get(Object(t), "chain");
+    return typeof login === "string" &&
+      login !== "" &&
+      typeof chain === "boolean"
+      ? { id: idOf(id, "told.id"), login, chain }
+      : contract("told: [{id, login, chain}]");
   });
 }
 

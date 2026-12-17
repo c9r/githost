@@ -1965,6 +1965,33 @@ describe("an agent asks for a key it lacks", () => {
     expect((await keyAsksOf(person(OWNER), repoId))[0]?.unread).toBe(false);
   });
 
+  it("tells a key's saver off the agent's chain, and never names them to the agent", async () => {
+    // The org's repository: OWNER saves a key there; the org's agent, made by WRITER, asks for it by name.
+    const repoId = await makeRepo(ORG);
+    await ok(
+      asPerson(repoId, "POST", "/keys", {
+        name: "MAPS_TOKEN",
+        value: VALUE,
+        where: WHERE,
+      }),
+    );
+    const agent = await makeAgent(repoId, { ownerId: ORG, madeBy: WRITER });
+    await openInbox(OWNER);
+    const asked = await ok(
+      asPerson<Reached>(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)),
+    );
+    // Told, as the one who saved it; the agent learns nothing of who, or that the key is here.
+    expect(asked.reached).toEqual([]);
+    expect(await keyAsksOf(person(OWNER), repoId)).toMatchObject([
+      { reason: "key_ask" },
+    ]);
+    // Asked again: still nobody named.
+    const again = await ok(
+      asPerson<Reached>(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)),
+    );
+    expect(again.reached).toEqual([]);
+  });
+
   it("reaches nobody when nobody who answers for the agent may give it here, and says so", async () => {
     // The org's repository and its agent, made by WRITER, who holds no role here: OWNER administers it, and isn't
     // on the agent's chain, so isn't told either.

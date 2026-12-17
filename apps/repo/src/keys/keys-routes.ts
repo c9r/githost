@@ -50,7 +50,7 @@ const KEYS_ROUTES: readonly Route[] = [
     accepts: [MANAGE],
     subrequests: 0,
     summary:
-      "Who Repo told of an ask, [{id, login}] (at most Keys.MAX_TOLD), so its answer settles their lines. 204.",
+      "Who Repo told of an ask, [{id, login, chain}] (at most Keys.MAX_TOLD), so its answer settles their lines. 204.",
   },
   {
     aspect: "keys",

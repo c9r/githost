@@ -748,9 +748,14 @@ function toldOf(text: string): readonly Keys.Told[] {
   return v.map((t: unknown): Keys.Told => {
     const id: unknown = Reflect.get(Object(t), "id");
     const login: unknown = Reflect.get(Object(t), "login");
-    if (typeof id !== "number" || typeof login !== "string")
+    const chain: unknown = Reflect.get(Object(t), "chain");
+    if (
+      typeof id !== "number" ||
+      typeof login !== "string" ||
+      typeof chain !== "boolean"
+    )
       throw new Error("ask row: told of no known form");
-    return { id, login };
+    return { id, login, chain };
   });
 }
 

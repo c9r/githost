@@ -312,8 +312,15 @@ async function askFor(
   });
   const answer = (told: readonly Keys.Told[]): Response => {
     const { told: _kept, ...ask } = asked.ask;
-    // Only those told, never who was checked: asking needs no more than a role inside.
-    return json({ ...ask, reached: told.map((t) => t.login) }, 201);
+    // Only those told who answer for the agent: never who was checked, nor a saver off its chain, since asking
+    // needs no more than a role inside, and a key's name and saver are secrets:write's to read.
+    return json(
+      {
+        ...ask,
+        reached: told.filter((t) => t.chain).map((t) => t.login),
+      },
+      201,
+    );
   };
   // Open already: its line went out when it was asked first.
   if (asked.again) return answer(asked.ask.told);
@@ -328,7 +335,18 @@ async function askFor(
     atOf(access, hearers.owner),
     asked.ask,
     subject.login ?? "An agent",
-    [...(hearers.saver === null ? [] : [hearers.saver]), ...hearers.people],
+    [
+      ...(hearers.saver === null
+        ? []
+        : [
+            {
+              ...hearers.saver,
+              // On the chain too: the agent may hear it was them.
+              chain: hearers.people.some((p) => p.id === hearers.saver?.id),
+            },
+          ]),
+      ...hearers.people.map((p) => ({ ...p, chain: true })),
+    ],
     Date.now(),
   );
   if (told.length > 0) await KeysClient.told(keys, home, asked.ask.id, told);
