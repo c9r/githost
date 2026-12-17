@@ -58,7 +58,7 @@ import {
   systemRoles,
 } from "./system.ts";
 import { startClaudeKeyStandIn } from "./claude-key-stand-in.ts";
-import { missingFrom } from "./prebuild.ts";
+import { copyOutputs, missingFrom } from "./prebuild.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 import { listenFree } from "../tests/port.ts";
 import { asker, takeTurn } from "./turns.ts";
@@ -103,7 +103,20 @@ const groupAlive = (c: ChildProcess): boolean => {
   }
 };
 const anyAlive = (): boolean => children.some(groupAlive);
+// The Workers' Build Outputs this serve runs, copied out of the checkout when it built them there,
+// so a later build in the checkout (another serve's, a ui test's astro build) can't swap a page or
+// the server islands' key out from under this one. Always this run's own: removed when it stops.
+let ownBuild: string | undefined;
+const removeOwnBuild = (): void => {
+  if (ownBuild === undefined) return;
+  try {
+    rmSync(ownBuild, { recursive: true, force: true });
+  } catch (e) {
+    log(`could not remove ${ownBuild}: ${String(e)}`);
+  }
+};
 const removeState = (): void => {
+  removeOwnBuild();
   if (givenState !== undefined) return;
   try {
     rmSync(state, {
@@ -226,6 +239,8 @@ for (const [k, v] of Object.entries(machineTurn.env)) process.env[k] = v;
 // ---- build: wire.wasm, every Worker, and the native engine ----
 
 const prebuilt = env("GITHOST_PREBUILT");
+/** Where the Workers' Build Outputs are served from: the prebuilt directory, or this run's copy. */
+let from = prebuilt;
 let engineBin: string | undefined;
 let runnerBin: string | undefined;
 if (prebuilt !== undefined) {
@@ -258,6 +273,10 @@ async function buildHere(): Promise<void> {
         buildSystem();
       }),
     ]);
+    // Copied while the lock is held: one build's whole output, which nothing else writes to.
+    ownBuild = mkdtempSync(join(tmpdir(), "githost-build-"));
+    copyOutputs(ownBuild);
+    from = ownBuild;
   } catch (e) {
     log(`build failed: ${String(e)}`);
     unlock();
@@ -358,7 +377,7 @@ const projects = systemProjects({
   acceptanceToken: token,
   keys,
   vars,
-  from: prebuilt,
+  from,
 }).map((p) =>
   p.dir.endsWith("/apps/engine")
     ? {
