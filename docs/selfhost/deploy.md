@@ -257,6 +257,15 @@ everyone out until someone notices. Going back runs the earlier code on whatever
 one made, so it holds only while those tables are additions the earlier code ignores.
 Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
 
+### The way back stops at the newest destructive migration
+
+Once a release has applied a migration that drops or renames a column or table, rebuilds one, or deletes
+rows, Workers older than that release read tables that are no longer there. Going back is then only to
+versions at or after it; the way past is a restore from a backup taken before it. Before rolling back by
+hand, find the newest such migration between the target and what's live, and don't go behind it. On
+2026-12-17, main d89f05bf2 dropped the decisions tables, which made 549d5b5ae unusable as a way back even
+though it was the documented target. deploy-guard's rollback doesn't check this yet.
+
 ## What runs
 
 Eight Workers, `<prefix>-web`, `-api`, `-mcp`, `-git`, `-auth`, `-repo`, `-hooks` and `-engine`.
