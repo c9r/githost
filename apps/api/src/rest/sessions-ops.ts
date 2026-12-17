@@ -1,7 +1,7 @@
 // An agent's sessions over REST (the gateway's runners/sessions-routes.ts; docs/api/runners.md):
 //
 //   GET   /api/v3/users/:agent/sessions                 its state and sessions, newest first
-//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?}
+//   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
@@ -379,6 +379,17 @@ function freshOf(b: Record<string, unknown>): boolean {
   throw fail(422, "fresh is true or false");
 }
 
+/**
+ * Whether its sessions run under Remote Control from this start on: only its owner, a person, may say
+ * (auth refuses anyone else); left out, it keeps what it has.
+ */
+function remoteControlOf(b: Record<string, unknown>): boolean | undefined {
+  const v = b["remote_control"];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === "boolean") return v;
+  throw fail(422, "remote_control is true or false");
+}
+
 /** Its container's image from this start on (lib's agent-image.ts); left out, it keeps the one it has. */
 function imageOf(b: Record<string, unknown>): AgentImage | undefined {
   const v = b["image"];
@@ -476,6 +487,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
   const repos = reposOf(b);
   const size = sizeOf(b);
   const image = imageOf(b);
+  const remoteControl = remoteControlOf(b);
   const r = await resolve(call, login, true);
   const s = await SessionClient.startSession(access(call, r), ref(r), {
     runner,
@@ -487,6 +499,7 @@ async function start(call: RestCall, login: string): Promise<Response> {
     resume: !fresh,
     ...(size === undefined ? {} : { size }),
     ...(image === undefined ? {} : { image }),
+    ...(remoteControl === undefined ? {} : { remoteControl }),
   });
   return await startedOut(call, r, s);
 }

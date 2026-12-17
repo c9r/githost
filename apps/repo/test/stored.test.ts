@@ -99,6 +99,7 @@ async function repo(failures = 0): Promise<{
       markDeleted: async () => {},
       restore: async () => {},
       release: async () => {},
+      placeholders: () => Promise.resolve(new Map()),
       codeOwners: async () => ({ owner: null, ids: new Map() }),
       logins: async () => new Map(),
       move: async () => "moved" as const,
