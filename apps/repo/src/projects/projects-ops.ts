@@ -72,6 +72,13 @@ interface ProjectPorts {
   readonly repoPermission: (
     repoId: number,
   ) => Promise<Projects.RepoPermission | null>;
+  /**
+   * Which of these agents are retired or revoked, as the directory has them: one read (at most
+   * MAX_COLLABORATORS ids, a batch's MAX_LOOKUP).
+   */
+  readonly agentsGone: (
+    ids: readonly number[],
+  ) => Promise<ReadonlyMap<number, "retired" | "revoked">>;
   /** The directory's row: title, visibility, state and folder now. */
   readonly indexSet: (p: Projects.ProjectVal) => Promise<void>;
   /** The directory's counts: items not archived, and fields. */
@@ -1475,6 +1482,38 @@ async function patchView(
   return { ...framed(ctx), view: v };
 }
 
+/** Take away the roles of the agents `gone` names, each its own act by nobody, saying why. */
+function sweepGone(
+  ctx: ProjectContext,
+  project: Projects.ProjectVal,
+  had: readonly Projects.Collaborator[],
+  gone: ReadonlyMap<number, "retired" | "revoked">,
+): void {
+  for (const c of had) {
+    const why = gone.get(c.person.id);
+    if (why === undefined) continue;
+    ProjectsAudit.act(
+      ctx.storage,
+      {
+        actor: { by: null, through: null, login: null },
+        ownerId: project.ownerId,
+        now: ctx.now,
+        from: {
+          act: null,
+          why: why === "retired" ? "agent-retired" : "agent-revoked",
+        },
+      },
+      () => {
+        ProjectsSql.setCollaborators(
+          ctx.sql,
+          [{ person: c.person, role: "none" }],
+          ctx.now,
+        );
+      },
+    );
+  }
+}
+
 /**
  * updateProjectV2Collaborators: an admin's. Each set gives a person or an agent a role on this
  * Project, or takes it away ("none"); the answer is every collaborator after it.
@@ -1483,7 +1522,26 @@ async function updateCollaborators(
   ctx: ProjectContext,
   sets: readonly Projects.CollaboratorSet[],
 ): Promise<Projects.FramedCollaborators> {
-  await allowed(ctx, "admin");
+  const { project } = await allowed(ctx, "admin");
+  const had = ProjectsSql.selectCollaborators(ctx.sql);
+  // A retired or revoked agent holds no role here (githost#134): its row is swept as the list is
+  // next changed, and none is given to one. The cap already left it nothing (roleOf: its grant gives
+  // no organization_projects); the sweep is so the list doesn't name a gone agent as an admin.
+  const agents = [
+    ...new Set(
+      [...had.map((c) => c.person), ...sets.map((x) => x.person)]
+        .filter((p) => p.type === "Bot")
+        .map((p) => p.id),
+    ),
+  ];
+  const gone =
+    agents.length === 0 ? new Map() : await ctx.ports.agentsGone(agents);
+  for (const x of sets)
+    if (x.role !== "none" && gone.has(x.person.id))
+      invalid(
+        `${x.person.login} is ${String(gone.get(x.person.id))}, so it can't be given a role`,
+      );
+  sweepGone(ctx, project, had, gone);
   // Counted before anything is written: a refusal leaves the collaborators as they were.
   const after = new Map(
     ProjectsSql.selectCollaborators(ctx.sql).map((c) => [c.person.id, c.role]),

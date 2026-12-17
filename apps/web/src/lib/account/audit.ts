@@ -78,6 +78,7 @@ const WHY: Readonly<Record<string, string>> = {
   "maker-shut-out": "as its maker was shut out",
   "maker-left": "as its maker left the organization",
   "agent-retired": "as the agent was retired",
+  "agent-revoked": "as the agent was revoked",
   "revoked-above": "as an agent above it was revoked",
   "budget-spent": "as its budget ran out",
   "supervisor-stopped": "as its supervisor was stopped",

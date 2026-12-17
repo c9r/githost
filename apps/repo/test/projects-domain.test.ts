@@ -2095,6 +2095,75 @@ describe("a Project's admins (githost#133)", () => {
     expect(await share(await noProjects())).toBe(403);
   });
 
+  it("sweeps a retired or revoked agent's role as the list next changes, and gives none to one (githost#134)", async () => {
+    const MAKER = 2 ** 40 + 4815;
+    const OTHER = 2 ** 40 + 4816;
+    const seal = await orgAgent(MAKER, OWNER, {
+      organization_projects: "write",
+    });
+    const made = await ok(
+      call<Projects.ProjectVal>(
+        tenantOf(ORG),
+        await seal(),
+        "POST",
+        "/projects",
+        { title: "Made by one retired since", ownerLogin: "projorg" },
+      ),
+    );
+    await ok(
+      call(projectOf(made.id), await sealOf(OWNER), "PUT", "/collaborators", {
+        collaborators: [
+          { id: OTHER, login: "a" + String(OTHER), type: "Bot", role: "write" },
+        ],
+      }),
+    );
+    // As auth's saga copies it to the directory: MAKER retired, OTHER revoked.
+    await env.directory
+      .prepare(
+        "INSERT INTO agents (id, owner_id, name, name_lc, retired_at, revoked) VALUES (?, ?, ?, ?, ?, 0), (?, ?, ?, ?, NULL, 1)",
+      )
+      .bind(
+        MAKER,
+        ORG,
+        "maker",
+        "maker",
+        Date.now(),
+        OTHER,
+        ORG,
+        "other",
+        "other",
+      )
+      .run();
+    const put = async (collaborators: unknown[]) =>
+      call<Projects.FramedCollaborators>(
+        projectOf(made.id),
+        await sealOf(OWNER),
+        "PUT",
+        "/collaborators",
+        { collaborators },
+      );
+    // Giving one a role is refused, and nothing changes.
+    expect(
+      (
+        await put([
+          { id: MAKER, login: "a" + String(MAKER), type: "Bot", role: "read" },
+        ])
+      ).status,
+    ).toBe(422);
+    // The next change sweeps both, each an act by nobody saying why.
+    const after = await ok(
+      put([{ id: STRANGER, login: "p4803", type: "User", role: "read" }]),
+    );
+    expect(after.collaborators.map((c) => c.person.id)).toEqual([STRANGER]);
+    const swept = (await auditOf(made.id)).filter(
+      (e) => e.after === null && e.on.kind === "project",
+    );
+    expect(swept.map((e) => [e.who?.id, e.by, e.from?.why])).toEqual([
+      [MAKER, null, "agent-retired"],
+      [OTHER, null, "agent-revoked"],
+    ]);
+  });
+
   it("links a repository only for an admin who writes it", async () => {
     const p = await makeProject(OWNER, "p4801", OWNER, "Links");
     const repo = await makeRepo(OWNER);
