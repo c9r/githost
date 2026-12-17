@@ -7,26 +7,36 @@
 // - **Not running:** no session.
 // Within each, whoever was heard from last first. Revoked agents are out of the list; the page says
 // how many.
-import type { WorkRow } from "./at-work";
-import type { ShownCompact } from "./people-index";
+// Structural, not at-work's WorkRow: this stays free of the page modules so its test runs alone.
+
+/** What grouping reads of a row (at-work's WorkRow is one). */
+export interface GroupedRow {
+  readonly agent: {
+    readonly name: string;
+    readonly revoked?: boolean | undefined;
+  };
+  readonly said: { readonly at: number } | null;
+  readonly open: readonly unknown[];
+}
 
 /** Words newer than this count as working where no session was read. */
 export const FRESH_MS = 24 * 60 * 60 * 1000;
 
-export interface Grouped {
-  readonly ready: readonly WorkRow[];
-  readonly working: readonly WorkRow[];
-  readonly asleep: readonly WorkRow[];
-  readonly idle: readonly WorkRow[];
+export interface Grouped<R extends GroupedRow> {
+  readonly ready: readonly R[];
+  readonly working: readonly R[];
+  readonly asleep: readonly R[];
+  readonly idle: readonly R[];
   /** How many revoked agents were left out. */
   readonly revoked: number;
 }
 
-type Session = Pick<ShownCompact, "state"> | undefined;
+/** A session's state where it was read (people-index's ShownCompact is one). */
+type Session = { readonly state: string } | undefined;
 type Group = "ready" | "working" | "asleep" | "idle";
 
 /** Which group a row is in, by its session (where read) and its words. */
-export function groupOf(r: WorkRow, session: Session, now: number): Group {
+export function groupOf(r: GroupedRow, session: Session, now: number): Group {
   const state = session?.state;
   // Something for the person: a budget to fund, or a review they were asked for (journey 5).
   if (state === "exhausted" || r.open.length > 0) return "ready";
@@ -41,13 +51,13 @@ export function groupOf(r: WorkRow, session: Session, now: number): Group {
  * `rows` in the page's groups. `sessionOf` is each agent's session where it was read; `actAt` when
  * it last did something in a repository, where that was read.
  */
-export function groupRows(
-  rows: readonly WorkRow[],
+export function groupRows<R extends GroupedRow>(
+  rows: readonly R[],
   sessionOf: (name: string) => Session,
   actAt: (name: string) => number | undefined,
   now: number,
-): Grouped {
-  const heard = (r: WorkRow): number =>
+): Grouped<R> {
+  const heard = (r: R): number =>
     Math.max(r.said?.at ?? 0, actAt(r.agent.name) ?? 0);
   const kept = rows.filter((r) => r.agent.revoked !== true);
   // The most recently heard first; a stable sort keeps the rest as they came.
@@ -58,8 +68,7 @@ export function groupRows(
       g: groupOf(r, sessionOf(r.agent.name), now),
     }))
     .sort((a, b) => b.at - a.at);
-  const of = (g: Group): WorkRow[] =>
-    sorted.filter((x) => x.g === g).map((x) => x.r);
+  const of = (g: Group): R[] => sorted.filter((x) => x.g === g).map((x) => x.r);
   return {
     ready: of("ready"),
     working: of("working"),

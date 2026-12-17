@@ -3,9 +3,11 @@
 // a review asked of the person puts its row under ready for you.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FRESH_MS, groupRows } from "../src/lib/account/agent-order.ts";
-import type { WorkRow } from "../src/lib/account/at-work.ts";
-import type { ShownCompact } from "../src/lib/account/people-index.ts";
+import {
+  FRESH_MS,
+  groupRows,
+  type GroupedRow,
+} from "../src/lib/account/agent-order.ts";
 
 const NOW = 1_800_000_000_000;
 const HOUR = 60 * 60 * 1000;
@@ -14,41 +16,15 @@ const row = (
   name: string,
   saidAt: number | undefined,
   more: { revoked?: boolean; open?: boolean } = {},
-): WorkRow => ({
-  agent: {
-    name: `githost/${name}`,
-    kind: "agent",
-    createdAt: null,
-    ...(more.revoked === true ? { revoked: true } : {}),
-  },
-  said:
-    saidAt === undefined
-      ? null
-      : {
-          text: `${name} is on it`,
-          at: saidAt,
-          issue: null,
-          guesses: [],
-          moreGuesses: 0,
-          assumedAt: null,
-          standing: null,
-        },
-  silent: saidAt === undefined,
+): GroupedRow => ({
+  agent: { name: `githost/${name}`, revoked: more.revoked === true },
+  said: saidAt === undefined ? null : { at: saidAt },
   open:
-    more.open === true
-      ? [
-          {
-            kind: "review",
-            title: "A pull",
-            href: "/p",
-            at: NOW - 30 * 24 * HOUR,
-          },
-        ]
-      : [],
+    more.open === true ? [{ kind: "review", at: NOW - 30 * 24 * HOUR }] : [],
 });
 
-type State = Pick<ShownCompact, "state">;
-const names = (rows: readonly WorkRow[]) =>
+type State = { readonly state: string };
+const names = (rows: readonly GroupedRow[]) =>
   rows.map((r) => r.agent.name.slice("githost/".length));
 
 void test("each agent in its group, the most recently heard first", () => {
