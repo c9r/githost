@@ -444,7 +444,8 @@ const haltRunner = live === undefined ? null : (() => {
           </>
         )}
       </section>}
-      {a === null && events.length === 0 && <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>}
+      {/* A person with nothing yet: this stands where the first section would, under the h1, so an h2. */}
+      {a === null && events.length === 0 && <Blankslate icon="pulse" title="No activity yet" level={2}>{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>}
       {a && a.narrowed.length > 0 && (
         <section aria-labelledby="narrow-h" class="pf-sec">
           <div class="pf-head"><h2 id="narrow-h">Limited permissions</h2></div>
