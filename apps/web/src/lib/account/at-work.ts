@@ -24,7 +24,12 @@ import { readTitles, type IssueNow } from "../standing/issue-titles";
 import { assumedIn } from "../standing/standing";
 import type { AgentsOwner } from "./agents";
 import { openByAgent, type OpenItem } from "./open-items";
-import { INDEX_PAGE, ownerAgents, type PeopleIndex, type ShownCompact } from "./people-index";
+import {
+  INDEX_PAGE,
+  ownerAgents,
+  type PeopleIndex,
+  type ShownCompact,
+} from "./people-index";
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
@@ -118,28 +123,29 @@ export async function agentsAtWork(
   opts: { readonly ofOwnerOnly: boolean; readonly also: AgentsOwner | null },
 ): Promise<AtWork> {
   const also = after === null ? opts.also : null;
-  const [people, words, mineSaid, asked, reviews, acts, alsoWords, alsoAgents] = await Promise.all([
-    index,
-    newestWords(s, owner, after),
-    // In an organization, what the viewer's own agents said is at their home, not its.
-    s.viewerId === null || s.viewerId === owner.id || after !== null
-      ? null
-      : newestWords(s, { id: s.viewerId, login: "" }, null),
-    decisionsAsked(s),
-    readReviews(s, {
-      filter: "all",
-      state: "open",
-      kind: "pull",
-      repoId: null,
-      q: null,
-      cursor: null,
-      limit: PULLS_READ,
-      sort: "waiting",
-    }),
-    recent,
-    also === null ? null : newestWords(s, also, null),
-    also === null ? null : ownerAgents(s, also),
-  ]);
+  const [people, words, mineSaid, asked, reviews, acts, alsoWords, alsoAgents] =
+    await Promise.all([
+      index,
+      newestWords(s, owner, after),
+      // In an organization, what the viewer's own agents said is at their home, not its.
+      s.viewerId === null || s.viewerId === owner.id || after !== null
+        ? null
+        : newestWords(s, { id: s.viewerId, login: "" }, null),
+      decisionsAsked(s),
+      readReviews(s, {
+        filter: "all",
+        state: "open",
+        kind: "pull",
+        repoId: null,
+        q: null,
+        cursor: null,
+        limit: PULLS_READ,
+        sort: "waiting",
+      }),
+      recent,
+      also === null ? null : newestWords(s, also, null),
+      also === null ? null : ownerAgents(s, also),
+    ]);
   const alsoRows = alsoAgents?.agents?.rows ?? [];
   const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
   const cards = asked.decisions.flatMap((entry) => {
@@ -147,7 +153,10 @@ export async function agentsAtWork(
     return card === null ? [] : [{ entry, card }];
   });
   const listed = new Map(
-    [...(people.agents?.rows ?? []), ...alsoRows, ...people.others].map((p) => [p.name, p]),
+    [...(people.agents?.rows ?? []), ...alsoRows, ...people.others].map((p) => [
+      p.name,
+      p,
+    ]),
   );
   const listedHere = new Set(people.others.flatMap((p) => p.accountId ?? []));
   const ofOwner = words?.agents ?? [];
@@ -291,7 +300,10 @@ export async function agentsAtWork(
       ...alsoRows,
       ...(after === null ? others : []),
     ]
-      .filter((p, i, all) => !apart.has(p.name) && all.findIndex((q) => q.name === p.name) === i)
+      .filter(
+        (p, i, all) =>
+          !apart.has(p.name) && all.findIndex((q) => q.name === p.name) === i,
+      )
       // Revoked last, the rest in the order they came (a stable sort).
       .sort((a, b) => Number(a.revoked === true) - Number(b.revoked === true))
       .map(rowOf),

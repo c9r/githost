@@ -52,7 +52,11 @@ export function groupRows(
   const kept = rows.filter((r) => r.agent.revoked !== true);
   // The most recently heard first; a stable sort keeps the rest as they came.
   const sorted = kept
-    .map((r) => ({ r, at: heard(r), g: groupOf(r, sessionOf(r.agent.name), now) }))
+    .map((r) => ({
+      r,
+      at: heard(r),
+      g: groupOf(r, sessionOf(r.agent.name), now),
+    }))
     .sort((a, b) => b.at - a.at);
   const of = (g: Group): WorkRow[] =>
     sorted.filter((x) => x.g === g).map((x) => x.r);

@@ -5861,7 +5861,8 @@ jobs:
       expect(first !== undefined, "no Since you were last caught up island");
       const never = await b.get(first);
       expect(
-        never.status === 200 && /I(&#39;|')m caught up<\/button>/.test(never.html),
+        never.status === 200 &&
+          /I(&#39;|')m caught up<\/button>/.test(never.html),
         `the island before she's ever caught up: ${never.status}`,
       );
       const stand = await api<{ id: number }>(
@@ -5897,7 +5898,11 @@ jobs:
       const agents = await b.get("/agents");
       // A row runs to the next row or its list's end (an open item's own list nests inside it).
       const rowOfGuide =
-        [...agents.html.matchAll(/<li class="agent[^"]*"[^]*?(?=<li class="agent|<\/ul>\s*(?:<\/details>|<\/section>|<p class="ag-foot))/g)]
+        [
+          ...agents.html.matchAll(
+            /<li class="agent[^"]*"[^]*?(?=<li class="agent|<\/ul>\s*(?:<\/details>|<\/section>|<p class="ag-foot))/g,
+          ),
+        ]
           .map((m) => m[0])
           .find((li) => li.includes("Reading the ferry")) ?? "";
       expect(

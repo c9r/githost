@@ -36,12 +36,21 @@ const row = (
   silent: saidAt === undefined,
   open:
     more.open === true
-      ? [{ agent: `githost/${name}`, kind: "review", title: "A pull", href: "/p", at: NOW - 30 * 24 * HOUR }]
+      ? [
+          {
+            agent: `githost/${name}`,
+            kind: "review",
+            title: "A pull",
+            href: "/p",
+            at: NOW - 30 * 24 * HOUR,
+          },
+        ]
       : [],
 });
 
 type State = Pick<ShownCompact, "state">;
-const names = (rows: readonly WorkRow[]) => rows.map((r) => r.agent.name.slice("githost/".length));
+const names = (rows: readonly WorkRow[]) =>
+  rows.map((r) => r.agent.name.slice("githost/".length));
 
 void test("each agent in its group, the most recently heard first", () => {
   const sessions = new Map<string, State>([
@@ -66,7 +75,11 @@ void test("each agent in its group, the most recently heard first", () => {
     NOW,
   );
   assert.deepEqual(names(g.ready), ["spent"]);
-  assert.deepEqual(names(g.working), ["running-newer", "running-older", "starting"]);
+  assert.deepEqual(names(g.working), [
+    "running-newer",
+    "running-older",
+    "starting",
+  ]);
   assert.deepEqual(names(g.asleep), ["sleeper"]);
   assert.deepEqual(names(g.idle), ["stopped"]);
   assert.equal(g.revoked, 0);
@@ -85,7 +98,11 @@ void test("another owner's agent, with no session read, works while its words ar
 
 void test("a review asked of the person is ready for them; revoked agents are out and counted", () => {
   const g = groupRows(
-    [row("trial", undefined, { open: true }), row("quiet", undefined), row("gone", NOW - HOUR, { revoked: true })],
+    [
+      row("trial", undefined, { open: true }),
+      row("quiet", undefined),
+      row("gone", NOW - HOUR, { revoked: true }),
+    ],
     () => ({ state: "none" }),
     () => undefined,
     NOW,
