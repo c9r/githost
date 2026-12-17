@@ -192,6 +192,11 @@ interface TimelinePage {
   readonly retainedSince: number;
   /** One agent's whole timeline: how many steering notes it hasn't heard yet. Null otherwise. */
   readonly unheard: number | null;
+  /**
+   * One agent's whole timeline: its newest status, where it stands now, however far back the page
+   * reaches; null where it has none, or its newest was removed. Null otherwise.
+   */
+  readonly latest: Status.Val | null;
 }
 
 export type {

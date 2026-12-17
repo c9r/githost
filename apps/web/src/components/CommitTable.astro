@@ -11,7 +11,7 @@
  * @example <CommitTable repo={name} commits={commits} caption="Commits on main, newest first" />
  */
 import type { Commit, CommitCheckState } from "../lib/api";
-import { commitPath, subject } from "../lib/format";
+import { commitPath, dayOf as dayFrom, subject } from "../lib/format";
 import CommitWho from "./CommitWho.astro";
 import Icon from "./Icon.astro";
 import { lookOf } from "./states";
@@ -32,7 +32,8 @@ const word = (s: CommitCheckState) =>
 const look = (s: CommitCheckState) => lookOf(canceledOnly(s) ? "cancelled" : s.state === "pending" ? "in_progress" : s.state, "run");
 // Days, as GitHub groups history: "Commits on Dec 7, 2026", by the committer date, which
 // follows history's order; the order is history's, never re-sorted by time.
-const dayOf = (c: Commit) => new Date(c.committer.at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+// The day in the reader's zone (lib/format.ts).
+const dayOf = (c: Commit) => dayFrom(c.committer.at);
 const days: { day: string; commits: Commit[] }[] = [];
 for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.push({ day: d, commits: [] }); days.at(-1)!.commits.push(c); }
 ---

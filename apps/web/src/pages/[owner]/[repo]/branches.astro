@@ -21,7 +21,7 @@ import StateLabel from "../../../components/StateLabel.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { branchesPath, cloneUrl, commitPath, commitsPath, comparePath, longDate, plural, pullPath, refLogPath, refName, repoParam, treePath } from "../../../lib/format";
+import { branchesPath, cloneUrl, commitPath, commitsPath, comparePath, plural, pullPath, refLogPath, refName, repoParam, treePath } from "../../../lib/format";
 import { viewerCan } from "../../../lib/can";
 import { flash, load } from "../../../lib/page";
 import { keptTip, restoreAction, RESTORE_WINDOW_DAYS, type Refusal } from "../../../lib/restore";
@@ -183,7 +183,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                     <p class="meta-line ink-links dmeta">
                       <span>Deleted{a.archived_by && <> by <Who name={a.archived_by.login} kind={kindOf(a)} size={16} /></>} <Time at={k?.at ?? Date.parse(a.archived_at)} /></span>
                       <span>was <Oid oid={a.sha} href={commitPath(name, a.sha)} /></span>
-                      <span>kept until {longDate(Date.parse(a.expires_at))}</span>
+                      <span>kept until <Time at={Date.parse(a.expires_at)} format="long" /></span>
                     </p>
                   </div>
                   <p class="item-act">
