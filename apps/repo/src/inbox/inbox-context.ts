@@ -88,6 +88,14 @@ interface HeirPort {
   ): Promise<Inbox.MessageAnswer>;
 }
 
+/** For a message sent while its sender's other acts are refused (held-ops.ts): one subrequest each. */
+interface HeldPort {
+  /** The directory: whether `recipient` answers for the live agent `agent` (its owner, or up its chain). */
+  answersFor(agent: number, recipient: number): Promise<boolean>;
+  /** `POST /held` at the agent's own Inbox: one more held send this hour, or HttpError 429. */
+  take(agent: number): Promise<void>;
+}
+
 /** The repositories whose comments mentioned the agent: one subrequest each. */
 interface InboxRepoPort {
   /** `POST /mentions/heard` at one repository: the agent heard these comments that mentioned it. */
@@ -105,6 +113,7 @@ interface InboxPorts {
   readonly wake: WakePort;
   readonly tenant: InboxTenantPort;
   readonly heir: HeirPort;
+  readonly held: HeldPort;
   readonly repo: InboxRepoPort;
 }
 
@@ -132,6 +141,7 @@ interface InboxContextAccess {
 
 export type {
   HeirPort,
+  HeldPort,
   InboxRepoPort,
   InboxContext as Context,
   InboxContextAccess as ContextAccess,
