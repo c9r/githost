@@ -2558,12 +2558,20 @@ describe("a call to Claude in githost's container", () => {
       kind: "go",
       budgetId: ACCOUNTS.agent,
     });
-    await inAgent(ACCOUNTS.agent, (context) => {
-      context.storage.transactionSync(() =>
-        BudgetOps.spend(context, 4_000, [], "s1", Date.now()),
-      );
-    });
+    await funded(1e6);
+    await spendMicros(ACCOUNTS.agent, 999_999);
+    // Calls at once don't wait for each other, or hold anything.
+    for (let i = 0; i < 3; i++)
+      expect(await ask(ACCOUNTS.agent)).toEqual({
+        kind: "go",
+        budgetId: ACCOUNTS.agent,
+      });
+    // Each of them counts for what it cost, past the number.
+    for (let i = 0; i < 3; i++) await spendMicros(ACCOUNTS.agent, 50_000);
     expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "spent" });
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ spent: 1_149_999 });
+    await funded(1e6);
+    expect(await ask(ACCOUNTS.agent)).toMatchObject({ kind: "go" });
   });
 
   it("asks the one budget an agent with none of its own spends from, with one call", async () => {
