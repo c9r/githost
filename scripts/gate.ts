@@ -592,6 +592,11 @@ if (chosen.some((s) => s.build !== false)) {
   }
   results.push({ name: "build", ok, secs: secs(tb), log });
   say(`build ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
+  // Where the build's time went (build.ts's own lines: each piece, cached or rebuilt, and how
+  // long), in the job's log too: in CI the build log is gone with the machine.
+  await new Promise((r) => out.end(r));
+  for (const l of readFileSync(log, "utf8").split("\n"))
+    if (l.startsWith("[build] ")) say(`  ${l}`);
   if (!ok) {
     results.push(...(await Promise.all(early)));
     finish();
