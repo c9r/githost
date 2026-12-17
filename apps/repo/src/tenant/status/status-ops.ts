@@ -216,6 +216,50 @@ function requireAllWords(access: Tenant.ContextAccess): void {
   if (!readsWords(access)) throw notFound();
 }
 
+/**
+ * Which statuses the caller sees, of those it may read: the Tenant's owners and an agent's chain see
+ * all of that agent's; someone who reads them only for being inside sees one that names an issue only
+ * where they read its repository, as a comment there would be (#105). That's this Tenant's own
+ * repositories, from its own rows (no call); one of another owner's is left out. Each agent and each
+ * repository is judged once a read.
+ */
+function wordsShown(
+  access: Tenant.ContextAccess,
+): (status: Status.Val) => boolean {
+  if (readsAll(access)) return () => true;
+  const p = TenantAuth.principalOf(access);
+  const chain = new Map<number, boolean>();
+  const answersFor = (agentId: number): boolean => {
+    const held = chain.get(agentId);
+    if (held !== undefined) return held;
+    let reads = true;
+    try {
+      requireAgent(access, agentId);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 404) throw error;
+      reads = false;
+    }
+    chain.set(agentId, reads);
+    return reads;
+  };
+  const repos = new Map<number, boolean>();
+  const readsRepo = (repoId: number): boolean => {
+    const held = repos.get(repoId);
+    if (held !== undefined) return held;
+    const reads =
+      ReachSql.chainRankOn(access.context.sql, repoId, [p.id, ...p.chain], {
+        public: true,
+        direct: true,
+      }) > 0;
+    repos.set(repoId, reads);
+    return reads;
+  };
+  return (status) =>
+    answersFor(status.agentId) ||
+    status.issue === null ||
+    readsRepo(status.issue.repoId);
+}
+
 /** The agent itself, its chain, or the Tenant's owners: 404 for anyone else. */
 function requireAgent(access: Tenant.ContextAccess, agentId: number): void {
   if (!readsAll(access)) requireStillIn(access);
@@ -246,6 +290,7 @@ function get(access: Tenant.ContextAccess, id: number): Status.Val {
   const status = StatusSql.select(access.context.sql, id);
   if (status === undefined) throw notFound();
   requireWordsOf(access, status.agentId);
+  if (!wordsShown(access)(status)) throw notFound();
   return status;
 }
 
@@ -255,10 +300,12 @@ function list(access: Tenant.ContextAccess, q: Status.ListQuery): Status.List {
   else if (q.of.kind === "creator") requireWordsOfMade(access, q.of.accountId);
   else requireAllWords(access);
   const rows = StatusSql.list(access.context.sql, q.of, q.before, q.limit + 1);
-  const statuses = rows.slice(0, q.limit);
+  const page = rows.slice(0, q.limit);
+  // Those it doesn't see are left out of the page, which goes on from where it ended all the same.
+  const shown = wordsShown(access);
   return {
-    statuses,
-    next: rows.length > q.limit ? (statuses.at(-1)?.id ?? null) : null,
+    statuses: page.filter(shown),
+    next: rows.length > q.limit ? (page.at(-1)?.id ?? null) : null,
   };
 }
 
@@ -302,11 +349,14 @@ function latest(
     q.repoId === null
       ? new Map<number, number>()
       : ViewsSql.selectActedIn(sql, page, q.repoId, now - RetentionOps.KEEP_MS);
+  const sees = wordsShown(access);
+  const seen = (status: Status.Val | undefined): Status.Val | null =>
+    status !== undefined && sees(status) ? status : null;
   return {
     agents: page.map((agentId) => ({
       agentId,
-      status: said.get(agentId) ?? null,
-      earlier: earlier.get(agentId) ?? null,
+      status: seen(said.get(agentId)),
+      earlier: seen(earlier.get(agentId)),
       actedAt: acted.get(agentId) ?? null,
     })),
     next:

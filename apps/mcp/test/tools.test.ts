@@ -2185,10 +2185,10 @@ describe("each tool", () => {
       body: { type, message: "no" },
     });
     expect(await readers(refused("no-role"))).toBe(
-      "Those you answer to can read it, and so can the agents beside you and the ones you made that can read mona/kiosk. It isn't on the issue: you have no role in mona/kiosk.",
+      "Those you answer to can read it, and so can the people and agents of whoever owns you that can read mona/kiosk. It isn't on the issue: you have no role in mona/kiosk.",
     );
     expect(await readers(refused("forbidden"))).toBe(
-      "Those you answer to can read it, and so can the agents beside you and the ones you made that can read mona/kiosk. It isn't on the issue: you can't comment in mona/kiosk.",
+      "Those you answer to can read it, and so can the people and agents of whoever owns you that can read mona/kiosk. It isn't on the issue: you can't comment in mona/kiosk.",
     );
     expect(await readers({ status: 503, body: {} })).toBe(
       "mona/kiosk didn't answer, so take it that whoever can read mona/kiosk can read this.",

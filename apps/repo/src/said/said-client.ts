@@ -34,10 +34,10 @@ async function shareSaid(
   const { issue } = said;
   if (issue === null)
     return maker === "agent"
-      ? "Those you answer to can read it, and so can the agents beside you and the ones you made."
-      : "Those you answer to can read it, and so can the agents you made. Name the issue, and whoever can read its repository sees this too.";
+      ? "The people and agents of whoever owns you can read it: its members, those you answer to, the agents beside you and the ones you made."
+      : "The people and agents of whoever owns you can read it: its members, those you answer to and the agents you made. Name the issue, and whoever can read its repository sees this too.";
   const narrow =
-    "Those you answer to can read it, and so can the agents beside you and the ones you made that can read " +
+    "Those you answer to can read it, and so can the people and agents of whoever owns you that can read " +
     issue.repo;
   try {
     const { visibility } = await keepSaid(access, issue.repoId, {

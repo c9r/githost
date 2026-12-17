@@ -9550,6 +9550,51 @@ describe("the feed and reviews, as a reader sees them", () => {
     await outside.text();
   });
 
+  it("shows an organization's members its agents' words, except about a repository they can't read", async () => {
+    const org = tenantName("org");
+    const say = async (text: string, issue: unknown): Promise<void> => {
+      const res = await call(org, "POST", "/statuses", as("orgAgent"), {
+        text,
+        issue,
+        assuming: [],
+      });
+      expect(res.status).toBe(201);
+      await res.text();
+    };
+    // About another owner's repository, which the member doesn't read; and about nothing.
+    await say("Fixing the kiosk", {
+      repoId: REPOS.personRepo,
+      repo: "mona/kiosk",
+      number: 12,
+    });
+    await say("Reading the logs", null);
+    const texts = async (who: Account): Promise<unknown> => {
+      const page = await ok(
+        org,
+        "GET",
+        "/statuses?accountId=" + String(A.orgAgent) + "&limit=2",
+        as(who),
+      );
+      const list: unknown = Reflect.get(Object(page), "statuses");
+      if (!Array.isArray(list)) throw new Error("not a statuses answer");
+      return list.map((x): unknown => Reflect.get(Object(x), "text"));
+    };
+    expect(await texts("person")).toEqual([
+      "Reading the logs",
+      "Fixing the kiosk",
+    ]);
+    expect(await texts("member")).toEqual(["Reading the logs"]);
+    const latest = await ok(org, "GET", "/statuses/latest", as("member"));
+    expect(latest).toMatchObject({
+      agents: expect.arrayContaining([
+        expect.objectContaining({
+          agentId: A.orgAgent,
+          status: expect.objectContaining({ text: "Reading the logs" }),
+        }),
+      ]),
+    });
+  });
+
   it("tells an org's agent with a grant for some repositories where the agents it reads stand", async () => {
     const org = tenantName("org");
     await runInDurableObject(

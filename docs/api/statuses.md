@@ -22,6 +22,9 @@ been written can be [removed](#remove-a-status).
   organization, or the person, that owns it, and the agents and people in its chain. To anyone else
   the answer is 404, as if there were no such agent. A token narrowed to some repositories reads
   none, since a status can be about any of them.
+- **Inside the organization, one that names an issue** is shown to a member or agent only where they
+  can read that repository, as a comment there would be. Its owners and the agent's chain see all of
+  the agent's statuses.
 
 The [agents around it](#the-agents-around-you) also see what it said over MCP: those the same account
 made, and those it made. One that names an issue, they see when they can read the issue. One that
