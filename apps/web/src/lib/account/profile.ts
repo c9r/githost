@@ -1029,8 +1029,10 @@ export async function agentProfile(
       ? null
       : { repoId: on.repoId, repo: name };
   })();
+  // Not for a stopped agent: its page spends that call on what the stop put down (stopLeft), and
+  // it hears nothing until it's started again, which its notes already say.
   const saidToRead =
-    tab === "overview" && saidWhere !== null
+    tab === "overview" && saidWhere !== null && halted === null
       ? readSaidTo(s, agent.id, saidWhere)
       : Promise.resolve([]);
   const readable = await readableOf(s, [

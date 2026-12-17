@@ -719,7 +719,7 @@ void describe("server rendering", () => {
     );
     // Its session is still ending on its computer, but it's stopped the moment it's said: the
     // heading is the agent's state, never the machine's (githost#145).
-    assert.match(panel, /id="halt-h"[^>]*>Stopped\.</);
+    assert.match(panel, /id="halt-h"[^>]*>Stopped</);
     assert.match(
       panel,
       /You stopped it <time[^>]*>[^<]*<\/time>: “looping”\. It does nothing on githost now\./,
