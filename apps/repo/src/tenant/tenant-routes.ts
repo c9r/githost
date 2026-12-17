@@ -779,6 +779,16 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "Per-agent activity counts, for the agents page: the owner's, and an org's members' (read-only).",
   },
+  {
+    aspect: "feed",
+    method: "GET",
+    path: "/feed/agents/now",
+    // mcp's `agents`, for where each one's newest session stands.
+    accepts: [principal, service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "Where each of ?ids= (at most 100) stands now, its newest session moment or null when none is known, for whoever reads its statuses: itself, its chain, the Tenant's owners (StatusOps.requireAgent). One it may not read is in `refused`, never shown as no session.",
+  },
   // reviews
   {
     aspect: "reviews",

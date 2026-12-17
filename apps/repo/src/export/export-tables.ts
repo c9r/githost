@@ -218,6 +218,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "memberships in this instance's Projects (project-items): the Projects aren't exported",
   folder_projects:
     "which of this instance's Projects are a folder's board here: the Projects aren't exported, and a target's Project links its folder again",
+  // Spend: what each agent spent on each issue here, told by auth (program #389). Read only through
+  // the budget-read filter (rev-auth): a copy would hand it to whoever reads the export.
   // The export's own: a snapshot in progress.
   exports: "an export in progress: the snapshot itself",
   export_pins: "an export in progress: the packs it keeps from collection",

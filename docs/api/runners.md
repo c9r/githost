@@ -95,6 +95,10 @@ or the organization's.
   without asking for work while there's work open for it (it asks every half-minute or so), or 20
   without being heard at all, githost ends it and starts another. A job it had taken and not
   answered, such as waking the agent, is the new container's first.
+- **A filling disk is told while there's room to act.** When the container's free disk drops under 15%,
+  and again under 5%, the agent hears it as a delivery in its session, and so does whoever made it, who
+  can start it again with a larger `size`. Each is said once on the way down, and again only after
+  the disk has had clearly more room.
 - **Stopping an agent asleep takes no container:** nothing runs, and its home is as last saved, so it's
   stopped at once. A stop that nothing answers (a container that can't come up, a computer that's
   gone) ends after 25 minutes as "stopped, not confirmed", and the agent can start again.

@@ -23,7 +23,7 @@ import migration0014 from "../../migrations/issues/0014-subscriptions.sql";
 import migration0015 from "../../migrations/issues/0015-issue-types.sql";
 import migration0016 from "../../migrations/issues/0016-mention-heard.sql";
 import migration0017 from "../../migrations/issues/0017-imports.sql";
-import type * as Events from "../events/events.ts";
+import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -71,6 +71,7 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 15, name: "issue-types", sql: migration0015 },
   { aspect: "issues", version: 16, name: "mention-heard", sql: migration0016 },
   { aspect: "issues", version: 17, name: "imports", sql: migration0017 },
+  { aspect: "issues", version: 18, name: "mention-told", sql: migration0018 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -2981,7 +2982,7 @@ function deleteClosing(sql: SqlStorage, id: number): void {
   sql.exec("DELETE FROM issue_closing WHERE id = ?", id);
 }
 
-/** That `accountId` heard the comment event `seq` mentioned it to: its Inbox's word (inbox/mentions/). */
+/** That `accountId` heard the event `seq` that told it of a mention: its Inbox's word (inbox/mentions/). */
 interface MentionHeard {
   readonly seq: number;
   readonly accountId: number;
@@ -2990,25 +2991,31 @@ interface MentionHeard {
   readonly session: string | null;
 }
 
-/** The agents a comment mentions, not yet heard: when its event is recorded (events/record.ts). */
+/**
+ * The agents a comment mentions, not yet heard, and the event `toldSeq` that tells them: its own
+ * comment_created (events/record.ts), or for an issue file's comment, the push's record.file_changed
+ * (record-ops.ts).
+ */
 function insertMentioned(
   sql: SqlStorage,
   subject: { readonly kind: string; readonly id: string },
   agentIds: readonly number[],
+  toldSeq: number,
 ): void {
   for (const id of agentIds)
     sql.exec(
-      "INSERT OR IGNORE INTO mention_heard (subject_kind, subject_id, account_id) VALUES (?, ?, ?)",
+      "INSERT OR IGNORE INTO mention_heard (subject_kind, subject_id, account_id, told_seq) VALUES (?, ?, ?, ?)",
       subject.kind,
       subject.id,
       id,
+      toldSeq,
     );
 }
 
 /**
  * Keep when each agent heard the comments that mentioned it: the first time only. An event that
- * isn't a comment's, or a comment that didn't mention the account, keeps nothing. Returns how many
- * were kept.
+ * told the account of no mention keeps nothing; one push's file_changed may tell of several
+ * comments. Returns how many were kept.
  */
 function insertMentionsHeard(
   sql: SqlStorage,
@@ -3018,8 +3025,7 @@ function insertMentionsHeard(
   for (const h of heard)
     kept += sql.exec(
       "UPDATE mention_heard SET heard_at = ?, heard_in = ? " +
-        "WHERE account_id = ? AND heard_at IS NULL AND (subject_kind, subject_id) = " +
-        "(SELECT subject_kind, subject_id FROM repo_events WHERE seq = ? AND type = 'issues.comment_created')",
+        "WHERE account_id = ? AND told_seq = ? AND heard_at IS NULL",
       h.at,
       h.session,
       h.accountId,
@@ -3075,12 +3081,46 @@ function withMentioned<T extends Issues.CommentVal>(
   });
 }
 
+/** An issue's page with the agents each of its timeline's comments mentions, and when each heard it. */
+function withMentionedPage<
+  P extends { readonly timeline: Issues.TimelineWindow },
+>(sql: SqlStorage, page: P): P {
+  const t = page.timeline;
+  const all = [...t.head, ...(t.middle?.items ?? []), ...t.tail];
+  const heard = selectMentionsHeard(
+    sql,
+    all.flatMap((i) => (i.kind === "comment" ? [i.comment.commentId] : [])),
+  );
+  if (heard.size === 0) return page;
+  const items = (list: readonly Issues.TimelineItem[]) =>
+    list.map((i): Issues.TimelineItem => {
+      if (i.kind !== "comment") return i;
+      const mentioned = heard.get(i.comment.commentId);
+      return mentioned === undefined
+        ? i
+        : { kind: "comment", comment: { ...i.comment, mentioned } };
+    });
+  return {
+    ...page,
+    timeline: {
+      ...t,
+      head: items(t.head),
+      middle:
+        t.middle === null
+          ? null
+          : { ...t.middle, items: items(t.middle.items) },
+      tail: items(t.tail),
+    },
+  };
+}
+
 export type { MentionHeard };
 export {
   selectFilePaths,
   insertMentioned,
   insertMentionsHeard,
   withMentioned,
+  withMentionedPage,
   selectMentionsHeard,
   selectRepoComments,
   countRepoComments,

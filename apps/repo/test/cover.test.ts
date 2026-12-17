@@ -8,10 +8,11 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type {
-  ConcatRequest,
-  JobRequest,
-  PackJobReport,
+import {
+  type ConcatRequest,
+  JOB_LOST,
+  type JobRequest,
+  type PackJobReport,
 } from "@githost/engine/contract";
 import type { Principal } from "@githost/lib/claims";
 import type { EnginePort } from "../src/packs/engine-port.ts";
@@ -516,13 +517,47 @@ describe("a clone's cover", () => {
     });
   });
 
+  it("asks again at once for a rest its engine lost, but not after a second loss in a row", async () => {
+    await messy(963, []);
+    const b = await asked(963);
+    await built(963, b.jobId, 20, 2000);
+    // The base's swap asked for its rest.
+    const first = await inRepo(963, (c) =>
+      CoverSql.selectCoverBuilding(c.sql, "rest"),
+    );
+    if (first === undefined) throw new Error("no rest asked for at the base");
+    await finish(963, first.jobId, {
+      ok: false,
+      error: JOB_LOST.restarted,
+    });
+    const second = await inRepo(963, (c) =>
+      CoverSql.selectCoverBuilding(c.sql, "rest"),
+    );
+    if (second === undefined)
+      throw new Error("the lost rest wasn't asked again");
+    expect(second.jobId).not.toBe(first.jobId);
+    await finish(963, second.jobId, {
+      ok: false,
+      error: JOB_LOST.stopped,
+    });
+    await inRepo(963, (c) => {
+      expect(CoverSql.selectCoverBuilding(c.sql, "rest")).toBeUndefined();
+    });
+  });
+
   it("drops a rest once a pack it was built from leaves the list, and keeps the base", async () => {
     await messy(953, []);
     const { base, rest } = await baseAndRest(953);
     await inRepo(953, (c) => {
       c.sql.exec("DELETE FROM packs WHERE key = ?", pack(953, 1, null).key);
       const live = PacksSql.select(c.sql);
-      expect(CoverOps.covered(c.sql, live, [MAIN], 4)).toBeUndefined();
+      // The rest goes; a clone that wants only the base's tip is served the base alone.
+      expect(CoverOps.covered(c.sql, live, [MAIN], 4)).toMatchObject({
+        base: { id: base.id },
+        rest: undefined,
+        since: [],
+      });
+      expect(CoverOps.covered(c.sql, live, [MAIN, BASE], 4)).toBeUndefined();
       expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)?.state).toBe(
         "dropped",
       );
@@ -564,8 +599,10 @@ describe("a clone's cover", () => {
   ): Promise<CoverSql.Cover> {
     await inRepo(repoId, (c) => {
       c.sql.exec("DELETE FROM packs WHERE key = ?", pack(repoId, n, null).key);
+      // The rest goes; main's clone may still stream from the base alone.
       expect(
-        CoverOps.covered(c.sql, PacksSql.select(c.sql), [MAIN], Date.now()),
+        CoverOps.covered(c.sql, PacksSql.select(c.sql), [MAIN], Date.now())
+          ?.rest,
       ).toBeUndefined();
     });
     const r = await asked(repoId);

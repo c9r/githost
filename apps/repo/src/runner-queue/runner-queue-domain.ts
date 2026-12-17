@@ -45,6 +45,7 @@ import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
 import * as UnansweredActor from "./jobs/unanswered-actor.ts";
 import * as UntakenActor from "./jobs/untaken-actor.ts";
+import * as DiskOps from "./disk/disk-ops.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
 import * as OutboxSql from "./outbox/outbox-sql.ts";
 import type * as Ctx from "./runner-queue-context.ts";
@@ -302,6 +303,13 @@ class RunnerQueueDomain extends DurableObject<Env> {
         if (out.moved.length > 0) this.ready(context);
         if (context.entity.kind === "container")
           await BootActor.renewPlace(context, now);
+        if (report.disk_free !== undefined)
+          await DiskOps.noteFree(
+            context,
+            report.disk_free,
+            report.disk_total,
+            now,
+          );
         return json(out.answer);
       }
       case "POST /ran": {

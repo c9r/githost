@@ -37,6 +37,7 @@ function recordEvent(
       context.sql,
       event.subject,
       event.mentions.filter(isAgentId),
+      seq,
     );
   // The repository's row as the change left it (a rename, a transfer): what the recorders report.
   const repo = RepoSql.select(context.sql);
