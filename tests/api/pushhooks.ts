@@ -210,7 +210,7 @@ export async function pushHooks(t: Helpers) {
         r.err,
       );
       expect(
-        /\[remote rejected\] HEAD -> main \(refused by keep-comments\)/.test(
+        /\[remote rejected\] HEAD -> main \(refused by keep-comments: /.test(
           r.err,
         ),
         r.err,

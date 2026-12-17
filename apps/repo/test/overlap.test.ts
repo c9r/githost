@@ -1,6 +1,6 @@
 // The overlap aspect (program notebooks/overlap.md, watches-port.md; the gateway's overlap tests),
 // over real DO SQL: a ref update through RefsOps.apply arms overlap/fold; a step folds the push into
-// the path index and tells the agents on both sides of a new overlap once, on the outbox; a pull
+// the path index and records a new overlap once on the feed, telling nobody's inbox; a pull
 // request's measured paths replace its head's rows; one line of work is never an overlap; a closed
 // pull request, a deleted branch and a stale one leave the index; and the reads web and MCP use.
 import { actBy } from "./fixtures/acts.ts";
@@ -94,7 +94,7 @@ async function foldAll(
   throw new Error("overlap/fold didn't finish in 1,000 steps");
 }
 
-/** The overlap notices the outbox holds for `accountId`, in order. */
+/** The Commit notices (the built-in watch's) the outbox holds for `accountId`, in order. */
 function notices(
   access: Repo.ContextAccess,
   accountId: number,
@@ -116,6 +116,34 @@ function notices(
         ? [v.delivery]
         : [];
     });
+}
+
+/** The overlap.found rows on the feed, in order: the push's ref, the other, the shared paths, who's there. */
+function found(access: Repo.ContextAccess): {
+  readonly ref: string;
+  readonly otherRef: string;
+  readonly paths: readonly string[];
+  readonly other: { readonly agentId: number | null };
+}[] {
+  return access.context.sql
+    .exec<{ payload: string }>(
+      "SELECT payload FROM repo_events WHERE type = 'overlap.found' ORDER BY seq",
+    )
+    .toArray()
+    .map(
+      (r) =>
+        JSON.parse(r.payload) as {
+          ref: string;
+          otherRef: string;
+          paths: string[];
+          other: { agentId: number | null };
+        },
+    );
+}
+
+/** No overlap reaches anyone's inbox (platform-lead, 2026-12-17): nothing on the outbox for them. */
+function nobodyTold(access: Repo.ContextAccess, ...ids: number[]): void {
+  for (const id of ids) expect(notices(access, id)).toEqual([]);
 }
 
 const rowsOf = (access: Repo.ContextAccess, ref: string): string[] =>
@@ -211,65 +239,49 @@ describe("overlap: the index", () => {
   });
 });
 
-describe("overlap: notices", () => {
-  it("tells the agents on both sides of a new overlap once, in their own ref's thread", async () => {
+describe("overlap: found", () => {
+  it("records a new overlap once on the feed, and tells nobody's inbox", async () => {
     await withCollab(async (access) => {
       push(access, agent, "geo", B, changed("src/geo.ts", "src/map.ts"));
       await foldAll(access);
       push(access, agent2, "maps", C, changed("src/map.ts", "README.md"));
       await foldAll(access);
-      const mine = notices(access, AGENT);
-      const theirs = notices(access, AGENT2);
-      expect(mine).toHaveLength(1);
-      expect(theirs).toHaveLength(1);
-      expect(mine[0]?.subject).toEqual({
-        type: "Commit",
-        title: "src/map.ts also changed on maps",
-        url: "/repos/1001/overlaps?ref=geo",
-      });
-      expect(mine[0]?.actor).toEqual({
-        accountId: AGENT2,
-        kind: "Bot",
-        ownerId: PERSON,
-      });
-      expect(theirs[0]?.subject).toEqual({
-        type: "Commit",
-        title: "src/map.ts also changed on geo",
-        url: "/repos/1001/overlaps?ref=maps",
-      });
-      expect(theirs[0]?.repo).toEqual({
-        repoId: 1001,
-        tenantId: 11,
-        visibility: "public",
-      });
-      expect(theirs[0]?.admin).toBe(false);
-      // Told once: the same overlap again says nothing; a new shared path does.
+      expect(found(access)).toMatchObject([
+        {
+          ref: HEADS + "maps",
+          otherRef: HEADS + "geo",
+          paths: ["src/map.ts"],
+          other: { agentId: AGENT },
+        },
+      ]);
+      nobodyTold(access, AGENT, AGENT2);
+      // Once: the same overlap again records nothing; a new shared path does.
       push(access, agent2, "maps", D, changed("src/map.ts"));
       await foldAll(access);
-      expect(notices(access, AGENT)).toHaveLength(1);
+      expect(found(access)).toHaveLength(1);
       push(access, agent2, "maps", B, changed("src/geo.ts"));
       await foldAll(access);
-      expect(notices(access, AGENT)).toHaveLength(2);
-      expect(notices(access, AGENT)[1]?.subject.title).toBe(
-        "src/geo.ts and 1 more also changed on maps",
-      );
+      expect(found(access).map((f) => f.paths)).toEqual([
+        ["src/map.ts"],
+        ["src/geo.ts", "src/map.ts"],
+      ]);
+      nobodyTold(access, AGENT, AGENT2);
     });
   });
 
-  it("never tells a person, nor an agent overlapping only itself", async () => {
+  it("an agent overlapping only itself is no overlap; a person's push on its paths is, and tells no one", async () => {
     await withCollab(async (access) => {
       push(access, agent, "one", B, changed("a.ts"));
       push(access, agent, "two", C, changed("a.ts"));
       await foldAll(access);
-      expect(notices(access, AGENT)).toEqual([]);
+      expect(found(access)).toEqual([]);
       push(access, person, "three", D, changed("a.ts"));
       await foldAll(access);
-      expect(notices(access, OTHER)).toEqual([]);
-      // The agent hears of the person's push, once, naming it from each of its refs.
-      expect(notices(access, AGENT).map((d) => d.subject.url)).toEqual([
-        "/repos/1001/overlaps?ref=one",
-        "/repos/1001/overlaps?ref=two",
+      expect(found(access).map((f) => f.otherRef)).toEqual([
+        HEADS + "one",
+        HEADS + "two",
       ]);
+      nobodyTold(access, AGENT, OTHER);
     });
   });
 
@@ -280,8 +292,7 @@ describe("overlap: notices", () => {
       push(access, agent, "on-top", C, changed("lib.ts"));
       openPull(access, "on-top", C, "base-work", B);
       await foldAll(access);
-      expect(notices(access, AGENT)).toEqual([]);
-      expect(notices(access, AGENT2)).toEqual([]);
+      expect(found(access)).toEqual([]);
       expect(OverlapOps.byRef(access, "on-top", null).hits).toEqual([]);
     });
   });
@@ -655,7 +666,7 @@ describe("overlap: review round 1", () => {
     });
   });
 
-  it("a measured push makes its paths its pusher's: whoever set the branch up isn't told of overlaps on others' work", async () => {
+  it("a measured push makes its paths its pusher's: an overlap with others' work is with them, not whoever set the branch up", async () => {
     const calls: EngineCall[] = [];
     const agent3: By = { accountId: 66, ownerId: PERSON };
     await withCollab(async (plain) => {
@@ -666,19 +677,21 @@ describe("overlap: review round 1", () => {
       await foldAll(access);
       push(access, agent2, "page", C, changed("shared.ts"));
       await foldAll(access);
-      const before = notices(access, AGENT).length;
-      // Another agent's branch changes it too: agent2 hears, the one who set it up doesn't.
+      // Another agent's branch changes it too: the overlap is with agent2, not the one who set it up.
       push(access, agent3, "feed", D, changed("shared.ts"));
       await foldAll(access);
       expect(calls).toHaveLength(3);
-      expect(notices(access, AGENT)).toHaveLength(before);
-      expect(
-        notices(access, AGENT2).map((d) => d.subject.title),
-      ).toContainEqual("shared.ts also changed on feed");
+      expect(found(access)).toMatchObject([
+        {
+          ref: HEADS + "feed",
+          otherRef: HEADS + "page",
+          other: { agentId: AGENT2 },
+        },
+      ]);
     });
   });
 
-  it("tells of open work only: a branch with no push for a week is left out, unless its pull request is open", async () => {
+  it("records open work only: a branch with no push for a week is left out, unless its pull request is open", async () => {
     const calls: EngineCall[] = [];
     await withCollab(async (plain) => {
       seedMain(plain);
@@ -695,20 +708,20 @@ describe("overlap: review round 1", () => {
       leftBehind();
       push(access, agent2, "new", C, changed("shared.ts"));
       await foldAll(access);
-      expect(notices(access, AGENT)).toEqual([]);
-      expect(notices(access, AGENT2)).toEqual([]);
+      expect(found(access)).toEqual([]);
       // With its pull request open it's open work, however old its last push.
       openPull(access, "old", B);
       leftBehind();
       push(access, agent2, "newer", D, changed("shared.ts"));
       await foldAll(access);
-      expect(notices(access, AGENT).map((d) => d.subject.title)).toEqual([
-        "shared.ts also changed on newer",
+      expect(found(access).map((f) => [f.ref, f.otherRef])).toEqual([
+        [HEADS + "newer", HEADS + "old"],
       ]);
+      nobodyTold(access, AGENT, AGENT2);
     });
   });
 
-  it("never tells of saved work (ended/), even indexed before it was left out and pushed a moment ago", async () => {
+  it("never records saved work (ended/), even indexed before it was left out and pushed a moment ago", async () => {
     const calls: EngineCall[] = [];
     await withCollab(async (plain) => {
       seedMain(plain);
@@ -727,8 +740,7 @@ describe("overlap: review round 1", () => {
       );
       push(access, agent2, "new", C, changed("shared.ts"));
       await foldAll(access);
-      expect(notices(access, AGENT)).toEqual([]);
-      expect(notices(access, AGENT2)).toEqual([]);
+      expect(found(access)).toEqual([]);
     });
   });
 
@@ -771,7 +783,7 @@ describe("overlap: review round 1", () => {
     });
   });
 
-  it("a branch of another history (no merge base with the default branch) holds no paths and tells no one", async () => {
+  it("a branch of another history (no merge base with the default branch) holds no paths and overlaps nothing", async () => {
     await withCollab(async (plain) => {
       seedMain(plain);
       push(plain, agent2, "project", B, changed("PRINCIPLES.md"));
@@ -787,8 +799,7 @@ describe("overlap: review round 1", () => {
       await foldAll(access);
       expect(calls.length).toBeGreaterThan(0);
       expect(rowsOf(access, "orphan")).toEqual([]);
-      expect(notices(access, AGENT2)).toEqual([]);
-      expect(notices(access, AGENT)).toEqual([]);
+      expect(found(access)).toEqual([]);
     });
   });
 

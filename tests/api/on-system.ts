@@ -12,6 +12,7 @@
 //   (PUT /api/admin/repos/:repo/grants/:login, no invitation); `protected` branches take a
 //   protection rule. A repository named without an owner is `acceptance/<name>` everywhere here.
 import { execFile } from "node:child_process";
+import { withAddress } from "./addresses.ts";
 import type { FakeRunner } from "./fake-runner.ts";
 import type { System } from "./system.ts";
 import type {
@@ -55,13 +56,20 @@ export function systemHelpers(o: {
       auth === undefined
         ? `Bearer ${path.startsWith("/acceptance/") ? o.acceptanceToken : TOKEN}`
         : auth;
+    // Each credential from an address of its own (addresses.ts): a session cookie, else the token.
+    const cookie = Object.entries(headers).find(
+      ([k]) => k.toLowerCase() === "cookie",
+    )?.[1];
     const res = await fetch(BASE + path, {
       method,
-      headers: {
-        ...(a !== null && a !== "" ? { authorization: a } : {}),
-        ...(body !== undefined ? { "content-type": "application/json" } : {}),
-        ...headers,
-      },
+      headers: withAddress(
+        {
+          ...(a !== null && a !== "" ? { authorization: a } : {}),
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+          ...headers,
+        },
+        cookie ?? (a !== null && a !== "" ? a : null),
+      ),
       body:
         raw !== undefined
           ? raw

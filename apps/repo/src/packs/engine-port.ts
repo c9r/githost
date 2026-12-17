@@ -16,7 +16,7 @@ import {
 interface EnginePort {
   readonly domain: Pick<
     EngineDomainClient,
-    "receivePack" | "uploadPack" | "follow" | "code" | "importPack"
+    "receivePack" | "uploadPack" | "tail" | "follow" | "code" | "importPack"
   >;
   readonly service: Pick<EngineServiceClient, "concat">;
   /** The readers, which build fetches for any repository (git/readers.ts). */
