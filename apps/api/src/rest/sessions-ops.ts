@@ -1274,7 +1274,7 @@ async function ownWebSession(call: RestCall, id: string): Promise<Response> {
  *
  * {next?}: a one-time URL (60 s) that signs a browser in as the caller, a person, made with their
  * own full personal token and nothing else (auth's POST /browser/code decides: 403 otherwise). The
- * web session it opens ends no later than that token. `next` is a path on this site, else "/". 201
+ * web session it opens ends no later than that token. `next` is a path on this site, "/" when absent; anything else is 422. 201
  * {url, expires_at}. The URL is shown here once: whoever has it within its minute signs in as them.
  */
 async function personWebSession(call: RestCall): Promise<Response> {

@@ -146,6 +146,7 @@ function credentialOf(
     id: token.openedBy,
     expiresAt: opener === undefined ? token.expiresAt : opener.expiresAt,
     ...(opener === undefined ? {} : madeSignedIn(opener)),
+    opened: true,
   };
 }
 
@@ -636,6 +637,8 @@ async function mintPersonCode(
     principal === undefined ||
     !AccountOps.isSelf(access) ||
     principal.credential.kind !== "token" ||
+    // The token itself: a session it opened, as a link's is, opens no other.
+    principal.credential.opened === true ||
     principal.token !== null
   )
     throw notPersonsToken();

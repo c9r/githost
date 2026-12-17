@@ -3610,6 +3610,10 @@ describe("a person's web sign-in link, made with their full personal token", () 
       },
     );
     expect(made.status).not.toBe(201);
+    // Nor another link: a link's session can't chain into the next.
+    const chained = await codeFor(text(verified.body, "seal"));
+    expect([401, 403]).toContain(chained.status);
+    expect(await linkRows()).toHaveLength(2);
   });
 
   it("is made with the person's own full token alone", async () => {
@@ -3659,6 +3663,28 @@ describe("a person's web sign-in link, made with their full personal token", () 
       text((await codeFor(bearer, { next: "/%2F%2Fevil" })).body, "code"),
     );
     expect(encoded.body).toMatchObject({ next: "/%2F%2Fevil" });
+    // The token revoked between the link and its use (revoking keeps its row): refused.
+    const revoked = text((await codeFor(bearer)).body, "code");
+    const signedIn = await principalSeal("person", "session");
+    expect(
+      (await call(PERSON, signedIn, "DELETE", "/tokens/t-personal", null))
+        .status,
+    ).toBe(204);
+    expect(
+      await inAccount(PERSON, (c) =>
+        c.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM Token WHERE tokenId = 't-personal' AND revokedAt IS NOT NULL",
+          )
+          .one(),
+      ),
+    ).toEqual({ n: 1 });
+    expect((await signIn(revoked)).status).toBe(401);
+  });
+
+  it("refuses a code whose token is gone", async () => {
+    await world();
+    const bearer = await sealOf("personal");
     // The token gone between the link and its use: refused.
     const code = text((await codeFor(bearer)).body, "code");
     await inAccount(PERSON, (c) => {
