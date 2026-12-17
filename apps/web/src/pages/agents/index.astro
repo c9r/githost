@@ -74,8 +74,8 @@ const noTeam = team.agents.length === 0 && !team.refused;
     {!noTeam && !team.refused && (
       <p class="tm-lede">
         <span class="tm-clause"><strong>{working} working</strong>{asleep > 0 && <>, {asleep} asleep</>}{idle > 0 && <>, {idle} not running</>}{stopped > 0 && <>, <strong>{stopped} stopped</strong></>}</span>
-        <span class="tm-clause"><span class="tm-sep" aria-hidden="true">· </span>{window.label}: {team.landed.length} landed, {team.needs.length} ready for you, {team.wrong.length} going wrong</span>
-        {spent > 0 && <span class="tm-clause"><span class="tm-sep" aria-hidden="true">· </span><strong>{usdDown(spent)}</strong> spent{budget > 0 && <> of {usdDown(budget)}</>}</span>}
+        <span class="tm-clause"><span class="tm-sep" aria-hidden="true"> · </span>{window.label}: {team.landed.length} landed, {team.needs.length} ready for you, {team.wrong.length} going wrong</span>
+        {spent > 0 && <span class="tm-clause"><span class="tm-sep" aria-hidden="true"> · </span><strong>{usdDown(spent)}</strong> spent{budget > 0 && <> of {usdDown(budget)}</>}</span>}
       </p>
     )}
     <div class="tm-bar">

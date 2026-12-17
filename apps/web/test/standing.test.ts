@@ -4,15 +4,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { inRankOrder } from "../src/lib/board-order.ts";
 import {
-  awayGroups,
-  countWords,
-  orderWords,
   HERE_FOR,
   putFirst,
   standingOf,
   type AgentNow,
   type BoardCard,
-  type Count,
   type NamedIssue,
   isOld,
   OLD_MS,
@@ -323,119 +319,6 @@ void test("with no ranked card nothing was put first, so nothing is counted agai
   assert.equal(s.also[0]?.card?.path, "loose");
 });
 
-void test("the first line's words", () => {
-  const c = (x: Partial<Count>): Count => ({
-    total: 0,
-    onFirst: 0,
-    other: 0,
-    otherOnBoard: true,
-    unnamed: 0,
-    silent: 0,
-    notNow: [],
-    ...x,
-  });
-  const say = (
-    x: Partial<Count>,
-    more = false,
-    yours = false,
-    assigned: readonly string[] = [],
-  ) =>
-    countWords(c(x), {
-      more,
-      yours,
-      name: (id) => ["", "tiler", "indexer", "pricer", "docs-bot"][id] ?? "",
-      assigned,
-    });
-  assert.equal(
-    say({ total: 8, onFirst: 3, other: 2, unnamed: 1, silent: 2 }),
-    "Three of eight agents are on it. Two are on other cards, one hasn't said which card it's on, and there's no word yet from two.",
-  );
-  assert.equal(
-    say({ total: 3, onFirst: 1, silent: 2 }),
-    "One of three agents is on it. There's no word yet from two.",
-  );
-  assert.equal(say({ total: 2, onFirst: 2 }), "Two of two agents are on it.");
-  // Nobody has said so, which isn't the same as nobody being on it.
-  assert.equal(
-    say({ total: 12, other: 1, otherOnBoard: false, silent: 11 }, true),
-    "Nobody has said they're on it yet. Of at least 12 agents, 1 is on other work and there's no word yet from 11.",
-  );
-  // Assigned, with no status naming it: whom it's assigned to, never "nobody" over a card in Doing
-  // (design-head, on githost/program live).
-  assert.equal(
-    say({ total: 3, other: 2, silent: 1 }, false, false, [
-      "lead",
-      "selfhost-lead",
-    ]),
-    "It's assigned to lead and selfhost-lead; neither has said they're on it. Of three agents, two are on other cards and there's no word yet from one.",
-  );
-  assert.equal(
-    say({ total: 2, other: 1, silent: 1 }, false, false, ["lead"]),
-    "It's assigned to lead, who hasn't said they're on it. Of two agents, one is on another card and there's no word yet from one.",
-  );
-  assert.equal(
-    say({ total: 3, onFirst: 2, silent: 1 }, false, true),
-    "Two of your three agents are on it. There's no word yet from one.",
-  );
-  // Those whose sessions are over, or that have moved on, are named with what happened to them.
-  const failed = {
-    kind: "over",
-    words: "its last turn failed",
-    cause: "turn-failed",
-    next: "restart",
-    at: NOW,
-    detail: "529",
-  } as const;
-  assert.equal(
-    say(
-      {
-        total: 5,
-        onFirst: 1,
-        other: 1,
-        notNow: [
-          { agentId: 1, run: failed },
-          {
-            agentId: 2,
-            run: {
-              kind: "over",
-              words: "stopped",
-              cause: "stopped",
-              next: "none",
-              at: NOW,
-              detail: undefined,
-            },
-          },
-          { agentId: 3, run: { kind: "back", at: NOW } },
-        ],
-      },
-      false,
-      true,
-    ),
-    "One of your five agents is on it. One is on another card, tiler's last turn failed, indexer was stopped, and pricer is at work again without saying on what.",
-  );
-  // Past three, counted.
-  assert.equal(
-    say({
-      total: 4,
-      onFirst: 0,
-      notNow: [1, 2, 3, 4].map((agentId) => ({ agentId, run: failed })),
-    }),
-    "Nobody has said they're on it yet. Of four agents, four aren't on what they said, their sessions over or moved on.",
-  );
-  // Nobody has said anything: nothing to count.
-  assert.equal(say({ total: 4, silent: 4 }), null);
-  assert.equal(say({}), null);
-  // One that said so isn't the only one at work.
-  assert.equal(
-    say({ total: 1, onFirst: 1 }),
-    "Only one agent here has said what it's on, and it's this.",
-  );
-  assert.equal(
-    say({ total: 1, other: 1, otherOnBoard: true }, false, true),
-    "Only one of your agents here has said what it's on, and it's another card.",
-  );
-});
-
 void test("who put a card first: the newest commit that set its rank, else who filed it, else nobody", () => {
   const by = (
     accountId: number,
@@ -475,21 +358,6 @@ void test("two projects' own first cards are a tie, not somebody's choice; the r
   assert.deepEqual(s.tied, []);
 });
 
-void test("how much of the board is in order is said whenever an open card isn't", () => {
-  assert.equal(
-    orderWords(1, 132),
-    "It's the only one of 132 open cards with a place in the order.",
-  );
-  assert.equal(
-    orderWords(2, 3),
-    "Two of three open cards have a place in the order.",
-  );
-  assert.equal(
-    orderWords(5, 40),
-    "5 of 40 open cards have a place in the order.",
-  );
-  assert.equal(orderWords(3, 3), null);
-  assert.equal(orderWords(0, 3), null);
 });
 
 void test("every agent read and counted nowhere is away, by the repository it names; the revoked aren't", () => {
@@ -511,19 +379,6 @@ void test("every agent read and counted nowhere is away, by the repository it na
     { agentId: 3, repo: "ada/site" },
     { agentId: 4, repo: null },
   ]);
-  assert.deepEqual(
-    awayGroups([
-      { name: "tiler", repo: "geo/atlas" },
-      { name: "mapper", repo: null },
-      { name: "scout", repo: "geo/atlas" },
-      { name: "planner", repo: "geo/orbit" },
-    ]),
-    [
-      { repo: null, names: ["mapper"] },
-      { repo: "geo/atlas", names: ["scout", "tiler"] },
-      { repo: "geo/orbit", names: ["planner"] },
-    ],
-  );
 });
 
 void test("old words read as old", () => {

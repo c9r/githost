@@ -15,9 +15,11 @@
 //! container's anonymous memory (cgroup `memory.stat` anon; the page cache, mapped packs among it,
 //! is reclaimable and doesn't count) is past [`PRESSURE`] of its limit, nothing more is admitted
 //! unless nothing is held. A permit is never taken while another in the same lane is held, so the
-//! queue can't deadlock: a cover or repack takes its own after its fill has given its back. The one
-//! permit taken while another is held is a fetch's top-up ([`top_up`]), in the builds' lane while it
-//! holds its fetch permit; nothing in the builds' lane waits for a fetch permit, so no cycle forms.
+//! queue can't deadlock: a cover or repack takes its own after its fill has given its back. The
+//! permits taken while another is held are a fetch's top-up ([`top_up`]), in the builds' lane while
+//! it holds its fetch permit (nothing in the builds' lane waits for a fetch permit, so no cycle
+//! forms), and a permit of no weight, which never waits (a fetch read by range, admitted to its
+//! flight after building its pack under its fetch permit).
 //!
 //! Three lanes, each its own gate: builds (clones, fills, covers, repacks, large reads) with
 //! [`BUILD_SHARE`] of the memory, fetches with haves with [`FETCH_SHARE`], and pushes with
@@ -381,6 +383,16 @@ impl Gate {
     fn enter(&'static self, weight: u64, cap: Duration, job: bool) -> Result<Permit, Busy> {
         let started = Instant::now();
         let mut s = lock(&self.state);
+        // Weighing nothing, it takes no one's room: in at once, never queued. The one such request is
+        // one that holds a permit in this lane already (a fetch read by range, its pack built under
+        // its own: main.rs `prebuilt`). Queued in turn, it waited behind a request waiting for the
+        // room it holds, and both waited out the cap (product-head's load, 2026-12-17: fetches of
+        // 108-120 s, one fetch at a time in a small container's lane).
+        if weight == 0 {
+            s.holders += 1;
+            s.admitted += 1;
+            return Ok(Permit { gate: self, weight, job, waited: started.elapsed() });
+        }
         let ticket = s.next;
         s.next += 1;
         s.queue.push_back((ticket, job));
@@ -2233,6 +2245,29 @@ mod tests {
         assert_eq!(fetches().status().held, FETCH_WEIGHT);
         drop(start);
         assert_eq!(fetches().status().held, 0);
+    }
+
+    /// A fetch read by range holds its fetch permit while it builds its pack (main.rs `prebuilt`),
+    /// then is admitted again, at weight 0, for its flight. Queued in turn, that second admission
+    /// waited behind a fetch that was waiting for the room the first holds, and both waited out the
+    /// cap: product-head's load (2026-12-17), one fetch at a time in a small container's lane, fetches
+    /// of 108-120 s. Weighing nothing, it takes no one's room, so it goes in at once.
+    #[test]
+    fn a_permit_of_no_weight_never_waits_behind_the_queue() {
+        let gate: &'static Gate = Box::leak(Box::new(Gate::new("fetches", FETCH_WEIGHT, 0)));
+        let held = gate.admit(FETCH_WEIGHT, WAIT_CAP).expect("the lane's room");
+        let behind = std::thread::spawn(move || gate.admit(FETCH_WEIGHT, WAIT_CAP).map(|p| p.waited));
+        while gate.status().queued == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let t = Instant::now();
+        let again = gate.admit(0, WAIT_CAP).expect("admitted at weight 0");
+        assert!(t.elapsed() < Duration::from_secs(1), "waited {:?} behind the queue", t.elapsed());
+        assert_eq!(gate.status().held, FETCH_WEIGHT);
+        drop(again);
+        drop(held);
+        let waited = behind.join().unwrap().expect("the one behind, once the room is given back");
+        assert!(waited < WAIT_CAP, "{waited:?}");
     }
 
     /// A flight in the map is `held`, so a request joining it doesn't make room for a file that's

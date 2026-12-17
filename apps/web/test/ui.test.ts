@@ -4471,6 +4471,19 @@ void describe("server rendering", () => {
     assert.doesNotMatch(mine, /href="\/agents\/ada\/old-bot"/);
     // Since when "landed" reads, as links.
     assert.match(mine, /href="\/agents\?since=week"/);
+    // A first visit reads the last day, and so does a reload of it: there was no visit before.
+    const seen = /agents_seen=([^;]+)/.exec(res.headers.get("set-cookie") ?? "")?.[1];
+    assert.ok(seen !== undefined, "no agents_seen cookie");
+    assert.match(mine, /Today: \d+ landed/);
+    const again = await fetch(`${base}/agents`, {
+      headers: { cookie: `githost_session=${SESSION}; agents_seen=${seen}` },
+    });
+    assert.match(await again.text(), /Today: \d+ landed/);
+    // A visit after a gap reads since the one before.
+    const later = await fetch(`${base}/agents`, {
+      headers: { cookie: `githost_session=${SESSION}; agents_seen=1.1` },
+    });
+    assert.match(await later.text(), /Since your last visit: \d+ landed/);
     // Her agent builder-1 sees its own part of the team, with no org switcher.
     const agent = await getAs("/agents", AGENT_SESSION);
     assert.match(agent, />Agents<\/h1>/);
