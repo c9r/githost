@@ -181,6 +181,10 @@ pub fn merge3(base: &[u8], ours: &[u8], theirs: &[u8]) -> Result<Merge3, String>
 /// `{passages: [{line, base, theirs, ours}]}`; 413 for a side over [`MAX_BYTES`] (a blob refused
 /// from its header, before it's inflated), 404 for an id that isn't a blob here, 400 for bad params.
 /// `base` null is an empty base: a page both sides added.
+///
+/// The blobs' text comes back (in passages, or merged), so an id a client supplied must be checked
+/// as readable by the caller: listed in the request's `readable.ids` (code.rs), or resolved by the
+/// caller from the page's own history. This action reads whatever id it's given.
 pub(crate) fn action(g: &gix::Repository, o: &Value) -> Res<Out> {
     let bad = |m: &str| Ok(Out::Json(400, json!({"error": m})));
     let Some(ours) = o.get("ours").and_then(Value::as_str) else { return bad("ours is the saved text, in base64") };
@@ -193,13 +197,17 @@ pub(crate) fn action(g: &gix::Repository, o: &Value) -> Res<Out> {
         return Ok(too_large("ours"));
     }
     let blob = |key: &str| -> Res<Result<Vec<u8>, Out>> {
-        let id = crate::api::oid(o, key)?;
-        let Ok(h) = g.find_header(id) else { return Ok(Err(crate::api::not_found("blob"))) };
-        if h.kind() != gix::object::Kind::Blob {
-            return Ok(Err(crate::api::not_found("blob")));
-        }
-        if h.size() > MAX_BYTES as u64 {
-            return Ok(Err(too_large(key)));
+        let Some(id) = o.get(key).and_then(Value::as_str).and_then(|s| gix::ObjectId::from_hex(s.as_bytes()).ok()) else {
+            return Ok(Err(Out::Json(400, json!({"error": format!("{key} is a blob id")}))));
+        };
+        // Only a missing object is a 404; a pack that can't be read is the engine's fault (500).
+        match g.try_find_header(id)? {
+            Some(h) if h.kind() == gix::object::Kind::Blob => {
+                if h.size() > MAX_BYTES as u64 {
+                    return Ok(Err(too_large(key)));
+                }
+            }
+            _ => return Ok(Err(crate::api::not_found("blob"))),
         }
         Ok(Ok(g.find_blob(id)?.detach().data))
     };
@@ -362,6 +370,7 @@ mod tests {
         assert_eq!(call(json!({"base": base, "theirs": theirs, "ours": "not base64!"})).0, 400);
         assert_eq!(call(json!({"base": base, "ours": b64("")})).0, 400);
         assert_eq!(call(json!({"base": 7, "theirs": theirs, "ours": b64("")})).0, 400);
+        assert_eq!(call(json!({"base": base, "theirs": "not an id", "ours": b64("")})).0, 400);
     }
 
     /// Against `git merge-file` itself, on many small random three-way edits over a small

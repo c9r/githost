@@ -1320,7 +1320,9 @@ export interface CodeActions {
    * sides added) and `theirs` (the page now) with `ours` (the save's bytes, base64). Merged, the
    * text (base64); else each passage both sides changed differently: its first line in theirs
    * (1-based) and its text in each. 413 when any of the three is over 1 MiB, 404 for an id that
-   * isn't a blob here.
+   * isn't a blob here, 400 for bad params. The blobs' text comes back, and the engine reads any id
+   * it's given: an id from the client (the editor's `base`) must be listed in the call's
+   * `readable.ids`, or resolved by the caller from the page's own history, never passed through.
    */
   merge3: {
     params: { base: string | null; theirs: string; ours: string };
