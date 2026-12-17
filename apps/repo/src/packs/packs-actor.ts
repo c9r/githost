@@ -416,7 +416,7 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   },
   "packs/commits": {
     kind: "may-be-dropped",
-    why: "A step of commit search's walk, marked by a push to HEAD's branch, by the step before, or by a query that found the index behind. Lost, its mark stays set, and the next push, or a query once it's overdue, sends it again; only the index's freshness waits. Its one call is the engine's log page; a failure is logged and marked again, never thrown.",
+    why: "A step of commit search's walk, marked by a push to HEAD's branch, by the step before, or by a query that found the index behind. Lost, its mark stays set, and the next push, or a query once it's overdue, sends it again; only the index's freshness waits. Its one call is the engine's log page; a failure is logged and recorded at HEAD's tip, never thrown, and no step runs again until the branch moves.",
     cost: 1,
   },
   "packs/collect": {

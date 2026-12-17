@@ -14,12 +14,15 @@ interface Walk {
   readonly indexedTip: string | null;
   readonly walkTip: string | null;
   readonly frontier: readonly string[];
+  /** The tip a step failed walking toward: none is tried again until HEAD's branch moves. */
+  readonly failedTip: string | null;
 }
 
 type WalkRow = {
   indexed_tip: string | null;
   walk_tip: string | null;
   frontier: string;
+  failed_tip: string | null;
 };
 
 function parseOids(text: string): string[] {
@@ -33,24 +36,26 @@ function parseOids(text: string): string[] {
 function selectWalk(sql: SqlStorage): Walk {
   const [r] = sql
     .exec<WalkRow>(
-      "SELECT indexed_tip, walk_tip, frontier FROM commit_walk WHERE id = 1",
+      "SELECT indexed_tip, walk_tip, frontier, failed_tip FROM commit_walk WHERE id = 1",
     )
     .toArray();
   return {
     indexedTip: r?.indexed_tip ?? null,
     walkTip: r?.walk_tip ?? null,
     frontier: r === undefined ? [] : parseOids(r.frontier),
+    failedTip: r?.failed_tip ?? null,
   };
 }
 
 function setWalk(sql: SqlStorage, w: Walk): void {
   sql.exec(
-    `INSERT INTO commit_walk (id, indexed_tip, walk_tip, frontier) VALUES (1, ?, ?, ?)
+    `INSERT INTO commit_walk (id, indexed_tip, walk_tip, frontier, failed_tip) VALUES (1, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET indexed_tip = excluded.indexed_tip,
-       walk_tip = excluded.walk_tip, frontier = excluded.frontier`,
+       walk_tip = excluded.walk_tip, frontier = excluded.frontier, failed_tip = excluded.failed_tip`,
     w.indexedTip,
     w.walkTip,
     JSON.stringify(w.frontier),
+    w.failedTip,
   );
 }
 

@@ -7,10 +7,12 @@ import type { SearchSegment } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/search/0001-code.sql";
 import migration0002 from "../../migrations/search/0002-commits.sql";
+import migration0003 from "../../migrations/search/0003-walk-failed.sql";
 
 const searchMigrations: readonly Migration[] = [
   { aspect: "search", version: 1, name: "code", sql: migration0001 },
   { aspect: "search", version: 2, name: "commits", sql: migration0002 },
+  { aspect: "search", version: 3, name: "walk-failed", sql: migration0003 },
 ];
 
 /** The code index: the default branch at `indexed`, as segments; null before the first build. */
