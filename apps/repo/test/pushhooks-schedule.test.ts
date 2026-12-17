@@ -248,6 +248,7 @@ describe("schedule hooks", () => {
                   cappedBy: null,
                   grantVersion: null,
                   grant: null,
+                  stopped: null,
                   teams: [],
                 };
               },

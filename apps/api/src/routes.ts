@@ -365,6 +365,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "GET",
+    path: "/api/v3/admin/accounts/:login/refused",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?after=&limit=(≤100): the events the account's Tenant refused from its streams and keeps, oldest first, each whole: {refused: [{stream, seq, type, refused_at, event}], next}. The caller, auth's site-admin check (1), the directory (1), the Tenant's GET /ingest/refused on S(api, admin) (1). 404 for anyone not a site administrator; 422 for an agent (its events are its owner's).",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/v3/admin/accounts/:login/refused/replay",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{stream: {kind, id}, seq}: a refused event applied again, once a deploy has fixed its cause: {applied: true} forgets it; {applied: false, why} keeps it. The caller, auth's site-admin check (1), the directory (1), the Tenant's POST /ingest/replay on S(api, admin) (1). 404 for anyone not a site administrator or no such refused event.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
     path: "/api/v3/admin/accounts/:login/caps",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -451,6 +469,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS,
     summary:
       "The API's root, as GitHub's: where its main resources are. gh reads it for the credential's headers (gh auth status).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/meta",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS,
+    summary:
+      "The instance's meta, in GitHub's shape: verifiable_password_authentication false, and githost's own githost_version (the commit deployed, VERSION's tag, no call), never GHES's installed_version, which clients parse as a release. GitHub.com's address ranges and SSH keys have no counterpart here.",
   },
   {
     aspect: "rest",
@@ -4695,6 +4722,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One of the agent's sessions, as the list shows it: the agent by login (1), auth's GET /session/:id at its Account on the caller's seal (1), the people's names (1). auth decides who may read, as for the list. 404 for one it hasn't.",
+  },
+  {
+    aspect: "principals",
     method: "PATCH",
     path: "/api/v3/users/:agent/sessions/:session_id",
     accepts: [raw],
@@ -4764,6 +4800,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 1,
     summary:
       "{next?}: a one-time URL (60 s) that signs the caller's container browser in as the agent, for pages only (docs/api/runners.md): auth's POST /browser/code at its own Account (1), which admits only the agent on that session's token while the session runs. 201 {url, expires_at}.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/web-session",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{next?}: a one-time URL (60 s) that signs a browser in as the caller, a person, made with their own full personal token alone: auth's POST /browser/code at their Account (1), which refuses any other credential. The web session ends no later than the token. 201 {url, expires_at}.",
   },
   {
     aspect: "principals",
