@@ -945,6 +945,12 @@ fn failed_turn(conversation: &Path) -> Option<Failed> {
     let text = last["message"]["content"][0]["text"]
         .as_str()
         .unwrap_or("an error");
+    // githost's model door refused it because the agent's budget is spent (a 400 in a container,
+    // where the door, not the plugin, holds the call): not a failure but a hold, as the plugin's own
+    // answer is (`held_at_budget`). Asleep, plainly, so funding it resumes it (githost#126).
+    if text.contains(BUDGET_SPENT) {
+        return None;
+    }
     let text: String = text.chars().take(200).collect();
     // A limit (429) or Claude away (5xx) passes: Claude Code gave up on it after its own tries, and
     // what comes next may well go through. Anything else the API refused it would refuse again.
@@ -1011,7 +1017,9 @@ fn held_at_budget(conversation: &Path) -> bool {
             v["type"] == "assistant"
                 && v["message"]["content"][0]["text"]
                     .as_str()
-                    .is_some_and(|t| t.starts_with(BUDGET_SPENT))
+                    // The plugin's answer begins with it; the model door's 400, as Claude Code
+                    // words an API error, has it after "API Error: 400".
+                    .is_some_and(|t| t.contains(BUDGET_SPENT))
         })
 }
 
@@ -4950,6 +4958,13 @@ mod tests {
         std::fs::write(&p, [said, spent, said, answered, after].join("\n")).unwrap();
         assert!(!held_at_budget(&p));
         assert!(!held_at_budget(Path::new("/nowhere")));
+        // Held at its budget by the model door, in a container: Claude Code words the door's 400 as
+        // an API error. Not a failed turn, but a hold, so funding it resumes it (githost#126).
+        let door = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 400,
+            "message": {"content": [{"type": "text", "text": "API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it"}]}});
+        std::fs::write(&p, [said, &door.to_string(), after].join("\n")).unwrap();
+        assert_eq!(failed_turn(&p), None);
+        assert!(held_at_budget(&p));
         // Answered before it was told, and after.
         let at = |t: &str| format!(r#"{{"type":"assistant","timestamp":"{t}","message":{{}}}}"#);
         std::fs::write(&p, at("2026-12-16T01:08:42.886Z")).unwrap();
