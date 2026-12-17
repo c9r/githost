@@ -232,6 +232,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "since": "2026-12-14T09:00:00Z",
   "started_at": "2026-12-14T09:00:00Z",
   "started_by": "maya",
+  "event": null,
+  "triggering_actor": null,
+  "rule": null,
   "goal": {"repo": "maya/field-notes", "number": 12},
   "message": "Start with the index.",
   "renews": null,
@@ -255,6 +258,14 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 has a sentence, not an issue, and when there is an issue it's the better goal, since its comments
 carry corrections to the agent. `message` (up to 10,000 characters) is what the session hears first.
 Both are optional.
+
+**What started it.** A session nobody started by hand says what set it off in a workflow run's names:
+`event` is GitHub's event name (`issues`, `pull_request`, `push`…), `triggering_actor` is whose act it
+was, and `rule` is the repository's register.ts hook that called `$.start`, as a run names its
+workflow: `{"repository": "githost/program", "name": "staleStatus"}`. `started_by` is the
+triggering actor too. All three are null for a start by hand, an agent's lead's included. Pages say it
+as "Started by staleStatus, a rule in githost/program". GitHub has no session to borrow a shape from,
+but a rule's start is a run an event triggered, so it takes a run's names.
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
 422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no

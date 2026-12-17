@@ -34,6 +34,7 @@ import {
   type Usage,
 } from "../sessions";
 import type { Services } from "../services/request";
+import type { StartCause } from "../started";
 import { listRunners } from "./runners";
 
 const notFound = (): HttpError =>
@@ -163,6 +164,13 @@ function usageOf(u: Session.Detail["usage"]): Usage | null {
   };
 }
 
+/** What started a session, in the pages' terms (lib/started.ts): a mod's hook is "a rule in" its repository. */
+export function startCauseOf(c: Session.Cause | null): StartCause | null {
+  if (c === null) return null;
+  // Only a mod starts one by a cause today; an assignment adds its own branch.
+  return { kind: "rule", repo: c.repo.name, hook: c.hook };
+}
+
 /** A session as the pages show it, its people by login (`who`). */
 export function sessionFrom(
   d: Session.Detail,
@@ -178,6 +186,7 @@ export function sessionFrom(
     since: d.since,
     startedAt: d.startedAt,
     startedBy: who(d.startedBy),
+    cause: startCauseOf(d.cause),
     goal: d.goal,
     message: d.message,
     goalSetAt: d.goalSetAt,

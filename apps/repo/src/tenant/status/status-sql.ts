@@ -226,6 +226,29 @@ function selectNow(sql: SqlStorage, agentId: number): Status.Val | null {
   return s === undefined || s.removed !== null ? null : s;
 }
 
+/**
+ * The newest status of each agent `creatorId` made, newest first, at most `limit` of them; one
+ * that removed its newest says nothing. One range of status_creator.
+ */
+function selectMadeNow(
+  sql: SqlStorage,
+  creatorId: number,
+  limit: number,
+): Status.Val[] {
+  return sql
+    .exec<StatusRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM status WHERE seq IN (SELECT MAX(seq) FROM status INDEXED BY status_creator " +
+        "WHERE creator_id = ? GROUP BY agent_id) ORDER BY seq DESC LIMIT ?",
+      creatorId,
+      limit,
+    )
+    .toArray()
+    .map(fromRow)
+    .filter((s) => s.removed === null);
+}
+
 export {
   statusMigrations as migrations,
   insertStatus as insert,
@@ -233,6 +256,7 @@ export {
   listStatusesOf as listOf,
   removeStatus as remove,
   selectLatest,
+  selectMadeNow,
   selectNow,
   selectStatus as select,
 };

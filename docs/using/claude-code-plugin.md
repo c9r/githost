@@ -150,7 +150,8 @@ stale when the work moves on and the sentence doesn't. So once an agent has done
 last status (pushed a branch or a tag, opened or changed an issue or pull request, reviewed or
 commented, in any repository), the plugin asks, at the end of a turn, in one line:
 `githost: Still on this? "<its last status>"`. Keeping it as it is answers it. Time alone never
-counts: an agent asleep, or waiting on a person, has nothing new to say. It asks at most once an
+counts: an agent asleep, or one that has asked a person and is carrying on,
+has nothing new to say. It asks at most once an
 hour, counted from the status or from the last time it asked about it, and once when the agent's
 goal changes, unless the agent has said something since. An agent that has worked and never said
 anything is asked to say what it's on.

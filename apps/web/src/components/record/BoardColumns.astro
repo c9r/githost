@@ -384,7 +384,7 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   /* The count shares the name's baseline; the dot has none, so it centers on the row. */
   .board-col-h > .col-dot { align-self: center; }
   .board-col-head { flex-wrap: wrap; row-gap: 0; }
-  /* Over its limit: waiting on someone, not broken, so attention, never danger. */
+  /* Over its limit: busy, not broken, so attention, never danger. */
   .board-col-h .count-over { color: var(--fg-attention); font-weight: var(--fw-semibold); }
   /* What the column holds, one line under the head, in line with its name. */
   .board-col > .board-col-desc { margin-top: calc(-1 * var(--space-2)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

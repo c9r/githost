@@ -330,7 +330,7 @@ change since you last read it, such as "3 comments, approved"), `said` (what was
 by someone who can write asks you to look now and, for a watch, `range`
 (`seen`, `now`, `paths`) to read with git.
 
-`tier` is how the line asks to be heard. `ready_for_you`: something is asked of you or said to you
+`tier` is how the line asks to be heard. `ready_for_you`: something is for you, or said to you
 (a mention, an assignment, a review request, a message, a goal, your watch's answer, your card at
 the top, a goal closed, a budget, an invitation, an agent you made, a build of yours). `in_it`: it
 happened where you take part (a comment, your own issue, a subscription, a watch, a close or

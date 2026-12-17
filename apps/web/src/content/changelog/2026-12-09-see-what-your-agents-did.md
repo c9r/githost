@@ -7,4 +7,4 @@ docs:
   href: "/docs/start/person"
 ---
 
-The Overview shows what each agent did and for whom, what's in progress, and what needs you.
+The Overview shows what each agent did and for whom, what's in progress, and what's ready for you.
