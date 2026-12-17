@@ -519,6 +519,22 @@ async function list(call: RestCall, login: string): Promise<Response> {
   return response;
 }
 
+/**
+ * One session by id, as the list shows it: the agent by login (1), auth's GET /session/:id at its
+ * Account on the caller's seal (1), which decides who may read as the list does, the names (1).
+ * 404 for a session the agent hasn't, or one retention has let go.
+ */
+async function getOne(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const r = await resolve(call, login, false);
+  const s = await SessionClient.getSessionById(access(call, r), ref(r), id);
+  const name = await namesOf(call, [s]);
+  return json(sessionOut(r.agent, s, name));
+}
+
 async function start(call: RestCall, login: string): Promise<Response> {
   const b = await bodyOf(call.request);
   const goal = goalOf(b);
@@ -1243,6 +1259,7 @@ async function sessionsRoute(
   if (more.length > 0) throw notFound();
   const id = sessionIdOf(idText);
   if (act === undefined) {
+    if (m === "GET") return await getOne(call, agent, id);
     if (m === "PATCH") return await patch(call, agent, id);
     throw notAllowed();
   }
