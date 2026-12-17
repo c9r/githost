@@ -824,6 +824,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.moved,
     call: (sent) => CALLS["POST /session/moved"](SessionF.moved, sent),
   },
+  disk: {
+    f: SessionF.disk,
+    call: (sent) => CALLS["POST /session/disk"](SessionF.disk, sent),
+  },
   wakeCheck: {
     f: SessionF.wakeCheck,
     call: (sent) => CALLS["POST /session/wake-check"](SessionF.wakeCheck, sent),
@@ -902,6 +906,19 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   belowAsk: {
     f: SessionF.belowAsk,
     call: (sent) => CALLS["POST /budget/below/ask"](SessionF.belowAsk, sent),
+  },
+  belowSpend: {
+    f: SessionF.belowSpend,
+    call: (sent) =>
+      CALLS["POST /budget/below/spend"](SessionF.belowSpend, sent),
+  },
+  usedFrom: {
+    f: SessionF.usedFrom,
+    call: (sent) => CALLS["GET /budget/used"](SessionF.usedFrom, sent),
+  },
+  fundable: {
+    f: SessionF.fundable,
+    call: (sent) => CALLS["POST /budget/fundable"](SessionF.fundable, sent),
   },
   setBudget: {
     f: SessionF.setBudget,

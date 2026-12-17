@@ -136,8 +136,9 @@ pub fn encode_tree<'a>(entries: impl Iterator<Item = (&'a str, u32, ObjectId)>) 
 }
 
 /// One pack v2 of whole objects, written by gix-pack's entry writer (no deltas: a commit's
-/// objects are few and small, and a pack served from R2 must stand alone).
-pub fn pack(objects: &[Obj]) -> Result<Vec<u8>, String> {
+/// objects are few and small, and a pack served from R2 must stand alone), and its version 2
+/// index: stored beside the pack, so no reader has to index it (engine-reads.md I1). → (pack, index).
+pub fn pack(objects: &[Obj]) -> Result<(Vec<u8>, Vec<u8>), String> {
     use gix_pack::data::output;
     let mut entries = Vec::with_capacity(objects.len());
     for o in objects {
@@ -145,12 +146,75 @@ pub fn pack(objects: &[Obj]) -> Result<Vec<u8>, String> {
         let obj = gix_object::Data::new(&o.data, o.kind, HASH);
         entries.push(output::Entry::from_data(&count, &obj, gix_zlib::Compression::BEST_SPEED).map_err(err)?);
     }
-    let n = entries.len() as u32;
+    let n = u32::try_from(entries.len()).map_err(err)?;
     let mut out = Vec::with_capacity(objects.iter().map(|o| o.data.len()).sum::<usize>() / 2 + 64);
-    let mut w = output::bytes::FromEntriesIter::new(std::iter::once(Ok(entries)), &mut out, n, gix_pack::data::Version::V2, HASH);
-    for r in &mut w {
-        r.map_err(err)?;
+    // One entry a step, so each step's bytes are one entry's (the first's after the 12-byte header,
+    // the last step's the trailer): where each starts, for the index.
+    let mut steps = Vec::with_capacity(objects.len() + 1);
+    {
+        let mut w = output::bytes::FromEntriesIter::new(entries.into_iter().map(|e| Ok(vec![e])), &mut out, n, gix_pack::data::Version::V2, HASH);
+        for r in &mut w {
+            steps.push(r.map_err(err)?);
+        }
     }
+    let mut indexed = Vec::with_capacity(objects.len());
+    let mut at = 12u64;
+    for (i, o) in objects.iter().enumerate() {
+        let step = steps.get(i).copied().ok_or("a pack step short")?;
+        let len = if i == 0 { step.checked_sub(12).ok_or("a pack step short")? } else { step };
+        let (start, end) = (usize::try_from(at).map_err(err)?, usize::try_from(at + len).map_err(err)?);
+        let bytes = out.get(start..end).ok_or("a pack entry past the pack")?;
+        indexed.push((o.id, crc32fast::hash(bytes), at));
+        at += len;
+    }
+    let checksum = ObjectId::from_bytes_or_panic(out.get(out.len().checked_sub(20).ok_or("a pack without its checksum")?..).ok_or("a pack without its checksum")?);
+    let index = index(&mut indexed, &checksum)?;
+    Ok((out, index))
+}
+
+/// A version 2 pack index of `entries` `(id, crc32, offset)` (git's gitformat-pack): the fan-out of
+/// first bytes, the sorted ids, their CRC32s, their offsets (past 2^31 through the table of 64-bit
+/// ones), then the pack's checksum and the index's own: the bytes `git index-pack` writes (the
+/// engine's write_idx, crates/engine/src/main.rs).
+fn index(entries: &mut [(ObjectId, u32, u64)], pack: &ObjectId) -> Result<Vec<u8>, String> {
+    entries.sort_unstable_by_key(|e| e.0);
+    let mut out = Vec::with_capacity(8 + 1024 + entries.len() * 28 + 40);
+    out.extend_from_slice(b"\xfftOc");
+    out.extend_from_slice(&2u32.to_be_bytes());
+    let mut fanout = [0u32; 256];
+    for e in entries.iter() {
+        fanout[usize::from(e.0.first_byte())] += 1;
+    }
+    let mut total = 0u32;
+    for n in fanout {
+        total += n;
+        out.extend_from_slice(&total.to_be_bytes());
+    }
+    for e in entries.iter() {
+        out.extend_from_slice(e.0.as_slice());
+    }
+    for e in entries.iter() {
+        out.extend_from_slice(&e.1.to_be_bytes());
+    }
+    let mut large = Vec::new();
+    for e in entries.iter() {
+        let small = match u32::try_from(e.2) {
+            Ok(o) if o < 1 << 31 => o,
+            _ => {
+                large.push(e.2);
+                u32::try_from(large.len() - 1).map_err(err)? | 1 << 31
+            }
+        };
+        out.extend_from_slice(&small.to_be_bytes());
+    }
+    for o in large {
+        out.extend_from_slice(&o.to_be_bytes());
+    }
+    out.extend_from_slice(pack.as_slice());
+    let mut sha = gix_hash::hasher(HASH);
+    sha.update(&out);
+    let own = sha.try_finalize().map_err(err)?;
+    out.extend_from_slice(own.as_slice());
     Ok(out)
 }
 

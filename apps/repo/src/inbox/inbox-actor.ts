@@ -9,6 +9,7 @@ import type * as Ctx from "./inbox-context.ts";
 import * as PushOps from "./push/push-ops.ts";
 import * as RetentionOps from "./retention/retention-ops.ts";
 import * as SlotsOps from "./slots/slots-ops.ts";
+import * as MentionsOps from "./mentions/mentions-ops.ts";
 import * as TimelineOps from "./timeline/timeline-ops.ts";
 import * as WakeOps from "./wake/wake-ops.ts";
 
@@ -18,7 +19,8 @@ type InboxMessage =
   | PushOps.DrainMessage
   | RetentionOps.PruneMessage
   | HandoffOps.Message
-  | TimelineOps.SendMessage;
+  | TimelineOps.SendMessage
+  | MentionsOps.SendMessage;
 
 async function receiveInboxMessage(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -37,6 +39,8 @@ async function receiveInboxMessage(
       return HandoffOps.handoff(access, message);
     case "timeline/send":
       return TimelineOps.send(access, message);
+    case "mentions/send":
+      return MentionsOps.send(access, message);
   }
 }
 
@@ -47,6 +51,7 @@ const inboxPolicies: Queue.Policies<InboxMessage> = {
   "retention/prune": RetentionOps.prunePolicy,
   "heir/handoff": HandoffOps.policy,
   "timeline/send": TimelineOps.sendPolicy,
+  "mentions/send": MentionsOps.sendPolicy,
 };
 
 export type { InboxMessage as Message };

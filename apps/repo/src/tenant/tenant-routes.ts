@@ -779,6 +779,16 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "Per-agent activity counts, for the agents page: the owner's, and an org's members' (read-only).",
   },
+  {
+    aspect: "feed",
+    method: "GET",
+    path: "/feed/agents/now",
+    // mcp's `agents`, for where each one's newest session stands.
+    accepts: [principal, service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "Where each of ?ids= (at most 100) stands now, its newest session moment or null when none is known, for whoever reads its statuses: itself, its chain, the Tenant's owners (StatusOps.requireAgent). One it may not read is in `refused`, never shown as no session.",
+  },
   // reviews
   {
     aspect: "reviews",
@@ -787,7 +797,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&noAssignee=true&requestedId=&mentionedId=&commenterId=&involvesId=&labels=<JSON groups of names>&noLabel=true&parent=&type=&merged=&draft=&comments=a..b&updated=a..b&created=a..b&closed=a..b&mergedAt=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
+      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&noAssignee=true&requestedId=&mentionedId=&commenterId=&involvesId=&labels=<JSON groups of names>&noLabel=true&parent=&type=&hasParent=&typed=&subIssues=&merged=&draft=&comments=a..b&updated=a..b&created=a..b&closed=a..b&mergedAt=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
   },
   // views
   {

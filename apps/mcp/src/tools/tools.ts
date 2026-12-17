@@ -57,6 +57,7 @@ import {
   readFile,
   search,
 } from "./code-tools.ts";
+import { archivedRefs, removeArchived } from "./archived-tools.ts";
 import { commitFiles } from "./commit-tools.ts";
 import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
@@ -85,6 +86,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   compare,
   search,
   commitFiles,
+  archivedRefs,
+  removeArchived,
   board,
   schema,
   promote,

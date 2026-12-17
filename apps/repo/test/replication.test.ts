@@ -23,6 +23,7 @@ import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as ProjectItemsSql from "../src/project-items/project-items-sql.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -48,7 +49,7 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
@@ -91,6 +92,7 @@ async function withRepo<T>(
         ...MirrorSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
+        ...ProjectItemsSql.migrations,
         ...PullsSql.migrations,
         ...RefsSql.migrations,
         ...PacksSql.migrations,
@@ -115,6 +117,7 @@ async function withRepo<T>(
         ports: {
           beacon: NO_BEACON,
           crossRefs: NO_CROSS_REFS,
+          projectFacts: NO_PROJECTS,
           webhooks: NO_WEBHOOKS,
           forks: unusedForks,
           jobs: NO_JOBS,

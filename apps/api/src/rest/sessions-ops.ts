@@ -28,6 +28,7 @@ import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
+import * as CredentialClient from "@githost/auth/credential-client";
 import {
   agentsByLogins,
   namedByIds,
@@ -52,6 +53,7 @@ import {
   WRITE_METER,
   bodyOf,
   callerOf,
+  originOf,
   type RestCall,
 } from "./rest-ops.ts";
 
@@ -279,35 +281,21 @@ function budgetOut(b: Budget.State) {
 
 // ---- bodies ----
 
-/** `goal`: undefined when left out, null to clear, else an issue or an issue file (422). */
+/**
+ * `goal`: undefined when left out, null to clear, else an issue, an issue file, or words, an issue's
+ * or file's with words too (auth's readGoal; 422).
+ */
 function goalOf(b: Record<string, unknown>): Session.Goal | null | undefined {
   if (!("goal" in b)) return undefined;
   const v = b["goal"];
   if (v === null) return null;
-  if (typeof v === "object" && !Array.isArray(v)) {
-    const repo: unknown = Reflect.get(v, "repo");
-    const number: unknown = Reflect.get(v, "number");
-    const path: unknown = Reflect.get(v, "path");
-    if (typeof repo === "string" && REPO.test(repo)) {
-      if (
-        typeof number === "number" &&
-        Number.isInteger(number) &&
-        number >= 1 &&
-        path === undefined
-      )
-        return { repo, number };
-      if (
-        typeof path === "string" &&
-        path !== "" &&
-        path.length <= 500 &&
-        number === undefined
-      )
-        return { repo, path };
-    }
-  }
+  const goal = Session.readGoal(v);
+  if (goal !== undefined) return goal;
   throw fail(
     422,
-    'goal is an issue: {"repo": "owner/name", "number"} or an issue file {"repo", "path"}',
+    'goal is an issue {"repo": "owner/name", "number"}, an issue file {"repo", "path"}, or words {"text"} (up to ' +
+      String(Session.MAX_GOAL_TEXT) +
+      " characters), and an issue or file may take text too",
   );
 }
 
@@ -366,7 +354,13 @@ function roleOf(
       422,
       "role is a role's name: the file roles/<role>.md in its program",
     );
-  const repo = typeof program === "string" ? program : (fallback ?? goal?.repo);
+  const repo =
+    typeof program === "string"
+      ? program
+      : (fallback ??
+        (goal === null || goal === undefined
+          ? undefined
+          : Session.goalRepo(goal)));
   if (repo === undefined)
     throw fail(
       422,
@@ -1075,10 +1069,51 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
+/**
+ * @route POST /api/v3/user/sessions/:session_id/web-session
+ *
+ * {next?}: a one-time URL (60 s) that signs the caller's container browser in as the agent, for
+ * githost's pages alone (docs/api/runners.md). The caller is the agent on that session's own token;
+ * auth's POST /browser/code decides (403 otherwise, 409 a session that isn't running). 201
+ * {url, expires_at}. githostd sends the browser there and never prints it: whoever has it within its
+ * minute could sign a browser in as the agent before the agent does.
+ */
+async function ownWebSession(call: RestCall, id: string): Promise<Response> {
+  if (call.request.method !== "POST") throw notAllowed();
+  const session = sessionIdOf(id);
+  const b = await bodyOf(call.request);
+  const next = b["next"];
+  if (next !== undefined && typeof next !== "string")
+    throw fail(422, "next is a path on this site");
+  const caller = await callerOf(call, WRITE_METER);
+  if (caller.seal === undefined || caller.principal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const minted = await CredentialClient.browserCode(
+    { AccountDomain: call.env.AccountDomain, token: caller.seal },
+    { accountId: caller.principal.id },
+    { session, next: next ?? "/" },
+  );
+  return json(
+    {
+      url:
+        originOf(call.env, new URL(call.request.url)) +
+        "/signin/session?code=" +
+        encodeURIComponent(minted.code),
+      expires_at: new Date(minted.expiresAt).toISOString(),
+    },
+    201,
+  );
+}
+
 export {
   budgetOut,
   budgetRoute,
   ownUsage,
+  ownWebSession,
   sessionsRoute,
   stopRoute,
   usageRoute,

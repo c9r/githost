@@ -76,8 +76,38 @@ pub(crate) const JOB_WAIT_CAP: Duration = Duration::from_secs(1800);
 /// How long a finished flight's file stays after its last reader.
 const LINGER: Duration = Duration::from_secs(600);
 
-/// Free disk kept beside every flight.
+/// Free disk kept beside every flight, at most: on a smaller disk, a sixteenth of it
+/// ([`disk_margin`]). A fixed 1 GiB was half a standard-1 engine's 8 GB and turned away every
+/// flight of a 1.3 GB repository there (githost/program on githost.ai, 2026-12-16).
 const DISK_MARGIN: u64 = 1 << 30;
+
+/// Free disk kept beside every flight: a sixteenth of the disk, at most [`DISK_MARGIN`].
+pub(crate) fn disk_margin() -> u64 {
+    match disk_bytes(&flight_dir()) {
+        0 => DISK_MARGIN,
+        total => (total / 16).min(DISK_MARGIN),
+    }
+}
+
+/// Whether a flight under `key` (a whole clone's, `key`) is already held, to be joined: its file
+/// is on the disk, and a request that joins it needs no room of its own.
+pub(crate) fn held(key: &str, r2: bool) -> bool {
+    let key = if r2 { format!("{key}\nr2") } else { key.to_owned() };
+    lock(&flights().map).contains_key(&key)
+}
+
+/// The free disk a flight of `bytes` needs before it starts: its own, what the flights still
+/// being written may add, and the margin. main.rs asks evict.rs for this much first.
+pub(crate) fn room_for(bytes: u64) -> u64 {
+    let owed: u64 = lock(&flights().map)
+        .values()
+        .map(|fl| {
+            let s = lock(&fl.state);
+            if s.done.is_some() { 0 } else { fl.bytes.saturating_sub(s.written) }
+        })
+        .sum();
+    bytes + owed + disk_margin()
+}
 
 /// What a pack build holds: about this plus [`BUILD_PER_OBJECT`] for each object it may count (the
 /// view's, an upper bound on what a clone sends). Measured by eng-load's bench
@@ -567,6 +597,20 @@ fn free_bytes(p: &Path) -> u64 {
     }
 }
 
+/// The bytes of the filesystem holding `p` (0 if it can't be read).
+fn disk_bytes(p: &Path) -> u64 {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return 0 };
+    // SAFETY: statvfs fills the zeroed struct it's given, for a NUL-terminated path.
+    unsafe {
+        let mut s: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(c.as_ptr(), &mut s) != 0 {
+            return 0;
+        }
+        (s.f_blocks as u64).saturating_mul(s.f_frsize as u64)
+    }
+}
+
 /// sha256 of `s`, as 64 lowercase hex digits.
 fn sha256_hex(s: &str) -> String {
     use sha2::Digest;
@@ -698,12 +742,11 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
             if s.done.is_some() { 0 } else { fl.bytes.saturating_sub(s.written) }
         })
         .sum();
-    if free_bytes(&dir) < plan.bytes + owed + DISK_MARGIN {
+    if free_bytes(&dir) < plan.bytes + owed + disk_margin() {
         drop(map);
-        // An R2 flight has no other way to its client: refused, as busy.
-        if plan.r2 {
-            return Err(Busy("disk", Duration::ZERO));
-        }
+        // Built alone, an R2 one too: streamed in its answer, with its permit held while the
+        // client reads it. Slower to free than a flight, and rare (main.rs made room first), but
+        // a slow clone beats a refused one.
         return built_alone(Alone::Disk);
     }
     // At most one finished flight a repository: an older one nobody reads goes.
@@ -712,9 +755,6 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
     let path = dir.join(format!("{}.pack", crate::unique_id()));
     if std::fs::File::create(&path).is_err() {
         drop(map);
-        if plan.r2 {
-            return Err(Busy("disk", Duration::ZERO));
-        }
         return built_alone(Alone::File);
     }
     let hash = sha256_hex(&key);
@@ -1475,6 +1515,23 @@ mod tests {
         drop(p);
     }
 
+    /// A flight the disk can't hold is built alone, streamed, an R2 one too: never refused for
+    /// the disk (a full engine refused every clone). The margin is a sixteenth of the disk, at
+    /// most 1 GiB.
+    #[test]
+    fn a_flight_the_disk_cannot_hold_is_built_alone_not_refused() {
+        let total = disk_bytes(&flight_dir());
+        assert!(disk_margin() <= DISK_MARGIN && (total == 0 || disk_margin() <= total / 16 + 1));
+        let repo = format!("r2-{}", crate::unique_id());
+        let huge = u64::MAX / 4;
+        let shared = begin(r2_plan(&repo, Some(format!("{repo}\npacks\nwants\n")), huge)).expect("built alone, not busy");
+        assert!(matches!(shared, Start::Alone(_, Alone::Disk)), "{shared:?}");
+        drop(shared);
+        let own = begin(r2_plan(&repo, None, huge)).expect("built alone, not busy");
+        assert!(matches!(own, Start::Alone(_, Alone::Disk)), "{own:?}");
+        assert!(room_for(10) >= 10 + disk_margin());
+    }
+
     /// A fetch with haves goes in the fetches' lane, never queued behind clones in the builds'.
     /// (No other test takes a fetch permit, so the lane's counts are this test's.)
     #[test]
@@ -1487,6 +1544,20 @@ mod tests {
         assert_eq!(fetches().status().held, FETCH_WEIGHT);
         drop(start);
         assert_eq!(fetches().status().held, 0);
+    }
+
+    /// A flight in the map is `held`, so a request joining it doesn't make room for a file that's
+    /// already there (eng-load: a wave of joiners on a full disk evicted for nothing).
+    #[test]
+    fn a_flight_being_built_is_held() {
+        let repo = format!("held-{}", crate::unique_id());
+        let key = format!("{repo}\npacks\nwants\n");
+        assert!(!held(&key, true));
+        let lead = begin(r2_plan(&repo, Some(key.clone()), 1)).expect("leads");
+        assert!(matches!(lead, Start::Lead(..)), "{lead:?}");
+        assert!(held(&key, true));
+        assert!(!held(&key, false), "a keyed flight and an R2 one of the same key are two");
+        drop(lead);
     }
 
     fn r2_plan(repo: &str, key: Option<String>, bytes: u64) -> Plan {

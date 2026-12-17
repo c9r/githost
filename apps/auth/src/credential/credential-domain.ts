@@ -107,6 +107,34 @@ async function postSessionsOidc(
   );
 }
 
+/** POST /browser/code: a one-time code for the agent's own session to sign its browser in with. */
+async function postBrowserCode(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseBrowserCodeBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.mintBrowserCode(access, body, Date.now()),
+    201,
+  );
+}
+
+/** POST /browser/sessions: auth's sign-in trades a browser code for the page cookie's session. */
+async function postBrowserSessions(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseBrowserSignInBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.openBrowser(access.context, body, Date.now()),
+    201,
+  );
+}
+
 /** DELETE /sessions/current: sign out with the session's own token. */
 async function deleteSessionCurrent(
   access: Account.ContextAccess,
@@ -579,6 +607,8 @@ async function postTokenRotate(
 }
 
 export {
+  postBrowserCode,
+  postBrowserSessions,
   deleteCredentials,
   deleteSessionCurrent,
   deleteToken,

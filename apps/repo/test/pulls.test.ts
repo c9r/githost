@@ -185,6 +185,57 @@ describe("pulls: opening", () => {
   });
 });
 
+describe("pulls: a reviewer's subscription", () => {
+  it("subscribes whoever is asked for a review, and whoever gives one, as on GitHub", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const reason = (id: number): string | undefined =>
+        IssuesSql.selectSubscription(sql, n, id)?.reason;
+      const before = { person: reason(PERSON), owner: reason(OWNER) };
+      PullsOps.requestReviewers(
+        access,
+        owner,
+        { number: n, accounts: [PERSON], teams: [], mode: "add" },
+        T0 + 1,
+      );
+      const asked = reason(PERSON);
+      // The owner wasn't asked: its review subscribes it.
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "COMMENT", body: "Why two headers?" },
+        T0 + 2,
+      );
+      // One that unsubscribed stays so: being asked again doesn't undo its own act.
+      IssuesSql.watchIssue(sql, n, PERSON, false, T0 + 3);
+      PullsOps.requestReviewers(
+        access,
+        owner,
+        { number: n, accounts: [PERSON], teams: [], mode: "remove" },
+        T0 + 4,
+      );
+      PullsOps.requestReviewers(
+        access,
+        owner,
+        { number: n, accounts: [PERSON], teams: [], mode: "add" },
+        T0 + 5,
+      );
+      return {
+        before,
+        asked,
+        person: IssuesSql.selectSubscription(sql, n, PERSON),
+        owner: reason(OWNER),
+      };
+    });
+    expect(out.before).toEqual({ person: undefined, owner: undefined });
+    expect(out.asked).toBe("review");
+    expect(out.owner).toBe("review");
+    expect(out.person).toMatchObject({ subscribed: false, reason: "manual" });
+  });
+});
+
 describe("pulls: opening by branch name", () => {
   it("reads this repository's tips when the oids are left out, and refuses what it can't read", async () => {
     const out = await withCollab((access) => {

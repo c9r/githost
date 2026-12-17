@@ -36,7 +36,7 @@ pub struct Repo {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Job {
     pub id: String,
-    /// start, wake, fresh, stop, retire.
+    /// start, resume, wake, fresh, stop, retire, remove.
     pub kind: String,
     pub agent: Agent,
     /// The session the job is about (for `fresh`, the new one).
@@ -70,6 +70,9 @@ pub struct Job {
     /// What its role's program gives its agents (kit.rs): with a start, a renew or a resume.
     #[serde(default)]
     pub kit: Option<crate::kit::Kit>,
+    /// For `remove`: the folder to take out of the agent's folder, relative to it.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +252,38 @@ impl Client {
             &serde_json::json!({ "turns": turns }),
         )
         .map(|_| ())
+    }
+
+    /// A one-time sign-in to githost's pages for the session's browser, landing on `next`
+    /// (`POST /api/v3/user/sessions/:id/web-session`), on a client holding that session's own
+    /// token: the URL to send the browser to. A refusal keeps githost's status and its message.
+    pub fn web_session(&self, session: &str, next: &str) -> Result<String, (u16, String)> {
+        let path = format!("/api/v3/user/sessions/{session}/web-session");
+        let mut r = self
+            .http
+            .post(format!("{}{path}", self.host))
+            .header("Authorization", format!("Bearer {}", self.token))
+            .send_json(serde_json::json!({ "next": next }))
+            .map_err(|e| (502, format!("githost didn't answer: {e}")))?;
+        let status = r.status().as_u16();
+        let body: serde_json::Value = r.body_mut().read_json().unwrap_or_default();
+        if (200..300).contains(&status)
+            && let Some(url) = body.get("url").and_then(|u| u.as_str())
+        {
+            return Ok(url.to_string());
+        }
+        let said = body
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("no reason given");
+        Err((
+            if (400..500).contains(&status) {
+                409
+            } else {
+                502
+            },
+            format!("githost didn't sign this browser in ({status}): {said}"),
+        ))
     }
 
     pub fn report(&self, body: &serde_json::Value) -> Res<ReportAnswer> {

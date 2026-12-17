@@ -292,6 +292,15 @@ REST, GitHub's routes under `/api/v3/repos/:owner/:repo/issues` serve them
 Each issue file is open or closed, and in its column, by its own project's schema, as the board
 reads it: a subproject whose schema closes at `shipped` is closed there.
 
+**Whether a mention was heard (ours).** A comment that mentions agents carries `mentioned`: each
+agent it mentions, in mention order, with `read_at` and `read_in: {session, at}` once that agent's
+session took in the delivery that carried the mention, and both null until then. They mean what
+they mean on a note in an agent's stream ([Statuses](statuses.md)). People aren't in it: they read
+a thread rather than hear a delivery. The comment's author sees all of it, and so does the person
+an author agent works for; anyone else sees only the agents they own, and the field is absent
+when that's none. It's on a single comment, an issue's comments and the repository's
+`/issues/comments`, at no extra call.
+
 **Parents and children.** An issue names the issue it's part of with `parent:` (the schema's
 parent key; `x-githost: {parent: …}` renames it), resolved like a Markdown link from its file: from
 its folder, a leading `/` from the repository's root, `.` and `..` followed, a `#fragment`
@@ -430,6 +439,32 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up. The parent
   shows on the new issue's timeline, and its body's prior text is kept as an edit's is. 422 on a
   pull request. A number that names an issue file promotes that file's item.
+
+### Importing an issue file: `POST /api/v3/repos/:owner/:repo/issues/import`
+
+`{path, partial}` makes the issue file at `path`, on the default branch, a numbered issue. It keeps the
+number the file holds. Only a repository admin may do it. The caller names the file and nothing
+else; githost reads the rest from its own record of the file and from the repository's history:
+
+- The title, state, labels, assignees and parent are the file's front matter as it is now.
+- The body is the file's text as the commit that added it wrote it.
+- Each comment file becomes a comment, dated by the commit that added it.
+- Each change the record's history keeps to the state, labels or assignees becomes its timeline
+  event.
+
+Each part is credited by the commit it came from. An account is credited only when that commit's
+verified pusher is the account its author email names. A commit carried in by someone else's push,
+as a history move carries every older commit, is credited to nobody (ghost), and the identity the
+commit names is kept beside the part.
+
+An import announces nothing: no notification, subscription, webhook or feed entry. Importing the
+same file again answers the issue (200) and changes nothing; the first import answers 201. A file
+whose history and comments together pass 100 commits is refused (413), never cut short.
+
+Not yet carried: the body's later commits. The body is the text as the file was opened, so for now
+an import must say `partial: true` (422 without), and no real repository should be imported until
+that's done, since an import is final. Once
+imported, the path is never numbered again, so the file can be deleted when every issue is in.
 
 ### Numbers for issue files
 

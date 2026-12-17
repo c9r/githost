@@ -56,6 +56,9 @@ type Mutation {
   createProjectV2Field(input: CreateProjectV2FieldInput!): CreateProjectV2FieldPayload
   updateProjectV2Field(input: UpdateProjectV2FieldInput!): UpdateProjectV2FieldPayload
   deleteProjectV2Field(input: DeleteProjectV2FieldInput!): DeleteProjectV2FieldPayload
+  createProjectV2View(input: CreateProjectV2ViewInput!): CreateProjectV2ViewPayload
+  updateProjectV2View(input: UpdateProjectV2ViewInput!): UpdateProjectV2ViewPayload
+  deleteProjectV2View(input: DeleteProjectV2ViewInput!): DeleteProjectV2ViewPayload
   addProjectV2ItemById(input: AddProjectV2ItemByIdInput!): AddProjectV2ItemByIdPayload
   addProjectV2DraftIssue(input: AddProjectV2DraftIssueInput!): AddProjectV2DraftIssuePayload
   updateProjectV2DraftIssue(input: UpdateProjectV2DraftIssueInput!): UpdateProjectV2DraftIssuePayload
@@ -84,6 +87,12 @@ input UpdateProjectV2FieldInput { fieldId: ID!, name: String, singleSelectOption
 type UpdateProjectV2FieldPayload { projectV2Field: ProjectV2FieldConfiguration, clientMutationId: String }
 input DeleteProjectV2FieldInput { fieldId: ID!, clientMutationId: String }
 type DeleteProjectV2FieldPayload { projectV2Field: ProjectV2FieldConfiguration, clientMutationId: String }
+input CreateProjectV2ViewInput { projectId: ID!, name: String!, layout: ProjectV2ViewLayout!, configuration: ProjectV2ViewConfigurationInput, clientMutationId: String }
+type CreateProjectV2ViewPayload { projectV2View: ProjectV2View, clientMutationId: String }
+input UpdateProjectV2ViewInput { viewId: ID!, name: String, layout: ProjectV2ViewLayout, filter: String, configuration: ProjectV2ViewConfigurationInput, clientMutationId: String }
+type UpdateProjectV2ViewPayload { projectV2View: ProjectV2View, clientMutationId: String }
+input DeleteProjectV2ViewInput { viewId: ID!, clientMutationId: String }
+type DeleteProjectV2ViewPayload { projectV2View: ProjectV2View, clientMutationId: String }
 input AddProjectV2ItemByIdInput { projectId: ID!, contentId: ID!, clientMutationId: String }
 type AddProjectV2ItemByIdPayload { item: ProjectV2Item, clientMutationId: String }
 input AddProjectV2DraftIssueInput { projectId: ID!, title: String!, body: String, assigneeIds: [ID!], clientMutationId: String }
@@ -312,7 +321,36 @@ type ProjectV2 implements Node & Closable & Updatable {
   field(name: String!): ProjectV2FieldConfiguration
   fields(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2FieldOrder): ProjectV2FieldConfigurationConnection!
   items(first: Int, after: String, last: Int, before: String, archivedStates: [ProjectV2ItemArchivedState!] = [NOT_ARCHIVED], orderBy: ProjectV2ItemOrder, query: String = ""): ProjectV2ItemConnection!
+  view(number: Int!): ProjectV2View
+  views(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2ViewOrder = {field: POSITION, direction: ASC}): ProjectV2ViewConnection!
 }
+enum ProjectV2ViewLayout { BOARD_LAYOUT ROADMAP_LAYOUT TABLE_LAYOUT }
+enum ProjectV2ViewOrderField { CREATED_AT NAME POSITION }
+input ProjectV2ViewOrder { field: ProjectV2ViewOrderField!, direction: OrderDirection! }
+type ProjectV2SortByField { field: ProjectV2FieldConfiguration!, direction: OrderDirection! }
+type ProjectV2SortByFieldEdge { cursor: String!, node: ProjectV2SortByField }
+type ProjectV2SortByFieldConnection { nodes: [ProjectV2SortByField], edges: [ProjectV2SortByFieldEdge], totalCount: Int!, pageInfo: PageInfo! }
+type ProjectV2ViewConfiguration { visibleFields(first: Int, after: String, last: Int, before: String): ProjectV2FieldConfigurationConnection! }
+input ProjectV2ViewConfigurationInput { visibleFieldIds: [ID!] }
+type ProjectV2View implements Node {
+  id: ID!
+  databaseId: Int
+  fullDatabaseId: String
+  number: Int!
+  name: String!
+  layout: ProjectV2ViewLayout!
+  filter: String
+  createdAt: DateTime!
+  updatedAt: DateTime!
+  project: ProjectV2!
+  configuration: ProjectV2ViewConfiguration!
+  fields(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2FieldOrder = {field: POSITION, direction: ASC}): ProjectV2FieldConfigurationConnection
+  groupByFields(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2FieldOrder = {field: POSITION, direction: ASC}): ProjectV2FieldConfigurationConnection
+  verticalGroupByFields(first: Int, after: String, last: Int, before: String, orderBy: ProjectV2FieldOrder = {field: POSITION, direction: ASC}): ProjectV2FieldConfigurationConnection
+  sortByFields(first: Int, after: String, last: Int, before: String): ProjectV2SortByFieldConnection
+}
+type ProjectV2ViewEdge { cursor: String!, node: ProjectV2View }
+type ProjectV2ViewConnection { nodes: [ProjectV2View], edges: [ProjectV2ViewEdge], totalCount: Int!, pageInfo: PageInfo! }
 interface Closable { closed: Boolean!, closedAt: DateTime, viewerCanClose: Boolean!, viewerCanReopen: Boolean! }
 interface Updatable { viewerCanUpdate: Boolean! }
 type ProjectV2Edge { cursor: String!, node: ProjectV2 }

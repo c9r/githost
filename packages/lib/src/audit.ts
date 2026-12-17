@@ -19,7 +19,7 @@ interface AuditBy {
 
 /** The credential: a token by its id, never its value, and an agent's session. */
 interface AuditThrough {
-  readonly kind: "signed-in" | "token" | "session" | "connector";
+  readonly kind: "signed-in" | "token" | "session" | "browser" | "connector";
   readonly id: string | null;
   readonly session: string | null;
 }
@@ -95,6 +95,7 @@ const THROUGH_KINDS: readonly AuditThrough["kind"][] = [
   "signed-in",
   "token",
   "session",
+  "browser",
   "connector",
 ];
 const isId = (v: unknown): v is number =>

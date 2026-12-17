@@ -1330,6 +1330,20 @@ describe("record: writes", () => {
           T0 + 2_250,
         ),
       );
+      // One whose path grants don't reach the columns' file hears that first, never the state.
+      const outside = await refused(
+        RecordWrites.changeColumns(
+          access,
+          {
+            ...owner(),
+            role: "write",
+            paths: pathGate([{ source: "this token", paths: ["src/"] }]),
+          },
+          "",
+          { from: "doing", to: "active", set: {} },
+          T0 + 2_255,
+        ),
+      );
       await caughtUp(access, fake, T0 + 2_260);
       const taken = await refused(
         RecordWrites.changeColumns(
@@ -1379,6 +1393,7 @@ describe("record: writes", () => {
         }).items.find((f) => f.path === path)?.state;
       return {
         behind,
+        outside,
         taken,
         missing,
         added,
@@ -1388,6 +1403,7 @@ describe("record: writes", () => {
       };
     });
     expect(out.behind).toBe(409);
+    expect(out.outside).toBe(403);
     expect(out.taken).toBe(422);
     expect(out.missing).toBe(404);
     // Without a file of its own, the root's columns go to a new schema.yaml in its issue folder.
@@ -3083,6 +3099,42 @@ describe("record: issue files by number", () => {
         `/issues/${String(n)}/comments`,
       );
       expect(column(comments.json, "commentId")).toEqual([id]);
+
+      // The repository's comment list has both kinds, numbered first, under one cursor.
+      const onRow = Number(
+        at(
+          (
+            await asked(access, "POST", `/issues/${String(row)}/comments`, {
+              body: "Same here.",
+            })
+          ).json,
+          "commentId",
+        ),
+      );
+      const repoWide = (q: string) =>
+        asked(access, "GET", "/issues/comments?" + q);
+      expect(column((await repoWide("")).json, "commentId")).toEqual([
+        onRow,
+        id,
+      ]);
+      expect(
+        column((await repoWide("")).json, "issue"),
+        "each on its own issue",
+      ).toEqual([row, n]);
+      const first = await repoWide("limit=1");
+      expect(column(first.json, "commentId")).toEqual([onRow]);
+      const second = await repoWide(
+        "limit=1&cursor=" + String(at(first.json, "next")),
+      );
+      expect(column(second.json, "commentId")).toEqual([id]);
+      expect(at(second.json, "next")).toBeNull();
+      for (const [q, want] of [
+        ["limit=1&skip=1", [id]],
+        ["limit=5&skip=2", []],
+        ["since=0", [onRow, id]],
+        ["since=" + String(Number.MAX_SAFE_INTEGER), []],
+      ] as const)
+        expect(column((await repoWide(q)).json, "commentId"), q).toEqual(want);
       const page = await asked(access, "GET", `/issues/${String(n)}/page`);
       expect(page.json).toMatchObject({
         issue: { number: n, comments: 1 },

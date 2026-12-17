@@ -335,7 +335,8 @@ describe("notify at ingest: the recorder", () => {
       from: "here",
       number: 2,
       title: "Billing",
-      words: "It runs on two servers, so #1 is wrong.",
+      words:
+        "Checked the cron. It runs on two servers, so #1 is wrong. More later.",
     });
     const quiet = out.hidden
       .find((e) => e.type === "issues.cross_referenced")

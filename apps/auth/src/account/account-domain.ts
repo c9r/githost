@@ -218,6 +218,10 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postSessions(access);
       case "POST /sessions/oidc":
         return await CredentialDomain.postSessionsOidc(access);
+      case "POST /browser/code":
+        return await CredentialDomain.postBrowserCode(access, request);
+      case "POST /browser/sessions":
+        return await CredentialDomain.postBrowserSessions(access, request);
       case "DELETE /sessions/current":
         return await CredentialDomain.deleteSessionCurrent(access);
       case "DELETE /credentials":
@@ -389,7 +393,7 @@ class AccountDomain extends DurableObject<Env> {
       case "DELETE /claude-key":
         return await ClaudeDomain.deleteKey(access);
       case "POST /claude/spend":
-        return await ClaudeDomain.postSpend(access);
+        return await ClaudeDomain.postSpend(access, request);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":
@@ -424,6 +428,8 @@ class AccountDomain extends DurableObject<Env> {
         return SessionDomain.getEnds(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
+      case "POST /session/disk":
+        return await SessionDomain.postDisk(access, request);
       case "POST /session/wake-check":
         return await SessionDomain.postWakeCheck(access, request);
       case "POST /session/heard":

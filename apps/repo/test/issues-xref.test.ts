@@ -73,41 +73,59 @@ function fakePort(ids: Record<string, number>): {
 
 describe("cross-references: what a body names", () => {
   it("reads owner/name#n once each, in order, and not in a URL, a path or a word", () => {
-    expect(
-      IssuesXref.crossRefsOf(
-        "See acme/api#12 and Acme/API#12, also octo-org/web.site#3. " +
-          "Not https://example.com/acme/api#4, not a/b/c#5, not xacme/api#6x, not acme/api#0.",
-      ),
-    ).toEqual([
+    // One paragraph, so each carries all of it.
+    const WHOLE =
+      "See acme/api#12 and Acme/API#12, also octo-org/web.site#3. " +
+      "Not https://example.com/acme/api#4, not a/b/c#5, not xacme/api#6x, not acme/api#0.";
+    expect(IssuesXref.crossRefsOf(WHOLE)).toEqual([
       {
         owner: "acme",
         name: "api",
         number: 12,
-        sentence: "See acme/api#12 and Acme/API#12, also octo-org/web.site#3.",
+        sentence: WHOLE,
       },
       {
         owner: "octo-org",
         name: "web.site",
         number: 3,
-        sentence: "See acme/api#12 and Acme/API#12, also octo-org/web.site#3.",
+        sentence: WHOLE,
       },
     ]);
   });
 
-  it("keeps the sentence that names each, on one line, cut around the reference when it's long", () => {
+  it("keeps the paragraph that names each, on one line, so the reason before the reference comes with it", () => {
+    // "The same goes for #1." is how people write: its paragraph says what goes.
     expect(
       IssuesXref.ownRefsOf(
-        "Intro line.\nThe cron runs twice, so #3 is wrong about one server. Another sentence.",
+        "Notes from the run.\n\nThe cron runs twice, not once.\nThe same goes for #3. Another sentence.\n\nUnrelated.",
       ),
     ).toEqual([
       {
         number: 3,
-        sentence: "The cron runs twice, so #3 is wrong about one server.",
+        sentence:
+          "The cron runs twice, not once. The same goes for #3. Another sentence.",
       },
     ]);
+    // In a list, the item alone: the items beside it are other thoughts.
+    expect(
+      IssuesXref.ownRefsOf(
+        "Two problems:\n- The cron runs twice,\n  so #3 is wrong.\n- #4 is fine.",
+      ),
+    ).toEqual([
+      { number: 3, sentence: "- The cron runs twice, so #3 is wrong." },
+      { number: 4, sentence: "- #4 is fine." },
+    ]);
+  });
+
+  it("past a few hundred characters, keeps the sentence before with the one that names it, else that one cut around it", () => {
+    const filler = "Background that goes on for a while. ".repeat(12);
+    const [two] = IssuesXref.ownRefsOf(
+      filler + "The cron runs twice. The same goes for #3. " + filler,
+    );
+    expect(two?.sentence).toBe("The cron runs twice. The same goes for #3.");
     const long = "x ".repeat(400) + "see #5 " + "y ".repeat(400);
     const [ref] = IssuesXref.ownRefsOf(long);
-    expect(ref?.sentence.length).toBeLessThanOrEqual(300);
+    expect(ref?.sentence.length).toBeLessThanOrEqual(400);
     expect(ref?.sentence).toContain("see #5");
   });
 
@@ -272,8 +290,16 @@ describe("cross-references: within the repository", () => {
         "Fixes #3, then (#4) and #3. Not a#5, https://x.test/a/b#6, &#7;, acme/api#8, #0 or `#9`.\n```\n#10\n",
       ),
     ).toEqual([
-      { number: 3, sentence: "Fixes #3, then (#4) and #3." },
-      { number: 4, sentence: "Fixes #3, then (#4) and #3." },
+      {
+        number: 3,
+        sentence:
+          "Fixes #3, then (#4) and #3. Not a#5, https://x.test/a/b#6, &#7;, acme/api#8, #0 or `#9`.",
+      },
+      {
+        number: 4,
+        sentence:
+          "Fixes #3, then (#4) and #3. Not a#5, https://x.test/a/b#6, &#7;, acme/api#8, #0 or `#9`.",
+      },
     ]);
     const many = Array.from({ length: 30 }, (_, i) => "#" + String(i + 1));
     expect(IssuesXref.ownRefsOf(many.join(" "))).toHaveLength(20);

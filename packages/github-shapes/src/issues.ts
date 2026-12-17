@@ -124,6 +124,40 @@ export interface FileFacts {
   readonly truncated: boolean;
 }
 
+/** Issues.MentionHeard: an agent a comment mentions, and when it heard it. */
+export interface MentionedFacts {
+  readonly accountId: number;
+  readonly heard: {
+    readonly at: number;
+    readonly session: string | null;
+  } | null;
+}
+
+/**
+ * Ours (program#379): the agents a comment mentions, and when each heard it, as on a steering note
+ * in an agent's stream. The caller's own share of them, decided before shaping; left out when none.
+ */
+export const mentionedShape = (
+  s: Shaping,
+  mentioned: readonly MentionedFacts[] | undefined,
+) =>
+  mentioned === undefined || mentioned.length === 0
+    ? {}
+    : {
+        mentioned: mentioned.map((m) => {
+          const a = s.people(m.accountId);
+          return {
+            login: a.login,
+            type: a.type,
+            read_at: m.heard === null ? null : iso(m.heard.at),
+            read_in:
+              m.heard === null || m.heard.session === null
+                ? null
+                : { session: m.heard.session, at: iso(m.heard.at) },
+          };
+        }),
+      };
+
 /** Issues.CommentVal. */
 export interface CommentFacts {
   readonly file?: FileFacts | undefined;
@@ -135,6 +169,7 @@ export interface CommentFacts {
   readonly createdAt: number;
   readonly updatedAt: number | null;
   readonly reach?: readonly ReachFacts[] | undefined;
+  readonly mentioned?: readonly MentionedFacts[] | undefined;
 }
 
 /** GitHub's `reactions` rollup on an issue, a comment or a review comment (`url`: the subject's). */
@@ -297,5 +332,6 @@ export function commentShape(s: Shaping, m: CommentFacts) {
     reactions: reactionsShape(url, m.reactions),
     ...githostFile(m.file),
     ...reachShape(s, m.reach),
+    ...mentionedShape(s, m.mentioned),
   };
 }

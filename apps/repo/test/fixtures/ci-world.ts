@@ -30,7 +30,7 @@ import type * as Usage from "../../src/tenant/usage/usage.ts";
 import { TEST_KEYS } from "../keys.ts";
 import { testSeal } from "../seal.ts";
 import { NO_BEACON } from "./beacon-fake.ts";
-import { NO_CROSS_REFS } from "./cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./cross-refs-fake.ts";
 import { noEngine } from "./engine-fake.ts";
 import { unusedForks } from "./forks-port.ts";
 import { fakePlanner, workflow } from "./planner-fake.ts";
@@ -155,6 +155,7 @@ async function world(): Promise<World> {
     instance.ports = {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
       webhooks: {
         ...NO_WEBHOOKS,
         // The names in an event's body, as `github.event` carries them.

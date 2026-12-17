@@ -88,7 +88,7 @@ import {
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 const A = "a".repeat(40);
@@ -154,6 +154,7 @@ async function repository(
     instance.ports = {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       jobs: NO_JOBS,
@@ -2058,6 +2059,68 @@ describe("RepoService POST /git/receive", () => {
           text: "overlap: see maps compared with main",
           path: "/compare?base=main&head=maps",
         },
+      },
+    });
+  });
+
+  it("tells a push to refs/for/<branch> of other work on its paths, as a branch's push is told", async () => {
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ["refs/heads/maps", C],
+    ]);
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, ?)",
+        OTHER_ID,
+        Date.now() - 300_000,
+      );
+      s.exec(
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, at, act) VALUES ('refs/heads/maps', ?, ?, ?, NULL, ?, ?)",
+        ZERO_OID,
+        C,
+        OTHER_ID,
+        Date.now() - 300_000,
+        ActsSql.put(s, actOf(OTHER_ID, null, { login: "octo/mapper" })),
+      );
+    });
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Geo",
+        })),
+        // The engine's paths for a refs/for ref: against the default tip (overlap.rs wants).
+        paths: [
+          {
+            ref: "refs/for/main",
+            paths: ["src/geo.ts", "src/map.ts"],
+            truncated: false,
+          },
+        ],
+      }),
+    );
+    const answer = await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: B }],
+      engine,
+    );
+    expect(answer).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [{ ref: "refs/for/main", ok: true }],
+        messages: [
+          "overlap: src/map.ts also changing on maps, by octo/mapper, pushed 5 min ago",
+        ],
+        link: {
+          text: "overlap: see maps compared with main",
+          path: "/compare?base=main&head=maps",
+        },
+        links: [
+          { text: "Opened pull request #1 (refs/for/main)", path: "/pull/1" },
+        ],
       },
     });
   });

@@ -1271,7 +1271,15 @@ export default {
         return json(
           {
             type: "validation",
-            message: "name already exists on this account",
+            message: "Repository creation failed.",
+            errors: [
+              {
+                resource: "Repository",
+                field: "name",
+                code: "custom",
+                message: "name already exists on this account",
+              },
+            ],
           },
           422,
         );
@@ -4012,6 +4020,56 @@ const TENANTS: Record<
         owners: active
           .filter((m) => m.role === "owner" && ids.includes(m.accountId))
           .map((m) => m.accountId),
+      });
+    }
+    // The org's issue types: Task and Bug (Bug disabled). A create named "Task" is refused, as the
+    // Tenant refuses a name it has; other writes answer as the Tenant does and change nothing.
+    const issueTypes = [
+      {
+        typeId: 1,
+        name: "Task",
+        description: "A specific piece of work",
+        color: "yellow",
+        isEnabled: true,
+        createdAt: now - 9 * H,
+        updatedAt: now - 9 * H,
+      },
+      {
+        typeId: 2,
+        name: "Bug",
+        description: null,
+        color: "red",
+        isEnabled: false,
+        createdAt: now - 8 * H,
+        updatedAt: now - 8 * H,
+      },
+    ];
+    if (method === "GET" && url.pathname === "/issue-types")
+      return json(issueTypes);
+    if (url.pathname.startsWith("/issue-types")) {
+      const saved = typeof body === "object" && body !== null ? body : {};
+      const named =
+        "name" in saved && typeof saved.name === "string" ? saved.name : "";
+      if (method === "POST" && named.toLowerCase() === "task")
+        return json(
+          { type: "validation", message: "an issue type named Task exists" },
+          422,
+        );
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      return json({
+        typeId: method === "POST" ? 3 : Number(url.pathname.split("/")[2]),
+        name: named,
+        description:
+          "description" in saved && typeof saved.description === "string"
+            ? saved.description
+            : null,
+        color:
+          "color" in saved && typeof saved.color === "string"
+            ? saved.color
+            : null,
+        isEnabled: "is_enabled" in saved && saved.is_enabled === true,
+        createdAt: now,
+        updatedAt: now,
       });
     }
     if (method === "GET" && url.pathname === "/reach/members") {

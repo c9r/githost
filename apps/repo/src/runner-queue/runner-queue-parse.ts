@@ -115,9 +115,14 @@ function parseCapacity(body: Json): number {
 
 function goalOf(v: unknown): Goal | undefined {
   if (v === undefined) return undefined;
-  if (!isObject(v) || !isText(v.repo)) return contract("goal must name a repo");
-  if (isInt(v.number)) return { repo: v.repo, number: v.number };
-  if (isText(v.path)) return { repo: v.repo, path: v.path };
+  if (!isObject(v)) return contract("goal must be an object");
+  if (v.text !== undefined && !isText(v.text))
+    return contract("goal's text must be text");
+  const words = isText(v.text) ? { text: v.text } : {};
+  if (v.repo === undefined && isText(v.text)) return { text: v.text };
+  if (!isText(v.repo)) return contract("goal must name a repo, or say words");
+  if (isInt(v.number)) return { repo: v.repo, number: v.number, ...words };
+  if (isText(v.path)) return { repo: v.repo, path: v.path, ...words };
   return contract("goal must carry a number or a path");
 }
 

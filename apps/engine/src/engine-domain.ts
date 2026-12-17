@@ -176,6 +176,44 @@ export async function readFramed(
   return { head, rest: body };
 }
 
+/** The most a follow's ask (`{hash, from}`) may be. */
+const FOLLOW_ASK_BYTES = 1024;
+
+/**
+ * A small JSON body read off what's left of a framed request. readFramed read the head through
+ * the same stream, so it can't be a Response's body again (workerd refuses a disturbed stream).
+ */
+async function smallJson(
+  rest: ReadableStream<Uint8Array>,
+  most: number,
+): Promise<unknown> {
+  const reader = rest.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > most) {
+      await reader.cancel();
+      throw new HttpError({ status: 413, message: "The ask is too large" });
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(n);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.byteLength;
+  }
+  try {
+    const v: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    return v;
+  } catch {
+    throw new HttpError({ status: 400, message: "The ask isn't JSON" });
+  }
+}
+
 /** The most job polls one alarm turn makes (one engine call each): repo runs one job at a time. */
 const POLLS_PER_TURN = 4;
 
@@ -1401,9 +1439,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     }
     await this.endJob(
       record,
-      collected.status >= 200 && collected.status < 300
-        ? jobResult(record.kind, collected.answer)
-        : { ok: false, error: errorOf(collected.answer, collected.status) },
+      collected.status < 200 || collected.status >= 300
+        ? { ok: false, error: errorOf(collected.answer, collected.status) }
+        : jobResult(record.kind, collected.answer),
     );
   }
 
@@ -1716,6 +1754,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return await this.uploadPackVerified(v, head as UploadPackHead, rest, req);
   }
 
+  /** What else its Container's environment says: nothing for a repository's own engine. */
+  protected containerEnv(): Record<string, string> {
+    return {};
+  }
+
   /**
    * POST /flight/follow: framed (UploadPackHead, then `{hash, from}`), under the grant the
    * upload-pack carried. The engine answers from its own flight registry: its NDJSON events as
@@ -1727,7 +1770,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       throw new HttpError({ status: 400, message: "No body" });
     const { head, rest } = await readFramed(req.body);
     const v = await this.verified(head, keys, "upload-pack");
-    const asked: unknown = await new Response(rest).json();
+    const asked = await smallJson(rest, FOLLOW_ASK_BYTES);
     const hash: unknown = Reflect.get(Object(asked), "hash");
     const from: unknown = Reflect.get(Object(asked), "from");
     if (
@@ -1742,6 +1785,15 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         status: 400,
         message: "A follow names a flight's hash and the part it's from",
       });
+    return this.followVerified(v, hash, from);
+  }
+
+  /** A verified follow, forwarded to the engine: its NDJSON events, or its 404. */
+  protected async followVerified(
+    v: Verified,
+    hash: string,
+    from: number,
+  ): Promise<Response> {
     return this.forward(
       v,
       `/flight/${hash}?follow&from=${String(from)}`,
@@ -2072,6 +2124,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           env: {
             GITHOST_ENGINE_SECRET: await engineInbound(secrets),
             GITHOST_PROXY_KEY: await engineProxyKey(secrets),
+            ...this.containerEnv(),
           },
         };
       },

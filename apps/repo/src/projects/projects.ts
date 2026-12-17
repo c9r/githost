@@ -6,6 +6,7 @@
 //
 // Values cross the object's edge as JSON, so absence there is GitHub's `null`.
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type * as Issues from "../issues/issues.ts";
 
 /** The object's name for Project `id`. */
 const projectName = (id: number): string => "p" + String(id);
@@ -187,6 +188,10 @@ interface ContentFacts {
     readonly state: "open" | "closed";
   } | null;
   readonly parent: number | null;
+  /** The parent's title as its Repo last told it (stale until this issue's next change); absent before 4b. */
+  readonly parentTitle?: string | null | undefined;
+  /** A draft pull request; absent before 4b, and false for an issue. */
+  readonly draft?: boolean | undefined;
   readonly subIssues: { readonly total: number; readonly completed: number };
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -292,6 +297,41 @@ interface ItemAdd {
   readonly number: number;
 }
 
+/**
+ * PUT /items/facts: an item's issue or pull request as its Repo tells it changed (project-items-ops.ts),
+ * on repo's own claim S(repo, project-facts).
+ */
+interface FactsTold {
+  readonly repoId: number;
+  /** The repository's name now: the item keeps its owner's login as it had it. */
+  readonly repo: string;
+  readonly issue: Issues.Val;
+  readonly extras: ContentExtras;
+}
+
+/** What an item keeps of its content beside its issue: its Repo reads them locally as it tells. */
+interface ContentExtras {
+  /** Its parent's title; null for none. */
+  readonly parentTitle: string | null;
+  /** A draft pull request. */
+  readonly draft: boolean;
+}
+
+/** POST /project-items/:n's answer: the issue as the Repo has it, and its extras. */
+interface JoinAnswer {
+  readonly issue: Issues.Val;
+  readonly extras: ContentExtras;
+}
+
+/** An item's Status option, as its issue's Repo keeps it (project-items); null for none. */
+type ItemStatus = { readonly optionId: string; readonly name: string } | null;
+
+/** PUT /items/facts's answer: the item, and its Status after the workflows ran. */
+interface FactsAnswer {
+  readonly itemId: number;
+  readonly status: ItemStatus;
+}
+
 /** POST /drafts. */
 interface DraftAdd {
   readonly title: string;
@@ -349,6 +389,274 @@ interface ProjectView {
   readonly fieldVals: readonly FieldVal[];
 }
 
+/** GitHub's view layouts, as REST names them (GraphQL's TABLE_LAYOUT, BOARD_LAYOUT, ROADMAP_LAYOUT). */
+type ViewLayout = "table" | "board" | "roadmap";
+
+const LAYOUTS: readonly ViewLayout[] = ["table", "board", "roadmap"];
+
+type SortDirection = "asc" | "desc";
+
+/** A roadmap's marker line: an iteration field's iterations, the items' milestones, or a date field. */
+type RoadmapMarker =
+  | { readonly kind: "iteration"; readonly fieldId: number }
+  | { readonly kind: "milestone" }
+  | { readonly kind: "date"; readonly fieldId: number };
+
+type RoadmapZoom = "month" | "quarter" | "year";
+
+const ZOOMS: readonly RoadmapZoom[] = ["month", "quarter", "year"];
+
+/**
+ * A roadmap's settings, githost's own (roadmap-ux): GitHub keeps them but its API shows none. Its
+ * start and target date fields (date or iteration; null until chosen), its zoom and its markers.
+ */
+interface RoadmapSettings {
+  readonly startField: number | null;
+  readonly targetField: number | null;
+  readonly zoom: RoadmapZoom;
+  readonly markers: readonly RoadmapMarker[];
+}
+
+const ROADMAP_DEFAULT: RoadmapSettings = {
+  startField: null,
+  targetField: null,
+  zoom: "month",
+  markers: [],
+};
+
+/** A view's field sums (GitHub's View › Field sum, in group heads): number fields, and the count. */
+interface FieldSums {
+  readonly fields: readonly number[];
+  readonly count: boolean;
+}
+
+const SUMS_DEFAULT: FieldSums = { fields: [], count: false };
+
+/**
+ * A board's columns, githost's own (projects-ux; GitHub's advisory limits): a column's limit by
+ * option id, and the columns hidden ("none" for the "No <field>" column).
+ */
+interface ColumnSettings {
+  readonly limits: Readonly<Record<string, number>>;
+  readonly hidden: readonly string[];
+}
+
+const COLUMNS_DEFAULT: ColumnSettings = { limits: {}, hidden: [] };
+
+/** One sort: a field and its direction, applied in order. */
+interface ViewSort {
+  readonly fieldId: number;
+  readonly direction: SortDirection;
+}
+
+/** A Project's view (GitHub's ProjectV2View; REST's view). Field ids are the Project's fields'. */
+interface ViewVal {
+  readonly viewId: number;
+  /** Its number in the Project, from 1, never reused. */
+  readonly number: number;
+  readonly name: string;
+  readonly layout: ViewLayout;
+  /** GitHub's filter query, as written; null for none. */
+  readonly filter: string | null;
+  /** The fields it shows, in order (a roadmap shows none: GitHub's `visible_fields` isn't one's). */
+  readonly visibleFields: readonly number[];
+  readonly sortBy: readonly ViewSort[];
+  /** Its row grouping, at most one field. */
+  readonly groupBy: readonly number[];
+  /** A board's columns, at most one field. */
+  readonly verticalGroupBy: readonly number[];
+  /** githost's own, as GitHub keeps them unseen by its API: the field it's sliced by (any layout). */
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums;
+  readonly roadmap: RoadmapSettings;
+  readonly columns: ColumnSettings;
+  /** Its place among the views, ascending. */
+  readonly position: number;
+  readonly creator: ProjectPerson;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** POST /views, GitHub's body: `visibleFields` null for the layout's default fields. */
+interface ViewCreate {
+  readonly name: string;
+  readonly layout: ViewLayout;
+  readonly filter: string | null;
+  readonly visibleFields: readonly number[] | null;
+  readonly sortBy: readonly ViewSort[];
+  readonly groupBy: readonly number[];
+  readonly verticalGroupBy: readonly number[];
+}
+
+/** PATCH /views/:number: what changes; null leaves it. A `filter` of "" clears it. */
+interface ViewPatch {
+  readonly name: string | null;
+  readonly layout: ViewLayout | null;
+  readonly filter: string | null;
+  readonly visibleFields: readonly number[] | null;
+  readonly sortBy: readonly ViewSort[] | null;
+  readonly groupBy: readonly number[] | null;
+  readonly verticalGroupBy: readonly number[] | null;
+  /** `{field: null}` clears it; null leaves it. */
+  readonly sliceBy: { readonly field: number | null } | null;
+  readonly fieldSums: FieldSums | null;
+  readonly roadmap: RoadmapSettings | null;
+  readonly columns: ColumnSettings | null;
+}
+
+/** A view's routes' answer: the view, with the Project and its fields to shape it. */
+type FramedView = Framed & { readonly view: ViewVal };
+/** GET /views: every view, in order (≤ MAX_VIEWS). */
+type FramedViews = Framed & { readonly views: readonly ViewVal[] };
+
+/** The most views a Project has (GitHub's 50). */
+const MAX_VIEWS = 50;
+/** The longest view name and filter. */
+const MAX_VIEW_NAME = 256;
+const MAX_FILTER = 1024;
+
+// ---- the grid: a board's or a table's one read (GET /views/:n/grid) ----
+
+/** A grid's paging: the first answer's groups from `after`, or one cell's next page ("Load more"). */
+type GridPage =
+  | { readonly groups: { readonly after: string | null } }
+  | {
+      readonly cell: {
+        readonly group: string;
+        readonly column: string;
+        readonly after: string;
+      };
+    };
+
+/** The read's query: overrides of the saved view (unsaved changes ride the URL), and paging. */
+interface GridQuery {
+  /** null: the view's own. */
+  readonly filter: string | null;
+  readonly sortBy: readonly ViewSort[] | null;
+  /** [] turns the view's grouping off. */
+  readonly groupBy: readonly number[] | null;
+  readonly verticalGroupBy: readonly number[] | null;
+  /** 1..MAX_PER_CELL. */
+  readonly perCell: number;
+  readonly page: GridPage;
+}
+
+/** A group's or column's key: an option or iteration id, a value's, "none" for "No <field>", "all" ungrouped. */
+type CellKey = string;
+
+/** What a heading draws: an iteration's dates (and whether it's the current one), an assignee. */
+interface Heading {
+  readonly key: CellKey;
+  readonly name: string;
+  readonly color: OptionColor | null;
+  readonly description: string | null;
+  readonly person: ProjectPerson | null;
+  readonly iteration: {
+    readonly startDate: string;
+    readonly duration: number;
+    readonly current: boolean;
+  } | null;
+}
+
+interface GridColumn extends Heading {
+  /** The view's advisory limit (columns.limits); null for none. */
+  readonly limit: number | null;
+  /** Hidden by the view (columns.hidden): listed and counted, with no cell in any group. */
+  readonly hidden: boolean;
+  /** Its items across every group. */
+  readonly count: number;
+}
+
+interface GridCell {
+  readonly column: CellKey;
+  /** Every item in the cell, not the page. */
+  readonly count: number;
+  readonly rows: readonly GridRow[];
+  readonly after: string | null;
+  /** A place for field sums, after 4b. */
+  readonly sums: null;
+}
+
+interface GridGroup extends Heading {
+  readonly count: number;
+  /** One per shown column, in column order. */
+  readonly cells: readonly GridCell[];
+  readonly sums: null;
+}
+
+/** A card's or a row's content: enough to draw it without a second read. */
+interface GridRow {
+  readonly itemId: number;
+  readonly position: number;
+  readonly type: "Issue" | "PullRequest" | "DraftIssue";
+  readonly title: string;
+  readonly number: number | null;
+  readonly repo: { readonly owner: string; readonly name: string } | null;
+  /** null for a draft. */
+  readonly state: "open" | "closed" | null;
+  readonly stateReason: string | null;
+  readonly merged: boolean;
+  /** A draft pull request. */
+  readonly draft: boolean;
+  readonly issueType: string | null;
+  readonly assignees: readonly ProjectPerson[];
+  readonly labels: readonly { readonly name: string; readonly color: string }[];
+  /** `title` null until its Repo next tells it (the card says "Part of #n"). */
+  readonly parent: {
+    readonly number: number;
+    readonly title: string | null;
+  } | null;
+  readonly subIssues: { readonly total: number; readonly completed: number };
+  /** The facts' updatedAt: when its issue last changed (a draft's own). */
+  readonly updatedAt: number;
+  /** The item's own updatedAt, for a write's `expect`. */
+  readonly itemUpdatedAt: number;
+  /** Only the view's visible fields' values. */
+  readonly values: readonly ItemValue[];
+}
+
+/** A filter's part that didn't apply: the rest still did (GitHub marks it and shows results). */
+interface FilterError {
+  readonly qualifier: string;
+  readonly message: string;
+}
+
+interface Grid {
+  readonly project: ProjectVal;
+  /** The view as saved. */
+  readonly view: ViewVal;
+  /** What this answer used, overrides included. */
+  readonly applied: {
+    readonly filter: string | null;
+    readonly sortBy: readonly ViewSort[];
+    readonly groupBy: readonly number[];
+    readonly verticalGroupBy: readonly number[];
+  };
+  readonly filterErrors: readonly FilterError[];
+  /** False when a sort applies: the web keeps drags across columns, not reordering. */
+  readonly manualOrder: boolean;
+  readonly fields: readonly FieldVal[];
+  /** [{key: "all"}] for a table. */
+  readonly columns: readonly GridColumn[];
+  /** [{key: "all"}] ungrouped; "none" first. */
+  readonly groups: readonly GridGroup[];
+  readonly groupsAfter: string | null;
+  /** Groups past this page. */
+  readonly groupsMore: number;
+  /** Items the filter matches, each once. */
+  readonly total: number;
+}
+
+/** GET /views/:n/items (GitHub's view items): the filter applied, in the view's order, a page. */
+interface ViewItemsQuery {
+  readonly first: number;
+  readonly after: string | null;
+}
+
+/** The most items a cell's page holds, and the most groups a first answer holds. */
+const MAX_PER_CELL = 50;
+const MAX_GROUPS = 20;
+
 /** An item's place in a page: `<position>:<itemId>`, base64url, opaque to the caller (`after`). */
 function itemCursor(item: ItemVal): string {
   return btoa(String(item.position) + ":" + String(item.itemId))
@@ -401,8 +709,37 @@ interface ProjectAccess {
 }
 
 export type {
+  CellKey,
+  FilterError,
+  Grid,
+  GridCell,
+  GridColumn,
+  GridGroup,
+  GridPage,
+  GridQuery,
+  GridRow,
+  Heading,
+  ViewItemsQuery,
+  ContentExtras,
+  JoinAnswer,
+  ColumnSettings,
+  FieldSums,
+  FramedView,
+  FramedViews,
+  RoadmapMarker,
+  RoadmapSettings,
+  RoadmapZoom,
+  SortDirection,
+  ViewCreate,
+  ViewLayout,
+  ViewPatch,
+  ViewSort,
+  ViewVal,
   Archived,
   ContentFacts,
+  FactsAnswer,
+  FactsTold,
+  ItemStatus,
   CustomFieldType,
   DraftAdd,
   DraftFacts,
@@ -440,6 +777,16 @@ export type {
   ValueSet,
 };
 export {
+  MAX_GROUPS,
+  MAX_PER_CELL,
+  COLUMNS_DEFAULT,
+  LAYOUTS,
+  MAX_FILTER,
+  MAX_VIEW_NAME,
+  MAX_VIEWS,
+  ROADMAP_DEFAULT,
+  SUMS_DEFAULT,
+  ZOOMS,
   itemCursor,
   COLORS,
   CUSTOM_TYPES,

@@ -661,7 +661,8 @@ function reposOf(
   goal: Session.Goal | null,
   origin: string,
 ): RunnerQueue.JobSpec["repos"] {
-  const repos = named ?? (goal === null ? [] : [goal.repo]);
+  const repo = goal === null ? undefined : Session.goalRepo(goal);
+  const repos = named ?? (repo === undefined ? [] : [repo]);
   return repos.length === 0
     ? undefined
     : repos.map((r) => ({
@@ -679,10 +680,10 @@ function reposOf(
  */
 async function keptDays(
   access: Account.ContextAccess,
-  goal: Session.Goal,
+  goalRepo: string,
 ): Promise<number | null> {
   const { context } = access;
-  const [owner = "", name = ""] = goal.repo.split("/");
+  const [owner = "", name = ""] = goalRepo.split("/");
   const repo = await repoByName(reads(context.env.directory), owner, name);
   if (repo === undefined || repo.ownerId !== refreshAgent(context).ownerId)
     return null;
@@ -706,7 +707,7 @@ async function keptDays(
       status: 503,
       type: "unavailable",
       message:
-        goal.repo +
+        goalRepo +
         " didn't say how its transcripts are kept, so nothing was started: try again",
     });
   }
@@ -715,7 +716,7 @@ async function keptDays(
       status: 422,
       type: "bad-config",
       message:
-        goal.repo +
+        goalRepo +
         "'s .githost/config doesn't parse, so it can't say whether to keep a transcript, and nothing was started: " +
         kept.error,
     });
@@ -922,7 +923,10 @@ async function startAs(
   now: number,
 ): Promise<Session.View> {
   const { context } = access;
-  const asked = body.goal === null ? null : await keptDays(access, body.goal);
+  // Words alone name no repository: nothing says its transcripts are off.
+  const goalRepo = body.goal === null ? undefined : Session.goalRepo(body.goal);
+  const asked =
+    goalRepo === undefined ? null : await keptDays(access, goalRepo);
   // The role asked, else the one the renewed or resumed session has, read again as its program has
   // it now: a resumed conversation still needs its instructions after its next compaction.
   const self = context.entity.accountId;
@@ -2326,6 +2330,56 @@ async function tellWaiting(
   );
 }
 
+/** Bytes as people read a disk: GB, one decimal place. */
+const gb = (bytes: number): string => (bytes / 1e9).toFixed(1) + " GB";
+
+/**
+ * POST /session/disk: the agent's container's disk dropped past a mark (repo's disk-ops.ts). The agent
+ * hears it, so it can free space while it still can (1), and so does whoever made it, who can start it
+ * again larger (1).
+ */
+async function runnerDisk(
+  access: Account.ContextAccess,
+  body: Inbound.RunnerDiskMessage,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  requireActingFor(access, context.entity.accountId);
+  if (body.agentId !== context.entity.accountId)
+    throw invalid("agentId: this agent's");
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  const left =
+    gb(body.free) +
+    " free of " +
+    gb(body.total) +
+    " (" +
+    String(Math.floor((body.free / body.total) * 100)) +
+    "%)";
+  const full = body.free < body.total * 0.05;
+  await tellAbout(
+    access,
+    agent,
+    agent.accountId,
+    (full ? "Your disk is nearly full: " : "Your disk is filling: ") +
+      left +
+      ". Free space now: remove clones, build output and caches you no longer need. Once it's full, " +
+      "nothing can run, rm included, and your work since the last save can't be kept. Whoever made you has been told.",
+    "disk",
+    now,
+  );
+  await tellMaker(
+    access,
+    agent,
+    agent.login +
+      (full ? "'s disk is nearly full: " : "'s disk is filling: ") +
+      left +
+      ". It has been told to free space. To give it more, stop it and start it again with a larger size.",
+    "disk",
+    now,
+  );
+}
+
 /** One delivery to whoever made the agent, about where it stands (1); a failure is logged. */
 async function tellMaker(
   access: Account.ContextAccess,
@@ -2334,9 +2388,24 @@ async function tellMaker(
   kind: string,
   now: number,
 ): Promise<void> {
-  const { context } = access;
-  const to = AgentsSql.selectTree(context.sql, agent.accountId)?.creatorId;
+  const to = AgentsSql.selectTree(
+    access.context.sql,
+    agent.accountId,
+  )?.creatorId;
   if (to === undefined) return;
+  await tellAbout(access, agent, to, title, kind, now);
+}
+
+/** One delivery to `to` about the agent: its maker, or the agent itself (1); a failure is logged. */
+async function tellAbout(
+  access: Account.ContextAccess,
+  agent: Account.BotDef,
+  to: number,
+  title: string,
+  kind: string,
+  now: number,
+): Promise<void> {
+  const { context } = access;
   const toAgent = isAgentId(to);
   const url = agentPage(agent.login);
   try {
@@ -2385,7 +2454,7 @@ async function tellMaker(
       },
     );
   } catch (error) {
-    console.error("session: telling who made it", kind, error);
+    console.error("session: telling of the agent", kind, error);
   }
 }
 
@@ -2627,6 +2696,10 @@ async function sessionMoved(
         },
         now,
       );
+    // Delivered to its home off this request (1, from the queue): recorded alone, a moment waited for
+    // whatever else of the agent's was next delivered, and most never reached its timeline. Any move
+    // sends what's still waiting, so one kept before that was fixed goes at the session's next turn.
+    StreamOps.schedulePending(context, now);
     if (after?.state === "asleep" && until !== null)
       QueueSql.enqueue(
         context.sql,
@@ -3010,6 +3083,7 @@ export {
   putListed,
   relist,
   sessionHeard,
+  runnerDisk,
   sessionMoved,
   reachOf,
   endedOf,

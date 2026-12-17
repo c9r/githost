@@ -1102,17 +1102,12 @@ export async function run(t: Helpers) {
         ...as(geo),
         body: { state: "closed" },
       });
-      // Columns are written from an index at main's tip: until the record has read the files just
-      // filed, the answer is 409 (try again), whoever asks. Wait for it, then see who is refused.
-      const notColumn = await until(
-        () =>
-          call(
-            "POST",
-            `/api/repos/${P}/board/columns?project=projects/billing`,
-            { ...as(geo), body: { value: "review" } },
-          ),
-        (r) => r.status !== 409,
-        "the record caught up with main",
+      // A write outside the caller's paths is 403 whatever state the index is in: authority is judged
+      // before freshness (rev-auth on githost#19), so no wait for the record to catch up.
+      const notColumn = await call(
+        "POST",
+        `/api/repos/${P}/board/columns?project=projects/billing`,
+        { ...as(geo), body: { value: "review" } },
       );
       eq(
         [said.status, notSaid.status, notClosed.status, notColumn.status],

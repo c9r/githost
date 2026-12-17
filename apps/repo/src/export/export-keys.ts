@@ -85,6 +85,7 @@ async function exportPart(
   const { context } = access;
   if (ExportSql.select(context.sql, id) === undefined)
     return notFound("no such export: it may have expired");
+  ExportOps.hold(context, id);
   const home = { repoId: context.entity.repoId };
   const named = async (ids: readonly number[]) => {
     const logins =
