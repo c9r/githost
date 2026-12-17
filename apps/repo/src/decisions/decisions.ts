@@ -1,5 +1,5 @@
 // The decisions aspect's types: a question put to an account about a subject (a pull request's
-// review or merge, a fork run's approval, a free-form ask), which its holder approves, answers with
+// review or merge, a fork run's approval), which its holder approves, answers with
 // feedback, or hands on (delegates); whoever handed it on may take it back. Ported from the
 // gateway's repo/decisions.ts (program projects/platform/notebooks/delegation.md). Principals are
 // account ids: the gateway's logins, and its "id not known yet", are gone.
@@ -7,7 +7,7 @@ import type * as Acts from "../acts/acts.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { Role } from "../repo/actions.ts";
 
-type DecisionKind = "review" | "merge" | "run_approval" | "ask";
+type DecisionKind = "review" | "merge" | "run_approval";
 type DecisionAct = "approve" | "feedback" | "delegate" | "take_back";
 /** What a held run's approval is about (ci's changeOf): `author`, whose change it is, can't give it. */
 interface RunChange {
@@ -47,7 +47,7 @@ interface DecisionVal {
   /** Who decides now: askedOf, or the last hop's `to`. */
   readonly holder: Repo.AccountId;
   readonly chain: readonly DecisionHop[];
-  /** The change's author (the author rule), or null for an ask. */
+  /** The change's author (the author rule), or null where there's none. */
   readonly author: Repo.Actor | null;
   readonly decidedBy: Repo.Actor | null;
   readonly decidedAt: Repo.Millis | null;
@@ -117,9 +117,9 @@ interface DecisionRead extends DecisionVal {
   readonly viewer: DecisionViewer | null;
 }
 
-/** POST /decisions: ask a decision (kinds ask and merge; reviews and runs are asked by their own flows). */
+/** POST /decisions: ask for a merge decision (reviews and runs are asked by their own flows). */
 interface DecisionAsk {
-  readonly kind: "ask" | "merge";
+  readonly kind: "merge";
   readonly subject: number;
   readonly askedOf: Repo.AccountId;
   readonly question: string | null;
@@ -154,7 +154,7 @@ interface DecisionPage extends Repo.Versioned {
 
 /** Hand-offs a decision may have. */
 const MAX_CHAIN = 3;
-/** Open decisions one subject may have (a review request per reviewer, a merge, asks). */
+/** Open decisions one subject may have (a review request per reviewer, a merge). */
 const MAX_OPEN_PER_SUBJECT = 50;
 /** A note (delegate, decide, take back), at most, in characters. */
 const NOTE_CHARS = 2000;

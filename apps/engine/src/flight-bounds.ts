@@ -43,6 +43,14 @@ export const FOLLOW_SUBREQUESTS =
   HEAD_CALLS + FOLLOW_OPENS + PARTS_MAX + PART_LOOKS;
 
 /**
+ * Subrequests a cover's follow can make before its pack's first byte (RepoService's coverFollowed,
+ * `once`): its opens, its R2 looks once the engine forgets the flight, part 0's GET and the part
+ * fetched ahead of it. A follow that ends there is planned again, and the clone's pack is the
+ * plan's (FOLLOW_SUBREQUESTS at most), so the two together stay fixed.
+ */
+export const COVER_UNFOLLOWED = FOLLOW_OPENS + PART_LOOKS + 2;
+
+/**
  * Worker invocations the follow starts, counting each call as two (RepoService's EngineDomain stub,
  * then the DO's own Worker), as if a Durable Object call counted as an invocation too, which the
  * docs don't say either way. R2 calls start none.
