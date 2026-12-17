@@ -36,7 +36,7 @@ const ASKED: Record<AgentPull["move"], string> = { reviewers: "Your review", mer
     <li class="item-row pull-row">
       <span class="pull-mark is-ready" aria-hidden="true"><Icon name="comment" /></span>
       <div class="pull-body">
-        <p class="pull-title">Asked you on <a href={q.href}>{q.title}</a> <span class="pull-where">{q.repo}#{q.number}</span></p>
+        <p class="pull-title">Asked a question on <a href={q.href}>{q.title}</a> <span class="pull-where">{q.repo}#{q.number}</span></p>
         <blockquote class="pull-words">{q.words}</blockquote>
         <p class="pull-meta"><span><Time at={q.at} /></span></p>
       </div>
