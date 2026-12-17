@@ -44,6 +44,11 @@ pub struct Passage {
     /// Its first line in `theirs`, 1-based. Where `theirs` deleted it, the line after the
     /// deletion (one past the end, when the deletion was at the end).
     pub line: usize,
+    /// Its first line in the draft, 1-based, and how many lines it has there (ours').
+    #[serde(rename = "draftLine")]
+    pub draft_line: usize,
+    #[serde(rename = "draftLines")]
+    pub draft_lines: usize,
     pub base: String,
     pub theirs: String,
     pub ours: String,
@@ -52,7 +57,9 @@ pub struct Passage {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Merge3 {
     Merged(Vec<u8>),
-    Conflicts(Vec<Passage>),
+    /// The passages, and the draft: the merge as far as it goes, theirs' changes where they don't
+    /// overlap ours and ours everywhere else, each passage as ours has it. No conflict markers.
+    Conflicts { draft: Vec<u8>, passages: Vec<Passage> },
 }
 
 struct Hunk {
@@ -150,35 +157,46 @@ pub fn merge3(base: &[u8], ours: &[u8], theirs: &[u8]) -> Result<Merge3, String>
     let theirs_tokens = &input.after;
     let regions = regions(hs, &ours_tokens, theirs_tokens);
 
-    let passages: Vec<Passage> = regions
-        .iter()
-        .filter(|r| r.pick == Pick::Conflict)
-        .map(|r| Passage {
-            line: r.theirs.start + 1,
-            base: text(&input, &input.before[r.base.clone()]),
-            theirs: text(&input, &theirs_tokens[r.theirs.clone()]),
-            ours: text(&input, &ours_tokens[r.ours.clone()]),
-        })
-        .collect();
-    if !passages.is_empty() {
-        return Ok(Merge3::Conflicts(passages));
-    }
+    // One pass writes the text: theirs where only they changed, ours elsewhere. Without passages
+    // it's the merge; with them, the draft. Lines are counted as they're written, for draftLine.
     let mut out = Vec::with_capacity(ours.len().max(theirs.len()));
+    let mut lines = 0;
+    let mut passages = Vec::new();
     let mut at = 0;
     for r in &regions {
         write(&input, &ours_tokens[at..r.ours.start], &mut out);
+        lines += r.ours.start - at;
         match r.pick {
-            Pick::Theirs => write(&input, &theirs_tokens[r.theirs.clone()], &mut out),
-            _ => write(&input, &ours_tokens[r.ours.clone()], &mut out),
+            Pick::Theirs => {
+                write(&input, &theirs_tokens[r.theirs.clone()], &mut out);
+                lines += r.theirs.len();
+            }
+            pick => {
+                if pick == Pick::Conflict {
+                    passages.push(Passage {
+                        line: r.theirs.start + 1,
+                        draft_line: lines + 1,
+                        draft_lines: r.ours.len(),
+                        base: text(&input, &input.before[r.base.clone()]),
+                        theirs: text(&input, &theirs_tokens[r.theirs.clone()]),
+                        ours: text(&input, &ours_tokens[r.ours.clone()]),
+                    });
+                }
+                write(&input, &ours_tokens[r.ours.clone()], &mut out);
+                lines += r.ours.len();
+            }
         }
         at = r.ours.end;
     }
     write(&input, &ours_tokens[at..], &mut out);
+    if !passages.is_empty() {
+        return Ok(Merge3::Conflicts { draft: out, passages });
+    }
     Ok(Merge3::Merged(out))
 }
 
 /// The action: `{base: oid | null, theirs: oid, ours: base64}` → 200 `{merged: base64}` or
-/// `{passages: [{line, base, theirs, ours}]}`; 413 for a side over [`MAX_BYTES`] (a blob refused
+/// `{draft: base64, passages: [{line, draftLine, draftLines, base, theirs, ours}]}`; 413 for a side over [`MAX_BYTES`] (a blob refused
 /// from its header, before it's inflated), 404 for an id that isn't a blob here, 400 for bad params.
 /// `base` null is an empty base: a page both sides added.
 ///
@@ -228,7 +246,7 @@ pub(crate) fn action(g: &gix::Repository, o: &Value) -> Res<Out> {
     };
     Ok(match merge3(&base, &ours, &theirs)? {
         Merge3::Merged(m) => Out::Json(200, json!({"merged": crate::code::base64(&m)})),
-        Merge3::Conflicts(p) => Out::Json(200, json!({"passages": p})),
+        Merge3::Conflicts { draft, passages } => Out::Json(200, json!({"passages": passages, "draft": crate::code::base64(&draft)})),
     })
 }
 
@@ -243,19 +261,19 @@ mod tests {
     fn merged(base: &str, ours: &str, theirs: &str) -> String {
         match merge3(base.as_bytes(), ours.as_bytes(), theirs.as_bytes()).unwrap() {
             Merge3::Merged(m) => String::from_utf8(m).unwrap(),
-            Merge3::Conflicts(p) => panic!("conflicts: {p:?}"),
+            Merge3::Conflicts { passages, .. } => panic!("conflicts: {passages:?}"),
         }
     }
 
     fn passages(base: &str, ours: &str, theirs: &str) -> Vec<Passage> {
         match merge3(base.as_bytes(), ours.as_bytes(), theirs.as_bytes()).unwrap() {
             Merge3::Merged(m) => panic!("merged: {:?}", String::from_utf8_lossy(&m)),
-            Merge3::Conflicts(p) => p,
+            Merge3::Conflicts { passages, .. } => passages.into_iter().map(|p| Passage { draft_line: 0, draft_lines: 0, ..p }).collect(),
         }
     }
 
     fn p(line: usize, base: &str, theirs: &str, ours: &str) -> Passage {
-        Passage { line, base: base.into(), theirs: theirs.into(), ours: ours.into() }
+        Passage { line, draft_line: 0, draft_lines: 0, base: base.into(), theirs: theirs.into(), ours: ours.into() }
     }
 
     #[test]
@@ -329,6 +347,22 @@ mod tests {
         assert_eq!(passages(b, "1\n2\n3\n4\n", "1\n2\n3\nfour"), vec![p(4, "4", "four", "4\n")]);
     }
 
+    /// The draft: theirs' changes that don't overlap, ours elsewhere, each passage as ours has it,
+    /// and where each passage sits in it.
+    #[test]
+    fn draft() {
+        let b = "a\nb\nc\nd\ne\nf\n";
+        let o = "a\nB1\nB1b\nc\nd\ne\nF1\n";
+        let t = "x\ny\na\nB2\nc\nd\nE\n";
+        let Merge3::Conflicts { draft, passages } = merge3(b.as_bytes(), o.as_bytes(), t.as_bytes()).unwrap() else { panic!("merged") };
+        // Their insertion at the top lands; b and f are ours. e→E touches f's deletion, so it
+        // conflicts with ours (f→F1): one passage of e..f.
+        assert_eq!(String::from_utf8(draft).unwrap(), "x\ny\na\nB1\nB1b\nc\nd\ne\nF1\n");
+        let at: Vec<_> = passages.iter().map(|p| (p.line, p.draft_line, p.draft_lines)).collect();
+        assert_eq!(at, vec![(4, 4, 2), (7, 8, 2)]);
+        assert_eq!((passages[1].base.as_str(), passages[1].theirs.as_str(), passages[1].ours.as_str()), ("e\nf\n", "E\n", "e\nF1\n"));
+    }
+
     #[test]
     fn over_the_limit() {
         assert!(merge3(&vec![b'a'; MAX_BYTES + 1], b"", b"").is_err());
@@ -355,7 +389,8 @@ mod tests {
         let (code, v) = call(json!({"base": base, "theirs": theirs, "ours": b64("ONE\n2\n3\n4\n5\n")}));
         assert_eq!((code, v["merged"].as_str()), (200, Some(b64("ONE\n2\n3\n4\nFIVE\n").as_str())));
         let (code, v) = call(json!({"base": base, "theirs": theirs, "ours": b64("1\n2\n3\n4\nfive\n")}));
-        assert_eq!((code, &v), (200, &json!({"passages": [{"line": 5, "base": "5\n", "theirs": "FIVE\n", "ours": "five\n"}]})));
+        assert_eq!((code, &v["passages"]), (200, &json!([{"line": 5, "draftLine": 5, "draftLines": 1, "base": "5\n", "theirs": "FIVE\n", "ours": "five\n"}])));
+        assert_eq!(v["draft"].as_str(), Some(b64("1\n2\n3\n4\nfive\n").as_str()));
         // No base: both sides added the page. The same text merges; different text is one passage.
         let (code, v) = call(json!({"base": null, "theirs": theirs, "ours": b64("1\n2\n3\n4\nFIVE\n")}));
         assert_eq!((code, v["merged"].as_str()), (200, Some(b64("1\n2\n3\n4\nFIVE\n").as_str())));
@@ -429,8 +464,13 @@ mod tests {
                     assert_eq!(m, git.stdout, "{case}");
                     checked.0 += 1;
                 }
-                (Some(n), Merge3::Conflicts(ps)) if n > 0 => {
+                (Some(n), Merge3::Conflicts { passages: ps, draft }) if n > 0 => {
                     assert_eq!(ps.len(), n as usize, "{case}\n{ps:?}");
+                    // Each passage's lines in the draft are ours' text of it.
+                    let lines: Vec<&[u8]> = draft.split_inclusive(|&b| b == b'\n').collect();
+                    for p in &ps {
+                        assert_eq!(lines[p.draft_line - 1..p.draft_line - 1 + p.draft_lines].concat(), p.ours.as_bytes(), "{case}\n{p:?}");
+                    }
                     checked.1 += 1;
                 }
                 (code, mine) => panic!("git {code:?}, merge3 {mine:?}: {case}"),
