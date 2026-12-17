@@ -32,8 +32,11 @@ async function stopSession(
 async function stopAgent(
   access: Client.AccountAccess,
   ref: Account.Ref,
+  body: { readonly why: string | null },
 ): Promise<Session.Stopped> {
-  const response = await Client.callAccount(access, ref, "PUT", "/stop", null);
+  const response = await Client.callAccount(access, ref, "PUT", "/stop", {
+    json: body,
+  });
   return response.json<Session.Stopped>();
 }
 
@@ -200,6 +203,17 @@ async function sessionMoved(
   });
 }
 
+/** `POST /session/disk`: the agent's container's disk dropped past a mark (auth `runner-queue/moved`). */
+async function runnerDisk(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.RunnerDiskMessage,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/disk", {
+    json: body,
+  });
+}
+
 /** `POST /session/mod`: a repository's mod asked to start the agent (auth `mod-start`). */
 async function startByMod(
   access: Client.AccountAccess,
@@ -284,6 +298,22 @@ async function claudeUsed(
   await Client.callAccount(access, ref, "POST", "/usage/claude", {
     json: body,
   });
+}
+
+/** `GET /usage/goals`: the agent's spend by goal, the top `limit` and the rest summed. */
+async function getUsageGoals(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: { readonly limit: number | null },
+): Promise<Session.Goals> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/usage/goals" + query(q),
+    null,
+  );
+  return response.json<Session.Goals>();
 }
 
 /** `GET /usage/days`: what the agent used and spent by day. */
@@ -375,6 +405,7 @@ export {
   listSessions,
   getSessionToken,
   getEnds,
+  runnerDisk,
   sessionMoved,
   startByMod,
   wakeCheck,
@@ -382,6 +413,7 @@ export {
   putSessionListed,
   reportUsage,
   claudeUsed,
+  getUsageGoals,
   getUsageDays,
   getTranscript,
   checkTranscript,

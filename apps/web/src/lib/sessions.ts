@@ -1,16 +1,25 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
 import { ApiError, type Api } from "./api";
-import { usd, usdExact, usdRow } from "./money";
+import type { LedgerEntry, LedgerState } from "./ledger.ts";
+import { issuePath } from "./format";
+import { usd, usdDown, usdExact, usdRow } from "./money";
+import type { Goal } from "./goal";
+import { issueFilePath } from "./record";
 
-export { usd, usdExact, usdRow };
+export { usd, usdDown, usdExact, usdRow };
+export { ledgerChange, type LedgerEntry, type LedgerState } from "./ledger.ts";
 
 type Json = Record<string, unknown>;
 
-/** A goal: an issue (a number in a repository) or an issue file (a path in one). */
-export type Goal =
-  | { repo: string; number: number }
-  | { repo: string; path: string };
+export {
+  GOAL_TEXT_MAX,
+  goalInput,
+  goalOfKey,
+  goalWords,
+  parseGoal,
+  type Goal,
+} from "./goal";
 
 export type SessionState =
   | "starting"
@@ -161,18 +170,14 @@ export interface Budget {
   unpriced: string[];
 }
 
-export interface LedgerEntry {
-  id: string;
-  at: number;
-  kind: "set" | "spend" | "allot" | "release" | "fund" | "return" | "returned";
-  amount: number;
-  by: string | null;
-  session: string | null;
-  agent: string | null;
-  /** The state after it. */
-  budget: number | null;
-  spent: number;
-  allotted: number;
+function ledgerStateOf(v: unknown): LedgerState | null {
+  if (typeof v !== "object" || v === null) return null;
+  const b = v as Json;
+  return {
+    budget: dollars(b.budget_usd),
+    spent: dollars(b.spent_usd) ?? 0,
+    allotted: dollars(b.allotted_usd) ?? 0,
+  };
 }
 
 const dollars = (v: unknown): number | null =>
@@ -226,6 +231,7 @@ function ledgerOf(v: unknown): LedgerEntry[] {
       budget: dollars(e.budget_usd),
       spent: dollars(e.spent_usd) ?? 0,
       allotted: dollars(e.allotted_usd) ?? 0,
+      before: ledgerStateOf(e.before),
     }));
 }
 
@@ -242,10 +248,10 @@ export function budgetWords(b: Budget): {
   const gone = b.spent + b.allotted;
   const over = gone > total;
   return {
-    spent: `${usd(b.spent)} spent of ${usd(total)}`,
+    spent: `${usdDown(b.spent)} spent of ${usdExact(total)}`,
     rest: over
       ? `${usd(gone - total)} over`
-      : `${usd(b.headroom ?? total - gone)} left`,
+      : `${usdDown(b.headroom ?? total - gone)} left`,
     over,
   };
 }
@@ -298,9 +304,13 @@ const time = (v: unknown): number | null =>
 export function goalOf(v: unknown): Goal | null {
   if (typeof v !== "object" || v === null) return null;
   const o = v as Json;
-  if (typeof o.repo !== "string") return null;
-  if (typeof o.number === "number") return { repo: o.repo, number: o.number };
-  if (typeof o.path === "string") return { repo: o.repo, path: o.path };
+  const words = typeof o.text === "string" ? { text: o.text } : {};
+  if (typeof o.repo !== "string")
+    return typeof o.text === "string" ? { text: o.text } : null;
+  if (typeof o.number === "number")
+    return { repo: o.repo, number: o.number, ...words };
+  if (typeof o.path === "string")
+    return { repo: o.repo, path: o.path, ...words };
   return null;
 }
 
@@ -665,35 +675,20 @@ export const online = (
   return t !== null && now - t < ONLINE_MS;
 };
 
-/** The goal in words: `atlas#12`, or the issue file's name (`atlas: duplicates.md`); goalInput has the whole path. */
-export function goalWords(g: Goal): string {
-  const repo = g.repo.startsWith("acceptance/")
-    ? g.repo.slice("acceptance/".length)
-    : g.repo;
-  return "number" in g
-    ? `${repo}#${g.number}`
-    : `${repo}: ${g.path.split("/").at(-1) ?? g.path}`;
-}
-
-/**
- * The goal as typed in a form: `owner/repo#12`, or `owner/repo/path/to/issue.md` (an issue file).
- * Empty: no goal. undefined: not a goal.
- */
-export function parseGoal(v: string): Goal | null | undefined {
-  const t = v.trim();
-  if (t === "") return null;
-  const n = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/.exec(t);
-  if (n !== null) return { repo: n[1]!, number: Number(n[2]) };
-  const p = /^([^/\s#]+\/[^/\s#]+)\/(\S+\.md)$/.exec(t);
-  if (p !== null) return { repo: p[1]!, path: p[2]! };
-  return undefined;
-}
-export const goalInput = (g: Goal | null) =>
-  g === null
-    ? ""
+/** Where a goal's issue or file is; null for one in words alone, which has no page. */
+export const goalHref = (g: Goal): string | null =>
+  !("repo" in g)
+    ? null
     : "number" in g
-      ? `${g.repo}#${g.number}`
-      : `${g.repo}/${g.path}`;
+      ? issuePath(g.repo, g.number)
+      : issueFilePath(g.repo, g.path);
+
+/** What an agent spent on each goal, in dollars, as its Sessions tab lists it. */
+export interface GoalSpend {
+  goal: Goal;
+  spent: number;
+  lastAt: number;
+}
 
 /**
  * The state a session shows: an ended one that never started reads "failed to start"; a live one

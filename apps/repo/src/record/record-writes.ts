@@ -462,12 +462,8 @@ async function comment(
     RecordText.commentPath(input.issue, caller.login, at, n),
   );
   const text = RecordText.commentText(input.body);
-  // A `now` stands from one who can write here (issues-reach.ts), and not from one githost commits for.
-  const reach = IssuesReach.judgeReach(
-    input.mentions,
-    input.reach,
-    answer.behalf !== true,
-  );
+  // Asked to look now by one who can write here (issues-reach.ts), and not by one githost commits for.
+  const reach = IssuesReach.judgeReach(input.mentions, answer.behalf !== true);
   const message =
     `Comment on ${issue.title}` + (await trailers(context, reach));
   const committed = await commit(
@@ -888,6 +884,12 @@ async function changeColumns(
   if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
     fail(404, "not-found", `no project at ${project}`);
   const folder = issuesFolder(context);
+  const schema = RecordSchema.effectiveSchema(sql, project, folder);
+  // Who may write the columns' file is judged before anything about the record's state: one whose
+  // path grants don't reach it hears only that (the moved issue files are judged at the commit).
+  CommitsOps.requirePaths(answer, [
+    RecordSchema.columnsFile(project, folder, schema),
+  ]);
   // The issues a rename moves come from the index: only an index at the branch's tip, not being
   // rebuilt, has them all. The commit expects that tip, so a push meanwhile is a 409 too.
   const tip = RefsSql.select(sql, "refs/heads/" + answer.branch)?.oid;
@@ -904,7 +906,6 @@ async function changeColumns(
         answer.branch +
         " yet: try again in a moment",
     );
-  const schema = RecordSchema.effectiveSchema(sql, project, folder);
   // A schema file of the project's own that doesn't read would be written over: it's git's to fix.
   const own = RecordSchema.issueFolder(project, folder) + "/";
   const broken = RecordSql.schemaFilesIn(sql, project).find(

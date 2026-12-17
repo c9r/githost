@@ -43,6 +43,7 @@ import {
   type SwapMessage,
 } from "./jobs.ts";
 import * as OrphansOps from "./orphans-ops.ts";
+import { visibleQueries } from "./readable-ops.ts";
 import type * as Packs from "./packs.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as RemovalOps from "./removal-ops.ts";
@@ -88,15 +89,6 @@ const STAYING_QUERIES: readonly string[] = [
 ];
 
 /**
- * The roots a clone may reach (program design/clone-carries.md, step 2): what the advertisement
- * shows (git-sql.ts selectAdvertised), every ref but review refs, and the heads of pull requests
- * whose head is here, but not one a removal let go of. Every other root only keeps what it reaches: kept tips, review refs, other
- * pulls' heads, bases and merge commits, the queue, open decisions, drafts, objects made through
- * the API. Copied first, so a root that's both is visible.
-const visibleQueries = (repoId: number): readonly string[] => [
-  "SELECT rowid AS k, oid FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
-  "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL AND name NOT LIKE 'refs/reviews/%'",
-  `SELECT rowid AS k, head_oid AS oid FROM pulls WHERE head_repo_id = ${String(Math.trunc(repoId))} AND let_go_at IS NULL`,
  * Every root: those that stay, and a commit being removed for good while the removal's rounds let go of
  * what holds it (PacksSql.REMOVAL_ROOTS; removal-ops.ts). The rounds' jobs take STAYING_QUERIES.
  */
@@ -211,8 +203,9 @@ const marksUnscanned = (sql: SqlStorage): boolean => {
 /**
  * Refs moved, in the write's transaction (RefsOps.applyRefs). A deletion or forced update (`kept`)
  * leaves the old tip reached only by its kept tip, which no clone may be given: every listed pack
- * is marked (PacksSql.markUnknown), so clones and fetches go to the engine, which builds exactly
- * what the wants reach, until reclaim's scan clears the mark or its rewrite splits the commits off.
+ * is marked (PacksSql.markUnknown, MOVED_TIP), so clones and fetches go to the engine, which builds
+ * exactly what the wants reach, until reclaim's scan clears the mark or its rewrite splits the
+ * commits off. A read by id still may be given what they hold: a kept tip's commits may be read.
  * New packs aren't marked: an ordinary fetch of a newer push still streams. Any other move to an
  * object (`moved`) may make a ref reach into a hidden pack (a restore, a branch at an old commit, a
  * merge onto one): the hidden packs are marked, so a clone isn't streamed without them. A push
@@ -226,7 +219,29 @@ function noteHidden(
 ): void {
   const hidden = marks.moved && PacksSql.hasHidden(sql);
   if (!marks.kept && !hidden) return;
-  PacksSql.markUnknown(sql, marks.kept ? "all" : "hidden");
+  // Not the hidden packs: a deletion or a forced update only takes reach away, so no ref comes to
+  // reach into one, and a fetch's grant leaves them out while they're unmarked (packsFor).
+  if (marks.kept) PacksSql.markUnknown(sql, "visible", PacksSql.MOVED_TIP);
+  if (hidden) PacksSql.markUnknown(sql, "hidden");
+  noteMarked(sql, now);
+}
+
+/**
+ * Kept tips were taken out for good (an administrator's expiry or removal of one or all, or a
+ * removal's letting go), in its transaction: what only they reached may be read by id no more.
+ * Every listed pack is marked UNKNOWN_TIP, so none listed since the scan vouches for a read by id
+ * until the next scan, which is due soon. What the scan in force found reachable through them it
+ * still vouches for until that scan swaps (PacksSql.selectReadable): this isn't removing a commit,
+ * which the removals flow does at once (removal-ops.ts). The window's own expiry (refs-actor) doesn't
+ * mark: its tips only age out, and the scan it asks for settles them.
+ */
+function noteExpired(sql: SqlStorage, now: number): void {
+  PacksSql.markUnknown(sql, "all");
+  noteMarked(sql, now);
+}
+
+/** Packs were marked: a scan that copied its roots before now may not clear them, and one is due. */
+function noteMarked(sql: SqlStorage, now: number): void {
   PacksSql.setWork(sql, MARKED, now);
   PacksSql.setWorkCursor(sql, MARKED, crypto.randomUUID());
   noteStray(sql, now);
@@ -428,6 +443,20 @@ function staleOf(
     : "a pack older than it left the list";
 }
 
+/**
+ * Whether the step scans whatever there is to rewrite: the last scan was RECLAIM_STRAY_MS ago or
+ * more, and it's stale for a read by id or a clone, with packs listed since its set or marks it
+ * hasn't looked at.
+ */
+function scanFirst(sql: SqlStorage, now: number): boolean {
+  if (now < PacksSql.selectScannedAt(sql) + RECLAIM_STRAY_MS) return false;
+  const reach = PacksSql.selectReach(sql);
+  return (
+    marksUnscanned(sql) ||
+    (reach !== undefined && PacksSql.selectMaxSeq(sql) > reach.seq)
+  );
+}
+
 /** A pack key under the repository's prefix, new. */
 const newKey = (repoId: number, now: number): string =>
   `${storageKey(repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;
@@ -496,7 +525,15 @@ async function reclaim(context: Repo.Context): Promise<void> {
       PacksSql.setCollect(sql, undefined);
       collect = undefined;
     }
-    const pick = collect?.pick ?? pickOf(sql, context.entity.repoId);
+    // A scan due for reads by id goes ahead of a rewrite: on a repository where a root moves every
+    // minute or two, a rewrite's swap is refused again and again (a root moved: collected again),
+    // and a scan that waited for nothing left to rewrite would never run, leaving the reachable set
+    // in force hours old (githost#28). A scan drops nothing and judges against its own snapshot, so
+    // it may go between a rewrite's collects; at most one every RECLAIM_STRAY_MS, so rewrites keep
+    // their turns.
+    const pick = scanFirst(sql, now)
+      ? undefined
+      : (collect?.pick ?? pickOf(sql, context.entity.repoId));
     // The roots object lists the visible first (rootsBody): the engine keeps apart what only the
     // rest reach.
     const hidden = packs.filter((p) => p.hidden).map((p) => p.key);
@@ -530,6 +567,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
             rootsKey,
             key: collect?.key ?? newKey(context.entity.repoId, now),
             extra: newKey(context.entity.repoId, now),
+            extraKept: newKey(context.entity.repoId, now),
             kept: collect?.kept ?? newKey(context.entity.repoId, now),
             ...split,
           };
@@ -746,7 +784,8 @@ function swapRewrite(
     PacksSql.insertGarbage(sql, value.key, "the rewrite kept nothing", now);
   }
   for (const x of [
-    ...value.extras.map((p) => ({ ...p, hidden: false })),
+    // What only kept roots newly reach is listed hidden, as the kept pack is (clone-carries.md).
+    ...value.extras.map((p) => ({ ...p, hidden: p.hidden === true })),
     ...(kept === null ? [] : [{ ...kept, hidden: true }]),
   ])
     PacksSql.insert(
@@ -759,8 +798,11 @@ function swapRewrite(
         cut: null,
         merged: [pick],
         // An extra holds what roots that moved during the rewrite reach, kept roots' perhaps: a
-        // clone isn't given it until a scan says it may be.
-        ...(x.hidden ? { hidden: true } : { stray: [PacksSql.UNKNOWN_TIP] }),
+        // clone isn't given it until a scan says it may be. The hidden output is marked too, until
+        // a scan finds no visible root reaches into it (a kept tip restored, or a branch made at
+        // its parent, while the rewrite ran): marked, a fetch's grant lists it (packsFor).
+        stray: [PacksSql.UNKNOWN_TIP],
+        ...(x.hidden ? { hidden: true } : {}),
       },
       // Only what the old pack alone held.
       {
@@ -770,6 +812,10 @@ function swapRewrite(
       },
       now,
     );
+  // A scan soon, to clear the hidden output's mark. Until it does, planClone streams no whole clone
+  // (a marked hidden pack), so a clone is served by the cover, or the engine when none is ready.
+  if (kept !== null || value.extras.some((x) => x.hidden === true))
+    noteMarked(sql, now);
   PacksSql.insertGarbage(sql, pick, "rewritten", now);
   PacksSql.addForget(sql, pick);
   // A push the engine checked against the old pack is refused as stale (git-receive).
@@ -850,6 +896,7 @@ export {
   copyRoots,
   markReclaim,
   noteHidden,
+  noteExpired,
   noteMerged,
   noteReclaim,
   noteStray,

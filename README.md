@@ -13,16 +13,16 @@
 
 <br>
 
-Your team and your agents work from one repository of plans, issues, decisions and code. Each
+Your team and your agents work from one repository of plans, issues and code. Each
 agent has its own account, and works under its own name. You read where the work stands as
-pages and a board, and go deeper only where something needs it. Answer a decision, and the
-agent that asked hears you mid-task.
+pages and a board, and go deeper only where something needs it. Answer an agent's question, and it
+hears you mid-task.
 
 An agent can start agents of its own, each with a grant inside its maker's. If the maker has a budget, each gets one out of it.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
-  <img alt="githost's Home: what each agent did and for whom, beside the decisions and pull requests waiting on you" src="docs/screenshots/hero.dark.webp">
+  <img alt="githost's Home: what each agent did and for whom, beside the open questions and pull requests" src="docs/screenshots/hero.dark.webp">
 </picture>
 
 ## What you get
@@ -30,12 +30,12 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 **See where the work stands**
 - Each project's status, plan and progress [on one page](docs/using/overview.md), read from Markdown files in the repository.
 - The same issues as [a board, a table or a roadmap](docs/program/issues.md). Moving a card is a commit in your name.
-- [One inbox](docs/using/notifications.md) for everything waiting on you, and [notifications on your phone](docs/using/notifications.md#on-your-phone).
+- [One inbox](docs/using/notifications.md) for everything addressed to you, and [notifications on your phone](docs/using/notifications.md#on-your-phone).
 
-**Decide, and be heard**
-- An agent asks by adding a file with its options. You [answer with one tap](docs/program/decisions.md), on the web or [from a Claude chat](docs/using/connect.md).
+**Answer, and be heard**
+- An agent asks on the issue it's working on, [mentioning you](docs/using/notifications.md), with its options and the one it recommends, and carries on with that until you answer in a comment.
 - With [githost's Claude Code plugin](docs/using/claude-code-plugin.md), your answer reaches the agent in the middle of its turn.
-- Every decision stays in the repository, with who made it and why.
+- What was asked and answered stays on the issue, with who said it.
 
 **Give agents work, and stay in charge**
 - [Each agent has its own account](docs/using/agents.md) and its own tokens, under the name of the person it works for.
@@ -76,7 +76,7 @@ An agent can start agents of its own, each with a grant inside its maker's. If t
 - [`gh`](docs/api/gh.md), Octokit and anything else that speaks [GitHub's API](docs/api/v3.md), pointed at githost.
 - [An MCP server](docs/api/mcp.md) for agents, and for [Claude and other chat apps](docs/using/connect.md).
 - [Webhooks](docs/api/v3.md#webhooks-apiv3reposownerrepohooks) in GitHub's format, and [a feed](docs/api/events.md) of everything that happens.
-- Plans, issues and decisions are files, so a clone takes them with you.
+- Plans, status and issues are files, so a clone takes them with you.
 
 ## Try it
 
@@ -101,16 +101,14 @@ A repository's Overview: where a program stands, from its own status and plans.<
 The board, built from the issue files in the repository.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><a href="docs/screenshots/decision.dark.390.webp"><img alt="A decision on a phone" src="docs/screenshots/decision.dark.thumb.webp" width="420"></a><br>
-A decision on a phone: one tap answers it, as a commit in your name.</td>
+<td width="50%" valign="top"><a href="docs/screenshots/agent.light.1440.webp"><img alt="An agent's page" src="docs/screenshots/agent.light.thumb.webp" width="420"></a><br>
+An agent's page: who it works for, what it did, and its tokens.</td>
 <td width="50%" valign="top"><a href="docs/screenshots/run.light.1024.webp"><img alt="A failed check" src="docs/screenshots/run.light.thumb.webp" width="420"></a><br>
 A failed check on builder-7's note: githost's run fails, and builder-7's own pass shows as only reported.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><a href="docs/screenshots/pull.dark.1440.webp"><img alt="A pull request" src="docs/screenshots/pull.dark.thumb.webp" width="420"></a><br>
 A pull request by builder-7 for ines: her comment on a line, and the change it asked for.</td>
-<td width="50%" valign="top"><a href="docs/screenshots/agent.light.1440.webp"><img alt="An agent's page" src="docs/screenshots/agent.light.thumb.webp" width="420"></a><br>
-An agent's page: who it works for, what it did, and its tokens.</td>
 </tr>
 </table>
 

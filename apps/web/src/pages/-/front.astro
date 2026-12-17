@@ -6,8 +6,8 @@
 //
 // The opening is one composition: the line, ines's phone, and orbit's colony swimming between
 // them, over the Overview window. It plays the story's four beats in CSS (no JavaScript but the
-// pause button): builder-7 asks, ines answers from her phone, her answer is a commit in her name,
-// builder-7 pulls it and starts the work. Each beat's caption appears beside what it names. The
+// pause button): builder-7 asks, ines answers from her phone, her answer is a comment on the issue,
+// builder-7 hears it mid-task and starts the work. Each beat's caption appears beside what it names. The
 // markup is the last frame, so with reduced motion (or before the CSS loads) the reader gets the
 // whole story at rest, every caption in its place. It's decorative to assistive tech, which reads
 // the same story as text.
@@ -40,7 +40,7 @@ const HERO = {
   rest: "See what every agent is doing and what each needs next.",
 } as const;
 const SCENE_STORY =
-  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes and keeps working. On her phone, ines answers; the answer becomes a commit in her name, and builder-7 hears it and pulls the commit.";
+  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes and keeps working. On her phone, ines answers builder-7's question on its issue, and builder-7 hears it mid-task.";
 
 // Auth unreachable: githost under its own name, sign-in only.
 const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
@@ -93,8 +93,8 @@ function draw(m: Member[], size: number, tag: string, onStem: boolean) {
 }
 // The opening's colony: the agents on one living stem, each hanging from it where it passes,
 // carrying their lights between each other; ines is its head, where the stem ends, beside her phone. The
-// story never runs through her: builder-7's question reaches her phone, her answer goes into the
-// repository (the feed), and builder-7 pulls it from there. Points are where each agent hangs.
+// story never runs through her: builder-7's question reaches her phone, her answer is a comment on
+// the issue (the feed), and builder-7 hears it there. Points are where each agent hangs.
 const COLONY: Member[] = [
   { who: "planner", kind: "agent", x: 6, y: 44 },
   { who: "scout", kind: "agent", x: 20, y: 14 },
@@ -158,8 +158,8 @@ const closeCast = draw(CLOSE, 88, "fc", true);
 // The window's rows, from the demo seed's week in orbit.
 type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
 const FEED: Row[] = [
-  { who: "builder-7", kind: "agent", for: "ines", what: "pulled main and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
-  { who: "ines", kind: "user", what: "answered", where: "cache-ttl: honor", when: "now", beat: 3 },
+  { who: "builder-7", kind: "agent", for: "ines", what: "heard ines and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
+  { who: "ines", kind: "user", what: "commented on Cache TTL?", where: "honor", when: "now", beat: 3 },
   { who: "builder-7", kind: "agent", for: "ines", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
   { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
 ];
@@ -295,7 +295,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
             <h2 id="bridge-title">An agent asks, keeps working, and hears your&nbsp;answer.</h2>
-            <p>An agent asks you a question and keeps working on its best guess. Your answer is a commit in your name, and the agent hears it mid‑task. Mention an agent or review its pull request, and the agent hears that too.</p>
+            <p>An agent asks you a question and keeps working on its best guess. Your answer is a comment in your name, on its issue, and the agent hears it mid‑task. Mention an agent or review its pull request, and the agent hears that too.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
@@ -323,7 +323,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                 <div class="win-body" aria-hidden="true">
                   <section class="feed">
                     <h3 class="pane-h">Agent activity</h3>
-                    <p class="say say-3"><span>3</span>The answer is a commit in ines’s name.</p>
+                    <p class="say say-3"><span>3</span>Her reply is on the issue, in her name.</p>
                     <div class="feed-box">
                       <ol class="feed-size">
                         {FEED.map((r) => (
@@ -350,11 +350,11 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                         ))}
                       </ol>
                     </div>
-                    <p class="say say-4 say-4n"><span>4</span>builder-7 hears it, and pulls the commit.</p>
+                    <p class="say say-4 say-4n"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
                   </section>
                   <section class="board">
                     <h3 class="pane-h">geocoding <span class="muted">· Board</span></h3>
-                    <p class="say say-4"><span>4</span>builder-7 hears it, and pulls the commit.</p>
+                    <p class="say say-4"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
                     <div class="cols">
                       {BOARD.map((c) => (
                         <div class="col">
@@ -395,7 +395,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                       <p class="opt-h">cap-10-min</p>
                       <p class="opt-b">Keep the 10-minute cap. Corrections show fast.</p>
                     </div>
-                    <p class="dec-done"><Icon name="git-commit" size={16} /> ines answered <strong>honor</strong> · 3f9c1a2</p>
+                    <p class="dec-done"><Icon name="comment" size={16} /> ines answered <strong>honor</strong> on the issue</p>
                   </div>
                 </div>
                 <p class="say say-2"><span>2</span>ines answers from her phone.</p>
@@ -983,7 +983,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     font-size: var(--text-xs);
   }
   /* Anchored: 1 under builder-7, 2 at the phone's edge beside the option she taps, 3 and 4 on the
-     heads of the panes where the commit and the card land. */
+     heads of the panes where the answer and the card land. */
   .say-1 { left: 50%; top: calc(100% + 0.5rem); transform: translateX(-50%); }
   .say-2 { right: calc(100% + 0.875rem); top: 20.5rem; }
   .say-3, .say-4 { right: 0; top: -0.2rem; }
@@ -1091,7 +1091,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
   /* ---- Motion: only for those who haven't asked for less. The markup is the last frame; each
      keyframe list says where an element was before it got there, over one 20 s loop:
      beat 1 (4%) builder-7 asks, its light runs to ines's phone; beat 2 (28%) ines taps honor; beat 3
-     (42%) her answer runs into the feed as a commit; beat 4 (60%) builder-7 pulls it from there, and
+     (42%) her answer runs into the feed as a comment on the issue; beat 4 (60%) builder-7 hears it, and
      its card moves to Doing (70%). 96-100% the scene fades back. The colony bobs throughout. */
   @media (prefers-reduced-motion: no-preference) {
     .motion-scene { display: inline-grid; }
@@ -1146,7 +1146,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
      card up) and moves to Doing's second, below the card already there. */
   @keyframes move { 0%, 72% { transform: translate(calc(-100% - 0.875rem - 1.5rem), calc(-100% - 0.625rem)); } 80%, 100% { transform: none; } }
   @keyframes slot { 0%, 72% { height: 5.5rem; margin-bottom: 0; } 80%, 100% { height: 0; margin-bottom: -0.625rem; } }
-  /* The lights: builder-7's question to ines's phone, her answer into the feed, builder-7 pulling it from there. */
+  /* The lights: builder-7's question to ines's phone, her answer into the feed as a comment, builder-7 hearing it there. */
   @keyframes ask { 0%, 4% { left: var(--x0); top: var(--y0); opacity: 0; } 5% { opacity: 1; } 8.5% { left: var(--xm); top: var(--ym); } 12% { left: var(--x1); top: var(--y1); opacity: 1; } 14%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
   @keyframes answer { 0%, 41% { left: var(--x0); top: var(--y0); opacity: 0; } 42% { opacity: 1; } 44.5% { left: var(--xm); top: var(--ym); } 47% { left: var(--x1); top: var(--y1); opacity: 1; } 49%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
   @keyframes pull { 0%, 59% { left: var(--x0); top: var(--y0); opacity: 0; } 60% { opacity: 1; } 63% { left: var(--xm); top: var(--ym); } 66% { left: var(--x1); top: var(--y1); opacity: 1; } 68%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
@@ -1390,6 +1390,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .front-nav ul { gap: var(--space-4); }
     /* A phone has no room for three; the hero's "Read the docs" is the way to the docs. */
     .nav-docs { display: none; }
+    /* With Pricing too, a 390 phone is 2px short at the wider gap. */
+    .front-nav ul:has(a[href="/pricing"]) { gap: var(--space-3); }
     /* Who started whom: the budget goes under the grant. */
     .team li { grid-template-columns: auto minmax(0, 1fr); }
     .tm-budget { grid-column: 2; margin-top: -0.5rem; color: var(--fg-muted); }

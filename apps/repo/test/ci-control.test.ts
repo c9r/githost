@@ -810,6 +810,24 @@ describe("a job and the agent that set its run going", () => {
           .toArray(),
       ),
     );
+  /** Each job's check run as GitHub's readers see it: when it started, and what it says. */
+  const shown = (w: World) =>
+    withAccess(w, ({ context }) =>
+      Promise.resolve(
+        context.sql
+          .exec<{
+            key: string;
+            startedAt: number | null;
+            completedAt: number | null;
+            title: string | null;
+            summary: string | null;
+          }>(
+            "SELECT job_key AS key, started_at AS startedAt, completed_at AS completedAt, " +
+              "output_title AS title, output_summary AS summary FROM ci_checks ORDER BY check_id",
+          )
+          .toArray(),
+      ),
+    );
   /** An agent's push, whose second job waits for the first, with both reading a secret. */
   async function agentPushed(): Promise<World> {
     const w = await world();
@@ -847,6 +865,15 @@ describe("a job and the agent that set its run going", () => {
         ) as string,
       },
     ]);
+    // Its check run says so too, and never started: GitHub leaves started_at null for such a job.
+    const [ended] = await shown(w);
+    expect(ended).toMatchObject({ startedAt: null, title: "Not started" });
+    expect(ended?.completedAt).not.toBeNull();
+    expect(ended?.summary).toEqual(
+      expect.stringMatching(
+        /^octo stopped the agent .*before it was given any secrets\./,
+      ) as string,
+    );
     // A re-run is whoever's asked for it: the agent isn't asked about.
     const reads = w.homeReads.length;
     expect(await rerun(w, run.runId, { kind: "all" })).toMatchObject({
@@ -857,6 +884,24 @@ describe("a job and the agent that set its run going", () => {
       ["build", { ONE: "first" }],
     ]);
     expect(w.homeReads).toHaveLength(reads);
+  });
+
+  it("ends a job its run's cancel stopped before it started with no start time, saying so", async () => {
+    const w = await world();
+    w.files = [THREE];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const { runId } = await runNow(w);
+    // test waits for build; cancelling the run ends it where it stands.
+    expect((await jobsNow(w))["test"]?.status).toBe("queued");
+    await withAccess(w, (a) => CiControlOps.cancel(a, runId, Date.now()));
+    const test = (await shown(w)).find((j) => j.key === "test");
+    expect(test).toMatchObject({
+      startedAt: null,
+      title: "Not started",
+      summary: "This job was cancelled before it started, so none of it ran.",
+    });
+    expect(test?.completedAt).not.toBeNull();
   });
 
   it("is cancelled when the agent is stopped between the run's jobs, and still when it has begun again since", async () => {

@@ -190,6 +190,8 @@ interface MergeDone {
   readonly oid: Repo.Oid;
   readonly method: Pulls.MergeMethod | "fast-forward";
   readonly merged: true;
+  /** What of the base's rule the merger skipped (an admin's or a listed bypasser's); null: nothing. */
+  readonly bypass: Issues.Bypass | null;
 }
 
 /**
@@ -207,7 +209,10 @@ interface MergeRefused {
     | "over-limit"
     | "unavailable"
     /** The push hooks refused the merged tip (A-473): `message` is their lines. */
-    | "hooks";
+    | "hooks"
+    /**
+     * Accounts to end; `message` says where, never whose (repo/leaked.ts).
+     */
   readonly message: string;
   readonly blockers?: readonly Blocker[] | undefined;
   /** The first conflicting paths, at most MAX_CONFLICT_PATHS. */

@@ -226,11 +226,43 @@ describe("REST v3 agent sessions", () => {
       pace: { usd_per_hour: 2, usd_last_day: 9.5 },
       low_since: "2023-11-14T22:13:20Z",
     });
+    // Who it came from, and whose budget it spends from.
+    const mona: unknown = expect.any(String);
+    expect(Reflect.get(Object(r.body), "funded_by")).toEqual([
+      { by: mona, usd: 3 },
+      { by: null, usd: 2 },
+    ]);
+    expect(Reflect.get(Object(r.body), "spends_from")).toEqual(mona);
     // $3.50 left at $9.50 a day is a little under nine hours.
     const out: unknown = Reflect.get(Object(r.body), "runs_out_at");
     const hours = (Date.parse(String(out)) - Date.now()) / 3_600_000;
     expect(hours).toBeGreaterThan(8.7);
     expect(hours).toBeLessThan(8.9);
+  });
+
+  it("gives what the agent spent on each goal, and what it spent with none as not said", async () => {
+    const w = fakeWorld({ account: agentAccount });
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/users/mona/scout/usage/goals?per_page=5",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(w.sent.some((s) => s.path === "/usage/goals?limit=5")).toBe(true);
+    expect(r.body).toEqual({
+      goals: [
+        {
+          goal: "acceptance/pin#3",
+          spent_usd: 1.25,
+          first_at: "2026-12-14T00:00:00Z",
+          last_at: "2026-12-15T00:00:00Z",
+        },
+      ],
+      others_usd: 0,
+      not_said_usd: 0.5,
+      total_usd: 1.75,
+    });
   });
 
   it("gives the agent's use by day and model, its tokens by what they cost", async () => {

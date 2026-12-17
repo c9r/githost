@@ -35,6 +35,12 @@ import { open } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import {
+  download as downloadCopy,
+  targetFromEnv,
+  upload as uploadCopy,
+  type Target,
+} from "./backup-upload.ts";
 import { env } from "./env.ts";
 
 /** What a request takes besides its method and path: a JSON body or a raw one, headers, the statuses that are fine. */
@@ -66,13 +72,16 @@ export interface Contents {
   gone?: string[];
   /** grants.json's sha256: the repository's direct grants and team grants, by login and slug. */
   grants?: { sha256: string };
+  /** keys.json's sha256 and how many of each it holds: the repository's saved keys (program#364). */
+  keys?: { sha256: string; keys: number; users: number; used: number };
   complete?: boolean;
   seconds?: number;
 }
 /** An export's manifest.json (the fields read here). */
 interface Manifest {
   id: string;
-  packs: { key: string }[];
+  /** Each pack's key and its length, which its download must come to. */
+  packs: { key: string; bytes: number }[];
   tables: { name: string; columns: string[]; rows: number }[];
   prefixes: unknown[];
 }
@@ -264,6 +273,58 @@ export function client(
 
 const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
 
+/**
+ * How often an export's manifest is read while its objects download. The server keeps a snapshot
+ * (and the packs it pins) for 30 minutes after its last read (docs/selfhost/backup.md), and one big
+ * pack can take longer than that to come down; a pack collected under a download cuts it short.
+ */
+const HOLD_EVERY_MS = 10 * 60_000;
+
+/**
+ * The exports this process holds open, by id, each with how to drop it. A signal (a Container
+ * stopped, a run timed out, Ctrl-C) ends Node without running exportRepo's `finally`, and an export
+ * left open keeps its snapshot's triggers on the repository: on 2026-12-16 one left open by a run
+ * that died mid-download made every write to githost/program fail once a deploy added a column
+ * (program projects/selfhost/notebooks/restore-plan.md). So a signal drops them first. A SIGKILL
+ * can't be caught: the server's lease on a snapshot is the guard for that.
+ */
+const openExports = new Map<string, () => Promise<unknown>>();
+
+/** The signals dropExportsOnSignal answers, with the exit code each would have given. */
+const SIGNALS = [
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+  ["SIGHUP", 129],
+] as const;
+
+/**
+ * Drop every export this process holds open, waiting at most `ms` for the server. For whatever ends
+ * a run with process.exit rather than by returning: exportRepo's `finally` doesn't run then.
+ */
+export async function dropOpenExports(ms = 20_000): Promise<void> {
+  if (openExports.size === 0) return;
+  log(`dropping ${openExports.size} open export(s) first`);
+  await Promise.race([
+    Promise.allSettled([...openExports.values()].map((drop) => drop())),
+    new Promise<void>((done) => setTimeout(done, ms).unref()),
+  ]);
+}
+
+/**
+ * On SIGTERM, SIGINT or SIGHUP: drop every export this process holds open (dropOpenExports), then
+ * exit with the signal's code. Install it once, where a run starts.
+ */
+export function dropExportsOnSignal(ms = 20_000): void {
+  let dropping = false;
+  for (const [signal, code] of SIGNALS)
+    process.on(signal, () => {
+      if (dropping) return;
+      dropping = true;
+      log(`${signal}`);
+      void dropOpenExports(ms).finally(() => process.exit(code));
+    });
+}
+
 /** `owner/name` split; a bare name is the acceptance organization's, as main's POST /api/repos defaulted it. */
 function ownerAndName(full: string): { owner: string; name: string } {
   const [owner = "", name = ""] = full.includes("/")
@@ -341,6 +402,89 @@ async function exportGrants(
 }
 
 /**
+ * The repository's saved keys as keys.json holds them (program#364): each key with its box still sealed to
+ * the instance's engine, so nothing here, and nobody who reads the backup, can open one. A box opens only on
+ * an instance with the same KEYS_PRIVATE_KEYS, and only in the repository restored from this export under
+ * its own owner. Accounts and agents are by login; `users` are the givings to agents, `used` the record of use.
+ */
+interface SavedKeys {
+  keys: unknown[];
+  users: unknown[];
+  used: unknown[];
+}
+
+/** Keys are rows of at most this many a page, as the export pages them. */
+const KEYS_PAGE = 500;
+
+async function exportKeys(
+  c: Client,
+  api: string,
+  id: string,
+): Promise<SavedKeys> {
+  const at = `${api}/export/${id}/keys`;
+  const { keys } = await c.json<{ keys: unknown[] }>("GET", `${at}/keys`);
+  const pages = async (part: "users" | "used"): Promise<unknown[]> => {
+    const rows: unknown[] = [];
+    for (let after: string | null = ""; after !== null;) {
+      const page: { rows: unknown[]; next: string | null } = await c.json(
+        "GET",
+        `${at}/${part}?after=${encodeURIComponent(after)}`,
+      );
+      rows.push(...page.rows);
+      after = page.next;
+    }
+    return rows;
+  };
+  return { keys, users: await pages("users"), used: await pages("used") };
+}
+
+/**
+ * Restore keys.json into the repository being restored, before the commit. Refused when the repository's
+ * owner isn't the export's (a key's box opens only there) or it has keys of its own: said, and the rest of
+ * the restore goes on, its keys to be saved again by their owner. Givings to agents this instance has no
+ * account of that login for are dropped and said.
+ */
+async function restoreKeys(
+  c: Client,
+  api: string,
+  id: string,
+  dir: string,
+): Promise<void> {
+  const saved = JSON.parse(
+    readFileSync(join(dir, "keys.json"), "utf8"),
+  ) as SavedKeys;
+  const send = async (part: keyof SavedKeys, rows: unknown[]) => {
+    const res = await c.req("POST", `${api}/restore/${id}/keys/${part}`, {
+      body: { rows },
+      ok: [200, 409],
+    });
+    const answer = (await res.json()) as {
+      message?: string;
+      skipped?: number;
+      dropped?: string[];
+    };
+    if (res.status === 409) {
+      log(`restore: ${api}: its keys aren't restored: ${answer.message ?? ""}`);
+      return false;
+    }
+    for (const agent of answer.dropped ?? [])
+      log(
+        `restore: ${api}: a key given to ${agent}, which has no account here, isn't given to anyone`,
+      );
+    if ((answer.skipped ?? 0) > 0)
+      log(
+        `restore: ${api}: ${String(answer.skipped)} of the keys' ${part} weren't restored (a key restored before and not saved again since, or given to someone not here)`,
+      );
+    return true;
+  };
+  if (saved.keys.length === 0) return;
+  if (!(await send("keys", saved.keys))) return;
+  for (const part of ["users", "used"] as const)
+    for (let i = 0; i < saved[part].length; i += KEYS_PAGE)
+      await send(part, saved[part].slice(i, i + KEYS_PAGE));
+}
+
+/**
  * Where an object of the export lies in the directory: its path without the storage key, one
  * directory per segment and the object a file named "@" and its last segment. Storage allows a key
  * that is a prefix of another (a CI job's whole log `…/logs/1` beside its live parts
@@ -380,13 +524,25 @@ export async function exportRepo(
   const { owner, name } = ownerAndName(full);
   const api = repoPath(owner + "/" + name);
   const m = await c.json<Manifest>("POST", `${api}/export`);
+  const drop = () =>
+    c.req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] });
+  openExports.set(m.id, drop);
+  const hold = setInterval(() => {
+    void c
+      .req("GET", `${api}/export/${m.id}`)
+      .then((r) => r.arrayBuffer())
+      .catch((e: unknown) =>
+        log(`export ${m.id}: the hold's manifest read failed: ${String(e)}`),
+      );
+  }, HOLD_EVERY_MS);
+  hold.unref();
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
   const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
     for (const p of m.packs)
       contents.objects.push(
-        (await download(c, api, m.id, `packs/${p.key}`, dir))!,
+        (await download(c, api, m.id, `packs/${p.key}`, dir, false, p.bytes))!,
       );
     for (const t of m.tables) {
       const file = join(dir, "tables", `${t.name}.jsonl`);
@@ -442,10 +598,19 @@ export async function exportRepo(
       JSON.stringify(await exportGrants(c, api, m.id), null, 2) + "\n",
     );
     contents.grants = { sha256: await sha256File(grantsFile) };
+    const keys = await exportKeys(c, api, m.id);
+    const keysFile = join(dir, "keys.json");
+    writeFileSync(keysFile, JSON.stringify(keys, null, 2) + "\n");
+    contents.keys = {
+      sha256: await sha256File(keysFile),
+      keys: keys.keys.length,
+      users: keys.users.length,
+      used: keys.used.length,
+    };
   } finally {
-    await c
-      .req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] })
-      .catch(() => {});
+    clearInterval(hold);
+    openExports.delete(m.id);
+    await drop().catch(() => {});
   }
   contents.complete = true;
   contents.seconds = (Date.now() - t0) / 1000;
@@ -463,6 +628,8 @@ async function download(
   path: string,
   dir: string,
   mayBeGone = false,
+  /** The length it must come to, where the manifest says (a pack): a short one fails here, at once. */
+  bytes?: number,
 ): Promise<ObjectEntry | null> {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
@@ -488,6 +655,10 @@ async function download(
     },
     createWriteStream(file),
   );
+  if (bytes !== undefined && size !== bytes)
+    throw new Error(
+      `${path}: ${String(size)} bytes came, the export lists ${String(bytes)}`,
+    );
   return { path, size, sha256: h.digest("hex") };
 }
 
@@ -508,6 +679,12 @@ export async function verifyExport(dir: string): Promise<string[]> {
     const f = join(dir, "grants.json");
     if (!existsSync(f)) problems.push(`missing ${f}`);
     else if ((await sha256File(f)) !== contents.grants.sha256)
+      problems.push(`${f} has changed`);
+  }
+  if (contents.keys !== undefined) {
+    const f = join(dir, "keys.json");
+    if (!existsSync(f)) problems.push(`missing ${f}`);
+    else if ((await sha256File(f)) !== contents.keys.sha256)
       problems.push(`${f} has changed`);
   }
   for (const o of contents.objects) {
@@ -601,6 +778,7 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
         { body: { columns, rows } },
       );
   }
+  if (contents.keys !== undefined) await restoreKeys(c, api, id, dir);
   return c.json("POST", `${api}/restore/${id}/commit`);
 }
 
@@ -1287,6 +1465,7 @@ export async function restoreAll(
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  dropExportsOnSignal();
   // The command and its operands; an empty one ("") reads as missing, as does an unset variable.
   const [cmd, a, b] = process.argv
     .slice(2, 5)
@@ -1299,6 +1478,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         "set GITHOST_URL and GITHOST_TOKEN (a repository admin's or the instance admin's token)",
       );
     return client(base, token);
+  };
+  // The bucket a copy goes to (backup-upload.ts): R2's S3 API, or any S3-compatible one.
+  const bucket = (): Target => {
+    const t = targetFromEnv(env);
+    if (Array.isArray(t))
+      die(`set ${t.join(", ")} (a token for that bucket alone)`);
+    return t;
   };
   try {
     if (cmd === "export" && a !== undefined && b !== undefined)
@@ -1359,13 +1545,36 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         log(
           `WARNING: ${r.missing_packs.length} packs the recovered refs need are gone from R2; restore this repository from its export instead`,
         );
+    } else if (cmd === "upload" && a !== undefined && b !== undefined) {
+      // The commit the instance ran: backup.json's version, unless given.
+      const u = await uploadCopy(
+        resolve(a),
+        b,
+        process.argv[5] ?? null,
+        bucket(),
+        verifyExport,
+      );
+      log(
+        `uploaded ${b}/${u.entry.dir}: ${u.entry.repositories} repositories, ${u.packsSent} packs sent and ${u.packsHeld} already there, ${u.others} other files, ${(u.bytes / 2 ** 20).toFixed(0)} MiB`,
+      );
+    } else if (cmd === "download" && a !== undefined && b !== undefined) {
+      const d = await downloadCopy(
+        a,
+        resolve(b),
+        bucket(),
+        verifyExport,
+        process.argv[5],
+      );
+      log(
+        `downloaded ${a}/${d.entry.dir}, taken ${d.entry.at} on githost ${d.entry.sha}: ${d.repositories.length} repositories verified, ${d.fetched} files fetched (${(d.bytes / 2 ** 20).toFixed(0)} MiB), ${d.held} already here. Restore it on that commit: deploy it, then restore-all ${resolve(b)}`,
+      );
     } else if (cmd === "verify" && a !== undefined) {
       const p = await verifyExport(resolve(a));
       log(p.length > 0 ? p.join("\n") : "whole");
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | pitr <repo|account> <name> --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | upload <dir> <host> [sha] | download <host> <dir> [backups/<stamp>-<sha12>] | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);

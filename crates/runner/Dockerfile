@@ -5,8 +5,20 @@ FROM rust:1.98-slim-bookworm AS build
 # How many compilers at once (all the machine's, unless told).
 ARG CARGO_BUILD_JOBS
 WORKDIR /src
+# Only what the binary is built from, so its image's tag (scripts/selfhost/images.ts hashes what's
+# copied here) moves when, and only when, one of those changes: its crate and the workspace crates it
+# depends on, whole. The workspace's other members are their manifests alone, each given an empty
+# lib.rs and main.rs, so cargo loads the workspace and the lockfile is unchanged (--locked); nothing
+# builds them. A member added to the workspace fails this build until it's named here.
 COPY Cargo.toml Cargo.lock ./
-COPY crates ./crates
+COPY crates/engine/Cargo.toml crates/engine/Cargo.toml
+COPY crates/commit/Cargo.toml crates/commit/Cargo.toml
+COPY crates/githostd/Cargo.toml crates/githostd/Cargo.toml
+COPY crates/runner crates/runner
+COPY crates/wire crates/wire
+COPY crates/workflow crates/workflow
+COPY crates/source-hash.rs crates/source-hash.rs
+RUN for c in crates/*/; do [ -d "$c/src" ] || { mkdir "$c/src" && : > "$c/src/lib.rs" && echo 'fn main() {}' > "$c/src/main.rs"; }; done
 RUN cargo build --release --locked -p githost-runner
 
 FROM node:24-bookworm-slim AS node

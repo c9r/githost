@@ -337,7 +337,7 @@ function putGrant(
 /**
  * An agent homed here was retired, as its Account's stream says before the grant that closes it. One
  * that might act until now leaves the runs it set going to finish (GrantAnswer.retiredAt); one
- * stopped or revoked already had them cut off.
+ * stopped or revoked already had them cut off, and stays so.
  */
 function retired(
   context: Tenant.Context,
@@ -346,10 +346,8 @@ function retired(
 ): void {
   const { sql } = context;
   const held = ReachSql.selectGrant(sql, accountId);
-  if (
-    held !== undefined &&
-    !isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped })
-  )
+  if (held === undefined) return;
+  if (!isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped }))
     ReachSql.setRetired(sql, accountId, now);
 }
 
@@ -402,8 +400,15 @@ function roles(
     );
   const out: RolesAnswer["roles"][number][] = [];
   const write = ReachSql.rankOf("write");
+  // A retired agent is never assigned, asked a review or a decision: as heard here, from its own
+  // Account's stream.
+  const retired =
+    only.people || assignable
+      ? DirectorySql.selectRetired(context.sql, [...new Set(accounts)])
+      : new Set<number>();
   for (const repoId of new Set(repos))
     for (const accountId of new Set(accounts)) {
+      if (retired.has(accountId)) continue;
       const rank = MadeOps.rankOn(
         context,
         repoId,

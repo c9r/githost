@@ -49,6 +49,8 @@ interface FilesOutput {
   removes: [dir: string, name: string][];
   /** Each written file's blob. */
   blobs: [path: string, oid: string][];
+  /** Each edit's blob in the parent and in this commit, the zero id where there's no file. */
+  changed: [path: string, before: string, after: string][];
   objects: number;
   largest_tree: number;
   pack_bytes: number;

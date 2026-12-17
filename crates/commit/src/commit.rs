@@ -104,6 +104,10 @@ pub struct Output {
     pub removes: Vec<(String, String)>,
     /// `(path, blob oid)` for each written file.
     pub blobs: Vec<(String, String)>,
+    /// `(path, before, after)` for each edit, in the edits' order: the path's blob in the parent and
+    /// in this commit, the zero id where there's no file. So a watch can tell a change set back from
+    /// a change, as it does a push's (the engine's overlap `oids`).
+    pub changed: Vec<(String, String, String)>,
     pub objects: usize,
     pub largest_tree: usize,
     pub pack_bytes: usize,
@@ -186,8 +190,10 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
                 continue;
             }
         }
+        let zero = ObjectId::null(HASH);
+        let before = existing.map_or(zero, |(_, o)| o);
         let d = dirs.get_mut(dir).expect("loaded");
-        match e.content {
+        let after = match e.content {
             Some(r) => {
                 let data = slice(r)?.to_vec();
                 let mode = match e.mode {
@@ -201,6 +207,7 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
                 }
                 d.insert(name.to_owned(), (mode, id));
                 out.blobs.push((e.path.clone(), id.to_string()));
+                id
             }
             None => {
                 if existing.is_none() {
@@ -211,8 +218,10 @@ pub fn build(input: &Input, bytes: &[u8]) -> Result<Built, Refused> {
                 } else {
                     d.remove(name);
                 }
+                zero
             }
-        }
+        };
+        out.changed.push((e.path.clone(), before.to_string(), after.to_string()));
     }
 
     if !conflicts.is_empty() {
@@ -699,5 +708,33 @@ mod tests {
         // All bases right: built.
         i.edits[0].base = Some(Some(a_oid));
         assert!(build(&i, &bytes).is_ok());
+    }
+
+    #[test]
+    fn says_each_edits_blob_before_and_after() {
+        let r = Repo::new("changed");
+        let (i, bytes) = input(None, BTreeMap::new(), &[("a.md", Some(("a\n", None))), ("b.md", Some(("b\n", None)))]);
+        let b = build(&i, &bytes).unwrap();
+        r.store(&b);
+        let tip = b.out.commit;
+        let blob = |rev: &str, p: &str| r.git(&["rev-parse", &format!("{rev}:{p}")], b"").trim().to_owned();
+        let zero = ObjectId::null(HASH).to_string();
+        let (a1, b1) = (blob(&tip, "a.md"), blob(&tip, "b.md"));
+        // A new file had none before; an edit, a delete, and an edit back to what was there.
+        let mirror = r.mirror(&tip);
+        let changes: Vec<Change> = vec![("a.md", Some(("a2\n", None))), ("b.md", None), ("c.md", Some(("c\n", None)))];
+        let (i, bytes) = input(Some(&tip), on_paths(&mirror, &changes), &changes);
+        let next = build(&i, &bytes).unwrap();
+        r.store(&next);
+        let a2 = blob(&next.out.commit, "a.md");
+        let c = blob(&next.out.commit, "c.md");
+        assert_eq!(
+            next.out.changed,
+            [("a.md".into(), a1.clone(), a2.clone()), ("b.md".into(), b1, zero.clone()), ("c.md".into(), zero, c)]
+        );
+        let mirror = r.mirror(&next.out.commit);
+        let back: Vec<Change> = vec![("a.md", Some(("a\n", None)))];
+        let (i, bytes) = input(Some(&next.out.commit), on_paths(&mirror, &back), &back);
+        assert_eq!(build(&i, &bytes).unwrap().out.changed, [("a.md".into(), a2, a1)]);
     }
 }

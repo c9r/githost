@@ -20,6 +20,11 @@ void test("words go to the titles; nothing typed searches nothing", () => {
     involves: null,
     labels: [],
     noLabel: false,
+    parent: null,
+    issueType: null,
+    hasParent: undefined,
+    typed: undefined,
+    subIssues: undefined,
     repo: null,
     merged: undefined,
     draft: undefined,
@@ -150,6 +155,38 @@ void test("label: is a name, quoted with spaces, or any of several; each one mor
   );
   assert.equal(many.labels.length, 10);
   assert.deepEqual(many.ignored, ["label:l10"]);
+});
+
+void test("type: with any other name is an issue type, and parent-issue: names its parent and repo:", () => {
+  const q = issueQuery("type:Bug parent-issue:octo/app#12 crash", involved);
+  assert.deepEqual(
+    [q.issueType, q.kind, q.parent, q.repo, q.words, q.ignored],
+    ["Bug", "issue", { repo: "octo/app", number: 12 }, "octo/app", "crash", []],
+  );
+  // An issue type and is:pr can't both hold; a parent needs its repository.
+  assert.deepEqual(issueQuery("is:pr type:Bug", involved).ignored, [
+    "type:Bug",
+  ]);
+  assert.deepEqual(issueQuery("parent-issue:12", involved).ignored, [
+    "parent-issue:12",
+  ]);
+});
+
+void test("has: and no: parent-issue, type and sub-issues narrow to issues", () => {
+  const q = issueQuery("no:parent-issue has:sub-issues no:type", involved);
+  assert.deepEqual(
+    [q.hasParent, q.subIssues, q.typed, q.kind, q.ignored],
+    [false, true, false, "issue", []],
+  );
+  const r = issueQuery("has:parent-issue no:sub-issues has:type", involved);
+  assert.deepEqual([r.hasParent, r.subIssues, r.typed], [true, false, true]);
+  assert.deepEqual(
+    [
+      issueQuery("", involved).hasParent,
+      issueQuery("has:milestone", involved).ignored,
+    ],
+    [undefined, ["has:milestone"]],
+  );
 });
 
 void test("other qualifiers are searched without, as typed", () => {

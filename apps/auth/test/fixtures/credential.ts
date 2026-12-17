@@ -292,6 +292,7 @@ const CREDENTIAL_FIXTURES = {
     answer: {
       session: "gho_….1.101",
       expiresAt: 0,
+      slides: false,
       account: {
         accountId: ACCOUNTS.person,
         login: "mona",
@@ -305,7 +306,7 @@ const CREDENTIAL_FIXTURES = {
         siteAdmin: false,
       },
     },
-    match: ["account"],
+    match: ["account", "slides"],
   } satisfies Fixture<null, Credential.SessionOpened>,
   aFineGrainedTokenCanTSignIn: {
     name: "a fine-grained token can't sign in",
@@ -331,6 +332,7 @@ const CREDENTIAL_FIXTURES = {
     answer: {
       session: "gho_….1.101",
       expiresAt: 0,
+      slides: true,
       account: {
         accountId: ACCOUNTS.person,
         login: "mona",
@@ -344,7 +346,7 @@ const CREDENTIAL_FIXTURES = {
         siteAdmin: false,
       },
     },
-    match: ["account"],
+    match: ["account", "slides"],
   } satisfies Fixture<null, Credential.SessionOpened>,
   signOutWithTheSessionSOwnToken: {
     name: "sign out with the session's own token",
