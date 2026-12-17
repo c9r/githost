@@ -96,7 +96,7 @@ type Reason =
   | "goal"
   | "message"
   | "budget"
-  /** An agent asks you for a key you may give it (repo's keys/asks): yours to give or decline. */
+  /** An agent would like a key you may give it (repo's keys/asks): yours to give or decline. */
   | "key_ask"
   /** A watch on one thing, answered: the recipient asked to be told (watches-once-ops.ts). */
   | "watch_done";
@@ -344,6 +344,7 @@ interface ThreadsAnswer extends Withheld {
 }
 
 interface CountAnswer extends Withheld {
+  /** The unread open threads, at most 100: past 99 a reader shows "99+". */
   readonly unread: number;
 }
 

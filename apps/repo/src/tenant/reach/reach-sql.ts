@@ -288,7 +288,8 @@ function otherLinkRank(
 }
 
 /**
- * Link `i` as the lowest-over-chain rule counts it. An agent above an agent of the chain that made
+ * Link `i` as the lowest-over-chain rule counts it. An organization's agent above, in the
+ * organization's repositories, caps nothing (#105). An agent above an agent of the chain that made
  * the repository (agent_made_repos) neither raises nor lowers the rank there: a chain answers for
  * an agent, it doesn't own what the agent makes (product-head), so the maker keeps what it made
  * whatever the agents above it reach. The person at the chain's root still caps it, so an agent
@@ -299,19 +300,28 @@ function chainLinkRank(
   i: number,
   options: RankOptions,
 ): RankSql {
-  const link = linkRank(accounts, i, options);
+  const id = accounts[i] ?? 0;
   const below = accounts.slice(0, i).filter(isAgentId);
-  if (!isAgentId(accounts[i] ?? 0) || below.length === 0) return link;
+  if (!isAgentId(id) || below.length === 0)
+    return linkRank(accounts, i, options);
+  // An agent above whose grant is its role here (GRANTED_HERE) caps nothing: grants don't nest
+  // (#105), so the agent's own grant and the person at the root decide, and a person's choice
+  // reaches the agents below as their own grants (auth's tree narrow).
+  const other = otherLinkRank(accounts, i, options);
   return {
     sql:
+      "(CASE WHEN " +
+      GRANTED_HERE +
+      " THEN " +
+      String(NO_LIMIT) +
       // The agents below, one bind (DO SQL binds 100 at most, and a chain has MAX_CHAIN links).
-      "(CASE WHEN EXISTS (SELECT 1 FROM agent_made_repos m WHERE m.repo_id = r.repo_id" +
+      " WHEN EXISTS (SELECT 1 FROM agent_made_repos m WHERE m.repo_id = r.repo_id" +
       " AND m.agent_id IN (SELECT value FROM json_each(?))) THEN " +
       String(NO_LIMIT) +
       " ELSE " +
-      link.sql +
+      other.sql +
       " END)",
-    args: [JSON.stringify(below), ...link.args],
+    args: [id, JSON.stringify(below), ...other.args],
   };
 }
 

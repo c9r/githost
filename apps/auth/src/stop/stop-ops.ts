@@ -18,8 +18,8 @@ const RANKS: readonly Stop.Rank[] = ["agent", "person", "owner"];
  * an organization's, an owner of it, or a person in the agent's chain while they're a member (its
  * Tenant says both, 1); or a site administrator (their own Account, 1). An organization's owner is
  * that first, even for an agent they made: their stop is the organization's. An agent of the
- * organization outside its chain with agents: write (DeputyOps.deputyOf, 2) stops it freely, and
- * starts it (`act` "start") only while its grant lies within the deputy's (403 otherwise).
+ * same owner outside its chain with agents: write (DeputyOps.deputyOf, 2) stops and starts it,
+ * whatever its own grant holds (#105).
  * 404 for anyone else, the agent included, as if there were no such agent. Never on a fine-grained
  * token (rev-authority A1b).
  */
@@ -43,12 +43,6 @@ async function standingOf(
     if (chain.includes(id)) return { id, login, rank: "agent" };
     const deputy = await DeputyOps.deputyOf(access, now);
     if (deputy === undefined) throw notFound();
-    if (act === "start")
-      DeputyOps.requireWithin(
-        deputy,
-        DeputyOps.grantHere(access.context),
-        "start",
-      );
     // Outside the chain, it's under every agent in it (compare): one of them lifts its stop.
     return { id, login, rank: "agent" };
   }

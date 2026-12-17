@@ -678,7 +678,11 @@ class TenantDomain extends DurableObject<Env> {
         return json(answer);
       }
       case "ingest":
-        return json(IngestOps.deliver(context, await readObject(request)));
+        if (key === "GET /ingest/refused")
+          return json(IngestOps.refused(context, url));
+        return key === "POST /ingest/replay"
+          ? json(IngestOps.replay(context, await readObject(request)))
+          : json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
         if (request.method === "GET") return json(AuditRead.list(access, url));
         AuditCopies.keep(access, await readObject(request), Date.now());
@@ -1367,7 +1371,7 @@ class TenantDomain extends DurableObject<Env> {
         const grants = bulkGrantsOf(body.grants);
         if (grants === undefined)
           return contract("grants must be a list of {id, role: write or read}");
-        ReachOps.bulkAccess(access, repoId, grants);
+        await ReachOps.bulkAccess(access, repoId, grants);
         return noContent();
       }
       case "PUT /reach/access/:repoId/:accountId": {

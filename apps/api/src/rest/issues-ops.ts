@@ -152,10 +152,8 @@ async function postReaction(
 ): Promise<Response> {
   const n = numberOf(id);
   const { deps, body } = await writing(call);
-  return json(
-    await Issues.createReaction(deps, owner, name, subject, n, body),
-    201,
-  );
+  const r = await Issues.createReaction(deps, owner, name, subject, n, body);
+  return json(r.reaction, r.created ? 201 : 200);
 }
 
 /** @route POST /api/v3/repos/:owner/:repo/labels */
