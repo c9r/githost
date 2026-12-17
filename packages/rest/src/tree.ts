@@ -63,7 +63,7 @@ const narrowedJson = (n: Narrowed, names: Names) => ({
 /** Why it's stopped: someone stopped it, or its creator left its organization. */
 const stoppedJson = (s: Stopped, names: Names) =>
   s.reason === "stopped"
-    ? { reason: s.reason, by: s.by, at: iso(s.at) }
+    ? { reason: s.reason, by: s.by, at: iso(s.at), why: s.why }
     : { reason: s.reason, org: loginOf(names, s.orgId) };
 
 /** Every account id a tree names. */
