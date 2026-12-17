@@ -596,7 +596,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1330",
       check:
         "Every /api, /api/v3 and git request re-verifies its token at the Account DO (tokenLive: not expired, not revoked), and can() refuses an expired fine-grained token (can.ts:611): a revoked or expired token fails on its very next request.",
-      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:105",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:101",
       anchor:
         "if (!CredentialOps.standsByHash(context, credential, Date.now()))",
       status: "same",
@@ -2247,7 +2247,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1590",
       check:
         "PATCH /user/agents/:login and /orgs/:org/agents/:login (rate_limit): only the agent's owner (the person, or an org owner via ownerOf) sets its caps; 404 for another owner's agent.",
-      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:126",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:121",
       anchor:
         "async function getRate(access: Account.ContextAccess): Promise<Response> {",
       status: "same",
@@ -2260,7 +2260,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/ratelimit.ts:384",
       check:
         "An owner's rate_limit caps may set only core and graphql (ratelimit.ts:378) and none above the defaults (422); only a site administrator sets other fields or raises a cap.",
-      system: "apps/auth/src/ratelimit/ratelimit-ops.ts:366",
+      system: "apps/auth/src/ratelimit/ratelimit-ops.ts:381",
       anchor:
         "function parseCapsChange(body: unknown, admin: boolean): Rate.CapsChange {",
       status: "same",
@@ -2273,7 +2273,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:797",
       check:
         "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403).",
-      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:131",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:126",
       anchor: 'message: "Must be a site administrator",',
       status: "same",
       how: "",
@@ -2562,7 +2562,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:242",
       check:
         "goal is {repo: owner/name, number>=1} or {repo, path 1..500 chars}, else 422 (start, renew, PATCH).",
-      system: "apps/api/src/rest/sessions-ops.ts:340",
+      system: "apps/api/src/rest/sessions-ops.ts:353",
       anchor:
         "function goalOf(b: Record<string, unknown>): Session.Goal | null | undefined {",
       status: "same",
@@ -2575,7 +2575,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:269",
       check:
         "message is text of at most MAX_MESSAGE (10,000) characters, else 422 (start, renew, PATCH goal).",
-      system: "apps/api/src/rest/sessions-ops.ts:354",
+      system: "apps/api/src/rest/sessions-ops.ts:367",
       anchor: "function messageOf(b: Record<string, unknown>): string | null {",
       status: "same",
       how: "The REST start, renew and PATCH (apps/api/src/rest/sessions-ops.ts messageOf) refuse it before any call; auth refuses it again on the op (parseMessage, session-ops.ts:83).",
@@ -3211,7 +3211,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:319",
       check:
         "RANK_SQL: a login's rank on a repository is the max of its direct grant, ownership, a Bot repo-owner's User owner, org owner (admin) or member base role (only for org-owned repos, only members whose role is non-null), team grants via present team membership, and site admin (acceptance tenant only); every list, feed, search, readersOf and agent count ranks by it.",
-      system: "apps/repo/src/tenant/reach/reach-sql.ts:105",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:114",
       anchor: "const TERMS: Readonly<Record<Fact, ReachTerm>> = {",
       status: "different",
       how: "Same sources (owner incl. a Bot owner's person and the owner's own agents, as main's can() gave them admin; org owner/base role and team grants only on org-owned repos; direct), five exact roles; removed members/teammates are deleted rows instead of role NULL/present=0; the site-admin term is gone (narrower). Lists additionally take the lowest rank over the principal's chain (reach-sql.ts:166 lowestRank), which main's lists did not, so it is at least as strong.",
@@ -3283,7 +3283,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1746",
       check:
         "repoPage/ownerRepoPage read at most 1,101 rows per call; principals pages at most 100 (tenant.ts:2176).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:901",
+      system: "apps/repo/src/tenant/tenant-domain.ts:906",
       anchor: "limit: limitParam(url, MAX_LIST_REPOS),",
       status: "different",
       how: "limitParam caps a page at MAX_LIST_REPOS (100) and listRepos scans at most MAX_SCAN 2,000 rows (directory-ops.ts:16): tighter.",
@@ -3380,7 +3380,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/tenant-reads.ts:118",
       check:
         "hideRemoved on member removal (DELETE org members/memberships via accounts/orgs.ts:24, admin restore in api.ts:593): the org's Tenant revokes at once (tenant.ts:1644) and the removed person's home hides its fed copies in the same request (tenant.ts:1603).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1117",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1122",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "different",
@@ -3419,7 +3419,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:483",
       check:
         "tenantId(): every write (ingest, receive, hide, revoke) asserts the object is tenant `to` and throws if it was written as another tenant (isolation).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:804",
+      system: "apps/repo/src/tenant/tenant-domain.ts:809",
       anchor: 'type: "wrong-tenant",',
       status: "different",
       how: "The Tenant is constructed once with a body that must name this object (400 wrong-tenant); every later route reads its entity from that construction, and ingest/views routes take only service claims.",
@@ -3901,7 +3901,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:308",
       check:
         "GET /user/repository_invitations, /user/memberships/orgs[/:org]: only invitations the caller holds as invitee or as the invited agent's owner.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1080",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1085",
       anchor: "return json(",
       status: "same",
       how: "",
@@ -4133,7 +4133,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:216",
       check:
         "Role sources: a site administrator admin on every repository; owner admin; a Bot-owned repo's User owner admin; org owner admin; member base role and team grants; direct grant; public read. An owner's agents get no implicit role on the owner's repositories (only grants).",
-      system: "apps/repo/src/tenant/reach/reach-sql.ts:111",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:120",
       status: "different",
       anchor: '"(CASE WHEN r.owner_id = ? THEN 5"',
       how: "Every source but the first is the same. Main's inheritedRole began `if (s.siteAdmin) return \"admin\"`, so a site administrator silently held admin on every repository through every route (push, settings, deletion). The system's rule has no site-administrator term: on a multi-tenant host, an operator account holding admin on every tenant's private repositories is the hole tenant isolation rules out. A site administrator acts on another's repository only through a narrow, explicit door: auth checks the claim, and the front calls the Repo with a service seal for that one purpose (purge; the instance backup's export and restore). Everywhere else they hold what they're granted.",
@@ -4216,7 +4216,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3838",
       check:
         "addTeamMember refuses ('not a member', 422 at PUT /api/orgs/:org/teams/:slug/members/:login and PUT /api/v3/orgs/:org/teams/:slug/memberships/:username) a login that isn't a member of the org, so team grants reach only org members.",
-      system: "apps/repo/src/tenant/reach/reach-sql.ts:878",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:887",
       anchor:
         '"SELECT ?, ? WHERE EXISTS (SELECT 1 FROM members WHERE account_id = ?) " +',
       status: "same",
@@ -4229,7 +4229,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3534",
       check:
         "removeMember (DELETE /api/orgs/:org/members/:login, DELETE /api/v3/orgs/:org/members|memberships/:username) deletes the member's team memberships in the same transaction, so a removed member keeps no team-granted role.",
-      system: "apps/repo/src/tenant/reach/reach-sql.ts:471",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:480",
       anchor: "): MemberRow | undefined {",
       status: "same",
       how: "",
@@ -4278,7 +4278,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3700",
       check:
         "Team ids come from a monotonic counter (nextTeamId), so a team deleted and created again (DELETE then POST /api/v3/orgs/:org/teams) never inherits the old team's id. Repo DO grants and code-owner team references keyed by that id are left matching nothing (deleteTeam's note at account.ts:3766).",
-      system: "apps/repo/src/tenant/reach/reach-sql.ts:746",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:755",
       anchor:
         '"UPDATE team_ids SET last = last + 1 WHERE k = 0 RETURNING last",',
       status: "same",
@@ -4338,7 +4338,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2985",
       check:
         "ownerView (authorize()'s org standing for every repository route on an org's repositories) looks up memberships for at most MAX_CHAIN (8) links of an agent's chain.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:955",
+      system: "apps/repo/src/tenant/tenant-domain.ts:960",
       anchor: "if (chain.length > MAX_CHAIN)",
       status: "different",
       how: "GET /reach/role refuses a chain of more than MAX_CHAIN (8) links with 400 chain-too-long (also reach-ops.ts:95) where main silently truncated. Same bound, and refusing is at least as strong.",
@@ -4559,7 +4559,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:133",
       check:
         "PATCH /orgs/:org default_repository_permission (and /api/orgs baseRole, orgs.ts:28) must be none, read, write or admin; anything else is refused.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1122",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1127",
       anchor: "if (body.base !== null && !isRole(body.base))",
       status: "different",
       how: "PUT /reach/base takes null or any of the five repository roles (reach.ts:11), so triage and maintain are accepted as well. Only an owner sets it, and every value is a real role no higher than admin, so no invalid rank can result.",
@@ -4571,7 +4571,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:199",
       check:
         "PUT /orgs/:org/memberships/:u role must be member or admin (orgs.ts:35, member or owner).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1084",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1089",
       anchor: "if (!isMemberRole(body.role))",
       status: "same",
       how: "",
@@ -7643,7 +7643,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:858",
       check:
         "PATCH /api/v3/user/agents/:login and PATCH /admin/users/:login/rate_limit (agents.ts:864), which set an agent's rate caps, refuse a fine-grained token.",
-      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:131",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:126",
       anchor: 'message: "Must be a site administrator",',
       status: "same",
       how: "",
@@ -7655,7 +7655,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:906",
       check:
         "PATCH /api/v3/orgs/:org/agents/:login refuses a fine-grained token.",
-      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:80",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:76",
       anchor: 'acting.claims.kind === "agent" ||',
       status: "different",
       how: "Refused, but for every credential: putRate has no org-owner path, so org owners can't set an org agent's caps at all (functional gap, not a weaker check).",

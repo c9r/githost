@@ -200,5 +200,8 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
     .comment-item { grid-template-columns: minmax(0, 1fr); }
     .comment-avatar { display: none; }
     .comment-who :global(.who > .mark) { display: inline-grid; }
+    /* The name stays on its mark's line, ending in its ellipsis there, rather than wrapping under a
+       mark left alone (20px, its sixth of margin, the gap); the kind wraps after it. */
+    .comment-who :global(.who > .mark + a) { max-width: calc(100% - 1.1 * 20px - var(--space-1)); }
   }
 </style>

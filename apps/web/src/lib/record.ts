@@ -113,7 +113,9 @@ export type Card = {
   assignees: string[];
   /** The account each assignee is, as the page names them; undefined: the directory knows none. */
   assignee_accounts?: {
-    [name: string]: { login: string; kind: "user" | "agent" } | undefined;
+    [name: string]:
+      | { login: string; kind: "user" | "agent"; revoked?: true }
+      | undefined;
   };
   labels: string[];
   /** When the file last changed (its newest commit); null when unknown. */

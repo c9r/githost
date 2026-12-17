@@ -172,10 +172,22 @@ const isName = (v: unknown): v is string =>
  * a query parameter named as a secret, an Authorization header's value and a Bearer or Basic one,
  * githost's tokens (credential.ts: `gh<kind>_…`, and GitHub's `github_pat_`), a seal or other JWS, and
  * an export's id, which names a snapshot only an administrator's seal reads but has no use in a report.
+ *
+ * Each runs in time linear in what it's given. A URL's scheme is at most 32 characters: unbounded, a
+ * run of scheme characters with no `://` (`a.a.a…`) is rescanned from each of its positions. And a URL
+ * with no query matches whole and is kept, rather than failing at its end: required, the `?` sent
+ * every `://` without one back over everything after it (`a://a://…`).
  */
-const SCRUBS: readonly (readonly [RegExp, string])[] = [
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1…@"],
-  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"']+)\?[^\s#"']*/gi, "$1?…"],
+const SCHEME = "[a-z][a-z0-9+.-]{0,31}:\\/\\/";
+const SCRUBS: readonly (readonly [
+  RegExp,
+  string | ((match: string, ...groups: (string | undefined)[]) => string),
+])[] = [
+  [new RegExp(`\\b(${SCHEME})[^/\\s@]+@`, "gi"), "$1…@"],
+  [
+    new RegExp(`\\b(${SCHEME}[^\\s?#"']+)(\\?[^\\s#"']*)?`, "gi"),
+    (url, base, query) => (query === undefined ? url : `${base}?…`),
+  ],
   [
     /\b((?:access_)?token|sig|signature|x-amz-[a-z-]+|secret|password|key|code)=[^&\s#"']+/gi,
     "$1=…",
@@ -198,7 +210,8 @@ const SCRUBS: readonly (readonly [RegExp, string])[] = [
  */
 function cut(s: string): string {
   const scrubbed = SCRUBS.reduce(
-    (t, [re, to]) => t.replace(re, to),
+    (t, [re, to]) =>
+      typeof to === "string" ? t.replace(re, to) : t.replace(re, to),
     s.slice(0, 2 * ERROR_MAX_CHARS),
   );
   return scrubbed.length <= ERROR_MAX_CHARS

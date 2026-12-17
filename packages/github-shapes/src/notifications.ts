@@ -383,7 +383,7 @@ function pageOf(origin: string, repo: string, s: LineFacts["subject"]): string {
 
 /**
  * How a notification asks to be heard (product-head's rule, program#396): `ready_for_you` when
- * something is asked of the reader or said to them, `in_it` when it's said where they take part,
+ * something is for the reader or said to them, `in_it` when it's said where they take part,
  * `machinery` for the rest. The receiver decides when to say it: githost publishes every one at once.
  */
 export type Tier = "ready_for_you" | "in_it" | "machinery";

@@ -1,5 +1,5 @@
 // The decisions aspect's feed to Home: each open
-// decision, as a card in its holder's Inbox, so Home lists the decisions asked of you across
+// decision, as a card in its holder's Inbox, so Home lists the decisions ready for you across
 // repositories in one read. A decision has one holder at a time, so every move is O(1): the write
 // that moved it (DecisionsOps' `said`, in its transaction) withdraws it from whoever held it when
 // they no longer do (decided, withdrawn, handed on) and tells whoever holds it now, at most two

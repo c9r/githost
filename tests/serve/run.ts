@@ -11,6 +11,8 @@
 //      refuses those hosts on another port.
 //   4. Nothing reloads: changing a Worker's source and the web UI's assets mid-run reloads
 //      nothing, and every request in flight is answered.
+//   4b. Another build in the checkout (its web Build Output gone mid-run) leaves /docs and its
+//      header island answering: serve runs its own copy of what it built.
 //   5. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
 //      and says to rebuild, rather than serving code that isn't this checkout's.
 //   6. Nothing watches: no process of the serve opens a file watcher (checked before 5, while the
@@ -29,6 +31,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -144,24 +147,41 @@ const child = spawn(process.execPath, [join(root, "scripts/serve-system.ts")], {
 });
 serverPid = child.pid;
 child.stderr.pipe(log);
+/** The serve's last lines, for a failure to say where it got to. */
+const serveTail = (): string =>
+  readFileSync(join(tmp, "serve.log"), "utf8")
+    .split("\n")
+    .slice(-30)
+    .join("\n");
+// A serve that says nothing for STALL is stuck. Not a deadline on "ready": the cold build before it
+// (cargo, release) takes what the machine gives it, minutes alone and many more beside a gate's
+// other suites and other agents' gates (a 10-minute deadline failed so, 2026-12-17, at a load
+// average near 400 on 10 cores). Cargo prints as each crate finishes, but nothing while one
+// compiles, and the engine's own crate, alone and under that load, can take a quarter of an hour.
+const STALL = 30 * 60_000;
+let heard = Date.now();
+child.stderr.on("data", () => (heard = Date.now()));
 await new Promise<void>((resolve, reject) => {
-  const t = setTimeout(
-    () => reject(new Error("no ready line in 10 min")),
-    600_000,
-  );
+  const t = setInterval(() => {
+    if (Date.now() - heard > STALL) {
+      clearInterval(t);
+      reject(
+        new Error(
+          `no ready line, and nothing from serve for ${STALL / 60_000} min:\n${serveTail()}`,
+        ),
+      );
+    }
+  }, 5_000);
   createInterface({ input: child.stdout }).on("line", (l) => {
+    heard = Date.now();
     log.write(l + "\n");
     if (l.includes("ready")) {
-      clearTimeout(t);
+      clearInterval(t);
       resolve();
     }
   });
   child.on("exit", (c) =>
-    reject(
-      new Error(
-        `serve exited ${c}:\n${readFileSync(join(tmp, "serve.log"), "utf8").split("\n").slice(-30).join("\n")}`,
-      ),
-    ),
+    reject(new Error(`serve exited ${c}:\n${serveTail()}`)),
   );
 });
 
@@ -367,6 +387,51 @@ await check(
       statuses.size === 1 && (statuses.get(400) ?? 0) > 0,
       `POST /acceptance/agents with a bad name: ${seen}, want only 400`,
     );
+  },
+);
+
+// 4b. Another build in the checkout leaves this serve whole. A second serve, `pnpm demo:team` or a ui
+// test's `astro build` rebuilds apps/web/.cloudflare/output while this one runs; a serve that read
+// its assets from there lost the prerendered /docs mid-run (a 500) and was handed pages whose server
+// islands carry another build's key (a 400): team-pages' web suite beside its demo:team, 2026-12-17.
+// So: under the build lock, as a build holds it, the checkout's web Build Output goes away, and
+// /docs, a page under it and its header island still answer.
+await check(
+  "another build in the checkout: with its web Build Output gone mid-run, /docs and its header island still answer",
+  async () => {
+    const out = join(root, "apps/web/.cloudflare/output");
+    const aside = `${out}.serve-test-${process.pid}`;
+    const unlock = await lock();
+    const restore = () => {
+      if (existsSync(aside)) {
+        rmSync(out, { recursive: true, force: true });
+        renameSync(aside, out);
+      }
+    };
+    process.on("exit", restore);
+    try {
+      renameSync(out, aside);
+      for (const path of ["/docs", "/docs/api/auth"]) {
+        const r = await fetch(`${BASE}${path}`);
+        const html = await r.text();
+        expect(
+          r.status === 200 && /<h1[ >]/.test(html),
+          `${path} with the checkout's web build gone: ${r.status}`,
+        );
+        if (path !== "/docs") continue;
+        const island = /fetch\("(\/_server-islands\/DocsHeader\?[^"]+)"/.exec(
+          html,
+        )?.[1];
+        expect(island !== undefined, "no header island on /docs");
+        const h = await fetch(`${BASE}${island}`);
+        await h.arrayBuffer();
+        expect(h.status === 200, `/docs's header island: ${h.status}`);
+      }
+    } finally {
+      restore();
+      process.off("exit", restore);
+      unlock();
+    }
   },
 );
 
