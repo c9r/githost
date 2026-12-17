@@ -1066,3 +1066,58 @@ describe("a web session in use", () => {
     expect(await endOf(tokenId)).toBe(end);
   });
 });
+
+describe("an account made by older code", () => {
+  /**
+   * Take a constructed account back to an older schema: undo migrations added since (each an ADD
+   * COLUMN or a new table) and their records, as an object made before them would be.
+   */
+  const olderSchema = (who: "person" | "agent") =>
+    runInDurableObject(stubOf(who), (_instance, state) => {
+      const { sql } = state.storage;
+      sql.exec("ALTER TABLE Account DROP COLUMN placeholder");
+      sql.exec("ALTER TABLE OwnedAgent DROP COLUMN placeholder");
+      sql.exec("DROP TABLE RemoteControl");
+      sql.exec(
+        "DELETE FROM _migrations WHERE (aspect, version) IN " +
+          "(VALUES ('account', 2), ('agents', 8), ('session', 9))",
+      );
+    });
+  const migrated = (who: "person" | "agent") =>
+    runInDurableObject(stubOf(who), (_instance, state) => ({
+      recorded: state.storage.sql
+        .exec<{ n: number }>(
+          "SELECT count(*) AS n FROM _migrations WHERE (aspect, version) IN " +
+            "(VALUES ('account', 2), ('agents', 8), ('session', 9))",
+        )
+        .one().n,
+      placeholder: state.storage.sql
+        .exec<{ placeholder: number }>("SELECT placeholder FROM Account")
+        .one().placeholder,
+    }));
+
+  it("is brought up to this code's schema before its row is read, so its tokens still verify", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const token = await rawToken("person", "personal", "person");
+    await olderSchema("person");
+    const answer = await verify(token, ["repo"]);
+    expect(answer.status).toBe(200);
+    const opened = await openAt(await sealOf(answer), "repo");
+    expect(opened?.claims).toMatchObject({ kind: "user", id: ACCOUNTS.person });
+    expect(await migrated("person")).toEqual({ recorded: 3, placeholder: 0 });
+  });
+
+  it("answers its own services too, an agent's as much as a person's", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("agent")).status).toBe(201);
+    await olderSchema("agent");
+    const answer = await stubOf("agent").fetch("https://auth/", {
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+      },
+    });
+    await answer.body?.cancel();
+    expect(answer.status).toBe(200);
+    expect(await migrated("agent")).toEqual({ recorded: 3, placeholder: 0 });
+  });
+});
