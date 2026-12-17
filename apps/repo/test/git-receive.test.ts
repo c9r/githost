@@ -189,6 +189,7 @@ async function repository(
           cappedBy: null,
           grantVersion: null,
           grant: null,
+          stopped: null,
           teams: [],
         }),
         grant: () => Promise.reject(new Error("no grant reads here")),

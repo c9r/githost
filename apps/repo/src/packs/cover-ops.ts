@@ -1363,15 +1363,22 @@ function bound(sql: SqlStorage): CoverSql.Cover[] {
  * built from only some of a merge's inputs can't say what of the output it holds, so it's dropped (its
  * building one's waiter woken to ask again), as a merge did to it before; JobsOps planned keeps such
  * merges for when no other is due. A base answers only to its ref, so it keeps whatever it was built
- * from with the outputs in the inputs' place.
+ * from with the outputs in the inputs' place. A re-headed cover is kept through a merge (`by`) and
+ * dropped by a rewrite, which may leave out what nothing reaches.
  */
 function replaced(
   sql: SqlStorage,
   inputs: readonly string[],
   outputs: readonly string[],
   now: number,
+  by: "merge" | "rewrite",
 ): void {
   const merged = new Set(inputs);
+  const hidden = new Set(
+    PacksSql.select(sql)
+      .filter((p) => p.hidden)
+      .map((p) => p.key),
+  );
   const covers = (["base", "rest"] as const).flatMap((kind) => [
     CoverSql.selectCoverReady(sql, kind),
     CoverSql.selectCoverBuilding(sql, kind),
@@ -1381,8 +1388,16 @@ function replaced(
     const taken = cover.packs.filter((k) => merged.has(k)).length;
     if (taken === 0) continue;
     // Re-headed, it holds every object its packs did, and a rewrite leaves out what nothing reaches
-    // (perhaps a removed secret): dropped, whichever this was. Another is seconds to re-head.
-    if (cover.reheaded) {
+    // (perhaps a removed secret): dropped after a rewrite. A merge leaves out only what another
+    // live pack holds, so after one it holds nothing the stored packs don't: kept, as a rest is,
+    // unless an output is hidden (what only unadvertised refs reach, which it mustn't serve). A
+    // duplicate pack's merge, seconds after every push from a repository that doesn't share the
+    // remote's refs, dropped it before the repository ever settled into a base and rest (githost.ai
+    // r117, 2026-12-17: each re-headed cover dropped within seconds of being ready).
+    if (
+      cover.reheaded &&
+      (by === "rewrite" || outputs.some((k) => hidden.has(k)))
+    ) {
       drop(sql, cover, "a pack it was re-headed from was replaced", now);
       if (cover.state !== "ready") queueMicrotask(() => wake(cover.jobId));
       continue;

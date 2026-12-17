@@ -4179,12 +4179,13 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         Ok(gix_pack::index::File::at(pack_dir.join(format!("pack-{}.idx", name.trim())), gix::hash::Kind::Sha1)?)
     };
     // The gate (flight.rs), once the fill above has given its permit back: what's merged is counted
-    // and written whole, so its objects are the weight. A job, so it waits as long as it takes.
+    // and written whole, so its objects are the weight. A job, so it waits as long as it takes; a
+    // small merge (a duplicate pack's few objects) in turn with requests (flight::SMALL_MERGE_BYTES).
     let mut merging = 0u64;
     for k in &r.merge {
         merging += u64::from(idx(k)?.num_objects());
     }
-    let permit = flight::builds().admit_job(flight::build_weight(merging))?;
+    let permit = flight::builds().admit_merge(merged, merging)?;
     let mut ids = HashSet::new();
     for k in &r.merge {
         for e in idx(k)?.iter() {
