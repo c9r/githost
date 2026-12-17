@@ -105,7 +105,7 @@ import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import {
   CHANGEOVER_MS,
   GUARD_EVERY_MS,
-  checkUser,
+  checkSignedIn,
   guardSignIn,
   rollBack,
   type Before,
@@ -1460,7 +1460,7 @@ const deployed = await deployInOrder(
       ? {
           guard: () =>
             guardSignIn(
-              { probe: () => checkUser(host, guardToken), say },
+              { probe: () => checkSignedIn(host, guardToken), say },
               { forMs: 0, everyMs: 10_000 },
             ),
           rollBack: (uploaded: readonly { worker: string }[]) =>
@@ -1481,10 +1481,10 @@ if (deployed !== undefined) {
 // fault only the new objects have shows late (2026-12-17's did). Every Worker goes back if it does.
 if (guardToken !== undefined) {
   say(
-    `  sign-in through the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${CHANGEOVER_MS / 60_000} minutes`,
+    `  sign-in through the changeover: GET /api/v3/user and MCP whoami every ${GUARD_EVERY_MS / 1000} s for ${CHANGEOVER_MS / 60_000} minutes`,
   );
   const failing = await guardSignIn(
-    { probe: () => checkUser(host, guardToken), say },
+    { probe: () => checkSignedIn(host, guardToken), say },
     { forMs: CHANGEOVER_MS, everyMs: GUARD_EVERY_MS },
   );
   if (failing !== undefined) {
@@ -1743,7 +1743,7 @@ async function resume(): Promise<void> {
     // A deploy cut partway: what it uploaded is live beside what it didn't. Sign-in is asked once;
     // finishing is the deploy's own work, which uploads every Worker and guards from the start.
     const failing = await guardSignIn(
-      { probe: () => checkUser(host, token), say },
+      { probe: () => checkSignedIn(host, token), say },
       { forMs: 0, everyMs: GUARD_EVERY_MS },
     );
     if (failing !== undefined) {
@@ -1761,10 +1761,10 @@ async function resume(): Promise<void> {
     );
   }
   say(
-    `  sign-in for the rest of the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${Math.ceil(plan.guardForMs / 1000)} s more`,
+    `  sign-in for the rest of the changeover: GET /api/v3/user and MCP whoami every ${GUARD_EVERY_MS / 1000} s for ${Math.ceil(plan.guardForMs / 1000)} s more`,
   );
   const failing = await guardSignIn(
-    { probe: () => checkUser(host, token), say },
+    { probe: () => checkSignedIn(host, token), say },
     { forMs: plan.guardForMs, everyMs: GUARD_EVERY_MS },
   );
   if (failing !== undefined) {
