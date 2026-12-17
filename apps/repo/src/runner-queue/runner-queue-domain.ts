@@ -351,11 +351,14 @@ class RunnerQueueDomain extends DurableObject<Env> {
           // container: an end told again must not free what the next container has taken since.
           // The next container's wait to be asked for its work starts now, not when the lease lapsed:
           // the end is heard up to SILENT_BUSY_MS after, and it gets its own GIVE_UP_MS to boot.
+          // A job it was held back from (another size, jobs-ops.ts `resizing`) was never taken, so
+          // it isn't released, but it waits all the same: the next container is booted for it too.
           if (
             context.entity.kind === "container" &&
             ran !== undefined &&
             RunnerSql.endedFirst(context.sql, ran.start) &&
-            JobsOps.releaseHeld(context, now) > 0
+            (JobsOps.releaseHeld(context, now) > 0 ||
+              JobsSql.countQueued(context.sql, now) > 0)
           ) {
             BootSql.settle(context.sql);
             BootActor.queueAsk(context, now);

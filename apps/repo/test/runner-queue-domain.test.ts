@@ -1772,7 +1772,7 @@ describe("a container runner", () => {
   });
 
   it("holds a session's job back from a container of another size while nothing runs there, so the next is that size", async () => {
-    await fresh(CN);
+    const f = await fresh(CN);
     const job = firstJob("c-1");
     await ok(
       CN,
@@ -1790,6 +1790,17 @@ describe("a container runner", () => {
       );
     // The container running is the old size, and nothing runs there: nothing to take, so it ends.
     expect(await takeSized("standard-1")).toBeNull();
+    // Its end boots the next for the job still waiting, at the size asked.
+    await later(0);
+    const before = f.boots.length;
+    const start = Date.now();
+    await ok(CN, "POST", "/ended", seal, {
+      ran: { start, from: start, to: start + 60_000 },
+    });
+    await later(0);
+    expect(f.boots.slice(before)).toEqual([
+      expect.objectContaining({ size: "standard-4" }),
+    ]);
     // One of the size asked takes it.
     expect(idOf(await takeSized("standard-4"))).not.toBe("undefined");
   });
