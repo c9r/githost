@@ -235,7 +235,13 @@ class KeysDomain extends DurableObject<Env> {
           ),
         );
       case "DELETE /asks/:id(\\d+)":
-        KeysOps.decline(access, Number(params["id"]));
+        return json(KeysOps.decline(access, Number(params["id"])));
+      case "PUT /asks/:id(\\d+)/told":
+        KeysOps.told(
+          access,
+          Number(params["id"]),
+          KeysParse.parseTold(await readObject(request)),
+        );
         return noContent();
       case "GET /held":
         return json(await KeysOps.held(access));

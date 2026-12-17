@@ -124,26 +124,29 @@ function programOf(
   tops: readonly AgentFile[],
   read: ReadonlyMap<string, string | null>,
 ): string | null {
-  const expand = (t: AgentFile, agents: string | undefined): string =>
+  /** `t` with each import read in place: from `read`, or the other agent file's text in `own`. */
+  const expand = (t: AgentFile, own: ReadonlyMap<string, string>): string =>
     t.lines
       .map(({ line, path }) => {
         const text =
-          path === undefined
-            ? undefined
-            : path === AGENTS
-              ? agents
-              : read.get(path);
+          path === undefined ? undefined : (own.get(path) ?? read.get(path));
         return text?.trimEnd() ?? line;
       })
       .join("\n");
+  const none = new Map<string, string>();
   const agentsFile = tops.find((t) => t.name === AGENTS);
   const claudeFile = tops.find((t) => t.name === CLAUDE);
-  const agents =
-    agentsFile === undefined ? undefined : expand(agentsFile, undefined);
-  if (claudeFile === undefined) return agents ?? null;
-  if (agents === undefined || claudeFile.lines.some((l) => l.path === AGENTS))
-    return expand(claudeFile, agents);
-  return agents.trimEnd() + "\n\n" + expand(claudeFile, undefined);
+  const imports = (t: AgentFile, name: string): boolean =>
+    t.lines.some((l) => l.path === name);
+  if (claudeFile === undefined)
+    return agentsFile === undefined ? null : expand(agentsFile, none);
+  if (agentsFile === undefined) return expand(claudeFile, none);
+  // One imports the other: read in its place, once.
+  if (imports(claudeFile, AGENTS))
+    return expand(claudeFile, new Map([[AGENTS, expand(agentsFile, none)]]));
+  if (imports(agentsFile, CLAUDE))
+    return expand(agentsFile, new Map([[CLAUDE, expand(claudeFile, none)]]));
+  return expand(agentsFile, none).trimEnd() + "\n\n" + expand(claudeFile, none);
 }
 
 const isRecord = (v: unknown): v is { readonly [key: string]: unknown } =>
