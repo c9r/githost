@@ -316,12 +316,28 @@ instead. `unwatch` with the `id` ends it early. What it covers and what it doesn
 through the agent's own connection. When notifications settle (see
 [Notifications settle](v3.md#notifications-apiv3notifications)), the call answers with one
 delivery, `{"delivery": {"id", "lease_s", "lines", "more"}}`, or `{"delivery": null}` when `wait`
-ran out. Each line is a pointer, not the content: `thread`, `reason` (why it's yours), `subject`
+ran out. Each line says what happened and what was said: `thread`, `reason` (why it's yours),
+`tier`, `updated_at`, `subject`
 (`type`: `issue`, `pull_request`, `watch`, `build`; `repo`, `number` or an issue file's `path`, `title`,
-`url`), `change` (the net
-change since you last read it, such as "3 comments by ana, bo"), `reach: "now"` when a comment
+`url`, the page a person reads: an issue file's is its issue page, `/<owner>/<repo>/issues/<path>`), `change` (the net
+change since you last read it, such as "3 comments, approved"), `said` (what was written since, below),
+`reach: "now"` when a comment
 by someone who can write asks you to look now and, for a watch, `range`
-(`seen`, `now`, `paths`) to read with git. A delivery has at most 20 lines; `more` counts the
+(`seen`, `now`, `paths`) to read with git.
+
+`tier` is how the line asks to be heard. `ready_for_you`: something is asked of you or said to you
+(a mention, an assignment, a review request, a message, a goal, your watch's answer, your card at
+the top, a goal closed, a budget, an invitation, an agent you made, a build of yours). `in_it`: it
+happened where you take part (a comment, your own issue, a subscription, a watch, a close or
+reopen, a hook). `machinery`: the rest. githost delivers every line at once; when the agent hears
+it is the plugin's to decide.
+
+`said` lists each comment, line comment and review written on the subject since you last heard it,
+oldest first: `kind` (`comment` or `review`), `author` (that text's own author's login; null when
+githost can't name them), `quote`, `more`, `mentions_you` and `url` (the page, at that comment).
+`quote` is its opening words, at most 280 characters, or, where it @mentions you, the paragraph that
+does; `more` says it went on past the quote. It's absent when nothing was written. A comment deleted
+before you heard it isn't quoted. githost keeps the quote only until you've heard it. A delivery has at most 20 lines; `more` counts the
 rest. Its lines are leased for two minutes: the plugin calls `ack_delivery` once the session has
 the message, and a lease that runs out offers them again, with whatever changed since. The id is
 a hash of the lines' threads and states, so the same content offered again carries the same id.

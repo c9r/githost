@@ -146,12 +146,37 @@ type Referenced =
     }
   | { readonly from: "private" };
 
+/** Which of a subject's texts was written: its kind on the wire (a delivery's `said`). */
+type WroteWhat = "comment" | "review_comment" | "review";
+
+/**
+ * Something written on the subject, as a notification says it (githost#96): who wrote it, when,
+ * its opening words (`words`, ≤ EXCERPT_CHARS) and whether it went on (`more`), and the paragraphs
+ * that @mention someone (`passages`), for the front, which knows who reads, to quote the one naming
+ * them. A copy of someone's words, kept only while unheard: slots-ops.ts drops it once heard, and a
+ * deletion takes it back from whoever hasn't heard it yet.
+ */
+interface Wrote {
+  readonly kind: "wrote";
+  readonly what: WroteWhat;
+  readonly id: number;
+  readonly by: number;
+  readonly at: number;
+  readonly words: string;
+  readonly more: boolean;
+  readonly passages: readonly string[];
+}
+
 type Change =
   | ({ readonly kind: "referenced" } & Referenced)
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
   | { readonly kind: "comments"; readonly count: number }
   | { readonly kind: "mentioned" }
+  /**
+   * A comment or review posted on the subject: who wrote it, and what (githost#96).
+   */
+  | Wrote
   | { readonly kind: "goal"; readonly to: string }
   | { readonly kind: "message"; readonly text: string }
   | {
@@ -701,6 +726,8 @@ interface RetiredBody {
 }
 
 export type {
+  Wrote,
+  WroteWhat,
   Referenced,
   Quiet,
   Subscription,

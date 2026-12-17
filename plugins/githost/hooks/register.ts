@@ -93,6 +93,19 @@ export interface Line {
   reach: "now" | "send" | undefined;
   /** The retired agent it was meant for: this one is its nearest active ancestor. */
   meantFor: string | undefined;
+  /** What was written since the agent last looked, oldest first, each by its own author (githost#96). */
+  said: Quote[];
+}
+
+/** One comment or review, quoted: its opening words, or the passage that mentions the agent. */
+export interface Quote {
+  /** Its author's login; undefined when githost couldn't name them. */
+  author: string | undefined;
+  quote: string;
+  /** It went on past the quote: `url` has the rest. */
+  more: boolean;
+  mentionsYou: boolean;
+  url: string;
 }
 
 export interface Message {
@@ -164,6 +177,23 @@ function parseLine(x: unknown): Line | undefined {
     meantFor: isObj(x.retired_mention)
       ? str(x.retired_mention, "login")
       : undefined,
+    said: Array.isArray(x.said)
+      ? x.said.flatMap((w) => parseSaid(w) ?? [])
+      : [],
+  };
+}
+
+function parseSaid(x: unknown): Quote | undefined {
+  if (!isObj(x)) return undefined;
+  const quote = str(x, "quote");
+  const url = str(x, "url");
+  if (quote === undefined || url === undefined) return undefined;
+  return {
+    author: str(x, "author"),
+    quote,
+    more: x.more === true,
+    mentionsYou: x.mentions_you === true,
+    url,
   };
 }
 
@@ -326,6 +356,9 @@ function unbroken(line: string): string {
 /** A watch's answer at most: what happened, and a reason of up to 500 characters. */
 const MAX_ANSWER = 900;
 
+/** The longest quote shown: githost's are ≤ 280 characters, and a mention's passage a little more. */
+const MAX_QUOTE = 400;
+
 export function renderLine(l: Line): string {
   if (l.message !== undefined) return renderMessage(l.message, l.meantFor);
   // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
@@ -345,7 +378,23 @@ export function renderLine(l: Line): string {
       : `${reason}; ${change}`;
   const meant = l.meantFor === undefined ? "" : ` ${forRetired(l.meantFor)}`;
   const at = readAt(l);
-  return `- ${subjectRef(l.subject)}: ${said}${meant}.${at === "" ? "" : ` Read: ${at}`}`;
+  const head = `- ${subjectRef(l.subject)}: ${said}${meant}.${at === "" ? "" : ` Read: ${at}`}`;
+  return [head, ...l.said.flatMap(renderSaid)].join("\n");
+}
+
+/** A comment as quoted lines under its line: who wrote it, then its words, then where the rest is. */
+function renderSaid(w: Quote): string[] {
+  const who = w.author === undefined ? "someone" : flat(w.author, 60);
+  const quoted = w.quote
+    .slice(0, MAX_QUOTE)
+    .replace(/\r\n?/g, "\n")
+    .split(/\n|\u2028|\u2029/)
+    .map((line) => `    > ${unbroken(line)}`.trimEnd());
+  return [
+    `  ${who}${w.mentionsYou ? ", mentioning you" : ""}:`,
+    ...quoted,
+    ...(w.more ? [`    (more: ${flat(w.url, 200)})`] : []),
+  ];
 }
 
 /**

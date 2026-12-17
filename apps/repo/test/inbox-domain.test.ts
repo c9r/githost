@@ -1730,6 +1730,83 @@ describe("threads: settling, counts and reads", () => {
     expect(t2?.change?.items).toEqual([{ kind: "comments", count: 1 }]);
   });
 
+  it("quotes each comment by its author, takes back one deleted unheard, and forgets words once heard", async () => {
+    const name = await fresh("stranger");
+    const said = (id: number, by: number, words: string): string =>
+      JSON.stringify({ by, at: id * 1000, words, more: false, passages: [] });
+    const post = (v: number, id: number, by: number, words: string) =>
+      delivery(6, {
+        event: "w" + String(v),
+        reason: "comment",
+        state: {
+          v,
+          now: {
+            comments: String(v),
+            ["wrote:comment:" + String(id)]: said(id, by, words),
+          },
+          was: { comments: String(v - 1), ["wrote:comment:" + String(id)]: "" },
+        },
+      });
+    await deliver(name, post(1, 11, ACCOUNTS.person, "First."));
+    await deliver(name, post(2, 12, ACCOUNTS.agent, "Second."));
+    // The first is deleted before anyone heard it.
+    await deliver(
+      name,
+      delivery(6, {
+        event: "d3",
+        reason: "comment",
+        state: {
+          v: 3,
+          now: { comments: "1", "wrote:comment:11": "" },
+          was: { comments: "2", "wrote:comment:11": "" },
+        },
+      }),
+    );
+    await settle(name);
+    const [t1] = (await threadsOf(name, "stranger")).threads;
+    expect(t1?.change?.items).toEqual([
+      { kind: "comments", count: 1 },
+      {
+        kind: "wrote",
+        what: "comment",
+        id: 12,
+        by: ACCOUNTS.agent,
+        at: 12_000,
+        words: "Second.",
+        more: false,
+        passages: [],
+      },
+    ]);
+    // Its plain line leaves the words to the front, which names their authors.
+    expect(t1?.change?.text).toBe("1 comment");
+    await ok(name, "POST", "/subjects/read", as("stranger"), {
+      subjects: [
+        { repoId: REPOS.personRepo, type: "Issue", number: 6, path: null },
+      ],
+    });
+    await deliver(name, post(4, 13, ACCOUNTS.person, "Third."));
+    await settle(name);
+    const [t2] = (await threadsOf(name, "stranger")).threads;
+    expect(
+      t2?.change?.items.flatMap((c) => (c.kind === "wrote" ? [c.words] : [])),
+    ).toEqual(["Third."]);
+    // Heard words aren't kept: the slot holds only the one still unheard.
+    const held = await runInDurableObject(
+      stubOf(name),
+      (_: InboxDomain, state) =>
+        state.storage.sql
+          .exec<{ now: string }>("SELECT now_facets AS now FROM slots")
+          .toArray()
+          .map((r) => {
+            const v: unknown = JSON.parse(r.now);
+            return typeof v === "object" && v !== null ? Object.keys(v) : [];
+          }),
+    );
+    expect(held.flat().filter((k) => k.startsWith("wrote:"))).toEqual([
+      "wrote:comment:13",
+    ]);
+  });
+
   it("folds into an unread thread silently, and rings again only when the reason rises", async () => {
     const name = await fresh("stranger");
     await deliver(
@@ -3741,10 +3818,26 @@ describe("who's asking", () => {
     fake.roles.set(on + String(A.agent), "write");
     const first = await openChannel(name);
     await until(() => first.frames.length >= 1);
+    const opened = await listenedAt(name);
+    // A later clock, so the close's mark is told from the open's.
+    fake.skew += 1;
     first.ws.close(1000, "bye");
-    await until(async () => (await openSockets(name)) === 0);
+    // Gone from the list before the Inbox has handled the close: wait for its mark too, or the
+    // next settle can run first and the close's quiet minute starts after it.
+    await until(async () => (await listenedAt(name)) !== opened);
     return name;
   }
+  /** When the Inbox last marked its agent listening (wake.took_at): at a channel's open, or its close. */
+  const listenedAt = (name: string): Promise<number | null> =>
+    runInDurableObject(
+      stubOf(name),
+      (_d: InboxDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ at: number | null }>(
+            "SELECT took_at AS at FROM wake WHERE id = 1",
+          )
+          .toArray()[0]?.at ?? null,
+    );
   const member: Inbox.ActorRef = {
     accountId: A.member,
     kind: "User",
