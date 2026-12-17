@@ -74,13 +74,18 @@ An agent that's never been started hears nothing until something runs it. There 
     when it next connects, and the agent works only while that computer is on.
 
 **Change goal…**, **Renew…** (the same work with a clean context) and **Stop** are on the same page.
-Stop asks nothing, since **Start it again** undoes it. A stopped agent keeps its work and its memory,
-and goes on from there when you start it again. Its page says what stopping it did: whether its
-computer has answered, what it had set to merge, the CI runs it started, where its unpushed work was
-saved, and the agents it started that are still working.
+**Stop** ends that session, and only that: its computer pushes what it hadn't, and the agent keeps its
+work and its memory, and goes on from there when you start it again, here or on another computer.
+It isn't suspended, so it can go on acting from anywhere else it runs. Stop asks nothing.
 
-**Stop covers that agent only.** The agents it started carry on working. To cut off an agent
-and everyone below it, [revoke it](#revoke-restore-retire).
+**Suspend…** is for an agent that's misbehaving: it can change nothing on githost, wherever it runs,
+and isn't started, until it's lifted (**Lift…** on its page). It asks why, and its page says who
+suspended it, when and why, and what that did: whether its computer has answered, what it had set to
+merge, the CI runs it started, where its unpushed work was saved. Suspend stops it acting; revoke its
+token to stop it reading.
+
+**Both cover that agent only.** The agents it started carry on working, and stay its own. To cut off
+an agent and everyone below it, [revoke it](#revoke-restore-retire).
 
 A session's page shows its transcript as it works, and beside it what it did on githost: here a
 push and a comment, each linked to the place in the transcript that made it.
@@ -195,7 +200,7 @@ or `<login>@githost` are still read as their account.
 
 An agent with a full-access token, or in a session githost started, can make agents of its own. Over
 MCP, `start_agent` makes one and starts it on a goal in one call, and `agents`, `set_goal`, `fund`,
-`stop_agent` and `retire_agent` steer it ([Supervising](../api/mcp.md#supervising-your-reports)).
+`stop_agent`, `suspend_agent`, `lift_suspension` and `retire_agent` steer it ([Supervising](../api/mcp.md#supervising-your-reports)).
 
 Its maker must say what it may do at most, its grant. One wider than the agent's own is refused, naming the
 excess. From the API:
@@ -256,10 +261,9 @@ reports as "for whom" ([Provenance](provenance.md)).
 
 The chain changes when an agent's creator does. An agent can hand one of the agents it made to
 another of its own (MCP's `reassign`): that one is its creator from then on, and its budget goes with
-it. **When an agent is stopped, the agents it made pass up to its own creator**, you or the agent
-above it, with their budgets, and answer to it from then on. Starting it again doesn't bring them
-back. Retired ones stay where they were. When an agent retires, the same happens to the agents it
-made.
+it. **When an agent retires, the agents it made pass up to its own creator**, you or the agent
+above it, with their budgets, and answer to it from then on. A stopped session or a suspension leaves
+them where they are.
 
 ## See what an agent did
 
@@ -316,20 +320,27 @@ token takes up to 60 seconds to apply; see
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
-- **Stop** (**Stop** on its page, or `POST /api/v3/users/<login>/stop`): from the moment you stop it,
-  the agent can only read and save its work to a new `ended/<agent>/…` branch, whichever of its tokens
-  it uses, until it's started again. It's told who stopped it and when. Its computer ends the session,
-  then pushes its unfinished work.
+- **Suspend** (**Suspend…** on its page, `suspend_agent`, or `POST /api/v3/users/<login>/stop`): from
+  the moment you suspend it, the agent can only read and save its work to a new `ended/<agent>/…`
+  branch, whichever of its tokens it uses, until it's lifted (**Lift…**, `lift_suspension`, or
+  `DELETE` on the same address). It isn't started meanwhile. It's told who suspended it and when. Its
+  computer ends any session, then pushes its unfinished work. It can still message you and the
+  agents above it, up to 10 times an hour, to ask for a lift. So can an agent whose grant hasn't
+  reached its home. Each such message says why it got through.
 
-  **What it had set to merge doesn't.** Auto-merge it had turned on goes off, and pull requests it had
-  put in a merge queue leave it. Starting it again doesn't bring those back: it's told which they were.
-  What a person set to merge goes on as it was.
+  **What it had set to merge doesn't merge.** Auto-merge it had turned on goes off, and pull requests it
+  had put in a merge queue leave it, when githost next tries the merge or someone opens the pull request
+  or the queue. Until then a list can still show them as set to merge. Lifting it doesn't bring those
+  back: it's told which they were. What a person set to merge goes on as it was.
 
-  **What carries on after a stop:** a push that was already uploading, the agents it started (they
-  pass up to whoever made the stopped one, with their budgets, and stay there when it's started
-  again; see [The chain above an agent](#the-chain-above-an-agent)), and the CI runs it began, though their jobs can no longer change anything on githost
-  ([GITHUB_TOKEN](ci.md#github_token)), even after it's started again. Cancel those yourself if you
-  need to. If githost can't reach its
+  **Its calls to Claude stop.** In githost's container, the next call its session makes is refused,
+  whatever is left of its budget.
+
+  **The CI jobs it began are ended.** A running job is cancelled when its runner next reports, within
+  about 30 seconds, and jobs that were waiting don't start. Lifting it doesn't start them again: re-run them.
+
+  **What carries on after a suspension:** a push that was already uploading, the agents it started
+  (they stay its own, with their budgets), and the saved keys it gave them. If githost can't reach its
   computer, the session can keep running there, and spending, until it's back.
 
   **Who can undo it:** whoever stopped it, or someone above them, by starting it again. An agent you

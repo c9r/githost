@@ -396,6 +396,8 @@ function tenantHandler(
   method: string,
   url: URL,
   body: unknown,
+  viewer: Viewer | undefined,
+  options: WorldOptions | undefined,
 ): unknown {
   const id = Number(object.slice(1));
   const path = method + " " + url.pathname;
@@ -545,6 +547,16 @@ function tenantHandler(
         : [];
     const active =
       id === ORG ? orgMembers.filter((m) => m.state === "active") : [];
+    // As the Tenant answers a principal: 404 to anyone outside, and how the caller stands to
+    // anyone inside: a member by its row, an agent by the Tenant's judgment (insideAgent).
+    const row = active.find((m) => m.accountId === viewer?.accountId);
+    const caller =
+      row !== undefined
+        ? row.role
+        : options?.insideAgent === true && id === ORG
+          ? "member"
+          : null;
+    if (caller === null) throw notFound();
     return {
       members: active
         .filter((m) => asked.includes(m.accountId))
@@ -552,6 +564,7 @@ function tenantHandler(
       owners: active
         .filter((m) => m.role === "owner" && asked.includes(m.accountId))
         .map((m) => m.accountId),
+      caller,
     } satisfies Reach.WhichAnswer;
   }
   if (path === "GET /reach/members" && id === ORG) {
@@ -1651,6 +1664,11 @@ export interface TenantCall {
 export interface WorldOptions {
   /** The agent's tree for those near it, in place of auth's near fixture. */
   readonly nearTree?: Tree | undefined;
+  /**
+   * The org's Tenant judges the agent viewer inside (isInside: its grant reads every repository and
+   * the org or an active member owns it), so it reads as a member does.
+   */
+  readonly insideAgent?: boolean | undefined;
 }
 
 /** A fresh world for one test, as `viewer` (undefined: anonymous). */
@@ -1694,7 +1712,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
             (object, method, url, body) => {
               if (method !== "GET")
                 tenantCalls.push({ path: method + " " + url.pathname, body });
-              return tenantHandler(object, method, url, body);
+              return tenantHandler(object, method, url, body, viewer, options);
             },
             () => {
               counts.tenant++;
