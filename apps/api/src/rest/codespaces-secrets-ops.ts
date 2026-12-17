@@ -108,13 +108,11 @@ async function checkRepos(
       r === undefined ||
       (owner.type === "Organization" && r.ownerId !== owner.accountId)
     )
+      // One answer for every refused id, so it never tells a repository that exists from one that doesn't.
       invalid(
         "selected_repository_ids: " +
           String(id) +
-          " isn't a repository " +
-          (owner.type === "Organization"
-            ? "of this organization"
-            : "that's here"),
+          " isn't a repository this secret can be selected for",
       );
   }
 }
@@ -169,10 +167,9 @@ async function accountRoute(
     { accountId: o.accountId },
     {
       write,
-      // Only a change of the value is a change of what the name holds.
-      ...(write && sub === undefined && secretName !== undefined
-        ? { name: secretName }
-        : {}),
+      // Every write that names a secret names it to auth, its selection's included: which machines get a
+      // subscriber's credential is as much the site administrator's call as its value (rev-auth).
+      ...(write && secretName !== undefined ? { name: secretName } : {}),
     },
   );
   const keys = { KeysDomain: call.env.KeysDomain, token: claimed.token };
@@ -228,9 +225,12 @@ async function accountRoute(
     const done = await CodespacesClient.put(keys, scope, n, {
       by: claimed.by,
       ...(value === undefined ? {} : { value }),
-      ...(visibility === undefined
-        ? {}
-        : { visibility: visibility as Codespaces.Visibility }),
+      // A user's secret applies only where it's selected, as on GitHub: none selected, no machine has it.
+      ...(owner.kind === "user"
+        ? { visibility: "selected" as const }
+        : visibility === undefined
+          ? {}
+          : { visibility: visibility as Codespaces.Visibility }),
       ...(selected === undefined ? {} : { selected }),
       ...(body["where"] === undefined
         ? {}
