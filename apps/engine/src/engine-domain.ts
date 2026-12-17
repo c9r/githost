@@ -386,7 +386,24 @@ function jobOf(raw: unknown, v: Verified): Job {
           return bad(
             "A cover's flight is {prefix: <repo>/cover-<name>, size: 1 to PART}",
           );
-        return { kind, rootsKey: rootsKey(), key, flight: { prefix, size } };
+        const sources = sourcesOf(
+          typeof flight === "object" && flight !== null
+            ? Reflect.get(flight, "sources")
+            : undefined,
+          v.claim.repo,
+          v.scope.keys,
+        );
+        if (typeof sources === "string") return bad(sources);
+        return {
+          kind,
+          rootsKey: rootsKey(),
+          key,
+          flight: {
+            prefix,
+            size,
+            ...(sources === undefined ? {} : { sources }),
+          },
+        };
       }
       if (beyond === undefined)
         return { kind, rootsKey: rootsKey(), key, ...(index ? { index } : {}) };
@@ -664,6 +681,42 @@ function coverPrefix(prefix: string, repo: string): boolean {
   return /^cover-[A-Za-z0-9-]{1,80}$/.test(
     prefix.startsWith(`${repo}/`) ? prefix.slice(repo.length + 1) : "",
   );
+}
+
+/**
+ * A re-headed cover's sources (cover.rs `reheaded`): absent, or each a pack of `repo` the grant
+ * lends (`granted`), named once, with its length. → them, or why not.
+ */
+function sourcesOf(
+  raw: unknown,
+  repo: string,
+  granted: readonly string[],
+): { key: string; bytes: number }[] | undefined | string {
+  if (raw === undefined) return undefined;
+  const why = "A cover's sources are the grant's packs, each {key, bytes} once";
+  if (!Array.isArray(raw) || raw.length === 0) return why;
+  const lent = new Set(granted);
+  const seen = new Set<string>();
+  const out: { key: string; bytes: number }[] = [];
+  for (const s of raw) {
+    const key: unknown =
+      typeof s === "object" && s !== null ? Reflect.get(s, "key") : undefined;
+    const bytes: unknown =
+      typeof s === "object" && s !== null ? Reflect.get(s, "bytes") : undefined;
+    if (
+      typeof key !== "string" ||
+      !key.startsWith(`${repo}/`) ||
+      !lent.has(key) ||
+      seen.has(key) ||
+      typeof bytes !== "number" ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 32
+    )
+      return why;
+    seen.add(key);
+    out.push({ key, bytes });
+  }
+  return out;
 }
 
 /** A check's answer as the engine gives it (reclaim.rs walk_missing), or undefined. */
