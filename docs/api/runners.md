@@ -243,6 +243,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "ended_at": null,
   "ended_why": null,
   "ended_by": null,
+  "ending": null,
   "goal_set_at": "2026-12-14T09:00:00Z",
   "goal_set_by": "maya",
   "goal_version": 0
@@ -392,6 +393,23 @@ mention just after the session stopped wakes it within the mention's settle time
 A runner may refuse a wake: its disk is nearly full, say, or it can't keep the agent's
 [budget](#budgets). The session stays asleep and says why (`wake_refused`), whoever made the agent is
 told at the first refusal since it last ran, and githost asks again on the same schedule.
+
+**Why it isn't working, in plain words.** While a session isn't working (ended, waiting on its
+owner's Claude limit, or refused a wake), `ending` says why as a person reads it:
+`{cause, why, until, detail, next}`. Otherwise it's null.
+
+- `why` is a short sentence: "stopped by maya", "lost contact with its machine", "couldn't fetch its
+  repository", "out of Claude usage" (until `until`, the same instant as the session's `waiting_until`), "no machine was free to run it". It never
+  carries runner ids, session ids or the runner's own text.
+- `detail` is the runner's own text, for whoever asks.
+- `cause` is a fixed key, the same for every agent that one thing stopped: `stopped`,
+  `stop-unconfirmed`, `retired`, `revoked`, `renewed`, `budget`, `claude-limit`, `machine-lost`,
+  `fetch-failed`, `role-unread`, `no-machine`, `machine-minutes`, `never-taken`, `claude-login`,
+  `disk-full`, `memory-failed`, `turn-failed`, `wake-refused`, `start-failed` or `ended`. When one
+  cause stops three or more agents of a program within 15 minutes, a list says it once, for all of
+  them. Ends someone asked for (`stopped`, `stop-unconfirmed`, `retired`, `revoked`, `renewed`) are
+  never grouped.
+- `next` is the act beside it: `restart`, `fund`, `wait` (githost wakes it itself) or `none`.
 
 While a session can't get past something by itself, it says what in `failed`: `{why, detail, at}`,
 where `why` is `turn` (its last turn failed for good), `wake-refused` (its runner refused to wake it)

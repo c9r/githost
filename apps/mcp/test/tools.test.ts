@@ -1508,6 +1508,14 @@ const SINCE: Tenant.Status.Since = {
       title: "Carriers drop on retry",
       head: null,
     },
+    {
+      at: Date.UTC(2026, 11, 3, 3),
+      repoId: 501,
+      kind: "releases.published",
+      subject: { kind: "release", id: "12" },
+      title: null,
+      head: null,
+    },
   ],
   more: false,
   retainedSince: 0,
@@ -5445,6 +5453,12 @@ describe("status_since", () => {
           kind: "issues.opened",
           number: 9,
           title: "Carriers drop on retry",
+        },
+        // A release's id isn't a number anyone names it by: the plugin would call it "issue #12".
+        {
+          at: "2026-12-03T03:00:00.000Z",
+          repo: "mona/kiosk",
+          kind: "releases.published",
         },
       ],
       more: false,

@@ -574,8 +574,9 @@ export interface Downloaded {
 }
 
 /**
- * Bring a backup out of `target` into `dir`: the newest verified one without failures, or the one
- * whose folder is `chosen`. A file already in `dir` at its size is kept, so an interrupted download
+ * Bring a backup out of `target` into `dir`: the newest verified one, or the one whose folder is
+ * `chosen`. One in which some repositories failed is still the newest copy of every other one, so it
+ * isn't passed over for an older one; `entry.failed` says how many it lacks, named in its backup.json. A file already in `dir` at its size is kept, so an interrupted download
  * resumes. Every repository is checked with `verify` after; restore it on githost `entry.sha`.
  */
 export async function download(
@@ -591,12 +592,12 @@ export async function download(
   if (index === null) throw new Error(`${host} has no backups in this bucket`);
   const entry =
     chosen === undefined
-      ? index.backups.find((e) => e.verified && e.failed === 0)
+      ? index.backups.find((e) => e.verified)
       : index.backups.find((e) => e.dir === chosen);
   if (entry === undefined)
     throw new Error(
       chosen === undefined
-        ? `${host} has no verified backup without failures`
+        ? `${host} has no verified backup`
         : `${host} has no backup ${chosen}`,
     );
   const list = await target.getJson<FileList>(
