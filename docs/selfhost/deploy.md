@@ -255,6 +255,7 @@ Worker it uploaded goes back to the version it served before, the last uploaded 
 objects reset at once. The deploy then stops and says why. It never runs a release that locks
 everyone out until someone notices. Going back runs the earlier code on whatever tables the new
 one made, so it holds only while those tables are additions the earlier code ignores.
+Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
 
 ## What runs
 
