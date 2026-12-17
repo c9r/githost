@@ -3386,6 +3386,13 @@ const CASES: readonly Case[] = [
         "person",
       ],
       [
+        "GET",
+        "/:session_id/transcript.jsonl",
+        "/" + SESSION + "/transcript.jsonl",
+        undefined,
+        "person",
+      ],
+      [
         "POST",
         "/:session_id/usage",
         "/" + SESSION + "/usage",

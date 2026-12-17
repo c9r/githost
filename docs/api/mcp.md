@@ -127,7 +127,10 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   its organization with `agents: write` reads its grant (`agent`) as it may set it. A refusal names
   what you'd need: which permission or repository isn't within yours, or who may.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
-  by asking again from `next`.
+  by asking again from `next`. With `save: true` it saves the whole log to a file instead, byte for byte, and
+  none of it comes into your context. It answers a download link, open 10 minutes, and a `command` to
+  run in your shell. The command waits while githost puts the transcript together whole, then writes
+  `<session>.jsonl`. The link carries a key of its own, not your token.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US
   dollars at list prices, set aside out of the budget you spend from. Left out, the report spends from
   yours. `agents`, `agent` and `whoami` show `budget`, `spent`, `allotted` and `headroom`;
