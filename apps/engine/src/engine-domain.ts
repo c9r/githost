@@ -652,8 +652,21 @@ function coverResult(value: unknown): CoverResult | undefined {
   const bytes: unknown = Reflect.get(value, "bytes");
   if (typeof key !== "string" || !count(objects) || !count(bytes))
     return undefined;
+  // Its timings ride along when they're counts (the repository logs them); else they're left out.
+  const msRaw: unknown = Reflect.get(value, "ms");
+  const t = (k: string): unknown =>
+    typeof msRaw === "object" && msRaw !== null
+      ? Reflect.get(msRaw, k)
+      : undefined;
+  const fill = t("fill");
+  const wait = t("wait");
+  const build = t("build");
+  const ms =
+    count(fill) && count(wait) && count(build)
+      ? { ms: { fill, wait, build } }
+      : {};
   const parted: unknown = Reflect.get(value, "parted");
-  if (parted === undefined) return { key, objects, bytes };
+  if (parted === undefined) return { key, objects, bytes, ...ms };
   const prefix: unknown =
     typeof parted === "object" && parted !== null
       ? Reflect.get(parted, "prefix")
@@ -672,7 +685,7 @@ function coverResult(value: unknown): CoverResult | undefined {
     parts > 0 &&
     count(total) &&
     total === bytes
-    ? { key, objects, bytes, parted: { prefix, parts, total } }
+    ? { key, objects, bytes, parted: { prefix, parts, total }, ...ms }
     : undefined;
 }
 
