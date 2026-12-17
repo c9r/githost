@@ -72,11 +72,39 @@ const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
 const isName = (v: unknown): v is string =>
   typeof v === "string" && v !== "" && v.length <= NAME_MAX_CHARS;
 
-/** The error, cut to ERROR_MAX_CHARS. */
-const cut = (s: string): string =>
-  s.length <= ERROR_MAX_CHARS ? s : s.slice(0, ERROR_MAX_CHARS - 1) + "…";
+/**
+ * What an error string could carry that reads something, each with what it becomes. Names stay: they
+ * are the report's point. Credentials go: a URL's userinfo and an absolute URL's query (a signed URL),
+ * a query parameter named as a secret, an Authorization header's value and a Bearer or Basic one,
+ * githost's tokens (credential.ts: `gh<kind>_…`, and GitHub's `github_pat_`), a seal or other JWS, and
+ * an export's id, which names a snapshot only an administrator's seal reads but has no use in a report.
+ */
+const SCRUBS: readonly (readonly [RegExp, string])[] = [
+  [/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1…@"],
+  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"']+)\?[^\s#"']*/gi, "$1?…"],
+  [
+    /\b((?:access_)?token|sig|signature|x-amz-[a-z-]+|secret|password|key|code)=[^&\s#"']+/gi,
+    "$1=…",
+  ],
+  [/\b(authorization)(["']?\s*[:=]\s*["']?)[^"'\n]+/gi, "$1$2…"],
+  [/\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 …"],
+  [/\b(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]{8,}/g, "<token>"],
+  [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "<seal>"],
+  [
+    /(\/export\/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
+    "$1<id>",
+  ],
+];
 
-/** A report's body as the Container sent it, checked, its errors cut; undefined for anything else. */
+/** The error with SCRUBS applied, then cut to ERROR_MAX_CHARS. */
+function cut(s: string): string {
+  const scrubbed = SCRUBS.reduce((t, [re, to]) => t.replace(re, to), s);
+  return scrubbed.length <= ERROR_MAX_CHARS
+    ? scrubbed
+    : scrubbed.slice(0, ERROR_MAX_CHARS - 1) + "…";
+}
+
+/** A report's body as the Container sent it, checked, its errors scrubbed and cut; undefined for anything else. */
 function parseReport(v: unknown): BackupReportBody | undefined {
   if (!isRecord(v)) return undefined;
   const { sha, accounts, done, failed, uploaded, stopped } = v;
@@ -118,4 +146,4 @@ export type {
   BackupStarted,
   BackupStatus,
 };
-export { BACKUP_PURPOSE, REPORT_MAX_BYTES, parseReport };
+export { BACKUP_PURPOSE, REPORT_MAX_BYTES, parseReport, cut as scrubError };
