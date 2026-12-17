@@ -54,7 +54,11 @@ type AuditWhy =
   /** An agent handed by its creator to another of that one's agents; `act` is the reassign's. */
   | "reassigned"
   /** An agent's start undone (its runner refused it): the stop it lifted stands again. */
-  | "start-undone";
+  | "start-undone"
+  /** A Project's creator, its admin as the Project was made (GitHub's rule, githost#133). */
+  | "project-made"
+  /** A Project made before its creator was its admin: the creator made its admin since (githost#133). */
+  | "project-creator";
 
 /**
  * What an act followed from, when nobody did it directly: the act, where it's known, and a short
@@ -222,7 +226,9 @@ interface AuditOn {
     | "key"
     | "computer"
     | "account"
-    | "agent";
+    | "agent"
+    /** A Project, by its id: who holds a role on it (its collaborators). */
+    | "project";
   readonly id: number | string;
 }
 
