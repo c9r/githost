@@ -337,7 +337,7 @@ function putGrant(
 /**
  * An agent homed here was retired, as its Account's stream says before the grant that closes it. One
  * that might act until now leaves the runs it set going to finish (GrantAnswer.retiredAt); one
- * stopped or revoked already had them cut off.
+ * stopped or revoked already had them cut off, and stays so.
  */
 function retired(
   context: Tenant.Context,
@@ -346,10 +346,8 @@ function retired(
 ): void {
   const { sql } = context;
   const held = ReachSql.selectGrant(sql, accountId);
-  if (
-    held !== undefined &&
-    !isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped })
-  )
+  if (held === undefined) return;
+  if (!isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped }))
     ReachSql.setRetired(sql, accountId, now);
 }
 
@@ -402,8 +400,15 @@ function roles(
     );
   const out: RolesAnswer["roles"][number][] = [];
   const write = ReachSql.rankOf("write");
+  // A retired agent is never assigned, asked a review or a decision: as heard here, from its own
+  // Account's stream.
+  const retired =
+    only.people || assignable
+      ? DirectorySql.selectRetired(context.sql, [...new Set(accounts)])
+      : new Set<number>();
   for (const repoId of new Set(repos))
     for (const accountId of new Set(accounts)) {
+      if (retired.has(accountId)) continue;
       const rank = MadeOps.rankOn(
         context,
         repoId,
@@ -550,10 +555,13 @@ function grantWhole(
 
 /**
  * A repository here was just made by an owned agent (`makers`: the agent, then its chain, creator
- * first, up to the person): the agent and its chain's agents become its
- * admins, in the transaction that lists it (ingest's `repo/made`, right behind `repo/created`). Only
- * this account's own agents: ownership gives them no role, so this is the one they hold. Part of the
- * act that made the repository (`cause`), with its maker as `makers` says.
+ * first, up to the person): the maker becomes its admin, in the transaction that lists it (ingest's
+ * `repo/made`, right behind `repo/created`), when it's this account's own agent, since ownership
+ * gives an agent no role. It alone: a chain answers for an agent, it doesn't own what the agent
+ * makes (product-head). The agents above it reach the repository only through their own roles and
+ * grants; in the lowest-over-chain rule they neither raise nor lower the maker's rank there
+ * (ReachSql's linkRank, made below). Part of the act that made the repository (`cause`), with its
+ * maker and chain as `makers` says.
  */
 function made(
   context: Tenant.Context,
@@ -563,40 +571,30 @@ function made(
   now: number,
 ): void {
   const [maker, ...chain] = makers;
-  const by: Audit.By | null =
-    maker === undefined
-      ? null
-      : {
-          kind: "agent",
-          id: maker,
-          owner: context.entity.tenantId,
-          chain,
-        };
-  const own = makers
-    .filter(
-      (id) =>
-        DirectorySql.selectAccount(context.sql, id)?.ownerId ===
-        context.entity.tenantId,
-    )
-    .map((id) => ({ id, role: "admin" as const }));
+  if (maker === undefined) return;
+  const by: Audit.By = {
+    kind: "agent",
+    id: maker,
+    owner: context.entity.tenantId,
+    chain,
+  };
+  const own: BulkAccessBody["grants"] =
+    DirectorySql.selectAccount(context.sql, maker)?.ownerId ===
+    context.entity.tenantId
+      ? [{ id: maker, role: "admin" }]
+      : [];
   AuditActs.following(
     context,
     now,
     "repository-made",
     () => {
       grantWhole(context, repoId, own, now);
-      // Each reaches what it made, besides the repositories its grant names.
-      ReachSql.insertMadeRepo(
-        context.sql,
-        own.map((o) => o.id).filter(isAgentId),
-        repoId,
-      );
+      // It reaches what it made, besides the repositories its grant names.
+      const agents = own.map((o) => o.id).filter(isAgentId);
+      ReachSql.insertMadeRepo(context.sql, agents, repoId);
+      for (const id of agents) MadeRepos.joined(context.sql, id);
     },
-    by === null
-      ? null
-      : cause === null
-        ? AuditActs.causeBy(by)
-        : { ...cause, by },
+    cause === null ? AuditActs.causeBy(by) : { ...cause, by },
   );
 }
 
@@ -2234,6 +2232,18 @@ async function invitations(
       return { invitations: out, more: true, omitted };
     out.push({ ...toInvitation(r), answerable: answers(r.inviteeId) });
   }
+  // One repository's list is that repository's: to whoever can't read it and wasn't invited to it,
+  // it isn't there, as a name that isn't (an empty list would say it exists).
+  if (
+    q.repoId !== undefined &&
+    out.length === 0 &&
+    !owner &&
+    TenantAuth.rankWithin(access, p, q.repoId, {
+      public: true,
+      direct: true,
+    }) === 0
+  )
+    refuse(404, "not-found", "Not Found");
   return { invitations: out, more: false, omitted };
 }
 

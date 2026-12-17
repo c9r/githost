@@ -257,6 +257,12 @@ class FakeRepoDomainBase extends DurableObject<Env> {
     // A retired agent's work handed back here: one item each visit, more while a test's count
     // (`work`) lasts.
     if (request.method === "POST" && url.pathname === "/hand-back") {
+      // A hand-back that fails every time (`failing`), as one item's refused write made it live.
+      if ((await this.ctx.storage.get<boolean>("failing")) === true)
+        return Response.json(
+          { type: "internal", message: "the hand-back failed" },
+          { status: 500 },
+        );
       const left = (await this.ctx.storage.get<number>("work")) ?? 1;
       await this.ctx.storage.put("work", Math.max(left - 1, 0));
       return Response.json({
@@ -265,6 +271,11 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         more: left > 1,
       });
     }
+    // An agent's spend on an issue there (POST /spend/goal): kept, unless a test set `refuseSpend`.
+    if (request.method === "POST" && url.pathname === "/spend/goal")
+      return Response.json({
+        accepted: (await this.ctx.storage.get<boolean>("refuseSpend")) !== true,
+      });
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);

@@ -5,7 +5,6 @@ import { actOf } from "./fixtures/acts.ts";
 import { RESTORE_WINDOW_MS, listVersions } from "@githost/lib/versions";
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
-import * as IssuesReach from "../src/issues/issues-reach.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { actingOf } from "../src/repo/acting.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
@@ -161,6 +160,8 @@ describe("issues: promoting a checklist item", () => {
     expect(out.types).toEqual([
       "issues.opened",
       "issues.opened",
+      // The new issue's subscribers hear it was named from the item's issue.
+      "issues.cross_referenced",
       "issues.edited",
     ]);
     expect(out.refused).toEqual([403, 422, 422]);
@@ -1077,7 +1078,7 @@ describe("issues: link facts", () => {
 });
 
 describe("issues: a comment's reach", () => {
-  it("keeps the first five mentions' choices, `now` only from a writer, and shows only what asked now", async () => {
+  it("asks the first five mentioned to look now when a writer comments, nobody when a reader does, with no choice to make", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
       const n = IssuesOps.openIssue(
@@ -1086,24 +1087,17 @@ describe("issues: a comment's reach", () => {
         { create: { title: "T" }, mentions: [] },
         T0,
       ).number;
-      const asked = new Map<number, "now" | "send">([
-        [21, "now"],
-        [22, "send"],
-        // Not mentioned, and the sixth mention: neither counts.
-        [99, "now"],
-        [26, "now"],
-      ]);
       const mentions = [21, 22, 23, 24, 25, 26];
       const byWriter = IssuesOps.commentOn(
         access,
         owner,
-        { number: n, body: "@a @b look", mentions, reach: asked },
+        { number: n, body: "@a @b look", mentions },
         T0 + 1,
       );
       const byReader = IssuesOps.commentOn(
         access,
         person,
-        { number: n, body: "@a @b look", mentions, reach: asked },
+        { number: n, body: "@a @b look", mentions },
         T0 + 2,
       );
       const plain = IssuesOps.commentOn(
@@ -1140,23 +1134,24 @@ describe("issues: a comment's reach", () => {
           )
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { excerpt?: unknown }).excerpt),
-        refused: [
-          thrown(() => IssuesReach.parseReach({ "21": "later" })).status,
-          thrown(() => IssuesReach.parseReach({ bob: "now" })).status,
-          thrown(() => IssuesReach.parseReach(["now"])).status,
-        ],
       };
     });
-    expect(out.writer).toEqual([{ accountId: 21, act: "now" }]);
-    expect(out.writerStored).toBe('{"21":"now","22":"send"}');
-    // A reader's `now` becomes `send`: nothing asked now, so its reads show no reach.
+    // The first five a writer mentions are asked to look now; the sixth isn't.
+    const five = [21, 22, 23, 24, 25];
+    expect(out.writer).toEqual(
+      five.map((accountId) => ({ accountId, act: "now" })),
+    );
+    expect(out.writerStored).toBe(
+      JSON.stringify(Object.fromEntries(five.map((id) => [String(id), "now"]))),
+    );
+    // A reader's mention asks nothing: the agent's own tree decides whether it wakes.
     expect(out.reader).toBeUndefined();
-    expect(out.readerStored).toBe('{"21":"send","22":"send"}');
+    expect(out.readerStored).toBe(null);
     expect(out.plain).toBe(false);
-    expect(out.reread).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.reread).toEqual(out.writer);
     expect(out.payloads).toEqual([
-      { "21": "now", "22": "send" },
-      { "21": "send", "22": "send" },
+      Object.fromEntries(five.map((id) => [String(id), "now"])),
+      undefined,
       undefined,
     ]);
     // The feed's excerpt: the trimmed body, cut at 280 code points and marked when cut.
@@ -1165,6 +1160,5 @@ describe("issues: a comment's reach", () => {
       { text: "@a @b look", truncated: false },
       { text: "🙂".repeat(280), truncated: true },
     ]);
-    expect(out.refused).toEqual([422, 422, 422]);
   });
 });

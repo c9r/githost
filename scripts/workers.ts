@@ -57,7 +57,7 @@ function binding(name: string, b: Binding) {
 
 /** An export from the Build Output, as Miniflare takes it. They differ only for a Durable Object
  * with a Container, which a local build doesn't declare: serve runs the engine and the runner as
- * native processes instead (scripts/serve.ts). */
+ * native processes instead (scripts/serve-system.ts). */
 type Export = NonNullable<BuildOutputWorker["config"]["exports"]>[string];
 /** The exports a Container can attach to: SQLite-backed Durable Objects. */
 type SqliteExport = Extract<Export, { storage: "sqlite" }>;
@@ -148,7 +148,7 @@ function withRoutes(
   };
 }
 
-/** Where a Worker's own fetches go, in place of the network (a test run's routing; serve.ts). */
+/** Where a Worker's own fetches go, in place of the network (a test run's routing; serve-system.ts). */
 export type Outbound = (
   request: MiniflareRequest,
 ) => Promise<MiniflareResponse>;

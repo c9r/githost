@@ -181,6 +181,13 @@ const SUITES: Suite[] = [
   // The backup test (tests/backup/run.ts): scripts/backup.ts's export and restore end to end, on a
   // seeded instance and onto a second, empty one. Same version only: there is no data migration.
   { name: "backup", cmd: [node, "tests/backup/run.ts"], prebuilt: true },
+  // The scheduled backup (tests/backup/scheduled.ts): backup-scheduled.ts as its Container runs it, with
+  // no credential, through BackupEgress's own code and api's instance-export reads, to a locked bucket.
+  {
+    name: "backup-scheduled",
+    cmd: [node, "tests/backup/scheduled.ts"],
+    prebuilt: true,
+  },
   // Sign-in with GitHub, Google and OIDC against a local mock IdP (tests/signin/): the flows, the
   // join policy, the claim and the refusals; real-browser flows only when the change touches pages.
   {
@@ -514,7 +521,7 @@ mkdirSync(bin);
 if (chosen.some((s) => s.prebuilt === true)) {
   for (const n of ["githost-engine", "githost-runner"])
     copyFileSync(join(targetDir, "release", n), join(bin, n));
-  // The web UI's Build Output, which serve reads as <bin>/web/.cloudflare/output (scripts/serve.ts).
+  // The web UI's Build Output, which serve reads as <bin>/web/.cloudflare/output (scripts/serve-system.ts).
   cpSync(
     join(root, "apps/web/.cloudflare/output"),
     join(bin, "web/.cloudflare/output"),

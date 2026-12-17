@@ -75,12 +75,6 @@ describe("REST v3 reviews", () => {
     expect(await status(9, { event: "COMMENT" })).toBe(404);
     expect(await status(4, {})).toBe(422);
     expect(await status(4, { event: "COMMENT", comments: [] })).toBe(422);
-    // Starting one tells no one yet, so it can't be asked to reach anyone.
-    const started = await ask("POST", "/pulls/5/reviews", {
-      body: "b",
-      reach: { "mona/scout": "now" },
-    });
-    expect(started.status).toBe(422);
     expect(writes()).toEqual([]);
   });
 

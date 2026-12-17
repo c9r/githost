@@ -65,9 +65,10 @@ const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") 
                   <p class="key-name"><a href={`${here}/${String(k.number)}`}>{k.name}</a></p>
                   {k.about !== "" && <p class="key-about">{k.about}</p>}
                   <p class="key-meta">{k.hosts.join(", ")} · {k.lastUsedAt === null ? <span class="key-unused">Never used</span> : <>Used <Time at={k.lastUsedAt} /></>}</p>
-                  {k.userCount === 0 && !k.workflows ? <p class="key-meta">Nothing may use it yet.</p> : (
+                  {k.userCount === 0 && !k.workflows && !k.mirror ? <p class="key-meta">Nothing may use it yet.</p> : (
                     <ul class="key-who" aria-label={`What may use ${k.name}`}>
                       {k.workflows && <li><Icon name="play" /> Workflows</li>}
+                      {k.mirror && <li><Icon name="repo" /> Mirror</li>}
                       {k.users.map((u) => <li>{u.login === undefined ? "An agent that’s gone" : <Who name={u.login} kind="Bot" link={false} />}</li>)}
                       {k.userCount > k.users.length && <li>and {k.userCount - k.users.length} more</li>}
                     </ul>

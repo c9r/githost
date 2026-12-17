@@ -251,7 +251,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                       <p class="set-row-d">Made by <a href={accountPath(a.maker, "Bot")}>{a.maker}</a>, which keeps its access.</p>
                     </div>
                   </div>
-                  {manage && <div class="set-row-side"><Button size="sm" href={`${withQ({ edit: a.login })}#grant`} aria-label={`Let ${a.login} back in`}>Let back in…</Button></div>}
+                  {manage && <div class="set-row-side"><Button size="sm" href={`${withQ({ edit: a.login })}#grant`} ><span>Let back in…<span class="sr-only"> {a.login}</span></span></Button></div>}
                 </div>
               </li>
             ))}

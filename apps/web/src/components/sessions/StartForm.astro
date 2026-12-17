@@ -85,7 +85,7 @@ const at = (k: StartRefusal["at"]) => (refused !== null && refused.at === k ? re
         <label for="start-goal">Issue <span class="muted">(optional)</span></label>
         <input id="start-goal" name="goal" type="text" class="mono" value={values?.goal ?? ""} autocomplete="off" spellcheck="false" placeholder="owner/repo#12" aria-describedby={at("goal") !== undefined ? "start-goal-why start-goal-hint" : "start-goal-hint"} aria-invalid={at("goal") !== undefined ? "true" : undefined} />
         {at("goal") !== undefined && <span class="sf-why" id="start-goal-why">{at("goal")}</span>}
-        <span class="hint" id="start-goal-hint">An issue, <code>owner/repo#12</code>, or an issue file, <code>owner/repo/path/to/issue.md</code>.</span>
+        <span class="hint" id="start-goal-hint">An issue, <code>owner/repo#12</code>, or an issue file, <code>owner/repo/path/to/issue.md</code>, either with words after it (<code>owner/repo#12: only the mobile half</code>), or what it’s for in words. An issue is better when there is one: its comments reach the agent.</span>
       </div>
     </details>
 

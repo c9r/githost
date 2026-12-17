@@ -83,6 +83,8 @@ export interface Manifest {
   >;
   ci?: Record<string, SeedCi>;
   hooks?: Record<string, number[]>;
+  /** Saved keys by name (program#364): one given to an agent and to the repository's workflows. */
+  keys?: Record<string, string[]>;
   incomplete?: string | undefined;
   seedMs?: number;
 }
@@ -800,6 +802,36 @@ export async function seed({
   else
     m.notes.push(
       `webhook not created: ${hook.status} ${JSON.stringify(hook.json)}`,
+    );
+  // ---- A saved key, given to bot-a and to upa's workflows: it travels sealed (program#364) ----
+  // A made-up value: nothing it's sent to exists, and only the engine could open its box anyway.
+  const keyPath = "/api/repos/acceptance/upa/keys/BACKUP_DRILL_KEY";
+  const saved = await call(
+    "PUT",
+    keyPath,
+    {
+      value: "made-up-backup-drill-" + "k".repeat(24),
+      about: "The backup test's key",
+      where: {
+        hosts: ["api.example.com"],
+        headers: [{ header: "authorization", how: "bearer" }],
+        calls: [{ name: "me", method: "GET", path: "/v1/me" }],
+      },
+    },
+    ada.token,
+  );
+  if (saved.status === 201) {
+    await api(
+      "PUT",
+      `${keyPath}/agents/${encodeURIComponent(botA.name)}`,
+      {},
+      ada.token,
+    );
+    await api("PUT", `${keyPath}/workflows`, {}, ada.token);
+    m.keys = { upa: ["BACKUP_DRILL_KEY"] };
+  } else
+    m.notes.push(
+      `key not saved: ${saved.status} ${JSON.stringify(saved.json)}`,
     );
   log(`issues, pulls, releases, checks, hook: ${Date.now() - t0} ms`);
 

@@ -10,20 +10,23 @@ import Belief from "./Belief.astro";
 import Time from "../Time.astro";
 import { accountPath, agentShown } from "../../lib/format";
 import type { User } from "../../lib/collab";
+import type { Run } from "../../lib/standing/run";
 interface Props {
   agent: User;
   text: string;
   at: number;
   /** An assumption: its words carry the dotted line that marks what's assumed, until it's answered. */
   assumed?: "open" | "answered" | undefined;
+  /** Where the session it said this in stands now, where githost knows (lib/standing/run.ts). */
+  run?: Run | undefined;
 }
-const { agent, text, at, assumed } = Astro.props;
+const { agent, text, at, assumed, run } = Astro.props;
 const shown = agent.type === "Bot" ? agentShown(agent.login, agent.agent_owner?.login) : agent.login;
 ---
 <div class="said">
   <IdentityMark name={agent.login} kind={agent.type} size={32} />
   <div class="said-main">
-    <p class="said-who"><a href={accountPath(agent.login, agent.type === "Bot" ? "agent" : "user")} title={agent.login}>{shown}</a> · <Time at={at} /></p>
+    <p class="said-who"><a href={accountPath(agent.login, agent.type === "Bot" ? "agent" : "user")} title={agent.login}>{shown}</a> · <Time at={at} />{run?.kind === "over" && <> · {run.words}{" "}<Time at={run.at} />{run.detail !== undefined && <>: {run.detail}</>}</>}{run?.kind === "back" && <> · at work again since <Time at={run.at} />, and hasn't said on what</>}{run?.kind === "waiting" && <> · asleep until <Time at={run.until} /></>}</p>
     <p class="said-words">{assumed !== undefined ? <Belief text={text} answered={assumed === "answered"} /> : text}</p>
     <slot />
   </div>

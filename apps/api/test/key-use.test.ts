@@ -2,7 +2,13 @@
 // object its id names, on the engine's own claim, and refused before any call for anyone else. What the
 // object answers is repo's (apps/repo/test/keys-domain.test.ts).
 import { describe, expect, it } from "vitest";
-import { fakeWorld, jobKeySeal, keyUseSeal, reportSeal } from "./fakes.ts";
+import {
+  fakeWorld,
+  jobKeySeal,
+  keyUseSeal,
+  mirrorKeySeal,
+  reportSeal,
+} from "./fakes.ts";
 import { call } from "./http.ts";
 
 const PATH = "/api/runner/keys/use";
@@ -96,6 +102,23 @@ describe("a CI job's question about a key", () => {
     expect(
       w.sent.map((s) => [s.name, s.path, s.authorization, s.body]),
     ).toEqual([["r501", "/use", "Bearer " + seal, body]]);
+  });
+
+  it("goes to the key's repository's object whole on the engine's mirror claim, which lists nothing", async () => {
+    const answer = { answers: [{ may: false, message: "no" }] };
+    const w = fakeWorld({ keys: () => ({ status: 200, body: answer }) });
+    const seal = await mirrorKeySeal();
+    const body = { mirror: 501, uses: [USE] };
+    const r = await call(w, "POST", PATH, { auth: "Bearer " + seal, body });
+    expect(r.body).toEqual(answer);
+    expect(
+      w.sent.map((s) => [s.name, s.path, s.authorization, s.body]),
+    ).toEqual([["r501", "/use", "Bearer " + seal, body]]);
+    const listed = await call(w, "GET", "/api/runner/keys?repo=501", {
+      auth: "Bearer " + seal,
+    });
+    expect(listed.status).toBe(403);
+    expect(w.sent).toHaveLength(1);
   });
 
   it("can't list an agent's keys", async () => {

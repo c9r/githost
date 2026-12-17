@@ -255,7 +255,7 @@ try {
   boot();
   await until("the folder is back", (x) => x.acks.j2 !== undefined);
   assert.equal(
-    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/last.txt"]),
+    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/last.txt"]), // paths-ok: inside the container
     "last-words",
   );
   step("githost's storage away as it fell asleep: it waited, and lost nothing");
@@ -324,7 +324,7 @@ try {
     "a process of the last container isn't taken for a running one",
   );
   assert.equal(
-    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/work.txt"]),
+    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/work.txt"]), // paths-ok
     "half",
   );
   // Its turn was cut off, and Claude Code resumed without a word would wait for ever: it's told.
@@ -408,7 +408,7 @@ try {
   boot();
   await until("woken after Cloudflare's stop", (x) => x.acks.j12?.ok === true);
   assert.equal(
-    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/late.txt"]),
+    docker(["exec", NAME, "cat", "/home/agent/.githostd/agents/a1/late.txt"]), // paths-ok
     "late",
   );
   await until("told how", (x) =>

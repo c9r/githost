@@ -21,7 +21,8 @@ async function postFiles(
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
   const body = await bodyOf(call.request, FILES_BODY_BYTES);
-  return json(await Contents.postFiles(deps, owner, name, body), 201);
+  const out = await Contents.postFiles(deps, owner, name, body);
+  return json(out.body, out.status);
 }
 
 /** @route PUT /api/v3/repos/:owner/:repo/contents/*path */

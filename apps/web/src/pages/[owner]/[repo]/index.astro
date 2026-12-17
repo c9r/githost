@@ -3,7 +3,7 @@
  * A repository's Overview, its root: the most important of each of its own parts, each shown
  * because its files are there and as far as they go. Its description and README; how to start with
  * it (empty, the way to a first push; otherwise a quiet Clone in About); who has access; recent
- * ref updates and open pull requests; and, where the files hold them, For you, the status,
+ * ref updates and open pull requests; and, where the files hold them, what is assigned to you, the status,
  * projects, latest changes and notes. Code's front page is /tree; a root asked for at a ref
  * (`?ref=`, an older link) goes there.
  *
@@ -71,7 +71,7 @@ const reading = !noBranch && summary !== null && summary.pending;
   {own !== null ? (
     <RecordHome repo={name} record={own.record} statusHtml={own.statusHtml} seenAt={own.seenAt} watches={own.watches} planHtml={own.planHtml} board={own.board} canWrite={viewerCan(repo, "contents:write")}>
       <Fragment slot="before">
-        {Astro.locals.me !== null && <p class="stands small ink-links"><a href={`${repoPath(name)}/standing`}>Where the work stands</a>: what comes first, who's on it and what's ready for you.</p>}
+        {Astro.locals.me !== null && <p class="stands small ink-links"><a href={`${repoPath(name)}/standing`}>Where the work stands</a>: what comes first, who's on it and what's open.</p>}
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
       </Fragment>
       <RepoSide slot="side" {...side} />

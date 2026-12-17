@@ -6,6 +6,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/forks/0001-forks.sql";
 import migration0002 from "../../migrations/forks/0002-outgoing.sql";
 import migration0003 from "../../migrations/forks/0003-held.sql";
+import migration0004 from "../../migrations/forks/0004-made-by.sql";
 import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 
@@ -13,6 +14,7 @@ const forksMigrations: readonly Migration[] = [
   { aspect: "forks", version: 1, name: "forks", sql: migration0001 },
   { aspect: "forks", version: 2, name: "outgoing", sql: migration0002 },
   { aspect: "forks", version: 3, name: "held", sql: migration0003 },
+  { aspect: "forks", version: 4, name: "made-by", sql: migration0004 },
 ];
 
 /** Base `base` has pulls from branch `ref` here. */
@@ -147,14 +149,20 @@ function setNetwork(sql: SqlStorage, networkId: number): number {
   return selectNetwork(sql) ?? networkId;
 }
 
-function insertFork(sql: SqlStorage, fork: Forks.Val): void {
+/** Record a direct fork, and the account that made it (an agent, or its owner), null if no one signed in. */
+function insertFork(
+  sql: SqlStorage,
+  fork: Forks.Val,
+  madeBy: Repo.AccountId | null,
+): void {
   sql.exec(
-    "INSERT OR IGNORE INTO forks (repo_id, owner_id, name, visibility, created_at) VALUES (?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO forks (repo_id, owner_id, name, visibility, created_at, made_by) VALUES (?, ?, ?, ?, ?, ?)",
     fork.repoId,
     fork.ownerId,
     fork.name,
     fork.visibility,
     fork.createdAt,
+    madeBy,
   );
 }
 
@@ -172,7 +180,9 @@ interface ForksCursor {
 const FORKS_SCAN = 1_000;
 
 /**
- * A page of forks the caller may see (public, or owned by `viewer`), newest first, before `before`.
+ * A page of forks the caller may see (public, or owned or made by `viewer`), newest first, before `before`.
+ * Made by: an agent's fork is its person's, so its maker is how the agent finds it. No other of its
+ * person's private forks is listed to it, since its grant may not reach them.
  * Reads at most FORKS_SCAN rows, so a run of private forks costs a bounded scan: `next` then resumes
  * after the last row scanned. A page asked by its number (`skip` forks passed over) counts through
  * the first page's scan, so the two agree, and is refused where that ends before the page fills.
@@ -190,23 +200,38 @@ function selectForks(
     name: string;
     visibility: Repo.Visibility;
     createdAt: number;
+    madeBy: number | null;
   }>(
-    "SELECT repo_id AS repoId, owner_id AS ownerId, name, visibility, created_at AS createdAt FROM forks " +
+    "SELECT repo_id AS repoId, owner_id AS ownerId, name, visibility, created_at AS createdAt, made_by AS madeBy FROM forks " +
       "WHERE (created_at, repo_id) < (?, ?) ORDER BY created_at DESC, repo_id DESC LIMIT ?",
     before?.createdAt ?? Number.MAX_SAFE_INTEGER,
     before?.repoId ?? Number.MAX_SAFE_INTEGER,
     FORKS_SCAN,
   );
   const forks: Forks.Val[] = [];
+  const sees = (r: {
+    visibility: Repo.Visibility;
+    ownerId: number;
+    madeBy: number | null;
+  }): boolean =>
+    r.visibility === "public" ||
+    (viewer !== null && (r.ownerId === viewer || r.madeBy === viewer));
   let last: ForksCursor | null = null;
   let scanned = 0;
   let passed = 0;
   for (const r of rows) {
     scanned++;
     last = { createdAt: r.createdAt, repoId: r.repoId };
-    if (r.visibility !== "public" && r.ownerId !== viewer) continue;
+    if (!sees(r)) continue;
+    const fork: Forks.Val = {
+      repoId: r.repoId,
+      ownerId: r.ownerId,
+      name: r.name,
+      visibility: r.visibility,
+      createdAt: r.createdAt,
+    };
     if (passed < skip) passed++;
-    else if (forks.push(r) === limit) break;
+    else if (forks.push(fork) === limit) break;
   }
   const more = scanned === FORKS_SCAN || forks.length === limit;
   if (skip > 0 && more && forks.length < limit) throw pastCounting();

@@ -1,0 +1,912 @@
+// The Project Domain's contract (program projects/design/idb-projects/PROJECTS-V2.md): GitHub's Projects
+// (v2), one object per Project, `p<id>`. A Project is owned by a person or an organization, holds its
+// fields (Title and Status built in; text, number, date, single select and iteration), and its items:
+// issues and pull requests from any repository its owner's people can read, and drafts. Each item keeps
+// a copy of its content's facts, so a page of a Project is one call, whatever the repositories.
+//
+// Values cross the object's edge as JSON, so absence there is GitHub's `null`.
+import type { DomainStub } from "@githost/lib/domain-fetch";
+import type * as Issues from "../issues/issues.ts";
+
+/** The object's name for Project `id`. */
+const projectName = (id: number): string => "p" + String(id);
+
+/** A Project's roles, GitHub's: what its people may do. */
+type ProjectRole = "read" | "write" | "admin";
+
+/** What a role may do, ranked: none below read. */
+const ROLE_RANK: Readonly<Record<ProjectRole | "none", number>> = {
+  none: 0,
+  read: 1,
+  write: 2,
+  admin: 3,
+};
+
+/** Who someone is to a Project's owner, as the owner's Tenant judges it (GET /reach/standing). */
+type ProjectStanding = "owner" | "member" | "outside";
+
+/** An account as a Project shows it: a creator, an assignee. */
+interface ProjectPerson {
+  readonly id: number;
+  readonly login: string;
+  readonly type: "User" | "Organization" | "Bot";
+}
+
+/** GitHub's ProjectV2FieldType: the kinds of field a Project has. */
+type FieldType =
+  | "TITLE"
+  | "ASSIGNEES"
+  | "LABELS"
+  | "LINKED_PULL_REQUESTS"
+  | "MILESTONE"
+  | "REPOSITORY"
+  | "REVIEWERS"
+  | "PARENT_ISSUE"
+  | "SUB_ISSUES_PROGRESS"
+  | "ISSUE_TYPE"
+  | "TEXT"
+  | "NUMBER"
+  | "DATE"
+  | "SINGLE_SELECT"
+  | "ITERATION";
+
+/** The kinds a person can add (GitHub's ProjectV2CustomFieldType, less multi-select, which GitHub's REST lacks). */
+type CustomFieldType =
+  | "TEXT"
+  | "NUMBER"
+  | "DATE"
+  | "SINGLE_SELECT"
+  | "ITERATION";
+
+const CUSTOM_TYPES: readonly CustomFieldType[] = [
+  "TEXT",
+  "NUMBER",
+  "DATE",
+  "SINGLE_SELECT",
+  "ITERATION",
+];
+
+/** GitHub's ProjectV2SingleSelectFieldOptionColor. */
+type OptionColor =
+  | "BLUE"
+  | "GRAY"
+  | "GREEN"
+  | "ORANGE"
+  | "PINK"
+  | "PURPLE"
+  | "RED"
+  | "YELLOW";
+
+const COLORS: readonly OptionColor[] = [
+  "BLUE",
+  "GRAY",
+  "GREEN",
+  "ORANGE",
+  "PINK",
+  "PURPLE",
+  "RED",
+  "YELLOW",
+];
+
+/** A single select's option: its id is a string, GitHub's, stable through renames. */
+interface FieldOption {
+  readonly id: string;
+  readonly name: string;
+  readonly color: OptionColor;
+  readonly description: string;
+}
+
+/** One iteration of an iteration field: `startDate` is `YYYY-MM-DD`, `duration` in days. */
+interface FieldIteration {
+  readonly id: string;
+  readonly title: string;
+  readonly startDate: string;
+  readonly duration: number;
+}
+
+/** An iteration field's settings: weekday its iterations start (1 Monday … 7 Sunday), and their length. */
+interface IterationConfig {
+  readonly startDay: number;
+  readonly duration: number;
+  readonly iterations: readonly FieldIteration[];
+}
+
+interface FieldVal {
+  readonly fieldId: number;
+  readonly name: string;
+  readonly dataType: FieldType;
+  /** Its place in the field list, from 1. */
+  readonly position: number;
+  /** A single select's options, in order; [] for any other kind. */
+  readonly options: readonly FieldOption[];
+  /** An iteration field's settings; null for any other kind. */
+  readonly iteration: IterationConfig | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** A new field (POST /fields), GitHub's: a single select needs an option; an iteration its settings. */
+interface FieldCreate {
+  readonly name: string;
+  readonly dataType: CustomFieldType;
+  readonly options: readonly OptionSave[];
+  readonly iteration: IterationSave | null;
+}
+
+/** An option as a write gives it: with the id of one it keeps, or none for a new one. */
+interface OptionSave {
+  readonly id: string | null;
+  readonly name: string;
+  readonly color: OptionColor;
+  readonly description: string;
+}
+
+/** An iteration field's settings as a write gives them: `startDate` the first iteration's. */
+interface IterationSave {
+  readonly startDate: string;
+  readonly duration: number;
+  readonly iterations: readonly {
+    readonly id: string | null;
+    readonly title: string;
+    readonly startDate: string;
+    readonly duration: number;
+  }[];
+}
+
+/** A field changed (PATCH /fields/:id): its name, and a single select's options or an iteration's settings, replaced. */
+interface FieldPatch {
+  readonly name: string | null;
+  readonly options: readonly OptionSave[] | null;
+  readonly iteration: IterationSave | null;
+}
+
+/** An issue's or pull request's facts, copied into each item it is (ISSUES-DB.md). */
+interface ContentFacts {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+  readonly number: number;
+  readonly isPull: boolean;
+  readonly title: string;
+  readonly body: string;
+  readonly state: "open" | "closed";
+  readonly stateReason: string | null;
+  readonly merged: boolean;
+  readonly type: string | null;
+  readonly author: ProjectPerson | null;
+  readonly assignees: readonly ProjectPerson[];
+  readonly labels: readonly {
+    readonly name: string;
+    readonly color: string;
+    readonly description: string | null;
+  }[];
+  readonly milestone: {
+    readonly number: number;
+    readonly title: string;
+    readonly description: string | null;
+    readonly dueOn: number | null;
+    readonly state: "open" | "closed";
+  } | null;
+  readonly parent: number | null;
+  /** The parent's title as its Repo last told it (stale until this issue's next change); absent before 4b. */
+  readonly parentTitle?: string | null | undefined;
+  /** A draft pull request; absent before 4b, and false for an issue. */
+  readonly draft?: boolean | undefined;
+  readonly subIssues: { readonly total: number; readonly completed: number };
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly closedAt: number | null;
+}
+
+/** A draft's own content: it lives in the Project alone. */
+interface DraftFacts {
+  readonly title: string;
+  readonly body: string;
+  readonly assignees: readonly ProjectPerson[];
+}
+
+type ItemContent =
+  | { readonly type: "Issue" | "PullRequest"; readonly facts: ContentFacts }
+  | { readonly type: "DraftIssue"; readonly draft: DraftFacts };
+
+/** An item's value for one custom field. */
+type ItemValue =
+  | { readonly fieldId: number; readonly kind: "text"; readonly text: string }
+  | {
+      readonly fieldId: number;
+      readonly kind: "number";
+      readonly number: number;
+    }
+  | { readonly fieldId: number; readonly kind: "date"; readonly date: string }
+  | {
+      readonly fieldId: number;
+      readonly kind: "option";
+      readonly optionId: string;
+    }
+  | {
+      readonly fieldId: number;
+      readonly kind: "iteration";
+      readonly iterationId: string;
+    };
+
+interface ItemVal {
+  readonly itemId: number;
+  readonly content: ItemContent;
+  readonly creator: ProjectPerson;
+  /** Its order among the Project's items (GitHub's POSITION), ascending. */
+  readonly position: number;
+  readonly archivedAt: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly values: readonly ItemValue[];
+}
+
+/** One value set: a field and what it holds now, or null to clear it. */
+interface ValueSet {
+  readonly fieldId: number;
+  readonly value:
+    | { readonly text: string }
+    | { readonly number: number }
+    | { readonly date: string }
+    | { readonly optionId: string }
+    | { readonly iterationId: string }
+    /** REST's value, read by the field's kind: an option's or iteration's id, a date, text or a number. */
+    | { readonly raw: string | number }
+    | null;
+}
+
+/** PATCH /items/:id: values set, archived or not, and a draft's own title, body and assignees. */
+interface ItemPatch {
+  readonly values: readonly ValueSet[];
+  readonly archived: boolean | null;
+  readonly draft: {
+    readonly title: string | null;
+    readonly body: string | null;
+  } | null;
+  /**
+   * githost's web alone (a board's drop): a move in the same write as the values, after an item,
+   * or `after: null` for the top. GitHub's shapes never send it.
+   */
+  readonly position: { readonly after: number | null } | null;
+  /** githost's web alone: the item's `updatedAt` as the caller last read it; another is a 409. */
+  readonly expect: number | null;
+}
+
+/** PUT /items/:id/position. */
+interface ItemMove {
+  /** The item it goes after; null for the top. */
+  readonly after: number | null;
+  /** As ItemPatch's. */
+  readonly expect: number | null;
+}
+
+/**
+ * What a write changed, as it was before: each field it set, as a ValueSet that puts it back, and
+ * the item it came after (null at the top), so the web can offer Undo without a read.
+ */
+interface ItemBefore {
+  readonly values: readonly ValueSet[];
+  readonly after: number | null;
+}
+
+/** POST /items: an issue or pull request, by its repository and number, as the front resolved them. */
+interface ItemAdd {
+  readonly repoId: number;
+  readonly owner: string;
+  readonly repo: string;
+  readonly number: number;
+}
+
+/**
+ * PUT /items/facts: an item's issue or pull request as its Repo tells it changed (project-items-ops.ts),
+ * on repo's own claim S(repo, project-facts).
+ */
+interface FactsTold {
+  readonly repoId: number;
+  /** The repository's name now: the item keeps its owner's login as it had it. */
+  readonly repo: string;
+  readonly issue: Issues.Val;
+  readonly extras: ContentExtras;
+}
+
+/** What an item keeps of its content beside its issue: its Repo reads them locally as it tells. */
+interface ContentExtras {
+  /** Its parent's title; null for none. */
+  readonly parentTitle: string | null;
+  /** A draft pull request. */
+  readonly draft: boolean;
+}
+
+/** POST /project-items/:n's answer: the issue as the Repo has it, and its extras. */
+interface JoinAnswer {
+  readonly issue: Issues.Val;
+  readonly extras: ContentExtras;
+}
+
+/** An item's Status option, as its issue's Repo keeps it (project-items); null for none. */
+type ItemStatus = { readonly optionId: string; readonly name: string } | null;
+
+/** PUT /items/facts's answer: the item, and its Status after the workflows ran. */
+interface FactsAnswer {
+  readonly itemId: number;
+  readonly status: ItemStatus;
+}
+
+/** POST /drafts. */
+interface DraftAdd {
+  readonly title: string;
+  readonly body: string;
+}
+
+interface ProjectVal {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly ownerLogin: string;
+  readonly ownerType: "User" | "Organization";
+  readonly number: number;
+  readonly title: string;
+  readonly shortDescription: string | null;
+  readonly readme: string | null;
+  readonly public: boolean;
+  readonly closedAt: number | null;
+  readonly creator: ProjectPerson;
+  /** What an organization's members may do here (GitHub's base role); a person's Project has none. */
+  readonly baseRole: ProjectRole | "none";
+  /** The repository folder it's the board of, `<repoId>:<path>`; null for none. */
+  readonly folder: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** POST /: the Project as its owner's Tenant made it. */
+interface ProjectCreate {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly ownerLogin: string;
+  readonly ownerType: "User" | "Organization";
+  readonly number: number;
+  readonly title: string;
+  readonly creator: ProjectPerson;
+}
+
+/** PATCH /: what changes, GitHub's updateProjectV2; null leaves it. */
+interface ProjectPatch {
+  readonly title: string | null;
+  readonly shortDescription: string | null;
+  readonly readme: string | null;
+  readonly public: boolean | null;
+  readonly closed: boolean | null;
+}
+
+/** GET /: the Project and what the caller may do there. */
+interface ProjectView {
+  readonly project: ProjectVal;
+  readonly role: ProjectRole;
+  /** Its items not archived (GitHub's items totalCount), and its fields, counted. */
+  readonly items: number;
+  readonly fields: number;
+  /** Its fields, in order (≤ MAX_FIELDS): a front answers a Project's fields from this one call. */
+  readonly fieldVals: readonly FieldVal[];
+}
+
+/** GitHub's view layouts, as REST names them (GraphQL's TABLE_LAYOUT, BOARD_LAYOUT, ROADMAP_LAYOUT). */
+type ViewLayout = "table" | "board" | "roadmap";
+
+const LAYOUTS: readonly ViewLayout[] = ["table", "board", "roadmap"];
+
+type SortDirection = "asc" | "desc";
+
+/** A roadmap's marker line: an iteration field's iterations, the items' milestones, or a date field. */
+type RoadmapMarker =
+  | { readonly kind: "iteration"; readonly fieldId: number }
+  | { readonly kind: "milestone" }
+  | { readonly kind: "date"; readonly fieldId: number };
+
+type RoadmapZoom = "month" | "quarter" | "year";
+
+const ZOOMS: readonly RoadmapZoom[] = ["month", "quarter", "year"];
+
+/**
+ * A roadmap's settings, githost's own (roadmap-ux): GitHub keeps them but its API shows none. Its
+ * start and target date fields (date or iteration; null until chosen), its zoom and its markers.
+ */
+interface RoadmapSettings {
+  readonly startField: number | null;
+  readonly targetField: number | null;
+  readonly zoom: RoadmapZoom;
+  readonly markers: readonly RoadmapMarker[];
+}
+
+const ROADMAP_DEFAULT: RoadmapSettings = {
+  startField: null,
+  targetField: null,
+  zoom: "month",
+  markers: [],
+};
+
+/** A view's field sums (GitHub's View › Field sum, in group heads): number fields, and the count. */
+interface FieldSums {
+  readonly fields: readonly number[];
+  readonly count: boolean;
+}
+
+const SUMS_DEFAULT: FieldSums = { fields: [], count: false };
+
+/**
+ * A board's columns, githost's own (projects-ux; GitHub's advisory limits): a column's limit by
+ * option id, and the columns hidden ("none" for the "No <field>" column).
+ */
+interface ColumnSettings {
+  readonly limits: Readonly<Record<string, number>>;
+  readonly hidden: readonly string[];
+}
+
+const COLUMNS_DEFAULT: ColumnSettings = { limits: {}, hidden: [] };
+
+/** One sort: a field and its direction, applied in order. */
+interface ViewSort {
+  readonly fieldId: number;
+  readonly direction: SortDirection;
+}
+
+/** A Project's view (GitHub's ProjectV2View; REST's view). Field ids are the Project's fields'. */
+interface ViewVal {
+  readonly viewId: number;
+  /** Its number in the Project, from 1, never reused. */
+  readonly number: number;
+  readonly name: string;
+  readonly layout: ViewLayout;
+  /** GitHub's filter query, as written; null for none. */
+  readonly filter: string | null;
+  /** The fields it shows, in order (a roadmap shows none: GitHub's `visible_fields` isn't one's). */
+  readonly visibleFields: readonly number[];
+  readonly sortBy: readonly ViewSort[];
+  /** Its row grouping, at most one field. */
+  readonly groupBy: readonly number[];
+  /** A board's columns, at most one field. */
+  readonly verticalGroupBy: readonly number[];
+  /** githost's own, as GitHub keeps them unseen by its API: the field it's sliced by (any layout). */
+  readonly sliceBy: number | null;
+  readonly fieldSums: FieldSums;
+  readonly roadmap: RoadmapSettings;
+  readonly columns: ColumnSettings;
+  /** Its place among the views, ascending. */
+  readonly position: number;
+  readonly creator: ProjectPerson;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** POST /views, GitHub's body: `visibleFields` null for the layout's default fields. */
+interface ViewCreate {
+  readonly name: string;
+  readonly layout: ViewLayout;
+  readonly filter: string | null;
+  readonly visibleFields: readonly number[] | null;
+  readonly sortBy: readonly ViewSort[];
+  readonly groupBy: readonly number[];
+  readonly verticalGroupBy: readonly number[];
+}
+
+/** PATCH /views/:number: what changes; null leaves it. A `filter` of "" clears it. */
+interface ViewPatch {
+  readonly name: string | null;
+  readonly layout: ViewLayout | null;
+  readonly filter: string | null;
+  readonly visibleFields: readonly number[] | null;
+  readonly sortBy: readonly ViewSort[] | null;
+  readonly groupBy: readonly number[] | null;
+  readonly verticalGroupBy: readonly number[] | null;
+  /** `{field: null}` clears it; null leaves it. */
+  readonly sliceBy: { readonly field: number | null } | null;
+  readonly fieldSums: FieldSums | null;
+  readonly roadmap: RoadmapSettings | null;
+  readonly columns: ColumnSettings | null;
+}
+
+/** A view's routes' answer: the view, with the Project and its fields to shape it. */
+type FramedView = Framed & { readonly view: ViewVal };
+/** GET /views: every view, in order (≤ MAX_VIEWS). */
+type FramedViews = Framed & { readonly views: readonly ViewVal[] };
+
+/** The most views a Project has (GitHub's 50). */
+const MAX_VIEWS = 50;
+/** The longest view name and filter. */
+const MAX_VIEW_NAME = 256;
+const MAX_FILTER = 1024;
+
+// ---- the grid: a board's or a table's one read (GET /views/:n/grid) ----
+
+/** A grid's paging: the first answer's groups from `after`, or one cell's next page ("Load more"). */
+type GridPage =
+  | { readonly groups: { readonly after: string | null } }
+  | {
+      readonly cell: {
+        readonly group: string;
+        readonly column: string;
+        readonly after: string;
+      };
+    };
+
+/** The read's query: overrides of the saved view (unsaved changes ride the URL), and paging. */
+interface GridQuery {
+  /** null: the view's own. */
+  readonly filter: string | null;
+  readonly sortBy: readonly ViewSort[] | null;
+  /** [] turns the view's grouping off. */
+  readonly groupBy: readonly number[] | null;
+  readonly verticalGroupBy: readonly number[] | null;
+  /** 1..MAX_PER_CELL. */
+  readonly perCell: number;
+  readonly page: GridPage;
+  /** The slice value to show (a Slice value's key); null for every item. */
+  readonly slice: CellKey | null;
+}
+
+/** A group's or column's key: an option or iteration id, a value's, "none" for "No <field>", "all" ungrouped. */
+type CellKey = string;
+
+/** What a heading draws: an iteration's dates (and whether it's the current one), an assignee. */
+interface Heading {
+  readonly key: CellKey;
+  readonly name: string;
+  readonly color: OptionColor | null;
+  readonly description: string | null;
+  readonly person: ProjectPerson | null;
+  readonly iteration: {
+    readonly startDate: string;
+    readonly duration: number;
+    readonly current: boolean;
+  } | null;
+}
+
+interface GridColumn extends Heading {
+  /** The view's advisory limit (columns.limits); null for none. */
+  readonly limit: number | null;
+  /** Hidden by the view (columns.hidden): listed and counted, with no cell in any group. */
+  readonly hidden: boolean;
+  /** Its items across every group. */
+  readonly count: number;
+  /** Over its items across every group; null when the view sums nothing. */
+  readonly sums: Sums | null;
+}
+
+/** A view's field sums (field_sums) over some items: the count if asked, each number field's total. */
+interface Sums {
+  readonly count: number | null;
+  /** By field id (wire keys are strings). */
+  readonly fields: Readonly<Record<string, number>>;
+}
+
+/** GitHub's slice panel: the slice field's values, each with its items under the filter, "No <field>" first. */
+interface Slice {
+  readonly field: number;
+  /** The value this answer shows; null for every item. */
+  readonly applied: CellKey | null;
+  readonly values: readonly (Heading & { readonly count: number })[];
+}
+
+interface GridCell {
+  readonly column: CellKey;
+  /** Every item in the cell, not the page. */
+  readonly count: number;
+  readonly rows: readonly GridRow[];
+  readonly after: string | null;
+  /** The view's field sums over the cell's items (not the page); null when the view sums nothing. */
+  readonly sums: Sums | null;
+}
+
+interface GridGroup extends Heading {
+  readonly count: number;
+  /** One per shown column, in column order. */
+  readonly cells: readonly GridCell[];
+  /** Over the group's items, each once. */
+  readonly sums: Sums | null;
+}
+
+/** A card's or a row's content: enough to draw it without a second read. */
+interface GridRow {
+  readonly itemId: number;
+  readonly position: number;
+  readonly type: "Issue" | "PullRequest" | "DraftIssue";
+  readonly title: string;
+  readonly number: number | null;
+  readonly repo: { readonly owner: string; readonly name: string } | null;
+  /** null for a draft. */
+  readonly state: "open" | "closed" | null;
+  readonly stateReason: string | null;
+  readonly merged: boolean;
+  /** A draft pull request. */
+  readonly draft: boolean;
+  readonly issueType: string | null;
+  readonly assignees: readonly ProjectPerson[];
+  readonly labels: readonly { readonly name: string; readonly color: string }[];
+  /** `title` null until its Repo next tells it (the card says "Part of #n"). */
+  readonly parent: {
+    readonly number: number;
+    readonly title: string | null;
+  } | null;
+  readonly subIssues: { readonly total: number; readonly completed: number };
+  /** The facts' updatedAt: when its issue last changed (a draft's own). */
+  readonly updatedAt: number;
+  /** The item's own updatedAt, for a write's `expect`. */
+  readonly itemUpdatedAt: number;
+  /** Only the view's visible fields' values. */
+  readonly values: readonly ItemValue[];
+}
+
+/** A filter's part that didn't apply: the rest still did (GitHub marks it and shows results). */
+interface FilterError {
+  readonly qualifier: string;
+  readonly message: string;
+}
+
+/** A view's tab: every view of the Project, in order, comes with a grid. */
+interface ViewTab {
+  readonly number: number;
+  readonly name: string;
+  readonly layout: ViewLayout;
+}
+
+interface Grid {
+  readonly project: ProjectVal;
+  /** The caller's role, as GET / answers it: what the page offers (drag, Add item, Save). */
+  readonly role: ProjectRole;
+  /** The view tabs (≤ MAX_VIEWS), in order. */
+  readonly views: readonly ViewTab[];
+  /** The view as saved. */
+  readonly view: ViewVal;
+  /** What this answer used, overrides included. */
+  readonly applied: {
+    readonly filter: string | null;
+    readonly sortBy: readonly ViewSort[];
+    readonly groupBy: readonly number[];
+    readonly verticalGroupBy: readonly number[];
+  };
+  readonly filterErrors: readonly FilterError[];
+  /** False when a sort applies: the web keeps drags across columns, not reordering. */
+  readonly manualOrder: boolean;
+  readonly fields: readonly FieldVal[];
+  /** [{key: "all"}] for a table. */
+  readonly columns: readonly GridColumn[];
+  /** [{key: "all"}] ungrouped; "none" first. */
+  readonly groups: readonly GridGroup[];
+  readonly groupsAfter: string | null;
+  /** Groups past this page. */
+  readonly groupsMore: number;
+  /** Items the filter (and the slice) match, each once. */
+  readonly total: number;
+  /** The view's slice panel; null when it slices by nothing. */
+  readonly slice: Slice | null;
+}
+
+/** A roadmap bar's end: a date field's date, an iteration field's iteration (its days), or unset. */
+type RoadmapEnd =
+  | { readonly date: string }
+  | { readonly iteration: FieldIteration }
+  | null;
+
+/** A roadmap row: a grid row with its bar's ends, the dates its markers name, and its milestone. */
+interface RoadmapRow extends GridRow {
+  /** The view's start field's value; null unset (or no start field). */
+  readonly start: RoadmapEnd;
+  readonly target: RoadmapEnd;
+  /** Each date marker's field value, by field id (wire keys are strings). */
+  readonly dates: Readonly<Record<string, string | null>>;
+  /** `dueOn` YYYY-MM-DD. */
+  readonly milestone: {
+    readonly title: string;
+    readonly dueOn: string | null;
+  } | null;
+}
+
+interface RoadmapGroup extends Heading {
+  /** Every item in the group, not the page. */
+  readonly count: number;
+  /** The earliest start and the latest target over the whole group (YYYY-MM-DD); null when none has either. */
+  readonly span: {
+    readonly start: string | null;
+    readonly target: string | null;
+  } | null;
+  readonly rows: readonly RoadmapRow[];
+  /** The group's next page: GridQuery's `group` with column "all". */
+  readonly after: string | null;
+  /** Over the group's items, not its page. */
+  readonly sums: Sums | null;
+}
+
+/**
+ * GET /views/:n/roadmap's query: the grid's (verticalGroupBy unused; a group's next page is its cell
+ * "all"), with unsaved start and target fields (null: the view's), and the window the milestones are
+ * listed for (null: all). Every row comes whatever the window: GitHub's roadmap lists each item.
+ */
+interface RoadmapQuery extends GridQuery {
+  readonly startField: number | null;
+  readonly targetField: number | null;
+  /** YYYY-MM-DD, inclusive. */
+  readonly window: { readonly from: string; readonly to: string } | null;
+}
+
+/**
+ * A roadmap's one read (GET /views/:n/roadmap, GridQuery's overrides and paging): the grid's groups as
+ * bars, the iterations its start, target and markers name, and its items' milestones with due dates.
+ * The window and zoom are the web's: everything here is the view's, whatever the window.
+ */
+interface Roadmap extends Omit<Grid, "columns" | "groups" | "applied"> {
+  readonly applied: Grid["applied"] & {
+    readonly startField: number | null;
+    readonly targetField: number | null;
+  };
+  readonly groups: readonly RoadmapGroup[];
+  readonly iterations: readonly {
+    readonly fieldId: number;
+    readonly name: string;
+    readonly iterations: readonly FieldIteration[];
+  }[];
+  readonly milestones: readonly {
+    readonly title: string;
+    readonly dueOn: string;
+    readonly repo: string;
+  }[];
+}
+
+/** GET /views/:n/items (GitHub's view items): the filter applied, in the view's order, a page. */
+interface ViewItemsQuery {
+  readonly first: number;
+  readonly after: string | null;
+}
+
+/** The most items a cell's page holds, and the most groups a first answer holds. */
+const MAX_PER_CELL = 50;
+const MAX_GROUPS = 20;
+
+/** An item's place in a page: `<position>:<itemId>`, base64url, opaque to the caller (`after`). */
+function itemCursor(item: ItemVal): string {
+  return btoa(String(item.position) + ":" + String(item.itemId))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+/**
+ * What a field's or an item's route answers beside its own value: the Project and its fields, so a
+ * front shapes GitHub's answer (its URLs, an item's values by field) from the one call.
+ */
+interface Framed {
+  readonly project: ProjectVal;
+  readonly fields: readonly FieldVal[];
+}
+
+type FramedField = Framed & { readonly field: FieldVal };
+type FramedItem = Framed & { readonly item: ItemVal };
+/** A write's answer: the item now, and what it changed as it was (ItemBefore). */
+type ChangedItem = FramedItem & { readonly before: ItemBefore };
+type FramedItems = Framed & { readonly page: Page<ItemVal> };
+
+/** A page of a list: `after` the cursor of the last row shown; null at the end. */
+interface Page<T> {
+  readonly rows: readonly T[];
+  readonly total: number;
+  readonly after: string | null;
+}
+
+/** The most rows a page holds (GitHub's `first` and `per_page` ≤ 100). */
+const MAX_PAGE = 100;
+/** The most fields a Project has (GitHub's 50). */
+const MAX_FIELDS = 50;
+/** The most options a single select has. */
+const MAX_OPTIONS = 50;
+/** The most items a Project holds, archived included (GitHub's 50,000). */
+const MAX_ITEMS = 50_000;
+/** The longest title and body, GitHub's: an issue's. */
+const MAX_TITLE = 256;
+const MAX_BODY = 65_536;
+
+/** Which items a list shows. */
+type Archived = "no" | "yes" | "all";
+
+/** The binding as far as the client uses it, and the seal it acts with. */
+interface ProjectAccess {
+  readonly ProjectDomain: { getByName(name: string): DomainStub };
+  readonly token: string | undefined;
+}
+
+export type {
+  CellKey,
+  FilterError,
+  Grid,
+  GridCell,
+  GridColumn,
+  GridGroup,
+  GridPage,
+  GridQuery,
+  Roadmap,
+  RoadmapEnd,
+  RoadmapGroup,
+  RoadmapQuery,
+  RoadmapRow,
+  Slice,
+  Sums,
+  ViewTab,
+  GridRow,
+  Heading,
+  ViewItemsQuery,
+  ContentExtras,
+  JoinAnswer,
+  ColumnSettings,
+  FieldSums,
+  FramedView,
+  FramedViews,
+  RoadmapMarker,
+  RoadmapSettings,
+  RoadmapZoom,
+  SortDirection,
+  ViewCreate,
+  ViewLayout,
+  ViewPatch,
+  ViewSort,
+  ViewVal,
+  Archived,
+  ContentFacts,
+  FactsAnswer,
+  FactsTold,
+  ItemStatus,
+  CustomFieldType,
+  DraftAdd,
+  DraftFacts,
+  FieldCreate,
+  FieldIteration,
+  FieldOption,
+  FieldPatch,
+  FieldType,
+  FieldVal,
+  Framed,
+  FramedField,
+  ChangedItem,
+  FramedItem,
+  FramedItems,
+  ItemAdd,
+  ItemContent,
+  ItemBefore,
+  ItemMove,
+  ItemPatch,
+  ItemVal,
+  ItemValue,
+  IterationConfig,
+  IterationSave,
+  OptionColor,
+  OptionSave,
+  Page,
+  ProjectAccess,
+  ProjectCreate,
+  ProjectPatch,
+  ProjectPerson,
+  ProjectRole,
+  ProjectStanding,
+  ProjectVal,
+  ProjectView,
+  ValueSet,
+};
+export {
+  MAX_GROUPS,
+  MAX_PER_CELL,
+  COLUMNS_DEFAULT,
+  LAYOUTS,
+  MAX_FILTER,
+  MAX_VIEW_NAME,
+  MAX_VIEWS,
+  ROADMAP_DEFAULT,
+  SUMS_DEFAULT,
+  ZOOMS,
+  itemCursor,
+  COLORS,
+  CUSTOM_TYPES,
+  MAX_BODY,
+  MAX_FIELDS,
+  MAX_ITEMS,
+  MAX_OPTIONS,
+  MAX_PAGE,
+  MAX_TITLE,
+  ROLE_RANK,
+  projectName,
+};

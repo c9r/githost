@@ -18,6 +18,7 @@ describe("POST /api/orgs", () => {
         fullName: "Octo Labs",
         bio: "Restored",
         baseRole: "write",
+        owners: [],
       },
     });
     expect([r.status, r.body]).toEqual([
@@ -65,10 +66,23 @@ describe("POST /api/orgs", () => {
     const w = fakeWorld();
     const r = await call(w, "POST", "/api/orgs", {
       auth: "Bearer " + w.accounts.admin.token,
-      body: { name: "octo-labs" },
+      body: { name: "octo-labs", owners: [] },
     });
     expect(r.status).toBe(201);
     expect(w.sent.at(-1)?.body).toEqual({ base: "read" });
+  });
+
+  it("makes an administrator the owner of the organization they create, unless they say no one is", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/orgs", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { login: "acme" },
+    });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ owners: ["mona"], baseRole: "read" });
+    expect(
+      w.sent.find((s) => s.path === "/service/accounts")?.body,
+    ).toMatchObject({ ownerless: false });
   });
 
   it("makes a person's organization theirs, whatever owners says; the Tenant's own base role needs no call", async () => {

@@ -27,6 +27,7 @@ import ReviewThread from "../../../../../components/collab/ReviewThread.astro";
 import { menuQuery, menusOf, withParam } from "../../../../../lib/paging";
 import Sidebar from "../../../../../components/collab/Sidebar.astro";
 import Locked from "../../../../../components/collab/Locked.astro";
+import SideSubscribe from "../../../../../components/collab/SideSubscribe.astro";
 import SideParticipants from "../../../../../components/collab/SideParticipants.astro";
 import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
@@ -428,6 +429,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
           )}
         </section>
         <SideParticipants people={[pull.user, ...comments.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)]} author={pull.user.login} owners={owners} />
+        <SideSubscribe slot="end" subscription={page.viewer.subscription} noun="pull request" action={here} />
       </Sidebar>
     </div>
   </div>

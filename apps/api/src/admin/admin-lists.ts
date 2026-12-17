@@ -2,8 +2,8 @@
 // both; program tests/parity/engine.ts E-6..E-8, E-27):
 // - `GET /api/admin/repos?limit=&after=`: every ready repository, `[{name, full_name, id,
 //   createdAt}]`, by id;
-// - `GET /api/admin/export/accounts?limit=&after=`: every person and organization, `[{name, id,
-//   type, revoked, createdAt}]`, by login.
+// - `GET /api/admin/export/accounts?limit=&after=`: every person and organization, and every live
+//   owned agent as "owner/name" with type "Bot", `[{name, id, type, revoked, createdAt}]`, by login.
 // A full page links the next (`Link: <…>; rel="next"`), as main's did. Administrators only: a person
 // on their own full credential (adminCaller) whom auth says is one (siteAdmin), so no token is ever
 // an administrator here and main's narrowing of the list to a token's repositories (E-8) has
@@ -20,6 +20,8 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import type { Bindings } from "../cloudflare.ts";
 import { siteAdmin, type AdminCall } from "./admin-ops.ts";
+import { recordBackupExport } from "./export-token.ts";
+import { isExportCaller } from "./instance-export.ts";
 
 /** A page's most, and what a missing or 0 `limit` asks for: main's PAGE. */
 const PAGE = 500;
@@ -86,8 +88,20 @@ async function getInstanceRepos(call: AdminCall): Promise<Response> {
  * @route GET /api/admin/export/accounts
  */
 async function getAccountsExport(call: AdminCall): Promise<Response> {
-  await siteAdmin(call);
+  const { caller, req } = await siteAdmin(call);
   const url = new URL(call.request.url);
+  // A backup token's export of the accounts (program#375), recorded once, at its first page (1).
+  if (
+    isExportCaller(caller) &&
+    caller.token !== undefined &&
+    (url.searchParams.get("after") ?? "") === ""
+  )
+    await recordBackupExport(
+      call.env,
+      { adminId: caller.principal.id, token: caller.token },
+      null,
+      req,
+    );
   const page = await exportAccounts(
     directory(call.env),
     url.searchParams.get("after") ?? "",

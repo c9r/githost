@@ -2,11 +2,13 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/stop/0001-initial.sql";
+import migration0002 from "../../migrations/stop/0002-why.sql";
 import type * as Stop from "./stop.ts";
 
 /** The stop aspect's migrations, spread into the Domain's list. Append only. */
 const stopMigrations: readonly Migration[] = [
   { aspect: "stop", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "stop", version: 2, name: "why", sql: migration0002 },
 ];
 
 type MarkRow = {
@@ -14,13 +16,14 @@ type MarkRow = {
   byId: number;
   byLogin: string;
   rank: Stop.Rank;
+  why: string;
 };
 
 /** The agent's stop, if one stands. */
 function selectMark(sql: SqlStorage, accountId: number): Stop.Mark | undefined {
   const row = sql
     .exec<MarkRow>(
-      "SELECT at, byId, byLogin, rank FROM StopMark WHERE accountId = ? AND lifted IS NULL",
+      "SELECT at, byId, byLogin, rank, why FROM StopMark WHERE accountId = ? AND lifted IS NULL",
       accountId,
     )
     .toArray()[0];
@@ -29,6 +32,7 @@ function selectMark(sql: SqlStorage, accountId: number): Stop.Mark | undefined {
     : {
         at: row.at,
         by: { id: row.byId, login: row.byLogin, rank: row.rank },
+        why: row.why,
       };
 }
 
@@ -36,14 +40,16 @@ function selectMark(sql: SqlStorage, accountId: number): Stop.Mark | undefined {
 function putMark(sql: SqlStorage, accountId: number, mark: Stop.Mark): void {
   sql
     .exec(
-      "INSERT INTO StopMark (accountId, at, byId, byLogin, rank, lifted) VALUES (?, ?, ?, ?, ?, NULL) " +
+      "INSERT INTO StopMark (accountId, at, byId, byLogin, rank, why, lifted) VALUES (?, ?, ?, ?, ?, ?, NULL) " +
         "ON CONFLICT (accountId) DO UPDATE SET at = excluded.at, byId = excluded.byId, " +
-        "byLogin = excluded.byLogin, rank = excluded.rank, lifted = NULL RETURNING accountId",
+        "byLogin = excluded.byLogin, rank = excluded.rank, why = excluded.why, lifted = NULL " +
+        "RETURNING accountId",
       accountId,
       mark.at,
       mark.by.id,
       mark.by.login,
       mark.by.rank,
+      mark.why,
     )
     .one();
 }

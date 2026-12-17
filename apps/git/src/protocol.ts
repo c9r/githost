@@ -131,17 +131,26 @@ export function infoRefsBody(
   });
 }
 
-/** A v2 ls-refs answer. */
+/**
+ * A v2 ls-refs answer. crates/wire finds HEAD's target among the refs it's given, which a
+ * ref-prefix has already narrowed: `git fetch origin HEAD` asks `ref-prefix HEAD` alone, so the
+ * branch HEAD names isn't among them, and HEAD went unanswered ("couldn't find remote ref HEAD").
+ * The target goes in too; wire lists only the refs the prefixes want, so it shows only as HEAD.
+ */
 export function lsRefsBody(args: string[], r: RefsResult): Uint8Array {
-  return lsRefs({
-    refs: r.refs.map((x) => ({
-      name: x.name,
-      oid: x.oid,
-      peeled: x.peeled ?? null,
-    })),
-    head: headOf(r),
-    args,
-  });
+  const refs = r.refs.map((x) => ({
+    name: x.name,
+    oid: x.oid,
+    peeled: x.peeled ?? null,
+  }));
+  const head = headOf(r);
+  if (
+    head !== null &&
+    r.head.oid !== null &&
+    !refs.some((x) => x.name === head)
+  )
+    refs.push({ name: head, oid: r.head.oid, peeled: null });
+  return lsRefs({ refs, head, args });
 }
 
 // ---- upload-pack ----
@@ -239,6 +248,81 @@ function engineMax(band: 0 | 1 | 2): number {
   return band === 2 ? 65515 : band === 1 ? 995 : 0;
 }
 
+/** repo's answer broke its own format: a bug to surface, never a cut to retry. */
+export class MalformedAnswer extends Error {}
+
+/** An empty band-1 packet: zero pack bytes, which git's demuxer takes as a keepalive. */
+const KEEPALIVE = new Uint8Array([0x30, 0x30, 0x30, 0x35, 0x01]);
+
+/** v2's packfile section header, as a pkt-line. */
+const PACKFILE = pkt("packfile\n");
+
+function endsWith(bytes: Uint8Array, tail: Uint8Array): boolean {
+  if (bytes.byteLength < tail.byteLength) return false;
+  const from = bytes.byteLength - tail.byteLength;
+  return tail.every((b, i) => bytes[from + i] === b);
+}
+
+/** How long git may hear nothing inside the packfile section before it's sent a keepalive. */
+export const KEEPALIVE_MS = 5_000;
+
+/** A wait that can be called off: KEEPALIVE_MS of quiet, or a test's own. */
+export type Quiet = () => { done: Promise<void>; cancel(): void };
+
+const quietFor =
+  (ms: number): Quiet =>
+  () => {
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const done = new Promise<void>((r) => {
+      id = setTimeout(r, ms);
+    });
+    return {
+      done,
+      cancel: () => {
+        if (id !== undefined) clearTimeout(id);
+      },
+    };
+  };
+
+const QUIET: unique symbol = Symbol("quiet");
+
+/**
+ * One read at a time, raced against a quiet spell when `keep` says git is listening for keepalives:
+ * the quiet wins, and the read stays pending, taken up by the next call, so nothing read is lost.
+ */
+function patient<T>(
+  quiet: Quiet,
+): (start: () => Promise<T>, keep: boolean) => Promise<T | typeof QUIET> {
+  let pending: Promise<T> | undefined;
+  return async (start, keep) => {
+    if (pending === undefined) {
+      pending = start();
+      // Awaited by a later call: a rejection meanwhile isn't an unhandled one.
+      pending.catch(() => undefined);
+    }
+    const read = pending;
+    if (!keep) {
+      pending = undefined;
+      return await read;
+    }
+    const wait = quiet();
+    try {
+      const won = await Promise.race([
+        read.then((value) => ({ value })),
+        wait.done.then((): typeof QUIET => QUIET),
+      ]);
+      if (won === QUIET) return QUIET;
+      pending = undefined;
+      return won.value;
+    } catch (error) {
+      pending = undefined;
+      throw error;
+    } finally {
+      wait.cancel();
+    }
+  };
+}
+
 /**
  * /git/fetch's answer (NDJSON head lines, then bytes) as the client reads it. A refusal can only be
  * the first line, and index.ts reads that one before choosing a status, so here it's an error.
@@ -246,7 +330,13 @@ function engineMax(band: 0 | 1 | 2): number {
 export function renderFetch(
   answer: Framed,
   call: { v2: boolean; caps: readonly string[]; done: boolean; max: number },
+  quiet: Quiet = quietFor(KEEPALIVE_MS),
 ): ReadableStream<Uint8Array> {
+  // Inside the packfile section with a sideband, KEEPALIVE_MS of nothing from repo is git's keepalive
+  // (upload-pack's uploadpack.keepAlive): through a long count with progress off, and between a big
+  // pack's parts, which the engine stores one at a time, 30 s and more apart on a delta-heavy stretch.
+  const reads = patient<Uint8Array | null>(quiet);
+  const lines = patient<FetchLine | null>(quiet);
   const progress = !call.caps.includes("no-progress");
   let max = call.max;
   let pack = false;
@@ -255,6 +345,13 @@ export function renderFetch(
   let relayed = 0;
   // Whether the packfile section has begun: what follows the negotiation is sideband, not pkt-lines.
   let sectioned = false;
+  // Whether the engine's own framed bytes have gone to git: past them, only its framing can say anything.
+  let engined = false;
+  // Whether git has been told its pack is coming (v2's `packfile` header, v0's sideband after the
+  // last ACK or NAK): only then is an empty band-1 packet a keepalive, and not a protocol error. A
+  // round that ends at its NAK (no `done`, nothing common) never says so, and gets none.
+  let opened = false;
+  const inSection = (): boolean => opened && max > 0;
   /** The pack broke after it started: said on band 3, git prints why and stops. */
   const cutShort = (
     c: { enqueue(chunk: Uint8Array): void; close(): void },
@@ -280,7 +377,9 @@ export function renderFetch(
           if (pack) {
             let chunk: Uint8Array | null;
             try {
-              chunk = await answer.read();
+              const got = await reads(() => answer.read(), inSection());
+              if (got === QUIET) return c.enqueue(KEEPALIVE);
+              chunk = got;
             } catch (error) {
               // The pack broke after it started (the engine stopped, its connection dropped). Said on
               // band 3, git prints why and stops, where a bare end is "early EOF" or "bad pack header".
@@ -309,8 +408,35 @@ export function renderFetch(
             }
             return c.enqueue(sideband(chunk, max));
           }
-          const line = await answer.line(isFetchLine);
-          if (line === null) return c.close();
+          let line: FetchLine | null;
+          try {
+            const got = await lines(
+              () => answer.line(isFetchLine),
+              inSection(),
+            );
+            if (got === QUIET) return c.enqueue(KEEPALIVE);
+            line = got;
+          } catch (error) {
+            // The answer broke before its pack began (a deploy resetting the object that relays it, a
+            // dropped connection). Unsaid, git reads the bare end as "bad pack header" or "early EOF".
+            const why = error instanceof Error ? error.message : String(error);
+            // Past the engine's bytes, which opened the packfile section on its sideband, as inside
+            // repo's own section: band 3, git prints why.
+            if (inSection()) return cutShort(c, why);
+            if (sectioned || engined || error instanceof MalformedAnswer)
+              throw error;
+            c.enqueue(
+              pkt(
+                `ERR githost: the answer was cut short (${oneLine(why)}); fetch again\n`,
+              ),
+            );
+            return c.close();
+          }
+          if (line === null) {
+            // Inside the packfile section with no pack yet: the answer ended early, which no error said.
+            if (inSection()) return cutShort(c, "it ended before the pack");
+            return c.close();
+          }
           if ("refused" in line || "error" in line) {
             const text = "refused" in line ? line.message : line.error;
             // Inside the packfile section (a clone that waited for its pack), git reads sideband
@@ -322,6 +448,12 @@ export function renderFetch(
             return c.close();
           }
           if ("progress" in line) {
+            // Inside the packfile section, an empty line, or any line to a client that asked for no
+            // progress, is git's own keepalive (upload-pack's uploadpack.keepAlive): an empty band-1
+            // packet, so a long count with nothing said isn't a response idle to every hop between.
+            // Never before the section, where git reads pkt-lines and a band byte is an error.
+            if (inSection() && (!progress || line.progress === ""))
+              return c.enqueue(KEEPALIVE);
             if (progress && max > 0)
               return c.enqueue(sideband(encoder.encode(line.progress), max, 2));
             continue;
@@ -337,11 +469,17 @@ export function renderFetch(
             c.enqueue(n.lines);
             if (!n.pack) return c.close();
             sectioned = true;
+            opened = true;
             return;
           }
           if ("engine" in line) {
             max = engineMax(line.engine.sideband);
-            return c.enqueue(await answer.bytes(line.engine.bytes));
+            engined = true;
+            const bytes = await answer.bytes(line.engine.bytes);
+            // The engine's v2 lines end with the header when a pack follows; its v0 lines are
+            // followed by the pack itself, on a sideband, only when one does.
+            opened = call.v2 ? endsWith(bytes, PACKFILE) : max > 0;
+            return c.enqueue(bytes);
           }
           pack = true;
           expected = line.bytes ?? null;
@@ -652,13 +790,15 @@ export class Framed {
         if (text === "") continue;
         const v: unknown = JSON.parse(text);
         if (!is(v))
-          throw new Error(
+          throw new MalformedAnswer(
             `repo answered an unexpected line: ${text.slice(0, 200)}`,
           );
         return v;
       }
       if (this.buf.length > MAX_LINE)
-        throw new Error(`repo answered a line over ${MAX_LINE} bytes`);
+        throw new MalformedAnswer(
+          `repo answered a line over ${MAX_LINE} bytes`,
+        );
       if (!(await this.more())) {
         if (this.buf.length === 0) return null;
         throw new Error("repo's answer ended inside a line");
@@ -678,13 +818,15 @@ export class Framed {
         }
         const v: unknown = JSON.parse(text);
         if (!is(v))
-          throw new Error(
+          throw new MalformedAnswer(
             `repo answered an unexpected line: ${text.slice(0, 200)}`,
           );
         return v;
       }
       if (this.buf.length > MAX_LINE)
-        throw new Error(`repo answered a line over ${MAX_LINE} bytes`);
+        throw new MalformedAnswer(
+          `repo answered a line over ${MAX_LINE} bytes`,
+        );
       if (!(await this.more())) {
         if (this.buf.length === 0) return null;
         throw new Error("repo's answer ended inside a line");

@@ -39,16 +39,17 @@ branch isn't on the default branch yet.
 
 The Overview tab itself is described in [Overview](../using/overview.md).
 
-Each project has an overview of its own, under the repository's **Projects** tab: what waits for you,
-its status, what's been decided, its plan, the issues being worked in board order, and the latest
+Each project has an overview of its own, under the repository's **Projects** tab: the issues assigned to you,
+its status, its plan, the issues being worked in board order, and the latest
 changes and notes.
 
-![A project's overview: its status, decisions, plan and the work in hand](../shots/project.webp)
+![A project's overview: its status, plan and the work in hand](../shots/project.webp)
 
-**For you.** Lines under a heading "For you" in any status or plan file (at any level), up to
-the next heading of the same or a higher level, show on the Overview tab to the repository's administrators. It's how a
-program asks a person for something without a separate channel: write the ask in the file, and
-when it's answered, delete the line. The list is what the files say, never guessed.
+**Open questions.** A question for a person is an open issue, labeled `question` if you like, that
+mentions them; a pull request whose review they should give requests it. githost reads no special
+section of a status or plan for asks: the issue, the mention and the review request reach the
+person through their notifications, as on GitHub, and whoever asked carries on with their best
+guess until the answer comes.
 
 ## A worked example
 
@@ -69,14 +70,6 @@ REST ids that match GraphQL's.
 
 Its first line is its status line on the Overview tab. Its workers have retired, and the status
 says where each one's handover is, so a successor starts from the notebooks, not from nothing.
-
-The root status of the same program has a "For you" section the owner reads first:
-
-```markdown
-## For you
-- **Your live view** runs from one terminal command (projects/selfhost/tools/dogfood.sh); the
-  Overview tab, on main since 2cd11594, reaches it with the next release.
-```
 
 The docs project's plan, which this guide was written from, opens with its goal and then its
 decisions, each with its reason:

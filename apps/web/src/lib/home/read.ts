@@ -33,7 +33,6 @@ import {
   type DecisionEntry,
 } from "../inbox/read";
 import { issuePath, pullPath, runPath } from "../format";
-import { decisionPath } from "../record";
 import { onRepo, people, type People } from "../repo/collab";
 import {
   readReviews,
@@ -101,7 +100,12 @@ export async function readHome(s: Services): Promise<Home> {
     (e) =>
       e.pull !== null && !e.pull.draft && e.pull.mergeable === "conflicting",
   ).length;
-  const askedIn = [...new Set(decisions.decisions.map((d) => d.repoId))];
+  // The cards Home shows: a decision file's isn't one (cardOf).
+  const held = decisions.decisions.flatMap((entry) => {
+    const card = cardOf(entry);
+    return card === null ? [] : [{ entry, card }];
+  });
+  const askedIn = [...new Set(held.map(({ entry }) => entry.repoId))];
   const after =
     2 +
     (askedIn.length > 0 ? 1 : 0) +
@@ -116,17 +120,13 @@ export async function readHome(s: Services): Promise<Home> {
   // Which of the decisions' repositories the viewer reads now: the Inbox keeps a card after its
   // reader loses the repository (or it's deleted), and the card must not say what's asked there.
   const reading = readableRepos(s, askedIn);
-  const held = decisions.decisions.map((entry) => ({
-    entry,
-    card: cardOf(entry),
-  }));
   const [who, repo, readable] = await Promise.all([
     people(s, [
       ...reviewIds(reviews.reviews),
       ...eventIds(kept),
       // A held decision names its asker by id alone.
       ...held.flatMap(({ card }) => {
-        const by = card === null ? null : card.askedBy;
+        const by = card.askedBy;
         return by !== null && by.accountId !== null && by.login === null
           ? [by.accountId]
           : [];
@@ -135,7 +135,7 @@ export async function readHome(s: Services): Promise<Home> {
     repoNames(s, [
       ...reviews.reviews.map((e) => e.repoId),
       ...kept.map((e) => e.repoId),
-      ...decisions.decisions.map((d) => d.repoId),
+      ...askedIn,
     ]),
     reading,
   ]);
@@ -157,7 +157,7 @@ export async function readHome(s: Services): Promise<Home> {
       shownHeld,
       who,
       repo,
-      decisions.total - (held.length - shownHeld.length),
+      decisions.total - (decisions.decisions.length - shownHeld.length),
     ),
     events: eventRows(kept, who, repo),
     seen,
@@ -245,13 +245,11 @@ export async function firstRunOf(
   );
 }
 
-/** Where a decision is decided: a file's page, or the pull request, issue or run it's about. */
+/** Where a decision is decided: the pull request, issue or run it's about. */
 export function decisionHref(
   repo: string,
-  path: string,
   subject: DecisionCard["subject"],
 ): string {
-  if (subject === null) return decisionPath(repo, path);
   if (subject.kind === "pull") return pullPath(repo, subject.number);
   if (subject.kind === "issue") return issuePath(repo, subject.number);
   return runPath(repo, subject.number);
@@ -259,14 +257,14 @@ export function decisionHref(
 
 /** The decisions asked of the viewer as Home's cards; those it can't show aren't counted. */
 function askedOf(
-  held: readonly { entry: DecisionEntry; card: DecisionCard | null }[],
+  held: readonly { entry: DecisionEntry; card: DecisionCard }[],
   who: People,
   repo: RepoNames,
   total: number,
 ): AskedDecisions {
   const items = held.flatMap(({ entry, card }) => {
     const where = repo(entry.repoId);
-    if (card === null || where === undefined) return [];
+    if (where === undefined) return [];
     const by = card.askedBy;
     const named =
       by === null
@@ -281,7 +279,7 @@ function askedOf(
       {
         repo: where,
         path: entry.path,
-        page: decisionHref(where, entry.path, card.subject),
+        page: decisionHref(where, card.subject),
         project: card.project,
         title: card.title,
         for: [],

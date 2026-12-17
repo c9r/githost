@@ -140,6 +140,13 @@ export async function searchIssues(
   const only = repoId ?? named.repoId;
   if (repoId !== null && named.repoId !== null && repoId !== named.repoId)
     return { page: none, next: null, unknown: [] };
+  // parent-issue: and repo: name one repository, or nothing matches.
+  if (
+    q.parent !== null &&
+    q.repo !== null &&
+    q.parent.repo.toLowerCase() !== q.repo.toLowerCase()
+  )
+    return { page: none, next: null, unknown: [] };
   const found = await reviewsPage(s, {
     filter: q.filter,
     state: q.state,
@@ -156,6 +163,11 @@ export async function searchIssues(
       involvesId: named.ids.involves,
       labels: q.labels.length > 0 ? q.labels : undefined,
       noLabel: q.noLabel ? true : undefined,
+      parent: q.parent?.number,
+      type: q.issueType ?? undefined,
+      hasParent: q.hasParent,
+      typed: q.typed,
+      subIssues: q.subIssues,
       merged: q.merged,
       draft: q.draft,
       comments: q.comments,

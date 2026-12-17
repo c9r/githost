@@ -1,0 +1,550 @@
+// The Project Domain's request bodies and queries, read into its contract's types (projects.ts)
+// without casts: a body that doesn't fit is a 400 `contract`. The fronts turn GitHub's shapes into
+// these; what GitHub would answer 422 for (a blank title, an unknown option) the ops decide.
+import { HttpError } from "@githost/lib/http-error";
+import type * as Issues from "../issues/issues.ts";
+import * as Projects from "./projects.ts";
+
+type Json = Readonly<Record<string, unknown>>;
+
+const contract = (message: string): never => {
+  throw new HttpError({ status: 400, type: "contract", message });
+};
+
+const isObject = (v: unknown): v is Json =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+function str(v: unknown, name: string): string {
+  return typeof v === "string" ? v : contract(name + " must be a string");
+}
+
+function strOrNull(v: unknown, name: string): string | null {
+  return v === undefined || v === null ? null : str(v, name);
+}
+
+function boolOrNull(v: unknown, name: string): boolean | null {
+  if (v === undefined || v === null) return null;
+  return typeof v === "boolean" ? v : contract(name + " must be true or false");
+}
+
+function id(v: unknown, name: string): number {
+  return isId(v) ? v : contract(name + " must be an id");
+}
+
+function person(v: unknown): Projects.ProjectPerson {
+  if (!isObject(v)) return contract("creator must be an object");
+  const t = v["type"];
+  if (t !== "User" && t !== "Organization" && t !== "Bot")
+    return contract("creator.type must be User, Organization or Bot");
+  return {
+    id: id(v["id"], "creator.id"),
+    login: str(v["login"], "creator.login"),
+    type: t,
+  };
+}
+
+function parseCreate(b: Json): Projects.ProjectCreate {
+  const ownerType = b["ownerType"];
+  if (ownerType !== "User" && ownerType !== "Organization")
+    return contract("ownerType must be User or Organization");
+  return {
+    id: id(b["id"], "id"),
+    ownerId: id(b["ownerId"], "ownerId"),
+    ownerLogin: str(b["ownerLogin"], "ownerLogin"),
+    ownerType,
+    number: id(b["number"], "number"),
+    title: str(b["title"], "title"),
+    creator: person(b["creator"]),
+  };
+}
+
+function parsePatch(b: Json): Projects.ProjectPatch {
+  return {
+    title: strOrNull(b["title"], "title"),
+    shortDescription: strOrNull(b["shortDescription"], "shortDescription"),
+    readme: strOrNull(b["readme"], "readme"),
+    public: boolOrNull(b["public"], "public"),
+    closed: boolOrNull(b["closed"], "closed"),
+  };
+}
+
+const COLORS = new Set<string>(Projects.COLORS);
+const CUSTOM = new Set<string>(Projects.CUSTOM_TYPES);
+
+function option(v: unknown): Projects.OptionSave {
+  if (!isObject(v)) return contract("an option must be an object");
+  const color = v["color"] ?? "GRAY";
+  if (typeof color !== "string" || !COLORS.has(color))
+    return contract(
+      "an option's color must be one of " + Projects.COLORS.join(", "),
+    );
+  return {
+    id: strOrNull(v["id"], "option id"),
+    name: str(v["name"], "option name"),
+    // Narrowed by the set of GitHub's colors just above.
+    color: color as Projects.OptionColor,
+    description: strOrNull(v["description"], "option description") ?? "",
+  };
+}
+
+function options(v: unknown): Projects.OptionSave[] | null {
+  if (v === undefined || v === null) return null;
+  return Array.isArray(v) ? v.map(option) : contract("options must be a list");
+}
+
+function iteration(v: unknown): Projects.IterationSave | null {
+  if (v === undefined || v === null) return null;
+  if (!isObject(v)) return contract("iteration must be an object");
+  const its = v["iterations"] ?? [];
+  if (!Array.isArray(its)) return contract("iterations must be a list");
+  const duration = v["duration"];
+  if (typeof duration !== "number")
+    return contract("duration must be a number");
+  return {
+    startDate: str(v["startDate"], "startDate"),
+    duration,
+    iterations: its.map((it: unknown) => {
+      if (!isObject(it)) return contract("an iteration must be an object");
+      const d = it["duration"];
+      if (typeof d !== "number")
+        return contract("an iteration's duration must be a number");
+      return {
+        id: strOrNull(it["id"], "iteration id"),
+        title: str(it["title"], "iteration title"),
+        startDate: str(it["startDate"], "iteration startDate"),
+        duration: d,
+      };
+    }),
+  };
+}
+
+function parseFieldCreate(b: Json): Projects.FieldCreate {
+  const dataType = b["dataType"];
+  if (typeof dataType !== "string" || !CUSTOM.has(dataType))
+    return contract(
+      "dataType must be one of " + Projects.CUSTOM_TYPES.join(", "),
+    );
+  return {
+    name: str(b["name"], "name"),
+    // Narrowed by the set of creatable types just above.
+    dataType: dataType as Projects.CustomFieldType,
+    options: options(b["options"]) ?? [],
+    iteration: iteration(b["iteration"]),
+  };
+}
+
+function parseFieldPatch(b: Json): Projects.FieldPatch {
+  return {
+    name: strOrNull(b["name"], "name"),
+    options: options(b["options"]),
+    iteration: iteration(b["iteration"]),
+  };
+}
+
+function parseItemsQuery(url: URL): {
+  archived: Projects.Archived;
+  first: number;
+  after: string | undefined;
+} {
+  const a = url.searchParams.get("archived") ?? "no";
+  if (a !== "no" && a !== "yes" && a !== "all")
+    return contract("archived must be no, yes or all");
+  const f = url.searchParams.get("first");
+  const first = f === null ? 30 : Number(f);
+  if (!Number.isSafeInteger(first) || first < 0)
+    return contract("first must be a count");
+  return {
+    archived: a,
+    first,
+    after: url.searchParams.get("after") ?? undefined,
+  };
+}
+
+function parseItemAdd(b: Json): Projects.ItemAdd {
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    owner: str(b["owner"], "owner"),
+    repo: str(b["repo"], "repo"),
+    number: id(b["number"], "number"),
+  };
+}
+
+/**
+ * An issue as its Repo sent it (Issues.Val, as IssuesClient.get reads one): the facts an item copies
+ * checked here; the rest is the Repo's own JSON, on repo's own signed claim.
+ */
+function isIssueVal(v: unknown): v is Issues.Val {
+  return (
+    isObject(v) &&
+    isId(v["number"]) &&
+    typeof v["isPull"] === "boolean" &&
+    typeof v["title"] === "string" &&
+    typeof v["body"] === "string" &&
+    (v["state"] === "open" || v["state"] === "closed") &&
+    Array.isArray(v["labels"]) &&
+    Array.isArray(v["assignees"]) &&
+    isObject(v["author"]) &&
+    isObject(v["subIssues"]) &&
+    typeof v["createdAt"] === "number" &&
+    typeof v["updatedAt"] === "number"
+  );
+}
+
+/** PUT /folder: a repository and a folder in it (its Repo checks the folder's form). */
+function parseFolder(b: Json): {
+  readonly repoId: number;
+  readonly path: string;
+} {
+  // As its Repo keeps it: no slash at either end (the Repo refuses what isn't a folder).
+  const path = str(b["path"], "path").replace(/^\/+|\/+$/g, "");
+  return { repoId: id(b["repoId"], "repoId"), path };
+}
+
+/** PUT /items/facts, from an item's Repo (project-items-ops.ts). */
+/** An item's extras; a Repo from before them sends none, read as none. */
+function extrasOf(v: unknown): Projects.ContentExtras {
+  if (v === undefined) return { parentTitle: null, draft: false };
+  if (!isObject(v)) return contract("extras must be an object");
+  return {
+    parentTitle: strOrNull(v["parentTitle"], "extras.parentTitle"),
+    draft: boolOrNull(v["draft"], "extras.draft") ?? false,
+  };
+}
+
+function parseFactsTold(b: Json): Projects.FactsTold {
+  const issue = b["issue"];
+  if (!isIssueVal(issue)) return contract("issue must be an issue");
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    repo: str(b["repo"], "repo"),
+    issue,
+    extras: extrasOf(b["extras"]),
+  };
+}
+
+function parseDraftAdd(b: Json): Projects.DraftAdd {
+  return {
+    title: str(b["title"], "title"),
+    body: strOrNull(b["body"], "body") ?? "",
+  };
+}
+
+function value(v: unknown): Projects.ValueSet["value"] {
+  if (v === null) return null;
+  if (!isObject(v)) return contract("a value must be an object or null");
+  const [k, x] = Object.entries(v)[0] ?? [];
+  if (Object.keys(v).length !== 1) return contract("a value names one kind");
+  switch (k) {
+    case "text":
+      return { text: str(x, "text") };
+    case "date":
+      return { date: str(x, "date") };
+    case "optionId":
+      return { optionId: str(x, "optionId") };
+    case "iterationId":
+      return { iterationId: str(x, "iterationId") };
+    case "number":
+      return typeof x === "number"
+        ? { number: x }
+        : contract("number must be a number");
+    case "raw":
+      return typeof x === "string" || typeof x === "number"
+        ? { raw: x }
+        : contract("raw must be a string or a number");
+    default:
+      return contract(
+        "a value is text, number, date, optionId, iterationId or raw",
+      );
+  }
+}
+
+/** githost's web's `expect`: an item's updatedAt, or null. */
+function expectOf(v: unknown): number | null {
+  if (v === undefined || v === null) return null;
+  return typeof v === "number" && Number.isSafeInteger(v)
+    ? v
+    : contract("expect must be an updatedAt");
+}
+
+const afterOf = (v: unknown): number | null =>
+  v === null || v === undefined ? null : id(v, "after");
+
+function parseItemPatch(b: Json): Projects.ItemPatch {
+  const vs = b["values"] ?? [];
+  if (!Array.isArray(vs) || vs.length > 50)
+    return contract("values must be a list of at most 50");
+  const draft = b["draft"];
+  if (draft !== undefined && draft !== null && !isObject(draft))
+    return contract("draft must be an object");
+  return {
+    values: vs.map((v: unknown) => {
+      if (!isObject(v)) return contract("each value must be an object");
+      return { fieldId: id(v["fieldId"], "fieldId"), value: value(v["value"]) };
+    }),
+    archived: boolOrNull(b["archived"], "archived"),
+    draft:
+      draft === undefined || draft === null
+        ? null
+        : {
+            title: strOrNull(draft["title"], "draft title"),
+            body: strOrNull(draft["body"], "draft body"),
+          },
+    position: positionOf(b["position"]),
+    expect: expectOf(b["expect"]),
+  };
+}
+
+function positionOf(v: unknown): Projects.ItemPatch["position"] {
+  if (v === undefined || v === null) return null;
+  if (!isObject(v)) return contract("position must be an object");
+  return { after: afterOf(v["after"]) };
+}
+
+/** PUT /items/:id/position: `after` an item id, or null for the top. */
+function parsePosition(b: Json): Projects.ItemMove {
+  return { after: afterOf(b["after"]), expect: expectOf(b["expect"]) };
+}
+
+// ---- views ----
+
+const LAYOUTS = new Set<string>(Projects.LAYOUTS);
+const ZOOMS = new Set<string>(Projects.ZOOMS);
+
+function layoutOf(v: unknown): Projects.ViewLayout {
+  return typeof v === "string" && LAYOUTS.has(v)
+    ? (Projects.LAYOUTS.find((l) => l === v) ?? contract("layout"))
+    : contract("layout must be table, board or roadmap");
+}
+
+function ids(v: unknown, name: string): number[] {
+  if (!Array.isArray(v)) return contract(name + " must be a list of field ids");
+  return v.map((x: unknown) => id(x, name));
+}
+
+function idsOrNull(v: unknown, name: string): number[] | null {
+  return v === undefined || v === null ? null : ids(v, name);
+}
+
+function sorts(v: unknown): Projects.ViewSort[] {
+  if (!Array.isArray(v)) return contract("sortBy must be a list");
+  return v.map((s: unknown) => {
+    if (!isObject(s)) return contract("a sort is {fieldId, direction}");
+    const direction = s["direction"];
+    if (direction !== "asc" && direction !== "desc")
+      return contract("a sort's direction is asc or desc");
+    return { fieldId: id(s["fieldId"], "sortBy.fieldId"), direction };
+  });
+}
+
+function idOrNull(v: unknown, name: string): number | null {
+  return v === undefined || v === null ? null : id(v, name);
+}
+
+function roadmap(v: unknown): Projects.RoadmapSettings {
+  if (!isObject(v)) return contract("roadmap must be an object");
+  const zoom = v["zoom"];
+  const markers = v["markers"] ?? [];
+  if (!Array.isArray(markers))
+    return contract("roadmap.markers must be a list");
+  return {
+    startField: idOrNull(v["startField"], "roadmap.startField"),
+    targetField: idOrNull(v["targetField"], "roadmap.targetField"),
+    zoom:
+      typeof zoom === "string" && ZOOMS.has(zoom)
+        ? (Projects.ZOOMS.find((z) => z === zoom) ?? "month")
+        : contract("roadmap.zoom must be month, quarter or year"),
+    markers: markers.map((m: unknown): Projects.RoadmapMarker => {
+      if (!isObject(m)) return contract("a marker must be an object");
+      const kind = m["kind"];
+      if (kind === "milestone") return { kind };
+      if (kind === "iteration" || kind === "date")
+        return { kind, fieldId: id(m["fieldId"], "a marker's fieldId") };
+      return contract("a marker's kind is iteration, milestone or date");
+    }),
+  };
+}
+
+function fieldSums(v: unknown): Projects.FieldSums {
+  if (!isObject(v)) return contract("fieldSums must be an object");
+  return {
+    fields: ids(v["fields"] ?? [], "fieldSums.fields"),
+    count: boolOrNull(v["count"], "fieldSums.count") ?? false,
+  };
+}
+
+function columns(v: unknown): Projects.ColumnSettings {
+  if (!isObject(v)) return contract("columns must be an object");
+  const limits = v["limits"] ?? {};
+  const hidden = v["hidden"] ?? [];
+  if (!isObject(limits)) return contract("columns.limits must be an object");
+  if (!Array.isArray(hidden)) return contract("columns.hidden must be a list");
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(limits))
+    out[k] =
+      typeof n === "number" ? n : contract("a column's limit must be a number");
+  return {
+    limits: out,
+    hidden: hidden.map((h: unknown) => str(h, "columns.hidden")),
+  };
+}
+
+function parseViewCreate(b: Json): Projects.ViewCreate {
+  return {
+    name: str(b["name"], "name"),
+    layout: layoutOf(b["layout"]),
+    filter: strOrNull(b["filter"], "filter"),
+    visibleFields: idsOrNull(b["visibleFields"], "visibleFields"),
+    sortBy: b["sortBy"] === undefined ? [] : sorts(b["sortBy"]),
+    groupBy: idsOrNull(b["groupBy"], "groupBy") ?? [],
+    verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy") ?? [],
+  };
+}
+
+function parseViewPatch(b: Json): Projects.ViewPatch {
+  const slice = b["sliceBy"];
+  return {
+    name: strOrNull(b["name"], "name"),
+    layout:
+      b["layout"] === undefined || b["layout"] === null
+        ? null
+        : layoutOf(b["layout"]),
+    filter: strOrNull(b["filter"], "filter"),
+    visibleFields: idsOrNull(b["visibleFields"], "visibleFields"),
+    sortBy:
+      b["sortBy"] === undefined || b["sortBy"] === null
+        ? null
+        : sorts(b["sortBy"]),
+    groupBy: idsOrNull(b["groupBy"], "groupBy"),
+    verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy"),
+    // Present and null clears it; absent leaves it.
+    sliceBy: slice === undefined ? null : { field: idOrNull(slice, "sliceBy") },
+    fieldSums:
+      b["fieldSums"] === undefined || b["fieldSums"] === null
+        ? null
+        : fieldSums(b["fieldSums"]),
+    roadmap:
+      b["roadmap"] === undefined || b["roadmap"] === null
+        ? null
+        : roadmap(b["roadmap"]),
+    columns:
+      b["columns"] === undefined || b["columns"] === null
+        ? null
+        : columns(b["columns"]),
+  };
+}
+
+/** `?groupBy=12` (or empty, for none): a grouping override; absent leaves the view's. */
+function idsParam(url: URL, name: string): number[] | null {
+  const v = url.searchParams.get(name);
+  if (v === null) return null;
+  if (v === "") return [];
+  return v.split(",").map((x) => id(Number(x), name));
+}
+
+/**
+ * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
+ * `verticalGroupBy` override the saved view (empty: none); `slice` picks a slice value; `perCell`;
+ * `after` pages the groups, or
+ * `group`, `column` and `after` together page one cell.
+ */
+function parseGridQuery(url: URL): Projects.GridQuery {
+  const p = url.searchParams;
+  const sort = p.get("sortBy");
+  const per = p.get("perCell");
+  const perCell = per === null ? 25 : Number(per);
+  if (
+    !Number.isSafeInteger(perCell) ||
+    perCell < 1 ||
+    perCell > Projects.MAX_PER_CELL
+  )
+    return contract(`perCell must be 1 to ${String(Projects.MAX_PER_CELL)}`);
+  const group = p.get("group");
+  const column = p.get("column");
+  const after = p.get("after");
+  if ((group === null) !== (column === null))
+    return contract("group and column page one cell together");
+  return {
+    filter: p.get("filter"),
+    sortBy:
+      sort === null
+        ? null
+        : sort === ""
+          ? []
+          : sort.split(",").map((s): Projects.ViewSort => {
+              const [f, d] = s.split(":");
+              if (d !== "asc" && d !== "desc")
+                return contract(
+                  "sortBy is fieldId:asc or fieldId:desc, comma-separated",
+                );
+              return { fieldId: id(Number(f), "sortBy"), direction: d };
+            }),
+    groupBy: idsParam(url, "groupBy"),
+    verticalGroupBy: idsParam(url, "verticalGroupBy"),
+    perCell,
+    slice: p.get("slice"),
+    page:
+      group !== null && column !== null
+        ? after === null
+          ? contract("a cell's page needs after")
+          : { cell: { group, column, after } }
+        : { groups: { after } },
+  };
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * GET /views/:n/roadmap's query: the grid's (parseGridQuery; a group's next page is `group`,
+ * `column=all` and `after`), with `startField` and `targetField` overrides and `from`/`to`
+ * (YYYY-MM-DD, together) for the milestones' window.
+ */
+function parseRoadmapQuery(url: URL): Projects.RoadmapQuery {
+  const p = url.searchParams;
+  const field = (name: string): number | null => {
+    const v = p.get(name);
+    return v === null ? null : id(Number(v), name);
+  };
+  const from = p.get("from");
+  const to = p.get("to");
+  if ((from === null) !== (to === null))
+    return contract("from and to give the window together");
+  if (from !== null && to !== null && (!DAY_RE.test(from) || !DAY_RE.test(to)))
+    return contract("from and to are YYYY-MM-DD");
+  return {
+    ...parseGridQuery(url),
+    verticalGroupBy: null,
+    startField: field("startField"),
+    targetField: field("targetField"),
+    window: from !== null && to !== null ? { from, to } : null,
+  };
+}
+
+/** GET /views/:n/items: `first` (≤ MAX_PAGE) and `after`. */
+function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
+  const f = url.searchParams.get("first");
+  const first = f === null ? 30 : Number(f);
+  if (!Number.isSafeInteger(first) || first < 1 || first > Projects.MAX_PAGE)
+    return contract(`first must be 1 to ${String(Projects.MAX_PAGE)}`);
+  return { first, after: url.searchParams.get("after") };
+}
+
+export {
+  parseGridQuery,
+  parseRoadmapQuery,
+  parseViewItemsQuery,
+  parseViewCreate,
+  parseViewPatch,
+  parseCreate,
+  parseDraftAdd,
+  parseFieldCreate,
+  parseFieldPatch,
+  parseFactsTold,
+  parseFolder,
+  parseItemAdd,
+  parseItemPatch,
+  parseItemsQuery,
+  parsePatch,
+  parsePosition,
+};

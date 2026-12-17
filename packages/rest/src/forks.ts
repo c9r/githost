@@ -4,7 +4,7 @@
 // borrows its parent's packs (repo's forks.md), so a fork answers at once, 202, its refs past the
 // first page still copying.
 
-import { repoByName, reposByIds } from "@githost/directory/read";
+import { repoByName, reposByIds, reposNowByIds } from "@githost/directory/read";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import { iso } from "@githost/github-shapes/time";
 import type { Account } from "@githost/github-shapes/users";
@@ -16,11 +16,11 @@ import { flag, invalid, text, type Body } from "./body.ts";
 import { homeOf, type Deps } from "./deps.ts";
 import { cloneUrl, namesOf, notFound, orgNamed, signedIn } from "./names.ts";
 import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
-import { found, type RepoFound } from "./repos.ts";
+import { found, readable, related, type RepoFound } from "./repos.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  createFork: 5,
+  createFork: 7,
   listForks: 3,
   mergeUpstream: 3,
 } as const;
@@ -46,7 +46,8 @@ export type ForkCreate = (body: {
  * service decides the rest: 422 a name taken, 403 another's
  * account or over the limit, 404 a parent the caller can't read, 409 retry. The fork keeps its
  * parent's visibility. Calls: directory repoByName (1); the org, or the caller's login when the
- * name defaults in the parent's owner (≤1); repo's POST /forks (1); the new row (1); its Repo (1).
+ * name defaults in the parent's owner (≤1); repo's POST /forks (1); the fork's Repo and its parent's
+ * (2); the new row, and a source further back with its Repo (2).
  */
 export async function createFork(
   deps: Deps,
@@ -79,11 +80,35 @@ export async function createFork(
     name: forkName,
     defaultBranchOnly,
   });
-  const d = (await reposByIds(deps.directory, [created.repoId])).get(
-    created.repoId,
-  );
+  // The fork's view and its parent's together: the fork's names its source, and the parent's row
+  // is the one read above, so the rows still wanted are the fork's and a source further back.
+  const [view, parentView] = await Promise.all([
+    deps.repo.get({ repoId: created.repoId }),
+    readable(deps, parent.id),
+  ]);
+  const sourceId = view.sourceId ?? parent.id;
+  const further = sourceId !== parent.id;
+  const [rows, sourceView] = await Promise.all([
+    reposByIds(
+      deps.directory,
+      further ? [created.repoId, sourceId] : [created.repoId],
+    ),
+    further ? readable(deps, sourceId) : Promise.resolve(parentView),
+  ]);
+  const d = rows.get(created.repoId);
   if (d === undefined) throw notFound();
-  return found(deps, d, await deps.repo.get({ repoId: d.id }));
+  const parentShape =
+    parentView === undefined
+      ? undefined
+      : found(deps, parent, parentView).repository;
+  const sourceRow = further ? rows.get(sourceId) : parent;
+  return related(
+    found(deps, d, view),
+    parentShape,
+    sourceRow === undefined || sourceView === undefined
+      ? undefined
+      : found(deps, sourceRow, sourceView).repository,
+  );
 }
 
 /** A fork as GitHub's list answers it: the minimal repository, with what the list settles. */
@@ -114,7 +139,7 @@ export type ForkShape = ReturnType<typeof forkShape>;
  * `GET /repos/:owner/:repo/forks?sort=newest&per_page=`: the parent's direct forks the caller may
  * see (public, or its own), newest first, a page at a time with Link's next. Only `newest` is
  * kept in order (repo's keyset), so another sort is refused, never approximated. Calls: directory
- * repoByName (1), the parent's GET /forks (1), the owners' names (1).
+ * repoByName (1), the parent's GET /forks (1), the forks as the directory has them now (1).
  */
 export async function listForks(
   deps: Deps,
@@ -134,23 +159,36 @@ export async function listForks(
     skip,
     cursor: cursor ?? null,
   });
-  const names = await namesOf(
-    deps,
-    [],
-    page.forks.map((f) => f.ownerId),
+  // The parent's rows are snapshots from when each fork was made: a later transfer, rename or
+  // change of visibility never reaches them. The parent let this caller see each row by the row
+  // (public, or the caller its owner or maker); the directory says what the fork is now. A fork
+  // public now is listed where it lives now. One not public now is listed only where the parent's
+  // grant still holds: the same owner, and either a row the parent showed for the caller's own
+  // reasons (not public when made) or the caller its owner.
+  const now = await reposNowByIds(
+    deps.directory,
+    page.forks.map((f) => f.repoId),
   );
-  return {
-    items: page.forks.map((f) =>
+  const viewer = deps.viewer?.accountId;
+  const items: ForkShape[] = [];
+  for (const f of page.forks) {
+    const d = now.get(f.repoId);
+    if (d === undefined) continue;
+    const listed =
+      d.visibility === "public" ||
+      (d.ownerId === f.ownerId &&
+        (f.visibility !== "public" || viewer === d.ownerId));
+    if (!listed) continue;
+    items.push(
       forkShape(
         deps,
-        names.accounts.get(f.ownerId) ?? {
-          id: f.ownerId,
-          login: "ghost",
-          type: "User",
-        },
-        f,
+        { id: d.ownerId, login: d.owner, type: d.ownerType },
+        { ...f, name: d.name, visibility: d.visibility },
       ),
-    ),
+    );
+  }
+  return {
+    items,
     next: page.next === null ? null : cursorOf("forks", page.next),
   };
 }

@@ -54,10 +54,10 @@ commit without clone	/docs/api/mcp
 provenance	/docs/using/provenance /docs/api/provenance
 Agent-Session trailer	/docs/using/provenance
 .githost/config	/docs/using/overview /docs/program
-For you	/docs/using/overview
+Open questions	/docs/using/overview
 overview tab	/docs/using/overview
 status and plan	/docs/program/status-and-plans
-decisions	/docs/program/decisions
+delegate a decision	/docs/api/decisions#delegation-apiv3reposownerrepodecisions-a-githost-extension /docs/using/pull-requests
 evals	/docs/program/evals
 webhooks	/docs/using/notifications /docs/api/events
 notifications	/docs/using/notifications
@@ -78,12 +78,7 @@ oauth	/docs/using/connect /docs/api/mcp
 connector	/docs/using/connect
 connections	/docs/using/connect
 claude	/docs/using/connect /docs/api/mcp
-decide from a chat	/docs/using/connect
-decide in claude	/docs/using/connect
-show_decision	/docs/using/connect /docs/api/mcp
-via-client	/docs/using/connect /docs/api/mcp
-stale decision view	/docs/using/connect /docs/using/troubleshooting
-not_yours	/docs/using/troubleshooting /docs/using/connect
+not_yours	/docs/api/mcp
 pnpm selfhost	/docs/selfhost /docs/selfhost/deploy
 mod	/docs/using/mods
 start an agent when an issue is labeled	/docs/using/mods

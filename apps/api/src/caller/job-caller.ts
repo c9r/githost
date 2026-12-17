@@ -12,7 +12,7 @@ import {
 import { statusOf } from "@githost/lib/domain-fetch";
 import type { Meter, State as RateState } from "@githost/lib/ratelimit";
 import {
-  ANON_PERIOD_S,
+  VERIFY_PERIOD_S,
   CREDENTIAL_PERIOD_S,
   chargeCredential,
   chargeVerify,
@@ -60,9 +60,9 @@ async function authenticateJob(
 ): Promise<JobOutcome> {
   const job = await jobOf(env, seal, req.now);
   if (job === undefined)
-    return (await chargeVerify(env.AnonLimiter, req.ip))
+    return (await chargeVerify(env.VerifyLimiter, req.ip))
       ? { kind: "refused" }
-      : { kind: "limited", retryAfter: ANON_PERIOD_S };
+      : { kind: "limited", retryAfter: VERIFY_PERIOD_S };
   if (
     !(await chargeCredential(env.CredentialLimiter, await sealCacheKey(seal)))
   )

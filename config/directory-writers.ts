@@ -11,6 +11,7 @@ import { WORKERS, type Role } from "./workers.ts";
 export const DIRECTORY_IMPORTERS: Readonly<Record<string, readonly Role[]>> = {
   accounts: ["auth"],
   repos: ["repo"],
+  projects: ["repo"],
   facts: ["repo"],
   d1: ["auth", "repo"],
   schema: ["auth", "repo"],

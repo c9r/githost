@@ -1,5 +1,5 @@
-// Runners and agents' sessions for the demo seed (scripts/ui-shots.ts, after seed-demo.ts and
-// seed-ci.ts), played through the runner protocol (docs/api/runners.md) as a local runner would:
+// Runners and agents' sessions for the demo seed (scripts/seed-system.ts, at its end), played through
+// the runner protocol (docs/api/runners.md) as a local runner would:
 //
 //   ines registers "studio" (capacity 4), which reports, and "build box" (capacity 8), which never has.
 //   builder-7: a session stopped by ines three days ago; one renewed yesterday; the renewed one running
@@ -7,25 +7,24 @@
 //     page) and a comment it made on its goal issue.
 //   scout: asleep after a turn; an older session that failed to start.
 //   planner: starting (its start job not yet taken).
-//   builder-7 works in a role, "builder", read from atlas's roles/builder.md, and its plugin reports
-//   what each turn used (docs/api/runners.md "Roles", "Usage").
+//   builder-7's plugin reports what each turn of its live session used (docs/api/runners.md "Usage").
 //
-// The host's clock (PUT /api/dev/clock) dates each step in the story, so its times read as hours and
-// days; the transcript's own timestamps follow the same clock. Each part is a step: one that fails
-// warns on stderr and the rest go on; a seed step never aborts the shoot.
+// The system has no dev clock, so what the host records reads "just now"; the transcripts' own
+// timestamps tell the story's hours. Each part is a step: one that fails warns on stderr and the
+// rest go on; a seed step never aborts the shoot.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export interface SeedRunnersArgs {
   base: string;
-  admin: string;
+  /** ines: the agents' owner, who registers the runners and starts their sessions. */
   human: { name: string; token: string };
-  /** atlas's issue the running session works on (seed-demo's diacritics issue). */
+  /** The organization atlas is in (seed-system's `geo`). */
+  org: string;
+  /** atlas's issue the running session works on (seed-system's diacritics issue). */
   issue: number;
-  /** Leave the host's clock at SEED_NOW when done (as seed-ci's holdClock). */
-  holdClock?: boolean | undefined;
 }
 
 export interface SeedRunnersIds {
@@ -63,32 +62,33 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     token: string,
     raw?: Uint8Array<ArrayBuffer>,
   ): Promise<J> {
-    const r = await fetch(a.base + path, {
-      method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type":
-          raw !== undefined ? "application/octet-stream" : "application/json",
-      },
-      body:
-        raw !== undefined
-          ? raw
-          : body !== undefined
-            ? JSON.stringify(body)
-            : null,
-    });
+    const send = () =>
+      fetch(a.base + path, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type":
+            raw !== undefined ? "application/octet-stream" : "application/json",
+        },
+        body:
+          raw !== undefined
+            ? raw
+            : body !== undefined
+              ? JSON.stringify(body)
+              : null,
+      });
+    let r = await send();
+    // ines has made most of seed-system's calls by now: a secondary limit says when to try again.
+    for (let tries = 0; r.status === 429 && tries < 3; tries++) {
+      await r.body?.cancel();
+      const wait = Math.min(Number(r.headers.get("retry-after") ?? "10"), 120);
+      await new Promise((done) => setTimeout(done, wait * 1000));
+      r = await send();
+    }
     const t = await r.text();
     if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${t}`);
     return (t !== "" ? JSON.parse(t) : {}) as J;
   }
-  const clock = async (m: number | null) => {
-    await call(
-      "PUT",
-      "/api/dev/clock",
-      { at: m === null ? null : ago(m) },
-      a.admin,
-    ).catch(() => undefined);
-  };
   const step = async (what: string, f: () => Promise<void>) => {
     try {
       await f();
@@ -99,11 +99,17 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     }
   };
   const ines = a.human.token;
+  // The story's agents, ines's own (seed-system's agent()).
+  const B = `${a.human.name}/builder-7`,
+    S = `${a.human.name}/scout`,
+    P = `${a.human.name}/planner`;
+  /** A session token for `session`, as its runner mints one (docs/api/runners.md "Session tokens"). */
+  const tokenFor = async (session: string) =>
+    String((await R("POST", `/sessions/${session}/token`)).token);
 
   let runner = "";
   let runnerToken = "";
   await step("register the runners", async () => {
-    await clock(9 * 24 * 60);
     const r = await call(
       "POST",
       "/api/v3/user/runners",
@@ -114,7 +120,6 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     runnerToken = String(r.token);
     ids.runner = runner;
     ids.runnerToken = runnerToken;
-    await clock(2 * 24 * 60);
     const off = await call(
       "POST",
       "/api/v3/user/runners",
@@ -139,12 +144,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     await R("POST", `/jobs/${String(job.id)}/ack`, { ok: true, ...body });
     return job;
   };
-  const start = async (
-    agent: string,
-    goal: J | null,
-    message: string | null,
-    as?: { role: string; program: string },
-  ) =>
+  const start = async (agent: string, goal: J | null, message: string | null) =>
     String(
       (
         await call(
@@ -154,7 +154,6 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
             runner,
             ...(goal !== null ? { goal } : {}),
             ...(message !== null && message !== "" ? { message } : {}),
-            ...(as !== undefined ? as : {}),
           },
           ines,
         )
@@ -162,85 +161,30 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     );
   const report = (sessions: J[], folders: J[]) =>
     R("POST", "/report", { sessions, folders, disk_free: 182_400_000_000 });
-  const goal = { repo: "acceptance/atlas", number: a.issue };
-
-  // The program's guide for builders: roles/builder.md in ines's program repository, pushed before
-  // any session (docs/api/runners.md "Roles").
-  let role: string | undefined;
-  let program: string | undefined;
-  await step("the builder role", async () => {
-    await clock(4 * 24 * 60);
-    await call(
-      "POST",
-      "/api/repos",
-      {
-        name: "program",
-        writers: [a.human.name],
-        readers: ["builder-7", "scout", "planner"],
-      },
-      a.admin,
-    );
-    const { dir, git } = cloneRepo(a.base, "program", a.human.name, ines);
-    git("checkout", "-q", "-b", "main");
-    mkdirSync(join(dir, "repo", "roles"), { recursive: true });
-    writeFileSync(
-      join(dir, "repo", "roles", "builder.md"),
-      "# Builder\n\nYou build what your goal issue asks, on a branch of your own (`agents/<you>/<topic>`),\nand say on the issue what you changed and what's left. Push small commits; a reviewer reads them.\n",
-    );
-    writeFileSync(
-      join(dir, "repo", "CLAUDE.md"),
-      "# The launch program\n\natlas and orbit, the geocoding and routing services. Goals are atlas's issues.\n",
-    );
-    git("add", "-A");
-    git(
-      "-c",
-      `user.name=${a.human.name}`,
-      "-c",
-      `user.email=${a.human.name}@noreply.githost`,
-      "commit",
-      "-qm",
-      "The program: its guide and the builder's role",
-    );
-    git("push", "-q", "origin", "main");
-    program = "acceptance/program";
-    role = "builder";
-  });
+  const goal = { repo: `${a.org}/atlas`, number: a.issue };
 
   // builder-7: stopped three days ago, renewed yesterday, running now.
   let first = "";
   let second = "";
   await step("builder-7's earlier sessions", async () => {
-    await clock(3 * 24 * 60 + 300);
     first = await start(
-      "builder-7",
+      B,
       goal,
       "Start with the failing lookups in the issue.",
     );
-    await clock(3 * 24 * 60 + 299);
     await answer({
       native_id: "4c1d0e8a-0b7f-4a52-9a43-1e7f5c2b9d10",
       workdir: "/srv/githostd/agents/builder-7",
     });
-    await clock(3 * 24 * 60 + 120);
     await call(
       "POST",
-      `/api/v3/users/builder-7/sessions/${first}/stop`,
+      `/api/v3/users/${B}/sessions/${first}/stop`,
       undefined,
       ines,
     );
-    await clock(3 * 24 * 60 + 119);
     await answer({ kept: [] });
     ids.sessions.ended = first;
-    await clock(26 * 60);
-    second = await start(
-      "builder-7",
-      goal,
-      null,
-      role !== undefined && program !== undefined
-        ? { role, program }
-        : undefined,
-    );
-    await clock(26 * 60 - 1);
+    second = await start(B, goal, null);
     await answer({
       native_id: "9e2a7c41-55d3-4f0e-8b6a-2c8d4e1f7a39",
       workdir: "/srv/githostd/agents/builder-7",
@@ -249,45 +193,39 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
 
   // scout: a start that failed, then a session that ran a turn and went to sleep.
   await step("scout's sessions", async () => {
-    await clock(30 * 60);
     await start(
-      "scout",
+      S,
       null,
       "Survey the open issues and say which are duplicates.",
     );
-    await clock(30 * 60 - 1);
     const { job } = (await R("POST", "/jobs/take", { wait: 0 })) as { job: J };
     await R("POST", `/jobs/${String(job.id)}/ack`, {
       ok: false,
       error: "claude: not logged in on this machine",
     });
-    await clock(5 * 60);
     const s = await start(
-      "scout",
+      S,
       {
-        repo: "acceptance/atlas",
+        repo: `${a.org}/atlas`,
         path: "projects/geocoding/issues/duplicates.md",
       },
       "Survey the open issues and say which are duplicates.",
     );
-    await clock(5 * 60 - 1);
     await answer({
       native_id: "5f8e1a2b-7c3d-4e6f-9a0b-1c2d3e4f5a6b",
       workdir: "/srv/githostd/agents/scout",
     });
-    await clock(4 * 60);
     await R("POST", `/sessions/${s}/state`, { state: "asleep" });
     ids.sessions.asleep = s;
   });
 
   // The renewed session, with a transcript that the acts land in.
   await step("builder-7's running session", async () => {
-    await clock(95);
     const live = String(
       (
         await call(
           "POST",
-          `/api/v3/users/builder-7/sessions/${second}/renew`,
+          `/api/v3/users/${B}/sessions/${second}/renew`,
           {
             message:
               "Read the issue again: the fold has to happen before the index lookup, not after.",
@@ -296,14 +234,13 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
         )
       ).id,
     );
-    await clock(94);
     await answer({
       native_id: "b7d3f2e0-1c4a-4e9b-a6f8-3d5e7c9a1b24",
       workdir: "/srv/githostd/agents/builder-7",
       kept: [],
     });
     ids.sessions.live = live;
-    const page = `${a.base}/agents/builder-7/sessions/${live}`;
+    const page = `${a.base}/agents/${B}/sessions/${live}`;
     let offset = 0;
     const lines: string[] = [];
     let uuid = 0;
@@ -394,7 +331,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
       at(93, 20),
       "Bash",
       {
-        command: `gh issue view ${a.issue} --repo acceptance/atlas`,
+        command: `gh issue view ${a.issue} --repo ${a.org}/atlas`,
         description: "Read the goal issue",
       },
       "title:\tDiacritics break lookups\nstate:\tOPEN\n--\n`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day.",
@@ -432,16 +369,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
 
     // The act: a commit pushed with the session's page as its Agent-Session.
     await step("builder-7's push", async () => {
-      const tok = String(
-        (
-          await call(
-            "POST",
-            "/api/principals/builder-7/token",
-            undefined,
-            a.admin,
-          )
-        ).token,
-      );
+      const tok = await tokenFor(live);
       const dir = mkdtempSync(join(tmpdir(), "seed-runners-"));
       const env = {
         ...process.env,
@@ -466,7 +394,8 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
         [
           "clone",
           "-q",
-          a.base.replace("://", `://builder-7:${tok}@`) + "/atlas.git",
+          a.base.replace("://", `://${encodeURIComponent(B)}:${tok}@`) +
+            `/${a.org}/atlas.git`,
           "atlas",
         ],
         { cwd: dir, env, stdio: "ignore" },
@@ -477,7 +406,6 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
         "Queries and the index are folded before lookup.\n",
       );
       git("add", "-A");
-      await clock(86);
       const when = ago(86);
       execFileSync(
         GIT,
@@ -490,10 +418,10 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
           cwd: join(dir, "atlas"),
           env: {
             ...env,
-            GIT_AUTHOR_NAME: "builder-7",
-            GIT_AUTHOR_EMAIL: "builder-7@noreply.githost",
-            GIT_COMMITTER_NAME: "builder-7",
-            GIT_COMMITTER_EMAIL: "builder-7@noreply.githost",
+            GIT_AUTHOR_NAME: B,
+            GIT_AUTHOR_EMAIL: `${B}@agents.invalid`,
+            GIT_COMMITTER_NAME: B,
+            GIT_COMMITTER_EMAIL: `${B}@agents.invalid`,
             GIT_AUTHOR_DATE: when,
             GIT_COMMITTER_DATE: when,
           },
@@ -508,7 +436,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
             "git commit -am 'Fold before the index lookup' && git push origin HEAD",
           description: "Commit and push the fix",
         },
-        "To githost:acceptance/atlas.git\n * [new branch]      agents/builder-7/fold-first -> agents/builder-7/fold-first",
+        `To githost:${a.org}/atlas.git\n * [new branch]      agents/builder-7/fold-first -> agents/builder-7/fold-first`,
         at(86, 2),
       );
       said(
@@ -516,10 +444,9 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
         "Pushed. I'll say on the issue what changed and what's left: the index rebuild.",
       );
       await flush();
-      await clock(84);
       await call(
         "POST",
-        `/api/v3/repos/acceptance/atlas/issues/${a.issue}/comments`,
+        `/api/v3/repos/${a.org}/atlas/issues/${a.issue}/comments`,
         {
           body: "Lookups now fold the query before the index, on `agents/builder-7/fold-first`. The stored index still has unfolded names: rebuilding it is next.",
         },
@@ -529,7 +456,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
         at(84, -3),
         "mcp__githost__comment",
         {
-          repo: "acceptance/atlas",
+          repo: `${a.org}/atlas`,
           number: a.issue,
           body: "Lookups now fold the query before the index…",
         },
@@ -555,30 +482,24 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
       [
         {
           session: live,
-          agent: "builder-7",
+          agent: B,
           state: "running",
           native_id: "b7d3f2e0-1c4a-4e9b-a6f8-3d5e7c9a1b24",
         },
       ],
       [
-        { agent: "builder-7", bytes: 412_000_000 },
-        { agent: "scout", bytes: 38_000_000 },
+        { agent: B, bytes: 412_000_000 },
+        { agent: S, bytes: 38_000_000 },
       ],
     );
   });
 
   // What builder-7's plugin reported, turn by turn: the renewed-from session's day, then the live one's.
   await step("builder-7's reported use", async () => {
-    const tok = String(
-      (
-        await call(
-          "POST",
-          "/api/principals/builder-7/token",
-          undefined,
-          a.admin,
-        )
-      ).token,
-    );
+    const live = ids.sessions.live;
+    if (live === undefined) return;
+    // A session token reports only its own session's use, so only the live session's is told.
+    const tok = await tokenFor(live);
     let n = 0;
     const turn = (
       at: number,
@@ -593,7 +514,6 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
       usage: [
         {
           model: "claude-opus-5-5",
-          requests: 3 + (n % 4),
           input_tokens: input,
           output_tokens: output,
           cache_creation_input_tokens: Math.round(read / 9),
@@ -604,59 +524,32 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     const send = (session: string, turns: J[]) =>
       call(
         "POST",
-        `/api/v3/users/builder-7/sessions/${session}/usage`,
+        `/api/v3/users/${B}/sessions/${session}/usage`,
         { turns },
         tok,
       );
-    await clock(3 * 60);
-    if (second !== "")
-      await send(
-        second,
-        [26 * 60 - 10, 24 * 60, 20 * 60, 12 * 60, 3 * 60].map((m, i) =>
-          turn(
-            m,
-            i === 4 ? "idle" : "working",
-            4_000 + i * 900,
-            2_400 + i * 300,
-            180_000 + i * 60_000,
-          ),
+    await send(
+      live,
+      [93, 85, 60, 30, 9].map((m, i) =>
+        turn(
+          m,
+          "working",
+          3_000 + i * 700,
+          1_800 + i * 500,
+          220_000 + i * 90_000,
         ),
-      );
-    const live = ids.sessions.live;
-    await clock(9);
-    if (live !== undefined)
-      await send(
-        live,
-        [93, 85, 60, 30, 9].map((m, i) =>
-          turn(
-            m,
-            "working",
-            3_000 + i * 700,
-            1_800 + i * 500,
-            220_000 + i * 90_000,
-          ),
-        ),
-      );
+      ),
+    );
   });
 
   // Budgets (docs/api/runners.md "Budgets"): ines gives builder-7 $40, with room left; scout $0.50,
   // which one more reported turn spends, so scout is out of budget and waits to be funded.
   await step("budgets", async () => {
-    await clock(8);
-    await call(
-      "POST",
-      "/api/v3/users/builder-7/budget",
-      { amount_usd: 40 },
-      ines,
-    );
-    await call("POST", "/api/v3/users/scout/budget", { amount_usd: 0.5 }, ines);
+    await call("POST", `/api/v3/users/${B}/budget`, { amount_usd: 40 }, ines);
+    await call("POST", `/api/v3/users/${S}/budget`, { amount_usd: 0.5 }, ines);
     const asleep = ids.sessions.asleep;
     if (asleep === undefined) return;
-    const tok = String(
-      (await call("POST", "/api/principals/scout/token", undefined, a.admin))
-        .token,
-    );
-    await clock(6);
+    const tok = await tokenFor(asleep);
     // The turn's transcript, as the runner sends it at the turn's end: a turn reported with no
     // transcript would be a runner fault, not what a seeded page should show.
     const line = (t: string, type: "user" | "assistant", content: unknown) =>
@@ -695,7 +588,7 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     );
     await call(
       "POST",
-      `/api/v3/users/scout/sessions/${asleep}/usage`,
+      `/api/v3/users/${S}/sessions/${asleep}/usage`,
       {
         turns: [
           {
@@ -705,7 +598,6 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
             usage: [
               {
                 model: "claude-opus-5-5",
-                requests: 6,
                 input_tokens: 18_000,
                 output_tokens: 12_000,
                 cache_creation_input_tokens: 80_000,
@@ -721,74 +613,37 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
 
   // planner: starting, its job waiting for the runner.
   await step("planner's start", async () => {
-    await clock(2);
-    await start("planner", { repo: "acceptance/atlas", number: a.issue }, null);
+    await start(P, goal, null);
   });
 
   // The runner's latest report, a minute ago: it's online.
   await step("the runner's report", async () => {
-    await clock(1);
     await report(
       [
         {
           session: ids.sessions.live ?? "",
-          agent: "builder-7",
+          agent: B,
           state: "running",
           native_id: "b7d3f2e0-1c4a-4e9b-a6f8-3d5e7c9a1b24",
         },
         {
           session: ids.sessions.asleep ?? "",
-          agent: "scout",
+          agent: S,
           state: "asleep",
           native_id: "5f8e1a2b-7c3d-4e6f-9a0b-1c2d3e4f5a6b",
         },
       ].filter((x) => x.session !== ""),
       [
-        { agent: "builder-7", bytes: 412_000_000 },
-        { agent: "scout", bytes: 38_000_000 },
+        { agent: B, bytes: 412_000_000 },
+        { agent: S, bytes: 38_000_000 },
       ],
     );
   });
 
-  await clock(a.holdClock === true ? 0 : null);
   return ids;
 }
 
-/** A clone of `repo` as `who`, in a temp dir, and git run in it. */
-function cloneRepo(base: string, repo: string, who: string, token: string) {
-  const dir = mkdtempSync(join(tmpdir(), "seed-runners-"));
-  const env = {
-    ...process.env,
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_NOSYSTEM: "1",
-    HOME: dir,
-  };
-  const real = join(
-    execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(),
-    "git",
-  );
-  const GIT = existsSync(real) ? real : "git";
-  execFileSync(
-    GIT,
-    [
-      "clone",
-      "-q",
-      base.replace("://", `://${who}:${token}@`) + `/${repo}.git`,
-      "repo",
-    ],
-    { cwd: dir, env, stdio: "ignore" },
-  );
-  const git = (...args: string[]) =>
-    execFileSync(GIT, args, {
-      cwd: join(dir, "repo"),
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    }).trim();
-  return { dir, git };
-}
-
-// Run on its own against a served, seeded host: BASE, ACCEPTANCE_TOKEN, and the seed file.
+// Run on its own against a served host seeded by seed-system: BASE, and its seed file.
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { readFileSync } = await import("node:fs");
   const seedFile = process.argv[2];
@@ -802,8 +657,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   };
   seed.runners = await seedRunners({
     base: process.env.BASE ?? "http://127.0.0.1:8787",
-    admin: process.env.ACCEPTANCE_TOKEN ?? "",
     human: { name: seed.human, token: seed.token },
+    org: "geo",
     issue: seed.issues.diacritics,
   });
   writeFileSync(seedFile, JSON.stringify(seed, null, 2));

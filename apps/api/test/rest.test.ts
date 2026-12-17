@@ -110,7 +110,8 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     expect(r.status).toBe(200);
     const [repo] = w.sent.filter((s) => s.to === "repo");
     expect(repo?.authorization).toMatch(/^Bearer \S+$/);
-    expect(w.credentials.keys.length + w.anon.keys.length).toBeGreaterThan(0);
+    // Charged before auth was asked: to the address's verify bucket, or the credential's own.
+    expect(w.credentials.keys.length + w.verify.keys.length).toBeGreaterThan(0);
   });
 
   it("reads GitHub's `token` scheme (gh's) and Basic's password as a bearer", async () => {

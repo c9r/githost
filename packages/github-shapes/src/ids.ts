@@ -66,6 +66,73 @@ export function nodeId(
 }
 
 /** The node an id names, or undefined for anything that isn't one of ours. */
+/**
+ * An issue type's node id (`IT_`): an organization's, so it names the owner by login and the type
+ * by its id there, and needs no repository. A renamed owner's old ids name nothing, as a repository's do.
+ */
+export function issueTypeNodeId(owner: string, typeId: number): string {
+  return `IT_${b64u(`${owner}:${typeId}`)}`;
+}
+
+/** The kinds of a Project's node ids (GitHub's prefixes), each naming the Project by its id. */
+const PROJECT_PREFIX = {
+  ProjectV2: "PVT",
+  ProjectV2Item: "PVTI",
+  ProjectV2Field: "PVTF",
+  ProjectV2SingleSelectField: "PVTSSF",
+  ProjectV2IterationField: "PVTIF",
+  ProjectV2View: "PVTV",
+  DraftIssue: "DI",
+} as const;
+
+export type ProjectNodeType = keyof typeof PROJECT_PREFIX;
+
+/**
+ * A Project's node id, or one of its parts': `<prefix>_<base64url("<projectId>[:<key>]")>`. The
+ * Project's id addresses its object, so a mutation needs no directory read.
+ */
+export function projectNodeId(
+  type: ProjectNodeType,
+  projectId: number,
+  key?: number,
+): string {
+  return `${PROJECT_PREFIX[type]}_${b64u(String(projectId) + (key === undefined ? "" : ":" + String(key)))}`;
+}
+
+/** What a Project's node id names, or undefined for anything else. */
+export function parseProjectNodeId(id: string):
+  | {
+      readonly type: ProjectNodeType;
+      readonly projectId: number;
+      readonly key: number | undefined;
+    }
+  | undefined {
+  const [, prefix, payload] = /^([A-Z]+)_([A-Za-z0-9_-]+)$/.exec(id) ?? [];
+  const type = (Object.keys(PROJECT_PREFIX) as ProjectNodeType[]).find(
+    (t) => PROJECT_PREFIX[t] === prefix,
+  );
+  const s = payload === undefined ? undefined : unb64u(payload);
+  const [, project, key] =
+    (s === undefined ? undefined : /^(\d+)(?::(\d+))?$/.exec(s)) ?? [];
+  if (type === undefined || project === undefined) return undefined;
+  const projectId = Number(project);
+  if (!Number.isSafeInteger(projectId) || projectId < 1) return undefined;
+  if (type !== "ProjectV2" && key === undefined) return undefined;
+  return { type, projectId, key: key === undefined ? undefined : Number(key) };
+}
+
+/** The owner and type an issue type's node id names, or undefined for anything else. */
+export function parseIssueTypeNodeId(
+  id: string,
+): { readonly owner: string; readonly typeId: number } | undefined {
+  const [, payload] = /^IT_([A-Za-z0-9_-]+)$/.exec(id) ?? [];
+  const s = payload === undefined ? undefined : unb64u(payload);
+  const [, owner, typeId] =
+    (s === undefined ? undefined : /^([^/:]+):(\d+)$/.exec(s)) ?? [];
+  if (owner === undefined || typeId === undefined) return undefined;
+  return { owner, typeId: Number(typeId) };
+}
+
 export function parseNodeId(id: string): NodeRef | undefined {
   const [, prefix, payload] = /^([A-Z]+)_([A-Za-z0-9_-]+)$/.exec(id) ?? [];
   const type = prefix === undefined ? undefined : TYPE_OF.get(prefix);

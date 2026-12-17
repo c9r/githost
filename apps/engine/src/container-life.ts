@@ -54,6 +54,25 @@ const INACTIVE_MS = 10 * 60_000;
 const SIGTERM = 15;
 /** How it ended, when nothing here saw it. */
 const STOPPED = "its container stopped";
+/**
+ * How long githostd may go without reporting before its container is taken as dead and ended. It
+ * reports each minute from a thread of its own; this outlasts the saved folder's restore at a start
+ * (bounded at ten minutes), before its first report.
+ */
+const SILENT_MS = 20 * 60_000;
+/**
+ * How long githostd may go without asking for work, while githost has work open for it, once it has
+ * asked since this start. Its main loop asks every 25 s or so and never waits on a save, a clone or a
+ * job (a report can wait minutes behind a save), so silence this long means it's gone. Longer than a
+ * save on its way out after a stop nothing here asked for, which githostd bounds at eight minutes, and
+ * than a deploy's changeover, which has failed githost's answers to runners for about five minutes while the
+ * engine's own read went on; short enough that a wake it took and never answered is offered again
+ * (the queue, on the end) before the job's bounds fail it: its boot ask gives up ten minutes after
+ * the lease lapsed, two minutes after the take, and the end comes at most a check after this.
+ */
+const SILENT_BUSY_MS = 10 * 60_000;
+/** How it ended, when githostd went silent. */
+const SILENT = "githostd stopped reporting, and its container was ended";
 
 /** What's kept between starts: whose it is, and the container up or last up. */
 interface LifeRecord {
@@ -74,6 +93,11 @@ interface LifeRecord {
   readonly failed: string | null;
   /** When it was seen to end, ms; absent until it is, or when the alarm found it gone. */
   readonly endedAt?: number | undefined;
+  /**
+   * Since when this object has reached githost without a gap, ms; absent while it can't, or before
+   * its first check. githostd can't report while githost is away either, so silence counts from here.
+   */
+  readonly reachedSince?: number | undefined;
   /** Its minutes are charged up to here, ms; absent: none yet, from its start. */
   readonly chargedTo?: number | undefined;
 }
@@ -116,6 +140,10 @@ interface LifeView {
   readonly retiredAt: number | null;
   readonly stoppedAt: number | null;
   readonly spentAt: number | null;
+  /** When githostd was last heard, reporting or asking for work, ms; null when it never has been. */
+  readonly seenAt: number | null;
+  /** When it last asked for work, ms; null when it never has. */
+  readonly askedAt: number | null;
 }
 
 const NO_WORK: LifeView = {
@@ -124,6 +152,8 @@ const NO_WORK: LifeView = {
   retiredAt: null,
   stoppedAt: null,
   spentAt: null,
+  seenAt: null,
+  askedAt: null,
 };
 
 /**
@@ -280,7 +310,14 @@ class ContainerLife {
   /** Container `start` is gone, and how. */
   async #ended(start: number, failed: string | null): Promise<void> {
     const record = this.#ports.read();
-    if (record === undefined || record.start !== start || !record.up) return;
+    // Seen to end already (a silent one, ended by the check, which tells it): nothing to add.
+    if (
+      record === undefined ||
+      record.start !== start ||
+      !record.up ||
+      record.endedAt !== undefined
+    )
+      return;
     // One this stopped didn't fail, however it exited.
     const last = {
       ...record,
@@ -395,8 +432,43 @@ class ContainerLife {
       console.error("container check", record.of.agentId, error);
       return undefined;
     });
-    const now = ports.read();
-    if (now === undefined || now.start !== record.start || !now.up) return;
+    const read = ports.read();
+    if (read === undefined || read.start !== record.start || !read.up) return;
+    // githost answered; a gap (no answer, or a refusal) starts the count again when it next does.
+    const reached = seen !== undefined && seen !== "refused";
+    const now: LifeRecord = {
+      ...read,
+      reachedSince: reached ? (read.reachedSince ?? ports.now()) : undefined,
+    };
+    // Running to the platform, but githostd hasn't been heard for SILENT_MS while githost could hear
+    // it (counted from githost's return after an outage, which silences every runner), or hasn't asked
+    // for work open for it for SILENT_BUSY_MS: whatever runs there, it isn't githostd taking jobs (seen
+    // when everything in it was killed but the platform's view). Its session would be held for its
+    // longest stretch, a day, so it's ended, and its session woken.
+    const since = (at: number | null): number =>
+      ports.now() -
+      Math.max(at ?? now.at, now.at, now.reachedSince ?? ports.now());
+    if (
+      seen !== undefined &&
+      seen !== "refused" &&
+      now.stopping === null &&
+      (since(seen.seenAt) >= SILENT_MS ||
+        (seen.busy &&
+          seen.askedAt !== null &&
+          seen.askedAt >= now.at &&
+          since(seen.askedAt) >= SILENT_BUSY_MS))
+    ) {
+      console.log(
+        JSON.stringify({ event: "container-silent", agent: now.of.agentId }),
+      );
+      const last = { ...now, failed: SILENT, endedAt: ports.now() };
+      ports.write(last);
+      await ports.container.destroy().catch((error: unknown) => {
+        console.error("container silent: ending it", now.of.agentId, error);
+      });
+      await this.#tellEnd(last, SILENT);
+      return;
+    }
     const refused = seen === "refused" ? now.refused + 1 : 0;
     // Nothing is stopped on a guess: no answer, or a refusal that may pass, counts as work.
     const view: LifeView =
@@ -463,6 +535,10 @@ class ContainerLife {
       const at: unknown = Reflect.get(Object(ends), name);
       return typeof at === "number" ? at : null;
     };
+    const at = (name: string): number | null => {
+      const ms: unknown = Reflect.get(Object(view), name);
+      return typeof ms === "number" ? ms : null;
+    };
     return {
       busy:
         jobs !== 0 ||
@@ -474,6 +550,8 @@ class ContainerLife {
       retiredAt: since("retired_at"),
       stoppedAt: since("stopped_at"),
       spentAt: since("spent_at"),
+      seenAt: at("seen_at"),
+      askedAt: at("asked_at"),
     };
   }
 }
@@ -488,6 +566,8 @@ export {
   INACTIVE_MS,
   REFUSED_CALLS,
   REVOKED_STOP_CHECKS,
+  SILENT_BUSY_MS,
+  SILENT_MS,
   SPENT_MS,
   STOP_CHECKS,
   TELL_AGAIN_MS,

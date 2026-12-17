@@ -6,7 +6,7 @@
 //
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
-//          [--rotate-key RING]...
+//          [--check-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
 //   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
 //
 // In order:
@@ -25,6 +25,9 @@
 //      (config/workers.ts), each with its secrets
 //   6. check that every Worker serves this commit, then wait (10 minutes at most) until web and the
 //      organizations' Tenants answer on it too (scripts/selfhost/serving.ts)
+//   7. with --check-repo OWNER/NAME (a scratch repository on the instance), work as an agent until it
+//      works: a push to it, MCP's whoami naming this commit, and an MCP write to it, with the
+//      deploying checkout's git credential for the host (scripts/selfhost/live-check.ts)
 //
 // --rotate-key RING takes the next step of a signing key's rotation (scripts/selfhost/rotate-key.ts:
 // publish, switch, retire; RING `principal` for auth's seals, or an issuer's name for its service
@@ -34,6 +37,13 @@
 // with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing. An
 // image the registry doesn't hold yet gets a placeholder too, and the plan fails, after building,
 // if this machine couldn't build it (no Docker, no buildx, uncommitted inputs).
+// --keep-live deploys over a live instance without the secrets folder (scripts/selfhost/keep-live.ts):
+// each Worker's vars from its live version, its secrets declared and kept where they are, nothing that
+// needs a secret made. --keep-images keeps the live Container images, so only Workers change, except
+// those --new-images names, which take this commit's from the registry. --account
+// and --zone-id name the account and zone, for a token that can't look them up (a container's deploy
+// token); the zone's settings are then left unchecked, and what else the token can't read is answered
+// from what's live (scripts/selfhost/api-gaps.ts).
 // --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
 // (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
@@ -65,8 +75,17 @@ import {
   type WorkerInstance,
   type WorkerResources,
 } from "../config/resources.ts";
-import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
+import { COMMIT_VAR, edgesIn, WORKERS, type Role } from "../config/workers.ts";
 import { buildWasm, lock } from "./build.ts";
+import {
+  checkPush,
+  checkWhoami,
+  checkWrite,
+  gitIdentity,
+  gitToken,
+  untilAllPass,
+  watchPushes,
+} from "./selfhost/live-check.ts";
 import { buildAndPush, buildProblem } from "./selfhost/build-image.ts";
 import {
   authProfile,
@@ -94,11 +113,31 @@ import {
   servingProblems,
   waitForObjects,
 } from "./selfhost/serving.ts";
+import {
+  keptSecrets,
+  readLiveVersion,
+  type Live,
+} from "./selfhost/keep-live.ts";
+import { consumedQueues, startApiGaps } from "./selfhost/api-gaps.ts";
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import { takeCheckout } from "./selfhost/one-at-a-time.ts";
-import { zoneOf, type Zone } from "./selfhost/zone.ts";
+import {
+  ageOf,
+  BACKUP_BUCKET,
+  indexKey,
+  localBackupProblems,
+  recentBackup,
+} from "./selfhost/backup-check.ts";
+import { verifyExport } from "./backup.ts";
+import {
+  BROWSER_CHECK,
+  SCRIPTED_AGENT,
+  browserCheckChange,
+  scriptedRefusal,
+} from "./selfhost/scripted.ts";
+import { zoneNames, zoneOf, type Zone } from "./selfhost/zone.ts";
 import {
   defaultSecretsDir,
   envFileName,
@@ -124,6 +163,13 @@ const { values: flags } = parseArgs({
     "rotate-key": { type: "string", multiple: true, default: [] },
     remove: { type: "boolean", default: false },
     confirm: { type: "string" },
+    backup: { type: "string" },
+    "keep-live": { type: "boolean", default: false },
+    "keep-images": { type: "boolean", default: false },
+    "new-images": { type: "string" },
+    account: { type: "string" },
+    "zone-id": { type: "string" },
+    "check-repo": { type: "string" },
   },
 });
 
@@ -257,16 +303,24 @@ if (busy !== null)
     `this checkout is busy with ${busy}. Two runs would mix their builds: wait for it, or use another checkout.`,
   );
 
-// Read before anything is created: an instance with no way to sign in can't be claimed.
-const creds = providerCredentials(authFile);
+const keepLive = flags["keep-live"];
+if (flags["keep-images"] && !keepLive)
+  fail("--keep-images goes with --keep-live.");
+if (keepLive && flags["rotate-key"].length > 0)
+  fail(
+    "--rotate-key makes keys, and --keep-live keeps the live ones: rotate from the secrets folder.",
+  );
+// Read before anything is created: an instance with no way to sign in can't be claimed. A deploy
+// that keeps what's live keeps its providers too, from their vars and secrets there.
+const creds = keepLive ? { on: [] } : providerCredentials(authFile);
 if ("error" in creds) fail(creds.error);
-if (creds.on.length === 0)
+if (!keepLive && creds.on.length === 0)
   fail(
     `no sign-in provider: put one's client id and secret in ${authFile} (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, say; docs/selfhost/signin.md), then rerun.`,
   );
 // Stripe's secrets ride in the same file: auth declares them, and a half pair is refused here, before
 // anything is made, rather than deployed as billing that can never turn on.
-const stripe = stripeCredentials(authFile);
+const stripe = keepLive ? { values: {} } : stripeCredentials(authFile);
 if ("error" in stripe) fail(stripe.error);
 /** The providers' settings that aren't credentials, as auth's vars (githost.config.jsonc, `signin`). */
 const signinVars: Record<string, string> = {};
@@ -295,23 +349,118 @@ const must = async (args: string[], opts?: RunOptions): Promise<CfResult> => {
 };
 const mustJson = async <T>(args: string[]): Promise<T> =>
   jsonOf<T>(await must(args), `cf ${args.join(" ")}`);
-const zone = await zoneOf(host, (name) =>
-  mustJson<Zone[]>(["zones", "list", "--name", name]),
-);
-if (zone === undefined)
-  fail(
-    `cf's profile (${authProfile()}) reaches no zone that holds ${host}. Add the domain to your Cloudflare account, or sign the profile in to the account that has it: cf auth create ${authProfile()}`,
-  );
-const zoneName = zone.name;
-const accountId = zone.account.id;
+// --account: a token that may not list zones (a container's deploy token) names its account, and
+// the zone goes unread.
+const zone: Zone | undefined =
+  flags.account !== undefined
+    ? undefined
+    : ((await zoneOf(host, (name) =>
+        mustJson<Zone[]>(["zones", "list", "--name", name]),
+      )) ??
+      fail(
+        `cf's profile (${authProfile()}) reaches no zone that holds ${host}. Add the domain to your Cloudflare account, or sign the profile in to the account that has it: cf auth create ${authProfile()}`,
+      ));
+const zoneName = zone?.name ?? host;
+const accountId = zone?.account.id ?? flags.account ?? fail("no account");
+if (!/^[0-9a-f]{32}$/.test(accountId))
+  fail(`--account ${accountId}: an account id is 32 hex digits.`);
 if (cfg.accountId !== undefined && cfg.accountId !== accountId)
   fail(
     `${relative(root, flags.config)} names another account than the one holding ${zoneName}.`,
   );
 cf.setAccount(accountId);
 say(
-  `  the account holding ${zoneName}; instance ${host}, prefix ${prefix}${plan ? " (plan: nothing is created or uploaded)" : ""}`,
+  `  ${zone !== undefined ? `the account holding ${zoneName}` : `account ${accountId} (--account; its zones unread)`}; instance ${host}, prefix ${prefix}${plan ? " (plan: nothing is created or uploaded)" : ""}`,
 );
+
+// Scripted clients (scripts/selfhost/scripted.ts): the zone's Browser Integrity Check refuses some of
+// them before githost sees the request, so it's turned off, every deploy, so nothing undoes it.
+if (zone === undefined)
+  say(
+    `  ${host}'s zone: unread (--account), so its Browser Integrity Check isn't checked; a deploy with the zone's access turns it off`,
+  );
+else {
+  const setting = await mustJson<{ value?: unknown }>([
+    "zones",
+    "settings",
+    "get",
+    BROWSER_CHECK,
+    "--zone",
+    zone.id,
+  ]);
+  const change = browserCheckChange(setting.value);
+  if (change === null) say(`  ${zoneName}'s Browser Integrity Check: off`);
+  else if (plan)
+    say(
+      `  would turn off ${zoneName}'s Browser Integrity Check (it refuses scripted clients)`,
+    );
+  else {
+    await must([
+      "zones",
+      "settings",
+      "edit",
+      BROWSER_CHECK,
+      "--zone",
+      zone.id,
+      "--body",
+      JSON.stringify({ value: change }),
+    ]);
+    say(
+      `  turned off ${zoneName}'s Browser Integrity Check (it refused scripted clients)`,
+    );
+  }
+}
+
+// --keep-live: what each Worker serves now, read before anything is made, so a Worker that isn't live
+// stops the deploy here (scripts/selfhost/keep-live.ts).
+const liveNow = new Map<Role, Live>();
+if (keepLive) {
+  step("What's live (--keep-live)");
+  const notLive: string[] = [];
+  for (const w of WORKERS) {
+    const live = await readLiveVersion(run, workerName(w.role));
+    if (typeof live === "string") notLive.push(live);
+    else {
+      liveNow.set(w.role, live);
+      say(
+        `  ${live.worker}: ${Object.keys(live.vars).length} vars, ${live.secrets.size} secrets kept${Object.keys(live.images).length > 0 ? `, images ${Object.keys(live.images).join(", ")}` : ""}`,
+      );
+    }
+  }
+  if (notLive.length > 0)
+    fail(
+      `--keep-live deploys over a live instance, wholly on one version, and:\n  ${notLive.join("\n  ")}`,
+    );
+}
+
+// --keep-live --account: a token that can't read zones can't list queues or a zone's routes either,
+// which cf deploy reads. A stand-in on loopback answers those from what's live (scripts/selfhost/api-gaps.ts).
+const gaps =
+  keepLive && zone === undefined
+    ? await (async () => {
+        const zoneId = flags["zone-id"];
+        if (zoneId === undefined || !/^[0-9a-f]{32}$/.test(zoneId))
+          fail(
+            "--keep-live --account needs --zone-id <id>: the zone of the instance's routes, which the token can't look up.",
+          );
+        const consumed = await consumedQueues(
+          accountId,
+          WORKERS.map((w) => workerName(w.role)),
+        );
+        const name = zoneNames(host).at(-1) ?? host;
+        const api = await startApiGaps({
+          accountId,
+          queues: consumed,
+          zone: { id: zoneId, name },
+        });
+        process.env.CLOUDFLARE_API_BASE_URL = api.base;
+        process.on("exit", () => void api.close());
+        say(
+          `  the token's gaps (queues, the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
+        );
+        return { ...api, consumed };
+      })()
+    : undefined;
 
 const created: string[] = [];
 const create = async (
@@ -351,6 +500,10 @@ const anyD1 = d1s[0]?.name ?? fail("no Worker declares a database");
 const first = !(
   await mustJson<{ name: string }[]>(["d1", "list", "--name", anyD1])
 ).some((x) => x.name === anyD1);
+if (first && keepLive)
+  fail(
+    `--keep-live: ${host} has no database ${anyD1}, so there's nothing live to keep.`,
+  );
 if (first) {
   const taken = await takenHosts(
     [host, `www.${host}`, `api.${host}`, `mcp.${host}`],
@@ -417,6 +570,10 @@ if (packsName !== undefined) {
     // Archives the engine builds (apps/engine/src/packstore.ts), a cache it rebuilds, and an import's
     // object whose delete failed. A fetch's pack is streamed and never stored here.
     expire("expire-fetch-tmp", "tmp/", 1 * day),
+    // A clone's pack in parts (crates/engine flight.rs, program clone-via-r2.md), deleted once its
+    // followers are done, at most about 20 minutes on; a flight its engine's restart cut is never
+    // deleted, so this takes it.
+    expire("expire-flights", "flights/", 1 * day),
     // CI's logs, logs ZIPs, artifacts and caches (`ci/<repo>/…`) past the longest retention a
     // repository may set (MAX_RETENTION_DAYS, 90) that a missed sweep left behind. A cache entry
     // made longer ago than this goes too, used or not, and the next restore misses.
@@ -523,231 +680,294 @@ for (const w of WORKERS) {
   }
 }
 const haveQueues = new Set<string>();
-for (let page = 1; ; page++) {
-  const batch = await mustJson<{ queue_name: string }[]>([
-    "queues",
-    "list",
-    "--page",
-    String(page),
-    "--per-page",
-    "100",
-  ]);
-  for (const q of batch) haveQueues.add(q.queue_name);
-  if (batch.length < 100) break;
-}
+/** With the token's gaps stood in for, what's known comes from the live Workers, and none is made. */
+const queuesUnseen = gaps !== undefined;
+if (gaps !== undefined) {
+  for (const live of liveNow.values())
+    for (const q of live.queues) haveQueues.add(q);
+  for (const q of gaps.consumed.keys()) haveQueues.add(q);
+  say(
+    `  counted from the live Workers: those they send to and consume (the token can't list queues)`,
+  );
+} else
+  for (let page = 1; ; page++) {
+    const batch = await mustJson<{ queue_name: string }[]>([
+      "queues",
+      "list",
+      "--page",
+      String(page),
+      "--per-page",
+      "100",
+    ]);
+    for (const q of batch) haveQueues.add(q.queue_name);
+    if (batch.length < 100) break;
+  }
 let queuesExisting = 0;
+const unseen: string[] = [];
 for (const q of [...queueNames].sort())
   if (haveQueues.has(q)) queuesExisting++;
+  else if (queuesUnseen) unseen.push(q);
   else await create(`queue ${q}`, ["queues", "create", "--queue-name", q]);
+// No live Worker sends to or consumes these, and the token can't list or make queues: a Worker that
+// binds one would be refused partway through the deploy, so stop before anything is uploaded.
+if (unseen.length > 0)
+  fail(
+    `this commit binds queues no live Worker uses, and the token can't list or create queues: ${unseen.join(", ")}. Deploy from the secrets folder with an account login, or add GET and POST /accounts/<id>/queues to the token.`,
+  );
 say(`  ${queueNames.size} queues; ${queuesExisting} existed`);
 
-step("Container images (pinned by digest)");
+step(
+  `Container images (pinned by digest${flags["keep-images"] ? "; the live ones, --keep-images" : ""})`,
+);
 const REG = "registry.cloudflare.com";
-const regCreds = await mustJson<{ username?: string; password: string }>([
-  "containers",
-  "registries",
-  "credentials",
-  "generate",
-  REG,
-  "--expiration-minutes",
-  "60",
-  "--permissions",
-  "pull",
-  ...(plan ? [] : ["--permissions", "push"]),
-]);
-const reg = registry(`https://${REG}`, {
-  auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
-});
 const images: Record<string, string> = {};
 /** What would stop the deploy this plan stands for, said once the plan has built everything. */
 const planStops: string[] = [];
-for (const w of WORKERS)
-  for (const c of prod[w.role].containers) {
-    const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
-    const tag = imageTag(dockerfile, root, c.target);
-    const repo = `${accountId}/githost-${c.key}`;
-    let m = await reg.manifest(repo, tag);
-    if (m === null && plan) {
-      images[c.key] = `${REG}/${repo}@sha256:${"0".repeat(64)}`;
-      say(
-        `  ${c.key} ${tag}: not in the registry: a deploy builds it here with Docker and pushes it`,
-      );
-      const problem = buildProblem(dockerfile);
-      if (problem !== null) planStops.push(`${c.key}'s image: ${problem}`);
-      continue;
+// --keep-images: each image a Worker runs live stays as it is, so only Workers change; an image no
+// Worker runs yet (a Container this commit adds) comes from the registry as built by CI, never here.
+const keepImages = flags["keep-images"];
+/** --new-images a,b: with --keep-images, these keys take this commit's image from the registry. */
+const newImages = new Set(
+  (flags["new-images"] ?? "").split(",").filter((k) => k !== ""),
+);
+if (newImages.size > 0 && !keepImages)
+  fail("--new-images names the images --keep-images doesn't keep.");
+{
+  const regCreds = await mustJson<{ username?: string; password: string }>([
+    "containers",
+    "registries",
+    "credentials",
+    "generate",
+    REG,
+    "--expiration-minutes",
+    "60",
+    "--permissions",
+    "pull",
+    ...(plan || keepImages ? [] : ["--permissions", "push"]),
+  ]);
+  const reg = registry(`https://${REG}`, {
+    auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
+  });
+  for (const w of WORKERS)
+    for (const c of prod[w.role].containers) {
+      const live = liveNow.get(w.role)?.images[c.key];
+      if (keepImages && live !== undefined && !newImages.has(c.key)) {
+        images[c.key] = live;
+        say(`  ${c.key}: kept, @${live.split("@")[1]?.slice(0, 19) ?? live}…`);
+        continue;
+      }
+      const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
+      const tag = imageTag(dockerfile, root, c.target);
+      const repo = `${accountId}/githost-${c.key}`;
+      let m = await reg.manifest(repo, tag);
+      if (m === null && keepImages)
+        fail(
+          `--keep-images: ${workerName(w.role)} runs no ${c.key} image live, and the registry has no ${repo}:${tag} (CI's images.yml builds it on main). Deploy without --keep-images from a machine with Docker, or once CI has pushed it.`,
+        );
+      if (m === null && plan) {
+        images[c.key] = `${REG}/${repo}@sha256:${"0".repeat(64)}`;
+        say(
+          `  ${c.key} ${tag}: not in the registry: a deploy builds it here with Docker and pushes it`,
+        );
+        const problem = buildProblem(dockerfile);
+        if (problem !== null) planStops.push(`${c.key}'s image: ${problem}`);
+        continue;
+      }
+      if (m === null) {
+        say(
+          `  ${c.key} ${tag}: not in the registry; building it (linux/amd64; the first build takes a while)`,
+        );
+        const problem = buildAndPush({
+          dockerfile,
+          target: c.target,
+          name: `${REG}/${repo}:${tag}`,
+          registry: REG,
+          user: regCreds.username ?? "v1",
+          password: regCreds.password,
+        });
+        if (problem !== null) fail(`${c.key}: ${problem}`);
+        m = await reg.manifest(repo, tag);
+        if (m === null)
+          fail(`${c.key} ${tag} isn't in the registry after its push.`);
+      }
+      images[c.key] = `${REG}/${repo}@${m.digest}`;
+      say(`  ${c.key} ${tag} @${m.digest.slice(0, 19)}…`);
     }
-    if (m === null) {
-      say(
-        `  ${c.key} ${tag}: not in the registry; building it (linux/amd64; the first build takes a while)`,
-      );
-      const problem = buildAndPush({
-        dockerfile,
-        target: c.target,
-        name: `${REG}/${repo}:${tag}`,
-        registry: REG,
-        user: regCreds.username ?? "v1",
-        password: regCreds.password,
-      });
-      if (problem !== null) fail(`${c.key}: ${problem}`);
-      m = await reg.manifest(repo, tag);
-      if (m === null)
-        fail(`${c.key} ${tag} isn't in the registry after its push.`);
+  // A new image restarts its Containers, the engine's emptying its cache: said, so it's no surprise.
+  for (const w of WORKERS)
+    for (const c of prod[w.role].containers) {
+      const was = liveNow.get(w.role)?.images[c.key];
+      if (was !== undefined && was !== images[c.key])
+        say(
+          `  !! ${c.key}: a new image (live: @${was.split("@")[1]?.slice(0, 19) ?? was}…); its Containers restart on it`,
+        );
     }
-    images[c.key] = `${REG}/${repo}@${m.digest}`;
-    say(`  ${c.key} ${tag} @${m.digest.slice(0, 19)}…`);
-  }
+}
 
 // ---- 3. Secrets ----
 
 step("Secrets");
-mkdirSync(secretsDir, { recursive: true, mode: 0o700 });
-chmodSync(secretsDir, 0o700);
-const kept = readEnvFile(keptFile);
-if (kept.HOST !== undefined && kept.HOST !== host)
-  fail(`${keptFile} is ${kept.HOST}'s, not ${host}'s.`);
-// Made once and kept: a rerun reuses every key, since a new one breaks what the old one made (a
-// new VAPID pair unsubscribes every device, a new DATA_KEYS can't open stored secrets). A key the
-// kept set predates (one makeKeys added later) is made now and kept from here on.
-const fresh = makeKeys();
-const keptKeys =
-  kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : undefined;
-let keys: RotatingKeySet =
-  keptKeys === undefined
-    ? fresh
-    : { ...keptKeys, shared: { ...fresh.shared, ...keptKeys.shared } };
-for (const ring of flags["rotate-key"]) {
-  if (!isRotatingRing(ring))
-    fail(
-      `--rotate-key ${ring}: principal, or an issuer (${ISSUER_NAMES.join(", ")})`,
-    );
-  if (keptKeys === undefined)
-    fail(
-      `--rotate-key ${ring}: this instance has no kept keys yet; deploy it first`,
-    );
-  try {
-    const step = rotateKey(keys, ring, Date.now());
-    keys = step.keys;
-    say(`  ${step.did}`);
-    say(`  next: ${step.next}`);
-  } catch (e) {
-    fail(`--rotate-key ${ring}: ${e instanceof Error ? e.message : String(e)}`);
-  }
-}
-const added =
-  keptKeys === undefined
-    ? []
-    : Object.keys(fresh.shared).filter((k) => !(k in keptKeys.shared));
-if (added.length > 0)
-  say(`  keys made now, kept from here on: ${added.join(", ")}`);
-const own: Record<string, string> = {
-  ADMIN_CLAIM: kept.ADMIN_CLAIM ?? randomBytes(24).toString("base64url"),
-  ...(flags.acceptance
-    ? {
-        ACCEPTANCE_TOKEN:
-          kept.ACCEPTANCE_TOKEN ?? randomBytes(32).toString("hex"),
-      }
-    : {}),
-};
-for (const c of creds.on) {
-  own[c.keys.clientId] = c.id;
-  own[c.keys.clientSecret] = c.secret;
-}
-say(
-  `  sign-in: ${creds.on.map((c) => c.keys.id).join(", ")} (from ${envFileName("auth", env)})`,
-);
-// Given to every Worker that declares them (auth), as the providers' are; never kept in the
-// system file, since the operator's file is already their copy.
-Object.assign(own, stripe.values);
-say(
-  `  billing: ${Object.keys(stripe.values).length > 0 ? `Stripe's secrets (from ${envFileName("auth", env)})` : "off (no Stripe secrets)"}`,
-);
-
-// R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
-// its value (R2's S3 secret). Made once and kept; the value never leaves this process.
+// The key set (undefined with --keep-live: the live Workers keep theirs) and this instance's own
+// values, from the secrets folder; keepAll writes them back there.
 const packs = prod.engine.r2.find((b) => b.binding === "packs");
 const packsBucket = packs !== undefined ? rn(packs.name) : undefined;
-if (packsBucket !== undefined) {
-  const tokenName = `${packsBucket}-s3`;
-  const ours = (
-    await mustJson<{ id: string; name: string }[]>([
-      "accounts",
-      "tokens",
-      "list",
-    ])
-  ).filter((t) => t.name === tokenName);
-  if (
-    kept.R2_ACCESS_KEY_ID !== undefined &&
-    kept.R2_SECRET_ACCESS_KEY !== undefined &&
-    ours.some((t) => t.id === kept.R2_ACCESS_KEY_ID)
-  ) {
-    own.R2_ACCESS_KEY_ID = kept.R2_ACCESS_KEY_ID;
-    own.R2_SECRET_ACCESS_KEY = kept.R2_SECRET_ACCESS_KEY;
-    say(`  R2 S3 credentials: the kept token ${tokenName}`);
-  } else if (plan) say(`  would create the API token ${tokenName}`);
-  else {
-    const r = await must([
-      "accounts",
-      "tokens",
-      "create",
-      "--name",
-      tokenName,
-      "--policies",
-      JSON.stringify([
-        {
-          effect: "allow",
-          // Workers R2 Storage Bucket Item Write: read, write and list objects; nothing else.
-          permission_groups: [{ id: "2efd5506f9c8494dacb1fa10a3e7d5b6" }],
-          resources: {
-            [`com.cloudflare.edge.r2.bucket.${accountId}_default_${packsBucket}`]:
-              "*",
-          },
-        },
-      ]),
-    ]);
-    let t: { id?: unknown; value?: unknown } = {};
-    try {
-      t = JSON.parse(r.stdout) as typeof t;
-    } catch {
-      // Reported below, without the output.
-    }
-    if (typeof t.id !== "string" || typeof t.value !== "string")
+let keys: RotatingKeySet | undefined;
+const own: Record<string, string> = {};
+let keepAll = (): void => {};
+if (keepLive)
+  say(
+    "  kept where they are: each Worker's secrets are declared again and not given, so Cloudflare keeps their values; the public halves come from its live vars",
+  );
+else {
+  mkdirSync(secretsDir, { recursive: true, mode: 0o700 });
+  chmodSync(secretsDir, 0o700);
+  const kept = readEnvFile(keptFile);
+  if (kept.HOST !== undefined && kept.HOST !== host)
+    fail(`${keptFile} is ${kept.HOST}'s, not ${host}'s.`);
+  // Made once and kept: a rerun reuses every key, since a new one breaks what the old one made (a
+  // new VAPID pair unsubscribes every device, a new DATA_KEYS can't open stored secrets). A key the
+  // kept set predates (one makeKeys added later) is made now and kept from here on.
+  const fresh = makeKeys();
+  const keptKeys =
+    kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : undefined;
+  keys =
+    keptKeys === undefined
+      ? fresh
+      : { ...keptKeys, shared: { ...fresh.shared, ...keptKeys.shared } };
+  for (const ring of flags["rotate-key"]) {
+    if (!isRotatingRing(ring))
       fail(
-        `cf accounts tokens create (${tokenName}) printed no token id and value.`,
+        `--rotate-key ${ring}: principal, or an issuer (${ISSUER_NAMES.join(", ")})`,
       );
-    own.R2_ACCESS_KEY_ID = t.id;
-    own.R2_SECRET_ACCESS_KEY = createHash("sha256")
-      .update(t.value)
-      .digest("hex");
-    created.push(`API token ${tokenName}`);
-    say(`  created the API token ${tokenName}`);
+    if (keptKeys === undefined)
+      fail(
+        `--rotate-key ${ring}: this instance has no kept keys yet; deploy it first`,
+      );
+    try {
+      const step = rotateKey(keys, ring, Date.now());
+      keys = step.keys;
+      say(`  ${step.did}`);
+      say(`  next: ${step.next}`);
+    } catch (e) {
+      fail(
+        `--rotate-key ${ring}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
-}
+  const added =
+    keptKeys === undefined
+      ? []
+      : Object.keys(fresh.shared).filter((k) => !(k in keptKeys.shared));
+  if (added.length > 0)
+    say(`  keys made now, kept from here on: ${added.join(", ")}`);
+  Object.assign(own, {
+    ADMIN_CLAIM: kept.ADMIN_CLAIM ?? randomBytes(24).toString("base64url"),
+    ...(flags.acceptance
+      ? {
+          ACCEPTANCE_TOKEN:
+            kept.ACCEPTANCE_TOKEN ?? randomBytes(32).toString("hex"),
+        }
+      : {}),
+  });
+  for (const c of creds.on) {
+    own[c.keys.clientId] = c.id;
+    own[c.keys.clientSecret] = c.secret;
+  }
+  say(
+    `  sign-in: ${creds.on.map((c) => c.keys.id).join(", ")} (from ${envFileName("auth", env)})`,
+  );
+  // Given to every Worker that declares them (auth), as the providers' are; never kept in the
+  // system file, since the operator's file is already their copy.
+  Object.assign(own, stripe.values);
+  say(
+    `  billing: ${Object.keys(stripe.values).length > 0 ? `Stripe's secrets (from ${envFileName("auth", env)})` : "off (no Stripe secrets)"}`,
+  );
 
-/** Keep the key set and the instance's own values in the secrets folder. */
-const keepAll = (): void => {
-  const keepValues: Record<string, string> = {
-    HOST: host,
-    PREFIX: prefix,
-    KEYSET: JSON.stringify(keys),
+  // R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
+  // its value (R2's S3 secret). Made once and kept; the value never leaves this process.
+  if (packsBucket !== undefined) {
+    const tokenName = `${packsBucket}-s3`;
+    const ours = (
+      await mustJson<{ id: string; name: string }[]>([
+        "accounts",
+        "tokens",
+        "list",
+      ])
+    ).filter((t) => t.name === tokenName);
+    if (
+      kept.R2_ACCESS_KEY_ID !== undefined &&
+      kept.R2_SECRET_ACCESS_KEY !== undefined &&
+      ours.some((t) => t.id === kept.R2_ACCESS_KEY_ID)
+    ) {
+      own.R2_ACCESS_KEY_ID = kept.R2_ACCESS_KEY_ID;
+      own.R2_SECRET_ACCESS_KEY = kept.R2_SECRET_ACCESS_KEY;
+      say(`  R2 S3 credentials: the kept token ${tokenName}`);
+    } else if (plan) say(`  would create the API token ${tokenName}`);
+    else {
+      const r = await must([
+        "accounts",
+        "tokens",
+        "create",
+        "--name",
+        tokenName,
+        "--policies",
+        JSON.stringify([
+          {
+            effect: "allow",
+            // Workers R2 Storage Bucket Item Write: read, write and list objects; nothing else.
+            permission_groups: [{ id: "2efd5506f9c8494dacb1fa10a3e7d5b6" }],
+            resources: {
+              [`com.cloudflare.edge.r2.bucket.${accountId}_default_${packsBucket}`]:
+                "*",
+            },
+          },
+        ]),
+      ]);
+      let t: { id?: unknown; value?: unknown } = {};
+      try {
+        t = JSON.parse(r.stdout) as typeof t;
+      } catch {
+        // Reported below, without the output.
+      }
+      if (typeof t.id !== "string" || typeof t.value !== "string")
+        fail(
+          `cf accounts tokens create (${tokenName}) printed no token id and value.`,
+        );
+      own.R2_ACCESS_KEY_ID = t.id;
+      own.R2_SECRET_ACCESS_KEY = createHash("sha256")
+        .update(t.value)
+        .digest("hex");
+      created.push(`API token ${tokenName}`);
+      say(`  created the API token ${tokenName}`);
+    }
+  }
+
+  /** Keep the key set and the instance's own values in the secrets folder. */
+  keepAll = (): void => {
+    const keepValues: Record<string, string> = {
+      HOST: host,
+      PREFIX: prefix,
+      KEYSET: JSON.stringify(keys),
+    };
+    for (const k of [
+      "ADMIN_CLAIM",
+      "ACCEPTANCE_TOKEN",
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
+    ])
+      if (own[k] !== undefined) keepValues[k] = own[k];
+    writeEnvFile(keptFile, keepValues);
+    refreshReadme(secretsDir);
   };
-  for (const k of [
-    "ADMIN_CLAIM",
-    "ACCEPTANCE_TOKEN",
-    "R2_ACCESS_KEY_ID",
-    "R2_SECRET_ACCESS_KEY",
-  ])
-    if (own[k] !== undefined) keepValues[k] = own[k];
-  writeEnvFile(keptFile, keepValues);
-  refreshReadme(secretsDir);
-};
-if (!plan) {
-  keepAll();
-  say(`  kept in ${keptFile}`);
+  if (!plan) {
+    keepAll();
+    say(`  kept in ${keptFile}`);
+  }
 }
 
 /** A secret's value for `role`, or undefined when this instance has none (left undeclared). */
 const secretFor = (role: Role, name: string): string | undefined =>
-  keyFor(keys, role, name) ?? own[name];
+  (keys !== undefined ? keyFor(keys, role, name) : undefined) ?? own[name];
 
 // ---- 4. The instance ----
 
@@ -760,9 +980,13 @@ const NS: Record<string, number> = {
   GitLimiter: 2,
   GitStartLimiter: 3,
   RawLimiter: 4,
+  VerifyLimiter: 5,
 };
 /** What a deploy would leave a Worker without, or pointing at this machine; all said at once. */
 const problems: string[] = [];
+/** A key set only to tell which vars are keys' public halves; its values go nowhere. */
+const keyNames: KeySet = makeKeys();
+const declaredByRole = new Map<Role, string[]>();
 for (const w of WORKERS) {
   const r = prod[w.role];
   const secrets: Record<string, string> = {};
@@ -771,11 +995,23 @@ for (const w of WORKERS) {
     if (v !== undefined && v !== "") secrets[s] = v;
   }
   secretsByRole.set(w.role, secrets);
+  // What it declares: what's given, or with --keep-live, what it has live and keeps.
+  const live = liveNow.get(w.role);
+  const declared =
+    live !== undefined ? keptSecrets(r.secrets, live) : Object.keys(secrets);
+  declaredByRole.set(w.role, declared);
   const vars: Record<string, string> = {};
   for (const name of Object.keys(r.vars)) {
-    if (name === "MCP_ORIGIN") continue; // the config derives it from the instance's host
-    const k = keyFor(keys, w.role, name);
-    if (k !== undefined) vars[name] = k;
+    // The config derives these from the instance's hosts (config/worker-config.ts).
+    if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
+    const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
+    const kept = live?.vars[name];
+    if (kept !== undefined) vars[name] = kept;
+    else if (k !== undefined) vars[name] = k;
+    else if (live !== undefined && keyFor(keyNames, w.role, name) !== undefined)
+      problems.push(
+        `${workerName(w.role)}: ${name}, a key's public half, isn't live, so --keep-live can't keep it: deploy from the secrets folder`,
+      );
     else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
     else if (name === "RUNNER_GATEWAY") vars[name] = `https://${host}`;
     else if (name === "VAPID_SUBJECT") vars[name] = `https://${host}`;
@@ -787,10 +1023,12 @@ for (const w of WORKERS) {
     else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.
-  for (const p of secretProblems(r, new Set(Object.keys(secrets))))
-    problems.push(`${workerName(w.role)}: ${p}`);
+  for (const p of secretProblems(r, new Set(declared)))
+    problems.push(
+      `${workerName(w.role)}: ${p}${live !== undefined ? " (not live, so --keep-live can't keep it: deploy from the secrets folder)" : ""}`,
+    );
   for (const [name, declared] of Object.entries(r.vars)) {
-    if (name === "MCP_ORIGIN") continue;
+    if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const value = vars[name] ?? declared;
     if (/\/\/(localhost|127\.|\[::1\])/.test(value))
       problems.push(`${workerName(w.role)}: ${name} is ${value}`);
@@ -830,10 +1068,17 @@ for (const w of WORKERS) {
       const off = NS[l.binding];
       if (off === undefined)
         fail(`${w.role}: no namespace offset for rate limiter ${l.binding}`);
-      return { ...l, namespaceId: String(nsBase + off) };
+      const namespaceId = String(nsBase + off);
+      // A limiter moved to another namespace starts its counts again, or shares another instance's.
+      const was = live?.limiters[l.binding];
+      if (was !== undefined && was !== namespaceId)
+        problems.push(
+          `${workerName(w.role)}: ${l.binding} counts in namespace ${was} live, not ${namespaceId}: --namespace ${Number(was) - off}`,
+        );
+      return { ...l, namespaceId };
     }),
-    // Only the secrets this instance gives: cf refuses one declared and neither had nor given.
-    secrets: Object.keys(secrets),
+    // Only the secrets this instance gives or keeps: cf refuses one declared and neither had nor given.
+    secrets: declared,
   };
   workers[w.role] = {
     name: workerName(w.role),
@@ -859,9 +1104,9 @@ const instanceFile = join(instanceDir, "instance.json");
 writeFileSync(instanceFile, JSON.stringify(instance, null, 2) + "\n");
 say(`  ${relative(root, instanceFile)}`);
 for (const w of WORKERS) {
-  const names = Object.keys(secretsByRole.get(w.role) ?? {});
+  const names = declaredByRole.get(w.role) ?? [];
   say(
-    `  ${workerName(w.role)}${HOSTS[w.role] !== undefined ? ` (${HOSTS[w.role]}${w.www === true ? `, www.${HOSTS[w.role]}` : ""})` : ""}: secrets ${names.length > 0 ? names.join(", ") : "none"}`,
+    `  ${workerName(w.role)}${HOSTS[w.role] !== undefined ? ` (${HOSTS[w.role]}${w.www === true ? `, www.${HOSTS[w.role]}` : ""})` : ""}: secrets ${names.length > 0 ? names.join(", ") : "none"}${keepLive ? " (kept)" : ""}`,
   );
 }
 
@@ -883,6 +1128,13 @@ say(`  order: ${order.map(workerName).join(" → ")}`);
 // Every Worker is built before anything is uploaded, so one that doesn't build leaves the instance
 // as it was.
 step("Build every Worker for the instance");
+// Each version carries the commit it's from (its tag, and COMMIT_VAR, which a secret's change keeps),
+// so what serves afterwards can be checked against it. Taken before the build, which bakes in the var.
+const commit = ((): string => {
+  const at = (args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
+})();
 // The wasm git and repo load is staged output that `cf build` bundles as it finds it: left from an
 // earlier checkout, its answers don't fit this one's TypeScript, and every push is refused.
 const unlock = await lock();
@@ -898,7 +1150,7 @@ try {
 for (const role of order) {
   const r = await run(["build", "--mode", "production"], {
     cwd: roleDir(role),
-    env: { [INSTANCE_ENV]: instanceFile },
+    env: { [INSTANCE_ENV]: instanceFile, [COMMIT_VAR]: commit },
   });
   if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
   say(`  ${workerName(role)}: built`);
@@ -944,6 +1196,77 @@ if (refused.length > 0) {
   say(
     `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
   );
+step("A recent backup");
+// A deploy's way back is a whole, verified backup no more than a day old, on any commit; without one
+// it goes on and warns, here and at the end
+// (scripts/selfhost/backup-check.ts). The way back is to redeploy the commit the backup was taken on
+// and restore it. It's either a local one (`--backup <dir>`, what `pnpm backup backup <dir>` writes,
+// checked file by file here) or one listed in `githost-backups/<host>/index.json`. Only an instance
+// with no Worker live yet has nothing to lose.
+let noBackup: string | undefined;
+let backupNote: string | undefined;
+if (liveShapes.size === 0)
+  say(`  no Worker of ${host} is live yet: nothing to back up`);
+else {
+  const now = Date.now();
+  let missing: string | undefined;
+  const local = flags.backup;
+  if (local !== undefined) {
+    const dir = resolve(local);
+    let summary: unknown;
+    try {
+      summary = JSON.parse(readFileSync(join(dir, "backup.json"), "utf8"));
+    } catch {
+      summary = undefined;
+    }
+    const problems =
+      summary === undefined
+        ? [`there's no backup.json in ${dir}`]
+        : localBackupProblems(summary, host, now);
+    if (problems.length === 0) {
+      const sum = summary as { at: string; done: string[]; version?: string };
+      const broken: string[] = [];
+      for (const name of sum.done)
+        for (const p of await verifyExport(join(dir, ...name.split("/"))))
+          broken.push(`${name}: ${p}`);
+      problems.push(...broken);
+      if (broken.length === 0) {
+        backupNote = `${dir}, taken ${ageOf({ at: sum.at }, now)} ago (${sum.at})${sum.version !== undefined ? ` on ${sum.version}` : ", on a version it doesn't record"}, ${sum.done.length} repositories, verified now`;
+        say(`  the way back: ${backupNote}`);
+      }
+    }
+    if (problems.length > 0)
+      missing = `the backup in ${dir} won't do: ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? ` (and ${problems.length - 5} more)` : ""}`;
+  } else {
+    const r = await run([
+      "r2",
+      "objects",
+      "get",
+      indexKey(host),
+      "--bucket-name",
+      BACKUP_BUCKET,
+    ]);
+    let index: unknown;
+    try {
+      index = r.code === 0 ? JSON.parse(r.stdout) : undefined;
+    } catch {
+      index = undefined;
+    }
+    const backup = recentBackup(index, now);
+    if (backup !== undefined) {
+      backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${backup.repositories} repositories`;
+      say(`  the way back: ${backupNote}`);
+    } else
+      missing = `no backup named (--backup <dir>), and no verified one from the last 24 hours in ${BACKUP_BUCKET}/${indexKey(host)}`;
+  }
+  if (missing !== undefined) {
+    noBackup = missing;
+    say(
+      `  !! WARNING: no recent verified backup: ${missing}.\n  !! A bad deploy would have no way back. To take one, with an administrator's token:\n    GITHOST_URL=https://${host} GITHOST_TOKEN=<admin token> pnpm backup backup ./backups`,
+    );
+  }
+}
+
 if (plan) {
   if (planStops.length > 0)
     fail(
@@ -971,13 +1294,15 @@ for (const d of d1s) {
   say(`  ${d.name}: ${said(r).trim().split("\n").at(-1) ?? "applied"}`);
 }
 
+// With --check-repo, pushes run through the changeover from here (scripts/selfhost/live-check.ts):
+// the end check below says whether any failed while the Workers and objects stood on two versions.
+const checkRepo = flags["check-repo"];
+const pushWatch =
+  checkRepo !== undefined && gitToken(host) !== undefined
+    ? watchPushes(host, checkRepo, gitIdentity(root), 10_000)
+    : undefined;
+
 step("Deploy");
-// Each version carries the commit it's from, so what serves afterwards can be checked against it.
-const commit = ((): string => {
-  const at = (args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
-})();
 const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
 process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));
@@ -985,10 +1310,14 @@ const logs = join(root, ".cloudflare/logs");
 mkdirSync(logs, { recursive: true });
 const deployed = await deployInOrder(
   order.map((role) => {
-    const secretsFile = join(uploadDir, `${role}.json`);
-    writeFileSync(secretsFile, JSON.stringify(secretsByRole.get(role) ?? {}), {
-      mode: 0o600,
-    });
+    // --keep-live gives no secret: each declared one keeps the value the Worker has.
+    const secretsFile = keepLive ? undefined : join(uploadDir, `${role}.json`);
+    if (secretsFile !== undefined)
+      writeFileSync(
+        secretsFile,
+        JSON.stringify(secretsByRole.get(role) ?? {}),
+        { mode: 0o600 },
+      );
     return {
       dir: roleDir(role),
       worker: workerName(role),
@@ -1027,7 +1356,10 @@ if (notServing.length > 0)
   );
 say(`  ${order.length} Workers, each wholly on ${commit}`);
 // A rotation's step counts from here, when every Worker carries it, not from when it was kept.
-const confirmedNow = confirmRotations(keys, Date.now());
+const confirmedNow =
+  keys !== undefined
+    ? confirmRotations(keys, Date.now())
+    : { keys: undefined, confirmed: [] };
 if (confirmedNow.confirmed.length > 0) {
   keys = confirmedNow.keys;
   keepAll();
@@ -1076,7 +1408,92 @@ say(
   "  (for some minutes, the earlier code may still answer some requests beside it)",
 );
 
+step("Scripted clients");
+{
+  // A request shaped as Python's urllib sends it, which the zone's Browser Integrity Check refused.
+  const url = `https://${host}/api/instance`;
+  const r = await fetch(url, {
+    headers: { "user-agent": SCRIPTED_AGENT },
+    signal: AbortSignal.timeout(20_000),
+  }).catch(() => undefined);
+  if (r === undefined)
+    say(
+      `  ${url} didn't answer yet (a new hostname takes minutes); not checked`,
+    );
+  else {
+    const refused = scriptedRefusal(r.status, await r.text());
+    if (refused !== null) fail(`${url} as ${SCRIPTED_AGENT}: ${refused}`);
+    say(`  ${url} as ${SCRIPTED_AGENT}: ${r.status}`);
+  }
+}
+
+step("As an agent: a push, MCP's whoami and a write");
+{
+  // scripts/selfhost/live-check.ts: until all three pass, since Durable Objects keep their old code
+  // for minutes after a deploy, and a push across the two can fail while everything else answers.
+  const repo = checkRepo;
+  const token = repo !== undefined ? gitToken(host) : undefined;
+  if (repo === undefined)
+    say(
+      "  not checked: no --check-repo (a scratch repository on the instance that the deploying agent can push to)",
+    );
+  else if (token === undefined)
+    fail(
+      `--check-repo ${repo}: git has no credential for https://${host}, so the end check can't push or call MCP as an agent`,
+    );
+  else {
+    const identity = gitIdentity(root);
+    const startedAt = Date.now();
+    const { passed, last } = await untilAllPass(
+      async () => {
+        const stamp = `${commit} ${new Date().toISOString()}`;
+        return [
+          await checkPush(host, repo, stamp, identity),
+          await checkWhoami(host, token, commit),
+          await checkWrite(host, token, repo, stamp),
+        ];
+      },
+      { deadline: startedAt + 10 * 60_000, everyMs: 20_000, say },
+    );
+    for (const c of last)
+      say(`  ${c.ok ? "ok" : "FAILED"}: ${c.name}, ${c.detail}`);
+    if (!passed)
+      fail(
+        `the end check didn't pass within 10 minutes of the deploy: agents can't work on ${host}. Look at the repo and git Workers' logs; roll back if it's this commit.`,
+      );
+    say(
+      `  all three passed, ${Math.round((Date.now() - startedAt) / 1000)} s after the check began`,
+    );
+  }
+  if (pushWatch !== undefined) {
+    // Through the changeover: every push from before the upload until now, small and large.
+    const samples = await pushWatch.stop();
+    const failed = samples.filter((p) => !p.checked.ok);
+    say(
+      `  through the changeover: ${samples.length - failed.length} of ${samples.length} pushes landed`,
+    );
+    for (const p of failed)
+      say(`    FAILED at ${p.at}: ${p.checked.name}, ${p.checked.detail}`);
+    if (failed.length > 0)
+      say(
+        "  !! pushes failed during the changeover: send the times to whoever owns receive (the git and repo Workers' logs have the rays)",
+      );
+  }
+}
+
 step("Done");
+if (gaps !== undefined && gaps.assumed.length > 0)
+  say(
+    `  routes taken as in place, unread (the token can't read the zone's routes):\n    ${gaps.assumed.join("\n    ")}`,
+  );
+if (backupNote !== undefined)
+  say(
+    `  the way back: redeploy the backup's commit and restore onto it: ${backupNote}`,
+  );
+if (noBackup !== undefined)
+  say(
+    `  !! deployed WITHOUT a recent verified backup: ${noBackup}\n  !! take one now: until then a bad deploy has no way back`,
+  );
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);
 say(`  https://${host} (api.${host}, mcp.${host})`);
 // Once someone has claimed the instance, the page says so (410) and the link does nothing. A page that
@@ -1088,5 +1505,7 @@ const claimed = await fetch(claimPage, { signal: AbortSignal.timeout(20_000) })
 say(
   claimed
     ? "  it has its administrator"
-    : `\n  Claim the first administrator account (one use; anyone with this link can claim it). A new hostname\n  can take some minutes to answer, while Cloudflare makes its certificate:\n  ${claimPage}?code=${own.ADMIN_CLAIM}`,
+    : own.ADMIN_CLAIM === undefined
+      ? `  ${claimPage} isn't claimed yet; its link is in the secrets folder`
+      : `\n  Claim the first administrator account (one use; anyone with this link can claim it). A new hostname\n  can take some minutes to answer, while Cloudflare makes its certificate:\n  ${claimPage}?code=${own.ADMIN_CLAIM}`,
 );
