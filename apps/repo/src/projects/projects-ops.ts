@@ -1527,6 +1527,8 @@ async function updateCollaborators(
   // A retired or revoked agent holds no role here (githost#134): its row is swept as the list is
   // next changed, and none is given to one. The cap already left it nothing (roleOf: its grant gives
   // no organization_projects); the sweep is so the list doesn't name a gone agent as an admin.
+  // It holds only while this change is the one place the list is read: any other read that shows
+  // collaborators (a settings page, a GraphQL field) sweeps too, or leaves gone agents out.
   const agents = [
     ...new Set(
       [...had.map((c) => c.person), ...sets.map((x) => x.person)]
